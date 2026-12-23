@@ -6,7 +6,7 @@
 
 use super::answers::{AGAIN, LINGERS};
 use super::question::{Laid, Own, one_of, said_lines};
-use super::text;
+use super::{sending, text};
 use super::view::{TERMINAL, Talk, Want};
 use crate::app::{
     card::{Paint, tint},
@@ -29,8 +29,9 @@ const TAB: u16 = 0x30;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
-/// The keys that allow, as the computer names them.
-const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘⏎" };
+/// The keys that allow, as the computer names them: a question is answered
+/// by them where Return is a new line.
+pub(super) const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘⏎" };
 
 /// How long a card that came while someone typed takes no key; and how long
 /// a rest from typing ends that, for one who types on.
@@ -541,6 +542,12 @@ impl Talk {
         }
     }
 
+    /// Whether the key that allows sends what stands in the field instead:
+    /// it is the key that sends, and something is written.
+    fn allow_key_sends(&self) -> bool {
+        sending::send_held() && !self.composer.empty()
+    }
+
     /// A key for a card; whether it took it.
     pub fn card_key(&mut self, key: &Key, scale: f64) -> bool {
         // The card the key meets is the one in the conversation now.
@@ -558,13 +565,14 @@ impl Talk {
             a.guarded = false;
         }
         let held = key.modifiers;
-        let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
         let enter = matches!(key.code, RETURN | ENTER) && !key.composing;
+        let sends = sending::sends(key);
         if ask.str("of") == "allow" {
             // ⌘Return allows; Return alone sends words instead, never
-            // allows.
+            // allows. Where ⌘Return is what sends, it sends the words that
+            // stand in the field, and allows nothing.
             // ⌥⌘Return gives the standing answer: "Always allow …".
-            if enter && primary {
+            if enter && sending::primary(key) && (held & modifiers::OPTION != 0 || !self.allow_key_sends()) {
                 if !self.held_back() && !key.repeat && !self.unseen() {
                     let choices = self.choices();
                     let pick = if held & modifiers::OPTION != 0 {
@@ -585,13 +593,13 @@ impl Talk {
                 }
                 return true;
             }
-            if enter && held & modifiers::SHIFT == 0 && self.a_message() && !self.composer.empty() {
+            if sends && self.a_message() && !self.composer.empty() {
                 if !key.repeat {
                     self.behind_the_card();
                 }
                 return true;
             }
-            if enter && held & modifiers::SHIFT == 0 && !of_trust(&ask) {
+            if sends && !of_trust(&ask) {
                 if !self.held_back() && !key.repeat {
                     self.send_or_answer();
                 }
@@ -744,6 +752,9 @@ impl Talk {
                         let (name, key) = if is_no { (no_name(&ask, &name), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
                         let w = px(button_width(&name, key, main)).min(row.width);
                         let b = Rect { x, width: w, ..row };
+                        // It has no key while that sends what is written: the
+                        // button keeps its place, and says nothing untrue.
+                        let key = if self.allow_key_sends() { "" } else { key };
                         button(p, t, b, &name, key, if main { Kind::Main } else { Kind::Plain }, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
                         hits.push((Pick::Choice(id), b));
                         x = b.x + b.width + px(7.);
@@ -931,7 +942,9 @@ pub(super) fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key:
         return;
     }
     let nw = px(text::wide(Style::Heading, name));
-    p.text(Rect { x: r.x + px(13.), width: nw + 2, ..r }, name, Style::Heading, Align::Start, ink);
+    // In the middle where its key's room is empty.
+    let start = if key.is_empty() { px(13.).max((r.width - nw) / 2) } else { px(13.) };
+    p.text(Rect { x: r.x + start, width: nw + 2, ..r }, name, Style::Heading, Align::Start, ink);
     if !key.is_empty() {
         let quiet = std::array::from_fn(|i| ((u16::from(face[i]) + u16::from(ink[i])) / 2) as u8);
         p.text(Rect { x: r.x + px(13. + 8.) + nw, width: r.width - nw - px(21.), ..r }, key, Style::Heading, Align::Start, quiet);
@@ -1282,6 +1295,102 @@ pub(super) mod tests {
                 }
                 hears(talk, &[refused(&key, "It was withdrawn.")]);
                 assert_eq!((talk.composer.text(), talk.a_message()), ("Only the cache", another));
+            }
+        }
+
+        /// ⌘ as the field takes it on this system.
+        const HELD: usize = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
+
+        /// What Return pressed with `held` asks of the chat's program, for a
+        /// card that was in sight to its end; none where it asks nothing.
+        /// And whether the card took it, or left it to the field.
+        fn by_return(talk: &mut Talk, held: usize) -> (bool, Option<String>) {
+            talk.follow_ask();
+            let a = talk.asking.as_mut().expect("a card");
+            (a.drawn, a.seen_end) = (true, true);
+            let before = talk.asked.len();
+            let took = talk.card_key(&sending::pressed(RETURN, held), 1.);
+            let asked = talk.asked[before..].iter().find(|(_, request)| matches!(request.str("do"), Some("answer" | "send"))).map(|(_, request)| request);
+            (took, asked.map(|request| ["choice", "words", "answers", "text", "when"].iter().filter_map(|name| request.get(name)).map(|said| said.as_str().map_or_else(|| said.text(), str::to_owned)).collect::<Vec<_>>().join(" ")))
+        }
+
+        /// ⌘Return allows, whatever stands in the field. Where it is what
+        /// sends, it sends the words that stand there and allows nothing:
+        /// with the card's no, or, begun before the card came, to wait their
+        /// turn. With nothing written it allows, and ⌥⌘Return gives the
+        /// standing answer under both.
+        #[test]
+        fn command_return_over_an_approval_sends_the_words_where_it_is_what_sends() {
+            let card = approval("rm -r build").replace(r#"{"id":"no""#, r#"{"id":"always","name":"Always","standing":true},{"id":"no""#);
+            for held in [false, true] {
+                let _held = held.then(sending::ByCommandReturn::new);
+                let asked = |before: &str, after: &str, with: usize| {
+                    let talk = &mut chat();
+                    talk.composer.set(before);
+                    hears(talk, &tells("a", &card, "open"));
+                    if !after.is_empty() {
+                        talk.composer.set(after);
+                    }
+                    let (took, asked) = by_return(talk, with);
+                    (took, asked, talk.composer.text().to_owned())
+                };
+                let yes = |left: &str| (true, Some("yes".to_owned()), left.to_owned());
+                assert_eq!(asked("", "", HELD), yes(""), "{held}");
+                assert_eq!(asked("", "", HELD | modifiers::OPTION), (true, Some("always".into()), String::new()), "{held}");
+                assert_eq!(asked("", "Only the cache", HELD | modifiers::OPTION), (true, Some("always".into()), "Only the cache".into()), "{held}");
+                // Written under the card, and before it came.
+                let (no, waits) = ((true, Some("no Only the cache".to_owned()), String::new()), (true, Some("Then the tests after".to_owned()), String::new()));
+                assert_eq!(asked("", "Only the cache", HELD), if held { no.clone() } else { yes("Only the cache") }, "{held}");
+                assert_eq!(asked("Then the tests", "", HELD), if held { waits.clone() } else { yes("Then the tests") }, "{held}");
+                // Return alone never allows: it sends them, or is a new line
+                // in the field.
+                let left = |words: &str| (false, None, words.to_owned());
+                assert_eq!(asked("", "Only the cache", 0), if held { left("Only the cache") } else { no }, "{held}");
+                assert_eq!(asked("Then the tests", "", 0), if held { left("Then the tests") } else { waits }, "{held}");
+                assert!(asked("", "", 0).1.is_none(), "{held}");
+            }
+        }
+
+        /// The first moment of a card that came while one typed holds the key
+        /// back under both: words on their way to be sent allow nothing then,
+        /// nor does the key once they are gone.
+        #[test]
+        fn a_card_that_came_under_ones_typing_is_not_allowed_by_the_key_that_sends() {
+            let _held = sending::ByCommandReturn::new();
+            let talk = &mut chat();
+            talk.composer.set("Then the tests");
+            talk.typed = Some(Instant::now());
+            hears(talk, &tells("a", &approval("rm -r build"), "open"));
+            assert_eq!(by_return(talk, HELD), (true, Some("Then the tests after".into())));
+            assert!(talk.composer.empty() && talk.held_back());
+            assert_eq!(by_return(talk, HELD), (true, None));
+        }
+
+        /// In one's own words for a question the key that sends answers, and
+        /// Return alone is a new line where that is ⌘Return; so it is in words
+        /// that stood in the field before. Among the choices Return chooses.
+        #[test]
+        fn ones_own_words_for_a_question_are_answered_by_the_key_that_sends() {
+            for held in [false, true] {
+                let _held = held.then(sending::ByCommandReturn::new);
+                let asks = |before: &str| {
+                    let mut talk = chat();
+                    talk.composer.set(before);
+                    hears(&mut talk, &tells("a", &question(1), "open"));
+                    talk
+                };
+                for (with, sends) in [(HELD, true), (0, !held), (modifiers::SHIFT, false)] {
+                    let mut talk = asks("");
+                    talk.write_own();
+                    assert!(talk.field().insert("a little of both"));
+                    let answered = (true, Some(r#"{"q1":["a little of both"]}"#.to_owned()));
+                    assert_eq!(by_return(&mut talk, with), if sends { answered } else { (false, None) }, "{held} {with:#x}");
+                }
+                for (with, sends) in [(HELD, true), (0, !held)] {
+                    let mut talk = asks("Then the tests");
+                    assert_eq!(by_return(&mut talk, with), if sends { (true, Some("Then the tests after".into())) } else { (false, None) }, "{held} {with:#x}");
+                }
+                assert_eq!(by_return(&mut asks(""), 0), (true, Some(r#"{"q1":["red"]}"#.into())), "{held}");
             }
         }
     }

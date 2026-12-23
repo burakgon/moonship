@@ -452,6 +452,7 @@ fn open(
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
     super::talk::set_widest(settings.chat_width);
+    super::talk::set_send_held(settings.send_held);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar;
         bar.named.shown = settings.sidebar_rows;
@@ -2809,6 +2810,7 @@ impl Viewer {
             bar.named.shown = settings.sidebar_rows;
         }
         super::talk::set_widest(settings.chat_width);
+        super::talk::set_send_held(settings.send_held);
         let updates = settings.agent_updates != self.settings.agent_updates;
         let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;

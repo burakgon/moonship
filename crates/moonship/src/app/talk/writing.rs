@@ -6,6 +6,7 @@
 use super::chips::{self, Fill, Parked};
 use super::panel::{self, Panel};
 use super::composer::{Composer, Drag, Editing, File, Kept, Press, Shown};
+use super::sending;
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
@@ -1113,7 +1114,7 @@ impl Talk {
         // away, and Return is for its line or its row. ⌘Return allows all the
         // same, and a question stands in the panel's place.
         self.follow_ask();
-        let allows = matches!(key.code, RETURN | ENTER) && !key.composing && (key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0);
+        let allows = matches!(key.code, RETURN | ENTER) && !key.composing && sending::primary(key);
         if !allows && !self.question_shown() && self.panel_key(view, key) {
             return true;
         }
@@ -1139,10 +1140,11 @@ impl Talk {
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
         let option = held & modifiers::OPTION != 0;
-        let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
+        let primary = sending::primary(key);
         if !key.composing {
             match key.code {
-                RETURN | ENTER if !shift => {
+                // One that neither sends nor takes a row is a new line.
+                RETURN | ENTER if !shift && (sending::sends(key) || self.composer.row_lit()) => {
                     let chosen = (!primary).then(|| self.composer.menu.as_ref().and_then(|m| m.items.get(m.chosen).cloned())).flatten();
                     if !primary && self.composer.accept() {
                         // A command that takes nothing after it runs as it
@@ -1159,9 +1161,9 @@ impl Talk {
                         self.send_first_now();
                     } else if !key.repeat {
                         // Return as the settings say while it works; ⌘Return
-                        // the other way.
+                        // the other way, but where it is what sends.
                         let adds = self.return_adds() || !self.working();
-                        self.send(if primary { adds } else { !adds });
+                        self.send(if primary && !sending::send_held() { adds } else { !adds });
                     }
                     self.composer.keep();
                     return true;

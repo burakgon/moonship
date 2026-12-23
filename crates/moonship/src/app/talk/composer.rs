@@ -5,7 +5,7 @@
 //! shows the chat, and can be put aside.
 
 use super::chips::{self, Quote};
-use super::text;
+use super::{sending, text};
 use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
@@ -643,6 +643,11 @@ impl Composer {
         self.menu = Some(Menu { files: is_files, at, query, items, chosen, hints });
     }
 
+    /// Whether a menu is open with a row for Return to take.
+    pub fn row_lit(&self) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.items.get(menu.chosen).is_some())
+    }
+
     /// Puts the chosen item of the menu in place of what was written for it.
     pub fn accept(&mut self) -> bool {
         let Some(menu) = self.menu.take() else { return false };
@@ -1172,18 +1177,20 @@ impl Composer {
         }
         let mut said = [None, None];
         if let Some([main, other]) = ways {
-            // Stop, quiet; the other way; what Return does, in the accent.
+            // Stop, quiet; the other way; what the key that sends does, in
+            // the accent.
+            let (sign, other_sign) = ways_signs();
             let high = chip.height;
-            let main_w = px(super::asking::button_width(main, RETURN_KEY, true));
+            let main_w = px(super::asking::button_width(main, sign, true));
             let main_r = Rect { x: card.x + card.width - px(10.) - main_w, y: chip.y, width: main_w, height: high };
-            let other_w = px(super::asking::button_width(other, OTHER_KEY, false));
+            let other_w = px(super::asking::button_width(other, other_sign, false));
             let other_r = Rect { x: main_r.x - px(12.) - other_w, width: other_w, ..main_r };
             let stop = Rect { x: other_r.x - px(12. + 32.), width: px(32.), ..send };
             quiet_stop(p, t, stop, hover == Some(&Press::Stop));
             hits.push((Press::Stop, stop));
-            super::asking::button(p, t, other_r, other, OTHER_KEY, crate::app::look::Kind::Plain, hover == Some(&Press::Other), false);
+            super::asking::button(p, t, other_r, other, other_sign, crate::app::look::Kind::Plain, hover == Some(&Press::Other), false);
             hits.push((Press::Other, other_r));
-            super::asking::button(p, t, main_r, main, RETURN_KEY, crate::app::look::Kind::Main, hover == Some(&Press::Send), false);
+            super::asking::button(p, t, main_r, main, sign, crate::app::look::Kind::Main, hover == Some(&Press::Send), false);
             hits.push((Press::Send, main_r));
             said = [Some(main), Some(other)];
         } else if typed_stop {
@@ -1299,13 +1306,17 @@ fn paint_where(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, place: Where<'_>) {
     }
 }
 
-/// The keys the two ways are taken by, as their buttons say them.
-const RETURN_KEY: &str = "↩";
-const OTHER_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+↩" } else { "⌘↩" };
+/// The keys the two ways are taken by, as their buttons say them: the one
+/// that sends, and for the other way ⌘Return, or none where that sends.
+fn ways_signs() -> (&'static str, &'static str) {
+    let other = if sending::send_held() { "" } else { sending::key_signed(true) };
+    (sending::send_sign(), other)
+}
 
 /// How wide Stop and the two ways are together, in points.
 fn ways_width(ways: &[&str; 2]) -> f64 {
-    32. + 12. + super::asking::button_width(ways[1], OTHER_KEY, false) + 12. + super::asking::button_width(ways[0], RETURN_KEY, true)
+    let (sign, other_sign) = ways_signs();
+    32. + 12. + super::asking::button_width(ways[1], other_sign, false) + 12. + super::asking::button_width(ways[0], sign, true)
 }
 
 /// Stop beside what is written: a quiet disc, its square in the label's

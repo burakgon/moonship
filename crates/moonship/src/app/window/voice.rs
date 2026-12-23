@@ -753,7 +753,9 @@ impl Viewer {
         if matches!(target, talking::Target::NewWork) {
             self.starting.keep();
             if then_return && in_front {
-                let enter = native::Key { kind: Some(KeyKind::Down), code: 0x24, ..native::Key::default() };
+                // Held as it starts the work whichever key sends.
+                let held = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
+                let enter = native::Key { kind: Some(KeyKind::Down), code: 0x24, modifiers: held, ..native::Key::default() };
                 self.starting_input(view, &Event::Key(enter));
             }
         }

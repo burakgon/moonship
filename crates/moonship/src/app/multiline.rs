@@ -586,7 +586,9 @@ impl Editor {
             }
             return true;
         }
-        if matches!(key.code, 0x24 | 0x4c) && shift {
+        // A Return that is left to the field is a new line, the number pad's
+        // Enter too, whose own character is none that is written.
+        if matches!(key.code, 0x24 | 0x4c) && (shift || !primary && !ctrl) {
             return self.insert("\n");
         }
         primary || ctrl || self.insert(&key.text)

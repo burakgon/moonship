@@ -5,7 +5,7 @@
 
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
 use super::model::Item;
-use super::text;
+use super::{sending, text};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
     card::{Paint, tint},
@@ -426,8 +426,8 @@ impl Talk {
         // sends them to wait their turn, and chooses nothing while they
         // stand (0.31). One's own answer waits until they are gone; the
         // guard's first moment holds keys as ever.
-        let plain = matches!(key.code, RETURN | ENTER) && !key.composing && key.modifiers & modifiers::SHIFT == 0;
-        if plain && !back && !self.writing_own() && !self.composer.empty() {
+        let sends = sending::sends(key);
+        if sends && !back && !self.writing_own() && !self.composer.empty() {
             if !key.repeat {
                 self.send_over_question();
             }
@@ -455,7 +455,9 @@ impl Talk {
                     self.skip_question();
                 }
             }
-            RETURN | ENTER if a.writing && shift => return false,
+            // A new line in one's own words; and in the field's own, where
+            // Return sends with ⌘ alone.
+            RETURN | ENTER if a.writing && !sends || stands && !sends && !shift => return false,
             RETURN | ENTER => {
                 if back || key.repeat {
                 } else if !a.writing && a.at == choices && words.is_some_and(|own| !own.on) {
@@ -610,10 +612,11 @@ impl Talk {
         }
         let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
         let answer = if asking.question + 1 >= ask.j.arr("questions").len() { "Answer" } else { "Next" };
-        let aw = button_width(answer, "⏎", true);
+        let key = if sending::send_held() { super::asking::ALLOW_KEY } else { "⏎" };
+        let aw = button_width(answer, key, true);
         let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
         // It answers once there is an answer.
-        button(p, t, b, answer, "⏎", Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
+        button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
         hits.push((Pick::Answer, b));
         // With nothing to go on to, passing it over stops the agent.
         let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };

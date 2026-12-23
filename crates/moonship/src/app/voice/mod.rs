@@ -1750,10 +1750,9 @@ impl Voice {
                         }
                         true
                     }
-                    // Return finishes: it is pressed once the words land.
-                    0x24 | 0x4c if held == 0 && here && matches!(self.phase, Phase::Listening(_) | Phase::Finishing(..)) => {
+                    _ if here && matches!(self.phase, Phase::Listening(_) | Phase::Finishing(..)) && let Some(sends) = finishes(key) => {
                         if !key.repeat {
-                            self.finish(true, now);
+                            self.finish(sends, now);
                         }
                         true
                     }
@@ -1999,6 +1998,15 @@ impl Voice {
     }
 }
 
+/// Whether a press while talking finishes it, and then whether the words are
+/// sent once they land. Return finishes; the key that sends in a chat sends
+/// too, where that is ⌘Return as where it is Return.
+fn finishes(key: &Key) -> Option<bool> {
+    let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+    let command = held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
+    (matches!(key.code, 0x24 | 0x4c) && (held == 0 || command && super::talk::send_held())).then(|| super::talk::sends(key))
+}
+
 /// A hearing with no microphone: a recording kept, heard again.
 struct Done;
 
@@ -2145,6 +2153,20 @@ mod tests {
         assert_eq!(pick(&s(&["de"]), &[], Some("DE"), Some(&both)), None);
         // Only one of a language on the Mac, whatever the region.
         assert_eq!(pick(&s(&["tr"]), &[], Some("DE"), Some(&known(&["tr-TR"]))).as_deref(), Some("tr-TR"));
+    }
+
+    /// Return while one talks stops and sends; where ⌘Return is what sends,
+    /// that does, and Return stops with the words left to be read.
+    #[test]
+    fn the_key_that_sends_ends_talking_and_sends_what_was_said() {
+        let command = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
+        let pressed = |code: u16, held: usize| finishes(&Key { kind: Some(KeyKind::Down), code, modifiers: held, ..Key::default() });
+        for code in [0x24, 0x4c] {
+            assert_eq!([0, command, modifiers::SHIFT, modifiers::OPTION].map(|held| pressed(code, held)), [Some(true), None, None, None]);
+            let _held = crate::app::talk::ByCommandReturn::new();
+            assert_eq!([0, command, modifiers::SHIFT, modifiers::OPTION, command | modifiers::OPTION].map(|held| pressed(code, held)), [Some(false), Some(true), None, None, None]);
+        }
+        assert_eq!(pressed(0x31, 0), None);
     }
 
     #[test]

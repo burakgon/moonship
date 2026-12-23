@@ -50,12 +50,12 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 62] = [
+pub const NAMES: [&str; 64] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
-    "ring-limit", "chat-width", "sidebar-rows", "new-work-agent", "new-work-place",
+    "ring-limit", "chat-width", "chat-text-size", "send-with", "sidebar-rows", "new-work-agent", "new-work-place",
     "ring-renewed", "ring-resets", "renewed-when", "resets-when",
     // What the usage card and the bar say of a limit: what is left, or used (0.31).
     "usage-shows",
@@ -69,6 +69,18 @@ pub const NAMES: [&str; 62] = [
 /// How wide a chat's column may be, by the names the settings give it, in
 /// points: as wide as the chat is for `full`.
 pub const CHAT_WIDTHS: [(&str, f64); 4] = [("narrow", 600.), ("medium", 720.), ("wide", 960.), ("full", f64::INFINITY)];
+
+/// How large a chat's words may be, in points.
+pub const CHAT_TEXT_SIZES: std::ops::RangeInclusive<u8> = 11..=20;
+
+/// Return with ⌘ held, as the settings name it: with Ctrl on Linux. A
+/// file brought from the other is read too.
+const HELD_RETURN: [&str; 2] = if cfg!(target_os = "linux") { ["control-return", "command-return"] } else { ["command-return", "control-return"] };
+
+/// The name the settings give the key that sends what is written in a chat.
+pub fn send_with_name(held: bool) -> &'static str {
+    if held { HELD_RETURN[0] } else { "return" }
+}
 
 /// The words of the named rows under the list, in their order, as the
 /// settings file says them (0.30).
@@ -176,6 +188,12 @@ pub struct Settings {
     pub new_work_place: String,
     /// How wide a chat's column may be, in points, from `CHAT_WIDTHS`.
     pub chat_width: f64,
+    /// How large a chat's words are, in points: all of the chat grows with
+    /// them, its column too.
+    pub chat_text_size: u8,
+    /// Whether ⌘Return sends what is written in a chat, and Return is a new
+    /// line there; else Return sends.
+    pub send_held: bool,
     /// Whether Return in a chat whose agent works makes the message wait
     /// its turn, rather than adding it to the turn (0.29).
     pub return_waits: bool,
@@ -225,6 +243,8 @@ impl Default for Settings {
             new_work_agent: String::new(),
             new_work_place: String::new(),
             chat_width: 720.,
+            chat_text_size: 14,
+            send_held: false,
             return_waits: false,
             keybinds: Vec::new(),
             ghostty_keys: false,
@@ -429,6 +449,17 @@ impl Settings {
                 let names = CHAT_WIDTHS.map(|(name, _)| name);
                 self.chat_width = CHAT_WIDTHS.iter().find(|(name, _)| *name == value).map(|(_, wide)| *wide).ok_or_else(|| format!("chat-width is {}, not {value:?}", names.join(", ")))?;
             }
+            "chat-text-size" => {
+                let (least, most) = (CHAT_TEXT_SIZES.start(), CHAT_TEXT_SIZES.end());
+                self.chat_text_size = value.parse().ok().filter(|size| CHAT_TEXT_SIZES.contains(size)).ok_or_else(|| format!("chat-text-size is a whole number of points from {least} to {most}, not {value:?}"))?;
+            }
+            "send-with" => {
+                self.send_held = match value {
+                    "return" => false,
+                    _ if HELD_RETURN.contains(&value) => true,
+                    _ => return Err(format!("send-with is return or {}, not {value:?}", HELD_RETURN[0])),
+                };
+            }
             "return-while-working" => {
                 self.return_waits = match value {
                     "adds" => false,
@@ -475,6 +506,8 @@ impl Settings {
             "new-work-agent" => self.new_work_agent.clone_from(&now.new_work_agent),
             "new-work-place" => self.new_work_place.clone_from(&now.new_work_place),
             "chat-width" => self.chat_width = now.chat_width,
+            "chat-text-size" => self.chat_text_size = now.chat_text_size,
+            "send-with" => self.send_held = now.send_held,
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
@@ -518,6 +551,8 @@ impl fmt::Display for Settings {
         if self.new_work_agent.is_empty() { writeln!(f, "new-work-agent =")?; } else { writeln!(f, "new-work-agent = {}", self.new_work_agent)?; }
         if self.new_work_place.is_empty() { writeln!(f, "new-work-place =")?; } else { writeln!(f, "new-work-place = {}", self.new_work_place)?; }
         writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))?;
+        writeln!(f, "chat-text-size = {}", self.chat_text_size)?;
+        writeln!(f, "send-with = {}", send_with_name(self.send_held))?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
         write!(f, "{}", self.rings)?;
@@ -1064,6 +1099,34 @@ mod tests {
         }
         let (settings, told) = Settings::parse("sidebar-rows = tasks bots\n", &Settings::default());
         assert!(settings.sidebar_rows == [true, true] && told.len() == 1 && told[0].1.contains("pull-requests, tasks"), "{told:?}");
+    }
+
+    #[test]
+    fn a_chats_words_are_as_large_as_the_settings_say() {
+        assert_eq!(Settings::default().chat_text_size, 14);
+        let (settings, problems) = Settings::parse("chat-text-size = 18\n", &Settings::default());
+        assert!(problems.is_empty() && settings.chat_text_size == 18, "{problems:?}");
+        assert!(settings.to_string().contains("\nchat-text-size = 18\n"));
+        for size in ["10", "21", "14.5", "large"] {
+            let (kept, problems) = Settings::parse(&format!("chat-text-size = {size}\n"), &settings);
+            assert!(problems.len() == 1 && problems[0].1 == format!("chat-text-size is a whole number of points from 11 to 20, not {size:?}") && kept.chat_text_size == 18, "{problems:?}");
+        }
+    }
+
+    #[test]
+    fn return_sends_until_it_is_set_to_need_command_held() {
+        assert!(!Settings::default().send_held);
+        assert!(Settings::default().to_string().contains("\nsend-with = return\n"));
+        let own = if cfg!(target_os = "linux") { "control-return" } else { "command-return" };
+        // A file of the other kind of computer says the same.
+        for name in ["command-return", "control-return"] {
+            let (settings, problems) = Settings::parse(&format!("send-with = {name}\n"), &Settings::default());
+            assert!(problems.is_empty() && settings.send_held, "{problems:?}");
+            assert!(settings.to_string().contains(&format!("\nsend-with = {own}\n")));
+            let (kept, problems) = Settings::parse("send-with = space\n", &settings);
+            assert!(problems.len() == 1 && problems[0].1 == format!("send-with is return or {own}, not \"space\"") && kept.send_held, "{problems:?}");
+            assert!(!Settings::parse("send-with = return\n", &settings).0.send_held);
+        }
     }
 
     #[test]

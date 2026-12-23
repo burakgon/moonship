@@ -52,10 +52,13 @@ pub struct Row {
     /// What the place's handler asks for, where it reads the table.
     pub act: &'static str,
     pub over: Over,
+    /// Whether it is so only while ⌘Return sends what is written in a chat,
+    /// or only while Return does, as Settings say.
+    pub held: Option<bool>,
 }
 
 const fn row(mac: &'static [K], does: &'static str) -> Row {
-    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No }
+    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No, held: None }
 }
 
 impl Row {
@@ -82,6 +85,21 @@ impl Row {
     const fn over(mut self, over: Over) -> Row {
         self.over = over;
         self
+    }
+    /// Only while Return sends.
+    const fn return_sends(mut self) -> Row {
+        self.held = Some(false);
+        self
+    }
+    /// Only while ⌘Return sends.
+    const fn command_return_sends(mut self) -> Row {
+        self.held = Some(true);
+        self
+    }
+
+    /// Whether it is so now, by the key that sends.
+    pub fn stands(&self) -> bool {
+        self.held.is_none_or(|held| held == super::talk::send_held())
     }
 
     /// The keys on this computer, as a menu names them: none where it has
@@ -226,9 +244,11 @@ pub static PLACES: [Place; 36] = [
         name: "The chat's field",
         source: Source::Copied("app/talk/writing.rs (key), app/talk/panels/mod.rs (key)"),
         rows: &[
-            row(&[RET], "Send; while the agent works, wait its turn or go at once, as Settings say"),
-            row(&[k(RETURN, SHIFT)], "Begin a new line"),
-            row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl(),
+            row(&[RET], "Send; while the agent works, wait its turn or go at once, as Settings say").return_sends(),
+            row(&[k(RETURN, SHIFT)], "Begin a new line").return_sends(),
+            row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl().return_sends(),
+            row(&[k(RETURN, COMMAND)], "Send; while the agent works, wait its turn or go at once, as Settings say").ctrl().command_return_sends(),
+            row(&[RET, k(RETURN, SHIFT)], "Begin a new line").command_return_sends(),
             row(&[ESC], "Close the menu, put back the message being changed or the one brought back"),
             row(&[ESC], "Stop the agent; what is written stays").when("while it works"),
             row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask Before Edits, Accept Edits, Plan First, Auto").when("where the agent has them"),
@@ -282,7 +302,8 @@ pub static PLACES: [Place; 36] = [
         source: Source::Copied("app/talk/panels/mod.rs (key), app/talk/panels/mod.rs (begins)"),
         rows: &[
             row(&[k("!", 0)], "Make the field a line to run in the workspace").when("typed first in the empty field"),
-            row(&[RET], "Run the line"),
+            row(&[RET], "Run the line").return_sends(),
+            row(&[k(RETURN, COMMAND)], "Run the line").ctrl().command_return_sends(),
             row(&[ESC], "Make it words again").when("before it runs"),
             row(&[ESC], "Stop the line that runs").when("with nothing written, in Claude Code"),
         ],
@@ -292,15 +313,19 @@ pub static PLACES: [Place; 36] = [
         name: "A card that asks",
         source: Source::Copied("app/talk/asking.rs (card_key), app/talk/question.rs (question_key)"),
         rows: &[
-            row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl(),
+            row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl().return_sends(),
+            row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow, with nothing written").ctrl().command_return_sends(),
             row(&[k(RETURN, COMMAND | OPTION)], "Always Allow").when("when it asks to allow").ctrl(),
             row(&[ESC], "Don't Allow").when("when it asks to allow, with nothing written"),
-            row(&[RET], "Send the words written instead of an answer").when("when it asks to allow"),
+            row(&[RET], "Send the words written instead of an answer").when("when it asks to allow").return_sends(),
+            row(&[k(RETURN, COMMAND)], "Send the words written instead of an answer").when("when it asks to allow").ctrl().command_return_sends(),
             row(&ARROWS, "Go through the choices").when("on a question"),
             row(&[k(SPACE, 0)], "Choose the one in focus, or begin your own words").when("on a question"),
             row(&[k("1", 0), k("2", 0), k("3", 0), k("4", 0)], "Choose by its number").when("on a question"),
             row(&[RET], "Answer").when("on a question"),
-            row(&[k(RETURN, SHIFT)], "Begin a new line").when("in your own words"),
+            row(&[k(RETURN, COMMAND)], "Answer").when("in your own words").ctrl().command_return_sends(),
+            row(&[k(RETURN, SHIFT)], "Begin a new line").when("in your own words").return_sends(),
+            row(&[RET, k(RETURN, SHIFT)], "Begin a new line").when("in your own words").command_return_sends(),
             row(&[ESC], "Leave your own words, or skip the question").when("on a question"),
         ],
     },
@@ -638,7 +663,9 @@ pub static PLACES: [Place; 36] = [
         source: Source::Copied("app/voice/mod.rs (key)"),
         rows: &[
             row(&[k(SPACE, COMMAND | SHIFT)], "Hold to listen until let go; press to listen until pressed again").mac_only().over(Over::Same("Talk")),
-            row(&[RET], "Finish, and press Return once the words are in").when("while listening").mac_only(),
+            row(&[RET], "Finish, and send once the words are in").when("while listening").mac_only().return_sends(),
+            row(&[k(RETURN, COMMAND)], "Finish, and send once the words are in").when("while listening").mac_only().command_return_sends(),
+            row(&[RET], "Finish; the words wait in the field").when("while listening").mac_only().command_return_sends(),
             row(&[ESC], "Throw away what was said").when("while listening").mac_only(),
         ],
     },

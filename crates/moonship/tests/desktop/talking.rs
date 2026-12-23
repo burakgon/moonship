@@ -6,7 +6,7 @@ use super::*;
 
 /// A conversation with one finished turn: steps, a diff and an answer in
 /// Markdown.
-const DONE: &str = r#"{"agent":"claude","name":"Claude Code"}
+pub(super) const DONE: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer","compact","clear"],"form":"chat"}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Skip the frames nothing changed in","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done","files":4,"add":42,"del":7},{"id":"i3","kind":"step","turn":"i2","verb":"read","title":"Read","what":"src/render.rs","state":"done"},{"id":"i4","kind":"step","turn":"i2","verb":"edit","title":"Edited","what":"src/render.rs","state":"done","add":14,"del":3,"diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -114,3 +114,5 @@\n     pub fn draw(&mut self) -> Frame {\n+        let mut dirty = false;\n+        if !dirty { return self.last.clone(); }\n         let frame = self.compose();\n"},{"id":"i5","kind":"text","turn":"i2","text":"Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.\n\nSee [the notes](https://example.com/notes)."}]}
 "#;
@@ -725,7 +725,7 @@ fn what_is_in_view_stays_while_the_panel_opens_and_the_window_narrows_as_an_answ
 }
 
 /// A turn that works, until it is stopped.
-const RUNNING: &str = r#"{"agent":"claude","name":"Claude Code"}
+pub(super) const RUNNING: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer"],"form":"chat","options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5"}]},{"id":"mode","name":"Mode","value":"default","shown":"Ask before edits","choices":[{"id":"default","name":"Ask before edits"},{"id":"plan","name":"Plan first"}]}]}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Go on with the bench","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"step","turn":"i2","verb":"run","title":"Running","what":"cargo bench","state":"doing"}]}
 {"after":60000,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Done."}]}
@@ -733,7 +733,7 @@ const RUNNING: &str = r#"{"agent":"claude","name":"Claude Code"}
 
 /// A key as a keyboard sends it: its code, what is held, and what it types
 /// with them, alone and with Shift.
-fn press(app: &mut App, code: u16, held: usize, typed: [&str; 3]) {
+pub(super) fn press(app: &mut App, code: u16, held: usize, typed: [&str; 3]) {
     for line in pressed(code, held, typed) {
         app.ask(&line);
     }
@@ -746,14 +746,14 @@ fn pressed(code: u16, held: usize, typed: [&str; 3]) -> [String; 2] {
     ["down", "up"].map(|kind| format!("key {kind} {code:x} {held:x} {a} {b} {c}"))
 }
 
-const COMMAND: usize = 1 << 20;
-const SHIFT: usize = 1 << 17;
-const OPTION: usize = 1 << 19;
+pub(super) const COMMAND: usize = 1 << 20;
+pub(super) const SHIFT: usize = 1 << 17;
+pub(super) const OPTION: usize = 1 << 19;
 const CONTROL: usize = 1 << 18;
 /// ⌘ as the field takes it on this system: Ctrl on Linux.
 const PRIMARY: usize = if cfg!(target_os = "linux") { CONTROL } else { COMMAND };
 
-fn composer(app: &mut App) -> String {
+pub(super) fn composer(app: &mut App) -> String {
     let scene = app.scene();
     written(&scene).unwrap_or_else(|| panic!("no composer: {scene}"))
 }
@@ -2110,7 +2110,7 @@ fn the_model_is_chosen_in_the_picker_over_its_chip_and_the_mode_in_a_menu_of_the
 }
 
 /// A turn that asks to run a command, after a moment, and holds there.
-fn approval(after: u64) -> String {
+pub(super) fn approval(after: u64) -> String {
     format!(
         r#"{{"agent":"claude","name":"Claude Code"}}
 {{"after":0,"state":{{"can":["stop","queue","steer"],"form":"chat"}}}}
@@ -2121,7 +2121,7 @@ fn approval(after: u64) -> String {
     )
 }
 
-fn answer_of(host: &Client, id: &str, ask: &str) -> Option<String> {
+pub(super) fn answer_of(host: &Client, id: &str, ask: &str) -> Option<String> {
     let read = host.ok(&["chat", "read", id, "--json"]);
     let line = read.lines().find(|l| l.contains(&format!(r#""id":"{ask}""#)))?.to_owned();
     line.contains(r#""state":"answered""#).then_some(line)
@@ -2659,7 +2659,7 @@ fn answer(app: &mut App, words: &str, title: &str) {
 /// Waits until a yes to the approval `id` counts: only once what it allows
 /// was drawn to its end, and a card that came unguarded stands in the scene a
 /// frame before it is drawn.
-fn takes_a_yes(app: &mut App, id: &str) {
+pub(super) fn takes_a_yes(app: &mut App, id: &str) {
     until(|| app.scene().lines().any(|l| l.starts_with(&format!("talk-code {id} ")) && l.contains(" seen true ")));
 }
 

@@ -421,7 +421,7 @@ impl ShortcutsPage {
                 .rows
                 .iter()
                 .enumerate()
-                .filter(|(_, row)| !row.keys().is_empty())
+                .filter(|(_, row)| row.stands() && !row.keys().is_empty())
                 .filter(|(_, row)| match &self.found {
                     Some(chord) => row.keys().iter().any(|key| key == chord),
                     None => Self::key_found_by(place, row, &words),

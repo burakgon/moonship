@@ -267,7 +267,7 @@ The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Ch
 _Avoid_: ACP server (for the agent)
 
 **Command line** (in a chat):
-A line that runs in the workspace, as the Agent's own program runs one, in every **Chat** whose Agent can run a line: `!` typed as the first key in the empty field makes the field one, and it says so before Return. Only a key press makes one: words that begin with `!` and come pasted, dictated, queued or handed over are words. In Pi, `!!` runs it without the Agent reading what it printed.
+A line that runs in the workspace, as the Agent's own program runs one, in every **Chat** whose Agent can run a line: `!` typed as the first key in the empty field makes the field one, and it says so before it runs. Only a key press makes one: words that begin with `!` and come pasted, dictated, queued or handed over are words. In Pi, `!!` runs it without the Agent reading what it printed.
 _Avoid_: shell escape, bang command
 
 **Panel** (of a chat):

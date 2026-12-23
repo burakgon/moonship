@@ -71,6 +71,8 @@ mod return_to_work;
 mod search;
 #[path = "scheduling.rs"]
 mod scheduling;
+#[path = "send_key.rs"]
+mod send_key;
 #[path = "servers.rs"]
 mod servers;
 #[path = "shipping.rs"]

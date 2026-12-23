@@ -22,6 +22,7 @@ use super::{
     renderer::{Align, Mark},
     rings::{AFTER, RINGS, WAYS, after_words, quiet_words, ring_name},
     sidebar::{Rect, named::Page as NamedPage},
+    talk,
     text_field::{TextField, visible},
     theme::{self, Theme, scale},
     updater::Mode,
@@ -83,7 +84,9 @@ pub enum Part {
     ChatWidth,
     /// How much of an agent's work a chat shows.
     Steps,
-    /// What Return does in a chat while its agent works.
+    /// The key that sends in a chat: Return, or Return with ⌘ held.
+    SendWith,
+    /// What a message sent while its agent works does.
     Return,
     /// Whether a chat its plan stopped goes on when the plan starts anew.
     GoOn,
@@ -235,6 +238,7 @@ enum Row {
     AgentUpdates,
     ChatWidth,
     Steps,
+    SendWith,
     Return,
     GoOn,
     Writer,
@@ -406,7 +410,7 @@ impl Section {
             Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::TalkKey]),
@@ -575,7 +579,8 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
             Row::Steps => "Chats show",
-            Row::Return => "Return while an agent works",
+            Row::SendWith => "Send with",
+            Row::Return => "While an agent works, a message",
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
@@ -637,6 +642,7 @@ impl Row {
             Row::OpenAs => "chat terminal open as conversation agent",
             Row::ChatWidth => "chat width wide narrow column messages reading line length",
             Row::Steps => "chat steps tools tool calls work hide show messages only collapse",
+            Row::SendWith => "send key return enter command control cmd ctrl newline new line",
             Row::Return => "return enter send queue wait turn steer while working busy",
             Row::GoOn => "continue reset plan limit quota go on resume stopped",
             Row::Shortcuts => "keys keyboard shortcuts keybindings bindings hotkeys commands",
@@ -676,7 +682,7 @@ impl Row {
         match self {
             Row::Ring(at) => RINGS.get(usize::from(at)).map_or_else(String::new, |(kind, _)| ring_name(*kind).to_owned()),
             Row::Sidebar(at) => settings::SIDEBAR_ROWS.get(usize::from(at)).map_or_else(String::new, |row| format!("sidebar-{row}")),
-            _ => self.label().to_lowercase().replace('\'', "").replace(' ', "-"),
+            _ => self.label().to_lowercase().replace(['\'', ','], "").replace(' ', "-"),
         }
     }
 
@@ -706,7 +712,8 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
-            Row::Return => return_line(settings.return_waits),
+            Row::SendWith => send_with_line(settings.send_held).into(),
+            Row::Return => return_line(settings.return_waits, settings.send_held),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
             Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
@@ -750,7 +757,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Skill | Row::Theme | Row::Bar | Row::Folder | Row::GoOn | Row::Merged | Row::Voice | Row::Words)
+        matches!(self, Row::Skill | Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Merged | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -813,6 +820,7 @@ impl Row {
             "writer" => Row::Writer,
             "pull-watch" => Row::PullWatch,
             "pull-tell" => Row::PullTell,
+            "send-with" => Row::SendWith,
             "return-while-working" => Row::Return,
             "keybind" => Row::Shortcuts,
             "ghostty-keys" => Row::Ghostty,
@@ -858,6 +866,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::ChatWidth => Row::ChatWidth,
             Part::Steps => Row::Steps,
+            Part::SendWith => Row::SendWith,
             Part::Return => Row::Return,
             Part::GoOn => Row::GoOn,
             Part::Writer => Row::Writer,
@@ -1077,7 +1086,8 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::OpenAs => open_as_line(value == "chat").into(),
         Part::Option => option_line(settings::OPTION_KEYS.iter().find(|(_, name)| *name == value)?.0),
         Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
-        Part::Return => return_line(value == "waits"),
+        Part::SendWith => send_with_line(value != settings::send_with_name(false)).into(),
+        Part::Return => return_line(value == "waits", talk::send_held()),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
         Part::Dark => match value.rsplit('/').next()? {
@@ -1177,8 +1187,8 @@ fn voice_line(row: Row, settings: &Settings) -> String {
             None => "Only languages this Mac recognizes by itself are listed. Add one in System Settings, Keyboard, Dictation.".into(),
         },
         Row::TalkKey => voice.key.line().into(),
-        Row::Sends if voice.sends => "Return is pressed for you once your words are in a chat or on the New Work page. Never in a Terminal.".into(),
-        Row::Sends => "Your words wait in the field for you to read and send. Return while you talk stops and sends them.".into(),
+        Row::Sends if voice.sends => "What you said is sent once it stands in a chat, or starts the new work. Never in a Terminal.".into(),
+        Row::Sends => format!("Your words wait in the field for you to read and send. {} while you talk stops and sends them.", talk::key_named(settings.send_held)),
         Row::Silence if voice.silence == 0 => "Listening goes on until you stop it.".into(),
         Row::Silence => "Talking you started with a press stops after this long without a word. A hold never does.".into(),
         _ => "Names and words to hear as you write them, a comma between each. Project and workspace names are known already.".into(),
@@ -1209,14 +1219,29 @@ fn language_label(id: &str) -> String {
     crate::app::voice::known().languages.iter().flatten().find(|l| l.id == id).map_or_else(|| id.to_owned(), |l| l.name.clone())
 }
 
-/// What Return does in a chat while its agent works, as the menu says it.
+/// What each key does in a chat, by the one that sends.
+fn send_with_line(held: bool) -> &'static str {
+    match held {
+        false if cfg!(target_os = "linux") => "Return sends, Shift+Return makes a new line.",
+        false => "Return sends, ⇧Return makes a new line.",
+        true if cfg!(target_os = "linux") => "Return makes a new line, Ctrl+Return sends.",
+        true => "Return makes a new line, ⌘Return sends.",
+    }
+}
+
+/// What a message sent while its agent works does, as the menu says it.
 fn return_label(waits: bool) -> &'static str {
     if waits { "Waits its turn" } else { "Adds to its turn" }
 }
 
-/// What Return does while an agent works, in a sentence.
-fn return_line(waits: bool) -> String {
-    let other = if cfg!(target_os = "linux") { "Ctrl+↩" } else { "⌘↩" };
+/// The same in a sentence, with what does the other: ⌘Return, or its button
+/// alone where ⌘Return is what sends.
+fn return_line(waits: bool, held: bool) -> String {
+    let other = match held {
+        true if waits => "Send Now",
+        true => "Queue",
+        false => talk::key_signed(true),
+    };
     if waits {
         format!("A message written while the agent works waits until it is done; {other} adds it to what it does now.")
     } else {
@@ -1287,7 +1312,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1796,6 +1821,10 @@ impl SettingsScreen {
             Part::PullTell => PULL_TELL.into_iter().map(|(value, name)| (name.to_owned(), value == settings.pull_tell, "pull-tell", value.to_owned())).collect(),
             Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
             Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
+            Part::SendWith => [false, true]
+                .into_iter()
+                .map(|held| (talk::key_named(held).to_owned(), held == settings.send_held, "send-with", settings::send_with_name(held).to_owned()))
+                .collect(),
             Part::Return => [(false, "adds"), (true, "waits")]
                 .into_iter()
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
@@ -1925,6 +1954,7 @@ impl SettingsScreen {
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
             Part::Section(section) => section.title().into(),
+            Part::SendWith => talk::key_named(settings.send_held).into(),
             Part::Return => return_label(settings.return_waits).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),
@@ -2180,6 +2210,7 @@ impl SettingsScreen {
                     Row::Shortcuts => controls.push(button(Part::Shortcuts)),
                     Row::Browser => controls.push(button(Part::Browser)),
                     Row::Projects => controls.push(button(Part::Projects)),
+                    Row::SendWith => controls.push(pop(Part::SendWith)),
                     Row::Return => controls.push(pop(Part::Return)),
                     Row::Language => controls.push(pop(Part::Language)),
                     Row::TalkKey => controls.push(pop(Part::TalkKey)),
@@ -2387,6 +2418,7 @@ impl SettingsScreen {
                     Row::ChatWidth => vec![Part::ChatWidth],
                     Row::Steps => vec![Part::Steps],
                     Row::PullTell => vec![Part::PullTell],
+                    Row::SendWith => vec![Part::SendWith],
                     Row::Return => vec![Part::Return],
                     Row::GoOn => vec![Part::GoOn],
                     Row::Shortcuts => vec![Part::Shortcuts],
@@ -3298,6 +3330,7 @@ impl SettingsScreen {
                 Part::Computers => "computers".to_owned(),
                 Part::CheckUpdates => "check-for-updates".to_owned(),
                 Part::Licences => "licences".to_owned(),
+                Part::SendWith => "send-with".to_owned(),
                 Part::Return => "return-while-working".to_owned(),
                 Part::GoOn => "go-on-at-reset".to_owned(),
                 Part::Shortcuts => "shortcuts".to_owned(),
@@ -3861,6 +3894,43 @@ mod tests {
         assert!(!general.heads.iter().any(|(name, _)| *name == "Updates"));
         let git = on(Section::Git).form(&now(&settings), (1360, 3000), 1.);
         assert!(git.feet.is_empty());
+    }
+
+    /// Which key sends is chosen in a chat's settings, said once under them,
+    /// and every sentence there that names a key names the one chosen.
+    #[test]
+    fn the_key_that_sends_is_chosen_and_each_sentence_names_it() {
+        let (command, sign) = if cfg!(target_os = "linux") { ("Ctrl+Return", "Ctrl+↩") } else { ("⌘Return", "⌘↩") };
+        let card = on(Section::Chat);
+        for held in [false, true] {
+            let settings = Settings { send_held: held, ..Settings::default() };
+            let form = card.form(&now(&settings), (1360, 3000), 1.);
+            let rows: Vec<Row> = form.rows.iter().map(|laid| laid.row).collect();
+            assert!(rows.starts_with(&[Row::Steps, Row::SendWith, Row::Return]), "{rows:?}");
+            let said = |row: Row| form.feet.iter().find(|(_, of, _)| *of == row).map(|(.., lines)| lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" "));
+            let line = said(Row::SendWith).unwrap();
+            assert_eq!(line, if held { format!("Return makes a new line, {command} sends.") } else { format!("Return sends, {} makes a new line.", if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" }) });
+            assert_eq!(SettingsScreen::shows(Part::SendWith, &now(&settings)), if held { command } else { "Return" });
+            // Its menu ticks it, and each choice says the same in it.
+            let choices = SettingsScreen::new().menu(Part::SendWith, &now(&settings));
+            assert_eq!(choices.iter().map(|(title, holds, name, _)| (title.as_str(), *holds, *name)).collect::<Vec<_>>(), [("Return", !held, "send-with"), (command, held, "send-with")]);
+            assert_eq!(choices.iter().find(|(_, holds, ..)| *holds).and_then(|(.., value)| choice_line(Part::SendWith, value)), Some(line));
+            // What does the other while the agent works: that key, or its
+            // button where the key sends.
+            for (waits, button) in [(false, "Queue"), (true, "Send Now")] {
+                let line = return_line(waits, held);
+                assert!(line.contains(&format!("; {} ", if held { button } else { sign })), "{line}");
+            }
+            assert!(Row::Sends.line(&settings).unwrap().contains(&format!(" {} while you talk stops and sends them.", if held { command } else { "Return" })));
+        }
+        // Found by what one would type for it.
+        let settings = Settings::default();
+        let mut card = on(Section::General);
+        for words in ["send with", "return", "new line", "enter"] {
+            card.query = TextField::new(words.into(), false);
+            assert!(card.results(&settings).contains(&Row::SendWith), "{words}");
+        }
+        assert_eq!((Row::named("send-with"), Row::Return.word().as_str()), (Some(Row::SendWith), "while-an-agent-works-a-message"));
     }
 
     #[test]

@@ -1430,7 +1430,8 @@ mod tests {
             for place in &place_keys::PLACES {
                 let keys = |row: &place_keys::Row| if mac { row.mac_keys() } else { row.keys() };
                 for (at, row) in place.rows.iter().enumerate() {
-                    for other in &place.rows[at + 1..] {
+                    // Two that never stand together share what they like.
+                    for other in place.rows[at + 1..].iter().filter(|other| row.held.is_none() || other.held.is_none() || row.held == other.held) {
                         if row.when == other.when && keys(row).iter().any(|key| keys(other).contains(key)) {
                             both.push(format!("{}: {} and {}", place.word, row.does, other.does));
                         }

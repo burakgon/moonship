@@ -206,7 +206,7 @@ impl Talk {
             }
             let Some(id) = card.id.as_deref() else {
                 // The place the one being changed goes back to.
-                let words = "Being changed in the field. Return puts it back here, Esc as it was.";
+                let words = &format!("Being changed in the field. {} puts it back here, Esc as it was.", super::sending::send_key());
                 let w = px((text::wide(Style::Body, words) + 28.).min(widest));
                 let r = Rect { x: right - w, y, width: w, height: px(BUBBLE) };
                 dashed(p, r, tint(t.accent(), 0xa0), tint(t.background, 0xff));

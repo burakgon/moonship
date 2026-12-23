@@ -28,6 +28,7 @@ mod question;
 mod reading;
 pub(crate) mod under;
 mod queue;
+mod sending;
 mod sent;
 pub(crate) mod slash;
 pub(crate) mod takeback;
@@ -36,6 +37,9 @@ mod view;
 mod writing;
 pub(crate) mod panels;
 
+pub(super) use sending::{key_named, key_signed, send_held, send_key, send_sign, sends, set_send_held};
+#[cfg(test)]
+pub(super) use sending::ByCommandReturn;
 pub(super) use view::set_widest;
 
 use crate::app::{
@@ -645,7 +649,7 @@ impl Talks {
                             (Some(composer::Press::Plus), _) if talk.helper() => Some(if talk.dock.folded { "Add a file’s path, choose what the Helper may do" } else { "Add a file’s path" }.to_owned()),
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
                             (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
-                            (Some(composer::Press::Send), _) => Some(if cfg!(target_os = "linux") { "Send (Return)" } else { "Send (↩)" }.to_owned()),
+                            (Some(composer::Press::Send), _) => Some(format!("Send ({})", if cfg!(target_os = "linux") { send_key() } else { send_sign() })),
                             (Some(composer::Press::Stop), _) => Some("Stop (Esc)".to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
