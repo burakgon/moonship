@@ -19,6 +19,7 @@ mod going_on;
 mod there;
 pub use there::STAYED;
 mod times;
+mod unplanned;
 
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
@@ -227,6 +228,8 @@ pub struct Talk {
     /// The stop asked has not ended the turn in `STOP_GRACE`.
     stuck: bool,
     keys: VecDeque<(String, String)>,
+    /// The last request to plan first, for the words sent right behind it.
+    plan: Option<unplanned::PlanAsked>,
     /// Each send's key, by the user item it made.
     sends: HashMap<String, String>,
     uploads: Vec<Upload>,
@@ -407,6 +410,7 @@ impl Talk {
             stopping: None,
             stuck: false,
             keys: VecDeque::new(),
+            plan: None,
             sends: HashMap::new(),
             uploads: Vec::new(),
             files: None,
@@ -1345,7 +1349,12 @@ impl Talk {
                 }
                 let _ = self.journal.append(&change.text(), true);
             }
-            Event::Answer(key, result) => self.later.answer(&key, result),
+            Event::Answer(key, result) => {
+                if let Err(refusal) = &result {
+                    self.plan_refused(&key, &refusal.why);
+                }
+                self.later.answer(&key, result);
+            }
             // The program's own, which asked for it (`host::takeback`).
             Event::Copied(_) | Event::Opened(_) => {}
         }
@@ -1444,10 +1453,7 @@ impl Talk {
         let mut lines = Vec::new();
         for (key, line, keep) in self.later.take() {
             if keep {
-                self.keys.push_back((key.clone(), line.clone()));
-                if self.keys.len() > KEYS {
-                    self.keys.pop_front();
-                }
+                self.remember(key.clone(), line.clone());
             }
             lines.push((key, line));
         }
@@ -1715,6 +1721,9 @@ impl Talk {
         }
         let what = request.str("do").unwrap_or_default();
         let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
+        if what == "option" {
+            self.asked_to_plan(who, &key, request);
+        }
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
             Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
@@ -1813,14 +1822,20 @@ impl Talk {
                 answer
             }
             Ok(_) => J::obj().with("re", key.as_str()).with("ok", true),
-            Err(error) => J::obj().with("re", key.as_str()).with("error", error),
+            Err(error) => {
+                self.plan_refused(&key, &error);
+                J::obj().with("re", key.as_str()).with("error", error)
+            }
         }
         .text();
-        if !reads {
-            self.keys.push_back((key, answer.clone()));
-            if self.keys.len() > KEYS {
-                self.keys.pop_front();
-            }
+        if reads { answer } else { self.remember(key, answer) }
+    }
+
+    /// Keeps `answer` for the request with `key`, should it be asked again.
+    fn remember(&mut self, key: String, answer: String) -> String {
+        self.keys.push_back((key, answer.clone()));
+        if self.keys.len() > KEYS {
+            self.keys.pop_front();
         }
         answer
     }
@@ -2593,6 +2608,57 @@ mod tests {
         assert_eq!(t.request(&person(), &request(r#"{"key":"k3","do":"compact"}"#), &mut d), "");
         t.apply(Event::Answer("k3".into(), Ok(J::obj())), &mut d);
         assert_eq!((t.take_later(), d.asked.len()), (vec![("k3".to_owned(), r#"{"re":"k3","ok":true}"#.to_owned())], 2));
+    }
+
+    /// A window of before has the agent plan and says the words to plan right
+    /// behind: refused the first, they would be worked on as they stand.
+    #[test]
+    fn a_message_right_behind_a_refused_plan_is_refused_for_the_same_reason() {
+        const WORKS: &str = "It works now: stop it first.";
+        // As the host does for a window.
+        let ask = |t: &mut Tried, d: &mut Taker, who: &Who, line: &str| {
+            let line = request(line);
+            let behind = (line.str("do") == Some("send")).then(|| t.unplanned(who, line.str("key").unwrap())).flatten();
+            J::parse(&behind.unwrap_or_else(|| t.request(who, &line, d)))
+        };
+        let plan = r#"{"key":"k1","do":"option","id":"mode","value":"plan"}"#;
+        let send = |n: u32| format!(r#"{{"key":"s{n}","do":"send","text":"fix the tests"}}"#);
+        // Refused at once, and by the program a moment later.
+        for moment in [false, true] {
+            let begin = || {
+                let (mut t, d) = (talk("unplanned"), Taker { moment, ..Taker::default() });
+                t.told.set("options", request(&format!(r#"[{{"id":"mode","choices":[{{"id":"plan","plan":true{}}},{{"id":"full"}}]}}]"#, if moment { String::new() } else { format!(r#","why":"{WORKS}""#) })));
+                (t, d)
+            };
+            let refuse = |t: &mut Tried, d: &mut Taker, line: &str| {
+                ask(t, d, &person(), line);
+                if moment {
+                    t.apply(Event::Answer("k1".into(), Err(WORKS.into())), d);
+                    t.take_later();
+                }
+            };
+            let (mut t, mut d) = begin();
+            refuse(&mut t, &mut d, plan);
+            // Another's message is none of it.
+            let other = Who { inside: false, by: "studio".into() };
+            assert!(ask(&mut t, &mut d, &other, &send(1)).unwrap().flag("ok"), "{moment}");
+            let refused = ask(&mut t, &mut d, &person(), &send(2)).unwrap();
+            assert_eq!((refused.str("error"), d.sent.len()), (Some(WORKS), 1), "{moment}");
+            // The same key has the same answer, and the next message goes.
+            assert_eq!(ask(&mut t, &mut d, &person(), &send(2)).unwrap().str("error"), Some(WORKS));
+            assert!(ask(&mut t, &mut d, &person(), &send(3)).unwrap().flag("ok"));
+            // One sent later is not the one it was for, and other choices have
+            // none.
+            let (mut t, mut d) = begin();
+            refuse(&mut t, &mut d, plan);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(ask(&mut t, &mut d, &person(), &send(4)).unwrap().flag("ok"), "{moment}");
+            if moment {
+                refuse(&mut t, &mut d, &plan.replace("k1", "k2").replace(r#""plan""#, r#""full""#));
+                t.apply(Event::Answer("k2".into(), Err(WORKS.into())), &mut d);
+                assert!(ask(&mut t, &mut d, &person(), &send(5)).unwrap().flag("ok"));
+            }
+        }
     }
 
     /// Every message the person did not write says who sent it, and none

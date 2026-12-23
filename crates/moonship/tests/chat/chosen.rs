@@ -223,6 +223,28 @@ fn nothing_is_chosen_while_claude_code_works_or_asks_and_its_question_is_never_a
     assert!(!logged.contains("allowed") && !logged.contains("mode ") && !logged.contains("esc") && !logged.contains("took"), "{logged}");
 }
 
+/// A window of before says `/plan` with words as two requests at once: they
+/// are not worked on unplanned, and stand in its field again. A phone waits
+/// for the first, and what it sends next is another message.
+#[test]
+fn words_that_a_window_of_before_sends_right_behind_a_refused_plan_are_refused_with_it() {
+    let ms = agents();
+    let (id, mut phone) = opened(&ms);
+    let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"mac 0.37.0","by":"Mac","last":0}"#);
+    say(&ms, &id, "status working", "told", 1);
+    for (client, words, refused) in [(&mut window, "to be planned", 2), (&mut phone, "of its own", 1)] {
+        client.until(|l| l.contains(r#""phase":"working""#));
+        let plan = format!(r#"{{"key":"plan-{refused}","do":"option","id":"mode","value":"plan"}}"#);
+        client.say(&format!(r#"{plan}{}{{"key":"words-{refused}","do":"send","text":"{words}","files":[],"when":"now"}}"#, '\n'));
+        let answers = client.until(|l| l.contains(&format!(r#""re":"words-{refused}""#))).join("\n");
+        assert_eq!(answers.matches(r#""error":"It works now: stop it first.""#).count(), refused, "{words}: {answers}");
+    }
+    phone.until(|l| l.contains(r#""key":"words-1","state":"sent""#));
+    let arrived = || std::fs::read_to_string(ms.dir.join("home/said")).unwrap();
+    super::files::soon(|| arrived().contains("of its own"), "the phone's message did not arrive");
+    assert!(!arrived().contains("to be planned"), "{}", arrived());
+}
+
 #[test]
 fn a_list_that_is_not_as_moonship_knows_it_is_left_and_a_second_question_is_answered() {
     let ms = agents();

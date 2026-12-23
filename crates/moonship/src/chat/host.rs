@@ -115,6 +115,8 @@ struct Client {
     older: bool,
     /// It said itself that it speaks for a program: nothing takes it back.
     declared: bool,
+    /// It said itself that it is a window.
+    window: bool,
     writing: bool,
 }
 
@@ -792,7 +794,7 @@ impl Host {
             }
             let who = Who { inside, by: named.clone().unwrap_or_default() };
             let (unsure, older) = (!told.lasting(), judged == crate::who::Who::Older);
-            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, said: String::new(), peer: pid, unsure, older, declared: false, writing: false });
+            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, said: String::new(), peer: pid, unsure, older, declared: false, window: false, writing: false });
         }
     }
 
@@ -901,7 +903,9 @@ impl Host {
                 }
             }
             if ready {
-                let answer = if let Some(answer) = self.takeback(fd, &value, &who) {
+                let answer = if let Some(answer) = self.unplanned(fd, &value, &who) {
+                    Some(answer)
+                } else if let Some(answer) = self.takeback(fd, &value, &who) {
                     answer
                 } else if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
                     Some(self.form(&value))
@@ -936,6 +940,15 @@ impl Host {
         }
     }
 
+    /// The answer to words that were to be planned, where a window of before
+    /// sends them right behind a `/plan` that was refused to it.
+    fn unplanned(&mut self, fd: RawFd, request: &J, who: &Who) -> Option<String> {
+        if request.str("do") != Some("send") || !self.clients.get(&fd)?.window {
+            return None;
+        }
+        self.talk.unplanned(who, request.str("key").filter(|key| super::talk::valid_key(key))?)
+    }
+
     /// The first line a client sends, answered with its first part.
     fn hello(&mut self, fd: RawFd, hello: &J) {
         if hello.num("hello").is_none() {
@@ -952,6 +965,7 @@ impl Host {
         // A program in a Terminal is named by its Terminal, never as it says.
         client.who.by = client.named.clone().unwrap_or_else(|| by.clone());
         client.said = by;
+        client.window = hello.str("app").is_some_and(|app| app.starts_with("mac ") || app.starts_with("linux "));
         for line in lines {
             client.outbox.extend_from_slice(line.as_bytes());
             client.outbox.push(b'\n');
