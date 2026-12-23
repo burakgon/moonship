@@ -2560,7 +2560,8 @@ fn the_page_takes_the_main_area_of_its_project_and_esc_gives_the_terminal_back()
     assert!(tab[0] + tab[2] <= own[0] && scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")), "{scene}");
     assert!(scene.lines().any(|l| l.starts_with("tab 1 ") && l.contains(" back ")) && !scene.contains("\nbutton split "), "{scene}");
     assert!(app.row("local.Orbit").unwrap().front && !scene.contains("\nnew-workspace-lit "), "{scene}");
-    assert_eq!(app.ask("window-title").trim(), "ok New Work");
+    // The system hears of the title with the next frame.
+    until(|| app.ask("window-title").trim() == "ok New Work");
     // The panel is closed at first, whatever it was beside the Terminal;
     // its button opens it on the project's changes, with no Terminal asked.
     assert!(!scene.contains("\npanel right ") && scene.contains("\nbutton panel "), "{scene}");
