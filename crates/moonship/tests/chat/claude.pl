@@ -603,6 +603,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if ($key eq "\r" && delete $told_to{dull}) { logged('not taken'); next }
             $asked->($key); next
         }
+        # Told `early`, it drops the next key, as one that comes right as its
+        # question does.
+        if ($menu ne '' && delete $told_to{early}) { logged("dropped $key"); next }
         if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
         # Return, too, chooses in the list, and for good.
         if ($sure) { if ($key =~ /[\r\n1]/) { $sure = 0; $takes->() } next }
@@ -727,7 +730,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

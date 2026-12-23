@@ -876,6 +876,31 @@ fn what_a_dialog_does_not_show_whole_is_allowed_in_the_terminal_alone() {
     assert!(!log(&ms).contains("chose 1"), "{}", log(&ms));
 }
 
+/// Claude Code drops a key that comes right as its question does: the chat
+/// says so, its card stays open, and the next press on it counts.
+#[test]
+fn an_answer_that_claude_code_did_not_take_leaves_its_question_open_to_be_answered_again() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let folder = field(first.first().unwrap(), "folder").unwrap();
+    records(&ms, "ask", &[user("u-1", "Write it", "03:00"), tool("a-1", "toolu_1", "Write", &format!(r#"{{"file_path":"{folder}/b.txt","content":"y\n"}}"#), "03:01")]);
+    say(&ms, &id, "early", "minded", 1);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append ask", "appended", 1);
+    say(&ms, &id, "status blocked kind=permission", "told", 2);
+    ms.ok(&["write", &id, "menu\r"]);
+    let card = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap();
+    let allow = format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(&card, "id").unwrap());
+    let refused = client.ask_lines(&allow).join("\n");
+    assert!(refused.contains("The Terminal did not take the answer.") && !refused.contains(r#""state":"answered""#), "{refused}");
+    assert!(log(&ms).contains("dropped 1\n") && !log(&ms).contains("chose"), "{}", log(&ms));
+    let answer = client.ask_lines(&allow).join("\n");
+    assert!(answer.contains(r#""ok":true"#) && answer.contains(r#""state":"answered""#), "{answer}");
+    logged_once(&ms, "chose 1");
+}
+
 #[test]
 fn a_message_taken_lets_the_next_go_at_once_one_left_in_the_prompt_is_unsure_and_a_picker_is_told_of() {
     let ms = agents();

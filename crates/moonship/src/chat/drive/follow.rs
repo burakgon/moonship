@@ -992,6 +992,16 @@ impl Driver for Follow {
             return Err("The Terminal asks something else now.".into());
         }
         self.write(number.to_string().as_bytes())?;
+        // Claude Code drops a key that comes right as its question does, so
+        // that nobody allows what they did not read yet: it asks on then,
+        // and its card stays to be answered.
+        let until = Instant::now() + SHOWS;
+        while self.screen().ok().as_ref().and_then(prompt::menu).is_some_and(|now| now.same(&menu)) {
+            if Instant::now() >= until {
+                return Err("The Terminal did not take the answer.".into());
+            }
+            std::thread::sleep(STEP);
+        }
         self.card = None;
         self.say_after(ask, answer)
     }
