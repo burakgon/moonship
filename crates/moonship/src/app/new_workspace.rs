@@ -118,7 +118,7 @@ impl Place {
     pub fn find<'a>(&self, project: &'a Project) -> Option<&'a Base> {
         let bases = &project.bases;
         match self {
-            Place::Fresh => bases.iter().find(|base| base.detail == DEFAULT).or_else(|| bases.first()),
+            Place::Fresh => project.usual(),
             Place::Here => bases.first(),
             Place::From(name, detail) => {
                 let mut same = bases.iter().filter(|base| &base.name == name);

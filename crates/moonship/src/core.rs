@@ -344,6 +344,9 @@ struct Core {
     /// The agent each Terminal opened as `install:NAME` installs: a second
     /// install of one waits until its first ended.
     installs: BTreeMap<u32, String>,
+    /// The processes that took a scheduled task's turn, each with when it
+    /// started: what they start, no person did.
+    runs: BTreeMap<Pid, u64>,
 }
 
 impl Core {
@@ -995,6 +998,7 @@ impl Core {
             keeping: crate::awake::Keeping::start(),
             list: list::List::default(),
             installs: BTreeMap::new(),
+            runs: BTreeMap::new(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));

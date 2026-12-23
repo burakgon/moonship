@@ -145,7 +145,7 @@ fn a_separate_task_starts_from_the_newest_copy_of_the_default_branch_whatever_is
     let ex = Example::new(true);
     let default = || {
         let mut bases = ex.list().bases;
-        mark_default(&ex.root, &mut bases);
+        mark_default(&ex.root, &ex.root, &mut bases);
         assert_eq!(bases[0].detail, "Current branch");
         assert!(bases.iter().filter(|b| b.detail == DEFAULT).count() <= 1);
         let found = bases.iter().find(|b| b.detail == DEFAULT).unwrap_or(&bases[0]);

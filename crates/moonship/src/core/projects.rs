@@ -79,7 +79,12 @@ impl Core {
             // A run takes the token its clock gave it, once: never a program
             // in one of the Terminals.
             ["tasks-take", task, token] => match self.who_asks(client) {
-                crate::who::Who::Person => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
+                crate::who::Who::Person => crate::tasks::clock::take(task, token)
+                    .map(|(slot, how)| {
+                        self.know_run(client);
+                        Reply::Text { text: format!("{slot} {how}") }
+                    })
+                    .ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
                 _ => Err(crate::tasks::run::ONLY_THE_CLOCK.into()),
             },
             // Whether this Core runs the scheduled tasks, and why not.
@@ -108,14 +113,16 @@ impl Core {
             ["temp", folder] => self.temp_project(folder),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
-                self.share_folder(source, title, agent, executable, task, &choice)
+                // Nothing is saved for an agent that this computer cannot
+                // start.
+                startup(agent, executable, task, &choice).and_then(|program| self.share_folder(client, source, title, task, program, started(agent)))
             }
             ["open-created", source, folder, _, agent, executable, title, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.projects.remember_created(source, folder, title).map(|id| {
                     // The card survives a missing or changed startup program.
                     let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
-                    if terminal != 0 {
+                    if terminal != 0 && !self.is_run(client) {
                         self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
                     }
                     Reply::Text { text: terminal.to_string() }
@@ -124,7 +131,7 @@ impl Core {
             // An earlier worker may send no title.
             ["open-created", source, folder, _, agent, executable] => self.projects.remember_created(source, folder, "").map(|id| {
                 let terminal = startup(agent, executable, None, &Default::default()).and_then(|program| self.open_new_workspace(&id, program, "")).unwrap_or(0);
-                if terminal != 0 {
+                if terminal != 0 && !self.is_run(client) {
                     self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
                 }
                 Reply::Text { text: terminal.to_string() }
@@ -165,6 +172,25 @@ impl Core {
         }
     }
 
+    /// The process behind `client` is a scheduled task's run, which took
+    /// its turn: it keeps its process to its end.
+    fn know_run(&mut self, client: RawFd) {
+        let started = |pid: Pid| sys::process(pid).map(|process| process.started);
+        self.runs.retain(|pid, since| started(*pid) == Some(*since));
+        if let Some(pid) = sys::peer_pid(client).map(|pid| pid as Pid)
+            && let Some(since) = started(pid)
+        {
+            self.runs.insert(pid, since);
+        }
+    }
+
+    /// Whether a scheduled task's run asks: what it starts is no start of
+    /// the person's, and the next one opens on nothing of it.
+    fn is_run(&self, client: RawFd) -> bool {
+        let Some(pid) = sys::peer_pid(client).map(|pid| pid as Pid) else { return false };
+        self.runs.get(&pid).is_some_and(|since| sys::process(pid).is_some_and(|process| process.started == *since))
+    }
+
     /// A start a person made in `folder`: noted for its project, of
     /// `profile` where it is said, at `place` where it was a new workspace.
     /// What windows and phones list says it from then on.
@@ -198,16 +224,17 @@ impl Core {
         }
     }
 
-    /// A workspace of its own in a folder another one has. Nothing is saved
-    /// for an agent that this computer cannot start.
-    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Reply, String> {
-        let program = startup(agent, executable, task, choice)?;
+    /// A workspace of its own in a folder another one has, begun with
+    /// `program` of `profile`.
+    fn share_folder(&mut self, client: RawFd, source: &str, title: &str, task: Option<&str>, program: Startup, profile: Option<String>) -> Result<Reply, String> {
         let (id, title) = self.projects.share(source, title, task)?;
         let terminal = self
             .open_workspace(&id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
-        if let Ok(folder) = self.projects.folder(&id) {
-            self.note_start(&folder, started(agent), Some(crate::projects::started::FOLDER));
+        if !self.is_run(client)
+            && let Ok(folder) = self.projects.folder(&id)
+        {
+            self.note_start(&folder, profile, Some(crate::projects::started::FOLDER));
         }
         let name = task.map(|_| format!(r#","name":{}"#, crate::json::quoted(title.trim()))).unwrap_or_default();
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}{name}}}"#) })

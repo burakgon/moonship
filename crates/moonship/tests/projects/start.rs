@@ -433,6 +433,69 @@ fn remote_key(choices: &str) -> &str {
     before.rsplit_once(r#""key":""#).unwrap().1.split('"').next().unwrap()
 }
 
+/// What `projects bases` says of each branch it lists, by its name.
+fn said_of<'a>(choices: &'a str, branch: &str) -> &'a str {
+    let base = choices.split(r#"{"key":"#).skip(1).find(|base| field(base, "name") == branch).unwrap_or_else(|| panic!("no {branch} in {choices}"));
+    field(base, "detail")
+}
+
+#[test]
+fn a_workspace_made_from_no_base_of_ones_own_starts_from_the_projects_usual_branch_whatever_is_checked_out() {
+    let host = Host::new();
+    let (repo, id) = host.saved_repo();
+    let root = repo.to_str().unwrap();
+    let tip = |branch: &str| fs::read_to_string(repo.join(".git/refs/heads").join(branch)).unwrap().trim().to_owned();
+    let bases = |id: &str| host.ok(&["projects", "bases", id]);
+    let made = |id: &str, name: &str, args: &[&str]| field(&host.ok(&[&["projects", "create", id, name][..], args].concat()), "head").to_owned();
+    // The usual one, checked out: the first of them, which says so.
+    let choices = bases(&id);
+    assert_eq!((said_of(&choices, "main"), field(choices.split_once(r#""bases":["#).unwrap().1, "name")), ("Current branch", "main"));
+    assert_eq!(made(&id, "First", &[]), tip("main"));
+    // Another one is, half done: new work starts from main all the same,
+    // and the list says which that is.
+    git(&repo, &["switch", "-qc", "half-done"]);
+    git(&repo, &["commit", "-qm", "Half done", "--allow-empty"]);
+    assert_eq!((said_of(&bases(&id), "half-done"), said_of(&bases(&id), "main")), ("Current branch", "Default branch"));
+    assert_eq!(made(&id, "Second", &[]), tip("main"));
+    // The branch the project's settings start new work from comes first, by
+    // whichever of its workspaces it is asked.
+    git(&repo, &["branch", "-q", "release", "main"]);
+    git(&repo, &["switch", "-q", "release"]);
+    git(&repo, &["commit", "-qm", "Release", "--allow-empty"]);
+    git(&repo, &["switch", "-q", "half-done"]);
+    host.ok(&["projects", "settings", root, "start", "release"]);
+    let list = host.ok(&["projects", "list"]);
+    let own = list.split(r#"{"id":""#).find(|row| row.contains(r#""branch":"ms/first""#)).and_then(|row| row.split('"').next()).unwrap();
+    for (id, name) in [(id.as_str(), "Third"), (own, "Fourth")] {
+        let choices = bases(id);
+        assert_eq!((said_of(&choices, "release"), choices.matches("Default branch").count()), ("Default branch", 1), "{choices}");
+        assert_eq!(made(id, name, &[]), tip("release"), "{name}");
+    }
+    // One said is that one, as before; and so is a commit.
+    let choices = bases(&id);
+    assert_eq!(made(&id, "Fifth", &["--base", field(&choices, "key")]), tip("half-done"));
+    assert_eq!(made(&id, "Sixth", &["--commit", &tip("half-done")]), tip("half-done"));
+}
+
+#[test]
+fn from_no_base_of_ones_own_the_newest_of_a_branch_on_the_server_is_taken() {
+    let host = Host::new();
+    let (repo, id) = remote(&host);
+    let other = host.0.join("Other");
+    git(&repo, &["clone", "-q", "../remote.git", other.to_str().unwrap()]);
+    git(&other, &["commit", "-qm", "Advance only on the server", "--allow-empty"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let newest = fs::read_to_string(other.join(".git/refs/heads/main")).unwrap();
+    let chosen = fs::read_to_string(repo.join(".git/refs/heads/main")).unwrap();
+    git(&repo, &["switch", "-qc", "half-done"]);
+    // A commit said is that commit, however far the server has gone on.
+    let made = host.ok(&["projects", "create", &id, "Exact", "--commit", chosen.trim()]);
+    assert_eq!((field(&made, "head"), field(&made, "baseStatus")), (chosen.trim(), "local"), "{made}");
+    assert_eq!(fs::read_to_string(repo.join(".git/refs/heads/ms/exact")).unwrap(), chosen);
+    let made = host.ok(&["projects", "create", &id, "Fresh"]);
+    assert_eq!((field(&made, "head"), field(&made, "baseStatus")), (newest.trim(), "fetched"), "{made}");
+}
+
 #[test]
 fn latest_requests_the_server_tip_only_on_create_and_the_key_still_pins_the_preview() {
     let (here, there) = (Host::new(), Host::new());

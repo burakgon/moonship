@@ -114,6 +114,16 @@ pub struct Project {
     pub bases: Vec<Base>,
     pub agents: Vec<String>,
 }
+
+impl Project {
+    /// The branch new work starts from where nobody says one: the one
+    /// marked as the project's usual one, else the one checked out, which
+    /// it then is.
+    pub fn usual(&self) -> Option<&Base> {
+        self.bases.iter().find(|base| base.detail == DEFAULT).or_else(|| self.bases.first())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Existing(Key),
@@ -430,14 +440,17 @@ pub const DEFAULT: &str = "Default branch";
 /// The branch the repository is cloned at, or one of the usual names. Its
 /// remote copy is taken once the local one is behind it: nobody has to
 /// pull in the main folder while the work is in others.
-fn mark_default(root: &str, bases: &mut [Base]) {
+///
+/// `root` is the checkout they are listed in, and `main` the project's own
+/// folder, by which its settings are kept.
+fn mark_default(root: &str, main: &str, bases: &mut [Base]) {
     let dir = Path::new(root);
     let ask = |args: &[&str]| git(dir, args, None, super::FAILED).ok();
     let cloned = ask(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
         .and_then(|out| String::from_utf8(out).ok())
         .and_then(|name| name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned));
     // The branch the project's settings start new work from, first.
-    let chosen = crate::projects::settings::load().projects.get(root).map(|p| p.start.clone()).filter(|start| !start.is_empty());
+    let chosen = crate::projects::settings::load().projects.get(main).map(|p| p.start.clone()).filter(|start| !start.is_empty());
     let names = chosen.as_deref().into_iter().chain(cloned.as_deref()).chain(["main", "master"]);
     let place = |name: &str, remote: bool| {
         bases.iter().position(|b| (b.detail == "Remote branch") == remote && b.name == name)

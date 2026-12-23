@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 
 pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     let folder = super::saved_folder(&mut core, id)?;
-    let call = Call::saved(id, &folder);
+    let call = Call::saved(id, &folder).with_default();
     let Answer::Project(project) = workspaces::run(core, false, call).map_err(|issue| issue.message())? else {
         return Err(super::UPDATE.into());
     };
@@ -169,17 +169,22 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         }
         bytes
     } else {
+        // None said: the project's usual branch, as every new work starts
+        // from it, never what happens to be checked out.
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
-        let Answer::Project(project) = workspaces::run(stream, false, call.clone()).map_err(|e| e.message())? else {
+        let Answer::Project(project) = workspaces::run(stream, false, call.clone().with_default()).map_err(|e| e.message())? else {
             return Err(super::UPDATE.into());
         };
-        project.bases.first().ok_or(Issue::NoHistory.message())?.key
+        project.usual().ok_or(Issue::NoHistory.message())?.key
     };
+    // And that at its newest: a branch on the server is asked for it. A
+    // commit that was said is that commit.
+    let latest = options.latest || options.base.is_none() && options.commit.is_none();
     for title in super::names::choices(title, options.task) {
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest: options.latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
+        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(e) => return Err(e.message().into()),

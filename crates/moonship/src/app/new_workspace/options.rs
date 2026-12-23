@@ -19,9 +19,10 @@ use crate::app::look::{self as the};
 /// that branch as the project's remote has it, `origin/<branch>` (0.31).
 /// One rule for New workspace's Start from and the Pull Requests page's
 /// "Start a workspace on this branch": the workspace gets a branch of its
-/// own from it.
+/// own from it. The one marked as the project's default says so in place
+/// of being a remote one.
 pub(crate) fn is_pull_base(name: &str, detail: &str, branch: &str) -> bool {
-    detail == "Remote branch" && name.strip_prefix("origin/") == Some(branch)
+    matches!(detail, "Remote branch" | DEFAULT) && name.strip_prefix("origin/") == Some(branch)
 }
 
 /// What was asked of the project's computer for the page, and what it

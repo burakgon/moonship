@@ -525,21 +525,23 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
         args.extend(&chosen);
         return terminal(ask(&args)?);
     }
-    let bases = ask(&["bases", &id])?;
-    let all = bases.arr("bases");
-    let base = if branch.is_empty() {
-        all.first()
-    } else {
-        all.iter().find(|b| b.str("name") == Some(branch)).or_else(|| all.iter().find(|b| b.str("name").is_some_and(|n| n.rsplit_once('/').is_some_and(|(_, last)| last == branch))))
-    };
-    let base = base.ok_or_else(|| if branch.is_empty() { "The project has no branch to start from.".to_owned() } else { format!("The branch {branch} is no longer there.") })?;
-    let key = base.str("key").unwrap_or_default().to_owned();
-    let remote = base.str("name").is_some_and(|n| n.contains('/'));
+    // From the branch its form names, else from the project's usual one,
+    // which `create` starts from where none is said.
+    let mut from: Vec<String> = Vec::new();
+    if !branch.is_empty() {
+        let bases = ask(&["bases", &id])?;
+        let all = bases.arr("bases");
+        let base = all.iter().find(|b| b.str("name") == Some(branch)).or_else(|| all.iter().find(|b| b.str("name").is_some_and(|n| n.rsplit_once('/').is_some_and(|(_, last)| last == branch))));
+        let base = base.ok_or_else(|| format!("The branch {branch} is no longer there."))?;
+        let remote = base.str("name").is_some_and(|n| n.contains('/'));
+        from = vec![if remote { "--latest" } else { "--base" }.into(), base.str("key").unwrap_or_default().into()];
+    }
     // A run of the same minute as one whose workspace still stands gets
     // a name of its own, as a person would choose another.
     let mut tried = name.clone();
     for n in 2..=9 {
-        let mut args = vec!["create", id.as_str(), tried.as_str(), if remote { "--latest" } else { "--base" }, key.as_str()];
+        let mut args = vec!["create", id.as_str(), tried.as_str()];
+        args.extend(from.iter().map(String::as_str));
         args.extend(&chosen);
         match ask(&args) {
             Err(why) if why.contains("already exists") => tried = format!("{name} ({n})"),

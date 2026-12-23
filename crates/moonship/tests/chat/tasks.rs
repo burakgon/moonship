@@ -494,6 +494,56 @@ fn a_run_s_own_workspace_is_deleted_only_where_it_holds_nothing_of_its_own_and_n
 }
 
 #[test]
+fn a_run_starts_from_the_projects_usual_branch_and_leaves_the_persons_profile_and_last_start_as_they_were() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let repo = ms.dir.join("folder").canonicalize().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"]).args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let main = git(&repo, &["rev-parse", "HEAD"]);
+    // Work half done is what is checked out in the project's folder.
+    git(&repo, &["switch", "-q", "-c", "half-done"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "half done"]);
+    let half_done = git(&repo, &["rev-parse", "HEAD"]);
+    let root = repo.to_str().unwrap();
+    ms.ok(&["projects", "add", root]);
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    let (file, set_up) = (ms.dir.join("config/profiles"), "[claude]\narguments = --verbose\nmodel = opus\n");
+    std::fs::write(&file, set_up).unwrap();
+    // What the projects and the computer say they were last started with.
+    let starts = || ms.ok(&["projects", "list"]).split(r#""lastStart":"#).skip(1).map(|said| said.split('}').next().unwrap().to_owned()).collect::<Vec<_>>();
+    let before = starts();
+    assert_eq!(before.len(), 1, "nobody started anything yet: {before:?}");
+    // With no branch of its own, and with one named.
+    for (name, more, from) in [("Usual", &[][..], &main), ("Named", &["--branch", "half-done"], &half_done)] {
+        let task = field(&ms.ok(&[&["tasks", "add", name, "--when", "daily 03:00", "--words", "wait", "--project", root, "--model", "haiku", "--effort", "low"][..], more].concat()), "id").unwrap();
+        let turns = log(&ms).matches("turn wait").count();
+        start_now(&ms, &task);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while log(&ms).matches("turn wait").count() == turns {
+            assert!(Instant::now() < deadline, "{name}: {}\n{}", log(&ms), ms.ok(&["tasks", "history", &task]));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let workspace = field(&newest(&ms, &task), "workspace").unwrap();
+        let list = ms.ok(&["projects", "list"]);
+        let row = list.split(r#"{"id":""#).find(|row| row.starts_with(&format!("{workspace}\""))).unwrap_or_else(|| panic!("{list}"));
+        assert_eq!(&git(std::path::Path::new(&field(row, "folder").unwrap()), &["rev-parse", "HEAD"]), from, "{name}");
+        ms.ok(&["tasks", "stop", &task]);
+        ended(&ms, &task);
+    }
+    // Its model and effort were the runs' alone, and the runs no start of
+    // the person's: nothing opens on them after.
+    assert!(log(&ms).contains("--model haiku --effort low"), "{}", log(&ms));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), set_up);
+    assert_eq!(starts(), before);
+}
+
+#[test]
 fn a_form_s_change_to_a_task_changed_since_it_was_shown_is_refused() {
     let ms = agents();
     let task = persons_task(&ms);

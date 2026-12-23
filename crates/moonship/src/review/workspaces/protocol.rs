@@ -441,7 +441,8 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
     let mut project = describe(&root, &home)?;
     let Some(plan) = call.launch else {
         if call.saved.is_some_and(|saved| saved.main) {
-            mark_default(&root, &mut project.bases);
+            let main = project.checkouts.iter().find(|c| c.main).map_or_else(|| root.clone(), |c| c.path.clone());
+            mark_default(&root, &main, &mut project.bases);
         }
         return Ok(Answer::Project(project));
     };
