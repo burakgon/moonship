@@ -277,14 +277,17 @@ Antigravity's answers, whose history has the person's words alone. No conversati
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
-above it below the home folder, or its repository's main folder (a yes for a repository covers its worktrees; the home
-folder's covers only itself); Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside
-a Git repository (a `.git` in the folder or one above it), `[projects."FOLDER"] trust_level = "trusted"` in
+above it below the home folder, or its repository (a yes for a repository covers its worktrees; the home folder's
+covers only itself); Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside a Git
+repository (a `.git` in the folder or one above it), `[projects."FOLDER"] trust_level = "trusted"` in
 `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`) for the folder itself or its repository's main folder, read as
 strictly as Codex reads it (a record it cannot read trusts nothing); and Moonship's own record,
 `<state>/trusted`, one folder a line, 0600, whose yes covers the repository with its worktrees, whichever agent works
-there. A `.git` file counts as a worktree's only where the repository names that folder as well. Where none says yes,
-the agent does not start: an ask of allow, with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository's main folder (or the folder), `why` "Claude Code
+there. A repository goes by its main folder; one that Git keeps as anything but the `.git` of a folder, a bare one or a
+submodule's, goes by where it is kept (`~/git/orbit.git`), as Claude Code names it, and never by the folder around
+that, which may hold other projects. A `.git` file counts as a worktree's only where the repository names that folder
+as well, among the `worktrees` it keeps itself. Where none says yes, the agent does not start: an ask of allow, with
+no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository (or the folder), `why` "Claude Code
 can read, change and run files here, and settings kept in the folder can run commands without asking.", choices
 `trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in the
 queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the folder when the

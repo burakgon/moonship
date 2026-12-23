@@ -8,14 +8,16 @@
 //! home folder's yes is its own only (its trust "is never recorded",
 //! 2.1.349); for Antigravity only the folder it names. A yes given here is
 //! for the repository that the card names, with its worktrees, whichever
-//! agent works there. Codex asks only in a Git repository (outside one it
-//! does not ask and its server reads no folder's settings), its yes is for
-//! the repository's main folder with its subfolders and worktrees, and a
-//! yes it keeps for a folder inside one is for that folder alone (measured
-//! on 0.178). Its server says yes by itself to a repository it starts a
-//! conversation in, so the card comes before that. The agents' files are
-//! only ever read; that yes is written to `<state>/trusted`, one folder a
-//! line.
+//! agent works there: by its main folder, or, as Claude Code names one that
+//! has none, by the folder Git keeps it in. Codex asks only in a Git
+//! repository (outside one it does not ask and its server reads no folder's
+//! settings), its yes is for the repository's main folder with its
+//! subfolders and worktrees, and a yes it keeps for a folder inside one is
+//! for that folder alone (measured on 0.178), as is one for a worktree of a
+//! repository without a main folder. Its server says yes by itself to a
+//! repository it starts a conversation in, so the card comes before that.
+//! The agents' files are only ever read; that yes is written to
+//! `<state>/trusted`, one folder a line.
 
 use super::js::J;
 use std::path::{Path, PathBuf};
@@ -51,17 +53,17 @@ fn covers(record: &Path, folder: &Path, home: Option<&Path>) -> bool {
     below_home && folder.starts_with(record)
 }
 
-/// The main folder of the repository `folder` lies in: of a linked
-/// worktree, the one its `.git` file leads to. None outside a repository,
-/// or where the repository holds the home folder. Anybody can write a
-/// `.git` file that names a repository the person trusts, into an archive
-/// for one: only a worktree that its repository names as well is taken for
-/// one, as Git itself does.
+/// The repository `folder` lies in, by its main folder: of a linked
+/// worktree, the one its `.git` file leads to; where Git keeps that
+/// repository as anything but the `.git` of a folder, as a bare one or a
+/// submodule's, what it keeps it in, and never what lies around that, which
+/// may hold other projects. None outside a repository, or where the
+/// repository holds the home folder.
 pub fn repository(folder: &Path) -> Option<PathBuf> {
     let home = home();
-    let mut at = Some(folder);
-    while let Some(dir) = at {
-        if home.as_deref().is_some_and(|home| home.starts_with(dir)) {
+    let holds_home = |dir: &Path| home.as_deref().is_some_and(|home| home.starts_with(dir));
+    for dir in folder.ancestors() {
+        if holds_home(dir) {
             return None;
         }
         let git = dir.join(".git");
@@ -69,28 +71,45 @@ pub fn repository(folder: &Path) -> Option<PathBuf> {
             return Some(dir.to_owned());
         }
         if git.is_file() {
-            // gitdir: /main/.git/worktrees/NAME, whose commondir leads to
-            // /main/.git.
-            let text = std::fs::read_to_string(&git).ok()?;
-            let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
-            let gitdir = if gitdir.is_absolute() { gitdir } else { dir.join(gitdir) };
-            let back = std::fs::read_to_string(gitdir.join("gitdir")).ok()?;
-            let back = Path::new(back.trim());
-            let back = if back.is_absolute() { back.to_owned() } else { gitdir.join(back) };
-            if real(&back) != real(&git) {
-                return None;
-            }
-            let common = std::fs::read_to_string(gitdir.join("commondir")).ok().map(|c| gitdir.join(c.trim())).unwrap_or(gitdir);
-            let main = real(&common).parent()?.to_owned();
-            return Some(main);
+            let kept = kept_in(dir)?;
+            let main = if kept.ends_with(".git") { kept.parent()?.to_owned() } else { kept };
+            return (!holds_home(&main)).then_some(main);
         }
-        at = dir.parent();
     }
     None
 }
 
+/// The folder in which Git keeps the repository of the linked worktree
+/// `dir`: `/main/.git`, or `/git/orbit.git`. Anybody can write a `.git` file
+/// that names a repository the person trusts, into an archive for one, with
+/// all that it leads to: only a worktree that its repository names as well,
+/// among the worktrees it keeps itself, is taken for one.
+fn kept_in(dir: &Path) -> Option<PathBuf> {
+    // gitdir: /main/.git/worktrees/NAME, whose `gitdir` leads back to this
+    // file and whose `commondir` to /main/.git.
+    let git = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let own = real(&dir.join(git.trim().strip_prefix("gitdir:")?.trim()));
+    let leads_to = |name: &str| std::fs::read_to_string(own.join(name)).ok().map(|line| own.join(line.trim()));
+    let (back, kept) = (leads_to("gitdir")?, real(&leads_to("commondir")?));
+    let named = back.ends_with(".git") && real(back.parent()?) == real(dir);
+    (named && own.parent()? == kept.join("worktrees")).then_some(kept)
+}
+
+/// The folder whose yes Codex takes for every worktree of `repository`: its
+/// main one, whose own `.git` is or leads to where Git keeps it. None of one
+/// without, as a bare one.
+fn codexs_main(repository: &Path) -> Option<&Path> {
+    if repository.join(".git").exists() {
+        return Some(repository);
+    }
+    let around = repository.parent()?;
+    let git = std::fs::read_to_string(around.join(".git")).ok()?;
+    let kept = real(&around.join(git.trim().strip_prefix("gitdir:")?.trim()));
+    (kept == repository).then_some(around)
+}
+
 /// What the person is asked about, and what a yes is kept for: the
-/// repository's main folder, else the folder.
+/// repository, else the folder.
 pub fn shown(folder: &Path) -> PathBuf {
     let folder = real(folder);
     repository(&folder).unwrap_or(folder)
@@ -329,7 +348,10 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
         || match agent {
             Agent::Claude => claudes(config).iter().any(whole),
             Agent::Antigravity => antigravitys(config).iter().any(|record| real(record) == folder),
-            Agent::Codex => !in_git(&folder) || codexs(config).iter().map(|record| real(record)).any(|record| record == folder || repository.as_deref() == Some(record.as_path())),
+            Agent::Codex => {
+                let main = repository.as_deref().and_then(codexs_main);
+                !in_git(&folder) || codexs(config).iter().map(|record| real(record)).any(|record| record == folder || main == Some(record.as_path()))
+            }
             Agent::Other => false,
         }
 }
@@ -338,14 +360,108 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
 mod tests {
     use super::*;
 
+    fn git(at: &Path, args: &[&str]) {
+        let mut command = std::process::Command::new("git");
+        command.args(["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "protocol.file.allow=always"]);
+        let done = command.args(args).current_dir(at).output().unwrap();
+        assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// A folder of the test's own, empty, by its real path.
+    fn empty(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("ms-trust-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        real(&base)
+    }
+
+    /// The repository `at`, with a commit to take worktrees from.
+    fn begun(at: &Path) {
+        std::fs::create_dir_all(at).unwrap();
+        git(at, &["init", "-q", "-b", "main"]);
+        git(at, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    }
+
+    /// A repository kept without a checkout of its own is asked for by where
+    /// it is kept, never by the folder around that: a yes for `~/git` would
+    /// cover every other project in it.
+    #[test]
+    fn a_worktree_belongs_to_its_repository_alone_wherever_that_is_kept() {
+        let base = empty("kept");
+        let (orbit, around) = (base.join("orbit"), base.join("git"));
+        begun(&orbit);
+        std::fs::create_dir_all(&around).unwrap();
+        let tree = |from: &Path, at: &Path| {
+            git(from, &["worktree", "add", "-q", "--detach", at.to_str().unwrap()]);
+            std::fs::create_dir_all(at.join("src")).unwrap();
+            [repository(&real(at)), repository(&real(&at.join("src")))]
+        };
+        let both = |at: PathBuf| [Some(at.clone()), Some(at)];
+        // A bare one, its worktrees beside it and elsewhere.
+        git(&around, &["clone", "-q", "--bare", "../orbit", "orbit.git"]);
+        let bare = around.join("orbit.git");
+        assert_eq!(tree(&bare, &around.join("orbit-task")), both(bare.clone()));
+        assert_eq!(tree(&bare, &base.join("trees/task")), both(bare.clone()));
+        assert_eq!((codexs_main(&bare), codexs_main(&orbit)), (None, Some(orbit.as_path())));
+        // One in a folder of the project's, among its worktrees.
+        let project = around.join("lantern");
+        git(&around, &["clone", "-q", "--bare", "../orbit", "lantern/.bare"]);
+        std::fs::write(project.join(".git"), "gitdir: ./.bare\n").unwrap();
+        assert_eq!(tree(&project, &project.join("main")), both(project.join(".bare")));
+        assert_eq!(codexs_main(&project.join(".bare")), Some(project.as_path()));
+        // One kept as `.git` there is the project folder's.
+        git(&around, &["clone", "-q", "--bare", "../orbit", "atlas/.git"]);
+        assert_eq!(tree(&around.join("atlas"), &around.join("atlas/main")), both(around.join("atlas")));
+        // One kept apart from its checkout.
+        git(&around, &["init", "-q", "--separate-git-dir", "data", "apart"]);
+        git(&around.join("apart"), &["commit", "-q", "--allow-empty", "-m", "Start"]);
+        assert_eq!(repository(&around.join("apart")), None);
+        assert_eq!(tree(&around.join("apart"), &around.join("apart-task")), both(around.join("data")));
+        assert_eq!(codexs_main(&around.join("data")), None);
+        // Those of a submodule lie together in the repository around them.
+        git(&orbit, &["submodule", "--quiet", "add", around.join("atlas/.git").to_str().unwrap(), "parts/atlas"]);
+        assert_eq!(repository(&orbit.join("parts/atlas")), None);
+        let part = orbit.join(".git/modules/parts/atlas");
+        assert_eq!((tree(&orbit.join("parts/atlas"), &around.join("part-task")), codexs_main(&part)), (both(part.clone()), None));
+        // One whose repository is gone is itself.
+        std::fs::remove_dir_all(&bare).unwrap();
+        assert_eq!(repository(&around.join("orbit-task")), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// An archive can bring any `.git` along, and all that this names in
+    /// the archive itself: what it says of a repository the person trusts is
+    /// not that repository's word.
+    #[test]
+    fn a_folder_that_brings_its_own_word_for_a_repository_belongs_to_none() {
+        let base = empty("brought");
+        let orbit = base.join("orbit");
+        begun(&orbit);
+        let idle = base.join("idle");
+        git(&orbit, &["worktree", "add", "-q", "--detach", idle.to_str().unwrap()]);
+        assert_eq!(repository(&idle).as_deref(), Some(orbit.as_path()));
+        let other = base.join("unpacked");
+        std::fs::create_dir_all(other.join("fake/worktrees/one")).unwrap();
+        for (kept, back) in [("fake", "../.git"), ("fake/worktrees/one", "../../../.git")] {
+            std::fs::write(other.join(".git"), format!("gitdir: {kept}\n")).unwrap();
+            std::fs::write(other.join(kept).join("gitdir"), format!("{back}\n")).unwrap();
+            let up = "../".repeat(kept.split('/').count() + 1);
+            for common in [format!("{up}orbit/.git"), format!("{up}orbit/.git/worktrees/../"), orbit.join(".git").display().to_string()] {
+                std::fs::write(other.join(kept).join("commondir"), format!("{common}\n")).unwrap();
+                assert_eq!(repository(&other), None, "{kept}: {common}");
+            }
+        }
+        // The worktree's own file, by a link to it.
+        std::fs::remove_file(other.join(".git")).unwrap();
+        std::os::unix::fs::symlink("../idle/.git", other.join(".git")).unwrap();
+        assert_eq!(repository(&other), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn a_worktree_belongs_to_the_repository_that_names_it_and_to_no_other() {
         let base = std::env::temp_dir().join(format!("ms-trust-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let git = |at: &Path, args: &[&str]| {
-            let done = std::process::Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(at).output().unwrap();
-            assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
-        };
         let main = base.join("orbit");
         std::fs::create_dir_all(&main).unwrap();
         git(&main, &["init", "-q"]);

@@ -34,6 +34,11 @@ fn card(client: &mut Client, first: &[String]) -> String {
     line[line.find(r#"{"id":"trust-"#).unwrap()..].to_owned()
 }
 
+fn git(at: &std::path::Path, args: &[&str]) {
+    let done = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(at).output().unwrap();
+    assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
 #[test]
 fn a_folder_nobody_trusted_is_asked_about_and_claude_does_not_start() {
     let ms = untrusted();
@@ -109,10 +114,6 @@ fn claudes_own_record_trusts_a_folder_and_the_worktrees_of_a_trusted_repository(
     // A repository Claude was told to trust, and a worktree of it elsewhere.
     let repo = ms.dir.join("folder/orbit");
     std::fs::create_dir_all(&repo).unwrap();
-    let git = |dir: &std::path::Path, args: &[&str]| {
-        let out = Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"]).args(args).current_dir(dir).output().unwrap();
-        assert!(out.status.success(), "{out:?}");
-    };
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
     let worktree = ms.dir.join("work/orbit-task");
@@ -193,15 +194,11 @@ fn a_yes_given_here_is_for_the_repository_and_every_agent_in_its_worktrees() {
     let ms = untrusted();
     write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
     let main = ms.dir.join("folder").canonicalize().unwrap();
-    let git = |args: &[&str]| {
-        let done = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(&main).output().unwrap();
-        assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
-    };
-    git(&["init", "-q"]);
-    git(&["commit", "-q", "--allow-empty", "-m", "Start"]);
+    git(&main, &["init", "-q"]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "Start"]);
     let trees: Vec<_> = ["one", "two", "three"].iter().map(|name| ms.dir.join(format!("trees/{name}"))).collect();
     for tree in &trees {
-        git(&["worktree", "add", "-q", tree.to_str().unwrap()]);
+        git(&main, &["worktree", "add", "-q", tree.to_str().unwrap()]);
     }
     let exe = ms.dir.join("moonship");
     let chat = |agent: &str, tree: &std::path::Path, first: &str| ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent {agent} --first '{first}'", tree.display(), exe.display())]);
@@ -219,6 +216,59 @@ fn a_yes_given_here_is_for_the_repository_and_every_agent_in_its_worktrees() {
         }
         assert!(!turn.contains("Do you trust"), "{agent}: {turn}");
     }
+}
+
+/// Of a repository without a checkout of its own the card names the folder
+/// Git keeps it in: the one around that holds other projects too, and a yes
+/// for one of them is none for those.
+#[test]
+fn a_yes_in_a_worktree_of_a_bare_repository_is_for_no_other_project_beside_it() {
+    let ms = untrusted();
+    std::fs::create_dir_all(ms.dir.join("home/git")).unwrap();
+    let around = ms.dir.join("home/git").canonicalize().unwrap();
+    std::fs::create_dir_all(around.join("seed")).unwrap();
+    git(&around.join("seed"), &["init", "-q"]);
+    git(&around.join("seed"), &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    git(&around, &["clone", "-q", "--bare", "seed", "orbit.git"]);
+    let bare = around.join("orbit.git");
+    for tree in ["orbit-one", "orbit-two"] {
+        git(&bare, &["worktree", "add", "-q", "--detach", around.join(tree).to_str().unwrap()]);
+    }
+    let (_, mut client, first) = chat_in(&ms, &around.join("orbit-one"), Some("first words"));
+    let asked = card(&mut client, &first);
+    assert!(asked.contains(&format!(r#""what":"{}""#, bare.display())), "{asked}");
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, field(&asked, "id").unwrap()));
+    if !first.join("\n").contains("You said: first words") {
+        client.until(|l| l.contains("You said: first words"));
+    }
+    // Its other worktrees are trusted with it, and nothing beside them.
+    let (_, mut client, first) = chat_in(&ms, &around.join("orbit-two"), Some("more words"));
+    let mut turn = first.join("\n");
+    if !turn.contains("You said: more words") {
+        turn += &client.until(|l| l.contains("You said: more words")).join("\n");
+    }
+    assert!(!turn.contains("Do you trust"), "{turn}");
+    let beside = around.join("someone-elses");
+    std::fs::create_dir_all(&beside).unwrap();
+    let (_, mut client, first) = chat_in(&ms, &beside, None);
+    let asked = card(&mut client, &first);
+    assert!(asked.contains(&format!(r#""what":"{}""#, beside.display())), "{asked}");
+}
+
+/// A repository of the home folder itself, as some keep their settings in,
+/// is none a yes is for: of a worktree of it the card names that alone.
+#[test]
+fn a_worktree_of_the_home_folders_own_repository_is_asked_about_alone() {
+    let ms = untrusted();
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    let home = ms.dir.join("home").canonicalize().unwrap();
+    git(&home, &["init", "-q"]);
+    git(&home, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let tree = home.join("settings-task");
+    git(&home, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
+    let (_, mut client, first) = chat_in(&ms, &tree, None);
+    let asked = card(&mut client, &first);
+    assert!(asked.contains(&format!(r#""what":"{}""#, tree.display())), "{asked}");
 }
 
 #[test]
