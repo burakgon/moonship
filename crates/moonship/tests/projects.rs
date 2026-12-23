@@ -515,6 +515,9 @@ mod cleanup;
 #[path = "projects/kept.rs"]
 mod kept;
 
+#[path = "projects/variables.rs"]
+mod variables;
+
 #[path = "projects/clones.rs"]
 mod clones;
 

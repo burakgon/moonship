@@ -5,6 +5,7 @@ mod tab;
 use crate::{
     agents::{self, Agent},
     capabilities::Snapshot,
+    codex,
     json::{self, Kind, quoted},
     questions,
     runtime::Runtime,
@@ -92,11 +93,25 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
         return Err("Unknown agent".into());
     };
     let mut command = agents::command(&path);
+    let words: Vec<String> = told.words.into_iter().chain(args.iter().map(|arg| (*arg).to_owned())).collect();
     if name == Agent::Codex.name() {
-        crate::projects::ports::withhold(&mut command);
+        codex::start::apart(&mut command, &words, &std::env::current_dir().unwrap_or_default());
     }
-    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words).args(args).exec();
+    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(words).exec();
     Err(format!("Could not start {name}. {e}"))
+}
+
+/// Codex's own program where it is opened by its word alone, from a shell:
+/// the `program` that one finds, with all that it exports, such as a key of
+/// a moment ago, which a startup file would put back. Its commands go
+/// without another project's variables as well.
+pub fn exec_here(program: &str, args: &[&str]) -> Result<(), String> {
+    crate::sys::launcher_signals();
+    let mut command = Command::new(program);
+    command.env_clear().envs(std::env::vars_os());
+    let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    codex::start::apart(&mut command, &words, &std::env::current_dir().unwrap_or_default());
+    Err(format!("Could not start Codex. {}", command.args(words).exec()))
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {

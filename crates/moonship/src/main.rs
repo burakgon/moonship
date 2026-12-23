@@ -154,6 +154,7 @@ fn main() -> ExitCode {
         ["tasks", args @ ..] => tasks::command(args),
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
+        ["exec-agent", "--here", program, args @ ..] => launch::exec_here(program, args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
         ["begin", args @ ..] => begin::run(args),
         ["act", args @ ..] => match projects::actions::act(args) {

@@ -425,6 +425,20 @@ fn an_update_runs_in_a_terminal_the_person_sees_and_tells_the_version_it_brought
     answered(&ms);
 }
 
+/// Codex's own update starts its server anew, which goes on for all of the
+/// person's projects: that of the folder it is asked in gives it nothing.
+#[test]
+fn an_update_of_codex_has_none_of_the_variables_of_the_project_it_is_asked_in() {
+    let ms = updatables();
+    let folder = ms.dir.join("folder");
+    ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    ms.ok(&["projects", "settings", folder.to_str().unwrap(), "variable", "NOTE=of-the-project"]);
+    let id = ms.open(&["update:codex"]);
+    finished(&ms, &id);
+    let ran = runs(&ms);
+    assert!(ran.iter().any(|line| line.starts_with("codex update ") && line.ends_with(" note=none")), "{ran:?}");
+}
+
 #[test]
 fn what_moonship_does_not_run_is_refused_with_the_command_that_does_it() {
     let ms = updatables();

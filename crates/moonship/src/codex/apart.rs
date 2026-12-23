@@ -9,6 +9,7 @@ use crate::projects::{ports, variables};
 use crate::sys;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::process::Command;
 
 /// The person's own settings for it, and what each of ours begins with.
 const POLICY: &str = "shell_environment_policy";
@@ -32,9 +33,10 @@ impl Apart {
         Apart { mine, given, others }
     }
 
-    /// Whether the server has something of another project.
+    /// Whether the server has something of another project. The list of what
+    /// it was given is no variable of any: that alone holds nothing up.
     pub fn others(&self) -> bool {
-        !self.others.is_empty()
+        self.others.iter().any(|name| name != variables::GIVEN)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -45,20 +47,25 @@ impl Apart {
     /// what it was given, and its own in place of another project's. What
     /// the person says in their own `config` goes before ours.
     pub fn settings(&self, config: &J) -> J {
-        self.said(config, |_| true)
+        self.said(config, self.mine.iter().filter_map(|(name, value)| Some((name.as_str(), value.to_str()?))).collect())
     }
 
-    /// The same by names alone, where others read what is said: what is
-    /// another project's goes, and nothing is given in its place but what no
-    /// command runs without.
+    /// The same by names alone, never a value: what is another project's
+    /// goes, and nothing is given in its place.
     pub fn names(&self, config: &J) -> J {
-        self.said(config, |name| variables::CORE.contains(&name))
+        self.said(config, BTreeMap::new())
     }
 
-    /// Each is said by its whole path: none beside it goes.
-    fn said(&self, config: &J, tells: impl Fn(&str) -> bool) -> J {
+    /// The same names as words for the command line of Codex's own program,
+    /// which every program on the computer reads.
+    pub fn words(&self, config: &J) -> Vec<String> {
+        self.names(config).members().iter().flat_map(|(key, value)| ["-c".to_owned(), format!("{key}={}", value.text())]).collect()
+    }
+
+    /// Each is said by its whole path: none beside it goes. `own` is what
+    /// may be said with its value.
+    fn said(&self, config: &J, own: BTreeMap<&str, &str>) -> J {
         let policy = config.get(POLICY).unwrap_or(&J::Null);
-        let own: BTreeMap<&str, &str> = self.mine.iter().filter(|(name, _)| tells(name)).filter_map(|(name, value)| Some((name.as_str(), value.to_str()?))).collect();
         let out: Vec<&str> = self.others.iter().map(String::as_str).filter(|name| !own.contains_key(name)).collect();
         // Codex looks at no case where it leaves a name out, and does that
         // before it sets what is set.
@@ -78,6 +85,18 @@ impl Apart {
         all.set(&format!("{POLICY}.exclude"), J::Arr(excluded.collect()));
         all
     }
+}
+
+/// Codex's `words` on what a conversation was told of its environment,
+/// without a value of it: they are shown, and kept with the chat.
+pub fn unsaid(settings: &J, words: &str) -> String {
+    let values = settings.members().iter().filter(|(key, _)| key.starts_with("shell_environment_policy.set.")).filter_map(|(_, value)| value.as_str()).filter(|value| !value.is_empty());
+    values.fold(words.to_owned(), |words, value| words.replace(value, "…").replace(&value.escape_debug().to_string(), "…"))
+}
+
+/// What `command` gives the program it starts.
+pub fn environment(command: &Command) -> BTreeMap<String, OsString> {
+    command.get_envs().filter_map(|(name, value)| Some((name.to_str()?.to_owned(), value?.to_owned()))).collect()
 }
 
 fn filters(policy: &J) -> &[(String, J)] {
@@ -147,10 +166,9 @@ mod tests {
     fn what_differs_from_a_name_left_out_by_its_case_alone_stays() {
         let all = apart(&[("HTTP_PROXY", "http://mine"), ("PATH", "/bin")], &[], &["http_proxy", "path"]);
         assert_eq!(all.settings(&J::Null).text(), r#"{"shell_environment_policy.set.HTTP_PROXY":"http://mine","shell_environment_policy.set.PATH":"/bin","shell_environment_policy.exclude":["http_proxy","path"]}"#);
-        // A proxy may have a password in it, and a PATH has none.
-        assert_eq!(all.names(&J::Null).text(), r#"{"shell_environment_policy.set.PATH":"/bin","shell_environment_policy.exclude":["http_proxy","path"]}"#);
-        let all = apart(&[("PATH", "/bin")], &[], &["PATH"]);
-        assert_eq!(all.names(&J::Null).text(), r#"{"shell_environment_policy.set.PATH":"/bin"}"#);
+        // Their values stand on no command line, not even one that is no
+        // secret: a login shell finds its own PATH.
+        assert_eq!(all.names(&J::Null).text(), r#"{"shell_environment_policy.exclude":["http_proxy","path"]}"#);
     }
 
     #[test]
@@ -165,6 +183,27 @@ mod tests {
         for inherit in ["core", "none"] {
             assert_eq!(says(&format!(r#"{{"inherit":"{inherit}"}}"#)), r#"{"exclude":["STRIPE_KEY"]}"#);
         }
+    }
+
+    #[test]
+    fn the_words_for_a_command_line_are_names_and_never_a_value() {
+        let secret = [("API_URL", "https://key@x.test"), ("STRIPE_KEY", "sk_live_of_mine"), ("PATH", "/bin")];
+        let all = apart(&secret, &["API_URL", "STRIPE_KEY"], &["API_URL", "PATH", "STRIPE_KEY"]);
+        let words = |policy: &str| all.words(&J::obj().with(POLICY, J::parse(policy).unwrap()));
+        assert_eq!(words("{}"), ["-c", r#"shell_environment_policy.exclude=["API_URL","PATH","STRIPE_KEY"]"#]);
+        assert_eq!(words(r#"{"exclude":["AWS_*"],"set":{"X":"sk_live_of_theirs"}}"#), ["-c", r#"shell_environment_policy.exclude=["AWS_*","API_URL","PATH","STRIPE_KEY"]"#]);
+        assert_eq!(words(r#"{"filters":{"AWS_*":"exclude"}}"#), ["-c", r#"shell_environment_policy.filters.API_URL="exclude""#, "-c", r#"shell_environment_policy.filters.PATH="exclude""#, "-c", r#"shell_environment_policy.filters.STRIPE_KEY="exclude""#]);
+        // The list of names that a server was given is no variable: what it
+        // has of another project is what counts.
+        assert!(!apart(&[], &[], &[variables::GIVEN]).others() && apart(&[], &[], &[variables::GIVEN, "X"]).others());
+    }
+
+    #[test]
+    fn what_codex_says_of_a_conversations_environment_tells_none_of_its_values() {
+        let said = apart(&[("API_KEY", r#"a "quoted" key"#), ("EMPTY", ""), ("PORT", "3000")], &["API_KEY", "EMPTY", "PORT"], &["STRIPE_KEY"]).settings(&J::Null);
+        let words = r#"invalid type: string "a \"quoted\" key", expected a map in `API_KEY` (a "quoted" key), not 3000 as `PORT` nor STRIPE_KEY"#;
+        assert_eq!(unsaid(&said, words), r#"invalid type: string "…", expected a map in `API_KEY` (…), not … as `PORT` nor STRIPE_KEY"#);
+        assert_eq!(unsaid(&J::Null, "the model is not there"), "the model is not there");
     }
 
     #[test]

@@ -7,7 +7,6 @@
 //! lose. Then its title says which it shows, with what Codex keeps of its
 //! conversations in its own folder.
 
-pub mod apart;
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::{resume, sys};
@@ -18,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+pub mod apart;
 pub mod login;
+pub mod start;
 
 /// How it calls itself in its reports.
 pub const APP: &str = "codex";
@@ -43,6 +44,11 @@ const NAMING: Duration = Duration::from_secs(2);
 /// begun without it says `--no-daemon`.
 pub fn resumes(argv: &[String]) -> bool {
     resume::trusted(argv).is_some_and(|argv| matches!(argv.as_slice(), [agent, how, _] if agent == "codex" && how == "resume"))
+}
+
+/// The command that resumes conversation `id`, as Codex tells it.
+pub fn resumed(id: &str) -> Vec<String> {
+    ["codex", "resume", id].map(str::to_owned).to_vec()
 }
 
 /// The folder the Codex in process `pid` keeps its own in: the CODEX_HOME

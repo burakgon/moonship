@@ -5,6 +5,7 @@ use std::os::unix::net::UnixStream;
 
 mod acp;
 mod agy;
+mod apart;
 mod behind;
 mod care;
 mod chosen;

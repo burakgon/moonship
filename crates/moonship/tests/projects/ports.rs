@@ -308,7 +308,7 @@ fn codex_is_told_the_port_of_the_profile_its_terminal_was_started_through() {
     std::fs::write(host.0.join("config/profiles"), "[codex@work]\nenvironment = PORT=5000\n").unwrap();
     // Its hook runs in the environment of a server that knows of no profile.
     let file = host.0.join("agent");
-    host.install("bin/codex", &format!("#!/bin/sh\nenv -u PORT -u MOONSHIP_PROFILE_KEEP \"$MOONSHIP_EXE\" hook codex > '{0}.p'; mv '{0}.p' '{0}'\nexec /bin/cat\n", file.display()));
+    host.install("bin/codex", &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo codex-cli 0.179.0 && exit\nenv -u PORT -u MOONSHIP_PROFILE_KEEP \"$MOONSHIP_EXE\" hook codex > '{0}.p'; mv '{0}.p' '{0}'\nexec /bin/cat\n", file.display()));
     let open = |program: &str| {
         let out = host.command(&["open", "--", program]).current_dir(&folder).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

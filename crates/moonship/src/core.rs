@@ -758,7 +758,8 @@ impl Core {
     fn find_codex(&mut self, id: u32) {
         let talks = self.layout.talks();
         let top = self.terminals.get(&id).filter(|_| self.has_codex(id)).map(|t| (t.pid, t.screen.title().to_owned()));
-        let told = || self.layout.resumes_by(id).filter(|(pid, _)| sys::process(*pid).is_some());
+        // What is kept of one as if it had told is no word of its own.
+        let told = || self.layout.resumes_by(id).filter(|(pid, told)| told.time > 0 && sys::process(*pid).is_some());
         let tells = told().any(|(_, told)| !told.argv.is_empty());
         let teller = told().map(|(pid, _)| pid).find(|&pid| codex::in_front(pid) == Some(pid));
         let shows = top.and_then(|(top, title)| {
@@ -777,8 +778,31 @@ impl Core {
             kept.look(pid, &others).map(|(session, folder)| Untold { pid, session, folder })
         });
         let shows = shows.filter(|shown| self.hear_end(shown.pid));
+        self.keep_codex(id, shows.as_ref());
         self.layout.show_untold(id, shows);
         self.layout_changed |= self.layout.talks() != talks;
+    }
+
+    /// Keeps how to resume the Codex in Terminal `id` as if it had told, where
+    /// it would but for Moonship's own words ([`codex::start`]): by the
+    /// conversation it was found to show, or none.
+    fn keep_codex(&mut self, id: u32, shows: Option<&Untold>) {
+        let shows = shows.filter(|shown| codex::start::untold(shown.pid)).map(|shown| (shown.pid, codex::resumed(&shown.session), shown.folder.clone()));
+        let kept = self.layout.resumes_by(id).find(|(_, told)| told.time == 0 && codex::resumes(&told.argv)).map(|(pid, told)| (pid, told.argv.clone()));
+        if kept == shows.as_ref().map(|(pid, argv, _)| (*pid, argv.clone())) {
+            return;
+        }
+        // One that ended is kept for its grace, should the computer go down.
+        if let Some((pid, _)) = kept.filter(|(pid, _)| sys::process(*pid).is_some()) {
+            self.layout.forget_resumes(pid, |_| true);
+        }
+        if let Some((pid, argv, folder)) = shows
+            && let (Some(process), Some(t)) = (sys::process(pid), self.terminals.get(&id))
+        {
+            self.layout.set_resume(id, pid, Resume { started: process.started, depth: depth_below(pid, t.pid), uid: sys::uid(), time: 0, argv, cwd: String::new(), folder });
+        }
+        self.memory_changed = true;
+        self.restore_changed = true;
     }
 
     /// The Codex in process `pid` of Terminal `id` was had to open `session`
@@ -2560,6 +2584,15 @@ impl Core {
             crate::agents::follow(agent, folder);
         }
         let mut start = self.launch_argv(argv, profile.is_some())?;
+        // Codex's own program goes through the launcher by its word too, as
+        // that shell has it: it is not to run its commands with the
+        // variables and the ports of another project.
+        let codex = crate::agents::Agent::Codex.name();
+        if start.first().is_some_and(|word| word == codex)
+            && let Some(path) = find_program(codex, &env).as_deref().and_then(Path::to_str)
+        {
+            start.splice(..1, [exe, "exec-agent", "--here", path].map(str::to_owned));
+        }
         // A new workspace's setup runs first, in the same Terminal; a chat
         // runs it as its first step.
         if let Some([command, root, path, name]) = self.begin.take() {
@@ -2576,11 +2609,8 @@ impl Core {
         })?;
         let program = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not UTF-8"))?;
         // The ports of its workspace, after all that may say a PORT itself.
-        // Codex's own program gets none, as from the launcher: the server it
-        // may start goes on for every workspace.
         let workspace = workspace.map(str::to_owned).or_else(|| self.workspace_for(parent, cwd));
-        let codex = path.file_name().is_some_and(|name| name == crate::agents::Agent::Codex.name());
-        if let Some(first) = workspace.as_deref().and_then(|workspace| self.projects.ports(workspace)).filter(|_| !codex) {
+        if let Some(first) = workspace.as_deref().and_then(|workspace| self.projects.ports(workspace)) {
             crate::projects::ports::tell(&mut env, first);
         }
         self.send_keeper(&ToKeeper::Open {

@@ -34,7 +34,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     // The program it becomes, by the name a person knows it by.
     let ours = first.ends_with("/moonship") || *first == "moonship";
     let app = match rest {
-        ["exec-agent", agent, ..] if ours => agent,
+        ["exec-agent", "--here", agent, ..] | ["exec-agent", agent, ..] if ours => agent,
         _ => first,
     };
     let app = std::path::Path::new(app).file_name().and_then(|n| n.to_str()).unwrap_or(app).to_owned();

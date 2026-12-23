@@ -269,10 +269,11 @@ pub struct Joined {
     holds: HashMap<String, Instant>,
     /// What the commands of a chat's own conversation find in their
     /// environment, as Codex's settings say it; nothing where the server
-    /// does not take that. And whether that keeps something of another
-    /// project from them.
+    /// does not take that. And what keeps the variables of another project
+    /// from those of Codex's own program, in words for its command line:
+    /// none where the server has no such.
     env: J,
-    others: bool,
+    others: Vec<String>,
 }
 
 impl Joined {
@@ -384,7 +385,7 @@ impl Joined {
             other: false,
             holds: HashMap::new(),
             env: J::Null,
-            others: false,
+            others: Vec::new(),
         }
     }
 
@@ -635,7 +636,8 @@ impl Joined {
     /// environment otherwise than its server has it, as far as the person's
     /// `config` lets it.
     fn finds(&mut self, apart: &Apart, config: &J) {
-        (self.env, self.others) = (apart.settings(config), apart.others());
+        self.env = apart.settings(config);
+        self.others = if apart.others() { apart.words(config) } else { Vec::new() };
     }
 
     fn with_env(&self, params: J) -> J {
@@ -648,7 +650,10 @@ impl Joined {
     /// its commands would then have another project's variables.
     fn exchange_with_env(&mut self, method: &str, params: J, until: Instant) -> Result<J, String> {
         match self.exchange(method, self.with_env(params.clone()), until) {
-            Err(why) if why != GONE && !self.env.members().is_empty() && !self.others => {
+            Err(why) if why != GONE && !self.env.members().is_empty() => {
+                if !self.others.is_empty() {
+                    return Err(crate::codex::apart::unsaid(&self.env, &why));
+                }
                 self.env = J::Null;
                 self.exchange(method, params, until)
             }
@@ -1779,9 +1784,9 @@ impl Driver for Joined {
         if self.fork.is_some() {
             return Err("Codex goes on from there with the next message: send it, then show the Terminal.".into());
         }
-        let (folder, session) = (self.folder.clone(), self.session.clone());
+        let (folder, session, others) = (self.folder.clone(), self.session.clone(), self.others.clone());
         let own = self.own_mut().ok_or("It goes on in its Terminal already.")?;
-        let command = own.terminal(&folder, &session)?;
+        let command = own.terminal(&folder, &session, &others)?;
         own.beside = true;
         if session.is_empty() {
             self.there = Some((None, Instant::now() + THERE, false));

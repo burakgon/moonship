@@ -14,7 +14,9 @@
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
 # is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
 # nothing is told of one taken up; codex-new-ids: a copy's turns get new ids; codex-fork-late: the seconds a copy
-# takes; codex-closes: the seconds after which the server closes a conversation nobody is on.
+# takes; codex-closes: the seconds after which the server closes a conversation nobody is on. codex-version is another
+# version it says it is; codex-server: its server was started by somebody else, with the variables there, one a line;
+# codex-hello-late: the seconds until its server greets who joins it.
 use strict;
 use warnings;
 use Cwd;
@@ -29,7 +31,7 @@ use Time::HiRes;
 $| = 1;
 $SIG{PIPE} = 'IGNORE';
 # Asked its version, as the Agents card and the bar ask it, it says it and is gone.
-if ("@ARGV" eq '--version') { print "codex-cli 0.178.0\n"; exit 0 }
+if ("@ARGV" eq '--version') { print 'codex-cli ', told('codex-version', '0.178.0'), "\n"; exit 0 }
 my $json = JSON::PP->new->canonical->utf8;
 my ($yes, $no) = (JSON::PP::true, JSON::PP::false);
 # Codex asks the system where it runs: PWD may be the folder of who started it.
@@ -46,7 +48,8 @@ my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
 my $socket = "$home/app-server-control/app-server-control.sock";
 # At the other end of the link, as Moonship reaches it: the way to the link may be longer than a socket's path can be.
 sub reached { return IO::Socket::UNIX->new(Peer => readlink($socket) // $socket) }
-my $alone = grep { $_ eq '--no-daemon' } @ARGV;
+# Settings of its own give it a server of its own, unless it is told which one to join.
+my $alone = grep({ $_ eq '--no-daemon' } @ARGV) || grep({ $_ eq '-c' } @ARGV) && !grep { $_ eq '--remote' } @ARGV;
 # Where the server runs in the background already, its program is one more client of it: it shows, and serves
 # nothing.
 my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && reached();
@@ -113,13 +116,13 @@ sub name { my ($t, $name) = @_; $t->{name} = $name; open my $names, '>>', "$home
 sub last_name { my ($id) = @_; open my $names, '<', "$home/session_index.jsonl" or return undef; my ($last) = grep { $_->{id} eq $id } reverse map { $json->decode($_) } <$names>; return $last ? $last->{thread_name} : undef }
 sub renamed { my ($t, $name) = @_; name($t, $t->{called} = $name); note($t, 'thread/name/updated', threadName => $name) }
 sub recorded {
-    my ($id) = @_;
+    my ($id, $cwd) = @_;
     my (undef, undef, undef, $day, $month, $year) = localtime;
     my $at = "$home/sessions";
     mkdir $_ for $home, $at;
     mkdir $at .= "/$_" for $year + 1900, sprintf('%02d', $month + 1), sprintf('%02d', $day);
     open my $record, '>', "$at/rollout-2026-12-17T20-43-40-$id.jsonl" or die "no record: $!";
-    print $record $json->encode({ type => 'session_meta', payload => { id => $id, cwd => $ENV{PWD} } }), "\n";
+    print $record $json->encode({ type => 'session_meta', payload => { id => $id, cwd => $cwd // $ENV{PWD} } }), "\n";
     close $record;
     return unless $alone;
     mkdir "$home/thread-writer-locks";
@@ -157,7 +160,7 @@ sub note {
     my ($t, $method, %params) = @_;
     give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t, $method) } @clients;
 }
-sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', $draws ? (approval => 'on-request', reviewer => 'user', sandbox => { type => 'workspaceWrite' }) : (), %more } }
+sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id, $more{cwd}); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', $draws ? (approval => 'on-request', reviewer => 'user', sandbox => { type => 'workspaceWrite' }) : (), %more } }
 # Told all who are on a conversation as anyone takes it up.
 sub goal { my ($t) = @_; note($t, 'thread/goal/cleared') if $draws && !-e "$ENV{HOME}/codex-no-goals" }
 sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs rootTurnId) } }
@@ -343,7 +346,7 @@ sub hear {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
         return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
-    if ($params->{config} && -e "$ENV{HOME}/codex-no-config") { return $not->(-32600, 'Invalid request: unknown field `config`') }
+    if ($params->{config} && -e "$ENV{HOME}/codex-no-config") { return $not->(-32600, 'Invalid request: unknown field `config`: ' . $json->encode($params->{config})) }
     if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high', policy() } }) }
     # What `moonship usage` asks, as 0.178 answered it, without the ids.
     if ($method eq 'account/rateLimits/read') {
@@ -457,7 +460,20 @@ sub opens {
     # Codex keeps the socket where its path is short, and a link to it here.
     my $short = "/tmp/codex-stand-in-$$";
     unlink $short, $path;
-    $listener = IO::Socket::UNIX->new(Local => $short, Listen => 8) or die "no socket: $!";
+    if (open my $others, '<', "$ENV{HOME}/codex-server") {
+        # Whoever joins is told the process that listens: one that has them, for as long as this one runs.
+        chomp(my @theirs = <$others>);
+        local $^F = 255;
+        $listener = IO::Socket::UNIX->new(Local => $short) or die "no socket: $!";
+        my $on = fileno $listener;
+        pipe my $ready, my $tells or die "no pipe: $!";
+        my ($to, $me) = (fileno $tells, $$);
+        if (!(fork // die "no fork: $!")) { exec 'env', @theirs, $^X, '-e', "open my \$s, '+<&=$on'; listen \$s, 8; open my \$t, '>&=$to'; close \$t; 1 while getppid == $me && !select undef, undef, undef, 0.1" }
+        close $tells;
+        sysread $ready, my $none, 1;
+    } else {
+        $listener = IO::Socket::UNIX->new(Local => $short, Listen => 8) or die "no socket: $!";
+    }
     symlink $short, $path or die "no link: $!";
 }
 sub away { close $_->{sock} for @clients; @clients = (); if ($listener) { close $listener; $listener = undef } unlink "/tmp/codex-stand-in-$$"; shown('the server is away') }
@@ -712,8 +728,11 @@ while (1) {
             if (!$client->{spoken}) {
                 next unless $client->{raw} =~ s/^(.*?\r\n\r\n)//s;
                 my ($key) = $1 =~ /^Sec-WebSocket-Key: (\S+)/mi;
-                print {$ready} "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " . encode_base64(Digest::SHA::sha1("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"), '') . "\r\n\r\n";
-                $ready->flush;
+                logged('joins') if told('codex-hello-late', 0);
+                late('codex-hello-late', sub {
+                    print {$ready} "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " . encode_base64(Digest::SHA::sha1("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"), '') . "\r\n\r\n";
+                    $ready->flush;
+                });
                 $client->{spoken} = 1;
             }
             while (length $client->{raw} >= 2) {

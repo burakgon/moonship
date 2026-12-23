@@ -93,10 +93,12 @@ impl Own {
 
     /// Codex's own program for the Terminal, in the conversation's folder:
     /// it joins `thread` at the server; before there is one, it begins as
-    /// chosen. Options of its own (`-c`) would give it a server of its own.
-    pub fn terminal(&self, folder: &str, thread: &str) -> Result<Command, String> {
+    /// chosen. What it opens or begins there goes without the `names` of
+    /// another project's variables.
+    pub fn terminal(&self, folder: &str, thread: &str, names: &[String]) -> Result<Command, String> {
         let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
         let mut command = crate::agents::command(&program);
+        crate::codex::start::joins(&mut command, names);
         match (thread, &self.chosen.model) {
             ("", Some(model)) => {
                 command.args(["-m", model]);
@@ -106,7 +108,7 @@ impl Own {
                 command.args(["resume", thread]);
             }
         }
-        crate::projects::ports::withhold(&mut command);
+        crate::codex::start::shared(&mut command, std::path::Path::new(folder));
         // It tells which conversation it holds: the Core keeps that for the
         // chat alone (parity).
         command.current_dir(folder).env("PWD", folder).env(MARK, format!("{}/terminal", self.chat)).env_remove("CODEX_THREAD_ID");
@@ -120,8 +122,7 @@ impl Own {
 /// nothing that the `server` has of another project.
 pub fn apart(folder: &str, server: Option<crate::sys::Pid>) -> Apart {
     let Some(program) = crate::profiles::program(crate::agents::Agent::Codex) else { return Apart::default() };
-    let command = crate::agents::command(&program);
-    let mine = command.get_envs().filter_map(|(name, value)| Some((name.to_str()?.to_owned(), value?.to_owned()))).collect();
+    let mine = crate::codex::apart::environment(&crate::agents::command(&program));
     let mut given = variables::given(folder);
     given.push(variables::GIVEN.to_owned());
     given.extend(crate::projects::ports::said().into_iter().map(str::to_owned));
@@ -139,9 +140,7 @@ fn server() -> Result<PathBuf, String> {
         let mut command = crate::agents::command(&program);
         // Not the chat's: it outlives it, as it does Codex's own program, and
         // runs the commands of every other project's.
-        crate::projects::ports::withhold(&mut command);
-        let folder = std::env::current_dir().unwrap_or_default();
-        variables::withhold(&mut command, &variables::given(&folder.to_string_lossy()));
+        crate::codex::start::shared(&mut command, &std::env::current_dir().unwrap_or_default());
         command.env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);
         command
     };

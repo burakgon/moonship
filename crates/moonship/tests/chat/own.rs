@@ -11,7 +11,7 @@ pub(super) fn stand_in(ms: &Moonship) {
     write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
 }
 
-fn log(ms: &Moonship) -> String {
+pub(super) fn log(ms: &Moonship) -> String {
     std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default()
 }
 
@@ -855,127 +855,6 @@ fn a_chats_own_conversation_is_given_the_ports_of_its_workspace_and_the_variable
     ms.ok(&["projects", "share", &main, "Again", "--agent", "chat:codex", "--task", "hello"]);
     let own = started("thread/start ", 6);
     assert!(own.contains(r#" config={"shell_environment_policy.exclude":["MOONSHIP_PORT","PORT"],"shell_environment_policy.set.API_URL":"https://x.test","#), "{own}");
-}
-
-/// Two projects of one person, whose Codex trusts both: the folder of each,
-/// and its id.
-fn two_projects(ms: &Moonship) -> [(String, String); 2] {
-    let made = ["orbit", "notes"].map(|name| {
-        let folder = ms.dir.join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        let root = folder.canonicalize().unwrap().display().to_string();
-        let added = ms.ok(&["projects", "add", &root]);
-        (root, field(&added, "id").unwrap_or_else(|| panic!("{added}")))
-    });
-    let trusted: String = made.iter().map(|(root, _)| format!("[projects.{root:?}]\ntrust_level = \"trusted\"\n")).collect();
-    std::fs::create_dir_all(ms.dir.join("home/.codex")).unwrap();
-    std::fs::write(ms.dir.join("home/.codex/config.toml"), trusted).unwrap();
-    made
-}
-
-/// Changes the variables of the project in `root`, each as the command has
-/// it: `NAME=value`, or `NAME` alone to take one away. The lab keeps its
-/// files elsewhere than a person's Moonship does, and tells no Terminal
-/// where: a chat finds them at the usual place.
-fn variables(ms: &Moonship, root: &str, all: &[&str]) {
-    for one in all {
-        ms.ok(&["projects", "settings", root, "variable", one]);
-    }
-    let usual = ms.dir.join("home/.local/state/moonship");
-    std::fs::create_dir_all(&usual).unwrap();
-    std::fs::copy(ms.dir.join("state/restore.projects.settings"), usual.join("restore.projects.settings")).unwrap();
-}
-
-/// The `n`th line of the stand-in's log that begins with `begun`.
-fn nth(ms: &Moonship, begun: &str, n: usize) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(line) = log(ms).lines().filter(|line| line.starts_with(begun)).nth(n - 1) {
-            return line.to_owned();
-        }
-        assert!(Instant::now() < deadline, "no {begun}:\n{}", log(ms));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Codex's server as a person starts it by hand in a Terminal of Notes:
-/// what it has of that project, one name of which is another since.
-fn started_in_notes(ms: &Moonship) {
-    let mut start = ms.command_from(&ms.dir.join("bin/codex"), &["app-server", "daemon", "start"]);
-    for name in ["DATABASE_URL", "OLD_KEY", "STRIPE_KEY"] {
-        start.env(name, "of-notes");
-    }
-    let up = start.env("MOONSHIP_PROJECT_VARIABLES", "DATABASE_URL,OLD_KEY,STRIPE_KEY").output().unwrap();
-    assert!(up.status.success(), "{up:?}");
-}
-
-/// The commands of every Codex of a person run in the environment of one
-/// server, whoever started it: what it has of another project is left out
-/// of a conversation by its name, and its own is said to it.
-#[test]
-fn a_chat_with_codex_goes_without_what_its_server_has_of_another_project() {
-    let ms = agents();
-    stand_in(&ms);
-    let [orbit, notes] = two_projects(&ms);
-    variables(&ms, &orbit.0, &["API_URL=of-orbit", "DATABASE_URL=of-orbit"]);
-    variables(&ms, &notes.0, &["DATABASE_URL=of-notes", "STRIPE_KEY=of-notes"]);
-    started_in_notes(&ms);
-    // A Mac tells nothing of the environment of the system's own programs,
-    // as this stand-in is one: there every name of another project's goes.
-    let on = |linux: &str, mac: &str| if cfg!(target_os = "macos") { mac.to_owned() } else { linux.to_owned() };
-    ms.ok(&["projects", "share", &orbit.1, "Own", "--agent", "chat:codex", "--task", "hello"]);
-    let own = nth(&ms, "thread/start ", 1);
-    let without = on(r#""OLD_KEY","STRIPE_KEY""#, r#""STRIPE_KEY""#);
-    assert!(own.ends_with(&format!(r#" config={{"shell_environment_policy.exclude":[{without}],"shell_environment_policy.set.API_URL":"of-orbit","shell_environment_policy.set.DATABASE_URL":"of-orbit","shell_environment_policy.set.MOONSHIP_PROJECT_VARIABLES":"API_URL,DATABASE_URL"}}"#)), "{own}");
-    ms.ok(&["projects", "share", &notes.1, "Own", "--agent", "chat:codex", "--task", "hello"]);
-    let own = nth(&ms, "thread/start ", 2);
-    let without = on("OLD_KEY", "API_URL");
-    assert!(own.ends_with(&format!(r#" config={{"shell_environment_policy.exclude":["{without}"],"shell_environment_policy.set.DATABASE_URL":"of-notes","shell_environment_policy.set.MOONSHIP_PROJECT_VARIABLES":"DATABASE_URL,STRIPE_KEY","shell_environment_policy.set.STRIPE_KEY":"of-notes"}}"#)), "{own}");
-    // In a folder of no project there is nothing of its own to say.
-    let (_, mut client, _) = chat(&ms, &[]);
-    send(&mut client, "hello");
-    let own = nth(&ms, "thread/start ", 3);
-    let without = on(r#""DATABASE_URL","MOONSHIP_PROJECT_VARIABLES","OLD_KEY","STRIPE_KEY""#, r#""API_URL","DATABASE_URL","STRIPE_KEY""#);
-    assert!(own.ends_with(&format!(r#" config={{"shell_environment_policy.exclude":[{without}]}}"#)), "{own}");
-}
-
-/// The server goes on for the Codex of every other folder, long after the
-/// chat that started it.
-#[test]
-fn the_server_a_chat_starts_has_none_of_its_projects_variables() {
-    let ms = agents();
-    stand_in(&ms);
-    let [orbit, _] = two_projects(&ms);
-    variables(&ms, &orbit.0, &["API_URL=of-orbit", "STRIPE_KEY=of-orbit"]);
-    ms.ok(&["projects", "share", &orbit.1, "Own", "--agent", "chat:codex", "--task", "hello"]);
-    let own = nth(&ms, "thread/start ", 1);
-    assert!(own.contains(r#" config={"shell_environment_policy.set.API_URL":"of-orbit","#) && own.ends_with(r#""shell_environment_policy.set.STRIPE_KEY":"of-orbit"}"#), "{own}");
-    let started = log(&ms);
-    let holds: Vec<&str> = started.lines().filter(|line| line.starts_with("holds")).collect();
-    assert!(!holds.is_empty() && holds.iter().all(|line| line.trim() == "holds"), "{holds:?}");
-}
-
-/// A Codex that takes no settings for one conversation would run its
-/// commands with another project's variables: no word goes to it.
-#[test]
-fn a_chat_begins_nothing_at_a_codex_that_would_not_leave_another_projects_variables_out() {
-    let ms = agents();
-    stand_in(&ms);
-    let [orbit, notes] = two_projects(&ms);
-    variables(&ms, &notes.0, &["STRIPE_KEY=of-notes"]);
-    started_in_notes(&ms);
-    std::fs::write(ms.dir.join("home/codex-no-config"), "").unwrap();
-    let id = ms.ok(&["projects", "share", &orbit.1, "Own", "--agent", "chat:codex", "--task", "hello"]);
-    let id = number(&id, "terminal").unwrap_or_else(|| panic!("{id}")).to_string();
-    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
-    let why = "Codex did not take it: Invalid request: unknown field `config`";
-    let mut said = first.join("\n");
-    if !said.contains(why) {
-        said += &client.until(|line| line.contains(why)).join("\n");
-    }
-    assert!(said.contains(r#""state":"failed""#), "{said}");
-    let log = log(&ms);
-    assert!(log.matches("thread/start ").count() == 1 && !log.contains("turn/start "), "{log}");
 }
 
 /// After a log-out of a Mac the server goes on in the login that has ended,

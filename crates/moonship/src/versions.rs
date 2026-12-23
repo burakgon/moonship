@@ -827,6 +827,9 @@ fn update_here(id: &str, title: &str, releases: Option<&str>) -> Result<(), Stri
     let mut env = runs.env.clone();
     env.extend(way.env.iter().cloned());
     let mut command = crate::usage::command(Path::new(&way.words[0]), &env);
+    if runs.agent == Agent::Codex {
+        crate::codex::start::shared(&mut command, &std::env::current_dir().unwrap_or_default());
+    }
     command.args(&way.words[1..]);
     crate::sys::interrupt_in_child(&mut command);
     // Ctrl-C is the update's to end; then what it did is told.

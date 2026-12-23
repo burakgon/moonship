@@ -170,6 +170,11 @@ fn t3(text: &str) -> Option<String> {
 /// as `a.b = …`. Basic and literal strings, on one line or many; anything
 /// else is not read.
 pub fn toml(text: &str, keys: &[&str; 2]) -> Option<String> {
+    toml_string(toml_value(text, keys)?)
+}
+
+/// The same, whatever it is: the text from where the value starts.
+pub(crate) fn toml_value<'a>(text: &'a str, keys: &[&str; 2]) -> Option<&'a str> {
     let [table, key] = keys;
     let mut current = String::new();
     let mut rest = text;
@@ -189,7 +194,7 @@ pub fn toml(text: &str, keys: &[&str; 2]) -> Option<String> {
                 // past this line.
                 let at = line.len() - line.trim_start().len() + trimmed.len() - value.len();
                 let offset = text.len() - rest.len() + at;
-                return toml_string(text[offset..].trim_start());
+                return Some(text[offset..].trim_start());
             }
         }
         rest = next;

@@ -322,7 +322,12 @@ impl Joined {
     /// would have said it. Codex takes no word of that once it is open.
     fn without_others(&mut self, params: J, until: Instant) -> Result<J, String> {
         let Holder::Terminal { pid, .. } = &self.holder else { return Ok(params) };
-        let apart = Apart::new(self.server(), sys::variables(*pid), Vec::new());
+        // It was started without its own project's, which are nobody else's.
+        let mut mine = sys::variables(*pid);
+        for (name, value) in crate::projects::settings::variables_for(&self.folder) {
+            mine.entry(name).or_insert_with(|| value.into());
+        }
+        let apart = Apart::new(self.server(), mine, Vec::new());
         if !apart.others() {
             return Ok(params);
         }
