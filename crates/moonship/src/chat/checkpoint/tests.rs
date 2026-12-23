@@ -66,6 +66,11 @@ thread_local! {
     static GLOBAL: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// What a test does to the copy of the index just before Git writes it.
     pub(crate) static MEDDLE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    /// What a test does to the work tree once the disk told of its files, just
+    /// before Git reads those it must.
+    pub(crate) static READING: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    /// How many files were looked at once more after that.
+    pub(crate) static AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The tests' folder for temporary files: their own, in the temporary
@@ -942,6 +947,53 @@ fn what_changed_since_a_moment_is_told_by_times_no_program_sets() {
     assert!(after.still > before);
     assert_eq!(repo.gone_since(&["docs/gone.md".into()], later), Vec::<String>::new());
     assert!(repo.was_there("notes.md") && !repo.was_there("docs/gone.md"));
+}
+
+#[test]
+fn a_file_that_changes_or_goes_while_git_reads_it_is_told_as_changed_since() {
+    let lab = Lab::new("as-read");
+    lab.write("docs/gone.md", "tracked\n");
+    lab.git(&["add", "docs"]);
+    lab.git(&["commit", "-q", "-m", "docs"]);
+    // Changed since Git last read them, so that it must.
+    for path in ["README", "docs/gone.md", "notes.md", "still.md"] {
+        lab.write(path, "the person's\n");
+    }
+    let repo = lab.repo();
+    let before = moment();
+    let meddle = |top: &Path| {
+        std::fs::write(top.join("README"), "the agent's\n").unwrap();
+        std::fs::write(top.join("notes.md"), "the agent's\n").unwrap();
+        std::fs::remove_file(top.join("docs/gone.md")).unwrap();
+    };
+    READING.with(|reading| reading.set(Some(meddle)));
+    let taken = repo.snapshot().unwrap();
+    READING.with(|reading| reading.set(None));
+    // The tree has what the agent did by then: that is said.
+    assert_eq!(lab.git(&["show", &format!("{}:README", taken.tree)]), "the agent's");
+    assert_eq!(repo.since(&taken, before).files, ["README", "docs/gone.md", "notes.md"]);
+    assert!(taken.latest > before);
+    // The next look finds them as they are, and has nothing to tell.
+    let later = moment();
+    let next = repo.snapshot().unwrap();
+    assert_eq!((repo.since(&next, later).files, next.tree), (Vec::new(), taken.tree));
+}
+
+/// However many files there are.
+#[test]
+fn only_what_git_must_read_is_looked_at_once_more() {
+    let lab = Lab::new("looked-at-once");
+    for n in 0..500 {
+        lab.write(&format!("many/f{n}.txt"), &format!("file {n}\n"));
+    }
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "many"]);
+    lab.write("many/f7.txt", "changed\n");
+    lab.write("new.txt", "never added\n");
+    let repo = lab.repo();
+    AGAIN.with(|looks| looks.set(0));
+    repo.snapshot().unwrap();
+    assert_eq!(AGAIN.with(std::cell::Cell::get), 2);
 }
 
 #[test]

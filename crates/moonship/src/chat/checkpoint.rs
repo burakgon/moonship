@@ -189,6 +189,16 @@ impl Stamp {
         Some(Stamp { size: meta.size(), mtime: (meta.mtime(), meta.mtime_nsec()), ctime: (meta.ctime(), meta.ctime_nsec()), ino: meta.ino(), mode })
     }
 
+    /// Of a file that changed at `at`, while it was read: like none a later
+    /// look finds.
+    fn changed(self, at: (i64, i64)) -> Stamp {
+        Stamp { ctime: at, mode: 0, ..self }
+    }
+
+    fn has_changed(&self) -> bool {
+        self.mode == 0
+    }
+
     fn mode_text(&self) -> &'static str {
         match self.mode {
             0o120000 => "120000",
@@ -196,6 +206,11 @@ impl Stamp {
             _ => "100644",
         }
     }
+}
+
+/// The time now, as the disk tells times.
+fn moment() -> (i64, i64) {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, i64::from(d.subsec_nanos())))
 }
 
 /// The empty blob, as SHA-1 and SHA-256 name it.
@@ -608,9 +623,22 @@ impl Repo {
         // Read what must be: one Git process for all, or fewer at a time
         // where one of them cannot be read.
         let wanted: Vec<(String, Stamp)> = is.iter().filter_map(|(p, what, _)| if let Is::Hash(stamp) = what { Some((p.clone(), *stamp)) } else { None }).collect();
+        #[cfg(test)]
+        tests::READING.with(|meddle| meddle.get().map(|meddle| meddle(&self.top)));
         let mut reads = self.hash(&wanted)?.into_iter();
         for (path, what, tracked) in is.iter_mut() {
             let Is::Hash(stamp) = what else { continue };
+            // Looked at once more, now that Git has read it. Where it changed
+            // or went meanwhile, nobody knows which of its bytes are in the
+            // tree: it is told as changed since, and is no longer as it was
+            // for whoever would write over it.
+            #[cfg(test)]
+            tests::AGAIN.with(|looks| looks.set(looks.get() + 1));
+            let then = std::fs::symlink_metadata(self.top.join(path.as_str())).ok().as_ref().and_then(Stamp::of);
+            if let Some(raw) = seen.get_mut(path.as_str()).filter(|raw| then != Some(**raw)) {
+                stamp.ctime = then.map_or_else(moment, |then| then.ctime);
+                *raw = raw.changed(stamp.ctime);
+            }
             *what = match reads.next() {
                 Some(Read::Blob(oid)) => Is::Blob(oid, *stamp),
                 Some(Read::Gone) if *tracked => Is::Gone,
@@ -630,6 +658,7 @@ impl Repo {
             for (path, what, _) in &is {
                 if let Is::Blob(oid, stamp) = what
                     && stamp.mtime.0 < now - 2
+                    && !seen.get(path).is_some_and(Stamp::has_changed)
                 {
                     known.insert(path.clone(), (*stamp, oid.clone()));
                 }

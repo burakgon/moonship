@@ -679,8 +679,9 @@ the folder, `from` and `to` in milliseconds, and `before`, `head`, `after`, `the
 turn's `checkpoint` and counts have them. It goes 30 days after the last change, or with the workspace. Whoever reads the
 conversation finds the stretches of a turn by the times the agent's own record gives it.
 
-- `before` is the folder as it was looked at right after the work began. What changed by then, or right after its end
-  before that was looked at, is named in `unsure`: whose change it was nobody can tell, so it stays where files go back.
+- `before` is the folder as it was looked at right after the work began. What changed by then or during that look, or
+  right after its end before that was looked at, is named in `unsure`: whose change it was nobody can tell, so it stays
+  where files go back.
   When a file last changed is told by the time the system keeps of it (`ctime`), which no program sets. Looked at later
   than two seconds after the beginning with a file changed since, it has no `before`.
 - A message sent from the chat waits for its files at most five seconds, as in a chat; they are its turn's `before`. An

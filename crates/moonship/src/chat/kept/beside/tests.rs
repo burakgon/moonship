@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat::checkpoint::tests::Lab;
+use crate::chat::checkpoint::tests::{Lab, READING};
 use crate::chat::kept::{Record, path};
 
 /// A folder with agents at work in it, told as the Core tells of them.
@@ -131,6 +131,22 @@ fn what_changed_before_the_files_were_kept_is_named_or_the_work_has_no_before() 
     // Its end is known all the same.
     at.rests(3, moment());
     assert!(at.last().after.is_some() && at.last().counts.is_none());
+}
+
+/// It is in the files before the work already, and would go back to that with
+/// no word that it was changed.
+#[test]
+fn what_is_written_while_the_first_look_reads_it_is_named() {
+    let mut at = At::new("kept-as-read");
+    at.lab.write("README", "changed by the person\n");
+    let from = rested();
+    READING.with(|reading| reading.set(Some(|top: &Path| std::fs::write(top.join("README"), "by the agent\n").unwrap())));
+    at.begins(3, from);
+    READING.with(|reading| reading.set(None));
+    at.rests(3, moment());
+    let whole = at.last();
+    assert_eq!(at.of(whole.before.as_ref(), "README"), "by the agent");
+    assert_eq!((&whole.unsure[..], whole.counts), (&["README".to_owned()][..], Some((0, 0, 0))));
 }
 
 #[test]
