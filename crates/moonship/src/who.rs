@@ -308,6 +308,9 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["value"], 3, Need::Person("read a project's variables")),
     line(Request::PROJECTS_TAG, &["relocate"], 3, Need::Person("move a project")),
     line(Request::PROJECTS_TAG, &["remove"], 2, Need::Person("remove a project")),
+    // The order of the list and its groups are the person's own.
+    line(Request::PROJECTS_TAG, &["order"], 2, Need::Person("arrange the list")),
+    line(Request::PROJECTS_TAG, &["groups"], 2, Need::Person("arrange the list")),
     line(Request::PROJECTS_TAG, &["setup"], 3, Need::Person("change a project's setup")),
     line(Request::PROJECTS_TAG, &["awake"], 2, Need::Person("change when a computer is kept awake")),
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),

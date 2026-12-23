@@ -1,5 +1,6 @@
 //! The Core is the only writer. A private file beside Restore remembers
 //! closed workspaces independently of whether a user restores any shells.
+use super::order::{Order, Told};
 use crate::json::quoted;
 use crate::restore;
 use crate::wire::{Reader, Writer};
@@ -18,6 +19,7 @@ pub(crate) const FULL: &str = "Projects is full. Forget a closed workspace first
 const STORAGE: &str = "Cannot save Projects. Check your Moonship state folder.";
 const UNREADABLE: &str = "Cannot read Projects. Check your Moonship state folder and version.";
 const STALE: &str = "This workspace is no longer saved. Refresh Projects.";
+const ORDER_UNREADABLE: &str = "Cannot read the order of your projects. Check your Moonship state folder and version.";
 /// The stage of a workspace on the Board and its link to a GitHub issue,
 /// which left in 0.17. Every earlier version still reads both, in the
 /// catalog, in a private reply and in a client's list.
@@ -28,6 +30,8 @@ const LEAVING: &str = "This workspace is being deleted.";
 /// Of the file in the runtime folder that holds the temp projects, and of
 /// their part of a private reply.
 const TEMPS: u8 = 1;
+/// Of the part of a private reply that tells how the list is arranged.
+const ARRANGED: u8 = 2;
 /// More than a person keeps open at once; each is a row of the list.
 const MAX_TEMPS: usize = 64;
 const TEMPS_FULL: &str = "Too many temp projects are open. Close one first.";
@@ -128,6 +132,58 @@ pub(crate) struct Snapshot {
     /// Whether whoever asked reads temp projects: one that does not is
     /// told of none, and its list is the saved one as it always was.
     pub(crate) temps: bool,
+    /// How the person arranged the list, from a Core that keeps it.
+    arranged: Option<Arranged>,
+}
+
+/// The order the rows of a list are in is the person's own; this is what
+/// goes with it.
+#[derive(Default, PartialEq)]
+struct Arranged {
+    /// When each saved workspace was added, by its place among all: what
+    /// goes by the order of adding, as a project's automatic colour, stays
+    /// as it was. None while nothing was moved: they stand as added.
+    added: Vec<u32>,
+    groups: Vec<Told>,
+}
+
+impl Arranged {
+    fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.tag(ARRANGED).u32(self.added.len() as u32);
+        for place in &self.added {
+            w.u32(*place);
+        }
+        w.u32(self.groups.len() as u32);
+        for group in &self.groups {
+            w.str(&group.id).str(&group.name).str(&group.color).strs(&group.projects);
+        }
+        w.finish()
+    }
+
+    /// Of a list of `rows` saved workspaces.
+    fn read(bytes: &[u8], rows: usize) -> Option<Self> {
+        let mut r = Reader(bytes);
+        let n = r.u32()? as usize;
+        if n != 0 && n != rows {
+            return None;
+        }
+        let added = (0..n).map(|_| r.u32()).collect::<Option<_>>()?;
+        let n = r.u32()? as usize;
+        if n > MAX_WORKSPACES {
+            return None;
+        }
+        let groups = (0..n).map(|_| Some(Told { id: r.str()?, name: r.str()?, color: r.str()?, projects: r.strs()? })).collect::<Option<_>>()?;
+        r.end(Self { added, groups })
+    }
+
+    fn json(&self) -> String {
+        let group = |group: &Told| {
+            let projects: Vec<_> = group.projects.iter().map(|root| quoted(root)).collect();
+            format!(r#"{{"id":{},"name":{},"color":{},"projects":[{}]}}"#, quoted(&group.id), quoted(&group.name), quoted(&group.color), projects.join(","))
+        };
+        format!(r#""projectOrder":true,"groups":[{}]"#, self.groups.iter().map(group).collect::<Vec<_>>().join(","))
+    }
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -161,7 +217,7 @@ impl Snapshot {
     /// reads the saved list alone.
     pub(crate) fn without_temps(mut self) -> Self {
         self.rows.retain(|(w, _)| !w.temp);
-        self.temps = false;
+        (self.temps, self.arranged) = (false, None);
         self
     }
 
@@ -199,6 +255,9 @@ impl Snapshot {
                 // Without the frame's length and tag.
                 let framed = section.finish();
                 w.u32(TEMPS.into()).bytes(framed.get(5..).unwrap_or_default());
+                if let Some(arranged) = &self.arranged {
+                    w.u32(ARRANGED.into()).bytes(arranged.write().get(5..).unwrap_or_default());
+                }
             }
         }
     }
@@ -228,12 +287,15 @@ impl Snapshot {
                 workspace.read_title(r)?;
             }
         }
-        // The sections after the names: the temp projects, and whatever a
-        // later version adds, which is skipped.
-        let mut temps = false;
+        // The sections after the names: the temp projects, how the list is
+        // arranged, and whatever a later version adds, which is skipped.
+        let (mut temps, mut arranged) = (false, None);
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
+            if tag == u32::from(ARRANGED) {
+                arranged = Some(Arranged::read(section, n)?);
+            }
             if tag != u32::from(TEMPS) || temps {
                 continue;
             }
@@ -259,7 +321,7 @@ impl Snapshot {
                 return None;
             }
         }
-        Some(Self { rows, titles, temps })
+        Some(Self { rows, titles, temps, arranged })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -268,16 +330,20 @@ impl Snapshot {
         let mut rows = Vec::<(Workspace, Vec<u32>)>::new();
         let mut places = BTreeMap::new();
         for (w, ids) in self.saved() {
-            // What shares a folder comes after the one it shares it with.
             let at = *places.entry(w.folder.as_str()).or_insert(rows.len());
             if at == rows.len() {
                 rows.push((Workspace { additional: false, ..w.clone() }, ids.clone()));
-            } else {
-                rows[at].1.extend(ids);
-                rows[at].1.sort_unstable();
+                continue;
             }
+            // It goes by the one the folder belongs to, wherever a person
+            // put those that share it.
+            if !w.additional {
+                rows[at].0 = w.clone();
+            }
+            rows[at].1.extend(ids);
+            rows[at].1.sort_unstable();
         }
-        Self { rows, titles: false, temps: false }
+        Self { rows, titles: false, temps: false, arranged: None }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -303,7 +369,7 @@ impl Snapshot {
         // And which are pinned or archived (0.31).
         let (shelf, marks) = super::settings::shelf_and_marks();
         let list = |of: &Self| {
-            let rows: Vec<_> = of.saved().map(|(w, ids)| {
+            let rows: Vec<_> = of.saved().enumerate().map(|(n, (w, ids))| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
                 let mut flags = String::new();
                 if of.titles && *sharing > 1 {
@@ -350,6 +416,9 @@ impl Snapshot {
                         flags += &format!(r#","mark":{}"#, quoted(mark));
                     }
                 }
+                if let Some(place) = of.arranged.as_ref().and_then(|arranged| arranged.added.get(n)) {
+                    flags += &format!(r#","added":{place}"#);
+                }
                 w.json(ids, &flags, checkout.as_ref(), marked.map(|(name, ..)| name.as_str()))
             }).collect();
             format!(r#"{{"version":1,"workspaces":[{}],"bots":[],"agents":[{agents}]"#, rows.join(","))
@@ -382,6 +451,13 @@ impl Snapshot {
                 // Since 0.29 its workspaces' pull requests, and an agent
                 // that writes a commit message or a pull request.
                 whole += r#","pullRequests":true"#;
+                // `workspaces` are in the person's order, and their groups
+                // beside it: that it says so at all tells that the list can
+                // be arranged here. One that reads neither has the order
+                // all the same.
+                if let Some(arranged) = &self.arranged {
+                    whole += &format!(",{}", arranged.json());
+                }
                 // Temp projects, beside the saved list and never in it: a
                 // window, a phone or a script that reads `workspaces` goes
                 // on reading what a person saved. `keepIn` names the own
@@ -428,7 +504,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false, temps: false }
+        Snapshot { rows, titles: false, temps: false, arranged: None }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -577,6 +653,16 @@ fn names(catalog: &Path) -> PathBuf {
     beside(catalog, ".names")
 }
 
+/// And the one that holds the person's order of it.
+fn order_file(catalog: &Path) -> PathBuf {
+    beside(catalog, ".order")
+}
+
+/// The project a workspace's folder is of, as the list tells it.
+fn root_of(folder: &str) -> String {
+    super::checkout::describe(folder).map_or_else(|| folder.to_owned(), |(root, _)| root)
+}
+
 fn beside(file: &Path, ending: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(ending);
@@ -604,6 +690,10 @@ struct Names {
 pub(crate) struct Catalog {
     path: Option<PathBuf>,
     data: Data,
+    /// The person's order of `data`, once they moved something.
+    order: Option<Order>,
+    /// Its file does not read: it is left as it is, and nothing is moved.
+    order_unread: bool,
     /// The temp projects, in the order they were made. Never in `data`,
     /// which is what the catalog's files hold.
     temps: Vec<Workspace>,
@@ -702,9 +792,14 @@ impl Catalog {
         // gone leaves at the first sweep, as after a reboot all of them do.
         let mut temps = read_private(&held, MAX_BYTES).ok().flatten().and_then(|bytes| decode_temps(&bytes)).unwrap_or_default();
         temps.retain(|temp| !data.workspaces.iter().any(|w| w.id == temp.id));
-        Self {
+        let kept = path.as_deref().map_or(Ok(None), |path| read_private(&order_file(path), MAX_BYTES));
+        let order = kept.as_ref().ok().and_then(Option::as_deref).and_then(Order::decode);
+        let order_unread = order.is_none() && !matches!(kept, Ok(None));
+        let mut catalog = Self {
             path,
             data,
+            order,
+            order_unread,
             temps,
             held,
             leaving: Vec::new(),
@@ -712,7 +807,81 @@ impl Catalog {
             heads: Default::default(),
             revision,
             unpublished: false,
+        };
+        // An earlier version may have changed the catalog since.
+        catalog.follow_order();
+        catalog
+    }
+
+    /// The order follows what was added to the catalog and what left it.
+    /// Written late or not at all, it is followed again at the next start.
+    fn follow_order(&mut self) {
+        let Some(order) = &self.order else { return };
+        let of: BTreeMap<&str, &str> = order.rows().collect();
+        let rows: Vec<_> = self.data.workspaces.iter().map(|w| (w.id.as_str(), of.get(w.id.as_str()).map_or_else(|| root_of(&w.folder), |root| (*root).to_owned()))).collect();
+        let mut next = order.clone();
+        next.follow(&rows);
+        if next != *order {
+            let _ = self.write_order(&next);
+            self.order = Some(next);
         }
+    }
+
+    fn write_order(&self, order: &Order) -> Result<(), String> {
+        let path = self.path.as_ref().ok_or(UNREADABLE)?;
+        let bytes = order.encode();
+        if bytes.len() > MAX_BYTES {
+            return Err(FULL.into());
+        }
+        restore::write(&order_file(path), &bytes).map_err(|_| STORAGE.into())
+    }
+
+    /// Arranges the list as `change` says. Which project each workspace is
+    /// of is looked at again first, so that it is the list the person sees.
+    fn arrange<E: Into<String>>(&mut self, change: impl FnOnce(&mut Order) -> Result<(), E>) -> Result<(), String> {
+        if self.order_unread {
+            return Err(ORDER_UNREADABLE.into());
+        }
+        let rows: Vec<_> = self.data.workspaces.iter().map(|w| (w.id.as_str(), root_of(&w.folder))).collect();
+        let mut order = self.order.clone().unwrap_or_default();
+        order.follow(&rows);
+        let before = order.clone();
+        change(&mut order).map_err(Into::into)?;
+        if order != before {
+            self.write_order(&order)?;
+            self.order = Some(order);
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// A project's folder moved: it stands where it stood, in its group.
+    pub fn moved(&mut self, from: &str, to: &str) {
+        let Some(order) = &self.order else { return };
+        let mut next = order.clone();
+        next.moved(from, to);
+        if next != *order {
+            let _ = self.write_order(&next);
+            self.order = Some(next);
+            self.changed();
+        }
+    }
+
+    /// The catalog's workspaces in the person's order, each by its place
+    /// there: project by project, a project's own folder before the others.
+    fn arranged(&self, order: &Order) -> Vec<usize> {
+        let all = &self.data.workspaces;
+        let known: BTreeMap<&str, usize> = all.iter().enumerate().map(|(n, w)| (w.id.as_str(), n)).collect();
+        let mut places = Vec::with_capacity(all.len());
+        for (root, ids) in order.by_project() {
+            let mut rows: Vec<usize> = ids.iter().filter_map(|id| known.get(id.as_str()).copied()).collect();
+            rows.sort_by_key(|&n| all[n].additional || all[n].folder != root);
+            places.extend(rows);
+        }
+        // The order holds them all; one it did not would still be listed.
+        let placed: BTreeSet<usize> = places.iter().copied().collect();
+        places.extend((0..all.len()).filter(|n| !placed.contains(n)));
+        places
     }
 
     fn save(&mut self, mut data: Data) -> Result<(), String> {
@@ -738,6 +907,7 @@ impl Catalog {
             }
         }
         self.data = data;
+        self.follow_order();
         self.changed();
         Ok(())
     }
@@ -768,6 +938,15 @@ impl Catalog {
                 self.save(data)?;
             }
             ["keep", id] => self.keep(id)?,
+            ["order", what, side @ ("before" | "after"), other] => self.arrange(|order| order.place(what, *side == "after", other))?,
+            ["groups", "new", name, projects @ ..] if !projects.is_empty() => {
+                let id = crate::consult::receipt().map_err(|_| STORAGE)?;
+                self.arrange(|order| order.make(&id, name, projects))?;
+            }
+            ["groups", "put", project, group] => self.arrange(|order| order.put(project, (*group != "none").then_some(*group)))?,
+            ["groups", "rename", id, name] => self.arrange(|order| order.rename(id, name))?,
+            ["groups", "color", id, color] => self.arrange(|order| order.recolor(id, color))?,
+            ["groups", "apart", id] => self.arrange(|order| order.apart(id))?,
             _ => return Err(super::UNKNOWN.into()),
         }
         Ok(self.list(opened))
@@ -777,6 +956,14 @@ impl Catalog {
     /// Terminals. Who did not ask for temp projects gets it without them.
     fn list(&self, opened: &BTreeMap<u32, String>) -> Snapshot {
         let mut snapshot = self.data.list(opened);
+        let mut arranged = Arranged::default();
+        if let Some(order) = &self.order {
+            let places = self.arranged(order);
+            let mut rows: Vec<_> = snapshot.rows.into_iter().map(Some).collect();
+            snapshot.rows = places.iter().filter_map(|&n| rows[n].take()).collect();
+            arranged = Arranged { added: places.into_iter().map(|n| n as u32).collect(), groups: order.told() };
+        }
+        snapshot.arranged = Some(arranged);
         for temp in &self.temps {
             let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
             snapshot.rows.push((temp.clone(), terminals));
@@ -1173,7 +1360,7 @@ mod tests {
     #[test]
     fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
         let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
-        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true };
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None };
         let mut w = Writer::default();
         w.tag(1);
         snapshot.write(&mut w);
@@ -1188,7 +1375,7 @@ mod tests {
         // no list.
         let mut w = Writer::default();
         w.tag(1);
-        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false }.without_temps().write(&mut w);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None }.without_temps().write(&mut w);
         let saved = w.finish();
         let section = later[saved.len()..later.len() - 11].to_vec();
         let mut before = saved.clone();

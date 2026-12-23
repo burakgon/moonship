@@ -27,6 +27,7 @@ pub(crate) mod bring;
 mod cleanup;
 mod cloning;
 mod making;
+mod order;
 pub(crate) mod settings;
 pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};
@@ -246,6 +247,14 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         where a project's folder moved to, or use
                                         NEW; one that may be another repository
                                         asks first
+  order WHAT before|after OTHER         put a project, by its folder, or a group, by
+                                        its ID, beside another in the list; or a
+                                        workspace, by its ID, among its project's
+  groups new NAME FOLDER...             a group of these projects, where the first is
+  groups put FOLDER ID|none             put a project into a group, or out of its own
+  groups rename ID NAME | color ID COLOR|none | apart ID
+                                        change a group; apart leaves its projects
+                                        where they are
   remove FOLDER [--look | KEY]          take a project out of Moonship: its rows and
                                         settings, once its tabs are closed; --look
                                         shows all that goes, and the key shown closes
@@ -266,7 +275,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     // A command of a project's page with too few or too many words after
     // it: how it goes, on this command line only. Another computer and
     // the App are told it is unknown, as an earlier Moonship tells them.
-    typed(args).map_err(|why| match asked::usage(args) {
+    typed(args).map_err(|why| match asked::usage(args).or_else(|| order::usage(args)) {
         Some(usage) if why == UNKNOWN => usage.into(),
         _ => why,
     })
@@ -337,6 +346,17 @@ fn typed(args: &[&str]) -> Result<(), String> {
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
+        // The projects of an order or of a group, named from here.
+        args if !remote && order::named(args).is_some_and(|named| named.iter().any(|&at| order::from_here(args[at]))) => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            let mut owned: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
+            for at in order::named(args).unwrap_or_default() {
+                if order::from_here(args[at]) {
+                    owned[at] = cwd.join(args[at]).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+                }
+            }
+            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| println!("{text}"));
+        }
         args => args,
     };
     let text = if !remote
@@ -369,7 +389,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -530,6 +550,17 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["delete", id, key] = args {
         return deletion::delete(stream, id, Some(key));
+    }
+    // The order and the groups know a project by its folder as the list has
+    // it, whatever way to it was named.
+    if !remote && let Some(named) = order::named(args) {
+        let mut words: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
+        for at in named {
+            if words[at].starts_with('/') {
+                words[at] = asked::root(&words[at])?;
+            }
+        }
+        return transact(&mut stream, route, &words.iter().map(String::as_str).collect::<Vec<_>>());
     }
     transact(&mut stream, route, args)
 }
@@ -724,7 +755,7 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
-    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget" | "keep", ..]) {
+    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget" | "keep" | "order" | "groups", ..]) {
         // Only an explicit refusal identifies an older Core. Never
         // repeat a change on a timeout or a lost answer.
         for version in ["with-temps", "with-tasks", "with-titles"] {

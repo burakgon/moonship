@@ -104,6 +104,16 @@ impl Core {
             // A project that leaves: each row and its Terminals, all or none.
             ["leaving", rows @ ..] if !rows.is_empty() && rows.len() % 2 == 0 => self.leave_together(client, rows),
             ["deleted", ids @ ..] if !ids.is_empty() => self.projects.deleted(ids, client).map(|()| Reply::Text { text: String::new() }),
+            // A project's folder moved, or its worker changed what the list
+            // shows of it: every window and phone reads the list again.
+            ["moved", from, to] => {
+                self.projects.moved(from, to);
+                Ok(Reply::Text { text: String::new() })
+            }
+            ["list-changed"] => {
+                self.projects.changed();
+                Ok(Reply::Text { text: String::new() })
+            }
             ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),

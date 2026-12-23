@@ -59,7 +59,7 @@ fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
 
 /// The project a folder named in a request is: its main checkout, or the
 /// folder as it was where it is gone.
-fn root(folder: &str) -> Result<String, String> {
+pub(super) fn root(folder: &str) -> Result<String, String> {
     if !folder.starts_with('/') || folder.chars().any(char::is_control) {
         return Err("Name a project by its folder on that computer.".into());
     }
@@ -90,7 +90,14 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     }
     Some(match args {
         ["settings", "all", rest @ ..] => settings::command(&[&["all"], rest].concat()),
-        ["settings", folder, rest @ ..] => root(folder).and_then(|root| settings::command(&[&[root.as_str()], rest].concat())),
+        ["settings", folder, rest @ ..] => root(folder).and_then(|root| settings::command(&[&[root.as_str()], rest].concat())).inspect(|_| {
+            // What the list shows of a project: this computer's Core tells
+            // every window and phone to read it again. One of before knows
+            // no such word, and they read it when something else changes.
+            if matches!(rest, ["name" | "color" | "mark" | "pinned" | "archived", _]) {
+                let _ = super::exchange(stream, false, &["list-changed"]);
+            }
+        }),
         ["value", folder, name] => root(folder).and_then(|root| settings::value(&settings::read()?, &root, name)),
         ["about", folder] => root(folder).and_then(|root| making::about(stream, &root)),
         ["cleanup", "all"] => cleanup::propose(stream, "all"),
