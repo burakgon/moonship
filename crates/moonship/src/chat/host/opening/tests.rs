@@ -218,6 +218,23 @@ fn name(what: &str) -> String {
     format!("{what}-{}", std::process::id())
 }
 
+/// The number of a line of the agent's that closed may be that of the client
+/// who came in the same round: what they say is heard.
+#[test]
+fn a_client_who_has_the_number_of_a_line_that_closed_is_heard() {
+    let mut read = read(&name("numbers"), "", &SAID);
+    let host = &mut read.host;
+    host.listener.set_nonblocking(true).unwrap();
+    let mut window = UnixStream::connect(&host.path).unwrap();
+    host.accept();
+    host.watched = host.clients.keys().copied().collect();
+    host.watch_driver();
+    window.write_all(b"{}\n").unwrap();
+    let mut events = [EMPTY; 4];
+    let heard = host.kq.wait(&mut events, Some(Duration::from_secs(5))).unwrap();
+    assert!(events[..heard].iter().any(|event| host.clients.contains_key(&(event.ident as RawFd))));
+}
+
 const WENT: &str = "Went back to before “fix the tests”. The files stay as they are.";
 
 /// Edit from Here on a message typed in the Terminal, and Undo: the program

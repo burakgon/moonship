@@ -652,10 +652,12 @@ impl Host {
 
     /// Waits on the descriptors the driver has now. A new agent's pipes
     /// may have the numbers its last one had, whose closing took them off
-    /// the queue: each is added again every round, which costs nothing.
+    /// the queue: each is added again every round, which costs nothing. One
+    /// the driver has no more may be a client's by now, who came in the round
+    /// it closed in: that one is heard on.
     fn watch_driver(&mut self) {
         let fds = self.driver.fds();
-        for &fd in self.watched.iter().filter(|fd| !fds.contains(fd)) {
+        for &fd in self.watched.iter().filter(|fd| !fds.contains(fd) && !self.clients.contains_key(fd)) {
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
         }
         for &fd in &fds {
