@@ -551,6 +551,8 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     // The one signed out has a row of its own with Sign In… (0.30).
     holds(&mut app, "usage-out local.pi ", " | tells no limits");
     holds(&mut app, "button usage-sign-in local.agy ", " | Sign In…");
+    // Each is read on its own, and has its block once it is.
+    until(|| lines(&mut app, "usage-block ").len() == 3);
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| {
         let words: Vec<&str> = line.split(' ').collect();
         format!("{}{}", words[1], if line.contains(" pressed") { " pressed" } else { "" })
