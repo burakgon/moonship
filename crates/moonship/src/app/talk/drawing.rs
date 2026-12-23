@@ -24,7 +24,6 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -951,18 +950,6 @@ pub fn describe(laid: &Laid, id: &str, x: i32, y: i32, scale: f64, out: &mut Str
     }
 }
 
-/// The helper shipped with this Moonship: in a Mac's bundle,
-/// `Contents/Helpers`; on Linux, beside the program. None where this build
-/// has none.
-fn helper() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("MOONSHIP_DRAW").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
-        return Some(path);
-    }
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let dir = exe.parent()?;
-    [dir.join("../Helpers/moonship-draw"), dir.join("moonship-draw")].into_iter().find(|path| path.is_file())
-}
-
 /// The helper as it runs. What it is told is written, and what it says
 /// read, on threads of their own: one that hangs holds up neither.
 struct Helper {
@@ -982,8 +969,9 @@ impl Drop for Helper {
 
 impl Helper {
     fn start() -> Option<Helper> {
+        let program = crate::beside::program("MOONSHIP_DRAW", "moonship-draw")?;
         // Nothing of this process: neither its environment nor its folder.
-        let mut child = Command::new(helper()?).env_clear().current_dir("/").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let mut child = Command::new(program).env_clear().current_dir("/").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         let (input, output) = (child.stdin.take(), child.stdout.take());
         let ((ask, asked), (say, lines)) = (mpsc::channel::<String>(), mpsc::channel());
         let helper = Helper { child, ask, lines, proven: false };
@@ -1319,7 +1307,7 @@ pub(super) mod tests {
     fn pictures_of_the_samples() {
         const WIDE: usize = 2400;
         const GAP: usize = 40;
-        let Some(folder) = std::env::var_os("MOONSHIP_DRAWINGS").map(PathBuf::from) else { return };
+        let Some(folder) = std::env::var_os("MOONSHIP_DRAWINGS").map(std::path::PathBuf::from) else { return };
         std::fs::create_dir_all(&folder).unwrap();
         let (mut helper, mut letters) = (None, Letters::default());
         let all = include_str!("../../../../../draw/tests/samples.md");

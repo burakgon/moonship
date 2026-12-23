@@ -7,6 +7,7 @@ mod antigravity;
 mod app;
 mod attach;
 mod awake;
+mod beside;
 mod bridge;
 mod browser;
 mod capabilities;
@@ -75,6 +76,8 @@ use wire::{Reply, Request};
 static MEMORY: sys::Memory = sys::Memory;
 
 fn main() -> ExitCode {
+    // Before an update can move it away.
+    beside::folder();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     #[cfg(target_os = "linux")]

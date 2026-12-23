@@ -136,16 +136,10 @@ fn size_of(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
-/// The helper program shipped with this Moonship: in a Mac's bundle,
-/// `Contents/Helpers`; on Linux, beside the program. None where this
-/// build has none.
+/// The helper program shipped with this Moonship. None where this build has
+/// none.
 pub fn helper() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("MOONSHIP_HEAR").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
-        return Some(path);
-    }
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let dir = exe.parent()?;
-    [dir.join("../Helpers/moonship-hear"), dir.join("moonship-hear")].into_iter().find(|path| path.is_file())
+    crate::beside::program("MOONSHIP_HEAR", "moonship-hear")
 }
 
 /// Bytes free where the models go, as `df` tells it: asked only when a

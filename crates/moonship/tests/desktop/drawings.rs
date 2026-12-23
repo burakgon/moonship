@@ -22,6 +22,9 @@ const HELPER: &str = r#"while read -r line; do
     *third*) echo "{\"id\":$id,\"no\":\"line\",\"line\":3}";;
     *quadrant*) echo "{\"id\":$id,\"no\":\"kind\"}";;
     *wrong*) echo "{\"id\":$id,\"no\":\"formula\"}";;
+    *tired*) echo "{\"id\":$id,\"no\":\"tired\",\"until\":5}";;
+    *strange*) echo "{\"id\":$id,\"kind\":\"flowchart\",\"w\":300,\"h\":200,\"items\":[{\"picture\":1}]}";;
+    *beside*) echo "{\"id\":$id,\"kind\":\"tree\",\"w\":300,\"h\":200,\"turns\":[1],\"items\":[{\"t\":\"Leaf\",\"x\":10,\"y\":20,\"z\":14,\"f\":\"$color\",\"glow\":{\"by\":2}}]}";;
     *'"what":"diagram"'*) echo "{\"id\":$id,\"kind\":\"flowchart\",\"w\":300,\"h\":200,\"items\":[{\"d\":\"M0 0L300 0L300 200L0 200Z\",\"f\":\"$color\"},{\"t\":\"Core\",\"x\":10,\"y\":20,\"z\":14,\"f\":\"808080ff\"}]}";;
     *) echo "{\"id\":$id,\"kind\":\"formula\",\"w\":40,\"h\":20,\"base\":15,\"items\":[{\"d\":\"M0 0L40 0L40 20L0 20Z\",\"f\":\"$color\"}]}";;
   esac
@@ -258,6 +261,21 @@ fn what_is_not_drawn_says_why_and_a_helper_that_hangs_or_ends_takes_nothing_with
     assert!(slowest < Duration::from_secs(1), "the window waited {slowest:?}");
 }
 
+/// After an update the helper may be newer than the window: what the window
+/// knows of what it says is drawn, and where it does not the text stays.
+#[test]
+fn a_newer_helper_may_say_what_the_window_does_not_know() {
+    let host = Client::new();
+    let fence = |words: &str| format!("```mermaid\nflowchart LR\n  {words}\n```\n\n");
+    play(&host, &answers(&[&["tired", "strange", "beside"].map(fence).concat()]));
+    let mut app = open(&host);
+    see(&mut app, " tree painted Leaf");
+    let said: Vec<String> = lines(&mut app, "talk-drawing-not x0 ").iter().map(|line| line.splitn(7, ' ').last().unwrap().to_owned()).collect();
+    assert_eq!(said, ["Not drawn."; 2]);
+    assert_eq!(app.scene().matches("/try-again ").count(), 2);
+    assert_eq!(asked(&host).len(), 3);
+}
+
 /// Without a helper the text stays, with Try Again under it, which draws all
 /// that was left once there is one.
 #[test]
@@ -290,6 +308,41 @@ fn a_helper_that_is_not_there_in_time_does_not_make_a_diagram_too_large() {
     std::fs::remove_file(host.0.join("hold")).unwrap();
     app.click("talk-drawing-button x0/try-again");
     see(&mut app, " flowchart painted Core");
+}
+
+/// An update puts another folder where the window's program lies and deletes
+/// that one: the next helper is the new one's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_window_left_open_over_an_update_has_its_drawings_from_the_new_helper() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "theme = oled\n").unwrap();
+    play(&host, &answers(&[FLOW]));
+    let (installed, new, old) = (host.0.join("installed"), host.0.join("new"), host.0.join("old"));
+    // Each ends after an answer, as one ends that has rested for long.
+    let once = HELPER.replace('@', &host.0.display().to_string()).replacen("\ndone", "\n  exit\ndone", 1);
+    for folder in [&installed, &new] {
+        std::fs::create_dir(folder).unwrap();
+        let (ours, there) = (env!("CARGO_BIN_EXE_moonship"), folder.join("moonship"));
+        std::fs::hard_link(ours, &there).or_else(|_| std::fs::copy(ours, &there).map(drop)).unwrap();
+        program(&folder.join("moonship-draw"), &once);
+    }
+    let like = host.command(&["app", "--control"]);
+    let mut command = std::process::Command::new(installed.join("moonship"));
+    command.args(like.get_args());
+    for (name, value) in like.get_envs() {
+        if let Some(value) = value { command.env(name, value) } else { command.env_remove(name) };
+    }
+    let mut app = App::launch(command.env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env_remove("MOONSHIP_DRAW"));
+    app.ask("resize 1280 800");
+    see(&mut app, " flowchart painted Core");
+    assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
+    std::fs::rename(&installed, &old).unwrap();
+    std::fs::rename(&new, &installed).unwrap();
+    std::fs::remove_dir_all(&old).unwrap();
+    app.ask("theme light");
+    until(|| color_of(&mut app, &host, "talk-drawing x0 ") == [0; 3]);
 }
 
 /// In another theme it is drawn anew, and what was drawn stays until then.
