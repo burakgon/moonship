@@ -515,3 +515,7 @@ _Avoid_: plugin, integration
 **Skill**:
 A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Install Moonship’s Skill and Hook… in the App's menu or Set Up… in the settings, where the row says for which agents it is set up, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
 _Avoid_: plugin, extension, prompt
+
+**Mod**:
+What Claude Code calls a thing it loads to do more. Moonship's own is put into a folder of Moonship's, with the user's consent, and loaded in Moonship's Terminals alone. With it the chat of a Claude Code that goes on in its Terminal goes back, begins a new conversation and compacts there without a key, and shows what fills the context; without it Claude Code's own keys do it.
+_Avoid_: plugin (but for Claude Code's `/plugin`), integration

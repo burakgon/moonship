@@ -53,6 +53,21 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   What was taken back in the Terminal is gone from the chat (0.22): a message of Claude Code's goes on from its
   `parentUuid`, so what came since that record is `gone`. A Codex says `thread/reverted`: its follower ends, and the
   next one reads what is left.
+  A Claude Code goes back, undoes that and begins anew from its chat (0.38) in its own program. Before a message is a copy
+  of its transcript up to there, written beside the old one under a new id, and the same program opens it; the old one
+  stays as it is, and Undo opens it again. The records keep their ids in the copy, so an item has one id in both. That it
+  is open is told by the `sessionId` Claude Code writes down (`sessions/PID.json`). It is asked by Moonship's mod where that
+  is there, else with its keys: `/resume ID`, `/clear`, `/compact`. The model and the effort are chosen in its list of
+  `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet. A
+  draft in its prompt is put aside for a command and stands there again. A Claude Code of before 2.1.336 does not go back,
+  nor does a session in the background: which one it shows the program in the Terminal alone knows.
+  The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
+  what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
+  claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON
+  object a line. The mod says `{"can":["show","compact","context"]}` first and `{"context":{"tokens","window"}}` after each
+  turn; it is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `about`,
+  or `"do":"context"` with `"whole":true` for what fills it, and answers `{"n":1,"ok":…}` or `{"n":1,"error":WHY}`. What it
+  hears of after `until` it does not do.
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
   (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
   conversation begun as the title last said no name, or the only one that has the title's name in that project, and
@@ -321,7 +336,8 @@ STATE:
                                           saying so, in one line with the turn under way where that holds it too
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
-                                          Terminal has it from its first automatic compaction on
+                                          Terminal has it from its first automatic compaction on, or with
+                                          Moonship's mod after each answer (0.38), and "context" in `can` with it
      "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
      "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
                                           its plan stopped the last turn and nothing happened since: no turn the

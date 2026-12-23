@@ -23,7 +23,7 @@ From 0.19 a conversation with Claude Code in any Terminal has two looks, Chat an
 
 - Text comes by whole messages, about a tenth of a second after Claude Code wrote them down, not word by word.
 - Writing and answering depend on how Claude Code draws its prompt and its questions. When a version draws them in another way, the words written stay with a reason, and the card leads to the Terminal. Reading doesn't depend on it.
-- The model, the effort and the mode are changed in the Terminal. The chat shows the model.
+- The model, the effort and the mode are changed in the Terminal. The chat shows the model. From 0.38 they are changed from the chat too, for that conversation alone, with the keys a person has for it there.
 - It is there for Claude Code, which tells its conversation to the Terminal. Other agents keep the change of form they have.
 - Clients before 0.19 don't see the conversations named in the Sidebar and show the Terminal.
 - After an update, the program that follows a conversation is the version that started it. A client of a newer version that connects asks an older follower to give way. The follower then ends, and the client starts the installed version's in its place, which reads the conversation whole from the agent's own record. From 0.31.0 the client asks only when the follower's first part shows it holds nothing of its own: no turn running, no card open, nothing in its queue or asks, and no message waiting or on its way. A follower that says nothing within half a second is not taken for quiet. Otherwise the client goes on with the older follower as it is, and nothing it holds is lost.

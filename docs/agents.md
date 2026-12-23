@@ -26,7 +26,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 
 | In a terminal | Good to know |
 |---|---|
-| Claude Code | After ← has left a session to the background, open another from its list, and that one’s chat is there. Model, effort and mode are changed in the terminal |
+| Claude Code | Model, effort and mode are changed in the chat too, while Claude Code is quiet, and hold for this conversation alone. **Edit from Here** and **New Conversation** are there as in a chat of its own: going back opens a copy of the conversation in the same terminal, and needs Claude Code 2.1.336. **Full Access** is offered where Claude Code was started with it. After ← has left a session to the background, open another from its list, and that one’s chat is there; it goes back in the terminal alone |
 | Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
 | Pi | Model and effort are changed in the terminal, and what it asks is answered there |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
@@ -201,6 +201,8 @@ On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec
 ## Set your agents up
 
 **Install Moonship’s Skill and Hook…** in the Moonship menu, **Set Up…** beside **Moonship's skill and hook** in Settings › General, which says for which agents it is set up, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
+
+Claude Code loads **Moonship’s mod** as well, in Moonship’s terminals alone and once you said yes. With it the chat of a Claude Code in a terminal goes back, begins a new conversation and compacts without a key typed there, and **Context** shows how full the conversation is and what fills it. The mod stands in a folder of Moonship’s own, nothing of it is written into Claude Code’s settings, and Claude Code lists it under `/plugin`. A terminal that was open before has it once it is opened anew. Without the mod the chat does the same with Claude Code’s own keys, and Context is not there.
 
 Moonship refreshes its skill when the app is updated. It leaves a skill alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
 
