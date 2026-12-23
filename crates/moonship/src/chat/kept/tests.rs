@@ -116,10 +116,10 @@ fn what_goes_back_is_every_stretch_of_the_turns_that_go_in_their_order() {
     kept[1].unsure = vec!["README".into()];
     kept[1].base = Some(tree('9'));
     kept[3].shared = true;
-    let work = |before, after| Work { before: Some(tree(before)), after: Some(tree(after)), ..Work::default() };
+    let work = |began, before, after| Work { began, before: Some(tree(before)), after: Some(tree(after)), ..Work::default() };
     // The third has no turn: what the person, or a command, changed between
     // two. Of the third turn nothing is known, and that is known.
-    assert_eq!(works(&all, &kept, HERE, 1).unwrap(), [Work { base: Some(tree('9')), unsure: vec!["README".into()], ..work('b', 'c') }, Work::default(), Work { mixed: true, ..work('d', 'e') }]);
+    assert_eq!(works(&all, &kept, HERE, 1).unwrap(), [Work { base: Some(tree('9')), unsure: vec!["README".into()], ..work(30_000.0, 'b', 'c') }, Work { began: 50_000.0, ..Work::default() }, Work { mixed: true, ..work(70_000.0, 'd', 'e') }]);
     assert_eq!(works(&all, &kept, HERE, 0).unwrap().len(), 4);
     let refused = |first| works(&all, &kept, HERE, first).unwrap_err();
     assert_eq!(refused(2), "This turn has no checkpoint of its files.");

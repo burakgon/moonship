@@ -5,11 +5,14 @@
 
 use super::{Record, Repo, Restored, Taken};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 
 /// What is known of the files of a turn that goes, or of several that ran
 /// as one: the checkpoints of just before it began and just after it ended.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Work {
+    /// In milliseconds since 1970.
+    pub began: f64,
     pub before: Option<String>,
     /// `before` with what commits brought in meanwhile laid over it (a pull,
     /// a checkout), where any did: that is not the turn's change.
@@ -125,6 +128,7 @@ impl Repo {
             self.keep(conversation, &Taken { tree: to.clone(), head: now.head.clone(), ..Taken::default() }, "files as they were taken back")?;
         }
         kept(&now.tree, &to).map_err(|why| format!("The way back could not be kept, so nothing was taken back ({why})."))?;
+        let (began, then): (f64, HashSet<String>) = works.first().map_or_else(Default::default, |work| (work.began, known(&work.before).map(|tree| records[tree].left.iter().cloned().collect()).unwrap_or_default()));
         // What any of them left out stays, whichever a file goes back to.
         let mut record = Record::default();
         for (_, one) in records {
@@ -134,6 +138,15 @@ impl Repo {
         }
         let mut restored = self.lay(&to, &record, now, Some(&only), true)?;
         restored.to = Some(to);
+        // No checkpoint holds these. One that changed since the first of the
+        // turns began, or went, is named; and so is a repository of its own
+        // inside, which nobody looks into.
+        let changed = |path: &str| {
+            let meta = std::fs::symlink_metadata(self.top.join(path));
+            path.ends_with('/') || meta.map_or_else(|_| then.contains(path), |meta| meta.ctime() as f64 * 1000.0 + meta.ctime_nsec() as f64 / 1e6 >= began)
+        };
+        let named: BTreeSet<String> = restored.left_out.drain(..).chain(restored.before.left.iter().chain(&then).filter(|path| self.holds(path) && !stayed.contains(*path) && changed(path)).cloned()).collect();
+        restored.left_out = named.into_iter().collect();
         stayed.retain(|path| !restored.left_out.contains(path));
         stayed.extend(restored.kept_as_they_are);
         restored.kept_as_they_are = stayed.into_iter().collect();

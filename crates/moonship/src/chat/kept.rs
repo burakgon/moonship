@@ -538,25 +538,25 @@ pub fn files_of(told: &Told, stretches: &[Stretch], folder: &str) -> Vec<Option<
 pub fn works(told: &Told, stretches: &[Stretch], folder: &str, first: usize) -> Result<Vec<Work>, String> {
     let all = Matched::new(told, stretches, folder);
     all.before(first).map_err(|why| why.map_or_else(|| "This turn has no checkpoint of its files.".to_owned(), |why| format!("The files cannot be taken back: {why}")))?;
-    let mut works: Vec<(f64, Work)> = Vec::new();
+    let mut works: Vec<Work> = Vec::new();
     for (k, stretch) in stretches.iter().enumerate() {
         let Some(&opens) = all.turns[k].first() else { continue };
         if !all.turns[k].iter().any(|&turn| turn >= first) {
             continue;
         }
         if !all.here(k) {
-            works.push((stretch.from, Work::default()));
+            works.push(Work { began: stretch.from, ..Work::default() });
             continue;
         }
         let earlier = (0..k).any(|before| all.turns[before].contains(&opens));
         let before = stretch.before.clone().filter(|_| earlier || !all.late(k, opens));
-        works.push((stretch.from, Work { before, base: stretch.base.clone(), after: stretch.after.clone(), unsure: stretch.unsure.clone(), mixed: all.mixed(k).is_some() }));
+        works.push(Work { began: stretch.from, before, base: stretch.base.clone(), after: stretch.after.clone(), unsure: stretch.unsure.clone(), mixed: all.mixed(k).is_some() });
     }
     // Of one nothing is known of, that it was there.
     let unknown = (first..told.turns.len()).filter(|&turn| all.of(turn).is_empty());
-    works.extend(unknown.map(|turn| (told.turns[turn].began, Work::default())));
-    works.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Ok(works.into_iter().map(|(_, work)| work).collect())
+    works.extend(unknown.map(|turn| Work { began: told.turns[turn].began, ..Work::default() }));
+    works.sort_by(|a, b| a.began.total_cmp(&b.began));
+    Ok(works)
 }
 
 /// What is kept of `session` of `agent` goes on for conversation `to`, a copy

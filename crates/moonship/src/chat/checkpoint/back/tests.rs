@@ -34,10 +34,15 @@ impl Told {
 
     /// A turn that does `work`.
     fn turn(&mut self, work: impl FnOnce(&Lab)) {
+        // Clocks tick: with room on both sides.
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(30));
         let before = Some(self.keep());
+        tick();
+        let began = crate::chat::js::now_ms();
+        tick();
         work(&self.lab);
         let after = Some(self.keep());
-        self.works.push(Work { before, after, ..Work::default() });
+        self.works.push(Work { began, before, after, ..Work::default() });
     }
 
     /// The files of turn `from` and all after it taken back.
@@ -408,6 +413,35 @@ fn a_file_git_ignores_since_or_too_large_to_keep_stays() {
     assert_eq!(told.read(".gitignore"), "target/\n*.log\nmade.txt\n");
     assert_eq!(told.read("src/a.rs"), "fn a() {}\n");
     assert_eq!((back.kept_as_they_are, back.left_out), (vec!["grown.csv".to_owned(), "made.txt".to_owned()], vec!["data.csv".to_owned()]));
+}
+
+#[test]
+fn what_a_turn_changed_and_nothing_keeps_is_named_and_what_it_left_alone_is_not() {
+    let mut told = Told::new("never-kept");
+    let large = |letter: &str| letter.repeat((FILE_MOST + 1) as usize);
+    for path in ["film.mov", "gone.mov", "still.mov"] {
+        told.lab.write(&format!("assets/{path}"), &large("a"));
+    }
+    told.turn(|lab| lab.write("src/b.rs", "by the first turn\n"));
+    told.turn(|lab| {
+        lab.write("assets/film.mov", &large("b"));
+        std::fs::remove_file(lab.dir.join("assets/gone.mov")).unwrap();
+        lab.write("src/a.rs", "by the turn\n");
+    });
+    let back = told.back(1);
+    assert!(told.read("assets/film.mov") == large("b") && told.read("assets/still.mov") == large("a") && told.read("assets/gone.mov") == "-");
+    assert_eq!((told.read("src/a.rs").as_str(), told.read("src/b.rs").as_str()), ("fn a() {}\n", "by the first turn\n"));
+    assert_eq!((back.kept_as_they_are, back.left_out), (Vec::<String>::new(), vec!["assets/film.mov".to_owned(), "assets/gone.mov".to_owned()]));
+    // A repository of its own inside: what a turn did there nobody looks for.
+    std::fs::create_dir_all(told.lab.dir.join("vendor/lib")).unwrap();
+    told.lab.git(&["init", "-q", "vendor/lib"]);
+    told.turn(|lab| {
+        lab.write("vendor/lib/x.c", "by the turn\n");
+        lab.write("src/a.rs", "by the turn\n");
+    });
+    let back = told.back(2);
+    assert_eq!((told.read("vendor/lib/x.c").as_str(), told.read("src/a.rs").as_str()), ("by the turn\n", "fn a() {}\n"));
+    assert_eq!((back.kept_as_they_are, back.left_out), (Vec::<String>::new(), vec!["vendor/lib/".to_owned()]));
 }
 
 #[test]
