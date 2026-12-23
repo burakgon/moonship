@@ -55,6 +55,9 @@ my ($swaps, $pasting, $input, $up) = (0, 0, '', undef);
 sub told { my ($name, $else) = @_; open my $file, '<', "$ENV{HOME}/$name" or return $else; my $said = <$file>; return defined $said && $said =~ /([\d.]+)/ ? $1 : $else }
 
 sub ms { int(Time::HiRes::time() * 1000) }
+# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
+# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
+sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 # An id says when it was made.
 sub uuid { my $at = ms(); sprintf '%08x-%04x-71e3-adb7-%06x%06x', $at >> 16, $at & 0xffff, $$ % 0x1000000, ++$count }
@@ -251,9 +254,15 @@ sub acts {
     if ($word eq 'writes') {
         # Writes a file of its folder; while `holds` is in its home the turn goes on.
         my ($path, $words) = split / /, $rest, 2;
-        my ($turn, $ends) = ($t->{turn});
+        my ($turn, $since, $ends, $does) = ($t->{turn}, Time::HiRes::time());
         $ends = sub { return if ($t->{turn} // 0) != $turn; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; says($t, "wrote $words"); ended($t, 'completed') };
-        return after(0.4, sub { open my $to, '>', ($t->{cwd} // $ENV{PWD}) . "/$path" or die "$path: $!"; print $to "$words\n"; close $to; after(0.1, $ends) });
+        $does = sub {
+            my $waited = Time::HiRes::time() - $since;
+            return after(0.05, $does) if $waited < 0.4 || $waited < 1.5 && !files_kept($since);
+            open my $to, '>', ($t->{cwd} // $ENV{PWD}) . "/$path" or die "$path: $!"; print $to "$words\n"; close $to;
+            after(0.1, $ends);
+        };
+        return $does->();
     }
     if ($word eq 'question') {
         my $asked = [{ id => 'q1', header => 'Colour', question => 'Which colour?', isOther => $yes, isSecret => $rest eq 'secret' ? $yes : $no, options => [{ label => 'Red', description => 'Warm' }, { label => 'Blue', description => 'Cold' }] }];

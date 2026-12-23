@@ -23,6 +23,9 @@ my $dir = "$ENV{HOME}/.pi/agent/sessions/--$safe--";
 system('mkdir', '-p', $dir);
 my $file = "$dir/2026-12-19T09-00-00-000Z_$id.jsonl";
 my $n = 0;
+# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
+# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
+sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
 sub entry {
     my ($entry) = @_;
     my $new = !-e $file;
@@ -102,11 +105,12 @@ while (sysread(STDIN, my $byte, 1)) {
         # A turn that writes a file of its folder, at the times it does; while
         # `holds` is in its home it goes on.
         if ($text =~ /^writes (\S+) (.+)$/) {
-            my ($path, $words) = ($1, $2);
+            my ($path, $words, $since) = ($1, $2, Time::HiRes::time());
             my $now = sub { my $t = Time::HiRes::time(); POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
             status('working');
             entry({ type => 'message', timestamp => $now->(), message => { role => 'user', content => [{ type => 'text', text => $text }] } });
             select(undef, undef, undef, 0.4);
+            select(undef, undef, undef, 0.05) until files_kept($since) || Time::HiRes::time() > $since + 1.5;
             { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
             select(undef, undef, undef, 0.1);
             select(undef, undef, undef, 0.05) while -e "$ENV{HOME}/holds";

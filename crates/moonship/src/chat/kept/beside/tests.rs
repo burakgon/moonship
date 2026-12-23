@@ -257,11 +257,14 @@ fn a_program_that_comes_in_the_middle_of_a_turn_goes_on_with_what_is_kept_of_it(
     // One nobody kept the beginning of, with files changed since.
     at.lab.write("src/a.rs", "by the agent, unseen\n");
     let mut beside = Beside::new(None);
-    beside.told(Told { at: to - SOON - 1_000.0, ..told });
+    let since = to - SOON - 1_000.0;
+    beside.told(Told { at: since, ..told });
     beside.end();
     let kept = at.record().stretches;
     // In the order they began.
-    assert_eq!((kept.len(), kept[0].before.is_some(), kept[0].why.as_deref()), (3, false, Some(CHANGED)));
+    assert!(kept.is_sorted_by_key(|stretch| stretch.from));
+    let unseen = kept.iter().find(|stretch| stretch.from == since).unwrap();
+    assert_eq!((kept.len(), unseen.before.is_some(), unseen.why.as_deref()), (3, false, Some(CHANGED)));
 }
 
 #[test]

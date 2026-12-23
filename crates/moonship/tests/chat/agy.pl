@@ -22,6 +22,9 @@ my $pass = "pass-$$";
 my ($count, @later, @clients, %talks, $shown, $lock, $listener, %always) = (0);
 my ($typed, $odd, $here) = ('', 0, Cwd::getcwd());
 
+# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
+# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
+sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 sub uuid { sprintf '%08x-cf0b-4478-8915-f9407702%04x', $$, ++$count }
 sub stamp { my $t = Time::HiRes::time(); return POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%06dZ', ($t - int $t) * 1e6 }
@@ -196,9 +199,15 @@ sub acts {
     if ($word eq 'writes') {
         # Writes a file of its folder; while `holds` is in its home the run goes on.
         my ($path, $words) = split / /, $rest, 2;
-        my ($run, $ends) = ($t->{run});
+        my ($run, $since, $ends, $does) = ($t->{run}, Time::HiRes::time());
         $ends = sub { return if ($t->{run} // '') ne $run; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; ends($t, "wrote $words") };
-        return after(0.4, sub { open my $to, '>', "$here/$path" or die "$path: $!"; print $to "$words\n"; close $to; after(0.1, $ends) });
+        $does = sub {
+            my $waited = Time::HiRes::time() - $since;
+            return after(0.05, $does) if $waited < 0.4 || $waited < 1.5 && !files_kept($since);
+            open my $to, '>', "$here/$path" or die "$path: $!"; print $to "$words\n"; close $to;
+            after(0.1, $ends);
+        };
+        return $does->();
     }
     if ($word eq 'draw') {
         # As Antigravity 1.5's generate_image: a sub-agent makes the picture in its own folder under brain/, its
