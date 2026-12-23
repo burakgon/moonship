@@ -23,6 +23,10 @@ pub struct Written {
 }
 
 impl Written {
+    pub fn terminal(&self) -> u32 {
+        self.terminal
+    }
+
     /// Whether it is in the drafts.
     pub fn is_aside(&self) -> bool {
         !self.aside.is_empty()
@@ -97,9 +101,10 @@ impl Talk {
 
 impl Talks {
     /// What was written and not sent in the chats of Terminals that close
-    /// together: also in those this window has not opened yet, as an earlier
-    /// one kept it.
-    pub fn written(&self, route: &Connection, bar: &Bar, closing: &[u32]) -> Vec<Written> {
+    /// together, each with the project whose drafts take it, by its name:
+    /// also in those this window has not opened yet, as an earlier one kept
+    /// it.
+    pub fn written(&self, route: &Connection, bar: &Bar, closing: &[u32], into: impl Fn(u32) -> Option<String>) -> Vec<Written> {
         let talks = self.talks.borrow();
         let of = |&id: &u32| {
             let name = bar.chat_of(id).or_else(|| bar.talk_of(id))?;
@@ -110,7 +115,7 @@ impl Talks {
                     drafts(&composer, kept_under_asks(&composer))
                 }
             };
-            let project = bar.drafts_go_to(id, closing).map(|project| (route.name().to_owned(), project));
+            let project = into(id).map(|project| (route.name().to_owned(), project));
             (!drafts.is_empty()).then(|| Written { terminal: id, name: name.to_owned(), project, drafts, aside: Vec::new() })
         };
         closing.iter().filter_map(of).collect()

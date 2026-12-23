@@ -1,4 +1,6 @@
-//! What is done to a workspace once it is there: another name, and its end.
+//! What is done to a workspace once it is there: another name, and its end;
+//! and to a project that leaves.
+use super::closing::{kept, lives, shell, toasts};
 use super::*;
 
 fn git(host: &Client, args: &[&str]) -> String {
@@ -194,23 +196,172 @@ fn what_changed_since_the_question_stops_it() {
     assert!(app.row("local.Search").is_some());
 }
 
+/// What the question about a project says of what goes, once its computer
+/// told it, with the tone of each line.
+fn asked_to_remove(app: &mut App) -> Vec<String> {
+    see(app, " Remove “Orbit” from Moonship?\n");
+    until(|| !app.scene().contains("\nremove-project-says Plain Looking at what goes…\n"));
+    app.scene().lines().filter_map(|line| line.strip_prefix("remove-project-says ")).map(str::to_owned).collect()
+}
+
+fn remove(app: &mut App) -> Vec<String> {
+    app.menu_of("workspace local.Orbit");
+    app.choose("Remove from Moonship…");
+    asked_to_remove(app)
+}
+
+/// Remove from Moonship… names the tabs that close, the rows and the
+/// settings that go, and does it at once: what was closed a moment ago ends
+/// before that, and is not among them. Its folders stay.
 #[test]
-fn a_project_only_leaves_the_list() {
+fn a_project_leaves_with_its_tabs_its_rows_and_its_settings_and_its_files_stay() {
     let host = Client::new();
-    github_fixture(&host);
-    std::fs::write(host.0.join("Orbit/notes.txt"), "Kept\n").unwrap();
+    let made = searched(&host);
+    let root = host.0.join("Orbit");
+    std::fs::write(root.join("notes.txt"), "Kept\n").unwrap();
+    host.ok(&["projects", "settings", root.to_str().unwrap(), "variable", "API_URL=https://x.test"]);
+    host.ok(&["rename", "1", "Server"]);
+    host.ok(&["rename", "2", "Tests"]);
+    let closed = shell(&host, "Scratch");
     terminal_in(&host, "Atlas", "Other");
+    host.ok(&["focus", &closed]);
     let mut app = start(&host, "local.Orbit");
     assert!(!app.menu_of("workspace local.Orbit").contains(&"Delete…".to_owned()));
     app.ask(ESCAPE);
-    // In the words of its page (0.31).
-    ask(&mut app, "local.Orbit", "Remove from Moonship…");
-    see(&mut app, "The folder and everything in it stay where they are.");
+    app.click(&format!("button {closed}.close"));
+    until(|| toasts(&mut app) == ["Closed “Scratch” | Undo"]);
+    let says = [
+        "Plain 2 tabs close: Server and Tests.",
+        "Plain 2 rows leave the list: Orbit and Search.",
+        "Plain Its settings here go: 1 variable.",
+        "Plain Its folders and everything in them stay where they are.",
+    ];
+    assert_eq!(remove(&mut app), says, "{}", app.scene());
+    assert!(!lives(&host, &closed) && toasts(&mut app).is_empty());
+    // Return alone removes nothing.
     app.ask(RETURN);
-    until(|| app.row("local.Orbit").is_none());
-    assert!(app.row("local.Atlas").unwrap().front);
-    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "Kept\n");
+    until(|| !app.scene().contains("\nremove-project card "));
+    assert!(app.row("local.Orbit").is_some() && lives(&host, "1") && lives(&host, "2"));
+    assert_eq!(remove(&mut app), says);
+    app.click("remove-project remove");
+    until(|| app.row("local.Orbit").is_none() && app.row("local.Search").is_none());
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+    assert!(!host.ok(&["projects", "settings", root.to_str().unwrap()]).contains("API_URL"));
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "Kept\n");
+    assert_eq!(tree(&host, "search"), made);
+}
+
+/// One that is not as it was seen by then does not go: it is asked about
+/// anew, with what goes now.
+#[test]
+fn a_project_that_changed_since_it_was_asked_about_is_asked_about_again() {
+    let host = Client::new();
+    searched(&host);
+    host.ok(&["rename", "1", "Server"]);
+    host.ok(&["rename", "2", "Tests"]);
+    let mut app = start(&host, "local.Orbit");
+    remove(&mut app);
+    terminal_in(&host, "Orbit", "Later");
+    app.click("remove-project remove");
+    see(&mut app, "\nremove-project-says Busy It changed meanwhile: look again at what goes.\nremove-project-says Plain 3 tabs close: Server, Later and Tests.\n");
+    assert!((1..=3).all(|id| lives(&host, &id.to_string())) && app.row("local.Search").is_some());
+    app.click("remove-project remove");
+    until(|| app.row("local.Orbit").is_none() && app.row("local.Search").is_none());
+    assert!(host.ok(&["layout"]).matches("tab ").count() == 0);
+}
+
+/// A chat with something written in it, in a folder and in front.
+fn half_a_thought(host: &Client, folder: &std::path::Path) -> App {
+    let script = host.0.join("chat.jsonl");
+    std::fs::write(&script, super::closing::ANSWERED).unwrap();
+    let out = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]).current_dir(folder).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    host.ok(&["rename", &id, "Fix login"]);
+    host.ok(&["focus", &id]);
+    let mut app = start(host, "local.Orbit");
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought");
+    until(|| kept(host, "drafts").contains("half a thought"));
+    app
+}
+
+/// What was written in a chat and not sent is in the project's drafts once
+/// its workspace is deleted, and the question says so.
+#[test]
+fn what_was_written_in_a_chat_of_a_deleted_workspace_is_in_the_projects_drafts() {
+    let host = Client::new();
+    let folder = searched(&host);
+    let mut app = half_a_thought(&host, &folder);
+    ask(&mut app, "local.Search", "Delete…");
+    see(&mut app, "\ndelete-says Plain What you wrote in “Fix login” and did not send goes to the project’s drafts.\n");
+    app.click("delete cancel");
+    until(|| !app.scene().contains("\ndelete card "));
+    assert!(!kept(&host, "parked").contains("half a thought"));
+    ask(&mut app, "local.Search", "Delete…");
+    app.click("delete confirm");
+    until(|| app.row("local.Search").is_none() && !folder.exists());
+    until(|| !kept(&host, "drafts").contains("half a thought"));
+    assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
+}
+
+/// Its tabs close before its folder goes: where that fails they are gone all
+/// the same, and what was written there stays in the drafts.
+#[test]
+fn what_was_written_is_in_the_drafts_also_where_the_folder_of_its_workspace_could_not_go() {
+    let host = Client::new();
+    let folder = searched(&host);
+    std::fs::write(folder.join("later.txt"), "Later\n").unwrap();
+    // Another Git at work there: nothing goes into the stash.
+    std::fs::write(host.0.join("Orbit/.git/worktrees").join(folder.file_name().unwrap()).join("index.lock"), "").unwrap();
+    let mut app = half_a_thought(&host, &folder);
+    ask(&mut app, "local.Search", "Delete…");
+    app.click("delete confirm");
+    see(&mut app, "\ndelete-says Busy Git couldn’t put the uncommitted files in its stash. Nothing was deleted. Stop what writes to this folder, then look again.\n");
+    assert!(folder.join("later.txt").exists() && !lives(&host, "3"));
+    assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
+}
+
+/// Where the project changed since it was asked about, nothing closed: the
+/// words stand in their chat, and in the drafts once it did go.
+#[test]
+fn what_was_written_stays_in_its_chat_while_its_project_is_asked_about_again() {
+    let host = Client::new();
+    searched(&host);
+    let mut app = half_a_thought(&host, &host.0.join("Orbit"));
+    remove(&mut app);
+    terminal_in(&host, "Orbit", "Later");
+    app.click("remove-project remove");
+    see(&mut app, "\nremove-project-says Busy It changed meanwhile: look again at what goes.\n");
+    assert!(lives(&host, "3") && kept(&host, "drafts").contains("half a thought") && !kept(&host, "parked").contains("half a thought"));
+    app.click("remove-project remove");
+    until(|| app.row("local.Orbit").is_none());
+    until(|| !kept(&host, "drafts").contains("half a thought"));
+    assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
+}
+
+/// The same for a project that is removed: they are in its drafts again when
+/// its folder is added again.
+#[test]
+fn what_was_written_in_a_chat_of_a_removed_project_is_in_its_drafts_when_it_is_added_again() {
+    let host = Client::new();
+    searched(&host);
+    let root = host.0.join("Orbit");
+    let mut app = half_a_thought(&host, &root);
+    let says = remove(&mut app);
+    assert!(says.contains(&"Plain What you wrote in “Fix login” and did not send stays in the project’s drafts for when you add it again.".to_owned()), "{says:?}");
+    app.click("remove-project remove");
+    until(|| app.row("local.Orbit").is_none());
+    until(|| !kept(&host, "drafts").contains("half a thought"));
+    assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
+    host.ok(&["projects", "add", root.to_str().unwrap()]);
+    let id = super::talking::play(&host, super::closing::ANSWERED);
+    until(|| app.row("local.Orbit").is_some());
+    app.ask("focus in");
+    host.ok(&["focus", &id]);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-dock parked ") && line.ends_with(" 1")));
 }
 
 #[test]

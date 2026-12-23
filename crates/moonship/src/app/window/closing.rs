@@ -146,7 +146,7 @@ impl Viewer {
         let requests = requests.collect();
         // Those a Helper opened close before it, as their computer has it.
         let all: Vec<u32> = helpers.iter().rev().chain(ids).copied().collect();
-        let mut written = self.talks.written(&self.connection, bar, &all);
+        let mut written = self.talks.written(&self.connection, bar, &all, |id| bar.drafts_go_to(id, &all));
         if let Err(why) = talk::put_aside(&mut written)
             && !asked
         {
@@ -163,7 +163,10 @@ impl Viewer {
         self.take_told(view);
         // What came in front is what the user looks at now, for the computer
         // and its other screens too.
-        if let Some(now) = self.bar.as_ref().and_then(Bar::focus).filter(|now| Some(*now) != front) {
+        if let Some(bar) = &mut self.bar
+            && let Some(now) = bar.focus().filter(|now| Some(*now) != front)
+        {
+            bar.wants_focus(now);
             let _ = self.requests.send((Request::Focus { id: now }, None));
         }
         let says = if aside { format!("{}. {ASIDE}", closed(&name)) } else { closed(&name) };
@@ -368,7 +371,16 @@ impl Viewer {
         self.pages_left(view);
     }
 
+    /// Whether what was closed has ended, for its computer too: until then it
+    /// would count it among what is open.
+    pub(super) fn closings_over(&self) -> bool {
+        self.closings.held.is_none() && self.closings.ending.is_empty()
+    }
+
     fn hear_endings(&mut self, view: View) {
+        if self.closings.ending.is_empty() {
+            return;
+        }
         let mut at = 0;
         while let Some(ending) = self.closings.ending.get_mut(at) {
             match ending.ended() {
@@ -381,6 +393,10 @@ impl Viewer {
                     self.not_closed(view, &mut ending.held, reason.as_deref());
                 }
             }
+        }
+        // What waited for that goes on.
+        if self.closings.ending.is_empty() {
+            view.waker().wake();
         }
     }
 

@@ -59,7 +59,7 @@ impl Viewer {
         let Some(page) = &mut self.projects_page else { return };
         match page.more_chosen(word, &view.waker()) {
             crate::app::projects_page::Outcome::Reveal(folder) => self.reveal(&folder),
-            crate::app::projects_page::Outcome::Remove(tab, root) => self.ask_to_remove_project(view, tab, root),
+            crate::app::projects_page::Outcome::Remove(tab, root) => self.remove_shown_project(view, tab, &root),
             _ => {}
         }
         view.request_frame();

@@ -82,27 +82,12 @@ impl Viewer {
         }
     }
 
-    /// Remove from Moonship…, asked over the page: the folder and its
-    /// workspaces stay.
-    pub(super) fn ask_to_remove_project(&mut self, view: View, tab: usize, root: String) {
-        let name = self.projects_page.as_ref().and_then(|page| page.sections.get(tab)?.listed(&root)).map_or_else(|| root.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&root).to_owned(), |listed| listed.name.clone());
-        let lines = vec![
-            (crate::app::question::Tone::Plain, "Moonship forgets this project, its rows in the list and its settings here.".to_owned()),
-            (crate::app::question::Tone::Plain, "It does not delete the folder or its workspaces.".to_owned()),
-        ];
-        let words = crate::app::question::Words { card: "remove-project card", cancel: "cancel", accept: "remove" };
-        let mut question = crate::app::question::Question::new(words, format!("Remove “{}” from Moonship?", crate::app::text_field::visible(&name)), lines, "Remove");
-        // Its settings here go: Return alone removes nothing.
-        question.hesitate();
-        self.ask(view, super::confirm::Matter::RemoveProject { tab, root }, question);
-    }
-
-    /// The question answered: the project goes, as its page says.
-    pub(super) fn remove_project_now(&mut self, view: View, tab: usize, root: &str) {
-        if let Some(page) = &mut self.projects_page {
-            page.remove_now(tab, root, &view.waker());
+    /// Remove from Moonship…, asked over the page.
+    pub(super) fn remove_shown_project(&mut self, view: View, tab: usize, root: &str) {
+        let connection = self.projects_page.as_ref().and_then(|page| page.sections.get(tab)).map(|section| section.connection.clone());
+        if let Some(connection) = connection {
+            self.remove_project(view, &connection, root);
         }
-        view.request_frame();
     }
 
     /// Opens the page on the project of a workspace of the list.
@@ -250,7 +235,7 @@ impl Viewer {
                     self.menu_to_end(under);
                 }
             }
-            Outcome::Remove(tab, root) => self.ask_to_remove_project(view, tab, root),
+            Outcome::Remove(tab, root) => self.remove_shown_project(view, tab, &root),
             Outcome::Actions(root, project, id) => self.edit_actions_of(view, root, project, id),
             Outcome::ImportEnv => {
                 if let Some(page) = &mut self.projects_page {

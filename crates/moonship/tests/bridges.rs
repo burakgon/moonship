@@ -375,7 +375,7 @@ if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversa
 # From 0.24 on, each version hides all that the later ones added too.
 if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions) }
 if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions) }
-if ($version eq "0.26") { @asks = (); @tells = () }
+if ($version eq "0.26") { @asks = qw(remove); @tells = () }
 # Before 0.31 a request of the list with the kinds a client knows is
 # refused as any word it does not know: `kinds` is changed so.
 my $before31 = $version eq "0.30";
@@ -420,6 +420,8 @@ while (1) {
         if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
     elsif ($before31 && $data =~ /^.{4}\x82/s) { $data =~ s/(\x05\0\0\0)kinds/$1-inds/g }
+    # Before 0.37 no computer told what goes with a project it removes.
+    elsif ($data =~ /^.{4}\x38\x03\0\0\0\x06\0\0\0remove/s) { substr($data, 13, 1) = "-" }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
     elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x41])/s || $version eq "0.25" && $data =~ /^.{4}(\x41)/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }

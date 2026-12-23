@@ -43,9 +43,8 @@ pub(super) enum Matter {
     ForgetKey(&'static str),
     /// A paired phone whose access is to be taken back.
     RevokePhone(crate::phones::Paired),
-    /// A project to leave Moonship, by the Projects page's tab of its
-    /// computer and its folder.
-    RemoveProject { tab: usize, root: String },
+    /// A project to leave Moonship.
+    RemoveProject(removing::Removal),
     /// Every key the settings file sets goes.
     ResetKeys,
 }
@@ -194,9 +193,7 @@ impl Viewer {
         if self.starting.underway() {
             lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
         }
-        if self.deleting() {
-            lines.push((Tone::Busy, "A workspace is still being deleted.".into()));
-        }
+        lines.extend(self.still_leaving().map(|line| (Tone::Busy, line.into())));
         lines
     }
 
@@ -277,7 +274,7 @@ impl Viewer {
                 self.close_terminals(view, &ids, if with { &helpers } else { &[] }, lost);
             }
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
-            Matter::Delete(deletion) => self.delete_now(view, deletion),
+            Matter::Delete(deletion) => self.delete_now(view, deletion, question),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
@@ -285,7 +282,7 @@ impl Viewer {
             Matter::Browser(asked) => self.browser_go_on(view, asked),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
             Matter::RevokePhone(phone) => self.phone_revoked(view, phone),
-            Matter::RemoveProject { tab, root } => self.remove_project_now(view, tab, &root),
+            Matter::RemoveProject(removal) => self.remove_now(view, removal, question),
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
         }
     }

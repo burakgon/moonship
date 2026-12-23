@@ -5,7 +5,7 @@ mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
-mod leaving;
+pub(crate) mod leaving;
 mod github;
 pub(crate) mod issues;
 mod github_pull;

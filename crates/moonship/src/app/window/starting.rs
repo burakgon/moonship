@@ -960,6 +960,10 @@ impl Viewer {
         }
     }
 
+    pub(super) fn bar_at(&self, route: &Connection) -> Option<&Bar> {
+        if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) }
+    }
+
     pub(super) fn bar_of(&mut self, route: &Connection) -> Option<&mut Bar> {
         if self.connection.same(route) { self.bar.as_mut() } else { self.fleet.bar_mut(route) }
     }

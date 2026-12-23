@@ -8,7 +8,8 @@ use crate::json::{Kind, Value, quoted};
 use crate::sys;
 use std::os::unix::net::UnixStream;
 
-const CHANGED: &str = "This project changed. Look again at what would go.";
+/// Refused where something changed since the look that gave the key.
+pub(crate) const CHANGED: &str = "This project changed. Look again at what would go.";
 const NOT_THERE: &str = "This project is not in Moonship. Refresh Projects.";
 
 /// What goes with a project.

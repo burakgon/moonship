@@ -40,6 +40,7 @@ mod usage_popover;
 mod awake_card;
 mod resuming;
 mod upkeep;
+mod removing;
 mod link;
 mod links;
 mod confirm;

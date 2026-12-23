@@ -13,9 +13,9 @@ impl Viewer {
     }
 
     /// How many open files of a folder have changes that are not saved.
-    pub(super) fn unsaved_in(&self, folder: &str) -> usize {
+    pub(super) fn unsaved_in(&self, route: &Connection, folder: &str) -> usize {
         let front = self.files.as_deref().into_iter();
-        front.chain(self.editors.files()).filter(|file| file.connection.same(&self.connection) && file.folder == folder && file.unsaved()).count()
+        front.chain(self.editors.files()).filter(|file| file.connection.same(route) && file.folder == folder && file.unsaved()).count()
     }
 
     /// What was open of a folder that is gone.

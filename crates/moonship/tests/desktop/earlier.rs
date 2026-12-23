@@ -100,3 +100,31 @@ fn a_workspace_of_an_earlier_computer_only_leaves_the_list_and_its_files_stay() 
     let folder = trees.lines().find_map(|line| line.strip_prefix("worktree ").filter(|folder| folder.ends_with("/search"))).unwrap();
     assert!(std::path::Path::new(folder).is_dir(), "{trees}");
 }
+
+/// It takes a project out only once its tabs are closed, and one of before
+/// 0.29 lets go of its rows one by one: the question says what can be done.
+#[test]
+fn a_project_leaves_an_earlier_computer_once_its_tabs_are_closed() {
+    for version in ["0.26", "0.30"] {
+        let pair = Pair::earlier(version);
+        let mut app = window(&pair);
+        let ask = |app: &mut App| {
+            see(app, "\nprojects-ready\n");
+            app.menu_of("workspace studio.Orbit");
+            app.choose("Remove from Moonship…");
+            see(app, " Remove “Orbit” from Moonship?\n");
+            until(|| !app.scene().contains("\nremove-project-says Plain Looking at what goes…\n"));
+            app.scene().lines().filter_map(|line| line.strip_prefix("remove-project-says ")).map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(ask(&mut app), ["Busy Close its tab first, or update Moonship on studio."], "{version}");
+        app.click("remove-project remove");
+        assert!(app.scene().contains("\nremove-project card ") && pair.there.ok(&["layout"]).contains("tab 1"), "{version}");
+        app.click("remove-project cancel");
+        pair.there.ok(&["close", "1"]);
+        until(|| !app.scene().contains("\ntab 1 "));
+        assert_eq!(ask(&mut app), ["Plain Its row leaves the list.", "Plain Its settings here go.", "Plain The folder and everything in it stay where they are."], "{version}");
+        app.click("remove-project remove");
+        until(|| app.row("studio.Orbit").is_none());
+        assert!(!pair.there.ok(&["projects", "list"]).contains("Orbit") && pair.there.0.join("Orbit/notes.txt").exists(), "{version}");
+    }
+}

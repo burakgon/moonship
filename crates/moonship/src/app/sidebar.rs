@@ -1160,6 +1160,7 @@ impl Bar {
                     .take(at as usize - 1)
                     .filter(|(_, members)| members.iter().any(|&m| self.browsers.page(m).is_none()))
                     .count() as u32;
+                let at = self.place_there(id, drag.whole, at);
                 if drag.whole || self.sidebar.rows.contains(&Node::Terminal(id)) {
                     requests.push(Request::Move { id, at });
                 } else {
@@ -1183,6 +1184,7 @@ impl Bar {
                                     at += 1;
                                 }
                             }
+                            let at = self.place_there(id, false, at);
                             requests.push(Request::Tab { id, at });
                         }
                     }
@@ -1767,13 +1769,18 @@ impl Bar {
         };
         self.focus = Some(id);
         self.list.reveal = true;
+        self.wants_focus(id);
+        self.lay_out(self.size, self.scale);
+    }
+
+    /// The Core is asked to look at Terminal `id`: it telling so is no news.
+    pub(super) fn wants_focus(&mut self, id: u32) {
         // The Core tells nothing back of a Terminal it looked at already:
         // what is asked so stays, until something asked after it comes back.
         if self.asked.len() == ASKED {
             self.asked.pop_front();
         }
         self.asked.push_back(id);
-        self.lay_out(self.size, self.scale);
     }
 
     /// The Terminals the Main area shows, the focused one's row, and where.

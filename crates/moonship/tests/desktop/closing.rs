@@ -7,7 +7,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 /// The words of the notices, each with what it offers.
-fn toasts(app: &mut App) -> Vec<String> {
+pub(super) fn toasts(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     scene.lines().filter(|line| line.starts_with("toast ")).map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned()).collect()
 }
@@ -22,7 +22,7 @@ pub(super) fn press_offer(app: &mut App) {
 }
 
 /// Whether the computer still has a Terminal.
-fn lives(host: &Client, id: &str) -> bool {
+pub(super) fn lives(host: &Client, id: &str) -> bool {
     host.run(&["read", id]).status.success()
 }
 
@@ -34,7 +34,7 @@ fn panes(app: &mut App) -> Vec<String> {
 }
 
 /// A shell at rest in Orbit, which closes unasked, by a name.
-fn shell(host: &Client, title: &str) -> String {
+pub(super) fn shell(host: &Client, title: &str) -> String {
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
     let opened = host.command(&["open", "--", "sh"]).current_dir(folder).output().unwrap();
@@ -352,7 +352,7 @@ fn a_page_beside_a_closed_terminal_stands_beside_it_again() {
 }
 
 /// A chat at rest, whose agent answered.
-const ANSWERED: &str = r#"{"agent":"claude","name":"Claude Code"}
+pub(super) const ANSWERED: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Make it faster","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It is faster."}]}
 "#;
@@ -365,7 +365,7 @@ const ASKS: &str = r#"{"agent":"claude","name":"Claude Code"}
 "#;
 
 /// Every file in a folder of the window's own state, one after another.
-fn kept(host: &Client, folder: &str) -> String {
+pub(super) fn kept(host: &Client, folder: &str) -> String {
     let files = std::fs::read_dir(host.0.join("state").join(folder)).map(|files| files.filter_map(Result::ok).filter_map(|file| std::fs::read_to_string(file.path()).ok()).collect::<Vec<_>>());
     files.unwrap_or_default().join("\n")
 }

@@ -1732,7 +1732,7 @@ impl ProjectsPage {
                 self.publishing = None;
                 self.refused = None;
             }
-            // Asked over the page; `remove_now` once it is answered.
+            // Asked over the page, and done by the window.
             Act::Remove => {
                 self.publishing = None;
                 if let Some(root) = root {
@@ -1848,13 +1848,31 @@ impl ProjectsPage {
         Outcome::Stay
     }
 
-    /// Remove from Moonship…, answered: the project `root` of the computer
-    /// at `at` leaves Moonship's lists and settings; its folder and its
-    /// workspaces stay.
-    pub fn remove_now(&mut self, at: usize, root: &str, waker: &Waker) {
-        self.on_way.insert((at, Some(root.to_owned()), "remove".into()));
-        self.refused = None;
-        self.ask(at, super::Asked::Remove(root.to_owned()), super::words(&["remove", root]), waker);
+    /// The project at `root` of a computer is on its way out of Moonship, or
+    /// no more: the window takes it out.
+    pub fn leaves(&mut self, computer: &str, root: &str, on_way: bool) {
+        let Some(at) = self.sections.iter().position(|section| section.computer == computer) else { return };
+        let of = (at, Some(root.to_owned()), "remove".to_owned());
+        if on_way {
+            self.on_way.insert(of);
+        } else {
+            self.on_way.remove(&of);
+        }
+    }
+
+    /// It left: the page lets go of it, and says so where it showed it.
+    pub fn left(&mut self, computer: &str, root: &str) {
+        self.leaves(computer, root, false);
+        let Some(at) = self.sections.iter().position(|section| section.computer == computer) else { return };
+        let name = self.called(at, root);
+        let section = &mut self.sections[at];
+        section.projects.retain(|p| p.root != root);
+        section.told.remove(root);
+        section.about.remove(root);
+        if at == self.tab && self.root() == Some(root) {
+            self.chosen = Pick::All;
+            self.note = Some((format!("{name} is no longer in Moonship. Its files are where they were."), Ink::Done));
+        }
     }
 
     /// How the head's and the tabs' parts are lit: by the pointer, or by

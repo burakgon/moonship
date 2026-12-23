@@ -629,9 +629,9 @@ fn a_right_press_on_a_projects_row_offers_what_its_page_does() {
 }
 
 /// Remove from Moonship…, in a project's "…", is asked in a question over
-/// Settings: Esc and Cancel give Settings back as it was. Remove asks the
-/// computer, which refuses while the project's Terminal is open: said on
-/// the page, under its tabs.
+/// Settings, as it is from the list: Esc and Cancel give Settings back as it
+/// was. Removed, its tab is closed and the page shows all projects and says
+/// where its files are.
 #[test]
 fn a_projects_remove_is_asked_over_settings_which_stays_as_it_was() {
     let host = Client::new();
@@ -643,7 +643,10 @@ fn a_projects_remove_is_asked_over_settings_which_stays_as_it_was() {
         app.choose("Remove from Moonship…");
         see(app, "\nremove-project card ");
         let scene = app.scene();
-        assert!(scene.contains("Remove “Orbit” from Moonship?") && scene.contains("It does not delete the folder or its workspaces."), "{scene}");
+        assert!(scene.contains("Remove “Orbit” from Moonship?"), "{scene}");
+        see(app, "\nremove-project-says Plain The folder and everything in it stay where they are.\n");
+        let scene = app.scene();
+        assert!(scene.lines().any(|line| line.starts_with("remove-project-says Plain Its tab closes: ")), "{scene}");
         // Asked over Settings, which stays under it.
         assert!(scene.contains("\nsetting-page projects "), "{scene}");
     };
@@ -659,10 +662,11 @@ fn a_projects_remove_is_asked_over_settings_which_stays_as_it_was() {
     assert_eq!(rect_of(&app.scene(), "button projects-add-action "), add);
     ask(&mut app);
     app.click("remove-project remove");
-    until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.contains(" warning | Close the project’s Terminal first")));
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(" | Orbit is no longer in Moonship. Its files are where they were.")));
+    until(|| !app.scene().contains("\nprojects-row Orbit "));
     let scene = app.scene();
-    assert!(scene.contains("\nsetting-page projects ") && scene.lines().any(|line| line.starts_with("projects-row Orbit ") && line.contains(" chosen")), "{scene}");
-    assert!(host.0.join("Orbit").is_dir());
+    assert!(scene.contains("\nsetting-page projects ") && scene.lines().any(|line| line.starts_with("projects-row all ") && line.contains(" chosen")), "{scene}");
+    assert!(host.0.join("Orbit").is_dir() && host.ok(&["layout"]).matches("tab ").count() == 0);
 }
 
 /// Settings opened from New Work, as New Profile… of its agents opens

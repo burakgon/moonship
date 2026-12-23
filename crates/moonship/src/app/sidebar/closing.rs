@@ -112,6 +112,28 @@ impl Bar {
         lock(&self.told).changed = true;
     }
 
+    /// The place a row goes to for its Core, counted from 1, whose list has
+    /// what is closed here still: `at` counts the rows shown. The row of
+    /// `id` itself is in neither, the `whole` of it or the Pane alone.
+    pub(super) fn place_there(&self, id: u32, whole: bool, at: u32) -> u32 {
+        if self.closing.ids.is_empty() {
+            return at;
+        }
+        let told = lock(&self.told);
+        let others = told.sidebar.rows.iter().filter(|row| **row != Node::Terminal(id) && !(whole && row.contains(id)));
+        let (mut shown, mut there) = (1, 1);
+        for row in others {
+            if shown == at {
+                break;
+            }
+            there += 1;
+            let mut members = Vec::new();
+            row.terminals(&mut members);
+            shown += u32::from(members.iter().any(|&id| !self.closes(id)));
+        }
+        there
+    }
+
     /// Shows Terminals again that were closed here, where their Core has
     /// them: as the next [`Bar::take`] has it.
     pub fn show_again(&mut self, ids: &[u32]) {
@@ -209,6 +231,40 @@ mod tests {
         lock(&bar.told).sidebar = before.without(&[5]);
         take(&mut bar);
         assert!(!bar.closes(5) && !bar.sidebar.contains(5));
+    }
+
+    /// What came in front as a tab closed is asked of the Core, which may
+    /// tell so only once that tab is back: then it moves nothing.
+    #[test]
+    fn what_the_core_tells_late_of_a_close_taken_back_leaves_the_front_as_it_is() {
+        let mut bar = told();
+        bar.conceal(&[1]);
+        take(&mut bar);
+        assert_eq!(bar.focus(), Some(2));
+        bar.wants_focus(2);
+        bar.show_again(&[1]);
+        take(&mut bar);
+        bar.look_at(1);
+        for told_back in [2, 1] {
+            lock(&bar.told).sidebar.focus = Some(told_back);
+            take(&mut bar);
+            assert_eq!(bar.focus(), Some(1), "{told_back}");
+        }
+    }
+
+    /// A tab moved while another is closed and can come back stands for its
+    /// Core where it was let go of here: between the same tabs.
+    #[test]
+    fn a_tab_moved_past_one_that_can_come_back_stands_between_the_same_for_its_core() {
+        let mut bar = told();
+        assert_eq!(bar.place_there(1, true, 2), 2);
+        bar.conceal(&[4, 3]);
+        take(&mut bar);
+        // Shown are the Split of 1 and 2, and then 5.
+        assert_eq!((bar.place_there(1, true, 1), bar.place_there(1, true, 2)), (1, 3));
+        assert_eq!((bar.place_there(5, true, 1), bar.place_there(5, true, 2)), (1, 2));
+        // 2 out of its Split: before 5, and after it.
+        assert_eq!((bar.place_there(2, false, 2), bar.place_there(2, false, 3)), (2, 4));
     }
 
     /// What was written in a chat goes into the drafts of a project that is

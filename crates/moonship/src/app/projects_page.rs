@@ -419,7 +419,6 @@ enum Asked {
     New(String),
     Publish(String),
     Relocate(String, String),
-    Remove(String),
     /// What the repository's own Git settings run that a person allowed,
     /// and Stop Allowing of it.
     Programs(String),
@@ -442,7 +441,7 @@ impl Asked {
         match self {
             Asked::Change(root, _) => root.as_deref(),
             Asked::Told(root) | Asked::About(root) | Asked::Programs(root) | Asked::Setup(root) | Asked::Actions(root) => Some(root),
-            Asked::Value(root, _) | Asked::Relocate(root, _) | Asked::Publish(root) | Asked::Remove(root) => Some(root),
+            Asked::Value(root, _) | Asked::Relocate(root, _) | Asked::Publish(root) => Some(root),
             Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => Some(root),
             _ => None,
         }
@@ -855,7 +854,6 @@ impl ProjectsPage {
             Asked::Change(None, _) => format!("The settings of all projects were not changed. {why}"),
             Asked::Relocate(root, _) => format!("{} was not found again. {why}", named(root)),
             Asked::Publish(root) => format!("{} was not published. {why}", named(root)),
-            Asked::Remove(root) => format!("{} was not removed. {why}", named(root)),
             Asked::Clone(_) => format!("The repository was not cloned. {why}"),
             Asked::New(_) => format!("The project was not made. {why}"),
             Asked::Change(Some(root), _) | Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => format!("{} was not changed. {why}", named(root)),
@@ -1271,26 +1269,6 @@ impl ProjectsPage {
                         }
                     }
                     Err(why) => self.refused = Some(("stop-allowing".into(), why)),
-                }
-            }
-            Asked::Remove(root) => {
-                self.on_way.remove(&(at, Some(root.clone()), "remove".into()));
-                match said {
-                    Ok(_) => {
-                        let name = self.sections.get(at).and_then(|section| section.listed(&root)).map(|p| p.name.clone()).unwrap_or_default();
-                        if let Some(section) = self.sections.get_mut(at) {
-                            section.projects.retain(|p| p.root != root);
-                            section.told.remove(&root);
-                            section.about.remove(&root);
-                        }
-                        // The list leaves it at once, as it is read again.
-                        self.relist = true;
-                        if in_front && self.root() == Some(root.as_str()) {
-                            self.chosen = Pick::All;
-                            self.note = Some((format!("{name} is no longer in Moonship. Its folder and workspaces are where they were."), Ink::Done));
-                        }
-                    }
-                    Err(why) => self.refused = Some(("remove".into(), why)),
                 }
             }
         }
