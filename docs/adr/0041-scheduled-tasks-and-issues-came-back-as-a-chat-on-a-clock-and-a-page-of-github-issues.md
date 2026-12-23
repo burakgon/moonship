@@ -27,3 +27,5 @@ ADR-0017 removed bots and GitHub Tasks in 0.17, and said one of them could come 
 - An agent in a Terminal can list tasks and read their history, and make, run and pause tasks of its own, through `moonship tasks` and its MCP tools; each of its tasks waits for the person's switch. This is a guard on Moonship's own commands, not a wall against a program of the person's account, which can write Moonship's files as they can.
 - A computer of before 0.29 has neither, and the pages say to update Moonship there.
 - A task's runs take the plans of its profile like any start, while the person sleeps.
+
+In 0.37 the page of issues left again, with its tools and drafts; scheduled tasks stayed (ADR-0049).

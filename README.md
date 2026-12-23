@@ -41,7 +41,7 @@
 
 Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
 
-Start from one of the project’s GitHub issues, and its words and pictures come along. You can say the task instead of typing it, on a Mac or on Linux, and choose who hears it: a Whisper model on your own computer, another computer of yours, a service with your key, or your own server.
+Write “Fix #41” to start from one of the project’s GitHub issues: the agent reads it itself, and the pull request you open later says “Closes #41”. You can say the task instead of typing it, on a Mac or on Linux, and choose who hears it: a Whisper model on your own computer, another computer of yours, a service with your key, or your own server.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
@@ -119,11 +119,9 @@ The pull request has a page in the window: its checks, a failed one at the step 
 - **Your editor.** **⌥⌘O** opens the workspace, or the file at its line, in Cursor, VS Code, Zed, Xcode or a JetBrains IDE, and a workspace of another computer over SSH in VS Code, Cursor or Zed.
 - **A page for every project.** Its name and mark, where its workspaces go, the folders copied into new workspaces such as `node_modules`, variables for everything it runs, and which old workspaces to clean up.
 
-## On a clock, and from an issue
+## On a clock
 
 A scheduled task tells an agent the same words once, every few hours, on weekdays at nine or by cron. The computer runs it with every window closed, as far as you allowed it, and keeps a history of every run. A run that asks you something or fails comes to the bell.
-
-**Issues** lists a project’s GitHub issues. Read one with its pictures and comments, answer it, label it or close it, and start a workspace from it with its words and pictures.
 
 ## Find anything
 

@@ -27,7 +27,7 @@ A shell in a folder as it is, as a project of its own that is never saved: it ha
 _Avoid_: quick terminal, scratch project, temporary workspace
 
 **Task**
-What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it. Not a **Scheduled task**, said on a clock, nor an **Issue**, which a Task can start from.
+What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it. Not a **Scheduled task**, said on a clock.
 _Avoid_: prompt, issue, ticket
 
 **Setup** (of a project)
@@ -67,7 +67,7 @@ A computer whose Core holds off idle sleep while any Agent there works, in a Ter
 _Avoid_: caffeinated, no sleep
 
 **Search**:
-The one field that finds workspaces, tabs, files, commands, settings, Development servers and conversations by what was said in them, on every connected computer; an issue's number or address offers the issue. A **Sign** typed first keeps it to one kind of thing.
+The one field that finds workspaces, tabs, files, commands, settings, Development servers and conversations by what was said in them, on every connected computer. A **Sign** typed first keeps it to one kind of thing.
 _Avoid_: quick open, command palette, switcher
 
 **Development server**:
@@ -415,10 +415,6 @@ _Avoid_: gate, precheck
 
 **Catch up**:
 The one **Run**, at wake, for the times a computer slept through.
-
-**Issue**:
-A GitHub issue of a **Project**'s repository, as its Issues page shows it: its words, pictures, comments and labels. A **Task** can start from one on the **New workspace page**.
-_Avoid_: ticket, task
 
 **Welcome page**:
 The page of first steps, shown at a first start and from Help ▸ Welcome…: the agents, with those that are a **Chat** through the **Agent Client Protocol** under More agents, chat or terminal, the look, alerts, the `moonship` command, a first Project and other devices. Each step can be skipped.

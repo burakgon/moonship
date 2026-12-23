@@ -403,7 +403,9 @@ the chat. One blue button in its head does what it needs next, such as **Ask
 Claude Code to Fix the Checks**, **Update Branch** or **Squash and Merge**.
 Merging past a failed check or a review is only **Merge Anyway…** in the
 arrow's menu, whose question says what it passes over. **Close Pull
-Request…** is only under **…**, and asks first.
+Request…** is only under **…**, and asks first. **Open Issue #41** there opens
+on GitHub the issue that a line of its description, such as "Closes #41",
+names.
 
 **Review** opens a card for what you think of it, with **Comment**,
 **Approve** and **Request Changes**, and **Submit Review** sends it; your own

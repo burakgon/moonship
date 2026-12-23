@@ -13,7 +13,7 @@ order can change. Tell us in an
 - Notifications pushed to the phone while its app is closed.
 - The agents’ MCP servers set up from Moonship, for every agent alike.
 - Moonship on Windows.
-- Pull requests and issues beyond GitHub, such as GitLab.
+- Pull requests beyond GitHub, such as GitLab.
 - Browser profiles on Linux.
 - An agent typed into a shell as a whole chat: going back, Fork, and the
   model and access chips.
@@ -36,8 +36,8 @@ order can change. Tell us in an
 - A workspace whose repository has submodules can’t be deleted with its folder.
 - The phone apps are built from source. They are not in the app stores.
 - A package you build yourself updates by hand.
-- Pull requests and issues need GitHub’s own program, `gh`, signed in on the
-  computer that has the project.
+- Pull requests need GitHub’s own program, `gh`, signed in on the computer that
+  has the project.
 - A checkpoint keeps no ignored files, no file over 10 MB, no repository
   inside the folder and no more than 200 MB of new files, so taking a turn
   back leaves those as they are. A folder outside Git, or one whose
@@ -47,8 +47,7 @@ order can change. Tell us in an
 - The keys of a place, as against a menu command’s, can’t be changed yet.
 - A repository’s own Git hooks can’t be allowed from a phone: allow them in
   the window on a computer.
-- A scheduled task’s files can’t be changed on a phone, and a workspace
-  started from an issue on Android doesn’t get its pictures.
+- A scheduled task’s files can’t be changed on a phone.
 - On the phones a pull request can’t be reopened, merged when its checks pass
   or added to the merge queue, nor its branch deleted; on the iPhone its
   title and description can’t be edited.
