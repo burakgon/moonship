@@ -2,6 +2,7 @@
 //! its Terminal: its own program there takes each as from a person's keys,
 //! for that conversation alone.
 use super::claude::log;
+use super::doors::{rounds, typed_meanwhile};
 use super::follow::{boxed, claude_terminal, logged_once, say, shows};
 use super::*;
 
@@ -81,6 +82,36 @@ fn a_model_a_level_and_a_mode_chosen_in_the_chat_hold_in_the_terminal_and_for_th
     let rows: String = std::fs::read_dir(transcript).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap()).collect();
     assert!(rows.contains(r#""effort":"xhigh""#) && rows.contains(r#""model":"claude-opus-5-5""#) && rows.contains(r#""permissionMode":"auto""#), "{rows}");
     assert!(!log(&ms).contains("for good"), "a choice became the person's default: {}", log(&ms));
+}
+
+/// A model, a level, a mode and Compact, each asked for while a person goes
+/// on typing in the Terminal: no key of theirs goes into the list, none of
+/// Moonship's into their words, and what they type arrives whole.
+#[test]
+fn what_a_person_types_meanwhile_is_neither_lost_nor_taken_for_a_choice() {
+    let races = |of: usize| {
+        let ms = agents();
+        let (id, mut client) = opened(&ms);
+        let arrived = || std::fs::read_to_string(ms.dir.join("home/said")).unwrap().lines().map(str::to_owned).collect();
+        let asked = [("model", "default"), ("effort", "xhigh"), ("mode", "plan"), ("compact", ""), ("model", "haiku"), ("effort", "low"), ("mode", "default")];
+        let mut raced = 0;
+        for round in 0..rounds() {
+            let (option, value) = asked[(round + 2 * of) % asked.len()];
+            let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("{option}{round}x"), after, arrived, || {
+                if option == "compact" {
+                    return client.ask(r#"{"do":"compact","about":"the tests"}"#).contains(r#""ok":true"#).then_some(true);
+                }
+                took(&choose(&mut client, option, value)).then_some(true)
+            }));
+        }
+        assert!(!log(&ms).contains("for good"), "{}", log(&ms));
+        raced
+    };
+    let terminals = 4;
+    let raced: usize = std::thread::scope(|threads| (0..terminals).map(|of| threads.spawn(move || races(of))).collect::<Vec<_>>().into_iter().map(|race| race.join().unwrap()).sum());
+    println!("{raced} of {} were taken while someone typed", terminals * rounds());
+    assert!(raced * 3 >= terminals * rounds(), "{raced} raced");
 }
 
 /// Chosen in the Terminal by its person, the chat shows it.

@@ -2,6 +2,7 @@
 //! Code's that goes on in its Terminal: its own program there opens a copy
 //! up to before the message, and the conversation it was stays whole.
 use super::claude::log;
+use super::doors::{last_message, rounds, typed_meanwhile};
 use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
 use super::*;
 
@@ -194,6 +195,54 @@ fn a_going_back_that_does_not_come_leaves_all_as_it_was() {
     // It goes on in the one it is in.
     client.ask(&format!(r#"{{"do":"send","text":"and on","for":"{old}"}}"#));
     client.until(|l| l.contains("Terminal answer to: and on"));
+}
+
+/// Going back and Undo while a person goes on typing in the Terminal: a word
+/// half written is put aside and comes back, and what comes meanwhile, which
+/// Claude Code would lose as it changes, waits for that moment. By Moonship's
+/// mod too, which asks between two keys.
+#[test]
+fn what_is_typed_there_while_it_goes_back_or_undoes_arrives_once_and_in_order() {
+    let races = |of: usize| {
+        let ms = agents();
+        if of % 2 == 1 {
+            ms.ok(&["skill", "setup", "--agent", "claude"]);
+        }
+        let (id, mut client, _) = said(&ms, &["the second"]);
+        let arrived = || std::fs::read_to_string(ms.dir.join("home/said")).unwrap().lines().map(str::to_owned).collect();
+        let mut raced = 0;
+        for round in 0..rounds() {
+            let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
+            let to = last_message(&mut client);
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("b{round}x"), after, arrived, || {
+                back(&mut client, &to).pop().unwrap().contains(r#""ok":true"#).then_some(true)
+            }));
+            // Quiet, then back once more, for Undo.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let to = last_message(&mut client);
+                let answer = back(&mut client, &to).pop().unwrap();
+                if answer.contains(r#""ok":true"#) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{answer}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let at_once = Duration::from_millis((round * 11 + of * 5) as u64 % 30);
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("u{round}x"), at_once, arrived, || {
+                let answer = client.ask(r#"{"do":"undo"}"#);
+                // A message that arrived before it leaves nothing to undo.
+                if answer.contains("nothing to undo") { Some(false) } else { answer.contains(r#""ok":true"#).then_some(true) }
+            }));
+        }
+        assert_eq!(log(&ms).contains("mod shows"), of % 2 == 1, "{}", log(&ms));
+        raced
+    };
+    let terminals = 4;
+    let raced: usize = std::thread::scope(|threads| (0..terminals).map(|of| threads.spawn(move || races(of))).collect::<Vec<_>>().into_iter().map(|race| race.join().unwrap()).sum());
+    let all = terminals * rounds() * 2;
+    println!("{raced} of {all} were done while someone typed");
+    assert!(raced * 3 >= all, "{raced} of {all} raced");
 }
 
 /// A session Claude Code runs in the background is shown in the Terminal by

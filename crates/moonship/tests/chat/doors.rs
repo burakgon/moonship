@@ -551,13 +551,13 @@ impl Keys {
 
 /// How many rounds of a race are run in each of its Terminals: some with
 /// every run of the tests, and hundreds by `MOONSHIP_RACES`.
-fn rounds() -> usize {
+pub(super) fn rounds() -> usize {
     std::env::var("MOONSHIP_RACES").ok().and_then(|n| n.parse().ok()).unwrap_or(4)
 }
 
 /// The message that began the last turn of the conversation as the chat has
 /// it.
-fn last_message(client: &mut Client) -> String {
+pub(super) fn last_message(client: &mut Client) -> String {
     let page = client.ask(r#"{"do":"page","count":200}"#);
     let of = |part: &&str| part.contains(r#""kind":"user""#) && !part.contains(r#""turn":""#) && part.contains(r#""state":"sent""#);
     page.split(r#"{"id":""#).filter(of).last().unwrap_or_else(|| panic!("no message: {page}")).split('"').next().unwrap().to_owned()
@@ -567,7 +567,7 @@ fn last_message(client: &mut Client) -> String {
 /// for something, again until it is done or cannot be any more (`false`),
 /// from `after` they began: every one is among what `arrived`, once and in
 /// its order. Whether it was done while they were typed.
-fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, arrived: impl Fn() -> Vec<String>, mut asks: impl FnMut() -> Option<bool>) -> bool {
+pub(super) fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, arrived: impl Fn() -> Vec<String>, mut asks: impl FnMut() -> Option<bool>) -> bool {
     let words: Vec<String> = (0..5).map(|n| format!("{name}{n}")).collect();
     let mut keys = Keys::of(ms, id);
     let typed = words.clone();

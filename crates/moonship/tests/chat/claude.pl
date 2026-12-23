@@ -301,6 +301,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
         logged('took', $models[$model][0], $efforts[$effort], $picker->{good} ? 'for good' : 'for now');
         $picker = undef; $chose->('Set model to');
     };
+    # What is typed while it changes to another conversation is lost.
+    my $changes = sub {
+        select undef, undef, undef, 0.06;
+        my $lost = ''; vec($lost, fileno STDIN, 1) = 1;
+        sysread STDIN, $lost, 4096 if select $lost, undef, undef, 0;
+    };
     # Goes on in the conversation `$to`, told as each is: its own record, and
     # the hook a moment later.
     my $goes_on = sub {
@@ -625,7 +631,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
-        if ($line eq '/clear') { $goes_on->(sprintf('%08x-2222-4222-8222-%012x', $$, int(Time::HiRes::time() * 1000))); $back->(); $draw->(); $say->('cleared'); next }
+        if ($line eq '/clear') { $changes->(); $goes_on->(sprintf('%08x-2222-4222-8222-%012x', $$, int(Time::HiRes::time() * 1000))); $back->(); $draw->(); $say->('cleared'); next }
         # Another conversation of this folder, opened in place of the one it
         # shows; that one stays as it is.
         if ($line =~ m{^/resume (\S+)$}) {
@@ -633,7 +639,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             logged("resume $to");
             if ($told_to{stuck} || !-e "$home/projects/stand-in/$to.jsonl") { $back->(); $draw->(); $say->("No conversation found with session ID: $to"); next }
             select undef, undef, undef, 2.5 if delete $told_to{heavy};
-            $goes_on->($to); $back->(); $draw->(); $say->('resumed'); next;
+            $changes->(); $goes_on->($to); $back->(); $draw->(); $say->('resumed'); next;
         }
         if ($line =~ m{^/compact(?: (.+))?$}) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
@@ -725,6 +731,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->("wrote $words"); next;
         }
         logged('message', length $line);
+        if (open my $said, '>>:encoding(UTF-8)', "$ENV{HOME}/said") { print $said "$line\n" }
         $back->();
         if ($swallow) { $swallow = 0; $draw->(); next }
         # Drawn as Claude Code draws, it keeps what comes while it works.
