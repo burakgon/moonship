@@ -288,3 +288,21 @@ fn an_agent_that_names_no_sub_agent_has_the_conversation_alone() {
     names(&mut a, "root", "c1", "");
     assert!(!untold(&mut a));
 }
+
+#[test]
+fn a_call_whose_id_no_item_may_have_is_a_step_and_its_card_names_that() {
+    let long = format!("mcp_{}-1767000000000-a1b2c3", "x".repeat(60));
+    for call in [long.as_str(), r#"say \"no\""#, "c1"] {
+        let mut a = at_work();
+        let tells = |a: &mut Acp, kind: &str, more: &str| {
+            told(a, "root", &format!(r#"{{"sessionUpdate":"{kind}","toolCallId":"{call}"{more}}}"#));
+            last(a, "step")
+        };
+        let step = tells(&mut a, "tool_call", r#","title":"cargo bench","kind":"execute""#);
+        let id = step.str("id").unwrap().to_owned();
+        assert!(id.len() <= 64 && !id.contains('"') && (id == "c1") == (call == "c1"), "{id}");
+        asks(&mut a, 7, "root", call);
+        assert_eq!(last(&mut a, "ask").str("step"), Some(id.as_str()));
+        assert_eq!(tells(&mut a, "tool_call_update", r#","status":"completed""#).str("id"), Some(id.as_str()));
+    }
+}

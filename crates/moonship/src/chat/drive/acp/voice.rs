@@ -72,8 +72,9 @@ impl Voice {
             return events;
         }
         let mut step = self.steps.get(&id).cloned().unwrap_or_else(|| {
-            // Two sessions may give two calls the same id.
-            let own = if self.inside.is_some() { made("st") } else { id.clone() };
+            // Two sessions may give two calls the same id, and the chat has
+            // no item by a long one, as a tool with a long name gets.
+            let own = if self.inside.is_some() || id.len() > 64 || id.contains(['"', '\\']) { made("st") } else { id.clone() };
             J::obj().with("id", own).with("kind", "step").with("state", "doing")
         });
         if let Some(title) = update.str("title") {

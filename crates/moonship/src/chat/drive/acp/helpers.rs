@@ -344,9 +344,14 @@ impl Acp {
 
     /// The card `item` of a request for `session`: one a sub-agent asks is
     /// inside its step, and says whose it is and where that works, if not
-    /// in the chat's folder.
+    /// in the chat's folder. The step it is for has the chat's name.
     pub(super) fn whose(&mut self, session: &str, mut item: J) -> J {
-        let Some(own) = self.helper_step(session) else { return item };
+        let Some(own) = self.helper_step(session) else {
+            if let Some(step) = item.str("step").and_then(|call| self.voice.step(call)).map(str::to_owned) {
+                item.set("step", step);
+            }
+            return item;
+        };
         let Some(helper) = self.helpers.kin.get_mut(session) else { return item };
         self.events.extend(helper.voice.close());
         if let Some(step) = item.remove("step").and_then(|call| helper.voice.step(call.as_str()?).map(str::to_owned)) {
