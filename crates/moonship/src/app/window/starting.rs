@@ -750,8 +750,8 @@ impl Viewer {
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
         let row = match &order.place {
-            Place::Folder => Some(&order.source.id),
-            Place::Work(work) => Some(&work.id),
+            Place::Folder => Some(order.source.own().0),
+            Place::Work(work) => Some(work.id.as_str()),
             _ => None,
         };
         let tab = row

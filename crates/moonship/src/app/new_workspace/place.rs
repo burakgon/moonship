@@ -106,7 +106,7 @@ impl NewWorkspace {
                 alone: true,
             }];
         }
-        let there = at_work(&bar.at_work_in(&source.folder));
+        let there = at_work(&bar.at_work_in(source.own().1));
         let folder = Half { part: Part::Folder, word: "folder", icon: Icon::Folder, title: "Project Folder".into(), says: Says::Words(String::new()), chosen: true, alone: true };
         if !self.branching() {
             // One place there is, and why.
@@ -154,9 +154,13 @@ impl NewWorkspace {
     /// What happens to the files in the project's own folder: the branch it
     /// is on, and those not committed, once Git told how many.
     pub(super) fn folder_says(&self, source: &Source) -> String {
-        let detached = matches!(&self.known, Known::Read(project) if project.bases.first().is_some_and(|base| base.name == "HEAD"));
+        // What is checked out there was read with the branches; not where
+        // they are a checkout's beside it.
+        let read = source.own.is_none();
+        let detached = read && matches!(&self.known, Known::Read(project) if project.bases.first().is_some_and(|base| base.name == "HEAD"));
+        let on = if read { self.here() } else { source.own().2 };
         let away = self.connection.remote().then(|| (self.computer(), visible(&source.project)));
-        own_files(&visible(self.here()), detached, self.changed, away.as_ref().map(|(computer, project)| (*computer, project.as_str())))
+        own_files(&visible(on), detached, self.changed, away.as_ref().map(|(computer, project)| (*computer, project.as_str())))
     }
 
     /// What a new branch comes to: where it starts, and once it is chosen

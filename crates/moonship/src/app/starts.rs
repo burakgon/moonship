@@ -247,7 +247,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
             (None, Place::Commit(hash, _)) => vec!["create", &order.source.id, &name, "--commit", hash],
             // In the folder of a piece of work, on the branch it has.
             (None, Place::Work(work)) => vec!["share", &work.id, &name],
-            (None, _) => vec!["share", &order.source.id, &name],
+            (None, _) => vec!["share", order.source.own().0, &name],
         };
         // The branch's whole name, as written (0.31).
         if let Some(branch) = order.branch.as_deref().filter(|_| order.place.branches()) {

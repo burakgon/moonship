@@ -58,6 +58,9 @@ pub struct Source {
     pub project: String,
     pub folder: String,
     pub branch: String,
+    /// The project's own folder, where this is a checkout beside it: its
+    /// row, the folder and the branch there.
+    pub own: Option<(String, String, String)>,
     pub git: bool,
     /// A folder made for one thing, not kept as a project yet: work goes
     /// into it and nowhere else.
@@ -82,6 +85,7 @@ impl Source {
             project: bar.called(&ws.root, &ws.project),
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
+            own: bar.projects.main(&ws.root).filter(|own| own.main() && ws.linked()).map(|own| (own.id.clone(), own.folder.clone(), own.branch.clone())),
             git: ws.git,
             temp: ws.temp,
             started: last.and_then(|last| last.opens_on(&ws.root, &offered(bar).unwrap_or_default())),
@@ -90,6 +94,12 @@ impl Source {
             in_folder: in_folder.or((!bar.projects.named_workspaces).then_some(false)),
             always: last.and_then(|last| last.always_in_folder(&ws.root)),
         }
+    }
+
+    /// The row of the project's own folder, that folder, and the branch
+    /// there.
+    pub fn own(&self) -> (&str, &str, &str) {
+        self.own.as_ref().map_or((&self.id, &self.folder, &self.branch), |(id, folder, branch)| (id, folder, branch))
     }
 
     /// Where its work goes until something else is chosen: the project's
@@ -194,7 +204,7 @@ impl Order {
     /// branch.
     pub fn folder(&self) -> &str {
         match &self.place {
-            Place::Folder => &self.source.folder,
+            Place::Folder => self.source.own().1,
             Place::Work(work) => &work.folder,
             _ => "",
         }
@@ -1013,14 +1023,14 @@ impl NewWorkspace {
     /// from or "" for the folder as it is; none while the branch is not
     /// known.
     fn naming_key(&self) -> Option<Naming> {
-        let id = self.source.as_ref()?.id.clone();
+        let source = self.source.as_ref()?;
         if let Place::Work(work) = &self.place {
             return Some((work.id.clone(), String::new()));
         }
         if !self.branch_there() {
-            return Some((id, String::new()));
+            return Some((source.own().0.to_owned(), String::new()));
         }
-        Some((id, self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect()))
+        Some((source.id.clone(), self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect()))
     }
 
     /// The menu for what is written now: the files whose names have what
@@ -1762,7 +1772,7 @@ impl NewWorkspace {
     pub fn follow_list(&mut self, view: View, bar: &Bar, next: impl FnOnce() -> Option<Source>) -> bool {
         // Once nobody is at work in the project's own folder any more, what
         // they left there is counted anew.
-        let busy = self.source.as_ref().is_some_and(|source| !bar.at_work_in(&source.folder).is_empty());
+        let busy = self.source.as_ref().is_some_and(|source| !bar.at_work_in(source.own().1).is_empty());
         if std::mem::replace(&mut self.busy, busy) && !busy {
             self.count();
         }
@@ -1854,12 +1864,12 @@ impl NewWorkspace {
         let form = self.form(bar, room);
         let project = || self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
         match self.at(&form, x, y)? {
-            Part::Project => Some(self.source.as_ref().map_or_else(|| "Choose a project".into(), |source| visible(&source.folder))),
+            Part::Project => Some(self.source.as_ref().map_or_else(|| "Choose a project".into(), |source| visible(source.own().1))),
             Part::Agent => self.agent_tip(),
             Part::Plus => Some("Attach pictures or files".into()),
             // Who is at work there stands in the place of what happens to
             // the files.
-            Part::Folder => self.source.as_ref().filter(|source| !bar.at_work_in(&source.folder).is_empty()).map(|source| self.folder_says(source)),
+            Part::Folder => self.source.as_ref().filter(|source| !bar.at_work_in(source.own().1).is_empty()).map(|source| self.folder_says(source)),
             // The whole name, where the half has no room for it, and the key
             // that opens its details.
             Part::Details => {
