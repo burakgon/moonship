@@ -49,18 +49,37 @@ private final class SaidMarker {}
         #expect(search.read == 5 && search.found.count == 3)
         await search.look(for: .init("flaky test", connection: UUID()), rest: .zero) { _, _ in answer(read: 9, of: 9) }
         #expect(search.read == 9 && search.found.isEmpty)
-        // One that comes no further is asked no more, and one letter not at all.
-        asked = []
-        await search.look(for: question("stuck"), rest: .zero) { words, from in
-            asked.append("\(words) \(from)")
-            return answer(read: 0, of: 5)
-        }
-        #expect(asked == ["stuck 0"] && !search.looking)
+        // One letter is not asked for at all.
         await search.look(for: question("a "), rest: .zero) { _, _ in
             Issue.record("one letter is asked")
             return answer(read: 0, of: 0)
         }
         #expect(!search.looking && search.question?.asks == false)
+    }
+
+    /// One that had to list its conversations first may have read none of them
+    /// by its answer, and one that is busy no further.
+    @Test func aComputerThatCameNoFurtherIsAskedOnceMoreBeforeThatIsItsEnd() async {
+        let search = SaidSearch()
+        func asked(_ words: String, reads: [Int]) async -> [Int] {
+            var (reads, asked) = (reads, [Int]())
+            await search.look(for: question(words), rest: .zero) { _, from in
+                asked.append(from)
+                return answer(read: reads.isEmpty ? from : reads.removeFirst(), of: 5)
+            }
+            return asked
+        }
+        let slow = await asked("slow", reads: [0, 2, 2, 5])
+        #expect(slow == [0, 0, 2, 2] && search.short == nil && search.read == 5)
+        let stuck = await asked("stuck", reads: [])
+        #expect(stuck == [0, 0] && search.short ?? (9, 9) == (0, 5) && !search.looking)
+        let further = await asked("further on", reads: [2])
+        #expect(further == [0, 2, 2] && search.short ?? (9, 9) == (2, 5))
+        // One that found as many as are shown ends for that.
+        await search.look(for: question("many"), rest: .zero) { _, _ in
+            answer((0..<200).map { said("\($0)", "x") }, read: 3, of: 5)
+        }
+        #expect(search.found.count == 200 && search.short == nil)
     }
 
     @Test func anAnswerToWordsNoLongerTypedIsNeverShown() async {
@@ -152,6 +171,14 @@ private final class SaidMarker {}
         #expect(
             SaidCopy.searched(nil, on: "studio", bundle: english)
                 == ["Update Moonship on studio to search Pi and OpenCode there too."])
+        // One that ended early: nobody knows whose it had come to.
+        #expect(SaidCopy.searched(all, short: (40, 90), on: "studio", bundle: english) == [
+            "Searched 40 of 90 conversations on studio.",
+            "What was said to Gemini CLI in a Terminal is not searched.",
+        ])
+        #expect(
+            SaidCopy.leftOut(lacks, short: (0, 90), on: "studio", bundle: turkish)
+                == ["studio üzerinde 0 / 90 konuşma arandı.", "OpenCode konuşmaları için studio üzerinde sqlite3 gerekli."])
         #expect(
             SaidCopy.refused(.older, on: "studio", bundle: english)
                 == "Update Moonship on studio to find what was said in its conversations.")

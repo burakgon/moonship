@@ -40,6 +40,15 @@ final class SaidSearch {
 
     /// The most conversations found that are shown: it is asked no further.
     private static let most = 200
+    /// How often in a row it may answer that it read no further before it is
+    /// asked no more: one that had to list them first has the list the next time.
+    private static let tries = 2
+
+    /// How many it read of how many, where it ended before the last of them:
+    /// not for having found as many as are shown.
+    var short: (read: Int, of: Int)? {
+        !looking && read < of && found.count < Self.most ? (read, of) : nil
+    }
 
     /// Looks for what is typed, until the task it runs in is cancelled: words
     /// typed anew, or the sheet put away. `ask` has the computer look from a
@@ -61,15 +70,14 @@ final class SaidSearch {
         defer { patience.cancel() }
         do {
             try await Task.sleep(for: rest)
-            var from = 0
+            var (from, stuck) = (0, 0)
             repeat {
                 let answer = try await ask(question.words, from)
                 if Task.isCancelled { return }
-                let further = answer.read > from
+                stuck = answer.read > from ? 0 : stuck + 1
                 take(answer)
                 from = answer.read
-                if !further || read >= of || found.count >= Self.most { break }
-            } while true
+            } while read < of && found.count < Self.most && stuck < Self.tries
         } catch {
             if Task.isCancelled { return }
             refusal = (error as? BridgeFailure)?.unknownThere == true ? .older : .said(ResumeCopy.message(error))
@@ -104,10 +112,13 @@ final class SaidSearch {
 /// What is said of a search in the conversations of the computer called `name`.
 enum SaidCopy {
     /// Where nothing was found, a sentence each: whose conversations were
-    /// searched, whose only as chats had there, and what was not.
-    static func searched(_ agents: SearchedAgents?, on name: String, bundle: Bundle = .main) -> [String] {
-        var lines = [String]()
-        if let whole = agents?.whole, !whole.isEmpty {
+    /// searched, whose only as chats had there, and what was not. One that
+    /// ended early (`short`) may not have come to an agent's.
+    static func searched(
+        _ agents: SearchedAgents?, short: (read: Int, of: Int)? = nil, on name: String, bundle: Bundle = .main
+    ) -> [String] {
+        var lines = ended(short, on: name, bundle: bundle)
+        if short == nil, let whole = agents?.whole, !whole.isEmpty {
             let names = whole.joined(separator: ", ")
             lines.append(
                 String(
@@ -117,11 +128,23 @@ enum SaidCopy {
             let names = chats.formatted(.list(type: .and))
             lines.append(String(localized: "What was said to \(names) in a Terminal is not searched.", bundle: bundle))
         }
-        return lines + leftOut(agents, on: name, bundle: bundle)
+        return lines + lacking(agents, on: name, bundle: bundle)
     }
 
-    /// What it did not search for want of something there.
-    static func leftOut(_ agents: SearchedAgents?, on name: String, bundle: Bundle = .main) -> [String] {
+    /// What it did not search: what it did not come to, and what for want of
+    /// something there.
+    static func leftOut(
+        _ agents: SearchedAgents?, short: (read: Int, of: Int)? = nil, on name: String, bundle: Bundle = .main
+    ) -> [String] {
+        ended(short, on: name, bundle: bundle) + lacking(agents, on: name, bundle: bundle)
+    }
+
+    private static func ended(_ short: (read: Int, of: Int)?, on name: String, bundle: Bundle) -> [String] {
+        guard let (read, of) = short else { return [] }
+        return [String(localized: "Searched \(read) of \(of) conversations on \(name).", bundle: bundle)]
+    }
+
+    private static func lacking(_ agents: SearchedAgents?, on name: String, bundle: Bundle) -> [String] {
         guard let agents else {
             return [
                 String(localized: "Update Moonship on \(name) to search Pi and OpenCode there too.", bundle: bundle)
@@ -172,7 +195,8 @@ struct SaidFoot: View {
 
     private var unread: [String] {
         if let refusal = said.refusal { return [SaidCopy.refused(refusal, on: name)] }
-        return said.looking || said.question?.asks != true ? [] : SaidCopy.leftOut(said.agents, on: name)
+        return said.looking || said.question?.asks != true
+            ? [] : SaidCopy.leftOut(said.agents, short: said.short, on: name)
     }
 
     var body: some View {
@@ -213,7 +237,7 @@ struct SaidProgress: View {
 }
 
 /// In place of a list with no rows: nothing was found, and where that was
-/// looked for.
+/// looked for, or how far the computer came.
 struct NothingSaid: View {
     let said: SaidSearch
     let name: String
@@ -232,7 +256,7 @@ struct NothingSaid: View {
 
     private var nothing: some View {
         ContentUnavailableView {
-            Label("Nothing found", systemImage: "magnifyingglass")
+            Label(title, systemImage: "magnifyingglass")
         } description: {
             VStack(spacing: 8) {
                 ForEach(lines, id: \.self) { Text(verbatim: $0) }
@@ -242,7 +266,11 @@ struct NothingSaid: View {
         .accessibilityIdentifier("said-nothing")
     }
 
+    /// What was not read may have it.
+    private var title: LocalizedStringKey { said.short == nil ? "Nothing found" : "Not all searched" }
+
     private var lines: [String] {
-        said.refusal.map { [SaidCopy.refused($0, on: name)] } ?? SaidCopy.searched(said.agents, on: name)
+        said.refusal.map { [SaidCopy.refused($0, on: name)] }
+            ?? SaidCopy.searched(said.agents, short: said.short, on: name)
     }
 }

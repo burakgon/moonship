@@ -1954,6 +1954,7 @@
 "What was said to %@ in a Terminal is not searched." = "%@ ile bir Terminal’de konuşulanlar aranmaz.";
 "%@’s conversations need %@ on %@." = "%1$@ konuşmaları için %3$@ üzerinde %2$@ gerekli.";
 "Not all searched" = "Hepsi aranmadı";
+"Searched %lld of %lld conversations on %@." = "%3$@ üzerinde %1$lld / %2$lld konuşma arandı.";
 "Update Moonship on %@ to search Pi and OpenCode there too." = "Pi ve OpenCode’da da aramak için %@ üzerindeki Moonship’i güncelleyin.";
 "Update Moonship on %@ to find what was said in its conversations." = "Konuşmalarında söylenenleri bulmak için %@ üzerindeki Moonship’i güncelleyin.";
 
