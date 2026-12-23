@@ -228,6 +228,9 @@ impl Follow {
     /// Status asks or no longer does.
     fn heard(&mut self, mut told: Told) {
         told.session = self.read_now(&told);
+        if told.status == "working" && self.opens() {
+            told.status = "idle".into();
+        }
         // Blocked but for a sign-in: it asks the person something.
         let asks = told.status == "blocked" && told.kind != "auth";
         let anew = counted_anew(&self.told, &told, self.asking);

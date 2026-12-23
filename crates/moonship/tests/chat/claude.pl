@@ -341,6 +341,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
         logged("session $session");
         $record->(sessionSince => int(Time::HiRes::time() * 1000));
         if ($slow) { ($slow, $late) = (0, 1) } else { $report->() }
+        # It says that it works, for a moment, and shows it a moment longer.
+        print "\e]7501;state=working:app=claude-code\e\\"; $working = 1; $draw->();
+        select undef, undef, undef, 0.02;
+        print "\e]7501;state=idle:app=claude-code\e\\";
+        select undef, undef, undef, 0.06;
+        $working = 0; $draw->();
     };
     my $used = sub {
         my ($id, $name, $input) = @_;

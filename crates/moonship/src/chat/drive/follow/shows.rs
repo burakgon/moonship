@@ -24,6 +24,10 @@ const LOOK: Duration = Duration::from_millis(20);
 /// How long after it showed it the Core may tell the one before: the hook
 /// that tells it comes a moment later, and a slow one later still.
 const TOLD: Duration = Duration::from_secs(5);
+/// How long after it opened one what it says of work may be of that alone:
+/// for some hundredths of a second it does, and the Core is asked four times
+/// a second.
+const OPENS: Duration = Duration::from_millis(250);
 
 const NAME: &str = "Claude Code";
 
@@ -103,8 +107,9 @@ impl Going {
 /// The conversation that was opened from here, until the Core tells of it.
 #[derive(Debug)]
 pub(super) struct Opened {
-    /// What the Core told as it was opened.
+    /// What the Core told as it was opened, and when that was.
     said: String,
+    at: Instant,
     /// Once it told the right one: until when it may still tell another
     /// that was opened on the way.
     settled: Option<Instant>,
@@ -136,13 +141,20 @@ impl Follow {
             Wrote::Yes => {}
             other => return Err(unmet(other)),
         }
-        let mut look = self.screen();
-        if look.as_ref().is_ok_and(|screen| prompt::prompt(screen).is_none()) {
+        let look = || self.screen().map(|screen| prompt::prompt(&screen));
+        let mut shown = look();
+        if matches!(shown, Ok(None)) {
             // It may just be drawing its prompt.
             std::thread::sleep(SEEN);
-            look = self.screen();
+            shown = look();
         }
-        match look.as_ref().map(prompt::prompt) {
+        // Right after it opened another from here, it draws itself at work for
+        // a moment.
+        while matches!(&shown, Ok(Some(prompt)) if prompt.works) && self.opens() {
+            std::thread::sleep(LOOK);
+            shown = look();
+        }
+        match shown {
             // Its command has no other way in than over them. The mod leaves
             // them where they are.
             Ok(Some(prompt)) if prompt.stays() && !self.line.can("show") => Err(open::unsent()),
@@ -273,7 +285,7 @@ impl Follow {
         }
         self.grow();
         let known: HashSet<String> = self.reader.told().map(str::to_owned).collect();
-        self.opened = Some(Opened { said: std::mem::replace(&mut self.told.session, session.clone()), settled: None });
+        self.opened = Some(Opened { said: std::mem::replace(&mut self.told.session, session.clone()), at: Instant::now(), settled: None });
         self.begins();
         self.ended.clear();
         self.quiet = Some(Ended::default());
@@ -382,6 +394,12 @@ impl Follow {
         told.session.clone()
     }
 
+    /// Whether work that it tells of is its opening of the conversation from
+    /// here, and no turn.
+    pub(super) fn opens(&self) -> bool {
+        !self.reader.running() && self.opened.as_ref().is_some_and(|opened| opened.at.elapsed() < OPENS)
+    }
+
     /// Why this Claude Code never goes back for a chat: its version is of
     /// before the first that does, or it runs in the background. There only
     /// the program that shows it knows which conversation it shows, and does
@@ -431,7 +449,8 @@ mod tests {
     #[test]
     fn the_conversation_opened_from_here_is_read_while_the_core_tells_the_one_before() {
         let mut reader = reader("new");
-        reader.opened = Some(Opened { said: "old".into(), settled: None });
+        let opened = || Some(Opened { said: "old".into(), at: Instant::now(), settled: None });
+        reader.opened = opened();
         for said in ["old", "new", "old"] {
             assert_eq!(reader.read_now(&told(said)), "new", "the Core said {said}");
         }
@@ -440,12 +459,26 @@ mod tests {
         assert_eq!(reader.read_now(&told("old")), "old");
         assert!(reader.opened.is_none());
         // Another than both is theirs at once.
-        reader.opened = Some(Opened { said: "old".into(), settled: None });
+        reader.opened = opened();
         assert_eq!(reader.read_now(&told("third")), "third");
         assert!(reader.opened.is_none());
         // And while one is on its way, nothing the Core tells is.
         reader.going = Some(Going { what: What::Undo, to: Some("old".into()), copy: None, goes: Goes::Opens, at: Instant::now(), until: Instant::now() });
         assert_eq!(reader.read_now(&told("old")), "new");
+    }
+
+    /// As it opens one it tells of work for a moment, which nobody could
+    /// stop: Undo pressed then was refused for it.
+    #[test]
+    fn the_work_it_tells_of_as_it_opens_a_conversation_is_no_turn() {
+        let mut reader = reader("new");
+        let works = || Told { status: "working".into(), ..told("new") };
+        reader.opened = Some(Opened { said: "old".into(), at: Instant::now(), settled: None });
+        reader.heard(works());
+        assert_eq!(reader.told.status, "idle");
+        reader.opened.as_mut().unwrap().at -= OPENS;
+        reader.heard(works());
+        assert_eq!(reader.told.status, "working");
     }
 
     #[test]

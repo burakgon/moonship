@@ -234,6 +234,9 @@ fn undo_outlives_the_program_that_read_the_conversation() {
         assert!(Command::new("kill").arg(pid).status().unwrap().success());
     }
     assert!(client.ends());
+    // It draws itself at work for a moment as it opens one, which only the
+    // program that asked for it knows.
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("? for shortcuts")));
     let (mut client, again) = Client::reach(&ms, &id);
     let again = again.join("\n");
     assert!(again.contains("Went back to before “the second”.") && again.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{again}");
