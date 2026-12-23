@@ -2376,6 +2376,44 @@ fn told(host: &Client, id: &str, status: &str) {
     until(|| host.ok(&["agents"]).contains(&format!("live\t{id}\tclaude-code\t{status}\t")));
 }
 
+/// What a turn in a Terminal changed stands under it in its chat, as in any
+/// chat, also of one that ran before anybody opened it. A press shows what
+/// that turn changed.
+#[test]
+fn what_a_turn_in_a_terminal_changed_stands_under_it_in_its_chat() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    std::fs::write(host.0.join("Orbit/notes.txt"), "as committed\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "first"]] {
+        super::list::git(&host, "Orbit", args);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let (_, say) = typed_claude(&host);
+    say("writes notes.txt before", "wrote before");
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "1 file +1 −1");
+    say("writes new.txt after", "wrote after");
+    see(&mut app, "1 file +1 −0");
+    let scene = app.scene();
+    let under: Vec<&str> = scene.lines().filter(|line| line.starts_with("talk-changes ")).collect();
+    assert_eq!(under.len(), 2, "{scene}");
+    if let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        for theme in ["dark", "light"] {
+            app.ask(&format!("appearance {theme}"));
+            app.ask(&format!("theme {theme}"));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            app.ask(&format!("frame {folder}/terminal-files-{theme}.png"));
+        }
+    }
+    let last = under[1].split(' ').take(2).collect::<Vec<_>>().join(" ");
+    app.click(&last);
+    see(&mut app, " A new.txt new file +1");
+    let shown = app.scene();
+    assert!(shown.lines().any(|l| l.starts_with("change source ") && l.ends_with(" Turn 3")) && !shown.contains("change head 1 "), "{shown}");
+}
+
 /// Over a conversation Chat | Terminal stands in the strip; on the page new
 /// work is written on it is a part of the card, on the line of the agent it
 /// is of and nowhere else.

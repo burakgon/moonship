@@ -15,7 +15,7 @@ fn window(host: &Client, size: &str) -> App {
 }
 
 /// Git in a folder of the test's home.
-fn git(host: &Client, folder: &str, args: &[&str]) {
+pub(super) fn git(host: &Client, folder: &str, args: &[&str]) {
     let who = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null"];
     let out = Command::new("git").current_dir(host.0.join(folder)).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").args(who).args(args).output().unwrap();
     assert!(out.status.success(), "{out:?}");
