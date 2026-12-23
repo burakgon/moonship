@@ -11331,6 +11331,7 @@ const NOTE_REST_STARTED: &str = "The rest takes effect in conversations started 
 const NOTE_CLAUDE_RESUMES: &str = "Claude Code's hook also tells Moonship how to bring a conversation back after a restart.";
 const NOTE_MOD: &str = "The mod works in Terminals opened from now on.";
 const NOTE_CODEX_APPROVES: &str = "Codex runs a new hook once it is approved: type /hooks in Codex.";
+const NOTE_PI_LOADS: &str = "A Pi that runs already takes its extension once you type /reload in it.";
 const NOTE_CLAUDE_FORGETS: &str = "Claude Code no longer comes back in its conversation after a restart: `moonship hooks install` brings that back.";
 
 #[test]
@@ -11341,6 +11342,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
     std::fs::create_dir_all(&home).unwrap();
     let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
     let (settings, hooks, mods) = (home.join(".claude/settings.json"), home.join(".codex/hooks.json"), ms.dir.join("state/claude-mod"));
+    let extension = home.join(".pi/agent/extensions/moonship.js");
     let none = std::path::Path::new("-");
     let status = |found: [&str; 4], skills: [&str; 2], hooked: [&str; 2], modded: &str| {
         let rows = [
@@ -11353,6 +11355,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
             ("opencode", found[2], "hook", "unsupported", none),
             ("pi", found[3], "skill", skills[1], shared.as_path()),
             ("pi", found[3], "hook", "unsupported", none),
+            ("pi", found[3], "extension", "missing", extension.as_path()),
         ];
         (rows.iter().map(|(who, found, item, state, path)| format!("{who}\t{found}\t{item}\t{state}\t{}\n", path.display())).collect::<String>(), String::new(), true)
     };
@@ -11370,7 +11373,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
     // Taken away from every agent, found or not.
     assert_eq!(
         skill(&ms, &[], &["remove"]),
-        steps(&[("claude", "skill", "not there", &claudes), ("codex,opencode,pi", "skill", "removed", &shared), ("claude", "hook", "not there", &settings), ("codex", "hook", "not there", &hooks), ("claude", "mod", "not there", &mods)], &[])
+        steps(&[("claude", "skill", "not there", &claudes), ("codex,opencode,pi", "skill", "removed", &shared), ("claude", "hook", "not there", &settings), ("codex", "hook", "not there", &hooks), ("claude", "mod", "not there", &mods), ("pi", "extension", "not there", &extension)], &[])
     );
     assert_eq!(files_under(&home), [".agents/skills/"]);
 
@@ -11403,7 +11406,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
     assert_eq!(skill(&ms, &["codex"], &["setup"]), steps(&all(["unchanged", "unchanged"]), &[]));
 
     // Taken away: what would go, then gone, and no file left of it.
-    let gone = |done: &'static str| [("claude", "skill", done, claudes.as_path()), ("codex,opencode,pi", "skill", done, shared.as_path()), ("claude", "hook", done, settings.as_path()), ("codex", "hook", done, hooks.as_path()), ("claude", "mod", done, mods.as_path())];
+    let gone = |done: &'static str| [("claude", "skill", done, claudes.as_path()), ("codex,opencode,pi", "skill", done, shared.as_path()), ("claude", "hook", done, settings.as_path()), ("codex", "hook", done, hooks.as_path()), ("claude", "mod", done, mods.as_path()), ("pi", "extension", "not there", extension.as_path())];
     assert_eq!(skill(&ms, &["codex"], &["remove", "--dry-run"]), steps(&gone("to remove"), &[NOTE_DRY]));
     assert_eq!(skill(&ms, &["codex"], &["status"]), status(found, ["current"; 2], ["current"; 2], "current"));
     assert_eq!(skill(&ms, &["codex"], &["remove"]), steps(&gone("removed"), &[NOTE_CLAUDE_FORGETS]));
@@ -11419,6 +11422,7 @@ fn an_agent_named_is_set_up_found_or_not_and_taking_one_away_leaves_the_others()
     std::fs::create_dir_all(&home).unwrap();
     let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
     let (settings, hooks, mods) = (home.join(".claude/settings.json"), home.join(".codex/hooks.json"), ms.dir.join("state/claude-mod"));
+    let extension = home.join(".pi/agent/extensions/moonship.js");
     // Named, an agent is set up though nothing of it is here: its folder
     // is made, as the agent would make it.
     assert_eq!(
@@ -11427,8 +11431,14 @@ fn an_agent_named_is_set_up_found_or_not_and_taking_one_away_leaves_the_others()
     );
     assert_eq!(files_under(&home), [".agents/skills/moonship/SKILL.md", ".codex/hooks.json"]);
     assert_eq!(std::fs::read_to_string(&hooks).unwrap(), CODEX_FRESH);
-    // Named twice, once; the agents with no hooks get the skill alone.
-    assert_eq!(skill(&ms, &[], &["setup", "--agent", "pi", "--agent", "opencode", "--agent", "pi"]), steps(&[("pi,opencode", "skill", "unchanged", &shared)], &[]));
+    // Named twice, once; the agents with no hooks get the skill, and Pi its
+    // extension.
+    assert_eq!(
+        skill(&ms, &[], &["setup", "--agent", "pi", "--agent", "opencode", "--agent", "pi"]),
+        steps(&[("pi,opencode", "skill", "unchanged", &shared), ("pi", "extension", "created", &extension)], &[NOTE_STARTED, NOTE_PI_LOADS])
+    );
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "pi", "--dry-run"]), steps(&[("pi", "skill", "to remove", &shared), ("pi", "extension", "to remove", &extension)], &[NOTE_DRY]));
+    std::fs::remove_dir_all(home.join(".pi")).unwrap();
     assert_eq!(
         skill(&ms, &[], &["setup", "--agent", "claude", "--dry-run"]),
         steps(&[("claude", "skill", "to create", &claudes), ("claude", "hook", "to add", &settings), ("claude", "mod", "to create", &mods)], &[NOTE_DRY])
@@ -11479,7 +11489,7 @@ fn a_skill_of_anothers_is_left_alone_unless_forced_and_moonships_own_is_brought_
     let state = || skill(&ms, &[], &["status"]).0.lines().next().unwrap().split('\t').nth(3).unwrap().to_owned();
     let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
     // The skill as this Moonship writes it.
-    skill(&ms, &[], &["setup", "--agent", "pi"]);
+    skill(&ms, &[], &["setup", "--agent", "opencode"]);
     let current = read(&shared);
 
     // Moonship's own by its mark, as another version wrote it or as
@@ -11543,6 +11553,57 @@ fn a_skill_of_anothers_is_left_alone_unless_forced_and_moonships_own_is_brought_
     assert_eq!((read(&kept), state()), (current, "current".to_owned()));
     skill(&ms, &[], &["remove", "--agent", "claude"]);
     assert!(std::fs::symlink_metadata(&claudes).is_err() && kept.exists());
+}
+
+/// Where Pi loads its extensions from, in each folder a profile has Pi keep
+/// its own in too; and taken away from there. Another's is never written
+/// over, but by force.
+#[test]
+fn pis_extension_goes_where_pi_loads_it_and_leaves_no_file_behind() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (shared, extension) = (home.join(".agents/skills/moonship/SKILL.md"), home.join(".pi/agent/extensions/moonship.js"));
+    std::fs::create_dir_all(home.join(".pi/agent")).unwrap();
+    let state = || skill(&ms, &[], &["status"]).0.lines().find_map(|line| Some(line.strip_prefix("pi\tfound\textension\t")?.split('\t').next()?.to_owned())).unwrap();
+    let rows = |done: [&'static str; 2]| [("pi", "skill", done[0], shared.as_path()), ("pi", "extension", done[1], extension.as_path())];
+    assert_eq!(state(), "missing");
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), steps(&rows(["to create"; 2]), &[NOTE_DRY]));
+    assert_eq!(files_under(&home), [".pi/agent/"]);
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&rows(["created"; 2]), &[NOTE_STARTED, NOTE_PI_LOADS]));
+    let current = std::fs::read_to_string(&extension).unwrap();
+    assert_eq!(current.lines().next(), Some(r#"// Installed by "moonship skill setup". Remove it with "moonship skill remove"."#));
+    assert_eq!((state(), files_under(&home)), ("current".to_owned(), vec![".agents/skills/moonship/SKILL.md".to_owned(), ".pi/agent/extensions/moonship.js".to_owned()]));
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&rows(["unchanged"; 2]), &[]));
+    // Moonship's by its first line, as another version wrote it: brought up
+    // to date. A person's own of that name stays theirs.
+    std::fs::write(&extension, format!("{}\nexport default () => {{}};\n", current.lines().next().unwrap())).unwrap();
+    assert_eq!(state(), "outdated");
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&rows(["unchanged", "updated"]), &[NOTE_STARTED]));
+    assert_eq!(std::fs::read_to_string(&extension).unwrap(), current);
+    std::fs::write(&extension, "export default () => {};\n").unwrap();
+    assert_eq!(state(), "foreign");
+    let (said, complaint, worked) = skill(&ms, &[], &["setup"]);
+    assert_eq!((said, worked), (steps(&rows(["unchanged", "failed"]), &[]).0, false));
+    assert_eq!(complaint, format!("moonship: cannot change {}: it is an extension of another's named moonship: `moonship skill setup --force` replaces it\n", extension.display()));
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "pi"]), steps(&rows(["removed", "left alone"]), &[]));
+    assert_eq!(std::fs::read_to_string(&extension).unwrap(), "export default () => {};\n");
+    assert_eq!(skill(&ms, &[], &["setup", "--force"]), steps(&rows(["created", "replaced"]), &[NOTE_STARTED]));
+    // A Pi of another account keeps its extensions in its own folder: named
+    // by its profile, and taken out of there as the profile goes.
+    let work = home.join("accounts/work");
+    std::fs::create_dir_all(&work).unwrap();
+    let its = work.join("extensions/moonship.js");
+    assert_eq!(ms.ok(&["profiles", "add", "pi", "Work"]), "pi@work\n");
+    ms.ok(&["profiles", "set", "pi@work", "variable", &format!("PI_CODING_AGENT_DIR={}", work.display())]);
+    let both = |done: [&'static str; 3]| [("pi", "skill", done[0], shared.as_path()), ("pi", "extension", done[1], extension.as_path()), ("pi@work", "extension", done[2], its.as_path())];
+    assert!(ms.ok(&["skill", "status"]).contains(&format!("pi@work\tfound\textension\tmissing\t{}\n", its.display())));
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&both(["unchanged", "unchanged", "created"]), &[NOTE_STARTED, NOTE_PI_LOADS]));
+    assert_eq!(std::fs::read_to_string(&its).unwrap(), current);
+    ms.ok(&["profiles", "remove", "pi@work"]);
+    assert!(!its.exists() && work.is_dir() && extension.exists());
+    // All of it goes, and no file of it is left.
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "pi"]), steps(&rows(["removed"; 2]), &[]));
+    assert_eq!(files_under(&home), [".agents/skills/", ".pi/agent/", "accounts/work/"]);
 }
 
 #[test]
@@ -12354,14 +12415,14 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     // An agent that runs no hook: the skill, and no word of a hook, before
     // or after.
     let ms = Moonship::new();
-    std::fs::create_dir_all(ms.dir.join("home/.pi/agent")).unwrap();
+    std::fs::create_dir_all(ms.dir.join("home/.config/opencode")).unwrap();
     let (mut app, _) = app_for_agents(&ms);
     assert_eq!(app.ask(&set_up), "ok");
     app.describe_until(|d| d.find("agents", "card").is_some());
     assert_eq!(
         agents_card(&mut app),
         [
-            "title Set up Pi?",
+            "title Set up OpenCode?",
             "says Moonship adds its skill, which tells it how to use Moonship from a Terminal:",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "note To take it away later: moonship skill remove",
@@ -12377,6 +12438,37 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     assert_eq!(app.ask(&set_up), "ok");
     app.describe_until(|d| d.find("agents", "done").is_some());
     assert_eq!(agents_card(&mut app), ["title Your agents are set up", "says Moonship's skill is where your agents read it.", "note To take it away later: moonship skill remove", "button OK"]);
+    drop(app);
+
+    // Pi has an extension beside the skill: one more line of the same card.
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("home/.pi/agent")).unwrap();
+    let (mut app, _) = app_for_agents(&ms);
+    assert_eq!(app.ask(&set_up), "ok");
+    app.describe_until(|d| d.find("agents", "card").is_some());
+    assert_eq!(
+        agents_card(&mut app),
+        [
+            "title Set up Pi?",
+            "says Moonship adds its skill, which tells it how to use Moonship from a Terminal, and an extension for Pi, with which its chat goes back in a conversation:",
+            "file skill      ~/.agents/skills/moonship/SKILL.md",
+            "file extension  ~/.pi/agent/extensions/moonship.js",
+            CARD_UNDO,
+            "button Set Up",
+            "button Cancel",
+        ]
+    );
+    assert!(!ms.dir.join("home/.pi/agent/extensions").exists());
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(agents_card(&mut app), ["title Your agents are set up", &format!("says {NOTE_STARTED}"), &format!("says {NOTE_PI_LOADS}"), "button OK"]);
+    let (shared, extension) = (ms.dir.join("home/.agents/skills/moonship/SKILL.md"), ms.dir.join("home/.pi/agent/extensions/moonship.js"));
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), steps(&[("pi", "skill", "unchanged", &shared), ("pi", "extension", "unchanged", &extension)], &[NOTE_DRY]));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    assert_eq!(app.ask(&set_up), "ok");
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(agents_card(&mut app), ["title Your agents are set up", "says Moonship's skill and extension are where your agents read them.", CARD_UNDO, "button OK"]);
     drop(app);
 
     // Claude Code and Codex here. The card that asks, unasked, about Claude

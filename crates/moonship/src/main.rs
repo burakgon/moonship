@@ -496,12 +496,14 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          opencode, pi; Moonship's skill where each
                                          reads skills, a hook that tells each
                                          conversation it runs in Moonship where the
-                                         agent has hooks (Claude Code, Codex), and
+                                         agent has hooks (Claude Code, Codex),
                                          a mod with which the chat of a Claude Code
                                          in a Terminal goes back without typing
-                                         there; one line for each, what was done, and
-                                         the file; --force replaces a skill of
-                                         another's
+                                         there, and an extension with which the chat
+                                         of a Pi in a Terminal goes back in its
+                                         conversation; one line for each, what was
+                                         done, and the file; --force replaces a
+                                         skill or an extension of another's
        moonship skill remove [--agent <name>]... [--dry-run]
                                          take them away from every agent, or from
                                          those named; whatever else is in the files
@@ -515,7 +517,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship skill version            installed binary's skill revision
        moonship skill refresh            refresh unmodified older Moonship skills
        moonship skill status             for each agent: found or not, then its skill,
-                                         its hook and Claude Code's mod: current,
+                                         its hook, Claude Code's mod and Pi's
+                                         extension: current,
                                          outdated, missing, foreign, unreadable or
                                          unsupported, and the file
        moonship skill show               the guide Moonship's skill gives agents

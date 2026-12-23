@@ -3,8 +3,8 @@
 //! skills and which sends it to the guide `moonship skill show` prints,
 //! a hook where the agent has hooks, which tells each of its
 //! conversations, as it starts, that it runs in a Moonship Terminal, and
-//! a mod of Claude Code's, by which the chat of one in a Terminal goes back
-//! in the conversation.
+//! a mod of Claude Code's and an extension of Pi's, by which the chat of
+//! one in a Terminal goes back in the conversation.
 
 use crate::claude::mods;
 use crate::projects::ports::Here;
@@ -105,17 +105,24 @@ const REVISIONS: &[&str] = &[
 pub const SKILL_VERSION: usize = REVISIONS.len();
 const SKILL: &str = REVISIONS[SKILL_VERSION - 1];
 
+/// The same of the extension for Pi, whose mark is its first line.
+const EXTENSION_MARK: &str = r#"// Installed by "moonship skill setup". Remove it with "moonship skill remove"."#;
+const EXTENSIONS: &[&str] = &[include_str!("../extensions/pi-v1.js")];
+const EXTENSION: &str = EXTENSIONS[EXTENSIONS.len() - 1];
+
 /// Refresh only previously installed copies. No installation, hook changes
 /// or agent discovery on this path. Multiple agents share the same file. The
 /// mod is brought up to date by the Core, as it names it to a Terminal.
 pub fn refresh() -> Result<(), String> {
     let mut visited = Vec::new();
     let mut failures = Vec::new();
-    for path in AGENTS.into_iter().filter_map(Agent::skill) {
+    let skills = AGENTS.into_iter().filter_map(Agent::skill).map(|path| (path, REVISIONS));
+    let extensions = AGENTS.into_iter().filter_map(|agent| agent.extension_in(&agent.home()?)).map(|path| (path, EXTENSIONS));
+    for (path, revisions) in skills.chain(extensions) {
         if visited.contains(&path) {
             continue;
         }
-        let result = refresh_file(&path);
+        let result = refresh_file(&path, revisions);
         if let Err(reason) = result {
             failures.push(format!("{}: {reason}", path.display()));
         }
@@ -124,7 +131,7 @@ pub fn refresh() -> Result<(), String> {
     if failures.is_empty() { Ok(()) } else { Err(failures.join("\n")) }
 }
 
-fn refresh_file(path: &Path) -> Result<(), String> {
+fn refresh_file(path: &Path, revisions: &[&str]) -> Result<(), String> {
     let file = match std::fs::metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
@@ -132,8 +139,9 @@ fn refresh_file(path: &Path) -> Result<(), String> {
         Ok(_) => hooks::kept(path)?,
     };
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
-    if REVISIONS[..SKILL_VERSION - 1].iter().any(|old| bytes == old.as_bytes()) {
-        hooks::write(&file, Some(SKILL.into()), false)?;
+    let Some((newest, earlier)) = revisions.split_last() else { return Ok(()) };
+    if earlier.iter().any(|old| bytes == old.as_bytes()) {
+        hooks::write(&file, Some((*newest).to_owned()), false)?;
     }
     Ok(())
 }
@@ -619,6 +627,12 @@ impl Agent {
         (self == Agent::Claude).then(|| home.join("skills").join("moonship").join("SKILL.md"))
     }
 
+    /// Where the agent that keeps its own in `home` loads Moonship's
+    /// extension from: Pi alone has one.
+    pub fn extension_in(self, home: &Path) -> Option<PathBuf> {
+        (self == Agent::Pi).then(|| home.join("extensions").join("moonship.js"))
+    }
+
     /// Whether the agent is on this Mac: its folder, or its program in a
     /// folder the PATH names.
     pub fn found(self) -> bool {
@@ -698,7 +712,7 @@ fn home_folder() -> Option<PathBuf> {
     variable("HOME")
 }
 
-/// What is where an agent reads Moonship's skill.
+/// What is where an agent reads Moonship's skill, or loads its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skill {
     /// This version's.
@@ -706,20 +720,37 @@ pub enum Skill {
     /// Moonship's, as another version wrote it, or as edited since.
     Outdated,
     Missing,
-    /// A skill of the same name that Moonship did not write.
+    /// One of the same name that Moonship did not write.
     Foreign,
     /// One that cannot be read.
     Unreadable,
 }
 
 fn skill_state(path: &Path) -> Skill {
+    state_of(path, SKILL, MARK)
+}
+
+/// The same of the extension at `path`.
+pub fn extension_state(path: &Path) -> Skill {
+    state_of(path, EXTENSION, EXTENSION_MARK)
+}
+
+fn state_of(path: &Path, newest: &str, mark: &str) -> Skill {
     match std::fs::read(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Skill::Missing,
         Err(_) => Skill::Unreadable,
-        Ok(bytes) if bytes == SKILL.as_bytes() => Skill::Current,
-        Ok(bytes) if std::str::from_utf8(&bytes).is_ok_and(|text| text.lines().any(|line| line == MARK)) => Skill::Outdated,
+        Ok(bytes) if bytes == newest.as_bytes() => Skill::Current,
+        Ok(bytes) if std::str::from_utf8(&bytes).is_ok_and(|text| text.lines().any(|line| line == mark)) => Skill::Outdated,
         Ok(_) => Skill::Foreign,
     }
+}
+
+/// Puts Moonship's extension at `path`, as setting up does: never over one of
+/// another's.
+pub fn put_extension(path: &Path) -> Result<(), String> {
+    let step = file_step(Agent::Pi, None, Part::Extension, path.to_owned(), true, false);
+    let done = step.problem.clone().map_or_else(|| take(&step), Err);
+    done.map_err(|why| format!("cannot change {}: {why}", path.display()))
 }
 
 /// Tells an agent's conversation, as it starts, the Moonship Terminal it
@@ -860,6 +891,7 @@ pub enum Part {
     Skill,
     Hook,
     Mod,
+    Extension,
 }
 
 impl Part {
@@ -869,12 +901,23 @@ impl Part {
             Part::Skill => "skill",
             Part::Hook => "hook",
             Part::Mod => "mod",
+            Part::Extension => "extension",
         }
     }
 
-    /// What is at `path` of it: the skill's file, or the mod's folder.
+    /// The file it is, as this version writes it; a hook is a part of one of
+    /// the agent's, and the mod is a folder.
+    fn file(self) -> &'static str {
+        if self == Part::Extension { EXTENSION } else { SKILL }
+    }
+
+    /// What is at `path` of it: its file, or the mod's folder.
     fn state(self, path: &Path) -> Skill {
-        if self == Part::Mod { mods::state(path) } else { skill_state(path) }
+        match self {
+            Part::Mod => mods::state(path),
+            Part::Extension => extension_state(path),
+            Part::Skill | Part::Hook => skill_state(path),
+        }
     }
 }
 
@@ -926,7 +969,7 @@ fn options(args: &[&str], setup: bool) -> Result<Options, String> {
 
 /// What setting up, or taking away, would do in these agents: the skill
 /// of each, one step for agents that share it, then the hook of each, then
-/// Claude Code's mod, which is one for all its profiles.
+/// Claude Code's mod, which is one for all its profiles, and Pi's extension.
 ///
 /// Then the same in each folder of `homes` that is there: those the
 /// profiles have one of these agents keep its own in, each with its
@@ -949,13 +992,18 @@ fn plan(agents: &[Agent], setup: bool, force: bool, homes: &[(String, Agent, Pat
         let path = mods::folder().ok_or("there is no home folder")?;
         steps.push(file_step(Agent::Claude, None, Part::Mod, path, setup, force));
     }
+    for &agent in agents {
+        if let Some(path) = agent.home().and_then(|home| agent.extension_in(&home)) {
+            steps.push(file_step(agent, None, Part::Extension, path, setup, force));
+        }
+    }
     elsewhere(agents, setup, force, homes, &mut steps);
     Ok(steps)
 }
 
 /// The steps in each folder of `homes` that is there and is of one of
-/// `agents`: its skill where the agent reads one there, then its hook. None
-/// for a file a step names already, under whatever name.
+/// `agents`: its skill where the agent reads one there, then its hook or its
+/// extension. None for a file a step names already, under whatever name.
 fn elsewhere(agents: &[Agent], setup: bool, force: bool, homes: &[(String, Agent, PathBuf)], steps: &mut Vec<Step>) {
     for (profile, agent, home) in homes.iter().filter(|(_, agent, home)| agents.contains(agent) && home.is_dir()) {
         let named = |steps: &[Step], path: &Path| steps.iter().any(|step| same(&step.path, path));
@@ -965,10 +1013,13 @@ fn elsewhere(agents: &[Agent], setup: bool, force: bool, homes: &[(String, Agent
         if let Some((path, command)) = agent.hook_in(home).filter(|(path, _)| !named(steps, path)) {
             steps.push(hook_step(*agent, Some(profile.clone()), path, command, setup));
         }
+        if let Some(path) = agent.extension_in(home).filter(|path| !named(steps, path)) {
+            steps.push(file_step(*agent, Some(profile.clone()), Part::Extension, path, setup, force));
+        }
     }
 }
 
-/// What is to be done to the skill, or the mod, at `path`.
+/// What is to be done to the skill, the mod or the extension at `path`.
 fn file_step(agent: Agent, profile: Option<String>, part: Part, path: PathBuf, setup: bool, force: bool) -> Step {
     let state = part.state(&path);
     let action = match (setup, state) {
@@ -981,11 +1032,14 @@ fn file_step(agent: Agent, profile: Option<String>, part: Part, path: PathBuf, s
         (_, Skill::Foreign) => Action::LeftAlone,
         (_, Skill::Unreadable) => Action::Unchanged,
     };
-    // Setting up fails on a skill of another's it leaves alone; taking
-    // away does not.
+    // Setting up fails on one of another's it leaves alone; taking away
+    // does not.
     let problem = match (state, action) {
         (Skill::Unreadable, _) => Some("it cannot be read".to_owned()),
-        (Skill::Foreign, Action::LeftAlone) if setup => Some("it is a skill of another's named moonship: `moonship skill setup --force` replaces it".to_owned()),
+        (Skill::Foreign, Action::LeftAlone) if setup => {
+            let what = if part == Part::Extension { "an extension" } else { "a skill" };
+            Some(format!("it is {what} of another's named moonship: `moonship skill setup --force` replaces it"))
+        }
         _ => None,
     };
     Step { agents: vec![agent], profile, part, path, action, problem, moved: 0 }
@@ -1010,64 +1064,90 @@ fn same(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
-/// Sets Moonship up in `home`, a folder a profile has `agent` keep its own
-/// in, as it is set up in the agent's usual one: its hook where that one
-/// has it, and its skill where the agent reads that in its own folder and
-/// has it there. Nothing where the person did not set it up, or took it
-/// away; what cannot be read, and a skill of another's, stays as it is.
-pub fn follow(agent: Agent, home: &Path) {
-    let hook = agent.hook().flatten().map(|(path, _)| path);
-    follow_as(agent, home, hook.as_deref(), agent.skill().as_deref());
+/// Where Moonship is set up in an agent's usual folders.
+#[derive(Debug, Default)]
+struct Usual {
+    hook: Option<PathBuf>,
+    skill: Option<PathBuf>,
+    extension: Option<PathBuf>,
 }
 
-/// The same, by the agent's usual hooks file and skill.
-fn follow_as(agent: Agent, home: &Path, hook: Option<&Path>, skill: Option<&Path>) {
+impl Usual {
+    fn of(agent: Agent) -> Usual {
+        Usual {
+            hook: agent.hook().flatten().map(|(path, _)| path),
+            skill: agent.skill(),
+            extension: agent.home().and_then(|home| agent.extension_in(&home)),
+        }
+    }
+
+    /// The files that are Moonship's own whole, each with where it is when
+    /// `agent` keeps its own in `home`.
+    fn files(&self, agent: Agent, home: &Path) -> impl Iterator<Item = (Part, Option<&Path>, PathBuf)> {
+        let skill = agent.skill_in(home).map(|path| (Part::Skill, self.skill.as_deref(), path));
+        let extension = agent.extension_in(home).map(|path| (Part::Extension, self.extension.as_deref(), path));
+        skill.into_iter().chain(extension)
+    }
+}
+
+/// Sets Moonship up in `home`, a folder a profile has `agent` keep its own
+/// in, as it is set up in the agent's usual one: its hook and its extension
+/// where that one has them, and its skill where the agent reads that in its
+/// own folder and has it there. Nothing where the person did not set it up,
+/// or took it away; what cannot be read, and what is another's, stays as it
+/// is.
+pub fn follow(agent: Agent, home: &Path) {
+    follow_as(agent, home, &Usual::of(agent));
+}
+
+fn follow_as(agent: Agent, home: &Path, usual: &Usual) {
     if !home.is_dir() {
         return;
     }
-    if let (Some(usual), Some((path, command))) = (hook, agent.hook_in(home))
+    if let (Some(usual), Some((path, command))) = (&usual.hook, agent.hook_in(home))
         && !same(&path, usual)
         && hooks::state(usual, command) == hooks::State::Installed
         && matches!(hooks::state(&path, command), hooks::State::NotFound | hooks::State::NotInstalled)
     {
         let _ = hooks::change(&path, command, true);
     }
-    if let (Some(usual), Some(path)) = (skill, agent.skill_in(home))
-        && !same(&path, usual)
-        && matches!(skill_state(usual), Skill::Current | Skill::Outdated)
-        && matches!(skill_state(&path), Skill::Missing | Skill::Outdated)
-        && let Some(folder) = path.parent()
-        && std::fs::create_dir_all(folder).is_ok()
-        && let Ok(kept) = hooks::kept(&path)
-    {
-        let _ = hooks::write(&kept, Some(SKILL.to_owned()), false);
+    for (part, usual, path) in usual.files(agent, home) {
+        if let Some(usual) = usual
+            && !same(&path, usual)
+            && matches!(part.state(usual), Skill::Current | Skill::Outdated)
+            && matches!(part.state(&path), Skill::Missing | Skill::Outdated)
+            && let Some(folder) = path.parent()
+            && std::fs::create_dir_all(folder).is_ok()
+            && let Ok(kept) = hooks::kept(&path)
+        {
+            let _ = hooks::write(&kept, Some(part.file().to_owned()), false);
+        }
     }
 }
 
 /// Takes Moonship out of `home`, a folder a profile had `agent` keep its
-/// own in: its hook and its skill, where they are Moonship's. Never out of
-/// the agent's usual folder, under whatever name.
+/// own in: its hook, its skill and its extension, where they are Moonship's.
+/// Never out of the agent's usual folder, under whatever name.
 pub fn leave(agent: Agent, home: &Path) {
-    let hook = agent.hook().flatten().map(|(path, _)| path);
-    leave_as(agent, home, hook.as_deref(), agent.skill().as_deref());
+    leave_as(agent, home, &Usual::of(agent));
 }
 
-/// The same, by the agent's usual hooks file and skill.
-fn leave_as(agent: Agent, home: &Path, hook: Option<&Path>, skill: Option<&Path>) {
+fn leave_as(agent: Agent, home: &Path, usual: &Usual) {
     if let Some((path, command)) = agent.hook_in(home)
-        && !hook.is_some_and(|usual| same(&path, usual))
+        && !usual.hook.as_deref().is_some_and(|usual| same(&path, usual))
         && hooks::state(&path, command) == hooks::State::Installed
     {
         let _ = hooks::change(&path, command, false);
     }
-    if let Some(path) = agent.skill_in(home)
-        && !skill.is_some_and(|usual| same(&path, usual))
-        && matches!(skill_state(&path), Skill::Current | Skill::Outdated)
-        && hooks::write(&path, None, false).is_ok()
-        && let Some(folder) = path.parent()
-    {
-        // Its folder goes with it, if nothing else of the user's is there.
-        let _ = std::fs::remove_dir(folder);
+    for (part, usual, path) in usual.files(agent, home) {
+        if !usual.is_some_and(|usual| same(&path, usual))
+            && matches!(part.state(&path), Skill::Current | Skill::Outdated)
+            && hooks::write(&path, None, false).is_ok()
+            && let Some(folder) = path.parent()
+        {
+            // Its folder goes with it, if nothing else of the user's is there.
+            let _ = std::fs::remove_dir(folder);
+        }
     }
 }
 
@@ -1091,10 +1171,10 @@ fn take(step: &Step) -> Result<(), String> {
     }
     match step.action {
         Action::Create | Action::Update | Action::Replace => {
-            let folder = step.path.parent().ok_or("the skill has no folder")?;
+            let folder = step.path.parent().ok_or("it has no folder")?;
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
             // Where a link leads, if it is kept elsewhere: the link stays.
-            hooks::write(&hooks::kept(&step.path)?, Some(SKILL.to_owned()), false)
+            hooks::write(&hooks::kept(&step.path)?, Some(step.part.file().to_owned()), false)
         }
         Action::Remove => {
             // The link alone, if it is kept elsewhere: where the agent
@@ -1138,8 +1218,8 @@ pub struct Report {
 }
 
 /// `moonship skill setup` or `remove`, with what follows it: one line for
-/// each step, the agents it is for, skill, hook or mod, what was done, and
-/// the file; then what the user is to know of it.
+/// each step, the agents it is for, skill, hook, mod or extension, what was
+/// done, and the file; then what the user is to know of it.
 pub fn run(args: &[&str], setup: bool) -> Result<(), String> {
     let options = options(args, setup)?;
     let report = carry_out(&options.agents, setup, options.dry, options.force)?;
@@ -1224,6 +1304,9 @@ fn carry_out_in(named: &[Agent], setup: bool, dry: bool, force: bool, homes: &[(
             if worked(Agent::Claude, Part::Mod, Action::Create) {
                 notes.push("The mod works in Terminals opened from now on.".to_owned());
             }
+            if worked(Agent::Pi, Part::Extension, Action::Create) {
+                notes.push("A Pi that runs already takes its extension once you type /reload in it.".to_owned());
+            }
         }
         (false, false) => {
             if worked(Agent::Claude, Part::Hook, Action::Remove) {
@@ -1239,7 +1322,7 @@ fn carry_out_in(named: &[Agent], setup: bool, dry: bool, force: bool, homes: &[(
     Ok(Report { rows, notes, found })
 }
 
-/// How far Moonship's skill, hook and mod are set up in the agents on this
+/// How far Moonship's skill, hook, mod and extension are set up in the agents on this
 /// computer, as the card of setting them up would find it: those it would
 /// leave as they are, and those it would change something in. With no
 /// agent found, the skill alone, as setting up would put it.
@@ -1270,7 +1353,7 @@ fn set_up_in(found: &[Agent], homes: &[(String, Agent, PathBuf)]) -> Result<SetU
 }
 
 /// `moonship skill status`: for each agent Moonship knows, whether it is
-/// on this Mac, then its skill, its hook and Claude Code's mod: current,
+/// on this Mac, then its skill, its hook, Claude Code's mod and Pi's extension: current,
 /// outdated, missing, foreign, unreadable, or unsupported where it has no
 /// hook Moonship can use; and the file. Then the same for each folder a
 /// profile has an agent keep its own in, by the profile.
@@ -1305,6 +1388,9 @@ fn status_in(homes: &[(String, Agent, PathBuf)]) -> Result<String, String> {
             let path = mods::folder().ok_or("there is no home folder")?;
             out += &format!("{}\t{}\tmod\t{}\t{}\n", agent.name(), found(agent), file(Part::Mod, &path), path.display());
         }
+        if let Some(path) = agent.home().and_then(|home| agent.extension_in(&home)) {
+            out += &format!("{}\t{}\textension\t{}\t{}\n", agent.name(), found(agent), file(Part::Extension, &path), path.display());
+        }
     }
     for (profile, agent, home) in homes.iter().filter(|(_, agent, _)| AGENTS.contains(agent)) {
         if let Some(path) = agent.skill_in(home) {
@@ -1312,6 +1398,9 @@ fn status_in(homes: &[(String, Agent, PathBuf)]) -> Result<String, String> {
         }
         if let Some((path, command)) = agent.hook_in(home) {
             out += &format!("{profile}\t{}\thook\t{}\t{}\n", found(*agent), hook(&path, command), path.display());
+        }
+        if let Some(path) = agent.extension_in(home) {
+            out += &format!("{profile}\t{}\textension\t{}\t{}\n", found(*agent), file(Part::Extension, &path), path.display());
         }
     }
     Ok(out)
@@ -1431,7 +1520,8 @@ mod tests {
         std::fs::create_dir_all(&usual).unwrap();
         let (hook, skill) = (usual.join("settings.json"), usual.join("skills/moonship/SKILL.md"));
         let (theirs, their_skill) = (work.join("settings.json"), work.join("skills/moonship/SKILL.md"));
-        let follow = |home: &Path| follow_as(Agent::Claude, home, Some(&hook), Some(&skill));
+        let its = Usual { hook: Some(hook.clone()), skill: Some(skill.clone()), extension: None };
+        let follow = |home: &Path| follow_as(Agent::Claude, home, &its);
         // A folder that is not there gets nothing: the start makes it.
         follow(&work);
         assert!(!work.exists());
@@ -1472,25 +1562,79 @@ mod tests {
         std::fs::create_dir_all(&codex).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         hooks::change(&codex.join("hooks.json"), CODEX_COMMAND, true).unwrap();
-        follow_as(Agent::Codex, &other, Some(&codex.join("hooks.json")), Some(&skill));
+        let codexs = Usual { hook: Some(codex.join("hooks.json")), skill: Some(skill.clone()), extension: None };
+        follow_as(Agent::Codex, &other, &codexs);
         assert_eq!(hooks::state(&other.join("hooks.json"), CODEX_COMMAND), hooks::State::Installed);
-        follow_as(Agent::Pi, &other, None, Some(&skill));
+        follow_as(Agent::Pi, &other, &Usual { skill: Some(skill.clone()), ..Usual::default() });
         assert_eq!(std::fs::read_dir(&other).unwrap().count(), 1);
         // The usual folder under another name is not another folder: it is
         // neither set up twice nor emptied.
         std::os::unix::fs::symlink(&usual, folder.0.join("link")).unwrap();
         let was = std::fs::read(&hook).unwrap();
         follow(&folder.0.join("link"));
-        leave_as(Agent::Claude, &folder.0.join("link"), Some(&hook), Some(&skill));
+        leave_as(Agent::Claude, &folder.0.join("link"), &its);
         assert_eq!(std::fs::read(&hook).unwrap(), was);
         assert_eq!(skill_state(&skill), Skill::Current);
         // Taken out of the other folder, the person's own stays there.
-        leave_as(Agent::Claude, &work, Some(&hook), Some(&skill));
+        leave_as(Agent::Claude, &work, &its);
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "{\n  \"model\": \"fable\"\n}\n");
         assert!(!their_skill.exists() && !their_skill.parent().unwrap().exists());
-        leave_as(Agent::Codex, &other, Some(&codex.join("hooks.json")), Some(&skill));
+        leave_as(Agent::Codex, &other, &codexs);
         assert_ne!(hooks::state(&other.join("hooks.json"), CODEX_COMMAND), hooks::State::Installed);
         assert_eq!(hooks::state(&codex.join("hooks.json"), CODEX_COMMAND), hooks::State::Installed);
+    }
+
+    /// The extension goes where the skill and the hook go: put where Pi
+    /// loads it, in the folder of another account's from the next start on,
+    /// brought up to date where a Moonship wrote it, never over another's.
+    #[test]
+    fn pis_extension_is_put_kept_up_to_date_and_taken_away_and_one_of_anothers_is_left_alone() {
+        assert_eq!(EXTENSION.lines().next(), Some(EXTENSION_MARK));
+        let folder = Folder::new("extension");
+        let (usual, work) = (folder.0.join("usual"), folder.0.join("work"));
+        let at = |home: &Path| Agent::Pi.extension_in(home).unwrap();
+        assert_eq!(at(&usual), usual.join("extensions/moonship.js"));
+        assert!(AGENTS.into_iter().filter(|agent| *agent != Agent::Pi).all(|agent| agent.extension_in(&usual).is_none()));
+        let step = |home: &Path, setup, force| file_step(Agent::Pi, None, Part::Extension, at(home), setup, force);
+        assert_eq!((step(&usual, true, false).action, step(&usual, false, false).action), (Action::Create, Action::Absent));
+        put_extension(&at(&usual)).unwrap();
+        assert_eq!((extension_state(&at(&usual)), step(&usual, true, false).action), (Skill::Current, Action::Unchanged));
+        // Pi's folder of another account, once it is there.
+        let its = Usual { extension: Some(at(&usual)), ..Usual::default() };
+        follow_as(Agent::Pi, &work, &its);
+        assert!(!work.exists());
+        std::fs::create_dir_all(&work).unwrap();
+        follow_as(Agent::Pi, &work, &its);
+        assert_eq!(extension_state(&at(&work)), Skill::Current);
+        // Of an earlier Moonship, or edited since: brought up to date.
+        std::fs::write(at(&work), format!("{EXTENSION_MARK}\nearlier\n")).unwrap();
+        assert_eq!((extension_state(&at(&work)), step(&work, true, false).action), (Skill::Outdated, Action::Update));
+        follow_as(Agent::Pi, &work, &its);
+        assert_eq!(extension_state(&at(&work)), Skill::Current);
+        // Only as written by an earlier one, a start of the App does.
+        std::fs::write(at(&work), "first\n").unwrap();
+        refresh_file(&at(&work), &["first\n", "second\n"]).unwrap();
+        assert_eq!(std::fs::read_to_string(at(&work)).unwrap(), "second\n");
+        // This is another's by now: it stays, whoever asks, unless told.
+        follow_as(Agent::Pi, &work, &its);
+        leave_as(Agent::Pi, &work, &its);
+        let why = put_extension(&at(&work)).unwrap_err();
+        assert!(why.starts_with("cannot change ") && why.ends_with("it is an extension of another's named moonship: `moonship skill setup --force` replaces it"), "{why}");
+        assert_eq!((std::fs::read_to_string(at(&work)).unwrap().as_str(), step(&work, false, false).action), ("second\n", Action::LeftAlone));
+        take(&step(&work, true, true)).unwrap();
+        // Another extension of the person's beside it stays, and its folder.
+        std::fs::write(work.join("extensions/mine.js"), "mine\n").unwrap();
+        leave_as(Agent::Pi, &work, &its);
+        assert!(!at(&work).exists() && work.join("extensions/mine.js").exists());
+        // Never out of the usual folder, but where it is taken away.
+        leave_as(Agent::Pi, &usual, &its);
+        assert_eq!(step(&usual, false, false).action, Action::Remove);
+        take(&step(&usual, false, false)).unwrap();
+        assert!(!usual.join("extensions").exists());
+        // Named by the profile whose folder it is in.
+        let mut steps = Vec::new();
+        elsewhere(&[Agent::Pi], true, false, &[("pi@work".to_owned(), Agent::Pi, work.clone())], &mut steps);
+        assert_eq!(steps.iter().map(|step| (step.profile.as_deref(), step.part, step.action)).collect::<Vec<_>>(), [(Some("pi@work"), Part::Extension, Action::Create)]);
     }
 
     #[test]

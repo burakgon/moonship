@@ -263,7 +263,7 @@ impl Profile {
     /// it, where the profile moves that: its home, or what the variables it
     /// names make of it, the last of a name as in the Terminal. None where
     /// that is the agent's usual folder, and for an agent in whose folder
-    /// Moonship keeps and reads nothing.
+    /// Moonship keeps nothing.
     pub fn keeps(&self) -> Option<PathBuf> {
         kept_by(self.agent, &self.variables())
     }
@@ -339,16 +339,23 @@ impl Profile {
     }
 }
 
-/// The variable that gives an agent a home of its own, for those whose
-/// login is known to follow it.
 /// The folder `agent` keeps its own in where `variables` are added to its
 /// environment, as `Profile::keeps` tells it of a profile's.
 pub fn kept_by(agent: Agent, variables: &[(String, String)]) -> Option<PathBuf> {
-    let variable = home_variable(agent)?;
-    let last = |name: &str| variables.iter().rev().find(|(known, _)| known == name).map(|(_, value)| PathBuf::from(value)).filter(|folder| folder.is_absolute());
-    last(variable).or_else(|| Some(last("HOME")?.join(if agent == Agent::Claude { ".claude" } else { ".codex" })))
+    let last = |name: &str| variables.iter().rev().find(|(known, _)| known == name).map(|(_, value)| value.as_str());
+    let whole = |name: &str| last(name).map(PathBuf::from).filter(|folder| folder.is_absolute());
+    let (named, usual) = match agent {
+        Agent::Claude => (whole("CLAUDE_CONFIG_DIR"), ".claude"),
+        Agent::Codex => (whole("CODEX_HOME"), ".codex"),
+        // Pi takes ~ in its variable as the home folder.
+        Agent::Pi => (last("PI_CODING_AGENT_DIR").and_then(folder), ".pi/agent"),
+        Agent::OpenCode | Agent::Antigravity | Agent::Acp(_) => return None,
+    };
+    named.or_else(|| Some(whole("HOME")?.join(usual)))
 }
 
+/// The variable that gives an agent a home of its own, for those whose
+/// login is known to follow it.
 pub fn home_variable(agent: Agent) -> Option<&'static str> {
     match agent {
         Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
@@ -1911,7 +1918,8 @@ mod tests {
         let profiles = Profiles::parse(
             "[claude]\narguments = --chrome\n\n[claude@work]\nhome = /homes/work\n\n[claude@fast]\nhome = /homes/work\nmodel = haiku\n\n[claude@lab]\nenvironment = HOME=/lab\n\n\
              [claude@moved]\nhome = /homes/first\nenvironment = CLAUDE_CONFIG_DIR=/homes/last\n\n[claude@odd]\nenvironment = CLAUDE_CONFIG_DIR=relative\n\n\
-             [codex@work]\nhome = /homes/codex\n\n[codex@lab]\nenvironment = HOME=/lab\n\n[pi@lab]\nenvironment = HOME=/lab\n",
+             [codex@work]\nhome = /homes/codex\n\n[codex@lab]\nenvironment = HOME=/lab\n\n[pi@lab]\nenvironment = HOME=/lab\n\n\
+             [pi@work]\nenvironment = PI_CODING_AGENT_DIR=/homes/pi\n\n[opencode@lab]\nenvironment = HOME=/lab\n",
         );
         assert!(profiles.problems.is_empty(), "{:?}", profiles.problems);
         let keeps = |id: &str| profiles.of(id).unwrap().keeps().map(|folder| folder.to_string_lossy().into_owned());
@@ -1922,8 +1930,9 @@ mod tests {
         assert_eq!(keeps("claude@moved").as_deref(), Some("/homes/last"));
         assert_eq!(keeps("claude@odd"), None);
         assert_eq!(keeps("codex@lab").as_deref(), Some("/lab/.codex"));
-        // An agent in whose folder Moonship keeps and reads nothing.
-        assert_eq!(keeps("pi@lab"), None);
+        assert_eq!((keeps("pi@lab").as_deref(), keeps("pi@work").as_deref()), (Some("/lab/.pi/agent"), Some("/homes/pi")));
+        // An agent in whose folder Moonship keeps nothing.
+        assert_eq!(keeps("opencode@lab"), None);
         // Each folder once, with the first profile that keeps its agent there.
         let homes: Vec<(String, &str, String)> = profiles.homes().into_iter().map(|(id, agent, folder)| (id, agent.name(), folder.to_string_lossy().into_owned())).collect();
         let named = |id: &str, agent: &'static str, folder: &str| (id.to_owned(), agent, folder.to_owned());
@@ -1933,6 +1942,8 @@ mod tests {
             named("claude@moved", "claude", "/homes/last"),
             named("codex@work", "codex", "/homes/codex"),
             named("codex@lab", "codex", "/lab/.codex"),
+            named("pi@lab", "pi", "/lab/.pi/agent"),
+            named("pi@work", "pi", "/homes/pi"),
         ]);
         // A start through one says where, so that Moonship is set up there.
         let start = profiles.start(&argv(&["agent:claude@lab"]), None, "").unwrap().unwrap();

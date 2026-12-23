@@ -78,19 +78,21 @@ impl HookCard {
     }
 
     /// Whether to set up the `agents` found here: the `files` that would
-    /// change, each the skill, a hook's or the folder of Claude Code's mod.
+    /// change, each the skill, a hook's, the folder of Claude Code's mod or
+    /// Pi's extension.
     pub fn agents(agents: &[&str], files: Vec<(Item, String)>) -> HookCard {
         let them = if agents.len() == 1 { "it" } else { "them" };
         let says = if agents.is_empty() {
             "No agent was found on this computer. Moonship leaves its skill where Codex, OpenCode and Pi read skills, for one that comes:".to_owned()
         } else {
-            let adds: Vec<_> = [Item::Skill, Item::Hook, Item::Mod]
+            let adds: Vec<_> = [Item::Skill, Item::Hook, Item::Mod, Item::Extension]
                 .into_iter()
                 .filter(|item| files.iter().any(|(of, _)| of == item))
                 .map(|item| match item {
                     Item::Skill => format!("its skill, which tells {them} how to use Moonship from a Terminal"),
                     Item::Hook => "a hook, which tells each conversation the Terminal it runs in".to_owned(),
                     Item::Mod => format!("a mod for Claude Code, with which {MOD}"),
+                    Item::Extension => "an extension for Pi, with which its chat goes back in a conversation".to_owned(),
                 })
                 .collect();
             match adds.as_slice() {
@@ -121,7 +123,7 @@ impl HookCard {
         let mut after = Vec::new();
         // Nothing to tell: all of it was there.
         if lines.is_empty() {
-            let names = [(Item::Hook, "hooks"), (Item::Mod, "mod")].into_iter().filter(|(item, _)| beside.contains(item)).map(|(_, name)| name);
+            let names = [(Item::Hook, "hooks"), (Item::Mod, "mod"), (Item::Extension, "extension")].into_iter().filter(|(item, _)| beside.contains(item)).map(|(_, name)| name);
             let names: Vec<_> = std::iter::once("skill").chain(names).collect();
             let (stands, undo) = match (found, names.len()) {
                 (false, _) => ("No agent was found on this computer. Moonship's skill is where Codex, OpenCode and Pi read skills, for one that comes.".to_owned(), "To take it away later: moonship skill remove"),
