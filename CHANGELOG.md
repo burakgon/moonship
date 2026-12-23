@@ -1,5 +1,18 @@
 # Moonship release notes
 
+## 0.37.1 · 2026-12-24
+
+- What a Claude Code in its terminal asks you to allow stands on the chat’s card as the terminal shows it, and Allow allows just that. While one command ran and a sub-agent asked for another, the card showed the one that ran, and Allow allowed the other. Where the terminal does not show all of what is asked, as with a change longer than the screen, the card has no Allow and leads you to the terminal.
+- A change you are asked to allow is shown with every line. A line that begins with “--” was left out where it was taken away, as a comment in SQL, and one that begins with “++” where it was added. So was it in the changes under an agent’s steps. The Changes page showed them all.
+- Where an agent asks to change another file than the one it names, or several, the card says which over each one’s lines. For an agent added by hand it showed only the agent’s own words for it.
+- The page for new work goes to the first project that comes while it asks for a folder. One added from a shell, on a phone or in another window left the page asking, with that project in the list beside it, and so did the home folder where its Terminal was closed at once.
+
+### On the iPhone
+
+- The rows of a program no longer run into each other while you scroll it in its Terminal, as Claude Code’s did. “Jump to bottom” stood there twice, rows were cut in half, and after a quick drag the text was up to a hundred rows from your finger. What a program lays over its text stays in its place now, and the text goes where your finger takes it.
+- A change you are asked to allow shows every line there too, and says which file it is made to where the agent calls it something else.
+- On a phone on its side the choices of new work stay over the keyboard at every text size.
+
 ## 0.37.0 · 2026-12-23
 
 - New work starts in the project’s own folder, on the branch it is on. It started on a new branch in a folder of its own. New Branch is one press away, and if you chose it in Settings or for a project, it stays.
