@@ -212,7 +212,10 @@ fn what_a_sub_agent_of_antigravity_asks_is_answered_here_or_there() {
             told += &client.until(|l| l.contains("The sub-agent is done.")).join("\n");
         }
         assert!(told.contains(r#""title":"Heard from a sub-agent","what":"Command Runner""#), "{told}");
-        turn(&mut client, "done");
+        // The turn's end may have been told among them.
+        if !told.lines().any(|l| l.contains(r#""kind":"turn""#) && l.contains(r#""end":"done""#)) {
+            turn(&mut client, "done");
+        }
     }
 }
 

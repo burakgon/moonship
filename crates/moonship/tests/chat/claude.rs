@@ -298,7 +298,9 @@ fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_
     send(&mut client, "count for me");
     let mut lines = client.until(|l| l.contains("counting 1 2"));
     let steer = send(&mut client, "say: second");
-    let third = field(&client.ask(r#"{"do":"send","text":"say: third","when":"after"}"#), "id").unwrap();
+    // The answer the second one cut may be told before this one is taken.
+    lines.extend(client.ask_lines(r#"{"do":"send","text":"say: third","when":"after"}"#));
+    let third = field(lines.last().unwrap(), "id").unwrap();
     lines.extend(client.until(|l| l.contains(&format!(r#""id":"{third}""#)) && l.contains(r#""state":"sent""#)));
     lines.push(quiet(&mut client));
     let turns_in = |all: &str| {
