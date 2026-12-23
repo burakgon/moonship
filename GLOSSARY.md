@@ -342,6 +342,10 @@ _Avoid_: shared folders, symlinked deps
 `NAME=value` pairs a **Project** gives every Terminal, Agent, **Action** and **Setup** of its folder and its **Workspaces**. They are kept on its computer, and a **Profile**'s value of the same name wins (ADR-0036).
 _Avoid_: env file, secrets
 
+**Ports of a workspace**:
+The ten ports, such as 21340 to 21349, that a **Workspace** with a folder of its own has on its computer until it is deleted: everything that starts there finds the first as `PORT` and `MOONSHIP_PORT`. The **Project**'s own folder has none (ADR-0056).
+_Avoid_: port range, port block, port allocation
+
 **Cleanup rule**:
 Which **Workspaces** of a Project Clean Up Workspaces… proposes for deletion, merged ones and those untouched for some days, and whether merged ones that hold nothing go by themselves (ADR-0037).
 _Avoid_: auto-delete, prune

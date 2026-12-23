@@ -201,8 +201,8 @@ Terminal.
 
 **View ▸ Open Development Server…**, **Servers** in Search, or a press on “3
 servers” in the bar at the bottom lists the development servers of the
-computer in front, by port and tool. Return opens one in Moonship, beside
-your Terminal when there is room. **→**, or a right click, offers your
+computer in front, by port, workspace and tool. Return opens one in Moonship,
+beside your Terminal when there is room. **→**, or a right click, offers your
 default browser, **Copy Address** and **Use HTTPS**. A server of another
 computer is reached through a port of this one, until **Stop Forwarding**.
 Discovery uses `lsof` and lists the tools you run on ports 1024 and above.

@@ -228,11 +228,54 @@ another shell it runs with `/bin/sh`. These variables tell it where it is, also 
 other tools’ scripts use: `MOONSHIP_PROJECT_ROOT`, `MOONSHIP_WORKSPACE_PATH`,
 `MOONSHIP_WORKSPACE_NAME`, `CONDUCTOR_ROOT_PATH`, `CONDUCTOR_WORKSPACE_PATH`,
 `CONDUCTOR_WORKSPACE_NAME`, `ORCA_ROOT_PATH`, `ORCA_WORKTREE_PATH`,
-`ROOT_WORKTREE_PATH`, `T3CODE_PROJECT_ROOT` and `T3CODE_WORKTREE_PATH`.
+`ROOT_WORKTREE_PATH`, `T3CODE_PROJECT_ROOT` and `T3CODE_WORKTREE_PATH`. The
+workspace’s [ports](#run-it-beside-the-others) are there too.
 
 Only you tick or change it. A program in a terminal, an agent too, can read it
 but not change it. [Why it works this
 way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md).
+
+## Run it beside the others
+
+The button at the end of the tabs runs the project’s action you used last,
+such as **Dev**, in a tab named after it. The arrow beside it has the others and
+**Edit Actions…**, where Moonship proposes those it finds in your project’s
+files.
+
+Every workspace with a folder of its own has ten ports of its own, such as
+21340 to 21349. So the servers of two workspaces run at the same time, and you
+see which is whose: once a server says its address, the button reads **Dev ·
+21340**, the tab of its page ends with that number, and **⌘P** finds
+`localhost:21340` with the workspace’s name beside it. The ports stay the same,
+also after a restart, until the workspace is deleted.
+
+Everything that starts in the workspace finds the first port as `PORT` and
+`MOONSHIP_PORT`: terminals, agents, setup and actions. Nothing is written into
+your repository.
+
+| Your server | What there is to do |
+|---|---|
+| Next, Rails, Angular and others that read `PORT` | Nothing |
+| Vite, Django | Keep the action Moonship proposes: `pnpm dev --port ${PORT:-5173}`, `python manage.py runserver ${PORT:-8000}`. It works without Moonship too |
+| Docker Compose | Write `${PORT:-3000}:3000` for the port in its file |
+| A second server | Start it at `$((MOONSHIP_PORT + 1))` |
+
+If a server can’t start because its port is in use, a line over what it printed
+says who has it. **Show** goes to the terminal that does. Where it is another
+program, **Use Other Ports** gives the workspace another ten and starts the
+action again. A terminal that was open keeps the old ones until you open it
+anew.
+
+The project’s own folder and a temp project have none: 3000 and 5173 stay what
+they are there. Does signing in to your app come back to a fixed address, such
+as `localhost:3000`? Then set `PORT` to `3000` under **Variables** on the
+project’s page, or take away the tick **Give each workspace ports of its own**
+there. A `PORT` of yours always wins, whether the project, an agent’s profile or
+your shell sets it.
+
+Codex in a terminal is told its ports in words, as the commands of all your
+Codex run in one server. In a chat it has them as every agent does. [Why it
+works this way](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md).
 
 ## Work in it
 
@@ -398,6 +441,7 @@ moonship projects actions FOLDER edit test --when made
 moonship projects actions FOLDER remove test
 moonship projects actions FOLDER allow dev --shown HASH
 moonship projects actions FOLDER run test --wait
+moonship projects ports WORKSPACE [other]
 moonship projects files WORKSPACE [KEY]
 moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
@@ -511,6 +555,13 @@ moonship projects remove FOLDER [--look | KEY]
   restoring Terminals, resuming a conversation, a Helper, a shell and the run
   of a scheduled task note nothing. The note is kept beside the projects’ own
   file and outlives the Core.
+- `ports` says a workspace’s ports and what has one of them now:
+  `{"version":1,"port":21340,"inUse":[{"port":21340,"program":"node","terminal":12}]}`,
+  where `port` is the first of the ten, `program` is left out where the
+  system does not tell it, and `terminal` stands where it runs in one of
+  Moonship’s. `other` gives the workspace another ten first. One without
+  ports answers `{"version":1}`. `list` has the first as `port` on each row
+  that has them, and `"ports":true` where the computer gives them.
 - `files` lists the project’s files, one to a line: in its folder, or as
   they are on the branch of a key from `bases`. The card’s @ reads them.
 - `upload` begins a file for an agent on that computer, at most 50 MB, and
@@ -551,7 +602,8 @@ moonship projects remove FOLDER [--look | KEY]
   project on the computer, and changes one: `name`, `color`, `mark`,
   `workspaces`, `branch` (a pattern such as `{user}/{name}`), `start`,
   `share PATH copy|link|off`, `variable NAME=value`, `variable NAME` to
-  take one away, `rename-variable OLD NEW`, `cleanup-merged on|off`,
+  take one away, `rename-variable OLD NEW`, `ports on|off`, whether its
+  workspaces have ports of their own, `cleanup-merged on|off`,
   `cleanup-days N|never` and `cleanup-auto on|off`; for all projects
   also `projects` and `by-owner`. `--follow` (or `follow`, or empty)
   leaves a setting to the one above. A value whose name says it is a
@@ -722,7 +774,8 @@ within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
 the workspaces that share a folder. `restore.projects.order` holds the order
 you gave the list and your groups, and is not there until you moved something;
 one that cannot be read is left as it is, and the list then stands as it was
-added. `restore.setup` holds each project’s setup
+added. `restore.projects.ports` holds which folder has which ten ports, and the
+tens given back, by their first. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
 `restore.actions` holds each project’s own actions, the SHA-256 of each
 repository action you allowed to run at its moment, and the one run last.

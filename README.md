@@ -116,7 +116,7 @@ The pull request has a page in the window: its checks, a failed one at the step 
 
 - **Files you can manage.** Make, rename, move and duplicate files in the **Files** tab. A file you delete goes to the Trash of its computer, with Undo. What you typed and did not save is there after a restart, and bars beside the lines show what changed since the last commit.
 - **Read anything.** Markdown as the chat shows it, pictures to zoom, tables from CSV that sort, and on a Mac a PDF page by page.
-- **Actions.** Dev, Test, Build and your own, proposed from your project’s files and run with one press or **⌘R** in a tab named after them. Keep them in the repository, and everyone who works on it has them. One that runs by itself from the repository waits for your Allow.
+- **Actions.** Dev, Test, Build and your own, proposed from your project’s files and run with one press or **⌘R** in a tab named after them. Keep them in the repository, and everyone who works on it has them. One that runs by itself from the repository waits for your Allow. Each workspace with a folder of its own has ports of its own, so two of them run your server at once: the button says **Dev · 21340**, and so does the tab of its page.
 - **Your editor.** **⌥⌘O** opens the workspace, or the file at its line, in Cursor, VS Code, Zed, Xcode or a JetBrains IDE, and a workspace of another computer over SSH in VS Code, Cursor or Zed.
 - **A page for every project.** Its name and mark, where its workspaces go, the folders copied into new workspaces such as `node_modules`, variables for everything it runs, and which old workspaces to clean up.
 
