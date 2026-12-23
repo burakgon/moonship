@@ -65,9 +65,11 @@ library!(c"libgtk-4.so.1",
     gtk_im_context_reset(im:Ptr);
     gtk_im_context_filter_keypress(im:Ptr,event:Ptr) -> i32;
     gtk_drop_target_new(ty:usize,actions:u32) -> Ptr;
+    gtk_drop_target_set_gtypes(target:Ptr,types:*const usize,count:usize);
     gdk_file_list_get_type() -> usize;
     gdk_file_list_get_files(files:Ptr) -> *mut Node;
     g_file_get_path(file:Ptr) -> *mut c_char;
+    g_file_get_uri(file:Ptr) -> *mut c_char;
     g_value_get_string(v:*const Value) -> *const c_char;
     g_value_get_boxed(v:*const Value) -> Ptr;
     g_value_init(v:*mut Value,kind:usize) -> *mut Value;
@@ -134,11 +136,13 @@ pub(super) unsafe fn install(s: &State) {
         let wheel = gtk_event_controller_scroll_new(3);
         connect(wheel, c"scroll", scroll as *const ());
         gtk_widget_add_controller(s.area, wheel);
-        for ty in [gdk_file_list_get_type(), 64] {
-            let target = gtk_drop_target_new(ty, 1);
-            connect(target, c"drop", dropped as *const ());
-            gtk_widget_add_controller(s.area, target);
-        }
+        // Files before words: who offers files offers their paths as words
+        // too, and a target for each would take the words.
+        let target = gtk_drop_target_new(0, 1);
+        let kinds = [gdk_file_list_get_type(), 64];
+        gtk_drop_target_set_gtypes(target, kinds.as_ptr(), kinds.len());
+        connect(target, c"drop", dropped as *const ());
+        gtk_widget_add_controller(s.area, target);
     }
 }
 
@@ -1478,10 +1482,13 @@ extern "C" fn dropped(_: Ptr, value: *const Value, x: f64, y: f64, _: Ptr) -> i3
         } else {
             let mut file = gdk_file_list_get_files(g_value_get_boxed(value));
             while !file.is_null() {
+                // A link from a browser comes as a file too, with an address
+                // and no path.
                 let path = g_file_get_path((*file).data);
-                if !path.is_null() {
-                    items.push(Dropped::File(text(path)));
-                    g_free(path.cast());
+                let at = if path.is_null() { g_file_get_uri((*file).data) } else { path };
+                if !at.is_null() {
+                    items.push(if path.is_null() { Dropped::Text(text(at)) } else { Dropped::File(text(at)) });
+                    g_free(at.cast());
                 }
                 file = (*file).next;
             }

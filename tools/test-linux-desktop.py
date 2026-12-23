@@ -91,6 +91,23 @@ class Window:
             self.app.wait(timeout=6)
 
 
+# Another program's window, out of which files or links can be dragged, as out
+# of a file manager's: offered as files and, by GTK, as words.
+SOURCE = """
+import gi, sys
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
+Gtk.init()
+offered = Gdk.FileList.new_from_list([Gio.File.new_for_commandline_arg(a) for a in sys.argv[1:]])
+drag = Gtk.DragSource()
+drag.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(offered))
+label = Gtk.Label(label="Drag")
+label.add_controller(drag)
+Gtk.Window(title="Things to drag", child=label, default_width=120, default_height=60, decorated=False).present()
+GLib.MainLoop().run()
+"""
+
+
 def exercise(cli, home, output):
     env = dict(os.environ, HOME=str(home), GDK_SCALE="1", MOONSHIP_SETTINGS=str(home / "settings"),
                MOONSHIP_RESTORE=str(home / "restore"), MOONSHIP_RUNTIME_DIR=str(home / "run"),
@@ -239,6 +256,37 @@ def exercise(cli, home, output):
         win.key("Return")
         wait_for(lambda: "After the list" in ms("read", ident))
 
+        # Files dropped from another program are written as files, each
+        # escaped for a shell; a link, which has no path, as its address.
+        def drop(*things):
+            source = sp.Popen([sys.executable, "-I", "-c", SOURCE, *map(str, things)], cwd=home, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+            try:
+                find = lambda: sp.run(["xdotool", "search", "--name", "^Things to drag$"], env=env, text=True, stdout=sp.PIPE).stdout.split()
+                wait_for(lambda: find() or source.poll() is not None)
+                if source.poll() is not None:
+                    return False
+                time.sleep(.3)
+                win.xdo("mousemove", "--window", find()[-1], 60, 30, "sleep", ".05", "mousedown", 1)
+                x, y = win.center(f"pane {ident}")
+                for step in range(1, 13):
+                    win.xdo("mousemove", "--window", win.id, 60 + (x - 60) * step // 12, 30 + (y - 30) * step // 12, "sleep", ".03")
+                win.xdo("sleep", ".2", "mouseup", 1)
+                time.sleep(.3)
+                return True
+            finally:
+                source.terminate()
+                source.wait(timeout=5)
+
+        if drop(home / "notes one.txt", home / "ğüş.md"):
+            wait_for(lambda: f"{home}/notes\\ one.txt {home}/ğüş.md" in ms("read", ident).replace("\n", ""))
+            win.key("Return")
+            assert drop("https://example.invalid/notes")
+            wait_for(lambda: "https://example.invalid/notes" in ms("read", ident))
+            win.key("Return")
+            dropped = "files dropped"
+        else:
+            dropped = "no files dropped, for want of PyGObject"
+
         # A project is dragged over another. A second button pressed in the
         # middle puts it back, and with both let go of nothing stays on the
         # pointer; the next drag moves it.
@@ -359,7 +407,7 @@ def exercise(cli, home, output):
         go_back_to("local.Orbit")
         wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
 
-        print("GTK window, letters put together, the list's edge and key, a project dragged, clipboard, menus, cards, two computers, a lost one and splits passed.")
+        print("GTK window, letters put together, the list's edge and key, a project dragged, " + dropped + ", clipboard, menus, cards, two computers, a lost one and splits passed.")
     except BaseException:
         capture("failed")
         raise
