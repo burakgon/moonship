@@ -2079,8 +2079,15 @@ impl Bar {
             State::Waiting => Some((self.worker(id), true)),
             _ => None,
         });
-        let coming = self.starting.iter().filter(|row| row.failed.is_none() && row.folder == folder && !row.agent.is_empty());
-        at_work.chain(coming.map(|row| (row.agent.clone(), false))).collect()
+        let coming = self.starting.iter().filter(|row| row.failed.is_none() && row.folder == folder && !row.agent.is_empty()).map(|row| &row.agent);
+        let landed = self.landed.iter().filter(|one| one.folder == folder && self.says_nothing_yet(one)).map(|one| &one.agent);
+        at_work.chain(coming.chain(landed).map(|agent| (agent.clone(), false))).collect()
+    }
+
+    /// Whether an agent that was just started has not said yet what it does.
+    /// Until the list has its Terminal, the row of its start stands for it.
+    pub fn says_nothing_yet(&self, one: &starts::Landed) -> bool {
+        self.projects.workspace(one.terminal).is_some() && self.state(one.terminal) == State::Quiet
     }
 
     /// The agent in a Terminal by its own name, not by its tab's.
@@ -2394,6 +2401,29 @@ mod tests {
         bar.list.seeing.filter = Filter::NeedsYou;
         let names = names(&mut bar);
         assert!(names.contains(&"agent 3".to_owned()) && !names.contains(&"agent 1".to_owned()), "{names:?}");
+    }
+
+    #[test]
+    fn an_agent_just_started_counts_as_at_work_in_its_folder_until_it_says_itself_what_it_does() {
+        let mut bar = listing(&[("orbit", "/code/orbit", "orbit", "main", &[1]), ("orbit", "/code/orbit", "Fix the scroll", "main", &[2, 3]), ("orbit", "/code/.trees/skip", "Skip", "ms/skip", &[4])]);
+        let at_work = |bar: &Bar| bar.at_work_in("/code/orbit");
+        let named = |name: &str, waits: bool| (name.to_owned(), waits);
+        let landed = |terminal: u32, folder: &str| starts::Landed { terminal, folder: folder.into(), agent: "Codex".into() };
+        assert_eq!(at_work(&bar), []);
+        // Three started one after the other are three before any of them
+        // says a word; one in another folder is none of them.
+        bar.landed = vec![landed(1, "/code/orbit"), landed(2, "/code/orbit"), landed(3, "/code/orbit"), landed(4, "/code/.trees/skip")];
+        assert_eq!(at_work(&bar), vec![named("Codex", false); 3]);
+        // Each says so itself from then on, and is counted once; one that
+        // is done is not at work, nor one the list does not have yet: the
+        // row of its start stands for it.
+        agent(&mut bar, 1, "working", "");
+        agent(&mut bar, 2, "blocked", "Allow edit?");
+        assert_eq!((at_work(&bar).len(), at_work(&bar).iter().filter(|(_, waits)| *waits).count()), (3, 1));
+        agent(&mut bar, 1, "done", "Done");
+        bar.sidebar.unseen = vec![1];
+        bar.landed.push(landed(9, "/code/orbit"));
+        assert_eq!((at_work(&bar).len(), bar.says_nothing_yet(&bar.landed[0]), bar.says_nothing_yet(&bar.landed[2])), (2, false, true));
     }
 
     #[test]

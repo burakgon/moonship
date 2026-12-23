@@ -52,6 +52,15 @@ pub struct Row {
     pub failed: Option<String>,
 }
 
+/// An agent that was started with something to do and does not say yet that
+/// it is at work: its Terminal, the folder it is in and its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub terminal: u32,
+    pub folder: String,
+    pub agent: String,
+}
+
 /// What became of one since the last look.
 pub enum News {
     Made { id: u64, terminal: u32, warning: Option<String> },
@@ -147,6 +156,11 @@ impl Start {
         matches!(self.state, State::Made(_)) && self.listed(projects)
     }
 
+    /// The agent it starts, by name: empty for a Terminal only.
+    fn agent(&self) -> String {
+        new_workspace::agent_title(self.order.agent.trim_start_matches("chat:")).unwrap_or_default().to_owned()
+    }
+
     pub fn row(&self) -> Row {
         Row {
             id: self.id,
@@ -154,9 +168,16 @@ impl Start {
             project: self.order.source.project.clone(),
             name: self.name(),
             folder: self.order.folder().to_owned(),
-            agent: new_workspace::agent_title(self.order.agent.trim_start_matches("chat:")).unwrap_or_default().to_owned(),
+            agent: self.agent(),
             failed: self.failed().map(str::to_owned),
         }
+    }
+
+    /// The agent it put to work in a folder that was there already, in this
+    /// Terminal: none for a new branch, whose folder is its own.
+    pub fn landed(&self, terminal: u32) -> Option<Landed> {
+        let (folder, agent) = (self.order.folder().to_owned(), self.agent());
+        (self.order.task && !folder.is_empty() && !agent.is_empty()).then_some(Landed { terminal, folder, agent })
     }
 }
 

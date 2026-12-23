@@ -478,6 +478,8 @@ pub struct Bar {
     /// Workspaces asked for on this computer that are not made yet, and
     /// those that are being deleted.
     pub starting: Vec<starts::Row>,
+    /// Those just made whose agent does not say yet that it is at work.
+    pub landed: Vec<starts::Landed>,
     pub leaving: HashSet<String>,
     pub panel: Panel,
     /// Whether the user opened the panel or closed it. Until they do, it
@@ -611,6 +613,7 @@ impl Bar {
             list: list::List::default(),
             word: None,
             starting: Vec::new(),
+            landed: Vec::new(),
             leaving: HashSet::new(),
             panel: Panel::default(),
             panel_open: None,

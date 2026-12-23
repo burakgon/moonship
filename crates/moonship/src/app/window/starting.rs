@@ -6,10 +6,14 @@ use crate::app::{
     folders::{self, Folders},
     new_workspace::{self, Change, Drafts, NewWorkspace, Of, Part, Place, Room, Source, Work},
     projects::{self, Workspace},
-    starts::{News, Start},
+    starts::{Landed, News, Start},
 };
 
 type Added = mpsc::Receiver<Result<Workspace, String>>;
+
+/// An agent that says nothing of its work for so long after its start is
+/// not at work.
+const LANDING: Duration = Duration::from_secs(20);
 
 /// Where the work of a page goes as it opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +36,9 @@ pub(super) struct Starting {
     signing: Option<String>,
     starts: Vec<Start>,
     count: u64,
+    /// The agents just started, until each says that it is at work: on
+    /// which computer, and since when.
+    landed: Vec<(Connection, Landed, Instant)>,
     /// Tells the window the Terminal of the one it waits for.
     awaited: Option<(u64, mpsc::Sender<Result<u32, String>>)>,
     /// The card was asked for before the projects were known: since when it
@@ -926,6 +933,10 @@ impl Viewer {
     fn start_made(&mut self, view: View, id: u64, terminal: u32, warning: Option<String>) {
         let Some(start) = self.starting.starts.iter().find(|start| start.id == id) else { return };
         let route = start.connection.clone();
+        if let Some(landed) = start.landed(terminal) {
+            self.starting.landed.push((route.clone(), landed, Instant::now()));
+            view.waker().wake_after(LANDING + Duration::from_millis(1));
+        }
         if let Some(bar) = self.bar_of(&route) {
             bar.projects.refresh();
             if warning.is_some() {
@@ -955,6 +966,12 @@ impl Viewer {
     pub(super) fn list_starts(&mut self, view: View) {
         let mut starts = std::mem::take(&mut self.starting.starts);
         starts.retain(|start| self.bar_of(&start.connection).is_none_or(|bar| !start.settled(&bar.projects)));
+        let mut landed = std::mem::take(&mut self.starting.landed);
+        landed.retain(|(route, one, since)| {
+            // One that the list does not have yet has said nothing either.
+            let quiet = |bar: &mut Bar| bar.projects.workspace(one.terminal).is_none() || bar.says_nothing_yet(one);
+            since.elapsed() < LANDING && self.bar_of(route).is_some_and(quiet)
+        });
         let mut changed = false;
         let routes: Vec<_> = std::iter::once(self.connection.clone()).chain(self.fleet.routes()).collect();
         for route in routes {
@@ -964,11 +981,13 @@ impl Viewer {
                 .filter(|start| start.connection.same(&route) && !start.listed(&bar.projects))
                 .map(Start::row)
                 .collect();
-            if bar.starting != rows {
-                bar.starting = rows;
+            let quiet: Vec<_> = landed.iter().filter(|(of, ..)| of.same(&route)).map(|(_, one, _)| one.clone()).collect();
+            if bar.starting != rows || bar.landed != quiet {
+                (bar.starting, bar.landed) = (rows, quiet);
                 changed = true;
             }
         }
+        self.starting.landed = landed;
         // The words of those that are not there yet stay in their project's
         // file: a window that ends before keeps them.
         let going = starts.iter().filter(|start| start.unmade() && !start.order.words.is_empty());
