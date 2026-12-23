@@ -2429,6 +2429,31 @@ mod tests {
         assert_eq!(drawn(&bar), (false, 2));
     }
 
+    /// The box of a list that goes on ends with a line. Where nothing stands
+    /// between it and what is fixed below, the rule over that is this line.
+    #[test]
+    fn a_list_that_goes_on_ends_in_one_line_over_what_stands_under_it() {
+        let names: Vec<String> = (0..60).map(|n| format!("p{n}")).collect();
+        let rows: Vec<(&str, &str, &str, &str, &[u32])> = names.iter().map(|name| (name.as_str(), "", name.as_str(), "main", &[][..])).collect();
+        let mut bar = listing(&rows);
+        let theme = Theme::named("dark").unwrap();
+        let mut lines = |used: [bool; 2], unread: bool| {
+            (bar.named.used, bar.list.unread) = (used, unread);
+            shown(&mut bar);
+            assert!(bar.list.goes_on().1);
+            let mut marks = vec![];
+            bar.list_marks(&theme, &mut marks);
+            let (rule, end) = (bar.rule(), bar.list_bottom());
+            let long = |mark: &&Mark| matches!(mark, Mark::Rect { x, y, width, height, .. } if (*x, i32::from(*width), i32::from(*height)) == (rule.x, rule.width, rule.height) && *y >= end - rule.height);
+            marks.iter().filter(long).count()
+        };
+        for used in [[false, false], [false, true], [true, true]] {
+            assert_eq!(lines(used, false), 1, "{used:?}");
+            // What's New stands between the two.
+            assert_eq!(lines(used, true), 2, "{used:?}");
+        }
+    }
+
     #[test]
     fn a_task_goes_by_its_own_name_and_names_its_agents_only_where_it_has_several() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[1, 2]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);
