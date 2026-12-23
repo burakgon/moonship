@@ -16,6 +16,7 @@
 
 pub mod file;
 pub mod follow;
+mod line;
 
 use super::process::Process;
 use super::{Driver, Event, Message};
