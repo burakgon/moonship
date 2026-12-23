@@ -471,9 +471,11 @@ import Testing
 
     /// The field on the screen.
     var field: UITextView? {
+        // Each view once: a lazy search asks for each found one again, at every depth.
         func find(in view: UIView?) -> UITextView? {
             if let found = view as? UITextView { return found }
-            return view?.subviews.lazy.compactMap(find).first
+            for inner in view?.subviews ?? [] { if let found = find(in: inner) { return found } }
+            return nil
         }
         return find(in: window)
     }

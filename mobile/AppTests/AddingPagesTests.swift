@@ -8,8 +8,9 @@ import XCTest
 @MainActor
 final class AddingPagesTests: XCTestCase {
     private func first<Kind: UIView>(_ kind: Kind.Type, in view: UIView?) -> Kind? {
-        guard let view else { return nil }
-        return view as? Kind ?? view.subviews.lazy.compactMap { self.first(kind, in: $0) }.first
+        if let found = view as? Kind { return found }
+        for inner in view?.subviews ?? [] { if let found = first(kind, in: inner) { return found } }
+        return nil
     }
 
     /// The step with the code is as wide as the screen, however long the words

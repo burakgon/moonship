@@ -284,7 +284,8 @@ final class WindowTests: XCTestCase {
         let cover = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
         func field(in view: UIView) -> UIView? {
             if view !== cover, view is UITextView || view is UITextField { return view }
-            return view.subviews.lazy.compactMap { field(in: $0) }.first
+            for inner in view.subviews { if let found = field(in: inner) { return found } }
+            return nil
         }
         func wait(for met: () -> Bool) async throws {
             for _ in 0..<80 where !met() { try await Task.sleep(for: .milliseconds(50)) }
@@ -467,10 +468,13 @@ final class WindowTests: XCTestCase {
             if split, let stack = one as? UINavigationController { return stack.viewControllers.count }
             let split = split || one is UISplitViewController
             let inside = (one as? UITabBarController)?.selectedViewController.map { [$0] } ?? one.children
-            return inside.lazy.compactMap { pages($0, split: split) }.first
+            for child in inside { if let count = pages(child, split: split) { return count } }
+            return nil
         }
         func places(_ one: UIViewController?) -> UITabBarController? {
-            one as? UITabBarController ?? one?.children.lazy.compactMap { places($0) }.first
+            if let tabs = one as? UITabBarController { return tabs }
+            for child in one?.children ?? [] { if let tabs = places(child) { return tabs } }
+            return nil
         }
         func settled(_ name: String, session: Bool = true) async throws {
             try await Task.sleep(for: .milliseconds(900))
@@ -653,7 +657,8 @@ final class WindowTests: XCTestCase {
         }
         func label(in view: UIView) -> UILabel? {
             if let found = view as? UILabel, found.text == "Answer" { return found }
-            return view.subviews.lazy.compactMap { label(in: $0) }.first
+            for inner in view.subviews { if let found = label(in: inner) { return found } }
+            return nil
         }
         let words = Text(verbatim: "Words")
         let answer = Text(verbatim: "Answer")
