@@ -295,7 +295,11 @@ class TerminalGesturesTest {
             assertFalse(events.wheels.single())
             val start = SystemClock.uptimeMillis()
             view.event(MotionEvent.ACTION_DOWN, 200f, 50f, start)
-            repeat(10) { view.event(MotionEvent.ACTION_MOVE, 200f, 90f + it * 35, start + it * 10 + 10) }
+            repeat(10) {
+                view.event(MotionEvent.ACTION_MOVE, 200f, 90f + it * 35, start + it * 10 + 10)
+                // Notches go together, with a rest after them.
+                SystemClock.sleep(10)
+            }
             view.event(MotionEvent.ACTION_UP, 200f, 415f, start + 140)
             val bytes = events.writes.drop(1).joinToString("")
             assertEquals(8, bytes.count { it == '\u001b' })

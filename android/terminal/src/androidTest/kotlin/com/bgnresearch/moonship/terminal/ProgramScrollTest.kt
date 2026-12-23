@@ -32,7 +32,15 @@ class ProgramScrollTest {
             assertTrue(program.tick(1.0 / 60))
             assertEquals(shown + 0.25f, program.displayedOffset, 0.0001f)
             assertTrue(program.move(900f))
-            assertEquals(listOf("\u001b[<64;3;2M".repeat(6), "\u001b[<64;6;4M".repeat(4)), events.writes)
+            repeat(8) {
+                time += 16
+                assertTrue(program.tick(0.016))
+            }
+            // Eight notches may be on their way, and two rows came.
+            assertEquals(10, events.writes.sumOf { write -> write.count { it == 'M' } })
+            assertTrue(events.writes.first().startsWith("\u001b[<64;3;2M"))
+            assertTrue(events.writes.last().startsWith("\u001b[<64;6;4M"))
+            val sent = events.writes.size
             program.release(9000f)
             assertTrue(program.stopSending())
             var ticks = 0
@@ -41,7 +49,7 @@ class ProgramScrollTest {
                 ticks++
             } while (program.tick(0.016) && ticks < 120)
             assertTrue(ticks in 1..119)
-            assertEquals(2, events.writes.size)
+            assertEquals(sent, events.writes.size)
         }
     }
 
@@ -104,7 +112,12 @@ class ProgramScrollTest {
             assertTrue(program.move(-108f))
             assertTrue(program.move(-36f))
             program.release(0f)
-            time += 300
+            // The first answer takes 300 ms.
+            repeat(36) {
+                time += 8
+                assertTrue(program.tick(1.0 / 120))
+            }
+            time = 1300
             var shown = 0f
             for (n in 1..4) {
                 feed(n * 2)
@@ -126,6 +139,45 @@ class ProgramScrollTest {
                 }
                 time += 8
                 assertTrue(program.tick(1.0 / 120))
+            }
+        }
+    }
+
+    @Test fun aWordThatAProgramLaysOverItsTextStaysAtItsPlaceOnTheDisplay() = onMain {
+        TerminalScreen(18, 12, initial = "\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray()).use { screen ->
+            val view = terminalView(screen, Events())
+            val h = view.painter.cellHeight
+            val bitmap = Bitmap.createBitmap(view.painter.cellWidth * screen.columns, h * 12, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            fun feed(top: Int, laid: Boolean) {
+                val rows = List(10) { index -> "\u001b[48;5;${30 + top + index}m" + " row ${top + index}".padEnd(18) + "\u001b[0m" }
+                val word = "\u001b[41m Jump to bottom   \u001b[0m"
+                screen.feed(("\u001b[H" + (if (laid) rows.dropLast(1) + word else rows).joinToString("\r\n") + "\r\n\u001b[K\r\n> ").encodeToByteArray())
+            }
+            fun color(y: Int) = bitmap.getPixel(bitmap.width - 3, y)
+            feed(40, laid = true)
+            view.painter.drawGrid(canvas, screen, screen.frame, true)
+            val word = color(9 * h + h / 2)
+            feed(40, laid = false)
+            var time = 1000L
+            val program = ProgramScroll(view, screen, GridHit(4, 5, 50, 80), h.toFloat()) { time }
+            // The text moves down by a row, a word comes over its last one, and it moves on under that.
+            for ((top, laid) in listOf(39 to false, 39 to true, 38 to true, 37 to true)) {
+                assertTrue(program.move(0.7f * h))
+                time += 12
+                feed(top, laid)
+                program.output()
+                repeat(5) { frame ->
+                    assertTrue(program.tick(1.0 / 120))
+                    bitmap.eraseColor(0)
+                    assertTrue(program.draw(canvas, screen, screen.frame))
+                    val seen = (0 until 12 * h).filter { color(it) == word }
+                    assertTrue("top=$top laid=$laid frame=$frame: ${seen.firstOrNull()}..${seen.lastOrNull()}, row 9 is ${9 * h}..${10 * h - 1}",
+                        seen.isEmpty() || seen == (9 * h until 10 * h).toList())
+                    if (top < 39) assertFalse("the word is gone at $top", seen.isEmpty())
+                    time += 8
+                }
+                time += 30
             }
         }
     }
@@ -173,15 +225,22 @@ class ProgramScrollTest {
                 return bitmap
             }
             val before = image()
-            val program = ProgramScroll(view, screen, GridHit(4, 5, 50, 80), h.toFloat())
+            var time = 1000L
+            val program = ProgramScroll(view, screen, GridHit(4, 5, 50, 80), h.toFloat()) { time }
+            fun tick(): Boolean {
+                time += 8
+                return program.tick(1.0 / 120)
+            }
             assertTrue(program.move(-0.6f * h))
             assertEquals(listOf("\u001b[<65;6;5M"), events.writes)
             assertEquals(listOf(true), events.wheels)
+            // The finger rests by the time the answer comes.
+            repeat(12) { assertTrue(tick()) }
             feed(11)
             program.output()
             val after = image()
             assertFalse(before.sameAs(after))
-            assertTrue(program.tick(1.0 / 120))
+            assertTrue(tick())
             val intermediate = image(program)
             assertFalse("must interpolate before the first display tick", after.sameAs(intermediate))
             assertFalse("the animated rows must move", before.sameAs(intermediate))
@@ -194,7 +253,7 @@ class ProgramScrollTest {
             // interpolation without spinning the display link indefinitely.
             var frames = 0
             while (program.needsFrame && frames < 120) {
-                assertTrue(program.tick(1.0 / 120))
+                assertTrue(tick())
                 frames++
             }
             assertTrue("interpolation ticks=$frames", frames in 1..119)
@@ -202,7 +261,7 @@ class ProgramScrollTest {
             assertFalse(intermediate.sameAs(image(program)))
             program.release(0f)
             var ticks = 0
-            while (ticks < 120 && program.tick(1.0 / 120)) ticks++
+            while (ticks < 120 && tick()) ticks++
             assertTrue("the final frame should settle, ticks=$ticks", ticks in 1..119)
             assertTrue(after.sameAs(image(program)))
             assertEquals(1, events.writes.size)

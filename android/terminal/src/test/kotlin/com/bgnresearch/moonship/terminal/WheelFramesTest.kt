@@ -54,6 +54,16 @@ class WheelFramesTest {
         }
     }
 
+    @Test fun rowsThatArrivedPassAtLeastAsFastAsTheFinger() {
+        for (sign in listOf(-1, 1)) for (coasting in listOf(false, true)) for (pull in listOf(0.0, 120.0)) {
+            val frames = WheelFrames<Int>()
+            repeat(3) { frames.accept(it * 6 * sign, 6 * sign, 24) }
+            frames.position(0f, coasting, 300, 1.0 / 60, pull = pull)
+            val step = (18 + frames.offset * sign) * 60
+            assertTrue("$step rows a second at $pull", if (pull == 0.0) step < 36 else step > 119)
+        }
+    }
+
     @Test fun reversingBeforeCatchingUpKeepsBothVisibleEnds() {
         for (sign in listOf(-1, 1)) {
             val frames = WheelFrames<Int>()

@@ -58,7 +58,11 @@ internal class WheelFrames<T : Any> {
         offset -= shift
     }
 
-    fun position(finger: Float, coasting: Boolean, latencyMs: Long, dt: Double, stopping: Boolean = false) {
+    /**
+     * [pull] is how fast the finger, or what it set going, moves: in rows a second. Rows that have arrived pass at least that fast. Shown
+     * slower, they fall so far behind the program that they are no longer kept, and jump.
+     */
+    fun position(finger: Float, coasting: Boolean, latencyMs: Long, dt: Double, stopping: Boolean = false, pull: Double = 0.0) {
         if (!dt.isFinite() || dt <= 0 || !finger.isFinite()) return
         val seconds = min(dt, 0.05)
         val delayed = latencyMs > 75
@@ -71,12 +75,12 @@ internal class WheelFrames<T : Any> {
             // Spread a delayed window over its measured round trip. Stop
             // sooner when another finger lands without skipping to live.
             val left = offset.coerceIn(lower, upper)
-            val rate = if (stopping) 32.0 else maxOf(15.0, 0.96 * limit)
+            val rate = if (stopping) 32.0 else maxOf(15.0, 0.96 * limit, pull)
             val step = (rate * seconds).toFloat()
             val tail = (left * -expm1(-seconds * if (stopping) 25 else 13)).toFloat()
             offset = left - tail.coerceIn(-step, step)
         } else {
-            val speed = if (delayed) limit.coerceIn(28.0, 35.0) else 50.0
+            val speed = maxOf(if (delayed) limit.coerceIn(28.0, 35.0) else 50.0, pull * 1.25)
             val step = (speed * seconds).toFloat()
             val delta = finger - offset
             offset = if (abs(delta) <= step || !coasting && !delayed && abs(delta) <= 0.2f) finger

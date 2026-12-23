@@ -138,6 +138,13 @@ while the exact numbered viewport is loading. A failed fetch keeps the
 available slices visible. On live mouse-tracking grids, the view subtracts
 Android's touch slop before sending wheel steps. It starts coasting only
 after seeing a band of rows translate. Fixed headers and prompts stay put.
+So does what a program lays over a row of its text, as Claude Code its
+"Jump to bottom": it stays from the older picture until the text has
+arrived. Steps go out together, with a rest of 45 ms after them. A program
+can move up to six rows for each step that follows within 40 ms. Rows beyond
+the steps count against the finger's own travel. A response that no movement
+of the rows explains appears at once, by itself. `WheelDrag` holds these
+rules without a view, and `WheelDragTest` reads every frame line by line.
 
 Swipe direction names the destination pane. Commit the selection on
 `END` and restore on `CANCEL`. The host owns the animation. For a pinch,

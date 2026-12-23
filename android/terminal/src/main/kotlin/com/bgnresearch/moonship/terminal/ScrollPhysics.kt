@@ -83,7 +83,8 @@ internal class WheelTravel {
     var offset = 0f
         private set
 
-    fun advance(rows: Float): Int {
+    /** The notches to send now, up to [most]. [soon] holds them back: what the finger has gone meanwhile is sent by [due] once it is time. */
+    fun advance(rows: Float, most: Int = TOGETHER, soon: Boolean = false): Int {
         if (!rows.isFinite() || rows == 0f) return 0
         val sign = if (rows < 0) -1 else 1
         val reversing = direction != sign
@@ -101,10 +102,16 @@ internal class WheelTravel {
             retreat = 0f
         } else retreat = maxOf(0f, retreat - abs(rows))
         direction = sign
-        val units = residual * sign / stride
-        val threshold = if (reversing || !confirmed && pending == 0) FIRST_STEP else 0.5f
-        if (units < threshold) return 0
-        val steps = sign * minOf(6, WINDOW - abs(pending), maxOf(1, units.roundToInt()))
+        return if (soon && !reversing) 0 else due(most, if (reversing || !confirmed && pending == 0) FIRST_STEP else NEXT_STEP)
+    }
+
+    /** Whether the finger has gone far enough for another notch, and one may be on its way. */
+    val owes get() = residual * direction / stride >= NEXT_STEP && abs(pending) < WINDOW
+
+    fun due(most: Int = TOGETHER, threshold: Float = NEXT_STEP): Int {
+        val units = residual * direction / stride
+        if (direction == 0 || units < threshold) return 0
+        val steps = direction * minOf(most, WINDOW - abs(pending), maxOf(1, units.roundToInt()))
         residual -= steps * stride
         pending += steps
         return steps
@@ -112,12 +119,17 @@ internal class WheelTravel {
 
     fun accept(change: Int) {
         if (change == 0) return
-        if (abs(pending) == 1 && !confirmed && abs(change) <= 5) {
+        val answers = change * pending > 0
+        if (answers && abs(pending) == 1 && !confirmed && abs(change) <= 5) {
             stride = abs(change).toFloat()
             residual -= change - pending
         }
         confirmed = true
         offset -= change
+        // A program may move further for the same notches. Rows that no notch on its way accounts for were
+        // not asked for: the finger comes to them before the next one is sent.
+        val surplus = abs(change) - if (answers) abs(pending) * stride else 0f
+        if (surplus > 0) residual -= surplus.withSign(change)
         val count = maxOf(1, (abs(change) / stride).roundToInt())
         if (change > 0 && pending > 0) pending = maxOf(0, pending - count)
         if (change < 0 && pending < 0) pending = minOf(0, pending + count)
@@ -133,44 +145,122 @@ internal class WheelTravel {
         residual = 0f
     }
 
+    /** The program is somewhere the rows on the screen do not lead to. */
+    fun land() {
+        resume(0f)
+        pending = 0
+    }
+
     companion object {
         const val WINDOW = 8
+        /** Notches that go at once. */
+        const val TOGETHER = 6
         private const val FIRST_STEP = 0.22f
+        private const val NEXT_STEP = 0.5f
     }
 }
 
-/** Detect a moving band between a fixed title and footer. Reject isolated edits. */
+/**
+ * Programs on the whole screen report complete rows. Compare two grids that follow each other: by how many rows the text moved, and which
+ * rows moved. Only those may glide. What the program holds still at their edges (a prompt, a title, a word it lays over the last row) stays
+ * where it is: moved along, it would lie over the text, once from each of the two pictures.
+ */
 internal data class RowTranslation(val start: Int, val end: Int, val distance: Int) {
+    val rows get() = start until end
+    val count get() = end - start
+
     companion object {
-        fun measure(old: List<String>, next: List<String>, direction: Int): RowTranslation? {
+        /** [known] are the rows that moved last, [standing] those at their edges that are known not to. */
+        fun measure(
+            old: List<String>, next: List<String>, direction: Int, known: RowTranslation? = null, standing: Set<Int> = emptySet(),
+        ): RowTranslation? {
             if (old.size != next.size || old.size < 3 || direction == 0) return null
-            val start = old.indices.firstOrNull { old[it] != next[it] } ?: return null
-            val last = old.indices.last { old[it] != next[it] }
+            // Rows are compared many times over: once as text, then as numbers.
+            val numbers = hashMapOf("" to BLANK)
+            fun number(rows: List<String>) = IntArray(rows.size) { numbers.getOrPut(rows[it]) { numbers.size } }
+            val before = number(old)
+            val after = number(next)
+            val window = known?.rows ?: before.indices
+            val start = window.firstOrNull { before[it] != after[it] } ?: return null
+            val last = window.last { before[it] != after[it] }
+            val sign = if (direction < 0) -1 else 1
             var best: RowTranslation? = null
-            var score = 0
-            for (step in 1..min(32, last - start - 1)) {
-                val shift = if (direction < 0) -step else step
+            var highest = 0
+            // An answer to a notch from before a turn still moves the other way.
+            for (step in 1 until last - start) for (shift in intArrayOf(sign * step, -sign * step)) {
                 var first = -1
                 var end = 0
                 var hits = 0
                 var misses = 0
-                for (i in start + maxOf(0, -shift)..last - maxOf(0, shift)) {
-                    if (old[i] == next[i + shift]) {
-                        if (old[i].isNotEmpty() && old[i] != next[i]) {
-                            if (first < 0) first = i
-                            end = i
-                            hits++
-                        }
-                    } else misses++
+                for (row in start + maxOf(0, -shift)..last - maxOf(0, shift)) {
+                    if (before[row] != after[row + shift]) misses++
+                    else if (before[row] != BLANK && before[row] != after[row]) {
+                        if (first < 0) first = row
+                        end = row
+                        hits++
+                    }
                 }
-                if (hits < 2 || misses > maxOf(3, hits) || hits < 4 && old[first] == old[end]) continue
-                if (hits * 3 - misses <= score) continue
-                score = hits * 3 - misses
-                val lo = minOf(first, first + shift)
-                val hi = maxOf(end, end + shift)
-                best = RowTranslation(if (lo - start <= 1) start else lo, if (last - hi <= 1) last + 1 else hi + 1, shift)
+                // A blinking cursor, a menu of completions or a separator that comes again is no evidence of a document that scrolls.
+                if (hits < 2 || misses > hits / 2 + 1 || hits < 4 && before[first] == before[end]) continue
+                val score = hits * 3 - misses
+                if (score <= highest) continue
+                highest = score
+                best = RowTranslation(minOf(first, first + shift), maxOf(end, end + shift) + 1, shift)
             }
-            return best
+            return best?.grown(before, after, standing)
+        }
+
+        /**
+         * Whether most of the text within these rows stands where it stood. A grid that changed more, and shows no translation, is another
+         * place altogether.
+         */
+        fun stays(old: List<String>, next: List<String>, within: RowTranslation): Boolean {
+            if (old.size != next.size || within.end > old.size) return false
+            val changed = within.rows.count { old[it] != next[it] }
+            return changed <= within.rows.count { old[it].isNotEmpty() && old[it] == next[it] }
+        }
+
+        private const val BLANK = 0
+    }
+
+    /**
+     * Rows without text, and rows like their neighbors, do not tell that they moved. They belong to the text for as long as nothing speaks
+     * against it: what stood in one stands [distance] rows further now.
+     */
+    private fun grown(before: IntArray, after: IntArray, standing: Set<Int>): RowTranslation {
+        fun moves(row: Int, inside: Boolean) =
+            if (inside) after[row] == before[row - distance] else before[row] == after[row + distance] && row !in standing
+        var top = start
+        var bottom = end - 1
+        // Where rows come in, one that stands can look like the row that left it.
+        if (distance > 0) while (top < bottom && top in standing) top++
+        else while (bottom > top && bottom in standing) bottom--
+        while (top > 0 && moves(top - 1, inside = distance < 0)) top--
+        while (bottom + 1 < before.size && moves(bottom + 1, inside = distance > 0)) bottom++
+        return RowTranslation(top, bottom + 1, distance)
+    }
+}
+
+/**
+ * What of two grids is shown while the text is on its way from one to the other: the rows that glide, and the rows beside them that still
+ * come from the grid before. A word that a program lays over a row of the text (Claude Code's "Jump to bottom") stays there until the text
+ * has arrived, also where the program has taken it away already, and never glides with the text.
+ */
+internal class ScrollRows(now: RowTranslation, before: RowTranslation?, count: Int, arrived: Boolean) {
+    val gliding: IntRange
+    val held: List<IntRange>
+
+    init {
+        val start = if (before == null) now.start else maxOf(now.start, before.start)
+        val end = if (before == null) now.end else minOf(now.end, before.end)
+        if (before == null || arrived || start >= end) {
+            gliding = now.rows
+            held = emptyList()
+        } else {
+            gliding = start until end
+            val above = maxOf(0, minOf(now.start, start - 1)) until start
+            val below = end until minOf(count, maxOf(now.end, end + 1))
+            held = listOf(above, below).filter { !it.isEmpty() && (it.last < before.start || it.first >= before.end) }
         }
     }
 }

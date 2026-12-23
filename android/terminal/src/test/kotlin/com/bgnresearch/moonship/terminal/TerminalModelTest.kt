@@ -110,10 +110,64 @@ class TerminalModelTest {
         val next = listOf("header", "b", "c", "d", "e", "f", "footer")
         assertEquals(RowTranslation(1, 6, -1), RowTranslation.measure(old, next, -1))
         assertEquals(RowTranslation(1, 6, 1), RowTranslation.measure(next, old, 1))
-        assertNull(RowTranslation.measure(old, next, 1))
+        // The answer to a notch from before the finger turned round.
+        assertEquals(RowTranslation(1, 6, -1), RowTranslation.measure(old, next, 1))
         assertNull(RowTranslation.measure(old, old, -1))
         assertNull(RowTranslation.measure(old, old.toMutableList().apply { set(3, "edited") }, -1))
         assertNull(RowTranslation.measure(old, next.drop(1), -1))
+    }
+
+    @Test fun whatAProgramLaysOverItsTextIsNoPartOfWhatMoves() {
+        val text = listOf("a", "b", "", "c", "d", "", "e", "f", "g", "h", "i", "j")
+        // Its last message over the first row, a word on the last one, and a prompt.
+        fun grid(top: Int) = listOf("> asked") + text.subList(top + 1, top + 6) + (text[top + 6] + "  Jump to bottom") + "" + "$"
+        assertEquals(RowTranslation(1, 6, 1), RowTranslation.measure(grid(4), grid(3), 1))
+        assertEquals(RowTranslation(1, 6, -1), RowTranslation.measure(grid(3), grid(4), -1))
+        assertEquals(RowTranslation(1, 6, 1), RowTranslation.measure(grid(4), grid(3), 1, known = RowTranslation(1, 6, 1)))
+        // Rows without text at its edges move with it, but for those that are known to stand.
+        val before = listOf("", "", "a", "b", "c", "d", "", "$")
+        val after = listOf("", "", "", "a", "b", "c", "", "$")
+        assertEquals(RowTranslation(0, 6, 1), RowTranslation.measure(before, after, 1))
+        assertEquals(RowTranslation(1, 6, 1), RowTranslation.measure(before, after, 1, standing = setOf(0)))
+        // A line of the text that changed by itself leaves it where it is. Another page does not.
+        val page = RowTranslation(0, 6, 1)
+        assertTrue(RowTranslation.stays(before, before.toMutableList().apply { set(3, "x") }, page))
+        assertFalse(RowTranslation.stays(before, listOf("", "", "v", "w", "x", "d", "", "$"), page))
+    }
+
+    @Test fun aWordOverTheTextStaysUntilTheTextHasArrived() {
+        val text = RowTranslation(0, 9, 1)
+        val under = RowTranslation(1, 8, 1)
+        fun rows(now: RowTranslation, before: RowTranslation?, arrived: Boolean = false) = ScrollRows(now, before, 12, arrived)
+        // It came: only what was text before it and is text still glides.
+        assertEquals(1..7, rows(under, text).gliding)
+        assertEquals(emptyList<IntRange>(), rows(under, text).held)
+        // It is there in both pictures, or went with the newer one.
+        for (now in listOf(under, text)) {
+            assertEquals(1..7, rows(now, under).gliding)
+            assertEquals(listOf(0..0, 8..8), rows(now, under).held)
+        }
+        assertEquals(0..8, rows(text, under, arrived = true).gliding)
+        assertEquals(0..8, rows(text, null).gliding)
+        assertEquals(emptyList<IntRange>(), rows(text, under, arrived = true).held)
+    }
+
+    @Test fun rowsThatNoNotchAskedForAreTakenOffWhatTheFingerAsksFor() {
+        for (sign in listOf(1, -1)) {
+            val wheel = WheelTravel()
+            assertEquals(6 * sign, wheel.advance(6f * sign))
+            // A program may go further where notches follow each other closely.
+            wheel.accept(8 * sign)
+            assertEquals(-2f * sign, wheel.offset, 0f)
+            assertEquals(0, wheel.advance(2f * sign))
+            assertEquals(sign, wheel.advance(1f * sign))
+            // What is held back is not lost.
+            assertEquals(0, wheel.advance(3f * sign, soon = true))
+            assertTrue(wheel.owes)
+            assertEquals(2 * sign, wheel.due(most = 2))
+            assertEquals(sign, wheel.due())
+            assertFalse(wheel.owes)
+        }
     }
 
     @Test fun tinyReversalsDoNotReopenAFullWindowOrUndoOneRealNotch() {
