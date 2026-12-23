@@ -323,3 +323,41 @@ fn an_agent_may_wait_for_the_files_before_it_takes_a_message() {
     let kept = records(&ms);
     assert!(kept.contains(&format!(r#""before":"{tree}""#)) && !kept.contains(r#""held""#) && !kept.contains(r#""unsure""#), "{kept}");
 }
+
+/// Pi goes back in its own conversation, with Moonship's extension, and the
+/// files with it; Undo has both again, and what is said after goes on.
+#[test]
+fn the_files_go_back_in_a_conversation_of_pis_that_keeps_both_ways() {
+    let ms = agents();
+    let folder = repository(&ms);
+    let from = ms.dir.join("home/.pi/agent/extensions/moonship.js");
+    std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+    std::fs::write(&from, include_str!("../../extensions/pi-v1.js")).unwrap();
+    let id = terminal(&ms, "pi");
+    for (n, (path, words)) in [("a.txt", "one"), ("b.txt", "two"), ("notes.txt", "three")].into_iter().enumerate() {
+        writes(&ms, &id, path, words);
+        kept(&ms, n + 1);
+    }
+    std::fs::write(folder.join("mine.txt"), "mine\n").unwrap();
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = told(&mut client, first.join("\n"), "writes notes.txt three", |turn| card(turn, 1, 1, 1));
+    const ALL: [&str; 4] = ["a.txt", "b.txt", "notes.txt", "mine.txt"];
+    let (lines, answer) = back(&mut client, &message(&first, "writes b.txt two"));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too."), "{lines}\n{answer}");
+    assert_eq!(files(&ms, &ALL), "one | - | as committed | mine");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(r#""ok":true"#), "{undone}");
+    assert_eq!(files(&ms, &ALL), "one | two | three | mine");
+    // Back once more, and on from there: that turn has its files, and what
+    // was before it still goes back.
+    let (_, answer) = back(&mut client, &message(&first, "writes b.txt two"));
+    assert!(answer.contains(r#""ok":true"#) && files(&ms, &ALL) == "one | - | as committed | mine", "{answer}");
+    send(&mut client, "writes notes.txt four");
+    kept(&ms, 4);
+    let lines = told(&mut client, String::new(), "writes notes.txt four", |turn| card(turn, 1, 1, 1));
+    assert_eq!(files(&ms, &ALL), "one | - | four | mine", "{lines}");
+    let (lines, answer) = back(&mut client, &message(&first, "writes a.txt one"));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too."), "{lines}\n{answer}");
+    assert_eq!(files(&ms, &ALL), "- | - | as committed | mine");
+}
