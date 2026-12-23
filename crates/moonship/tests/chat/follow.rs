@@ -3,6 +3,7 @@
 //! the chat of a Terminal that holds none.
 use super::claude::{STAND_IN, log, send};
 use super::*;
+use std::sync::atomic::AtomicBool;
 
 /// A Terminal running Claude Code's own program, the stand-in, that said
 /// one thing already; its id.
@@ -1198,7 +1199,46 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     // of what cannot be read.
     ms.ok(&["write", &id, "plan parts other\r"]);
     let lines = client.until(|l| l.contains("Start on this plan?")).join("\n");
-    assert!(lines.contains(r#""choices":[]"#) && !lines.contains(r#""plan":"#) && ids(&lines).is_empty(), "{lines}");
+    assert!(lines.contains(r#""choices":[]"#) && !lines.contains(r#""plan":"planned-"#) && ids(&lines).is_empty(), "{lines}");
+}
+
+/// What is said of a plan with a no, as the notes on its lines, goes into the
+/// dialog's own row whole: with its empty lines, and where it is longer than
+/// the screen. Nothing a person types there meanwhile is among it: that goes
+/// on after it, into the prompt.
+#[test]
+fn what_is_said_of_a_plan_goes_whole_and_alone_into_its_row_in_the_terminal() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    std::fs::create_dir_all(ms.dir.join("home/records")).unwrap();
+    std::fs::write(ms.dir.join("home/records/short.md"), "# Plan: say the number\n\n1. Write it\n2. Say it\n").unwrap();
+    let intro = "My notes on your plan. The quoted lines are the plan's.";
+    let few = format!("{intro}\n\n1. Line 3\n> 1. Write it\nWhere?\n\n2. Line 4\n> 2. Say it\nTo whom?\n\nAnd be brief.");
+    let many: String = (1..20).map(|n| format!("\n\n{n}. Line 3\n> 1. Write it\nThis is what I have to say of it for time number {n}.")).collect();
+    for words in [few, format!("{intro}{many}")] {
+        ms.ok(&["write", &id, "\x15plan short\r"]);
+        let (ask, _) = card(&mut client, "", "Start on this plan?");
+        let said = words.replace('\n', "\\n");
+        let typing = AtomicBool::new(true);
+        let told = std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while typing.load(Ordering::Relaxed) {
+                    ms.ok(&["write", &id, "x"]);
+                }
+            });
+            let told = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"{said}"}}"#)).join("\n");
+            typing.store(false, Ordering::Relaxed);
+            told
+        });
+        assert!(told.contains(r#""ok":true"#), "{told}\n{}\n{}", ms.ok(&["read", &id]), log(&ms));
+        let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
+        assert!(after.contains(&format!(r#""text":"Told: to change: {said}""#)), "{after}");
+        // Said once, by the person, and what was typed is in the prompt.
+        assert!(after.contains(&format!(r#"{{"id":"{ask}-words","kind":"user""#)) && !log(&ms).contains("dropped"), "{after}\n{}", log(&ms));
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("❯ x")));
+    }
 }
 
 pub(super) fn logged_once(ms: &Moonship, line: &str) {

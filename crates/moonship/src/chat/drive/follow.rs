@@ -130,6 +130,8 @@ pub struct Follow {
     ended: Vec<(String, Option<J>)>,
     /// The plan its card came with, whole, as its file had it.
     planned: Option<String>,
+    /// The Terminal's gate is shut for an answer that goes in.
+    alone: bool,
     /// What a client said to change in a plan: the transcript has it, too.
     change: Option<String>,
     lands: Duration,
@@ -192,6 +194,7 @@ impl Follow {
             held: None,
             ended: Vec::new(),
             planned: None,
+            alone: false,
             change: None,
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
             drawn: None,

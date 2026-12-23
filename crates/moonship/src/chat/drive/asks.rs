@@ -213,6 +213,26 @@ pub fn asks(screen: &Screen) -> Option<Asks> {
     (!question.title.is_empty()).then_some(Asks::Question(question))
 }
 
+/// What stands over the keys of a dialog higher than the screen, without its
+/// blanks: the end of the words typed in its last row, or all of them where
+/// the number of that row is in sight, and none of what it says itself.
+pub fn end_in_sight(screen: &Screen) -> String {
+    let Some(keys) = keys(screen) else { return String::new() };
+    let top = (0..keys).rev().find(|&at| rule(screen, at)).map_or(0, |at| at + 1);
+    let from = (top..keys).rev().find_map(|at| numbered(screen, at));
+    let (first, column) = from.map_or((top, 0), |row| (row.at, row.words));
+    let quiet = |c: &Cell| c.style.attrs.contains(Attrs::DIM) || c.style.fg != Color::DEFAULT;
+    let mut said = String::new();
+    for at in first..keys {
+        let shown: Vec<&Cell> = cells(screen, at).into_iter().filter(|(k, _)| at > first || *k >= column).map(|(_, cell)| cell).collect();
+        if !shown.iter().all(|cell| quiet(cell)) && !part(&row(screen, at, 0).0) {
+            said.extend(shown.iter().map(|cell| screen.text(cell)));
+        }
+    }
+    said.retain(|c| !c.is_whitespace());
+    said
+}
+
 /// A row that tells the dialog goes on past what the screen shows.
 fn part(text: &str) -> bool {
     text.contains("more lines") || text.trim_start().starts_with(['↑', '↓']) && text.trim_end().ends_with("more")
@@ -263,14 +283,18 @@ fn read(screen: &Screen, found: &[Numbered], keys: usize) -> Option<Question> {
         }
         let (on, words) = if many { (ticked(row)?, row.words + 4) } else { (false, row.words) };
         let (mut name, mut about) = (Vec::new(), Vec::new());
-        for at in (row.at..until).take_while(|&at| at == row.at || !empty(at)) {
+        // Words of one's own may have empty lines: they go on to the last
+        // row that stands under them.
+        let under = |at: &usize| cells(screen, *at).first().is_some_and(|(column, _)| *column >= words);
+        let last = (row.at..until).rev().find(under).filter(|_| k + 1 == found.len()).unwrap_or(row.at);
+        for at in (row.at..until).take_while(|&at| at <= last || !empty(at)) {
             let shown: Vec<(usize, &Cell)> = cells(screen, at).into_iter().filter(|(column, _)| at > row.at || *column >= words).collect();
             if at > row.at && shown.first().is_some_and(|(column, _)| *column < words) {
                 break;
             }
             let quiet = |c: &Cell| c.style.attrs.contains(Attrs::DIM) || (c.style.fg == row.color && row.color != Color::DEFAULT);
             let said = " ".repeat(words) + &prompt::row(screen, at, words).0;
-            if shown.iter().all(|(_, c)| quiet(c)) { about.push(said) } else { name.push(said) }
+            if !(shown.is_empty() && at > row.at) && shown.iter().all(|(_, c)| quiet(c)) { about.push(said) } else { name.push(said) }
         }
         // A line end in what is said about one is drawn as a sign for what
         // cannot be.
@@ -508,6 +532,21 @@ mod tests {
         let Some(Asks::Plan(changed, _)) = asks(&screen(52, &typed)) else { panic!("no plan") };
         assert_eq!((changed.cursor, changed.own.name.as_str()), (Some(3), "Leave out 1.\nand keep the rest."));
         assert!(Asks::Plan(first.clone(), shown.clone()).same(&Asks::Plan(changed, Vec::new())));
+        // With an empty line among them, and numbers and signs of their own.
+        let notes = ["   \x1b[94m❯\x1b[39m \x1b[2;37m3. \x1b[0mMy notes on your plan.", "", "        1. Line 7", "        > 1. Create it in the folder, with a line", "        that says so.", "        In docs."];
+        let mut noted = typed.clone();
+        noted.splice(14..16, notes);
+        let Some(Asks::Plan(told, _)) = asks(&screen(52, &noted)) else { panic!("no plan") };
+        assert_eq!(told.own.name, "My notes on your plan.\n\n1. Line 7\n> 1. Create it in the folder, with a line that says so.\nIn docs.");
+        assert_eq!((told.cursor, told.choices.len(), told.own.about.as_str()), (Some(3), 2, "shift+tab to approve with this feedback"));
+        // Of words longer than the screen the end is in sight, over a row
+        // that says how much is above.
+        let mut long = noted[17..20].to_vec();
+        long.extend([" \x1b[93m↑ 24 more lines", "", rows[17], rows[18]]);
+        let cut = screen(52, &long);
+        assert!(asks(&cut).is_none() && stands(&cut) && may_be(&cut, &Asks::Plan(first.clone(), Vec::new())));
+        assert_eq!((end_in_sight(&cut).as_str(), end_in_sight(&screen(52, &rows)).as_str()), (">1.Createitinthefolder,withalinethatsaysso.Indocs.", ""));
+        assert!(end_in_sight(&screen(52, &noted[14..])).starts_with("Mynotesonyourplan.1.Line7>1.Create"));
         // The same in a session that has a name.
         let name = format!("\x1b[37m{} \x1b[36mAlpha\x1b[37m ─", "─".repeat(44));
         let mut named = rows.to_vec();
