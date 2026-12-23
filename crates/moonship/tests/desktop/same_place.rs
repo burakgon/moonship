@@ -1,0 +1,280 @@
+//! A thing opens in the same place wherever it is pressed: the pull request
+//! of a workspace in its own tab, from the card under a chat's name, the
+//! bell and the system's notification as from Changes.
+use super::pull_page::{GH, at_github};
+use super::talking::play;
+use super::*;
+
+const PULL: &str = "https://github.com/team/Orbit/pull/128";
+
+/// A way to something: its name, and what goes that way, told for what it
+/// is this time.
+type Way<'a> = (&'a str, &'a dyn Fn(&mut App, &str));
+
+/// What an agent did on the branch: it changed a file and opened the pull
+/// request.
+const TOLD: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Draw less","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done","files":1,"add":1,"del":1},{"id":"i3","kind":"step","turn":"i2","verb":"edit","title":"Edited","what":"draw.rs","state":"done","add":1,"del":1,"diff":"--- a/draw.rs\n+++ b/draw.rs\n@@ -1 +1 @@\n-one\n+two\n"},{"id":"i4","kind":"step","turn":"i2","verb":"run","title":"Ran","what":"gh pr create","state":"done","out":"https://github.com/team/Orbit/pull/128\n"},{"id":"i5","kind":"text","turn":"i2","text":"It is open."}]}
+"#;
+
+/// Orbit on a branch with an open pull request, its chat in front: the
+/// chat's Terminal, and the window.
+fn at_orbit(host: &Client, script: &str) -> (String, App) {
+    install_in(host, "gh", GH);
+    at_github(host);
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let chat = play(host, script);
+    host.ok(&["focus", &chat]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1600 900");
+    app.ask("page on");
+    app.ask("focus in");
+    see(&mut app, " View #128\n");
+    (chat, app)
+}
+
+/// Opens the card under the chat's name, and presses its line that ends so.
+#[track_caller]
+fn press_in_card(app: &mut App, chat: &str, ends: &str) {
+    app.click(&format!("talk-head {chat}"));
+    let line = |app: &mut App| app.scene().lines().find(|line| line.starts_with("talk-about-line ") && line.ends_with(ends)).map(str::to_owned);
+    until(|| line(app).is_some());
+    let line = line(app).unwrap();
+    let place: Vec<i32> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("click {} {} 0", place[0] + place[2] / 2, place[1] + place[3] / 2));
+}
+
+/// Waits until the page of the pull request stands in front, in the tab of
+/// Orbit, and that nothing of it went to a browser.
+#[track_caller]
+fn in_its_tab(app: &mut App) {
+    see(app, "\npr page ");
+    see(app, "\npr check-0 ");
+    until(|| app.scene().lines().any(|line| line.starts_with("pull-tab ") && line.contains(" front ") && line.contains("#128")));
+    assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    assert_eq!((app.ask("links").trim(), app.ask("page done").trim()), ("ok", "ok"));
+}
+
+#[test]
+fn a_chats_pull_request_opens_in_its_own_tab_from_the_card_under_its_name() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    press_in_card(&mut app, &chat, &format!(" pull #128 {PULL}"));
+    in_its_tab(&mut app);
+    // The card went as the page came in front.
+    assert!(!app.scene().contains("\ntalk-about "), "{}", app.scene());
+}
+
+/// One of another repository has no page here: it is a link as any other.
+#[test]
+fn a_pull_request_of_another_repository_is_a_link() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, &TOLD.replace("team/Orbit", "else/Atlas"));
+    press_in_card(&mut app, &chat, " pull #128 https://github.com/else/Atlas/pull/128");
+    until(|| app.ask("links").trim() == "ok https://github.com/else/Atlas/pull/128");
+    assert!(!app.scene().contains("\npr page "), "{}", app.scene());
+}
+
+/// The id of Orbit's workspace.
+fn orbit(host: &Client) -> String {
+    let list = host.ok(&["projects", "list"]);
+    let at = list.find(r#"/Orbit""#).unwrap_or_else(|| panic!("{list}"));
+    list[..at].rsplit(r#"{"id":""#).next().and_then(|rest| rest.split('"').next()).unwrap_or_else(|| panic!("{list}")).to_owned()
+}
+
+/// News of Orbit's pull request, as its computer posts what it saw of it.
+fn news(host: &Client, title: &str, terminal: &str) {
+    host.ok(&["list", "notify", "checks", title, "test failed", &orbit(host), terminal, PULL, title]);
+}
+
+#[test]
+fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    // Another project is in front.
+    let atlas = terminal_in(&host, "Atlas", "Shell");
+    until(|| app.row("local.Atlas").is_some());
+    app.click("workspace local.Atlas");
+    see(&mut app, &format!("\npane {atlas} "));
+    news(&host, "Checks failed", &chat);
+    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
+    app.click("button bell");
+    app.click("bell-row 0");
+    in_its_tab(&mut app);
+}
+
+#[test]
+fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    let atlas = terminal_in(&host, "Atlas", "Shell");
+    until(|| app.row("local.Atlas").is_some());
+    app.click("workspace local.Atlas");
+    see(&mut app, &format!("\npane {atlas} "));
+    app.ask("notify-auth granted");
+    app.ask("focus out");
+    news(&host, "Checks failed", &chat);
+    until(|| app.ask("notifications").contains("Checks failed"));
+    let posted = app.ask("notifications");
+    let token = posted.split('\t').nth(1).unwrap_or_else(|| panic!("{posted}")).to_owned();
+    app.ask(&format!("notify-click {token}"));
+    in_its_tab(&mut app);
+}
+
+/// What is open, a file alone in front or beside the chat or a diff, gives
+/// way to the page from everywhere and is found in its tab again.
+#[test]
+fn a_pull_request_comes_in_front_of_an_open_file_or_diff() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    app.ask("notify-auth granted");
+    let changes = |app: &mut App, _: &str| app.click("ship next");
+    let view = |app: &mut App, _: &str| {
+        app.ask("command 120");
+    };
+    let bell = |app: &mut App, title: &str| {
+        news(&host, title, &chat);
+        until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
+        app.click("button bell");
+        app.click("bell-row 0");
+    };
+    let system = |app: &mut App, title: &str| {
+        app.ask("focus out");
+        news(&host, title, &chat);
+        until(|| app.ask("notifications").contains(title));
+        let posted = app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n");
+        let number = posted.lines().find(|line| line.contains(title)).and_then(|line| line.split('\t').nth(1)).unwrap().to_owned();
+        app.ask("focus in");
+        app.ask(&format!("notify-click {number}"));
+    };
+    let ways: [Way<'_>; 4] = [("Changes", &changes), ("View", &view), ("the bell", &bell), ("the system", &system)];
+    let mut stays = Vec::new();
+    for (front, tab, shown) in [("a file", "file-tab draw.rs", "\nfiles-lines "), ("a file beside", "file-tab draw.rs", "\nfiles-lines "), ("a diff", "review-tab changes", "\nchanges ")] {
+        match front {
+            "a file" => {
+                app.show_files("file draw.rs");
+                app.click("explorer-file draw.rs");
+                see(&mut app, shown);
+                app.click("button changes");
+            }
+            "a file beside" => {
+                app.dock_file(true);
+                see(&mut app, "\nfile-divider right ");
+            }
+            _ => app.click("ship-commit 0"),
+        }
+        see(&mut app, shown);
+        see(&mut app, " View #128\n");
+        for (name, press) in ways {
+            press(&mut app, &format!("Checks failed, {front}, {name}"));
+            app.still();
+            let scene = app.scene();
+            if !scene.contains("\npr page ") || scene.contains(shown) {
+                stays.push(format!("{front}, {name}"));
+            }
+            app.click(tab);
+            see(&mut app, shown);
+        }
+    }
+    assert!(stays.is_empty(), "in front still: {stays:?}");
+}
+
+/// A workspace whose tabs were all closed: its pull request opens all the
+/// same, and no program starts for it.
+#[test]
+fn news_of_a_pull_request_of_a_workspace_with_nothing_open_starts_nothing() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    host.ok(&["projects", "add", host.0.join("Orbit").to_str().unwrap()]);
+    let atlas = terminal_in(&host, "Atlas", "Shell");
+    until(|| app.row("local.Atlas").is_some());
+    app.click("workspace local.Atlas");
+    see(&mut app, &format!("\npane {atlas} "));
+    host.ok(&["close", "1"]);
+    host.ok(&["close", &chat]);
+    until(|| !app.scene().contains("\nagent local.2 ") && !host.ok(&["layout"]).lines().any(|line| line == "tab 1" || line == "tab 2"));
+    news(&host, "Checks failed", "0");
+    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
+    app.click("button bell");
+    app.click("bell-row 0");
+    see(&mut app, "\npr check-0 ");
+    app.still();
+    assert!(app.scene().contains("\npr page ") && app.row("local.Orbit").is_some_and(|row| row.terminal == "0"), "{}", app.scene());
+    let layout = host.ok(&["layout"]);
+    assert_eq!(layout.lines().filter(|line| line.starts_with("tab ")).collect::<Vec<_>>(), [format!("tab {atlas}")], "{layout}");
+}
+
+/// The numbers of another computer's Terminals say nothing here: a press on
+/// a notification of that computer goes to what it tells of there, though
+/// this one is in front by then.
+#[test]
+fn a_notification_of_another_computer_leads_to_what_it_tells_of_there() {
+    let pair = Pair::new();
+    let here = terminal_in(&pair.here, "Atlas", "Here");
+    install_in(&pair.there, ".local/bin/gh", GH);
+    at_github(&pair.there);
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let chat = play(&pair.there, TOLD);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1600 900");
+    app.ask("page on");
+    app.ask("focus in");
+    until(|| app.row("studio.Orbit").is_some());
+    app.click("workspace studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    see(&mut app, " View #128\n");
+    app.ask("notify-auth granted");
+    app.ask("focus out");
+    news(&pair.there, "Checks failed", &chat);
+    until(|| app.ask("notifications").contains("Checks failed"));
+    pair.there.ok(&["list", "notify", "tasks", "Nightly tests ran", "", "", "1"]);
+    until(|| app.ask("notifications").contains("Nightly tests ran"));
+    let press = |app: &mut App, title: &str| {
+        app.click("workspace local.Atlas");
+        see(app, "active-computer local ");
+        see(app, &format!("\npane {here} "));
+        let posted = app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n");
+        let number = posted.lines().find(|line| line.contains(title)).and_then(|line| line.split('\t').nth(1)).unwrap_or_else(|| panic!("{posted}")).to_owned();
+        app.ask(&format!("notify-click {number}"));
+        see(app, "active-computer studio ");
+    };
+    press(&mut app, "Checks failed");
+    see(&mut app, "\npr check-0 ");
+    until(|| app.scene().lines().any(|line| line.starts_with("pull-tab ") && line.contains(" front ")));
+    press(&mut app, "Nightly tests ran");
+    until(|| app.scene().lines().any(|line| line.starts_with("tab 1 ") && line.contains(" front ")));
+}
+
+/// A program tells of the pull request it opened: that is in its tab as
+/// well. One of another repository opens as every link does.
+#[test]
+fn a_programs_news_of_a_pull_request_opens_its_tab_where_it_is_the_workspaces() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    let post = |title: &str, link: &str| {
+        let line = format!("'{}' list notify checks '{title}' '' '' 0 '{link}'\r", env!("CARGO_BIN_EXE_moonship"));
+        host.ok(&["write", "1", &line]);
+    };
+    let press = |app: &mut App, title: &str| {
+        until(|| {
+            if !app.scene().contains("\nbell-row 0 ") {
+                app.click("button bell");
+            }
+            app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(title))
+        });
+        app.click("bell-row 0");
+    };
+    post("Opened it", PULL);
+    press(&mut app, "Opened it");
+    in_its_tab(&mut app);
+    app.click(&format!("tab {chat}"));
+    until(|| !app.scene().contains("\npr page "));
+    let other = "https://github.com/else/Atlas/pull/128";
+    post("Opened another", other);
+    press(&mut app, "Opened another");
+    until(|| app.ask("links").trim() == format!("ok {other}"));
+    app.still();
+    assert!(!app.scene().contains("\npr page "), "{}", app.scene());
+}

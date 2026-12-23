@@ -297,6 +297,10 @@ struct Work {
 }
 
 impl Work {
+    fn repo(&self) -> Option<&str> {
+        self.state.as_ref().or(self.here.as_ref()).map(|state| state.repo.as_str()).filter(|repo| !repo.is_empty())
+    }
+
     fn new(front: &Front) -> Self {
         Self {
             connection: front.connection.clone(),
@@ -1588,6 +1592,12 @@ impl Shipping {
     /// Whether the computer of the workspace in front is from before 0.17.
     pub fn older(&self) -> bool {
         self.work().is_some_and(|work| work.older)
+    }
+
+    /// The GitHub repository of workspace `id` of a computer, as that one
+    /// told it last, as far as it was in front lately.
+    pub fn repo_of(&self, connection: &Connection, id: &str) -> Option<&str> {
+        self.works.iter().find(|work| work.id == id && work.connection.same(connection))?.repo()
     }
 
     pub fn pill(&self) -> Option<Pill> {

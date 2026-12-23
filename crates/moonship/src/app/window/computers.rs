@@ -1247,7 +1247,7 @@ impl Viewer {
         }
     }
 
-    fn machine_blocked(&self) -> bool {
+    pub(super) fn machine_blocked(&self) -> bool {
         self.bar.is_none()
             || self.screen.is_some()
             || self.hooking.is_some()

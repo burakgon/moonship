@@ -33,6 +33,8 @@ mod handing;
 mod keys;
 #[path = "links.rs"]
 mod links;
+#[path = "same_place.rs"]
+mod same_place;
 #[path = "list.rs"]
 mod list;
 #[path = "menus.rs"]

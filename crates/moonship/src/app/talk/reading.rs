@@ -74,10 +74,11 @@ pub enum Spot {
     HaltAll,
     /// The Copy under a table, in an answer.
     Table(std::rc::Rc<[String; 3]>),
-    /// In the card: a new name, an address or a pull request, a file, all
+    /// In the card: a new name, an address, a pull request, a file, all
     /// changes; and the rest of it, which does nothing.
     Rename,
     Open(String),
+    Pull(String),
     File(String),
     Changes,
     Card,
@@ -86,7 +87,7 @@ pub enum Spot {
 impl Spot {
     /// Whether it belongs to a card that is open.
     fn in_card(&self) -> bool {
-        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Open(_) | Spot::File(_) | Spot::Changes | Spot::Card)
+        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Card)
     }
 }
 
@@ -622,7 +623,7 @@ impl Talk {
                                 Spot::Card
                             }
                         }
-                        Line::Pull(_, url) => Spot::Open(url.clone()),
+                        Line::Pull(_, url) => Spot::Pull(url.clone()),
                         Line::File(path, ..) => Spot::File(path.clone()),
                         Line::More(_) => Spot::Changes,
                         _ => Spot::Card,
@@ -719,6 +720,10 @@ impl Talk {
             }
             Spot::Rename => self.start_renaming(),
             Spot::Open(url) => self.wants.push(Want::Open(self.terminal, url.clone())),
+            Spot::Pull(url) => {
+                self.reading.about = None;
+                self.wants.push(Want::Pull(self.terminal, url.clone()));
+            }
             Spot::File(path) => {
                 self.reading.about = None;
                 self.wants.push(Want::File(self.terminal, path.clone(), 1));
@@ -1089,7 +1094,7 @@ impl Talk {
                 p.text(Rect { x, width: end - x - p.px(4.), ..r }, &said, style, Align::Start, if address.is_some() { t.accent() } else { c.label });
             }
             Line::Pull(number, _) => {
-                let lit = matches!(hover, Some(Spot::Open(_)));
+                let lit = matches!(hover, Some(Spot::Pull(_)));
                 if lit {
                     p.fill(Rect { x: r.x - p.px(6.), width: r.width + p.px(12.), ..r }, 6., c.hover);
                 }

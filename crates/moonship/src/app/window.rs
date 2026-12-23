@@ -1914,6 +1914,12 @@ impl Viewer {
         for want in self.talks.take_wants() {
             match want {
                 super::talk::Want::Open(id, uri) => self.open_link(view, Some(id), &uri),
+                super::talk::Want::Pull(id, url) => {
+                    let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_id(id)).map(str::to_owned).unwrap_or_default();
+                    if !self.open_pull_at(view, &workspace, &url) {
+                        self.open_link(view, Some(id), &url);
+                    }
+                }
                 super::talk::Want::Show(path) => self.show_file(&path),
                 super::talk::Want::Changes => self.toggle_changes(view),
                 super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
@@ -3008,7 +3014,8 @@ impl Viewer {
 
     /// Handles a click on a notification for Terminal `id`: brings the App
     /// forward and, if that Terminal is still open, shows it as a click on its
-    /// Sidebar row does.
+    /// Sidebar row does. One of a pull request goes to that, as its row in
+    /// the bell's list does.
     fn notification_clicked(&mut self, view: View, id: Option<u32>) {
         if self.control {
             self.forwarded += 1;
@@ -3017,6 +3024,9 @@ impl Viewer {
         }
         if let Some(token) = id {
             self.clear_front(view);
+            if self.go_to_shown(view, token) {
+                return;
+            }
             if let Some(entry) = self.delivered.get(&token) {
                 self.visit_terminal(view, &entry.route.clone(), entry.terminal);
             } else if !self.connection.remote() {

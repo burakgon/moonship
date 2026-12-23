@@ -348,6 +348,8 @@ pub(super) const TERMINAL: &str = "terminal";
 pub enum Want {
     /// A link pressed in the chat of a Terminal.
     Open(u32, String),
+    /// The pull request its agent opened, by its address.
+    Pull(u32, String),
     /// Files to choose, for the chat in front.
     Choose,
     /// A menu of an option of the chat in a Terminal, under a place.

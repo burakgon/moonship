@@ -29,6 +29,21 @@ impl Viewer {
         self.open_pull_page_of(view, id, number, url);
     }
 
+    /// Opens the pull request at an address of GitHub in the tab of
+    /// workspace `id`, where it is one of that workspace's repository, as
+    /// far as it is known; whether it is. Another is a link as any other.
+    pub(super) fn open_pull_at(&mut self, view: View, id: &str, url: &str) -> bool {
+        let Some((repository, number)) = crate::app::pull_marks::at(url) else { return false };
+        let Some(bar) = &self.bar else { return false };
+        // Of a fork, the branch's own is in the repository it came from.
+        let marked = bar.pulls.get(id).and_then(|mark| crate::app::pull_marks::at(&mark.url)).map(|(of, _)| of);
+        if ![marked, self.shipping.repo_of(&self.connection, id)].into_iter().flatten().any(|of| of.eq_ignore_ascii_case(repository)) {
+            return false;
+        }
+        self.open_pull_page_of(view, id.to_owned(), number, url.to_owned());
+        true
+    }
+
     /// Opens the page of pull request `number` of workspace `id`; 0 is the
     /// one of its branch.
     pub(super) fn open_pull_page_of(&mut self, view: View, id: String, number: u64, url: String) {
@@ -39,7 +54,10 @@ impl Viewer {
             return;
         }
         self.unveil();
-        self.set_aside();
+        // A document in front waits in its own tab, one beside the Terminal
+        // too: it would come back over the page.
+        self.leave_document_in_its_tab();
+        self.park_editor();
         self.agent_picker = None;
         self.finding = None;
         // The page kept of it, with what is written there: another pull

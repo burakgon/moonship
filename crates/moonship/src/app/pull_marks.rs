@@ -41,6 +41,14 @@ pub struct Mark {
     pub watch: bool,
 }
 
+/// The repository and the number in the address of a pull request's page:
+/// `https://github.com/team/orbit/pull/12`.
+pub fn at(url: &str) -> Option<(&str, u64)> {
+    let (repository, number) = url.strip_prefix("https://github.com/")?.split_once("/pull/")?;
+    let named = repository.split_once('/').is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty() && !name.contains('/'));
+    (named && number.bytes().all(|b| b.is_ascii_digit())).then_some((repository, number.parse().ok().filter(|n| *n > 0)?))
+}
+
 /// By workspace.
 pub type Marks = HashMap<String, Mark>;
 
@@ -217,6 +225,23 @@ pub fn draw(mark: Option<&Mark>, row: Rect, end: i32, theme: &Theme, p: &mut Pai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_address_of_a_pull_requests_own_page_names_its_repository_and_number() {
+        assert_eq!(at("https://github.com/team/Orbit/pull/128"), Some(("team/Orbit", 128)));
+        for other in [
+            "https://github.com/team/Orbit/pull/128/files",
+            "https://github.com/team/Orbit/pull/0",
+            "https://github.com/team/Orbit/pull/+7",
+            "https://github.com/team/Orbit/pull/",
+            "https://github.com/team/Orbit/issues/128",
+            "https://github.com/Orbit/pull/128",
+            "https://github.com/a/team/Orbit/pull/128",
+            "https://example.com/team/Orbit/pull/128",
+        ] {
+            assert_eq!(at(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn a_computers_list_of_pull_requests_reads_as_the_list_shows_them() {

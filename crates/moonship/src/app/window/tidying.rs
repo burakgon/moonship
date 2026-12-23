@@ -8,7 +8,7 @@ use super::*;
 use crate::app::icons::Icon;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
 use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Until, UntilOutcome};
-use crate::notifications::{Kind, Ways};
+use crate::notifications::{Kind, Read, Ways};
 use crate::rows::{Put, Row};
 
 #[derive(Default)]
@@ -20,6 +20,10 @@ pub(super) struct Tidying {
     /// Asks on their way, and what they were about.
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
     notices: Notices,
+    /// The system's notifications a Terminal's number does not say enough
+    /// of: the number a press on one comes back with, the computer it is
+    /// of and what it tells, the newest last.
+    shown: std::collections::VecDeque<(u32, String, Read)>,
     bell: Option<Floating>,
     archived: Option<Floating>,
     until: Option<Until>,
@@ -67,6 +71,9 @@ fn snoozes(now: u64) -> Vec<(String, u64)> {
 /// The most of the system's notifications one answer posts: a burst
 /// shows its newest.
 const BURST: usize = 3;
+
+/// How many of the system's notifications are known by what they tell.
+const SHOWN: usize = 64;
 
 /// Whether a notification's link is a page on the web, the one kind a
 /// press opens.
@@ -591,19 +598,8 @@ impl Viewer {
                 Outcome::Row(at) | Outcome::First(at) | Outcome::Other(at) => {
                     let Some(notice) = self.tidying.notices.list.get(at).cloned() else { return true };
                     self.tidying.bell = None;
-                    let computer = self.connection.name().to_owned();
-                    if !notice.read {
-                        self.tidy_action(view, Action::Read { computer: computer.clone(), number: Some(notice.number), read: true });
-                    }
-                    // Where it is of comes in front; its page, if it has
-                    // one on the web, opens beside it.
-                    if notice.terminal != 0 && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(notice.terminal)) {
-                        let route = self.connection.clone();
-                        self.visit_terminal(view, &route, notice.terminal);
-                    } else if !notice.workspace.is_empty() {
-                        self.list_action(view, Action::Open { computer, workspace: notice.workspace, terminal: None });
-                    }
-                    if web_link(&notice.link) {
+                    // Its page, if it has one on the web, opens as every link.
+                    if !self.go_to_notice(view, &notice) && web_link(&notice.link) {
                         self.open_link(view, None, &notice.link);
                     }
                     view.request_frame();
@@ -793,6 +789,68 @@ impl Viewer {
         }
     }
 
+    /// Goes to what a notification of the computer in front tells of, which
+    /// is read with it: a workspace's pull request in its own tab, else the
+    /// Terminal or the workspace. Whether it was a pull request.
+    fn go_to_notice(&mut self, view: View, notice: &Read) -> bool {
+        let computer = self.connection.name().to_owned();
+        if !notice.read {
+            self.tidy_action(view, Action::Read { computer: computer.clone(), number: Some(notice.number), read: true });
+        }
+        let open = notice.terminal != 0 && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(notice.terminal));
+        if open {
+            let route = self.connection.clone();
+            self.visit_terminal(view, &route, notice.terminal);
+        }
+        if self.open_pull_told(view, notice) {
+            return true;
+        }
+        if !open && !notice.workspace.is_empty() {
+            self.list_action(view, Action::Open { computer, workspace: notice.workspace.clone(), terminal: None });
+        }
+        false
+    }
+
+    /// The pull request a notification tells of, in the tab of its
+    /// workspace: what the computer itself saw is always of that one, what
+    /// a program says only where the repository is the workspace's.
+    fn open_pull_told(&mut self, view: View, notice: &Read) -> bool {
+        let Some((_, number)) = crate::app::pull_marks::at(&notice.link) else { return false };
+        if notice.kind != Kind::Checks || crate::notifications::from_program(&notice.about) {
+            return self.open_pull_at(view, &notice.workspace, &notice.link);
+        }
+        if !self.bar.as_ref().is_some_and(|bar| bar.projects.find(&notice.workspace).is_some()) {
+            return false;
+        }
+        self.open_pull_page_of(view, notice.workspace.clone(), number, notice.link.clone());
+        true
+    }
+
+    /// The number a press on the system's notification of this comes back
+    /// with: its Terminal's own, or one that leads to all it tells, where it
+    /// is of a pull request or of another computer.
+    fn number_shown(&mut self, notice: &Read) -> u32 {
+        if crate::app::pull_marks::at(&notice.link).is_none() && !self.connection.remote() {
+            return notice.terminal;
+        }
+        let number = u32::MAX - self.next_notification as u32;
+        if self.tidying.shown.len() == SHOWN {
+            self.tidying.shown.pop_front();
+        }
+        self.tidying.shown.push_back((number, self.connection.name().to_owned(), notice.clone()));
+        number
+    }
+
+    /// Goes to what a pressed notification of the system tells of, on its
+    /// computer; whether it is one of these.
+    pub(super) fn go_to_shown(&mut self, view: View, number: u32) -> bool {
+        let Some((_, computer, notice)) = self.tidying.shown.iter().find(|(known, ..)| *known == number).cloned() else { return false };
+        if !self.machine_blocked() && self.go_to(view, &computer) {
+            self.go_to_notice(view, &notice);
+        }
+        true
+    }
+
     /// Rings what parts posted, newest first, as the settings say: the
     /// agents' own ring as their Alerts do. A burst rings once: one sound,
     /// and the system's notifications of the newest few.
@@ -817,7 +875,8 @@ impl Viewer {
                         true => crate::notifications::clip(&format!("{}: {}", notice.about, notice.title), crate::notifications::TITLE),
                         false => notice.title.clone(),
                     };
-                    self.notifications.post(&identifier, notice.terminal, &title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
+                    let number = self.number_shown(notice);
+                    self.notifications.post(&identifier, number, &title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
                 }
                 continue;
             }

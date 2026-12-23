@@ -401,8 +401,11 @@ no GitHub remote, or one gh cannot read, says so, with **Sign In to
 GitHub…**.
 
 A pull request opens as a tab of its workspace, "#128 Title", with
-**Conversation**, **Checks**, **Files** and **Commits**. It comes back after
-a restart; ⌘D, or **Move to Right Split** in its tab's menu, puts it beside
+**Conversation**, **Checks**, **Files** and **Commits**. The same tab opens
+from **View #128** in Changes, from the card under a chat's name, from its
+news in the bell and the system's notification, from Search and from **View ▸
+Pull Request**; its page on GitHub is under **… ▸ Open on GitHub**. The tab
+comes back after a restart; ⌘D, or **Move to Right Split** in its tab's menu, puts it beside
 the chat. One blue button in its head does what it needs next, such as **Ask
 Claude Code to Fix the Checks**, **Update Branch** or **Squash and Merge**.
 Merging past a failed check or a review is only **Merge Anyway…** in the
