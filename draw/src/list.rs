@@ -10,6 +10,7 @@ pub type Color = u32;
 /// every client can paint.
 pub const MOST_ITEMS: usize = 20_000;
 pub const MOST_STEPS: usize = 400_000;
+pub const MOST_DASHES: f64 = 30_000.0;
 pub const WIDEST: f64 = 16_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,6 +88,29 @@ pub struct List {
     pub items: Vec<Item>,
 }
 
+/// How long a line along them is, at most: a curve is no longer than the way
+/// by its handles.
+fn length(steps: &[Step]) -> f64 {
+    let (mut first, mut now, mut long) = ((0.0, 0.0), (0.0, 0.0), 0.0);
+    for step in steps {
+        let (along, to) = match *step {
+            Step::Move(x, y) => {
+                first = (x, y);
+                now = first;
+                ([first; 2], first)
+            }
+            Step::Line(x, y) => ([now; 2], (x, y)),
+            Step::Curve(a, b, c, d, x, y) => ([(a, b), (c, d)], (x, y)),
+            Step::Close => ([now; 2], first),
+        };
+        for to in along.into_iter().chain([to]) {
+            long += (to.0 - now.0).hypot(to.1 - now.1);
+            now = to;
+        }
+    }
+    long
+}
+
 fn round(v: f64) -> Value {
     let v = (v * 100.0).round() / 100.0;
     if v.fract() == 0.0 { json!(v as i64) } else { json!(v) }
@@ -134,7 +158,7 @@ impl List {
     /// not more of them than it should.
     pub fn sound(&self) -> bool {
         let good = |v: f64| v.is_finite() && v.abs() < 1e6;
-        let mut steps = 0;
+        let (mut steps, mut dashes) = (0, 0.0);
         if !(self.width > 0.0 && self.height > 0.0 && self.width <= WIDEST && self.height <= WIDEST)
             || self.items.len() > MOST_ITEMS
         {
@@ -149,7 +173,13 @@ impl List {
                         Step::Curve(a, b, c, d, x, y) => [a, b, c, d, x, y].into_iter().all(good),
                         Step::Close => true,
                     })
-                    && paint.stroke.is_none_or(|s| good(s.width) && s.dash.is_none_or(|(a, b)| good(a) && good(b)))
+                    && paint.stroke.is_none_or(|s| {
+                        good(s.width)
+                            && s.dash.is_none_or(|(a, b)| {
+                                dashes += length(path) / (a + b);
+                                good(a) && good(b) && dashes <= MOST_DASHES
+                            })
+                    })
                     && holes.iter().all(|h| [h.x, h.y, h.width, h.height].into_iter().all(good))
             }
             Item::Word { x, y, size, turn, room, .. } => {

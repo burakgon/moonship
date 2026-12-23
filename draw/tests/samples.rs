@@ -154,6 +154,31 @@ fn the_words_of_a_label_are_drawn_as_they_are_meant() {
     assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
 
+/// Every dash takes a client as long as a line of its own: one finer than
+/// anyone sees leaves the line whole, and very many are too much.
+#[test]
+fn a_line_has_no_more_dashes_than_can_be_seen_and_painted() {
+    let links = |dash: &str, far: usize, many: usize| {
+        let ends = |name: &str| (0..many).map(|n| format!("{name}{n}")).collect::<Vec<_>>().join(" & ");
+        format!("%%{{init: {{\"flowchart\": {{\"rankSpacing\": {far}}}}}}}%%\nflowchart LR\n{} --> {}\nlinkStyle default stroke-dasharray:{dash}", ends("a"), ends("b"))
+    };
+    let dashes = |text: &str| -> Vec<String> {
+        let said = ask("diagram", text, true);
+        assert!(said["no"].is_null(), "{text}: {}", said["no"]);
+        said["items"].as_array().unwrap().iter().filter(|item| item["dash"].is_array()).map(|item| item["dash"].to_string()).collect()
+    };
+    assert_eq!(dashes(&links("6 3", 50, 3)), ["[6,3]"; 9]);
+    for fine in ["0.01 0.01", "0.004 0.004", "0.01 5", "5 0.01"] {
+        assert_eq!(dashes(&links(fine, 5_000, 12)), [""; 0], "{fine}");
+    }
+    assert_eq!(dashes("gantt\ndateFormat YYYY-MM-DD\ntodayMarker stroke-dasharray:0.01 0.01\nA :2026-12-01, 60d"), [""; 0]);
+    // Some twenty thousand of them, twice as many, and two million.
+    assert_eq!(dashes(&links("1 1", 5_000, 3)).len(), 9);
+    for (dash, far, many) in [("1 1", 10_000, 3), ("0.5 0.5", 15_000, 12)] {
+        assert_eq!(ask("diagram", &links(dash, far, many), true)["no"], "large", "{dash} over {far}");
+    }
+}
+
 /// Nothing hangs, ends the program or asks for more than there is: what is
 /// too much is said to be.
 #[test]

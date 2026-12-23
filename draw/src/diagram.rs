@@ -627,7 +627,8 @@ fn painted(p: &DrawPaint) -> Paint {
         stroke: p.stroke.filter(|s| s.width > 0.0 && s.color.alpha > 0.0).map(|s| Stroke {
             color: hex(s.color),
             width: s.width,
-            dash: s.dash.filter(|d| d[0] > 0.0 && d[1] > 0.0).map(|d| (d[0], d[1])),
+            // A line of dashes finer than anyone sees is a whole one.
+            dash: s.dash.filter(|d| d[0] >= 0.5 && d[1] >= 0.5).map(|d| (d[0], d[1])),
             round: false,
         }),
     }
