@@ -73,9 +73,8 @@ pub(crate) fn check_removed(args: &[&str]) -> Result<(), String> {
         ["move" | "link" | "github" | "github-state", ..] => Err(REMOVED.into()),
         ["find" | "replace" | "replace-undo", ..] => Err(FIND_REMOVED.into()),
         [command, ..] if command.starts_with("bot-") => Err(REMOVED.into()),
-        // A project's open pull requests are asked for by this word too, and
-        // “#” on the page of new work asks for the open issues alone.
-        ["issues", "pulls", ..] | ["issues", "list", _] => Ok(()),
+        // A project's open pull requests are asked for by this word too.
+        ["issues", "pulls", ..] => Ok(()),
         ["issues", ..] => Err(ISSUES_REMOVED.into()),
         _ => Ok(()),
     }

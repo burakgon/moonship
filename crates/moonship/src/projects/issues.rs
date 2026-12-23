@@ -1,39 +1,17 @@
 //! A project's repository on GitHub and the issue a workspace works on, and
 //! `issues pulls`: the open pull requests of a project, which this window and
 //! the devices of before ask for by that word.
-use super::github::{Github, Permit};
-use crate::chat::js::J;
 use std::path::Path;
 use std::time::Duration;
 
 pub(crate) const NO_REPO: &str = "This project has no GitHub repository among its remotes.";
-const FAILED: &str = "GitHub did not answer about its issues. Check this computer's connection and try again.";
-const UNREAD: &str = "GitHub gave an answer about its issues that could not be read.";
 
 /// What `issues VERB FOLDER …` answers, the folder any of a project's.
 pub(super) fn serve(args: &[&str]) -> Result<String, String> {
     match args {
         ["pulls", folder, options @ ..] => super::pull_list::list(folder, options),
-        ["list", folder] => open(folder),
         _ => Err(super::UNKNOWN.into()),
     }
-}
-
-/// The open issues that “#” on the page of new work offers, the last
-/// changed first, at most 50.
-fn open(folder: &str) -> Result<String, String> {
-    let _permit = Permit::acquire()?;
-    let gh = Github::connect(repository_of(folder)?)?;
-    let (owner, name) = gh.repo.split_once('/').unwrap_or_default();
-    let query = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){issues(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url}}}}";
-    let variables = J::obj().with("owner", owner).with("name", name);
-    let told = J::parse(&gh.graphql(&J::obj().with("query", query).with("variables", variables).text(), FAILED)?).ok_or(UNREAD)?;
-    if let Some(error) = told.arr("errors").first() {
-        let said: String = error.str("message").unwrap_or("it refused").chars().filter(|c| !c.is_control()).take(200).collect();
-        return Err(format!("GitHub said: {said}"));
-    }
-    let found = told.get("data").and_then(|data| data.get("repository")).and_then(|repository| repository.get("issues")).ok_or(UNREAD)?.arr("nodes");
-    Ok(J::obj().with("version", 1u64).with("issues", J::Arr(found.to_vec())).text())
 }
 
 /// The GitHub repository of a project's folder, by its remotes: upstream,

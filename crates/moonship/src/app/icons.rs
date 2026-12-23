@@ -51,9 +51,6 @@ pub enum Icon {
     Complete,
     /// What failed: a cross in a ring, as an end is a tick in one.
     Failed,
-    /// An issue of a repository, as GitHub draws an open one: a ring with a
-    /// dot at its middle, in the pen of the clock beside it.
-    Issue,
     Branch,
     Commit,
     PullRequest,
@@ -437,7 +434,6 @@ fn shape(icon: Icon) -> Vec<Part> {
         }
         Icon::Complete => vec![ring((8.0, 8.0), 5.7), line([(5.6, 8.2), (7.3, 9.9), (10.5, 6.2)])],
         Icon::Failed => vec![ring((8.0, 8.0), 5.7), line([(6.0, 6.0), (10.0, 10.0)]), line([(10.0, 6.0), (6.0, 10.0)])],
-        Icon::Issue => vec![ring((8.0, 8.0), 5.6), disc((8.0, 8.0), 1.25)],
         Icon::Branch => vec![
             ring((4.6, 3.9), 1.6),
             ring((4.6, 12.1), 1.6),
@@ -675,7 +671,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 82] = [
+    const ALL: [Icon; 81] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -700,7 +696,6 @@ mod tests {
         Icon::Problem,
         Icon::Complete,
         Icon::Failed,
-        Icon::Issue,
         Icon::Branch,
         Icon::Commit,
         Icon::PullRequest,

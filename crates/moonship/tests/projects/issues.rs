@@ -37,7 +37,8 @@ fn a_device_of_before_reads_that_the_issues_page_left_and_github_is_asked_nothin
     let folder = repo.to_str().unwrap();
     here.bridge_to(&there);
     for args in [
-        &["list", folder, "--state", "open", "--sort", "updated"][..],
+        &["list", folder][..],
+        &["list", folder, "--state", "open", "--sort", "updated"],
         &["view", folder, "41"],
         &["comment", folder, "41", "Seen."],
         &["close", folder, "41", "not-planned"],

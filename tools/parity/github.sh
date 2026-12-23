@@ -245,7 +245,7 @@ if "pullRequests(states:" in query:
 if "issues(states:OPEN" in query:
     say({"data": {"viewer": {"login": VIEWER}, "repository": {
         "assignableUsers": {"nodes": [{"login": login} for login in PEOPLE]}, "labels": labels(LABELS.get(repo, [])),
-        "issues": {"nodes": [{"number": n, "title": t, "url": f"https://github.com/{repo}/issues/{n}"} for n, t in ISSUES.get(repo, [])]}}}})
+        "issues": {"nodes": [{"number": n, "title": t} for n, t in ISSUES.get(repo, [])]}}}})
 
 # The tab of one pull request (0.31): its page, found by number or by its
 # branch, and what it shows beyond the page. team/Orbit#128 is whole, in

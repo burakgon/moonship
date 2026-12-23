@@ -1,22 +1,18 @@
 //! The Scheduled Tasks page on its main roads: a task made from its form
-//! and listed with its next run. A stand-in takes GitHub's place, and the
-//! clock of the tasks is off: nothing runs.
+//! and listed with its next run. The clock of the tasks is off: nothing
+//! runs.
 use super::*;
 
 /// ⌘Return as a keyboard here sends it: Ctrl+Return on Linux, as the
 /// buttons it stands for say there.
 const COMMAND_RETURN: &str = if cfg!(target_os = "linux") { "key down 24 40000 0d 0d 0d" } else { "key down 24 100000 0d 0d 0d" };
 
-/// Orbit, a Git project on GitHub with a Terminal in it, and the stand-in
-/// `gh` with its three issues.
+/// Orbit, a Git project with a Terminal in it.
 fn orbit(host: &Client) {
     let dir = host.0.join("Orbit");
     std::fs::create_dir_all(&dir).unwrap();
-    for args in [&["init", "-b", "main"][..], &["remote", "add", "origin", "https://github.com/shop-co/shop.git"]] {
-        let result = Command::new("git").args(args).current_dir(&dir).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
-        assert!(result.status.success(), "{result:?}");
-    }
-    install_in(host, "gh", include_str!("../projects/issues-gh"));
+    let made = Command::new("git").args(["init", "-b", "main"]).current_dir(&dir).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+    assert!(made.status.success(), "{made:?}");
     let out = host.command(&["open", "--", "cat"]).current_dir(dir).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("MOONSHIP_TASKS_CLOCK", "off").output().unwrap();
     assert!(out.status.success(), "{out:?}");
 }
@@ -94,24 +90,6 @@ fn a_new_task_is_saved_from_its_fields_with_the_keys_its_button_says() {
         see(&mut app, &format!("\ntasks row {name} "));
     }
     assert_eq!(host.ok(&["tasks", "list"]).matches(r#""words":"Review the commits since yesterday.""#).count(), 2);
-}
-
-/// The menu of "#" says what two keys do with an issue in it: Return links
-/// it to the work, and with ⌘, on Linux with Ctrl, it is opened on GitHub.
-#[test]
-fn an_issue_offered_for_its_number_is_opened_with_the_keys_the_menu_says() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("command 81");
-    see(&mut app, "\nnew-words ");
-    app.ask("commit Look at #41");
-    see(&mut app, " #41 Checkout button does nothing on Safari");
-    app.ask(COMMAND_RETURN);
-    until(|| app.ask("links").contains("https://github.com/shop-co/shop/issues/41"));
-    assert!(!app.scene().contains("\nnew-linked "), "{}", app.scene());
-    app.ask("key down 24 0 0d 0d 0d");
-    see(&mut app, "\nnew-linked issue ");
 }
 
 #[test]

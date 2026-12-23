@@ -12,7 +12,8 @@ use crate::app::{
 
 type Added = mpsc::Receiver<Result<Workspace, String>>;
 
-/// Said on a card that holds an issue's words, of the person's own.
+/// Said on a card that came back as its start failed, of what was written
+/// since.
 const KEPT_ASIDE: &str = "Your earlier draft is kept, and comes back once this one is started or left.";
 
 #[derive(Default)]
@@ -33,8 +34,8 @@ pub(super) struct Starting {
     /// and so does whether its agent opens as a chat.
     chosen: Option<String>,
     form: Option<bool>,
-    /// What was written before an issue's words took the card: it comes
-    /// back once that card is sent or left.
+    /// What was written when a card that could not be started came back: it
+    /// is there again once that card is sent or left.
     aside: Option<(String, Vec<String>, Option<String>)>,
     /// The profile whose sign-in a Return on it opened, signed out then.
     signing: Option<String>,
@@ -132,8 +133,7 @@ impl Starting {
         if self.unread.is_some() {
             return;
         }
-        // The person's words are kept, not an issue's over them.
-        // What is linked goes with them, as the page reads it back (0.31).
+        // What was put aside is kept: the card in its place has its own words.
         let words = match &self.aside {
             Some((aside, ..)) => aside.clone(),
             None => self.card.as_ref().map_or_else(|| self.draft.clone(), |card| card.composer.text().to_owned()),
@@ -281,7 +281,7 @@ impl Viewer {
             self.starting.draft = card.composer.text().to_owned();
             self.starting.chosen = card.chosen_by_hand();
             self.starting.form = card.form_chosen();
-            // An issue's card left: what was written before it is back.
+            // The card that came back is left: what was put aside is back.
             if let Some((draft, files, chosen)) = self.starting.aside.take() {
                 (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
             }
@@ -702,7 +702,7 @@ impl Viewer {
             return;
         }
         self.keep_open_as(view, card.form_chosen());
-        // An issue's card sent: what was written before it is back.
+        // The card that came back is sent: what was put aside is back.
         if let Some((draft, files, chosen)) = self.starting.aside.take() {
             (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
         }
