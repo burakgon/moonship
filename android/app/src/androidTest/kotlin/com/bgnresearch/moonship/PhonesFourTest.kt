@@ -17,7 +17,7 @@ import java.io.File
 import org.json.JSONObject
 import org.junit.Test
 
-/** The phones' round of 0.31 on Android, as drawn (`10f-phones.html`): the five tabs and More, a chat in words with its
+/** The phones' round of 0.31 on Android, as drawn (`10f-phones.html`): the places and More, a chat in words with its
  * waiting card and its plan's card, the tabs' sheet, the keys over the keyboard, Changes and the pull request whole, the task
  * form in its order, and on the inner screen the third column. Pictures only, with the sample host of the shots. */
 internal class PhonesFourTest : ProjectClient() {

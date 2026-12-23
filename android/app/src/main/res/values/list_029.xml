@@ -19,8 +19,6 @@
     <string name="list_hide_empty">Hide Workspaces Without Agents</string>
     <string name="list_restore">Restore</string>
     <string name="bell_read_all">Mark All Read</string>
-    <string name="bell_all_read">All read.</string>
-    <string name="bell_none">Nothing has happened yet.</string>
     <string name="bell_mark_unread">Mark as Unread</string>
     <string name="bell_mark_read">Mark as Read</string>
     <string name="pull_mark">Pull request %1$d</string>

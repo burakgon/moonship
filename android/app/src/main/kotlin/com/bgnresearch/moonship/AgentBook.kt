@@ -28,7 +28,6 @@ internal data class ModelPick(val id: String = "", val effort: String = "") {
 /** A draft belongs to the question or last turn the author actually saw.
  * A new message or clarification requires a new review before sending. */
 internal class AgentDraft(val recovery: DraftWriter? = null) {
-    val references = FileReferences()
     var input by mutableStateOf(TextFieldState())
         private set
     val text get() = input.text.toString()
@@ -131,7 +130,6 @@ internal class AgentDraft(val recovery: DraftWriter? = null) {
         start = false
         task = false
         input = TextFieldState()
-        references.items.clear()
         bind(null)
         recovery?.schedule(DraftBody(""), immediate = true)
     }

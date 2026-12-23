@@ -1,42 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Scheduled tasks (0.29, part tasks), as the window's page says them. -->
-    <string name="tasks_title">Scheduled Tasks</string>
-    <string name="tasks_refresh">Read Again</string>
-    <string name="tasks_none">No scheduled tasks yet</string>
-    <string name="tasks_about">A scheduled task tells an agent the same words on a clock: every morning, on weekdays, once a month or as a cron line says. Each run starts a new workspace, or goes on in one conversation, on the computer you choose, even with every window closed.</string>
-    <string name="tasks_no_computer">Connect to a computer to see its scheduled tasks.</string>
-    <string name="tasks_older">Update Moonship on that computer to use Scheduled Tasks there.</string>
-    <string name="task_switch">Switched on</string>
-    <string name="task_running_now">Running now</string>
     <string name="task_off">Off</string>
-    <string name="task_next_short">Next %1$s</string>
     <string name="task_no_more">No more runs</string>
-    <string name="task_in_folder">In the folder itself</string>
     <string name="task_made_waiting">Made by %1$s. Switch it on to let it run.</string>
     <string name="task_maker_none">a program</string>
     <string name="task_made_on">%1$s: its agent asks first at most</string>
     <string name="task_reading">Reading…</string>
-    <string name="task_gone">This task is no longer there.</string>
-    <string name="task_label_made_by">Made By</string>
     <string name="task_label_next">Next</string>
     <string name="task_label_when">When</string>
-    <string name="task_label_says">Says</string>
     <string name="task_label_where">Where</string>
     <string name="task_label_agent">Agent</string>
-    <string name="task_label_runs_with">Runs With</string>
-    <string name="task_label_unattended">Unattended</string>
     <string name="task_label_check">Check First</string>
-    <string name="task_label_limits">Limits</string>
-    <string name="task_label_sleep">After Sleep</string>
-    <string name="task_next_words">%1$s (%2$s)</string>
     <string name="task_not_in_git">This folder is not in Git: each run works on your only copy.</string>
-    <string name="task_place_conversation">A new message each run in “%1$s” of %2$s</string>
     <string name="task_a_conversation">a conversation</string>
-    <string name="task_its_agent">its agent</string>
-    <string name="task_place_folder">In the folder of %1$s itself, each run</string>
-    <string name="task_place_branch">A new workspace of %1$s each run, from %2$s</string>
-    <string name="task_place_new">A new workspace of %1$s each run</string>
     <string name="task_runs_with">Runs with what that conversation has when the time comes</string>
     <string name="task_runs_with_unread">%1$s; what it has now could not be read.</string>
     <string name="task_runs_with_closed">%1$s. It is closed now, and opens as its agent\'s own settings say.</string>
@@ -57,43 +34,24 @@
     <string name="task_own_home">This profile has its own home, %1$s: what the agent may do there is decided by that home\'s own settings, which Moonship does not read.</string>
     <string name="task_own_program">This profile has its own program, %1$s: what the agent may do there is decided by that program\'s own settings, which Moonship does not read.</string>
     <string name="task_own_both">This profile has its own home, %1$s, and its own program, %2$s: what the agent may do there is decided by their own settings, which Moonship does not read.</string>
-    <string name="task_settings_apply">The agent\'s own settings and the repository\'s settings for it still apply: what they allow, it does without asking.</string>
-    <string name="task_check">Runs only where this ends with 0: %1$s</string>
-    <string name="task_limit_none">No time limit</string>
-    <string name="task_limit_after">Stopped after %1$s</string>
-    <string name="task_limits">%1$s; %2$s</string>
-    <string name="task_overlap_skip">if the last run still goes: skip this run</string>
-    <string name="task_overlap_queue">if the last run still goes: run it after</string>
-    <string name="task_overlap_stop">if the last run still goes: stop the last run</string>
-    <string name="task_sleep_catch">A time missed while asleep runs once at wake</string>
-    <string name="task_sleep_note">A time missed while asleep is noted, not run</string>
     <string name="task_run_now">Run Now</string>
     <string name="task_stop_run">Stop Run</string>
     <string name="task_duplicate">Duplicate</string>
     <string name="task_delete">Delete…</string>
-    <string name="task_delete_title">Delete this task?</string>
-    <string name="task_delete_question">Delete “%1$s”? Its history goes; the workspaces its runs made stay.</string>
     <string name="task_delete_yes">Delete</string>
     <string name="task_starts">It starts in a moment.</string>
     <string name="task_history">History</string>
     <string name="task_no_runs">No runs yet.</string>
-    <string name="task_press_open">Press to open its conversation.</string>
     <string name="task_words_wait">Its words wait in the conversation\'s queue.</string>
-    <string name="task_ran_with">Ran with %1$s. %2$s</string>
-    <string name="task_ran_with_alone">Ran with %1$s.</string>
     <string name="task_end_running">Running</string>
-    <string name="task_end_asking">Waiting for You</string>
     <string name="task_end_done">Done</string>
-    <string name="task_end_quiet">Done, Nothing to Say</string>
     <string name="task_end_failed">Failed</string>
     <string name="task_end_stopped">Stopped</string>
     <string name="task_end_skipped">Skipped</string>
     <string name="task_end_missed">Missed</string>
-    <string name="task_end_paused">Paused</string>
     <string name="task_how_now">Run Now</string>
     <string name="task_how_late">Caught up</string>
     <string name="task_how_queued">After the last</string>
-    <string name="task_when_once">Once: %1$s</string>
     <string name="task_every_minute">Every minute</string>
     <string name="task_every_hour">Every hour</string>
     <plurals name="task_every_minutes">
@@ -128,44 +86,9 @@
     <string name="task_today_at">Today at %1$s</string>
     <string name="task_tomorrow_at">Tomorrow at %1$s</string>
     <string name="task_yesterday_at">Yesterday at %1$s</string>
-    <string name="task_on_at">On %1$s at %2$s</string>
     <string name="task_pattern_day" translatable="false">EEEE</string>
     <string name="task_pattern_date">EEEE d MMMM</string>
     <string name="task_pattern_year" translatable="false">d MMMM yyyy</string>
-    <string name="task_pattern_short" translatable="false">d MMM</string>
-    <string name="task_pattern_short_year" translatable="false">d MMM yyyy</string>
-    <string name="task_short_today">Today %1$s</string>
-    <string name="task_short_tomorrow">Tomorrow %1$s</string>
-    <string name="task_in_a_moment">in a moment</string>
-    <string name="task_just_now">just now</string>
-    <plurals name="task_in_minutes">
-        <item quantity="one">in 1 minute</item>
-        <item quantity="other">in %d minutes</item>
-    </plurals>
-    <plurals name="task_in_hours">
-        <item quantity="one">in 1 hour</item>
-        <item quantity="other">in %d hours</item>
-    </plurals>
-    <plurals name="task_in_days">
-        <item quantity="one">in 1 day</item>
-        <item quantity="other">in %d days</item>
-    </plurals>
-    <plurals name="task_minutes_ago">
-        <item quantity="one">1 minute ago</item>
-        <item quantity="other">%d minutes ago</item>
-    </plurals>
-    <plurals name="task_hours_ago">
-        <item quantity="one">1 hour ago</item>
-        <item quantity="other">%d hours ago</item>
-    </plurals>
-    <plurals name="task_days_ago">
-        <item quantity="one">1 day ago</item>
-        <item quantity="other">%d days ago</item>
-    </plurals>
-    <plurals name="task_seconds">
-        <item quantity="one">1 second</item>
-        <item quantity="other">%d seconds</item>
-    </plurals>
     <plurals name="task_minutes">
         <item quantity="one">1 minute</item>
         <item quantity="other">%d minutes</item>

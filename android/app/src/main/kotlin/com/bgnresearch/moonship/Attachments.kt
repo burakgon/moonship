@@ -3,8 +3,6 @@ package com.bgnresearch.moonship
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.compose.runtime.mutableStateListOf
-import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Shell
@@ -135,31 +133,12 @@ internal class Attachment private constructor(
 internal data class FileReference(val path: String, val name: String = path.substringAfterLast('/')) {
     val quoted = Shell.pathForPaste(path)
     fun addTo(text: String) = text + (if (text.lastOrNull()?.isWhitespace() == false) " " else "") + quoted + " "
-    fun uniqueIn(text: String) = text.indexOf(quoted).let { it >= 0 && text.indexOf(quoted, it + 1) < 0 }
-    fun removeFrom(text: String): String {
-        if (!uniqueIn(text)) return text
-        val at = text.indexOf(quoted)
-        val end = at + quoted.length
-        return text.removeRange(at, if (text.getOrNull(end) == ' ') end + 1 else end)
-    }
-}
-
-/** The strings in the editor are the source of truth. Chips only provide a
- * shortcut to remove one unchanged, unambiguous uploaded path. */
-internal class FileReferences {
-    val items = mutableStateListOf<FileReference>()
-    fun add(value: FileReference) {
-        items.removeAll { it.path == value.path }
-        items.add(value)
-        if (items.size > 32) items.removeAt(0)
-    }
 }
 
 /** Pin the actual editor, account, connection and pending question before
  * opening a picker or a voice dialog. Changing panes can never redirect it. */
 internal class DraftDestination private constructor(
-    val host: Computer, val label: String, private val references: FileReferences,
-    private val check: () -> Boolean, private val read: () -> String, private val write: (String) -> Unit,
+    val host: Computer, val label: String, private val check: () -> Boolean, private val read: () -> String, private val write: (String) -> Unit,
     private val max: Int,
 ) {
     private val token = host.connectionId
@@ -178,11 +157,7 @@ internal class DraftDestination private constructor(
         return null
     }
 
-    fun add(value: FileReference): Int? {
-        val problem = append(value::addTo)
-        if (problem == null) references.add(value)
-        return problem
-    }
+    fun add(value: FileReference): Int? = append(value::addTo)
 
     fun insert(text: String): Int? = append { before ->
         before + (if (before.lastOrNull()?.isWhitespace() == false) " " else "") + text
@@ -193,7 +168,7 @@ internal class DraftDestination private constructor(
          * and where the terminal takes nothing now it waits there: the file has been sent already. */
         fun terminal(target: Target): DraftDestination {
             val session = target.session
-            return DraftDestination(target.host, session.facts.label + " · #${target.id}", FileReferences(), { target.selected },
+            return DraftDestination(target.host, session.facts.label + " · #${target.id}", { target.selected },
                 { if (session.composing) session.draft else "" }, { if (session.composing) session.draft = it else session.put(it) }, PASTE_LIMIT)
         }
     }

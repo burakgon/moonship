@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- The window's five places, what stands beside a list before a row is chosen, and the line that closes a tab. -->
+    <!-- The window's places, what stands beside a list before a row is chosen, and the line that closes a tab. -->
     <string name="frame_more">More</string>
     <string name="frame_unread" tools:ignore="PluralsCandidate">%1$s, %2$d unread</string>
     <string name="frame_choose_task">Choose a task</string>

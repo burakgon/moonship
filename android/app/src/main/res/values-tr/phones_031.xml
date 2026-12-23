@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 0.31: the five tabs, the list's head and More (road-0310, drawing 10f-phones). -->
+    <!-- The places, the list's head and More. -->
     <string name="tab_agents">Ajanlar</string>
     <string name="tab_inbox">Gelen</string>
     <string name="tab_tasks">Görevler</string>
     <string name="list_all_computers">Tüm Bilgisayarlar</string>
     <string name="add_computer_menu">Bilgisayar Ekle…</string>
-    <string name="list_new">Yeni</string>
-    <string name="inbox_older">Bildirimler Moonship 0.29 ya da sonrası olan bir bilgisayardan gelir. Burada görmek için oradaki Moonship’i güncelleyin.</string>
     <string name="more_places">Yerler</string>
     <string name="more_pulls">Pull request’ler</string>
     <string name="more_needs_you">%1$d sizi bekliyor</string>
@@ -26,7 +24,6 @@
         <item quantity="one">1 çalışma alanı</item>
         <item quantity="other">%d çalışma alanı</item>
     </plurals>
-    <!-- The plan's card in a chat (0.31). -->
     <!-- The chat's field (0.31). -->
     <string name="queue_edit">Düzenle</string>
     <string name="chat_fork_word">Çatalla</string>
@@ -90,16 +87,6 @@
     <string name="pull_reply_hint">Yanıt…</string>
     <string name="pull_reply">Cevapla</string>
     <!-- The task form in the drawn order (0.31). -->
-    <string name="task_where_who">Nerede ve kim</string>
-    <string name="task_more_options">Daha fazla seçenek: izin, yalnızca bir komut başarılıysa çalış, süre sınırı, uykudayken kaçırılan</string>
-    <string name="task_check_succeeds">Yalnızca bu komut başarılı olursa çalışır</string>
-    <string name="task_make_short">Kaydet</string>
-    <string name="task_last_done">Son: bitti</string>
-    <string name="task_last_failed">Son: başarısız</string>
-    <string name="task_last_stopped">Son: durduruldu</string>
-    <string name="task_last_missed">Son: kaçırıldı</string>
-    <string name="task_last_skipped">Son: atlandı</string>
-    <string name="task_last_asks">Son: sizi bekliyor</string>
     <string name="new_workspace_title">Yeni Çalışma Alanı</string>
     <string name="pair_another_way">Başka Yolla Bağlan (SSH)…</string>
     <string name="start_recent">Ya da yakın tarihli bir konuşmayla sürdürün</string>

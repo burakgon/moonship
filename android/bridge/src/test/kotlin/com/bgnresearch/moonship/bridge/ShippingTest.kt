@@ -85,11 +85,9 @@ class ShippingTest {
         assertEquals("merge", git.operation)
         assertEquals(listOf("README.md", "src/draw.rs"), git.unresolved)
         assertEquals("deleted-by-them", git.kind("README.md"))
-        assertFalse(conflictHas(git.kind("README.md"), theirs = true))
         // A row that is not whole, or names what this version does not know, is left out and the others stay.
         assertEquals(listOf("gone.rs"), git.settled.map { it.path })
         assertTrue(git.settled("gone.rs")!!.undo)
-        assertEquals("main", status.baseName.ifEmpty { "main" })
         // As a lab Core of 0.29 answers: a merge stopped at a file both sides added, and a branch that was rewritten.
         val torn = client("""{"version":1,"workspace":"w1","git":true,"branch":"ms/resolve-the-conflicts","head":"362007da48","base":"main","files":1,"added":4,"removed":0,"linesComplete":true,"ahead":0,"published":false,"remote":"","target":"","repo":"","refresh":false,"checked":false,"pr":null,"next":"none","reason":"Finish the current Git operation in Terminal first.","changes":[{"path":"draw.rs","from":"","status":"U","staged":false,"unstaged":true,"added":4,"removed":0}],"commits":{"key":"63437ba11320c57fee54ffa1909f1371b4b0056f65c04538dcc05e40f6733356","list":[{"key":"57df4cc3cdfe8e8ed42a2860cef3383a96e28ea529028609d8cff35126c220b7","subject":"Give the moons a README","time":1797655720}],"more":false,"added":6,"removed":0},"behind":0,"baseNew":0,"baseFrom":"","rewritten":false,"paused":{"operation":"merge","onto":"origin/moons","branch":"ms/resolve-the-conflicts","at":0,"of":0,"conflicts":["draw.rs"],"unresolved":["draw.rs"],"kinds":["both-added"],"settled":[]},"step":"none","why":"1 file is in conflict.","kept":null,"recent":[]}""").status("w1")!!
         assertEquals(listOf("draw.rs"), torn.paused!!.unresolved)

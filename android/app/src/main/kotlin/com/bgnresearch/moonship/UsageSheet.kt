@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,10 +37,6 @@ internal object UsageList {
     fun shown(profiles: List<AgentProfile>, plans: Map<String, PlanReading>): List<AgentProfile> =
         readings(profiles).filter { plans[it.usageOf]?.let { reading -> reading.problem == null && reading.windows.isNotEmpty() } == true }
 
-    /** The heading's rings: of the profiles shown, the first four. */
-    fun rings(profiles: List<AgentProfile>, plans: Map<String, PlanReading>): List<AgentProfile> =
-        shown(profiles, plans).filter { plans[it.usageOf]?.shown != null }.take(4)
-
     /** One quiet sentence for the profiles left out that can say why: one signed out, one on its own key. */
     fun leftOut(profiles: List<AgentProfile>, plans: Map<String, PlanReading>, words: Words): String =
         readings(profiles).mapNotNull { profile ->
@@ -55,28 +50,6 @@ internal object UsageList {
 
     /** When the oldest of the readings shown was read: the age the sheet says is never younger than any of them. */
     fun read(shown: List<AgentProfile>, plans: Map<String, PlanReading>): Long? = shown.mapNotNull { plans[it.usageOf]?.read }.minOrNull()
-}
-
-/** The rings in a computer's heading: one for each profile whose plan has a reading, in a capsule that opens its Usage sheet.
- * Nothing where none has one, or the computer is not connected. */
-@Composable
-internal fun HeadingRings(host: Computer, open: Boolean, press: () -> Unit) {
-    val profiles = host.agentProfiles ?: return
-    if (!host.online) return
-    val rings = UsageList.rings(profiles, host.plans)
-    if (rings.isEmpty()) return
-    val say = appWords()
-    val label = t(R.string.usage)
-    val value = rings.joinToString("; ") { listOf(it.title, PlanWords.row(host.reading(it), say)?.first.orEmpty()).joinToString(", ") }
-    Row(Modifier.heightIn(min = 34.dp).clip(CircleShape).background(if (open) ink.group else androidx.compose.ui.graphics.Color.Transparent)
-        .clickable(role = Role.Button, onClick = press)
-        .semantics(mergeDescendants = true) {
-            contentDescription = label
-            stateDescription = value
-        }.testTag("usage-rings").padding(start = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        for (profile in rings) PlanRing(host.planLeft(profile, say), 15.dp)
-    }
 }
 
 /** Usage: every profile of a computer with what each window of its plan has left, how old that is, and a way to ask anew. */

@@ -23,7 +23,6 @@ internal class VisualDestination private constructor(val target: Target) {
         if (next.toByteArray().size > AgentMessage.MAX_BYTES || '\u0000' in next) throw LinkException(Failure.Overflow)
         draft.task = false
         draft.change(next)
-        if (attachment != null) draft.references.add(attachment)
         fleet.composeFor(source)
     }
 

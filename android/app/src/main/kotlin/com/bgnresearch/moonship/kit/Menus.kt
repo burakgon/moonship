@@ -10,12 +10,6 @@ import androidx.compose.ui.unit.dp
 /** One thing a long press offers: in its menu, and to TalkBack as an action of what was pressed. */
 internal class Offer(val text: Int, val tag: String, val icon: G? = null, val danger: Boolean = false, val run: () -> Unit)
 
-/** A tab's own menu, wherever it is pressed long: on the tab, and on its row in the list. */
-internal fun tabOffers(rename: () -> Unit, close: () -> Unit) = listOf(
-    Offer(R.string.tab_rename_now, "tab-rename", G.Pencil, run = rename),
-    Offer(R.string.tab_close_now, "tab-close", G.X, danger = true, run = close),
-)
-
 @Composable
 internal fun Offers(offers: List<Offer>, dismiss: () -> Unit) {
     for (offer in offers) {

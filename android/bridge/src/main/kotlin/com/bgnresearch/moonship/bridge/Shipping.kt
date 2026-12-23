@@ -39,8 +39,6 @@ data class ShipStatus(
     /** What of the repository's own runs programs, such as its hooks; none where it has no such thing, or a computer does not say (0.29). */
     val programs: OwnPrograms? = null,
 ) {
-    /** The branch it started from, as a person calls it. */
-    val baseName get() = base.ifEmpty { baseFrom.substringAfterLast('/') }
     /** Something for Changes to show: files, commits to push or to pull, a pull request, or a Git operation that waits. */
     val anything get() = files > 0 || ahead > 0 || behind > 0 || rewritten || pr != null || paused != null
 
@@ -106,14 +104,6 @@ data class GitPaused(
 
     fun kind(path: String) = conflicts.indexOf(path).takeIf { it >= 0 }?.let { kinds.getOrNull(it) } ?: "both-changed"
     fun settled(path: String) = settled.firstOrNull { it.path == path }
-}
-
-/** Whether a side of a conflict has a text of the file: Git's ours, or theirs. */
-fun conflictHas(kind: String, theirs: Boolean) = when (kind) {
-    "both-deleted" -> false
-    "added-by-us", "deleted-by-them" -> !theirs
-    "added-by-them", "deleted-by-us" -> theirs
-    else -> true
 }
 
 /** A preview of one of 0.29's Git steps: its [key] binds the yes to the branch as the preview found it. */

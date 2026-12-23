@@ -4,15 +4,12 @@
     <string name="space_done">Done</string>
     <string name="space_failed">Failed</string>
     <string name="space_waiting">Waiting for you</string>
-    <string name="tab_close_now">Close tab</string>
-    <string name="tab_rename_now">Rename tab…</string>
     <string name="space_send">Send to agent</string>
     <string name="space_updated">The workspace changed. Review it again.</string>
     <string name="space_find">Find</string>
     <string name="space_screens">Screens</string>
     <string name="space_question">There’s a question for you</string>
     <string name="online">Connected</string>
-    <string name="rename_title">Rename workspace</string>
     <string name="space_ended">Ended</string>
     <plurals name="file_count">
         <item quantity="one">%1$d file</item>

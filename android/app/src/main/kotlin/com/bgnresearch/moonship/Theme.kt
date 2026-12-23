@@ -347,16 +347,6 @@ internal fun Secret(
 }
 
 @Composable
-internal fun RangeControl(
-    value: Float, change: (Float) -> Unit, modifier: Modifier = Modifier,
-    bounds: ClosedFloatingPointRange<Float> = 0f..1f,
-) {
-    val state = rememberSliderState(value, trackRange = bounds)
-    state.value = value
-    Slider(state, change, modifier)
-}
-
-@Composable
 internal fun ErrorNote(message: String?, retry: (() -> Unit)? = null) {
     if (message.isNullOrBlank()) return
     val shape = RoundedCornerShape(16.dp)

@@ -5,7 +5,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.pluralStringResource
 import com.bgnresearch.moonship.bridge.AgentProgram
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -321,19 +320,4 @@ internal fun ownSettings(home: String, program: String): String? = when {
     home.isNotBlank() -> t(R.string.task_own_home, visibleText(home))
     program.isNotBlank() -> t(R.string.task_own_program, visibleText(program))
     else -> null
-}
-
-/** How long from now, or how long ago: "in 12 minutes", "3 hours ago". */
-@Composable
-internal fun fromNow(at: Long, now: Long): String {
-    val span = kotlin.math.abs(at - now)
-    val ahead = at >= now
-    if (span < 60) return t(if (ahead) R.string.task_in_a_moment else R.string.task_just_now)
-    val (plural, n) = when {
-        span < 3600 -> (if (ahead) R.plurals.task_in_minutes else R.plurals.task_minutes_ago) to span / 60
-        span < 86_400 -> (if (ahead) R.plurals.task_in_hours else R.plurals.task_hours_ago) to span / 3600
-        else -> (if (ahead) R.plurals.task_in_days else R.plurals.task_days_ago) to span / 86_400
-    }
-    val count = n.coerceAtMost(99_999).toInt()
-    return pluralStringResource(plural, count, count)
 }

@@ -37,13 +37,6 @@ class UsageListTest {
         assertEquals(listOf("claude", "claude@work", "codex"), UsageList.shown(profiles, plans).map { it.id })
     }
 
-    @Test fun theHeadingRingsTheFirstFourReadingsWithWindowsAndNoneWithAProblem() {
-        assertEquals(listOf("claude", "claude@work", "codex"), UsageList.rings(profiles, plans).map { it.id })
-        val many = (1..6).map { AgentProfile("claude@p$it", "claude", "Claude Code · P$it", "P$it") }
-        assertEquals(4, UsageList.rings(many, many.associate { it.id to week(10.0) }).size)
-        assertEquals(emptyList<AgentProfile>(), UsageList.rings(profiles, emptyMap()))
-    }
-
     @Test fun theLeftOutSayWhyInOneQuietSentence() {
         assertEquals("Antigravity is not signed in. Pi runs on its own key.", UsageList.leftOut(profiles, plans, english))
         assertEquals("", UsageList.leftOut(profiles.take(4), plans, english))

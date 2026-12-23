@@ -4,15 +4,12 @@
     <string name="space_done">Bitti</string>
     <string name="space_failed">Başarısız</string>
     <string name="space_waiting">Sizi bekliyor</string>
-    <string name="tab_close_now">Sekmeyi kapat</string>
-    <string name="tab_rename_now">Sekmeyi yeniden adlandır…</string>
     <string name="space_send">Ajana gönder</string>
     <string name="space_updated">Çalışma alanı değişti. Tekrar gözden geçirin.</string>
     <string name="space_find">Bul</string>
     <string name="space_screens">Ekranlar</string>
     <string name="space_question">Size bir sorusu var</string>
     <string name="online">Bağlı</string>
-    <string name="rename_title">Çalışma alanını yeniden adlandır</string>
     <string name="space_ended">Bitti</string>
     <plurals name="file_count">
         <item quantity="one">%1$d dosya</item>

@@ -7,7 +7,6 @@
     <string name="attach_upload">Upload and add path</string>
     <string name="attach_destination">Upload to %1$s as %2$s</string>
     <string name="attach_where">The file stays in ~/.moonship-uploads. Only its quoted path goes into your draft for %1$s.</string>
-    <string name="attach_remove">Remove %1$s from draft</string>
     <string name="attach_oversize">Choose a file up to 64 MB.</string>
     <string name="attach_long">There isn’t enough room in this draft. Shorten it and try again.</string>
     <string name="attach_agent">Add path to agent draft</string>

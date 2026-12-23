@@ -35,18 +35,13 @@ class AttachmentTest {
         assertEquals(Failure.CannotRead, error.failure)
     }
 
-    @Test fun shellQuotesRemainVisibleAndRemovingAnAttachmentLeavesTheMessage() {
+    @Test fun aPathStandsInTheMessageAsAShellReadsIt() {
         val path = "/home/review/önder's file $(date) .png"
         val link = FileReference(path)
         val changed = link.addTo("Look at")
         assertEquals("Look at " + Shell.pathForPaste(path) + " ", changed)
         assertTrue(changed.contains("'\\''"))
-        assertEquals("Look at this first", link.removeFrom(changed + "this first"))
-        assertEquals("", link.removeFrom(link.addTo("")))
         assertEquals("Look at\n" + link.quoted + " ", link.addTo("Look at\n"))
-        val ambiguous = changed + changed
-        assertFalse(link.uniqueIn(ambiguous))
-        assertEquals(ambiguous, link.removeFrom(ambiguous))
         assertThrows(LinkException::class.java) { FileReference("/home/test\nsecond command") }
         assertThrows(LinkException::class.java) { FileReference("/home/file\u202Etxt") }
     }

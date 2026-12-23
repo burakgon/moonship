@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
@@ -22,33 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Failure
 import kotlinx.coroutines.*
-
-@Composable
-internal fun References(
-    links: FileReferences, text: String, enabled: Boolean, onChange: (String) -> Unit,
-) {
-    if (links.items.isEmpty()) return
-    val current = remember(links, text, links.items.toList()) { links.items.filter { it.uniqueIn(text) } }
-    if (current.isEmpty()) return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((index, item) in current.withIndex()) Row(
-            Modifier.clip(RoundedCornerShape(15.dp)).background(ink.tint.copy(alpha = 0.08f)).padding(start = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Glyph(G.Paperclip, size = 16.dp)
-            Text(item.name, Modifier.widthIn(max = 170.dp).padding(start = 7.dp), color = ink.tint, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            Tool(G.X, t(R.string.attach_remove, item.name), Modifier.testTag("remove-file-$index"), enabled = enabled) {
-                onChange(item.removeFrom(text))
-                links.items.remove(item)
-            }
-        }
-    }
-}
 
 internal enum class AttachStart { Photo, File }
 

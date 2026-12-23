@@ -137,14 +137,12 @@ internal class FileBrowser private constructor(
             return
         }
         val draft = terminal.agent
-        val reference = FileReference(path)
-        val updated = reference.addTo(draft.text)
+        val updated = FileReference(path).addTo(draft.text)
         if (updated.toByteArray().size > com.bgnresearch.moonship.bridge.AgentMessage.MAX_BYTES) {
             problem = R.string.attach_long
             return
         }
         draft.change(updated)
-        draft.references.add(reference)
         uploaded = null
         fleet.composeFor(terminal)
     }

@@ -19,8 +19,6 @@
     <string name="list_hide_empty">Ajanı Olmayan Çalışma Alanlarını Gizle</string>
     <string name="list_restore">Geri Getir</string>
     <string name="bell_read_all">Tümünü Okundu İşaretle</string>
-    <string name="bell_all_read">Tümü okundu.</string>
-    <string name="bell_none">Henüz bir şey olmadı.</string>
     <string name="bell_mark_unread">Okunmadı Olarak İşaretle</string>
     <string name="bell_mark_read">Okundu Olarak İşaretle</string>
     <string name="pull_mark">Pull request %1$d</string>

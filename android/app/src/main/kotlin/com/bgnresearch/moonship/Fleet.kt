@@ -503,7 +503,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         connectivity?.unregisterNetworkCallback(listener)
         app.unregisterReceiver(battery)
         stacks.drop { true }
-        (taskList as? Closeable)?.close()
+        taskList?.close()
         saved.forEach { it.close() }
     }
 

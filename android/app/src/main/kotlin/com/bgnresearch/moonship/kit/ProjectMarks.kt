@@ -2,7 +2,6 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -14,8 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -76,25 +73,6 @@ internal fun Tile(project: String, hue: Int, size: Dp = 38.dp, mark: String = ""
         contentAlignment = Alignment.Center) {
         Text(mark.ifEmpty { letters(project) }, color = text, maxLines = 1, fontSize = small, lineHeight = small,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
-    }
-}
-
-@Composable
-internal fun SessionMark(session: Session, size: Dp = 20.dp, quiet: Boolean = false) = SignalMark(session.signal, size, quiet)
-
-/** The sign of what an agent is doing, as the app has it everywhere. */
-@Composable
-internal fun SignalMark(signal: Signal, size: Dp = 20.dp, quiet: Boolean = false) {
-    val description = if (signal == Signal.None) null else t(signal.label)
-    val mark = Modifier.semantics { if (description != null) contentDescription = description }
-    when (signal) {
-        // A plan's stop is no failure: the clock, in the warning's ink, as the window marks it.
-        Signal.Plan, Signal.PlanNeedsYou -> Glyph(G.Clock3, mark, ink.warning, size)
-        Signal.Failed -> Sign(S.Failed, mark, ink.danger, size)
-        Signal.Working -> WorkSign(mark, size)
-        Signal.Waiting -> AskSign(mark, size)
-        Signal.Done -> Sign(S.Check, mark, ink.good, size)
-        Signal.None -> if (quiet) Spacer(Modifier.size(size))
     }
 }
 
