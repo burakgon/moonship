@@ -7,6 +7,7 @@ import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.Notice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -26,11 +27,14 @@ internal val List<String>.openChat get() = firstOrNull().orEmpty().startsWith("c
 /** Opens [words] in the workspace of [session]: one of its tabs where the computer lists the workspace, else in its folder. Where no tab
  * is open it is where a Terminal of that computer opens by itself. */
 internal suspend fun Computer.openWords(words: List<String>, session: Session?): Int {
-    val workspace = session?.let { projects.listing.workspace(it.id) }?.takeIf { it.id.isNotEmpty() }
-    val reply = answerTo(workspace?.let { Request.workspaceProgram(it.id, words, it.folder) }
-        ?: Request.open(words, session?.workspaceFolder.orEmpty()))
-    return (reply as? Reply.Opened)?.id ?: throw LinkException(Failure.Invalid)
+    val workspace = session?.let { projects.listing.workspace(it.id) }
+    return if (workspace != null) openWords(words, workspace) else opened(Request.open(words, session?.workspaceFolder.orEmpty()))
 }
+
+/** The same in the workspace given, whose folder others may have too. */
+internal suspend fun Computer.openWords(words: List<String>, workspace: WorkspaceInfo): Int = opened(projects.listing.opening(words, workspace))
+
+private suspend fun Computer.opened(asked: Request): Int = (answerTo(asked) as? Reply.Opened)?.id ?: throw LinkException(Failure.Invalid)
 
 /** The same for an agent of a computer of before profiles in its Terminal, as it always was started there. */
 internal suspend fun Computer.openEarlier(program: AgentProgram, session: Session?): Int =

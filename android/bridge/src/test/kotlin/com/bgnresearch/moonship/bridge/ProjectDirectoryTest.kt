@@ -27,6 +27,23 @@ class ProjectDirectoryTest {
         assertEquals("one", snapshot.workspace(14)?.id)
     }
 
+    /** New work in a project's own folder has a row there with the same folder: by that alone a tab opened from it came under the project's. */
+    @Test fun aNewTabOpensInTheRowItWasAskedFromWhereTwoHaveOneFolder() {
+        fun row(id: String, terminal: Int) = WorkspaceInfo(id, "orbit", "/w/orbit", id, "/w/orbit", "main", listOf(terminal), shared = true)
+        val rows = listOf(row("orbit", 1), row("measure", 2))
+        val words = listOf("chat:claude@work", "--model", "opus")
+        fun asked(listing: ProjectListing, terminal: Int) = listing.opening(words, listing.workspace(terminal)!!).frame.toList()
+        val listing = ProjectListing(rows, sharedWorkspaces = true, profiles = emptyList())
+        assertEquals(Request.workspaceProgram("measure", words, "/w/orbit").frame.toList(), asked(listing, 2))
+        assertEquals(Request.workspaceProgram("orbit", words, "/w/orbit").frame.toList(), asked(listing, 1))
+        // The row by its id, then the words, the folder and no variables, as a tab asked for by its folder says them.
+        val byFolder = Request.open(words, "/w/orbit").frame.toList()
+        assertEquals(byFolder.drop(6), asked(listing, 2).drop(6 + 4 + "measure".length))
+        // One of before keeps one row to a folder, or finds an agent outside its PATH only so; and what it lists by itself has no id.
+        for (older in listOf(ProjectListing(rows, profiles = emptyList()), ProjectListing(rows, sharedWorkspaces = true),
+            ProjectListing(listOf(row("", 2)), sharedWorkspaces = true, profiles = emptyList()))) assertEquals(byFolder, asked(older, 2))
+    }
+
     /** CONTRACT §2, starting one: Chat only for what `chatAgents` names, nothing where the field is missing. */
     @Test fun aComputerNamesTheAgentsItCanHoldAChatWith() = runBlocking {
         val tasks = "\"workspaceTasks\":true,\"taskAgents\":[\"claude\",\"agy\"]"

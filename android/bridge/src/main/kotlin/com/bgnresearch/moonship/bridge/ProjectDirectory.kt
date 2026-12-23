@@ -99,6 +99,13 @@ class ProjectListing(
         for (workspace in workspaces) for (id in workspace.terminals) verify(put(id, workspace) == null)
     }
     fun workspace(terminal: Int): WorkspaceInfo? = membership[terminal]
+
+    /** What asks for [words] in a new tab of [workspace]. Its row names it: new work in a project's own folder shares that folder with the
+     * project, and by the folder alone the tab opened in the first row that has it. A computer of before that knows a workspace by its folder,
+     * and one of before profiles looks for an agent outside its PATH only where it is asked by folder. */
+    fun opening(words: List<String>, workspace: WorkspaceInfo): Request =
+        if (workspace.id.isEmpty() || !sharedWorkspaces || profiles == null) Request.open(words, workspace.folder)
+        else Request.workspaceProgram(workspace.id, words, workspace.folder)
 }
 
 /** One request per Bridge stream. The host owns project identity and membership.
