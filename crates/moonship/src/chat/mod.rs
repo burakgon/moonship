@@ -121,14 +121,33 @@ pub fn goes_on_in_terminal(agent: &str) -> bool {
 }
 
 /// The conversation a Pi in a Terminal goes on with, as Pi itself tells
-/// how to resume it (OSC 7577): `pi --session ID` and what of its own words
-/// it was started with that it would be resumed with too (its
-/// `RESUME_FLAGS`: tools, extensions, prompts, themes, approvals), as Moonship's
-/// own `moonship agent pi` starts it. Its file is read, never run: what is
-/// trusted to run again after a reboot is `resume::trusted`'s to say.
+/// how to resume it (OSC 7577): `pi --session ID`, before that where it
+/// keeps its own and its conversations, if not in the usual places, and
+/// after it what of its own words it was started with that it would be
+/// resumed with too (its `RESUME_FLAGS`: tools, extensions, prompts, themes,
+/// approvals), as Moonship's own `moonship agent pi` starts it. Its file is
+/// read, never run: what is trusted to run again after a reboot is
+/// `resume::trusted`'s to say.
 pub fn pi_session(argv: &[String]) -> Option<&str> {
-    match argv {
-        [first, how, session, ..] if (first == "pi" || first.starts_with('/') && first.rsplit('/').next() == Some("pi")) && how == "--session" && crate::resume::uuid(session) => Some(session),
+    pi_words(argv).map(|(_, session)| session)
+}
+
+/// The same of the Pi in process `pid`, where its file is read: that is
+/// looked for where the process's variables say, so none is told of a Pi
+/// that keeps it elsewhere, as one does that was given its folder as a word.
+pub fn pi_told(pid: crate::sys::Pid, argv: &[String]) -> Option<&str> {
+    let (places, session) = pi_words(argv)?;
+    places.iter().all(|[what, folder]| drive::pi::file::stands(pid, what, folder)).then_some(session)
+}
+
+/// Where the Pi of `argv` says that it keeps what, flag by flag, and its
+/// conversation.
+fn pi_words(argv: &[String]) -> Option<(&[[String; 2]], &str)> {
+    let (_, words) = argv.split_first().filter(|(first, _)| *first == "pi" || first.starts_with('/') && first.rsplit('/').next() == Some("pi"))?;
+    let (pairs, _) = words.as_chunks();
+    let places = &pairs[..pairs.iter().take_while(|[flag, _]| matches!(flag.as_str(), "--agent-dir" | "--session-dir")).count()];
+    match &words[2 * places.len()..] {
+        [how, session, ..] if how == "--session" && crate::resume::uuid(session) => Some((places, session)),
         _ => None,
     }
 }

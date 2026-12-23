@@ -792,7 +792,7 @@ impl Layout {
             .filter(|(_, r)| r.uid == crate::sys::uid())
             .filter_map(|(pid, r)| {
                 // A Pi started with words of its own is read all the same.
-                let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_session(&r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
+                let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_told(pid, &r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
                 let (agent, session) = match argv.as_slice() {
                     [agent, how, session] if agent == "claude" && how == "--resume" => ("claude", session),
                     [agent, how, session] if agent == "codex" && how == "resume" && self.served.contains(&pid) => ("codex", session),
@@ -919,8 +919,8 @@ impl Layout {
         let mut held = Vec::new();
         for id in ids {
             let shown = self.conversation(id).map(|shown| (shown.agent, shown.session));
-            let told = self.resumes_by(id).filter(|(_, r)| r.uid == crate::sys::uid()).filter_map(|(_, r)| {
-                let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_session(&r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
+            let told = self.resumes_by(id).filter(|(_, r)| r.uid == crate::sys::uid()).filter_map(|(pid, r)| {
+                let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_told(pid, &r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
                 match argv.as_slice() {
                     [agent, how, session] if agent == "claude" && how == "--resume" => Some(("claude", session.clone())),
                     [agent, how, session, ..] if agent == "codex" && how == "resume" => Some(("codex", session.clone())),

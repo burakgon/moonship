@@ -610,6 +610,13 @@ pub fn home_of(pid: crate::sys::Pid) -> Option<PathBuf> {
     kept_by(|key| variable(pid, key)).or_else(agent_dir)
 }
 
+/// Whether the Pi in process `pid`, which says that it keeps `what` in
+/// `folder`, is looked for there (`file_there`).
+pub fn stands(pid: crate::sys::Pid, what: &str, folder: &str) -> bool {
+    let known = if what == "--agent-dir" { home_of(pid) } else { variable(pid, SESSIONS).map(PathBuf::from) };
+    known.is_some_and(|known| known == Path::new(folder))
+}
+
 fn variable(pid: crate::sys::Pid, key: &str) -> Option<String> {
     crate::sys::variable(pid, key)?.into_string().ok().filter(|value| !value.is_empty())
 }

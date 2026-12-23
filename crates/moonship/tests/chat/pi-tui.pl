@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # A stand-in for Pi's own program in a Terminal, as `pi` typed into a shell: it tells how its
-# conversation is resumed (OSC 7577, `pi --session ID`) and when it works (OSC 7501), draws its
+# conversation is resumed (OSC 7577, `pi [--agent-dir DIR] --session ID`) and when it works (OSC 7501), draws its
 # prompt between two rules across the screen, takes a paste in brackets and Return, and writes
 # each message and answer to its file of the conversation as Pi does (docs/session-format.md):
 # rows that each name the one before, so that it goes back within one file.
@@ -47,6 +47,7 @@ my $folder = getcwd();
 (my $safe = $folder) =~ s{^/}{};
 $safe =~ s{[/\\:]}{-}g;
 my $own = $ENV{PI_CODING_AGENT_DIR} // "$home/.pi/agent";
+@ARGV > 1 && $ARGV[0] eq '--agent-dir' and $own = $ARGV[1];
 my $dir = "$own/sessions/--$safe--";
 system('mkdir', '-p', $dir);
 # One that is there it goes on with, whoever began it: Pi finds it by its id.
@@ -81,7 +82,7 @@ sub report {
     my ($clear) = @_;
     return unless defined $ENV{OSC7577_TOKEN};
     require Digest::SHA;
-    my $body = "pid=$$:time=" . int(time) . ($clear ? ':clear=1' : ':argv=' . join(',', b64('pi'), b64('--session'), b64($id)) . ':cwd=' . b64($folder));
+    my $body = "pid=$$:time=" . int(time) . ($clear ? ':clear=1' : ':argv=' . join(',', map { b64($_) } 'pi', ($own eq "$home/.pi/agent" ? () : ('--agent-dir', $own)), '--session', $id) . ':cwd=' . b64($folder));
     print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
 }
 sub status { my ($state, $said) = @_; print "\e]7501;state=$state:app=pi" . (defined $said ? ':msg=' . b64($said) : '') . "\e\\" }

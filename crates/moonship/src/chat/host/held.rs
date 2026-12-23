@@ -247,19 +247,10 @@ fn watch(terminal: u32, pid: u32, mark: u64, tell: &mpsc::Sender<Held>) {
     }
 }
 
-/// The conversation `argv` resumes, where it is `agent`'s. Pi's comes with
-/// where its files are, as it names them, and the words it was started
-/// with that it is resumed with too.
+/// The conversation `argv` resumes, where it is `agent`'s.
 fn session_of(agent: &str, argv: &[String]) -> Option<String> {
     if agent == "pi" {
-        let (first, mut rest) = argv.split_first()?;
-        while let [flag, _, more @ ..] = rest
-            && matches!(flag.as_str(), "--agent-dir" | "--session-dir")
-        {
-            rest = more;
-        }
-        let named: Vec<String> = std::iter::once(first.clone()).chain(rest.iter().cloned()).collect();
-        return crate::chat::pi_session(&named).map(str::to_owned);
+        return crate::chat::pi_session(argv).map(str::to_owned);
     }
     let argv = crate::resume::trusted(argv)?;
     match argv.as_slice() {

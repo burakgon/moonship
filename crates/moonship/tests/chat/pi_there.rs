@@ -314,6 +314,27 @@ fn without_the_extension_going_back_says_what_it_needs_and_set_up_puts_it_there(
     assert!(next.contains(r#""usage":{"#) && !next.lines().last().unwrap().contains(r#""back":{"#), "{next}");
 }
 
+/// A Pi that keeps its own elsewhere, as another account's does, says so with
+/// its conversation. It has its chat, and is set up there. Of one that was
+/// given the folder as a word alone, nobody would find the file: it has none.
+/// macOS tells nobody the variables of its own perl.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_pi_with_a_folder_of_its_own_has_its_chat_and_is_set_up_there() {
+    let ms = lab(false);
+    let own = ms.dir.join("home/elsewhere");
+    let id = pi_as(&ms, &["/usr/bin/env", &format!("PI_CODING_AGENT_DIR={}", own.display()), "pi"], &["one", "two"]);
+    let (mut client, first) = chat(&ms, &id);
+    assert!(first.contains(r#""offer":"set-up","file":"~/elsewhere/extensions/moonship.js""#), "{first}");
+    assert!(client.ask(r#"{"do":"set-up"}"#).contains(r#""ok":true"#));
+    assert!(own.join("extensions/moonship.js").exists() && !ms.dir.join("home/.pi/agent/extensions/moonship.js").exists());
+    assert!(back(&mut client, &message(&first, "two")).1.contains(r#""ok":true"#));
+    let word = ms.open(&["pi", "--agent-dir", own.to_str().unwrap(), "--session-id", SECOND]);
+    ms.wait_for_screen(&word, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    say(&ms, &word, "one", "You said: one", 1);
+    assert!(listed(&ms, &id) && !listed(&ms, &word));
+}
+
 /// A file of someone else's where the extension goes stays as it is, and
 /// whoever sets it up is told of it; nothing is typed into Pi.
 #[test]

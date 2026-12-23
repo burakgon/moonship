@@ -196,8 +196,10 @@ told `/moonship-back ROW`, before anything else. Until then an undo forgets it, 
 Pi does not go back nothing is said to it: the message is not sent, a note says why, and the next one tries again.
 `clear` begins another of Pi's conversations in the same chat, under an id of its own.
 Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
-ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a
-message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
+ID`, words of its own after it or not, and `--agent-dir DIR` before it where Pi keeps its own in another folder) and
+its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a message into Pi's prompt as for Claude
+Code, and stops it with one Esc. The file is looked for where the process's variables say: a Pi that names another
+folder than those do, as one given it as a word alone, has no chat. A `shell` line is typed into Pi's prompt with
 its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
 refused, not typed. Neither a message nor a `shell` line is typed while Pi is stopped (Ctrl-Z) or another
 program has the Terminal in front: a message stays `sending` with its `why` and goes once Pi is in front again,
