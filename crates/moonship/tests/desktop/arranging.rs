@@ -373,6 +373,19 @@ fn a_workspace_is_dragged_among_those_of_its_project_and_no_further() {
     let end = drag(&mut app, "workspace local.Export", "workspace local.Draw", 0.9);
     let_go(&mut app, end);
     stands(&mut app, "local", "Orbit -Search -Draw -Export Atlas");
+    // Its menu does the same by one, and leads into no group.
+    for (name, wanted) in [("Search", &["Move Down"][..]), ("Draw", &["Move Up", "Move Down"]), ("Export", &["Move Up"])] {
+        app.menu_of(&format!("workspace local.{name}"));
+        assert_eq!(moves(&mut app), wanted, "{name}: {}", app.scene());
+        send_key(&mut app, ESCAPE, 0);
+    }
+    app.menu_of("workspace local.Export");
+    app.choose("Move Up");
+    stands(&mut app, "local", "Orbit -Search -Export -Draw Atlas");
+    until(|| {
+        let list = host.ok(&["projects", "list"]);
+        list.find(r#""name":"Export""#).unwrap() < list.find(r#""name":"Draw""#).unwrap()
+    });
 }
 
 #[test]
@@ -515,7 +528,9 @@ fn in_a_narrow_window_it_is_dragged_in_the_list_over_the_work() {
     projects(&host, &["Orbit", "Atlas", "Notes"]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 460 560");
-    until(|| app.scene().contains("\npane 1 ") && !app.scene().contains("\nworkspace "));
+    until(|| app.scene().contains("\npane 1 ") && app.place_of("card window")[2] < 920);
+    app.still();
+    assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
     app.click("button sidebar");
     stands(&mut app, "local", "Orbit Atlas Notes");
     let end = drag(&mut app, "workspace local.Notes", "workspace local.Orbit", 0.1);
