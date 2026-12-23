@@ -260,6 +260,35 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
   `render.rs:42`.
 
+## Arrange the list
+
+The projects of a computer stand in the order you give them. Drag one by its
+name to where you want it: a line shows where it lands, and Escape leaves it
+where it was. A workspace is dragged among those of its project. What is pinned
+stays on top, a project’s own folder stays the first of its rows, and a new
+project comes last.
+
+Drop a project on the middle of another, and the two are a **group**: write its
+name, and more can be dragged in, or out again. Without dragging, **Move to
+Group** in a project’s menu has your groups, **No Group** and **New Group…**. A
+group holds projects of one computer, and goes with the last project that
+leaves it.
+
+- A press on the heading of a group folds it, on this computer alone. Folded, it
+  says how many agents are in it, and only the rows that wait for you stay in
+  sight.
+- A second click on its name writes it anew. Its menu has that as **Rename
+  Group…**, its **Colour**, and **Take Group Apart**, which leaves the projects
+  where they are.
+- **Move Up** and **Move Down** in the menu of a project, a workspace or a group
+  go one step. On a Mac **⌃⌥⌘↑** and **⌃⌥⌘↓** do so with what you are in.
+- While a filter leaves out part of the list, nothing in it is moved.
+
+The computer that has the projects keeps their order and their groups, so every
+window and phone shows the same. Only a person changes them; a program in a
+terminal, an agent too, can read them. [Why it works this
+way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
+
 ## Resume a conversation
 
 **Resume a Conversation…** in the **+** beside the tabs, in the File menu
@@ -385,6 +414,12 @@ moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
 moonship projects locate FOLDER
 moonship projects relocate FOLDER NEW [--anyway]
+moonship projects order WHAT before|after OTHER
+moonship projects groups new "Side work" FOLDER...
+moonship projects groups put FOLDER ID|none
+moonship projects groups rename ID NAME
+moonship projects groups color ID COLOR|none
+moonship projects groups apart ID
 moonship projects remove FOLDER [--look | KEY]
 ```
 
@@ -649,6 +684,19 @@ moonship projects remove FOLDER [--look | KEY]
   name for another folder. Where the folder may hold another repository
   (another origin, a copy, nothing noted to tell) it answers how it
   differs as `"differs"` and does nothing; `--anyway` goes on.
+- `order` puts a project, named by its folder, beside another one or beside a
+  group, named by its id: beside a project of a group it goes into that group,
+  beside the group itself into none. It moves a group the same way, and a
+  workspace, by its id, among those of its project. `groups` makes a group where
+  the first of its projects stands, puts a project into one as its last or, with
+  `none`, out of its own, and renames, colours or takes one apart. The colours
+  are `blue`, `orange`, `purple`, `teal`, `red`, `green`, `pink` and `yellow`.
+  Each answers with the list as it is then. Only a person may.
+- `list` has the rows in that order. `"projectOrder":true` says that the
+  computer can be arranged, and beside it stand its `groups`, each with `id`,
+  `name`, `color` (`""` for none) and `projects`, their folders. Once something
+  was moved, each row says in `added` which it was in the order of adding: a
+  project without a colour of its own gets one by that.
 - `remove` takes a project out of Moonship: its rows in the list and what was
   set for it, never its folder, those of its workspaces or their branches.
   With `--look` it does nothing and answers what goes: `workspaces`, the ids
@@ -671,7 +719,10 @@ Workspace IDs, receipts and Terminal numbers belong to that host.
 The Core writes private files beside Restore in `$XDG_STATE_HOME/moonship`
 or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
-the workspaces that share a folder. `restore.setup` holds each project’s setup
+the workspaces that share a folder. `restore.projects.order` holds the order
+you gave the list and your groups, and is not there until you moved something;
+one that cannot be read is left as it is, and the list then stands as it was
+added. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
 `restore.actions` holds each project’s own actions, the SHA-256 of each
 repository action you allowed to run at its moment, and the one run last.

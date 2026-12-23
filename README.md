@@ -93,7 +93,7 @@ Press **+** beside the tabs. One card has a terminal, your conversations to resu
 
 ## See who needs you
 
-Every agent has a row in the list, under its project and the computer it is on: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. What rests steps back. Fold a project, and its line still tells how many agents it has and whether one needs you. **⌘J** goes to the next one that waits, on whichever computer that is.
+Every agent has a row in the list, under its project and the computer it is on: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. What rests steps back. Fold a project, and its line still tells how many agents it has and whether one needs you. Drag your projects into the order you want, or one onto another for a group with a name and a colour: every window and phone shows the same. **⌘J** goes to the next one that waits, on whichever computer that is.
 
 Agents tell Moonship what they do themselves. One question is read from the screen: whether you trust a new folder, which an agent asks before it can tell anything.
 

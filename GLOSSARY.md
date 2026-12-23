@@ -51,7 +51,7 @@ Close its Terminals, take its rows off the list and forget what was set for it o
 _Avoid_: delete, forget, archive
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull Requests and Scheduled Tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
+The list on the left. Each computer has a heading, and its Projects stand under it, in the user's own order and in the **Groups** they made. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer, a Group and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull Requests and Scheduled Tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
@@ -93,6 +93,10 @@ _Avoid_: layout, window, workspace, folder
 **Pin**:
 A mark that keeps a workspace at the top of its computer’s list.
 _Avoid_: favorite, star
+
+**Group**:
+A name and a colour the user gives some **Projects** of one computer, over which it has a heading in the list. A Project is in one Group at most. Folded, a Group shows how many Agents are in it and only the rows that wait for the user. It is kept by the computer that has the Projects, as their order is, and goes with its last Project (ADR-0057).
+_Avoid_: folder, category, section, workspace
 
 **Name**:
 What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back. An agent's title is what its conversation is called; Moonship itself names no Terminal.
