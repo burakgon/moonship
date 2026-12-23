@@ -1526,7 +1526,9 @@ impl Talk {
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);
         state.set("can", J::Arr(can));
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage"] {
+        // Of a conversation that goes on in its Terminal: why its program
+        // cannot go back here, and what it is asked to show now.
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -1695,6 +1697,22 @@ impl Talk {
                 // leaves the queue to go on, as an ended turn does.
                 "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
                 "answer" => self.answer(who, &key, request, driver),
+                // Through the agent's own program in its Terminal: answered
+                // once that has it.
+                "option" | "compact" if driver.takes_a_moment(what) => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    let may = if what == "option" { self.may_choose(request) } else { Ok(()) };
+                    match may.and_then(|()| driver.asks(&key, what, request)) {
+                        Ok(Some(answer)) => Ok(answer),
+                        Ok(None) => {
+                            self.later.wait(&key, true);
+                            return String::new();
+                        }
+                        Err(why) => Err(why),
+                    }
+                }
                 "option" => self.option(request, driver),
                 // Its place and its words are the record's: taken out of it,
                 // a message is sent anew.
@@ -1946,6 +1964,19 @@ impl Talk {
     }
 
     fn option(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        self.may_choose(request)?;
+        let id = request.str("id").unwrap_or_default();
+        let value = request.get("value").cloned().unwrap_or_default();
+        driver.option(id, &value)?;
+        if let Some(id) = ["model", "effort", "mode", "thinking"].into_iter().find(|known| *known == id) {
+            self.chosen(id, &value);
+        }
+        Ok(J::obj())
+    }
+
+    /// Whether the option and the choice that `request` names can be taken
+    /// now, else why not: also a choice that is shown with why it cannot be.
+    fn may_choose(&self, request: &J) -> Result<(), String> {
         let id = request.str("id").unwrap_or_default();
         let value = request.get("value").cloned().unwrap_or_default();
         let option = self.told.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned().ok_or("This agent has no such option.")?;
@@ -1959,14 +1990,11 @@ impl Talk {
             return Err("It can't change while it works.".into());
         }
         let choices = option.arr("choices");
-        if !choices.is_empty() && !choices.iter().any(|c| c.get("id") == Some(&value)) {
+        let choice = choices.iter().find(|c| c.get("id") == Some(&value));
+        if !choices.is_empty() && choice.is_none() {
             return Err("That is not one of the choices.".into());
         }
-        driver.option(id, &value)?;
-        if let Some(id) = ["model", "effort", "mode", "thinking"].into_iter().find(|known| *known == id) {
-            self.chosen(id, &value);
-        }
-        Ok(J::obj())
+        choice.and_then(|c| c.str("why")).map_or(Ok(()), |why| Err(why.to_owned()))
     }
 
     /// What a chat that followed a Terminal ends with of the person's that
@@ -2400,9 +2428,19 @@ mod tests {
         turns: bool,
         /// Words go along with an answer.
         told: bool,
+        /// A choice takes a moment, as in a Terminal: the keys asked.
+        moment: bool,
+        asked: Vec<String>,
     }
 
     impl Driver for Taker {
+        fn takes_a_moment(&self, _what: &str) -> bool {
+            self.moment
+        }
+        fn asks(&mut self, key: &str, _what: &str, _request: &J) -> Result<Option<J>, String> {
+            self.asked.push(key.to_owned());
+            Ok(None)
+        }
         fn events(&mut self) -> Vec<Event> {
             Vec::new()
         }
@@ -2500,6 +2538,26 @@ mod tests {
         let item = t.item(&id).unwrap();
         assert_eq!((item.str("state"), item.str("by")), (Some("waiting"), Some("Pull requests")), "{}", item.text());
         assert!(d.sent.is_empty(), "{:?}", d.sent);
+    }
+
+    /// What goes through the agent's own program in its Terminal is answered
+    /// once that has it, a refusal with the button beside it; and a choice
+    /// shown with why it cannot be taken is never asked for.
+    #[test]
+    fn a_choice_that_takes_a_moment_is_answered_once_the_program_has_it_and_a_refusal_with_its_button() {
+        let (mut t, mut d) = (talk("moment"), Taker { moment: true, ..Taker::default() });
+        t.told.set("options", request(r#"[{"id":"mode","choices":[{"id":"plan"},{"id":"full","why":"Only where Claude Code was started with it."}]}]"#));
+        let choose = |t: &mut Tried, d: &mut Taker, key: &str, value: &str| t.request(&person(), &J::obj().with("key", key).with("do", "option").with("id", "mode").with("value", value), d);
+        assert_eq!((choose(&mut t, &mut d, "k1", "plan"), choose(&mut t, &mut d, "k1", "plan")), (String::new(), String::new()));
+        assert_eq!(d.asked, ["k1"], "asked once");
+        t.apply(Event::Answer("k1".into(), Err(super::super::drive::open::in_the_terminal())), &mut d);
+        let refused = r#"{"re":"k1","error":"Do it in the Terminal.","offer":"terminal"}"#.to_owned();
+        assert_eq!(t.take_later(), [("k1".to_owned(), refused.clone())]);
+        assert_eq!(choose(&mut t, &mut d, "k1", "plan"), refused, "the same key gets the same answer");
+        assert_eq!(choose(&mut t, &mut d, "k2", "full"), r#"{"re":"k2","error":"Only where Claude Code was started with it."}"#);
+        assert_eq!(t.request(&person(), &request(r#"{"key":"k3","do":"compact"}"#), &mut d), "");
+        t.apply(Event::Answer("k3".into(), Ok(J::obj())), &mut d);
+        assert_eq!((t.take_later(), d.asked.len()), (vec![("k3".to_owned(), r#"{"re":"k3","ok":true}"#.to_owned())], 2));
     }
 
     /// Every message the person did not write says who sent it, and none

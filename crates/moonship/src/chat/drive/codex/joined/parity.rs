@@ -97,7 +97,7 @@ impl Joined {
             "signin" => answer.str("authorizationUrl").map_or_else(J::obj, |url| J::obj().with("url", url).with("waits", true)),
             _ => J::obj(),
         });
-        self.events.push(Event::Answer(key, result.map_err(|why| format!("Codex says: {why}"))));
+        self.events.push(Event::Answer(key, result.map_err(|why| format!("Codex says: {why}").into())));
     }
 
     fn status(&self) -> J {

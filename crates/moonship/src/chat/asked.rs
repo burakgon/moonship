@@ -6,6 +6,7 @@
 //! given up on is answered with why, so nothing waits for ever.
 
 use super::drive::Driver;
+use super::drive::open::Refusal;
 use super::holds::{self, Homes};
 use super::js::J;
 use std::sync::mpsc::{self, Receiver};
@@ -53,7 +54,8 @@ impl Later {
         self.waiting.iter().any(|(k, ..)| k == key) || self.jobs.iter().any(|(k, ..)| k == key)
     }
 
-    fn wait(&mut self, key: &str, keep: bool) {
+    /// The request with `key` was given to the agent, which answers it later.
+    pub(super) fn wait(&mut self, key: &str, keep: bool) {
         self.waiting.push((key.to_owned(), keep, Instant::now() + LATE));
     }
 
@@ -71,7 +73,7 @@ impl Later {
 
     /// The agent's answer to the request with `key`; none is taken for a
     /// request given up on.
-    pub fn answer(&mut self, key: &str, result: Result<J, String>) {
+    pub fn answer(&mut self, key: &str, result: Result<J, Refusal>) {
         if let Some(at) = self.waiting.iter().position(|(k, ..)| k == key) {
             let (key, keep, _) = self.waiting.remove(at);
             let line = line(&key, result);
@@ -83,7 +85,7 @@ impl Later {
         let mut jobs = std::mem::take(&mut self.jobs);
         jobs.retain(|(key, keep, heard, until)| match heard.try_recv() {
             Ok(result) => {
-                self.done.push((key.clone(), line(key, result), *keep));
+                self.done.push((key.clone(), line(key, result.map_err(Refusal::from)), *keep));
                 false
             }
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -101,7 +103,7 @@ impl Later {
         let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(_, _, until)| now >= *until);
         self.waiting = waiting;
         for (key, _, _) in late {
-            let line = line(&key, Err(format!("{agent} did not answer. Try again.")));
+            let line = line(&key, Err(format!("{agent} did not answer. Try again.").into()));
             self.done.push((key, line, false));
         }
     }
@@ -118,8 +120,9 @@ impl Later {
     }
 }
 
-/// An answer as the chat's requests have it.
-pub fn line(key: &str, result: Result<J, String>) -> String {
+/// An answer as the chat's requests have it, with the button that goes with
+/// a refusal (`offer`).
+pub fn line(key: &str, result: Result<J, Refusal>) -> String {
     match result {
         Ok(J::Obj(members)) => {
             let mut answer = J::obj().with("re", key).with("ok", true);
@@ -129,7 +132,13 @@ pub fn line(key: &str, result: Result<J, String>) -> String {
             answer.text()
         }
         Ok(_) => J::obj().with("re", key).with("ok", true).text(),
-        Err(error) => J::obj().with("re", key).with("error", error).text(),
+        Err(refusal) => {
+            let mut answer = J::obj().with("re", key).with("error", refusal.why);
+            if let Some(offer) = refusal.offer {
+                answer.set("offer", offer.word());
+            }
+            answer.text()
+        }
     }
 }
 

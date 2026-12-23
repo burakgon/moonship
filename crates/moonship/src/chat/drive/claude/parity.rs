@@ -146,7 +146,7 @@ impl Claude {
     }
 
     fn answer_panel(&mut self, key: String, result: Result<J, String>) -> bool {
-        self.events.push(Event::Answer(key, result));
+        self.events.push(Event::Answer(key, result.map_err(Into::into)));
         true
     }
 

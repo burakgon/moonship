@@ -285,7 +285,7 @@ pub enum Event {
     Head(J),
     /// The answer to a request of a panel's that the driver took to answer
     /// later (`Driver::asks`, 0.29): its key, and what it says or why not.
-    Answer(String, Result<J, String>),
+    Answer(String, Result<J, open::Refusal>),
     /// The copy that `Driver::open` goes on with is made, and is this
     /// conversation of the agent's: it is on the disk that one goes back to
     /// it before the agent's program is asked to open it, which the driver
