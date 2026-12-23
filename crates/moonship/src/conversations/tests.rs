@@ -387,7 +387,13 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     let open = Journal::open(found[0].journal.as_ref().unwrap()).unwrap();
     assert!(list_in(&homes, &chats, &mut memo)[0].running);
     drop(open);
-    assert!(!list_in(&homes, &chats, &mut memo)[0].running);
+    // What another test starts at that moment holds it open until its
+    // program runs.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while list_in(&homes, &chats, &mut memo)[0].running {
+        assert!(std::time::Instant::now() < until, "let go of, it still counts as open");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let found = |agent: &str, id: &str| journals::find(agent, id, &chats).map(|c| c.title);
     assert_eq!((found("gemini", &id(1)).as_deref(), found("qwen", &id(1)), found("gemini", &id(99)), found("claude", &id(8))), (Some("Review the retry"), None, None, None));
 }
