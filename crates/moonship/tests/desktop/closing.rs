@@ -315,13 +315,13 @@ fn a_tab_closed_on_one_computer_comes_back_from_another() {
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some());
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     until(|| tabs(&mut app).0 == ["1", "2"] && app.scene().contains("active-computer studio "));
     let front = tabs(&mut app).1;
     for back in [true, false] {
         app.ask("command 7");
         until(|| tabs(&mut app).0.len() == 1);
-        app.click("workspace local.Atlas");
+        app.back_to("local.Atlas");
         until(|| app.scene().contains("active-computer local "));
         assert!(lives(&pair.there, &front) && toasts(&mut app).len() == 1);
         if back {

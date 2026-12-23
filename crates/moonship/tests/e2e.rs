@@ -4327,8 +4327,13 @@ fn confirmation_closes_only_the_helpers_still_in_the_branch_that_the_user_saw() 
     let new = helper(&ms, &child, &["cat"]);
     key(&mut app, "down", 0x24, 0, RETURN);
     app.describe_until(|d| tabs(d).len() == 2 && d.find("close", "card").is_none());
+    // Their programs end once they can no longer be brought back.
+    let deadline = Instant::now() + Duration::from_secs(15);
     for id in [&root, &child] {
-        assert!(!ms.run(&["read", id]).status.success());
+        while ms.run(&["read", id]).status.success() {
+            assert!(Instant::now() < deadline, "{id} is still open");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     for id in [&new, &moved] {
         assert!(ms.run(&["read", id]).status.success());

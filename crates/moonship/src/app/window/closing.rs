@@ -138,10 +138,13 @@ impl Viewer {
         self.end_held(view);
         let Some(bar) = &mut self.bar else { return };
         let Some(&first) = ids.first() else { return };
+        // One made a tab of its own while the question stood stays open.
+        let theirs: Vec<u32> = ids.iter().flat_map(|&id| bar.helpers_of(id)).collect();
+        let helpers: Vec<u32> = helpers.iter().copied().filter(|id| theirs.contains(id)).collect();
         let (name, icon) = (bar.closing_name(ids), bar.kind(first));
-        let requests = ids.iter().map(|&id| match helpers {
+        let requests = ids.iter().map(|&id| match &helpers[..] {
             [] => Request::Close { id, helpers: false },
-            _ => Request::CloseWith { id, helpers: helpers.to_vec() },
+            helpers => Request::CloseWith { id, helpers: helpers.to_vec() },
         });
         let requests = requests.collect();
         // Those a Helper opened close before it, as their computer has it.
@@ -154,7 +157,7 @@ impl Viewer {
             let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
             let question = Question::new(words, format!("Close “{name}”?"), lines, "Close");
             self.set_aside();
-            self.ask(view, confirm::Matter::Close { ids: ids.to_vec(), helpers: helpers.to_vec(), lost: true }, question);
+            self.ask(view, confirm::Matter::Close { ids: ids.to_vec(), helpers, lost: true }, question);
             return self.place();
         }
         let aside = written.iter().any(Written::is_aside);
