@@ -114,7 +114,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     if kind == "own" {
         // The files of what is said in a Terminal are kept by the agent's
         // own name of the conversation.
-        let kept = if there { format!("{theirs}-{}", copied.head.str("session").unwrap_or_default()) } else { from.to_owned() };
+        let kept = if there { super::kept::name(&theirs, copied.head.str("session").unwrap_or_default()).unwrap_or_default() } else { from.to_owned() };
         let (made, named) = own_workspace(&kept, &copied, &place, chat)?;
         *folder = made;
         branch = Some(named);

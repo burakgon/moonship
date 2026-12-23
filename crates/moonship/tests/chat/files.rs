@@ -5,6 +5,7 @@
 //! home.
 use super::agy::agy_terminal;
 use super::claude::{STAND_IN, send};
+use super::copies::goes_on;
 use super::doors::{draws, message};
 use super::follow::boxed;
 use super::joined::{codex_terminal, talks};
@@ -53,12 +54,17 @@ fn writes(ms: &Moonship, id: &str, path: &str, words: &str) {
     ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.contains(&format!("wrote {words}")) && !r.contains("writes")));
 }
 
-/// The turn whose message says `words`, as it was told last.
-fn turn_of<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
+/// The id of the turn whose message says `words`.
+fn turn_id<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
     let said = lines.rfind(&format!(r#""text":"{words}""#))?;
     let turn = lines[said..].find(r#""kind":"turn""#).map(|at| said + at)?;
     let id = lines[..turn].rfind(r#"{"id":""#)? + 7;
-    item(lines, lines[id..].split('"').next()?)
+    lines[id..].split('"').next()
+}
+
+/// That turn, as it was told last.
+fn turn_of<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
+    item(lines, turn_id(lines, words)?)
 }
 
 /// Reads on until the turn of the message `words` is told as `wanted` takes
@@ -126,6 +132,33 @@ fn soon(mut is: impl FnMut() -> bool, what: &str) {
     while !is() {
         assert!(Instant::now() < deadline, "not soon: {what}");
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A fork in a workspace of its own begins with the files as the turn of its
+/// answer left them, whatever changed since, also of a turn that nobody read
+/// as it ran.
+#[test]
+fn a_fork_in_a_workspace_of_its_own_has_the_files_as_a_turn_in_the_terminal_left_them() {
+    let ms = agents();
+    let folder = repository(&ms);
+    for (n, agent) in ["claude", "codex"].into_iter().enumerate() {
+        let id = terminal(&ms, agent);
+        writes(&ms, &id, "notes.txt", &format!("{agent} one"));
+        kept(&ms, 2 * n + 1);
+        writes(&ms, &id, &format!("{agent}.txt"), "two");
+        talks(&ms, &id);
+        let (mut client, first) = Client::reach(&ms, &id);
+        let first = first.join("\n");
+        let chat = field(&first, "chat").unwrap();
+        let lines = told(&mut client, first, &format!("writes {agent}.txt two"), |turn| card(turn, 1, 1, 0));
+        let at = turn_id(&lines, &format!("writes notes.txt {agent} one")).unwrap();
+        let (_copy, told) = goes_on(&ms, &format!("chat:{agent}"), &chat, at, &["--as", "own"]);
+        let own = PathBuf::from(field(&told, "folder").unwrap());
+        assert_ne!(own, folder, "{told}");
+        assert_eq!(std::fs::read_to_string(own.join("notes.txt")).unwrap(), format!("{agent} one\n"));
+        assert!(!own.join(format!("{agent}.txt")).exists());
+        assert_eq!(std::fs::read_to_string(folder.join(format!("{agent}.txt"))).unwrap(), "two\n");
     }
 }
 

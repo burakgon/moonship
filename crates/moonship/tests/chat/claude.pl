@@ -554,13 +554,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my ($path, $words) = ($1, $2);
             my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
             $n++;
+            my ($last, $asked, $answered) = ($ends->(), $uuid->(), $uuid->());
             print "\e]7501;state=working:app=claude-code\e\\";
-            $write->($json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => $now->(), message => { role => 'user', content => $line } }) . "\n");
+            $write->($json->encode({ type => 'user', uuid => $asked, parentUuid => $last, timestamp => $now->(), message => { role => 'user', content => $line } }) . "\n");
             select undef, undef, undef, 0.4;
             { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
             select undef, undef, undef, 0.1;
             select undef, undef, undef, 0.05 while -e "$ENV{HOME}/holds";
-            $write->($json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => $now->(), message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Wrote $path: $words" }] } }) . "\n");
+            $write->($json->encode({ type => 'assistant', uuid => $answered, parentUuid => $asked, timestamp => $now->(), message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Wrote $path: $words" }] } }) . "\n");
             print "\e]7501;state=idle:app=claude-code\e\\";
             $say->("wrote $words"); next;
         }

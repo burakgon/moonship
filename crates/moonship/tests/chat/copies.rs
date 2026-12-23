@@ -23,7 +23,7 @@ fn record(answer: &str) -> &str {
 
 /// Opens a chat of `agent` that goes on from `chat` at `at`: a client of it,
 /// and what it tells first.
-fn goes_on(ms: &Moonship, agent: &str, chat: &str, at: &str, how: &[&str]) -> (Client, String) {
+pub(super) fn goes_on(ms: &Moonship, agent: &str, chat: &str, at: &str, how: &[&str]) -> (Client, String) {
     let id = ms.open(&[&[agent, "--from", chat, "--at", at], how].concat());
     let deadline = Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).is_err() {
