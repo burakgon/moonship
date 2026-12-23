@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+mod back;
+pub use back::Work;
+
 /// An untracked file larger than this is not kept.
 pub const FILE_MOST: u64 = 10 << 20;
 /// More new files than this, and none of them is kept: tracked files are.
@@ -95,6 +98,9 @@ pub struct Restored {
     /// Of an undo: files changed since the going back, which stay as they
     /// are now.
     pub changed_since: Vec<String>,
+    /// The tree the files were taken to where it is not the checkpoint asked
+    /// for: as they were then, but for each that stayed as it is.
+    pub to: Option<String>,
     /// Repositories inside the folder at the checkpoint of then (`x/`) that
     /// are no longer there as such, gone or without their own Git: they may
     /// have moved, so no file there now and not then was removed, each in
