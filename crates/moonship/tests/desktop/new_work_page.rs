@@ -81,7 +81,7 @@ fn a_piece_of_work_is_a_place_of_its_own_and_its_cross_gives_the_two_back() {
     // same folder and on its branch, and nothing new is made.
     page_of_row(&mut app, "local.Skip_idle_frames", "Orbit");
     assert_eq!((halves(&mut app).as_slice(), words(&mut app).as_str()), (&alone[..], "Then the still ones"));
-    let folder = git(&host, &["worktree", "list", "--porcelain"]).lines().filter_map(|line| line.strip_prefix("worktree ")).last().unwrap().to_owned();
+    let folder = git(&host, &["worktree", "list", "--porcelain"]).lines().filter_map(|line| line.strip_prefix("worktree ")).next_back().unwrap().to_owned();
     app.ask(RETURN);
     until(|| app.row("local.Then_the_still_ones").is_some_and(|row| row.front));
     until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == std::path::Path::new(&folder)));
@@ -127,6 +127,27 @@ fn what_is_opened_from_the_panel_comes_in_front_of_the_page_and_esc_leads_back_t
     see(&mut app, "new-workspace page ");
     assert_eq!(words(&mut app), "Fix the build");
     app.ask(ESCAPE);
+    until(|| page_of(&mut app).is_none());
+    see(&mut app, "\npane 1 ");
+}
+
+/// Close Tab closes what stands in front of the page alone: a file, or a
+/// pull request opened from the panel. Then it closes the page.
+#[test]
+fn close_tab_closes_what_stands_before_the_page_and_then_the_page() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    std::fs::write(host.0.join("Orbit/notes.md"), "not committed\n").unwrap();
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Fix the build");
+    app.click("button panel");
+    app.click("ship-file 0");
+    see(&mut app, "\nchanges ");
+    app.ask("command 7");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(words(&mut app), "Fix the build");
+    app.ask("command 7");
     until(|| page_of(&mut app).is_none());
     see(&mut app, "\npane 1 ");
 }

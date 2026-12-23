@@ -736,7 +736,7 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
             let side = p.px(TILE);
             let tile = Rect { x: lead_at.x + (lead_at.width - side) / 2, y: top.y + (top.height - side) / 2, width: side, height: side };
             p.fill(tile, 5., under);
-            p.text(tile, letters, Style::Tile, Align::Center, ink);
+            p.text(tile, letters, Style::Chip, Align::Center, ink);
         }
         (Some(icon), _) => {
             let icon_ink = if row.off { c.tertiary } else if row.danger { ink } else { row.tint.unwrap_or(c.secondary) };
