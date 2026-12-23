@@ -837,13 +837,15 @@ again." A look is read anew each time; a change counts once for its key. The win
 under Agent, and in its View menu: Status, Context, MCP Servers, Instructions ("memory"), Allowed Commands ("rules"),
 Sub-agents ("agents"), To-dos, Review….
 
-What fills a conversation is told by Claude Code's chat alone, by kind: "context". An agent that tells how full it is and
-not what fills it has "room" (0.38) in place of it, never both: Codex, Pi, OpenCode, Gemini CLI, Qwen Code and Kimi in a
-chat, Codex and Antigravity in their Terminals, Pi in its Terminal while Moonship's extension is there, and any other
-once it told its total. A chat over ACP whose turn ended without one has the word no longer until it does. A client shows
-the total from the state (`context`, `usage`) and says what is not told, "Codex says how full it is, not what fills it.":
-no kind is made up. Without either word the panel is not offered. The word may come and go, so it is read from every
-state.
+What fills a conversation is told by Claude Code alone, by kind: "context", in a chat of its own and, while Moonship's
+mod is there (0.38), in its Terminal. An agent that tells how full it is and not what fills it has "room" (0.38) in place
+of it, never both: Codex, Pi, OpenCode, Gemini CLI, Qwen Code and Kimi in a chat, Codex and Antigravity in their
+Terminals, Pi in its Terminal while Moonship's extension is there, and any other once it told its total, as a Claude Code
+in its Terminal without the mod once it compacted by itself. A chat over ACP whose turn ended without one has the word no
+longer until it does. A client shows the total from the state (`context`, `usage`) and says what is not told, "Codex says
+how full it is, not what fills it.", and of a Claude Code that `follows` "Without Moonship's mod Claude Code says how
+full it is here, not what fills it.": no kind is made up. Without either word the panel is not offered. The word may come
+and go, so it is read from every state.
 
 Until the chat has said what it can, a line over the field says "Reading the
 conversation…", and a panel asked for meanwhile waits for it.

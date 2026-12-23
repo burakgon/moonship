@@ -22,14 +22,25 @@ pub struct Context {
     /// cost, as the chat's state has them now.
     total: Option<J>,
     compacts: bool,
+    /// The conversation goes on in the agent's own Terminal.
+    there: bool,
     place: Place,
 }
 
 impl Context {
     pub fn new(agent: &str, state: &J, place: Place) -> Context {
-        let mut context = Context { agent: agent.to_owned(), told: None, total: None, compacts: false, place };
+        let mut context = Context { agent: agent.to_owned(), told: None, total: None, compacts: false, there: false, place };
         context.state(state);
         context
+    }
+
+    /// That what fills it is not told. Claude Code tells that; in its own
+    /// Terminal it is Moonship's mod that asks for it.
+    fn untold(&self) -> String {
+        match (self.agent.as_str(), self.there) {
+            ("Claude Code", true) => "Without Moonship's mod Claude Code says how full it is here, not what fills it.".into(),
+            (agent, _) => format!("{agent} says how full it is, not what fills it."),
+        }
     }
 
     /// The lines of a total whose kinds the agent does not tell: no kind is
@@ -39,7 +50,7 @@ impl Context {
         lines.push(Line::Row(Row { swatch: Some(INKS[0]), title: "Used".into(), value: share(used, of), ..Row::default() }));
         lines.push(free(used, of));
         let compact = self.compacts.then(|| button("Compact", "compact"));
-        lines.push(Line::Say(format!("{} says how full it is, not what fills it.", self.agent), Tone::Quiet, compact.into_iter().collect()));
+        lines.push(Line::Say(self.untold(), Tone::Quiet, compact.into_iter().collect()));
         let spent = told.get("usage").map(|usage| spent(usage, tokens)).unwrap_or_default();
         if !spent.is_empty() {
             lines.push(Line::Heading("The whole conversation".into()));
@@ -82,6 +93,7 @@ impl Kind for Context {
     fn state(&mut self, state: &J) {
         let can = |what: &str| state.arr("can").iter().any(|c| c.as_str() == Some(what));
         self.compacts = can("compact");
+        self.there = state.flag("follows");
         // The words of an answer to its look.
         self.total = can("room").then(|| {
             let mut total = state.get("context").cloned().unwrap_or_else(J::obj);
@@ -191,6 +203,11 @@ mod tests {
         // Its tokens and cost, where told, are under it.
         context.state(&state(r#"{"can":["room"],"context":{"used":10,"of":100},"usage":{"input":31000,"output":5000,"cost":0.42}}"#));
         assert_eq!(words(&context)[3..], ["Codex says how full it is, not what fills it.", "The whole conversation", "Tokens used 31.0k in · 5.0k out", "Cost, as the agent counts it $0.42"]);
+        // One that tells it by Moonship's mod alone is not said never to.
+        for (agent, says) in [("Claude Code", "Without Moonship's mod Claude Code says how full it is here, not what fills it."), ("Codex", "Codex says how full it is, not what fills it.")] {
+            let there = Context::new(agent, &state(r#"{"can":["room"],"follows":true,"context":{"used":10,"of":100}}"#), Place::default());
+            assert_eq!(words(&there)[3..], [says]);
+        }
     }
 
     #[test]

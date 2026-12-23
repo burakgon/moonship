@@ -56,6 +56,22 @@ fn context_says_that_nothing_was_told_yet_and_shows_the_tokens_and_the_cost_of_a
 }
 
 #[test]
+fn a_claude_code_in_its_terminal_shows_what_fills_it_as_in_a_chat_of_its_own_and_without_the_mod_how_full_it_is() {
+    let looks = r#"{"after":0,"looks":{"context":{"used":30000,"of":200000,"kinds":[{"name":"System prompt","tokens":10000}]}}}"#;
+    let compact = "Compact sums the conversation up, to free its room for what comes. [Compact]";
+    for (can, words) in [
+        (r#","context""#, ["System prompt | 10.0k · 5%", "Messages | 20.0k · 10%", "Free | 170k · 85%", compact]),
+        ("", ["Used | 30.0k · 15%", "Free | 170k · 85%", "Without Moonship's mod Claude Code says how full it is here, not what fills it. [Compact]", ""]),
+    ] {
+        let host = Client::new();
+        let (_, mut app) = chat(&host, "claude", "Claude Code", &format!("{looks}\n{{\"after\":0,\"state\":{{\"can\":[\"queue\",\"compact\"{can}],\"form\":\"chat\",\"follows\":true,\"context\":{{\"used\":30000,\"of\":200000}}}}}}"));
+        app.click("talk-dock room");
+        let words: Vec<&str> = std::iter::once("30.0k of 200k used · 15%").chain(words).filter(|line| !line.is_empty()).collect();
+        assert_eq!(says(&mut app, "context"), words);
+    }
+}
+
+#[test]
 fn context_typed_where_the_agent_tells_none_is_refused_and_stays_in_the_field() {
     let host = Client::new();
     let (id, mut app) = chat(&host, "cline", "Cline", "{\"after\":0,\"commands\":[{\"name\":\"/newtask\",\"about\":\"Begin a new task\"}]}\n{\"after\":0,\"state\":{\"can\":[\"stop\",\"queue\"],\"form\":\"chat\"}}");
