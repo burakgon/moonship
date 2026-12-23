@@ -103,6 +103,15 @@ extension Computer {
         }
         return found
     }
+
+    /// Those of the projects a computer lists, given in the order in which
+    /// they were added there: one that is moved in the list keeps its own.
+    nonisolated static func hues(of rows: [Projects.Row]) -> [String: Int] {
+        let added = rows.enumerated().sorted {
+            ($0.element.workspace?.place ?? $0.offset, $0.offset) < ($1.element.workspace?.place ?? $1.offset, $1.offset)
+        }
+        return hues(added.map { ($0.element.workspace?.root ?? $0.element.folder, $0.element.project) })
+    }
 }
 
 /// A project's colour, for the letters of its name and the tile under them.
@@ -826,29 +835,37 @@ struct WorkspaceList: View {
         case .project:
             // Apart from the rows above it, or from its computer's name.
             project(row.entry, of: page, on: host, folded: folded)
+                .opacity(entry.archived ? 0.7 : 1)
                 .padding(.top, row.entry == 0 && fleet.computers.count < 2 ? 0 : size.between)
         case .task: task(entry, row, of: page, on: host)
         case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
         case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)
-        case .away(let kind, let count): awayLine(kind, count, row: row)
+        case .away(let kind, let count):
+            // Of the whole computer, it stands apart from its last project.
+            awayLine(kind, count, row: row).padding(.top, kind == .archived ? size.between / 2 : 0)
         }
     }
 
-    /// A project's Done or Snoozed rows, folded into one line with a count.
+    /// A project's Done or Snoozed rows, or a computer's archived projects,
+    /// folded into one line with a count.
     private func awayLine(_ kind: PutAway, _ count: Int, row: ListRow) -> some View {
         let open = openedAway.contains(row.id)
+        let (symbol, words, id) = switch kind {
+        // Those done: "Done" alone says a row's state.
+        case .done: ("checkmark.circle", String(localized: "list.away.done", defaultValue: "Done"), "list-done-line")
+        case .snoozed: ("moon.zzz", String(localized: "Snoozed"), "list-snoozed-line")
+        case .archived: ("archivebox", String(localized: "Archived"), "list-archived-line")
+        }
         return Button {
             withAnimation(.snappy) {
                 if open { openedAway.remove(row.id) } else { openedAway.insert(row.id) }
             }
         } label: {
             HStack(spacing: 0) {
-                Image(systemName: kind == .done ? "checkmark.circle" : "moon.zzz")
+                Image(systemName: symbol)
                     .font(.system(size: 15 * size.signs)).foregroundStyle(Ink.secondary).frame(width: size.column)
                 HStack(spacing: 8) {
-                    // Those done: "Done" alone says a row's state.
-                    (kind == .done ? Text(verbatim: String(localized: "list.away.done", defaultValue: "Done"))
-                        : Text("Snoozed"))
+                    Text(verbatim: words)
                         .font(.system(size: size.name, weight: .medium)).foregroundStyle(Ink.secondary)
                     Text(verbatim: "\(count)").font(.system(size: size.name)).monospacedDigit()
                         .foregroundStyle(Ink.tertiary)
@@ -862,7 +879,7 @@ struct WorkspaceList: View {
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
         .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
-        .accessibilityIdentifier(kind == .done ? "list-done-line" : "list-snoozed-line")
+        .accessibilityIdentifier(id)
     }
 
     /// The row the computer marks for a task's workspace or an agent of a
@@ -1354,13 +1371,21 @@ struct WorkspaceList: View {
         let row = entry.row
         if let item = row.workspace {
             Section {
-                if let id = row.terminals.first(where: { host.terminals[$0] != nil }) {
-                    let pinned = entry.pinned
+                let pinned = entry.pinned || entry.own && entry.lifted
+                if pinned || pinning(entry, host) != nil {
                     Button(pinned ? "Unpin" : "Pin to Top", systemImage: pinned ? "pin.slash" : "pin") {
-                        let pins = host.layout.pins
-                        for target in row.terminals where pins.contains(target) || (!pinned && target == id) {
-                            host.perform(.pin(target, !pinned))
-                        }
+                        if pinned { unpin(entry, host) } else { pinning(entry, host)?() }
+                    }
+                }
+                if entry.own, entry.archived {
+                    Button("Restore", systemImage: "tray.and.arrow.up") {
+                        marking.flag(host, entry.root, .archived, false, done: String(localized: "Restored to the list."))
+                    }
+                } else if entry.own, host.projects.catalog?.arranges == true {
+                    Button("Archive", systemImage: "archivebox") {
+                        marking.flag(
+                            host, entry.root, .archived, true,
+                            done: String(localized: "Archived. Its folder and Terminals stay as they are."))
                     }
                 }
                 if host.projects.catalog?.workspaceTasks == true {
@@ -1396,6 +1421,21 @@ struct WorkspaceList: View {
         } else {
             Button("New Tab", systemImage: "plus") { fleet.newTerminal(on: host) }
         }
+    }
+
+    /// What puts a row before the others: a project itself, for every device
+    /// of a computer that keeps that; else a Terminal that is open in it.
+    private func pinning(_ entry: ListEntry, _ host: Computer) -> (() -> Void)? {
+        if entry.own, host.projects.catalog?.arranges == true {
+            return { marking.flag(host, entry.root, .pinned, true) }
+        }
+        return entry.row.terminals.first { host.terminals[$0] != nil }.map { id in { host.perform(.pin(id, true)) } }
+    }
+
+    /// Takes away all that puts a row there.
+    private func unpin(_ entry: ListEntry, _ host: Computer) {
+        if entry.own, entry.lifted { marking.flag(host, entry.root, .pinned, false) }
+        for id in entry.row.terminals where host.layout.pins.contains(id) { host.perform(.pin(id, false)) }
     }
 
     /// Asks beside a row until when it is snoozed.

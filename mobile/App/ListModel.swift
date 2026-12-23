@@ -200,8 +200,9 @@ enum WorkspaceState: Int, Comparable {
     }
 
     /// The workspaces in the order of the list: those of a project together,
-    /// its own folder first, and those that hold a pinned Terminal before
-    /// the rest. `now` is the computer's clock, where it told one.
+    /// its own folder first. Pinned projects come before those that hold a
+    /// pinned Terminal, and these before the rest, which stand as the
+    /// computer gave them. `now` is the computer's clock, where it told one.
     func entries(now: UInt64? = nil) -> [ListEntry] {
         let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
         var roots = [(root: String, rows: [Projects.Row])]()
@@ -212,14 +213,18 @@ enum WorkspaceState: Int, Comparable {
                 roots.append((root(row), [row]))
             }
         }
-        var hues = Computer.hues(roots.map { ($0.root, $0.rows[0].project) })
+        var hues = Computer.hues(of: rows)
         // The colour and the mark a project chose (0.29) stand in for those
         // its name gives.
         var marks = [String: String]()
+        var lifted = Set<String>()
+        var archived = Set<String>()
         for (root, rows) in roots {
             let items = rows.compactMap(\.workspace)
             if let hue = items.lazy.compactMap(\.colour).first.flatMap(ProjectHue.index) { hues[root] = hue }
             if let mark = items.lazy.compactMap(\.letters).first { marks[root] = mark }
+            if items.contains(where: \.isPinned) { lifted.insert(root) }
+            if items.contains(where: \.isArchived) { archived.insert(root) }
         }
         let order = Dictionary(layout.ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let pinned = { (row: Projects.Row) in
@@ -231,17 +236,20 @@ enum WorkspaceState: Int, Comparable {
                     < (!Self.own($1.element) ? 1 : 0, pinned($1.element), $1.offset)
             }.map(\.element)
         }
-        if !layout.pins.isEmpty {
-            roots = roots.enumerated().sorted {
-                ($0.element.rows.map(pinned).min() ?? .max, $0.offset) < ($1.element.rows.map(pinned).min() ?? .max, $1.offset)
-            }.map(\.element)
+        if !layout.pins.isEmpty || !lifted.isEmpty {
+            let place = { (project: (root: String, rows: [Projects.Row])) in
+                (lifted.contains(project.root) ? 0 : 1, project.rows.map(pinned).min() ?? .max)
+            }
+            roots = roots.enumerated().map { (place($0.element), $0.offset, $0.element) }
+                .sorted { ($0.0.0, $0.0.1, $0.1) < ($1.0.0, $1.0.1, $1.1) }.map(\.2)
         }
         var entries = [ListEntry]()
-        for (_, rows) in roots {
+        for (root, rows) in roots {
             for (at, row) in rows.enumerated() {
                 // One folder stands for its project: any other is a row under it.
-                entries.append(
-                    entry(row, hue: hues[root(row)] ?? 0, letters: marks[root(row)], own: at == 0 && Self.own(row), now: now))
+                var entry = entry(row, hue: hues[root] ?? 0, letters: marks[root], own: at == 0 && Self.own(row), now: now)
+                (entry.lifted, entry.archived) = (lifted.contains(root), archived.contains(root))
+                entries.append(entry)
             }
         }
         // Two names under one project that begin alike keep their ends.
@@ -261,7 +269,7 @@ enum WorkspaceState: Int, Comparable {
         // One on its way stands where it will be: last of its project.
         for start in starts {
             let source = start.order.source
-            let entry = ListEntry(
+            var entry = ListEntry(
                 row: Projects.Row(workspace: nil, folder: source.root, terminals: []), start: start,
                 root: source.root, project: ReviewSource.visible(names[source.root] ?? source.project),
                 name: ReviewSource.visible(start.name), aside: ReviewSource.visible(source.project),
@@ -270,6 +278,7 @@ enum WorkspaceState: Int, Comparable {
                 pinned: false, agents: [], helpers: [], line: start.failure ?? String(localized: "Starting…"), ago: nil,
                 state: start.failure == nil ? .working : .failed, inferred: false, wants: nil)
             let last = entries.lastIndex { $0.root == source.root }
+            entry.archived = archived.contains(source.root)
             entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
         }
         return entries
@@ -427,6 +436,10 @@ struct ListEntry: Identifiable {
     /// No tab is open: the workspace is saved on the computer.
     let closed: Bool
     let pinned: Bool
+    /// Its project is pinned: it stands before the others.
+    var lifted = false
+    /// Its project was archived: out of the list until those are shown.
+    var archived = false
     /// In the order of their tabs.
     var agents: [ListAgent]
     let helpers: [ListHelper]
@@ -474,7 +487,8 @@ struct ListRow: Identifiable {
         case task
         case agent(Int)
         case helper(Int)
-        /// The folded line of a project's rows put away: how many.
+        /// The folded line of a project's rows put away, or of the
+        /// computer's archived projects: how many.
         case away(PutAway, Int)
     }
     let kind: Kind
@@ -533,7 +547,8 @@ struct ListPage {
     /// finds all of it.
     /// `put`: how the computer put a row away, where it did (0.29); `opened`:
     /// the Done and Snoozed lines opened here, by `done-`/`snoozed-` and the
-    /// project's folder; `filter` and `hideDone`, what the list shows.
+    /// project's folder, and the line of the archived projects by
+    /// `archivedLine`; `filter` and `hideDone`, what the list shows.
     init(
         _ entries: [ListEntry], folded: Set<String> = [], search: CommandSearch = CommandSearch(""),
         computer: String = "", found: (TerminalID) -> Bool = { _ in false },
@@ -542,12 +557,35 @@ struct ListPage {
     ) {
         self.entries = entries
         var rows = [ListRow]()
+        // What stands under the line of the archived projects, and how many
+        // they are.
+        var archived = (rows: [ListRow](), count: 0, first: 0)
         var first = 0
         while first < entries.count {
             let end = Self.end(entries, first)
             let head = entries[first]
             let heading = ListRow(kind: .project, entry: first, deep: 0, id: "p" + head.root)
             if search.isEmpty {
+                if head.archived {
+                    // All that is in it, as it is out of the list with all
+                    // that is in it.
+                    var all = [heading]
+                    if !folded.contains(head.root) {
+                        for at in first..<end {
+                            all += Self.rows(of: entries[at], at).map { row in
+                                var row = row
+                                row.away = .archived
+                                return row
+                            }
+                        }
+                    }
+                    if filter == .archived { rows += all }
+                    if archived.count == 0 { archived.first = first }
+                    archived.rows += all
+                    archived.count += 1
+                    first = end
+                    continue
+                }
                 var shown = [ListRow]()
                 var away: [PutAway: [ListRow]] = [:]
                 for at in first..<end {
@@ -624,8 +662,18 @@ struct ListPage {
             }
             first = end
         }
+        // The archived projects, last: one line, until it is opened.
+        if archived.count > 0, search.isEmpty, filter == .all {
+            let key = Self.archivedLine(computer)
+            rows.append(ListRow(kind: .away(.archived, archived.count), entry: archived.first, deep: 0, id: key))
+            if opened.contains(key) { rows += archived.rows }
+        }
         self.rows = rows
     }
+
+    /// What a computer's line of its archived projects goes by among those
+    /// opened here.
+    static func archivedLine(_ computer: String) -> String { "archived-" + computer }
 
     /// The rows of a workspace, each with where it was put away: a task's
     /// mark holds for all its rows, an agent's in a project's own folder for

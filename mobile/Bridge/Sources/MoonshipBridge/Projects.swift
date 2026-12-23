@@ -37,18 +37,29 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     /// last started with.
     public let lastStart: LastStart?
     /// On every row of a project that chose them in its settings (0.29).
-    private let color, mark: LooseWords?
+    private let color, mark: Loose<String>?
+    private let pinned, archived: Loose<Bool>?
+    private let added: Loose<Int>?
+
+    /// Its project stands before the others in every list.
+    public var isPinned: Bool { pinned?.value == true }
+    /// Its project was taken out of the lists, with all that is in it.
+    public var isArchived: Bool { archived?.value == true }
+    /// Its place in the order in which the computer's workspaces were added,
+    /// which it keeps wherever the list has it; nil until something in the
+    /// list was moved: they are listed in that order then.
+    public var place: Int? { added?.value }
 
     /// The colour its project chose, one of `AgentProfile.colours`; nil
     /// where it chose none, or a word this app does not know.
     public var colour: String? {
-        color?.text.flatMap { AgentProfile.colours.contains($0) ? $0 : nil }
+        color?.value.flatMap { AgentProfile.colours.contains($0) ? $0 : nil }
     }
 
     /// The letters or the emoji its project chose for its tile: up to two
     /// characters, as the computer keeps them; nil for none.
     public var letters: String? {
-        guard let mark = mark?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !mark.isEmpty,
+        guard let mark = mark?.value?.trimmingCharacters(in: .whitespacesAndNewlines), !mark.isEmpty,
             mark.count <= 2, mark.utf8.count <= 64,
             !mark.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format && $0.value != 0x200D && !(0xFE00...0xFE0F).contains($0.value) })
         else { return nil }
@@ -56,13 +67,13 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     }
 }
 
-/// Words a computer may also have written as something else: read where
-/// they are words, else left unread, never the whole answer.
-struct LooseWords: Decodable, Sendable, Equatable {
-    let text: String?
+/// What a computer may also have written as something else: read where it is
+/// what is meant, else left unread, never the whole answer.
+struct Loose<Value: Decodable & Sendable & Equatable>: Decodable, Sendable, Equatable {
+    let value: Value?
 
     init(from decoder: any Decoder) throws {
-        text = try? decoder.singleValueContainer().decode(String.self)
+        value = try? decoder.singleValueContainer().decode(Value.self)
     }
 }
 
@@ -140,10 +151,14 @@ public struct ProjectCatalog: ProjectResponse {
     /// The computer gives each workspace with a folder of its own ports of
     /// its own, and tells what has them.
     public private(set) var ports = false
+    /// The computer keeps the order a person gives its list, and tells every
+    /// device of it at once, as of a project that is pinned or archived.
+    public private(set) var arranges = false
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
         case actions, pullRequests, ports
+        case arranges = "projectOrder"
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -171,6 +186,7 @@ public struct ProjectCatalog: ProjectResponse {
         actions = (try? list.decodeIfPresent(Bool.self, forKey: .actions)) == true
         pullRequests = (try? list.decodeIfPresent(Bool.self, forKey: .pullRequests)) == true
         ports = (try? list.decodeIfPresent(Bool.self, forKey: .ports)) == true
+        arranges = (try? list.decodeIfPresent(Bool.self, forKey: .arranges)) == true
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:

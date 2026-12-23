@@ -20,6 +20,15 @@ extension Computer {
 
     func mark(_ row: MarkedRow) -> RowMark? { layout.list?.marks[row] }
 
+    /// Sets what holds of a project in the lists, and reads them again; the
+    /// computer's words where it refused.
+    fileprivate func set(_ root: String, _ flag: ProjectFlag, _ on: Bool) async -> String? {
+        let answer = await projectAnswer(["settings", root, flag.rawValue, on ? "on" : "off"])
+        projects.refresh(on: self)
+        guard case .failure(let refused) = answer else { return nil }
+        return refused.words
+    }
+
     /// A request of the list; the computer's words where it refused.
     func list(_ words: [String]) async -> String? {
         do {
@@ -62,6 +71,12 @@ extension Computer {
         listNamesKinds = false
         return await list(ListKinds.readAll(named: false))
     }
+}
+
+/// What holds of a project in every list of its computer, by the word of its
+/// setting there: it stands before the others, or it was taken out.
+enum ProjectFlag: String {
+    case pinned, archived
 }
 
 /// The times a row can be snoozed until, as the window offers them.
@@ -120,22 +135,38 @@ final class ListMarking {
     var said: Said?
 
     func act(_ host: Computer, _ words: [String], done: String, undo: [String]?) {
+        act(done: done, { await host.list(words) }, undo: undo.map { words in { await host.list(words) } })
+    }
+
+    /// Does it, and says that it was, with the way back; or the computer's
+    /// words where it refused, as each of the two gives them.
+    private func act(
+        done: String?, _ change: @escaping () async -> String?, undo: (() async -> String?)?
+    ) {
         Task { [weak self] in
-            if let refused = await host.list(words) {
+            if let refused = await change() {
                 self?.said = Said(words: refused, undo: nil)
                 return
             }
+            guard let done else { return }
             self?.said = Said(
                 words: done,
-                undo: undo.map { words in
+                undo: undo.map { back in
                     { [weak self] in
                         self?.said = nil
                         Task { [weak self] in
-                            if let refused = await host.list(words) { self?.said = Said(words: refused, undo: nil) }
+                            if let refused = await back() { self?.said = Said(words: refused, undo: nil) }
                         }
                     }
                 })
         }
+    }
+
+    /// Pins a project before the others or archives it out of the lists, or
+    /// takes that back, for every device of its computer. `done`: what is
+    /// said of it, nothing where the list shows it; with Undo where it went.
+    func flag(_ host: Computer, _ root: String, _ flag: ProjectFlag, _ on: Bool, done: String? = nil) {
+        act(done: done, { await host.set(root, flag, on) }, undo: on ? { await host.set(root, flag, false) } : nil)
     }
 
     func done(_ host: Computer, _ row: MarkedRow) {

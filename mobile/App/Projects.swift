@@ -345,7 +345,7 @@ final class Projects {
         let items = group.workspaces.compactMap(\.workspace)
         let hue =
             items.lazy.compactMap(\.colour).first.flatMap(ProjectHue.index)
-            ?? Computer.hues(groups.map { (root: String(decoding: $0.id, as: UTF8.self), name: $0.name) })[root] ?? 0
+            ?? Computer.hues(of: groups.flatMap(\.workspaces))[root] ?? 0
         return (items.lazy.compactMap(\.letters).first ?? Computer.letters(group.name), hue)
     }
 
