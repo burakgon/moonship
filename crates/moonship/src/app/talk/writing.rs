@@ -510,6 +510,9 @@ impl Talk {
             open.keys.retain(|k| *k != key);
             return open.panel.heard(request, answer);
         }
+        if self.plans(&key, error.as_deref()) {
+            return true;
+        }
         // What went and was taken is kept no longer.
         let given = match self.composer.answered(&key) {
             Some(sent) if sent.earlier => return self.heard_of(sent, error),
@@ -792,7 +795,7 @@ impl Talk {
         let key = match self.composer.editing.clone() {
             Some(Editing { id: Some(id), .. }) => self.ask(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files)),
             Some(Editing { id: None, place, .. }) => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place)),
-            None => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" })),
+            None => self.ask_in_turn(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" })),
         };
         self.keep_sent(key, draft);
         if let Some((computer, project)) = self.composer.project.clone() {
@@ -871,6 +874,12 @@ impl Talk {
     /// Runs a command of Moonship's with the words after it, those that are
     /// a message sent as `after` says. Whether a message went.
     fn run(&mut self, slash: &slash::Slash, rest: &str, after: bool) -> bool {
+        // The words after it wait for its answer, and none comes.
+        if matches!(slash.run, Run::Plan) && !rest.is_empty() && self.lost.is_some() {
+            let why = super::sent::not_sent(super::sent::LOST);
+            self.did_not_go(why.clone(), &why, None);
+            return false;
+        }
         let draft = self.composer.draft();
         self.composer.clear();
         self.composer.keep();
@@ -888,15 +897,16 @@ impl Talk {
                 }
             }
             Run::Plan => {
-                let Some(access) = super::access::Access::of(&self.conv.state) else { return false };
-                let Some((plan, on, back)) = access.plan else { return false };
+                let state = &self.conv.state;
+                // An older program has the choice, and no more of it.
+                let older = || Some((slash::plan_choice(state)?.str("id")?.to_owned(), false, String::new()));
+                let Some((plan, on, back)) = super::access::Access::of(state).and_then(|access| access.plan).or_else(older) else { return false };
                 // With words after it, it plans them.
-                let value = if on && rest.is_empty() { back } else { plan };
-                self.choose("mode", &value);
                 if !rest.is_empty() {
-                    self.composer.set(rest);
-                    return self.send(after);
+                    let after = after || self.keeps_its_mode();
+                    return self.plan(&plan, rest, draft, after);
                 }
+                self.choose("mode", if on { &back } else { &plan });
             }
             Run::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Run::Window => self.wants.push(Want::Slash(self.terminal, slash.name.to_owned(), rest.to_owned())),
@@ -2126,13 +2136,18 @@ impl Talk {
     }
 
     /// A choice of a menu the window showed for an option.
-    pub fn choose(&mut self, option: &str, value: &str) {
-        self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
-        // Codex is told what it may do with each turn it starts: one that
-        // runs keeps what it had.
-        if option == "mode" && !self.helper() && self.working() && self.conv.hello.str("agent") == Some("codex") {
+    pub fn choose(&mut self, option: &str, value: &str) -> String {
+        let key = self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
+        if option == "mode" && self.keeps_its_mode() {
             self.composer.warning = Some("Codex takes this with your next message; what it does now keeps what it had.".to_owned());
         }
+        key
+    }
+
+    /// Codex is told what it may do with each turn it starts: one that runs
+    /// keeps what it had.
+    fn keeps_its_mode(&self) -> bool {
+        !self.helper() && self.working() && self.conv.hello.str("agent") == Some("codex")
     }
 
     /// Planning first, turned on or off, as its row in the access chip's

@@ -14,7 +14,12 @@ use crate::chat::js::J;
 /// time.
 const MOST: usize = 20;
 /// Why one did not go that the chat's program never had.
-const LOST: &str = "the connection to the chat was lost before it got there.";
+pub(super) const LOST: &str = "the connection to the chat was lost before it got there.";
+
+/// That what was written did not go, for `why`.
+pub(super) fn not_sent(why: &str) -> String {
+    format!("What you wrote was not sent: {why}")
+}
 
 /// A message, a command with words after it, a line to run, or an approval's
 /// no with words.
@@ -123,7 +128,15 @@ impl Talk {
     /// Keeps `draft`, which went with `key`, until it is answered: it is in
     /// the field again should it be refused, or not have got there.
     pub(super) fn keep_sent(&mut self, key: String, draft: J) {
-        let Some((_, request)) = self.asked.iter().rfind(|(k, _)| *k == key) else { return };
+        let waits = self.waits_to_plan(&key);
+        let (request, typed) = match waits {
+            Some((request, typed)) => (request, typed),
+            None => match self.asked.iter().rfind(|(k, _)| *k == key) {
+                Some((_, request)) => (request.clone(), None),
+                None => return,
+            },
+        };
+        let draft = typed.unwrap_or(draft);
         let ask = request.str("ask").map(str::to_owned);
         let what = request.str("do").unwrap_or_default().to_owned();
         let after = self.conv.items.last().map(|item| item.id.clone());
@@ -158,7 +171,10 @@ impl Talk {
         let items = &self.conv.items;
         let since = sent.after.as_ref().filter(|_| self.followed).and_then(|last| items.iter().position(|item| item.id == *last));
         let words = sent.words();
-        items.iter().enumerate().any(|(at, item)| item.kind == "user" && (item.j.str("key") == Some(&sent.key) || since.is_some_and(|last| at > last) && item.str("text").trim() == words.trim()))
+        // Words to plan are told without the command they were typed after.
+        let planned = words.trim().split_once(char::is_whitespace).filter(|(name, _)| *name == "/plan").map(|(_, words)| words.trim());
+        let same = |text: &str| text.trim() == words.trim() || planned == Some(text.trim());
+        items.iter().enumerate().any(|(at, item)| item.kind == "user" && (item.j.str("key") == Some(&sent.key) || since.is_some_and(|last| at > last) && same(item.str("text"))))
     }
 
     /// What the chat's program says of one an earlier window sent: `error`
@@ -167,7 +183,7 @@ impl Talk {
         let Some(error) = error else { return false };
         let why = if error == crate::chat::NO_WORDS { LOST } else { &error };
         let text = sent.draft.str("text").unwrap_or_default();
-        let not_sent = format!("What you wrote was not sent: {why}");
+        let not_sent = not_sent(why);
         match (&sent.ask, sent.what.as_str()) {
             (Some(ask), _) => self.refused(&J::obj().with("ask", ask.as_str()).with("words", text), not_sent),
             (None, "shell") => {
@@ -307,11 +323,14 @@ mod tests {
         fn what_a_terminal_was_given_is_known_by_its_words_since_then() {
             let said = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"user","at":{at},"text":"continue","state":"sent","by":"Terminal"}}"#);
             for (items, taken) in [(said("i1", 1), false), (format!("{},{}", said("i1", 1), said("i2", 2)), true)] {
-                let folder = Folder::new("followed");
-                let talk = &mut after(&folder, Sent { after: Some("i1".into()), ..sent("k1", "send", "continue") }, &items);
-                talk.followed = true;
-                talk.settle_sent();
-                assert_eq!((talk.asked.is_empty(), folder.keeps()), (taken, !taken));
+                // Words to plan are told without their command.
+                for line in ["continue", "/plan continue"] {
+                    let folder = Folder::new("followed");
+                    let talk = &mut after(&folder, Sent { after: Some("i1".into()), ..sent("k1", "send", line) }, &items);
+                    talk.followed = true;
+                    talk.settle_sent();
+                    assert_eq!((talk.asked.is_empty(), folder.keeps()), (taken, !taken), "{line}");
+                }
             }
         }
 

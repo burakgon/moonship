@@ -362,6 +362,8 @@ pub struct Talk {
     /// Of the other conversations its agent's program was had to show in
     /// the Terminal.
     pub(super) there: super::there::There,
+    /// Words after `/plan`, until the agent plans.
+    pub(super) planning: Option<super::planning::Planning>,
     /// The line over the field while its plan is used up.
     pub(super) going: super::going_on::Line,
 }
@@ -512,6 +514,7 @@ impl Talk {
             reading: Default::default(),
             takeback: Default::default(),
             there: Default::default(),
+            planning: None,
             waker,
             going: Default::default(),
             files: None,
@@ -562,7 +565,7 @@ impl Talk {
         self.line.is_none()
     }
 
-    fn new_key(&mut self) -> String {
+    pub(super) fn new_key(&mut self) -> String {
         self.keys += 1;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         format!("w{:x}-{}-{}", nanos, std::process::id(), self.keys)
@@ -577,10 +580,20 @@ impl Talk {
 
     /// The same, by a key of an earlier request.
     pub(super) fn ask_by(&mut self, key: String, request: J) {
-        let mut request = request.with("key", key.as_str());
-        if let Some(session) = &self.session {
-            request.set("for", session.as_str());
+        let request = self.addressed(&key, request);
+        self.say(key, request);
+    }
+
+    /// `request` with its `key`, for the conversation shown now.
+    pub(super) fn addressed(&self, key: &str, request: J) -> J {
+        let request = request.with("key", key);
+        match &self.session {
+            Some(session) => request.with("for", session.as_str()),
+            None => request,
         }
+    }
+
+    pub(super) fn say(&mut self, key: String, request: J) {
         if let Some(line) = &self.line {
             line.say(&request);
         }
@@ -596,7 +609,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() || again || drawn;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() { made } else { self.hear(heard) }
@@ -623,6 +636,7 @@ impl Talk {
                 }
                 Heard::Lost(why) => {
                     self.lost = Some(why);
+                    self.lost_planning();
                     redraw = true;
                 }
                 Heard::Line(value) => {

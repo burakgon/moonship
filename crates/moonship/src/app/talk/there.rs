@@ -62,11 +62,11 @@ impl Talk {
 
     /// What goes on there, over the field.
     pub(super) fn changing_words(&self) -> Option<&'static str> {
-        match self.conv.state.str("going")? {
-            "back" => Some("Going back…"),
-            "undo" => Some("Undoing…"),
-            "new" => Some("Beginning a new conversation…"),
-            _ => None,
+        match self.conv.state.str("going") {
+            Some("back") => Some("Going back…"),
+            Some("undo") => Some("Undoing…"),
+            Some("new") => Some("Beginning a new conversation…"),
+            _ => self.planning_said().then_some("Turning on Plan First…"),
         }
     }
 

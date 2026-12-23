@@ -26,6 +26,7 @@ mod named;
 mod notices;
 mod drafts;
 pub(crate) mod panel;
+mod planning;
 mod question;
 mod reading;
 pub(crate) mod under;
