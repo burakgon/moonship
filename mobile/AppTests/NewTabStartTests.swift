@@ -89,6 +89,44 @@ final class NewTabStartTests: XCTestCase {
         XCTAssertEqual(stage.computer.opened, [["agent:codex"]])
     }
 
+    /// New work in a project's own folder has a row of its own there. What "+" opens in front of it is
+    /// a tab of that row, not of the project's, which has the same folder.
+    func testWhatOpensInARowThatSharesItsFolderIsATabOfThatRow() async throws {
+        StartForm.chats = false
+        let row = { (id: String, name: String, terminals: [Int]) in
+            """
+            {"id":"\(id)","root":"/shop","project":"shop","name":"\(name)","folder":"/shop","branch":"main","terminals":\(terminals),"git":true,"shared":true}
+            """
+        }
+        let rows = row("shop", "shop", [2]) + "," + row(ScriptedComputer.id, "Fix the login", [1])
+        let stage = try await Stage([
+            "list": { _ in
+                #"{"version":1,"workspaces":[\#(rows)],"agents":["claude","codex"],"chatAgents":["claude"],"sharedWorkspaces":true}"#
+            }
+        ])
+        defer { stage.close() }
+        stage.fleet.compactColumn = .detail
+        stage.host.projects.profiles = [personal, codex]
+        // From "Open with Options…".
+        stage.fleet.panel = .options(stage.host.id)
+        stage.fleet.forms.tab.agent = "codex"
+        try await stage.confirm()
+        try await stage.until("Nothing was opened") { stage.host.selected == 100 && stage.fleet.panel == nil }
+        XCTAssertEqual(stage.computer.openedIn, [ScriptedComputer.id])
+        // And from the list under "+".
+        stage.host.select(1)
+        stage.fleet.openTab(personal, on: stage.host)
+        try await stage.until("Nothing was opened") { stage.host.selected == 101 }
+        XCTAssertEqual(stage.computer.openedIn, [ScriptedComputer.id, ScriptedComputer.id])
+        XCTAssertEqual(stage.computer.opened, [["agent:codex"], ["agent:claude@personal"]])
+        // A computer that tells no profiles is asked by the folder, as before.
+        stage.host.select(1)
+        stage.host.projects.profiles = nil
+        stage.host.openAgent("codex")
+        try await stage.until("Nothing was opened") { stage.host.selected == 102 }
+        XCTAssertEqual(stage.computer.openedIn.last, .some(nil))
+    }
+
     /// New work kept its own choice, for each computer: a Terminal chosen there goes on where "+"
     /// was never asked, and nothing of it stays.
     func testChatOrTerminalIsOneChoice() {

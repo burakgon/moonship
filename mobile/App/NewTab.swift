@@ -406,12 +406,12 @@ struct OptionsSheet: View {
         let other = profile.flatMap { host.standIn(for: $0) }
         let words = words(other?.profile)
         if let chat = choice.chat, host.canChat(program) { chats = chat }
-        let folder = host.selectedTerminal?.workspaceFolder ?? ""
+        let asked = host.opening(words)
         choice.sending = true
         choice.refusal = nil
         Task {
             do {
-                let reply = try await host.request(.open(words, folder))
+                let reply = try await host.request(asked)
                 host.projects.refresh(on: host)
                 await host.awaitOpened(reply, of: words)
                 fleet.opened(reply, by: choice, on: host)

@@ -1426,9 +1426,8 @@ extension Fleet {
         ) { [self] bridge in
             let item = try await folder(of: order, on: host)
             if order.agent.isEmpty { return try await bridge.openProject(item.id) }
-            guard case .opened(let id) = try await host.request(.open([order.program] + order.choice, item.folder)),
-                id != 0
-            else { throw WorkspaceIssue.check }
+            let asked = host.opening([order.program] + order.choice, in: item)
+            guard case .opened(let id) = try await host.request(asked), id != 0 else { throw WorkspaceIssue.check }
             return id
         } opened: { [self] terminal in
             if let standIn = order.standIn { say(standIn.words, in: terminal) }

@@ -210,6 +210,15 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     open.string("/w")
     open.u32(0)
     #expect(try Request.open(["agent:claude@work", "--model", ""], "/w").encode() == frame(open.data))
+    // In a workspace, named before the same words by its id in the list.
+    let row = #"{"id":"w7","root":"/w","project":"w","name":"Fix it","folder":"/w","branch":"","terminals":[1]}"#
+    let list = try ProjectCatalog(reading: Data(#"{"version":1,"workspaces":[\#(row)],"agents":[]}"#.utf8))
+    var named = Writer()
+    named.tag(58)
+    named.string("w7")
+    named.data += open.data.dropFirst()
+    let id = try #require(list.workspaces.first?.id)
+    #expect(try Request.openIn(id, ["agent:claude@work", "--model", ""], "/w").encode() == frame(named.data))
     #expect(open.data.suffix(14) == Data([0, 0, 0, 0, 2, 0, 0, 0]) + Data("/w".utf8) + Data([0, 0, 0, 0]))
 }
 

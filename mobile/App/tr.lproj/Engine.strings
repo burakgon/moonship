@@ -1483,3 +1483,4 @@
 "A Helper takes at most 16 KB in one message." = "Yardımcı bir mesajda en çok 16 KB alır.";
 "A Helper takes words alone: write where the file is." = "Yardımcı yalnızca söz alır: dosyanın nerede olduğunu yazın.";
 "A message that waits for a Helper can only be taken back." = "Bir yardımcı için bekleyen mesaj yalnızca geri alınabilir.";
+"This workspace changed. Select its folder again." = "Bu çalışma alanı değişti. Klasörünü yeniden seçin.";

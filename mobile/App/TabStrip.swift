@@ -31,8 +31,22 @@ extension Computer {
 
     /// Opens an agent by the words of `open`: `agent:claude@work --model …`.
     func openAgent(words: [String], opened: ((Terminal) -> Void)? = nil) {
-        let folder = selectedTerminal?.workspaceFolder ?? ""
-        open(.open(words, folder), opened: opened)
+        open(opening(words), opened: opened)
+    }
+
+    /// What asks for `words` in the workspace of the tab in front. Its row
+    /// names it: new work in a project's own folder shares that folder with
+    /// the project, and by the folder alone the tab opened in the first row.
+    func opening(_ words: [String]) -> Request {
+        if let item = projects.row(for: selected)?.workspace { return opening(words, in: item) }
+        return .open(words, selectedTerminal?.workspaceFolder ?? "")
+    }
+
+    /// The same in the workspace given. A computer of before profiles looks
+    /// for an agent outside its PATH only where it is asked by folder.
+    func opening(_ words: [String], in item: ProjectWorkspace) -> Request {
+        guard !projects.older, projects.profiles != nil else { return .open(words, item.folder) }
+        return .openIn(item.id, words, item.folder)
     }
 }
 

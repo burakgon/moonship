@@ -174,6 +174,9 @@ public struct WindowSize: Sendable, Equatable {
 
 public enum Request: Sendable {
     case open([String], String)
+    /// The same in a workspace named by its row, with its folder: several
+    /// may share one folder.
+    case openIn(ProjectID, [String], String)
     case beside(TerminalID, Side, String)
     case helper(TerminalID, [String], String, focus: Bool = true)
     case write(TerminalID, Data)
@@ -243,6 +246,10 @@ public enum Request: Sendable {
         switch self {
         case .open(let argv, let cwd):
             w.tag(1)
+            w.launch(argv, cwd)
+        case .openIn(let workspace, let argv, let cwd):
+            w.tag(58)
+            w.string(workspace.word)
             w.launch(argv, cwd)
         case .write(let id, let bytes):
             w.tag(4, id)

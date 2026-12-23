@@ -41,6 +41,21 @@ extension NewWorkRules {
         #expect(computer.asked("open").count == 1)
     }
 
+    /// Two pieces of work in one folder: the tab belongs to the one whose
+    /// row was pressed.
+    @Test func aTabOfWorkThatSharesItsFolderIsATabOfItsOwnRow() async throws {
+        let login = row("login", root: "/w/notes", folder: "/w/trees/login", branch: "login", shared: true)
+        let tests = row("tests", root: "/w/notes", folder: "/w/trees/login", branch: "login", shared: true)
+        let (fleet, computer) = try await scripted(["list": { _ in listed(login, tests) }])
+        let host = computer.host
+        host.projects.profiles = [AgentProfile(id: "codex", agent: "codex", title: "Codex")]
+        fleet.openPage(at: try item("tests", on: host), on: host)
+        fleet.startDraft.choose(agent: "codex")
+        fleet.sendNewWork()
+        try await computer.until { !computer.opened.isEmpty }
+        #expect(computer.openedIn == ["tests"] && computer.asked("share").isEmpty)
+    }
+
     /// The computer opens no Terminal there: it says why, and the page stays
     /// as it was.
     @Test func aTabThatDoesNotOpenIsSaidOnThePage() async throws {

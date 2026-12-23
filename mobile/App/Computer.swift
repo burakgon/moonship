@@ -1490,7 +1490,10 @@ final class Computer: Identifiable {
             do {
                 guard token == generation, opening?.current != false else { return }
                 let reply = try await request(command)
-                if case .open(let words, _) = command { await awaitOpened(reply, of: words) }
+                switch command {
+                case .open(let words, _), .openIn(_, let words, _): await awaitOpened(reply, of: words)
+                default: break
+                }
                 if token == generation, opening?.shouldSelect == true, case .opened(let id) = reply {
                     selectOpened(id)
                     if let terminal = terminals[id] { opened?(terminal) }

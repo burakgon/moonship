@@ -42,6 +42,9 @@ import Testing
     /// The programs it was asked to open, each by its words. A new Terminal
     /// is made for it, numbered from 100.
     private(set) var opened = [[String]]()
+    /// The workspace each of them was asked for by its row; nil: by a folder
+    /// alone.
+    private(set) var openedIn = [String?]()
     /// It says nothing as a Terminal is to be closed.
     var keepsStill = false
     /// A line not whole yet, by its stream.
@@ -106,9 +109,10 @@ import Testing
             self?.closed.append(terminals)
             return self?.keepsStill == false
         }
-        pipe.opens = { [weak self] words in
+        pipe.opens = { [weak self] words, workspace in
             guard let self else { return 0 }
             opened.append(words)
+            openedIn.append(workspace)
             let id = TerminalID(99 + opened.count)
             host.terminals[id] = Terminal(id: id, host: host)
             host.layout.rows.append(.terminal(id))
@@ -231,7 +235,7 @@ import Testing
         var text: (@MainActor (String) -> String?)?
         var unmerged: (@MainActor () -> [String]?)?
         var runs: (@MainActor (TerminalID) -> String?)?
-        var opens: (@MainActor ([String]) -> TerminalID)?
+        var opens: (@MainActor ([String], String?) -> TerminalID)?
         /// Whether it is answered.
         var closes: (@MainActor ([TerminalID]) -> Bool)?
         private var bytes = Data()
@@ -285,10 +289,18 @@ import Testing
                 let text = String(decoding: all.dropFirst(13), as: UTF8.self)
                 return MainActor.assumeIsolated { typed?(id, text) }
             }
-            // 1 opens a program: how many words, each with its length, and the folder.
-            if all.count > 9, all[4] == 1 {
-                let words = words(after: all.dropFirst(9), Int(number(all.dropFirst(5))))
-                return send(id, Data([1]) + little(Int(MainActor.assumeIsolated { opens?(words) ?? 0 })))
+            // 1 opens a program: how many words, each with its length, and the folder. 58 names its
+            // workspace before them.
+            if all.count > 9, all[4] == 1 || all[4] == 58 {
+                var rest = all.dropFirst(5)
+                var workspace: String?
+                if all[4] == 58 {
+                    let length = Int(number(rest))
+                    workspace = String(decoding: rest.dropFirst(4).prefix(length), as: UTF8.self)
+                    rest = rest.dropFirst(4 + length)
+                }
+                let words = words(after: rest.dropFirst(4), Int(number(rest)))
+                return send(id, Data([1]) + little(Int(MainActor.assumeIsolated { opens?(words, workspace) ?? 0 })))
             }
             // 22 asks what runs in a Terminal.
             if all.count == 9, all[4] == 22 {
