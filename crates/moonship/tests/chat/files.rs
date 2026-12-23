@@ -194,10 +194,12 @@ fn the_files_of_turns_in_a_terminal_go_back_with_them_and_come_again_with_undo()
     let folder = repository(&ms);
     draws(&ms);
     let id = codex_terminal(&ms, &[]);
-    for (path, words) in [("a.txt", "one"), ("b.txt", "two"), ("notes.txt", "three")] {
+    // Each typed once the files of the one before are kept: a stand-in takes
+    // those for its own, and would write before anything looked.
+    for (n, (path, words)) in [("a.txt", "one"), ("b.txt", "two"), ("notes.txt", "three")].into_iter().enumerate() {
         writes(&ms, &id, path, words);
+        kept(&ms, n + 1);
     }
-    kept(&ms, 3);
     // The person's: a new file, and one the second turn made, gone on with.
     std::fs::write(folder.join("mine.txt"), "mine\n").unwrap();
     std::fs::write(folder.join("b.txt"), "two and mine\n").unwrap();
@@ -232,6 +234,7 @@ fn files_two_agents_changed_at_once_stay_and_none_go_back_while_another_works() 
     draws(&ms);
     let codex = codex_terminal(&ms, &[]);
     writes(&ms, &codex, "a.txt", "alone");
+    kept(&ms, 1);
     let claude = terminal(&ms, "claude");
     holds(&ms, &codex, "notes.txt", "codex");
     holds(&ms, &claude, "b.txt", "claude");
