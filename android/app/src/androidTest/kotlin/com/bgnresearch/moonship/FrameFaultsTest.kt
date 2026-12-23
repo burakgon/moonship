@@ -60,16 +60,15 @@ internal class FrameFaultsTest : Tour() {
         ui.waitUntil(3_000) { exists("undo-close-${owner.id}") }
         node("undo-close-${owner.id}").assertIsDisplayed()
         assertTrue(ui.runOnUiThread { owner.closing })
-        // A word about something else, a page that opens and the way back from it take nothing back.
+        // A word about something else, another tab and the other places take nothing back.
         main { fleet.notice = R.string.copied }
         ui.waitForIdle()
         assertNotNull(ui.runOnUiThread { computer.pendingClose })
-        main { fleet.open(Panel.Settings) }
+        main { fleet.choose(HomeTab.Inbox) }
         ui.waitForIdle()
         assertNotNull(ui.runOnUiThread { computer.pendingClose })
         node("undo-close-${owner.id}").assertIsDisplayed()
-        back()
-        ui.waitForIdle()
+        open("Flaky test")
         assertNotNull(ui.runOnUiThread { computer.pendingClose })
         tap("undo-close-${owner.id}")
         ui.waitForIdle()

@@ -22,6 +22,9 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     /** The keys speak to the program: no field is open in their place. */
     val keyBarAvailable get() = undisturbed && host.selectedSession?.field == null
 
+    /** Closes the tab of [session]. */
+    fun close(session: Session) = CloseIntent.of(session) { closing = it }
+
     /** Another tab, by the keyboard. From [inField], a field in the keys' place, only with a key that writes nothing there. */
     fun tabShortcut(event: KeyEvent, inField: Boolean = false): Boolean {
         if (!undisturbed || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
@@ -53,7 +56,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
             KeyEvent.KEYCODE_P -> fleet.find()
             KeyEvent.KEYCODE_N -> fleet.newWork()
             KeyEvent.KEYCODE_T -> if (host.interactive) stateNewTab()
-            KeyEvent.KEYCODE_W -> closing = CloseIntent(Target(terminal))
+            KeyEvent.KEYCODE_W -> close(terminal)
             KeyEvent.KEYCODE_J -> fleet.nextWaiting()
             KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS -> fleet.settings.size(fleet.settings.fontSize + 1)
             KeyEvent.KEYCODE_MINUS -> fleet.settings.size(fleet.settings.fontSize - 1)

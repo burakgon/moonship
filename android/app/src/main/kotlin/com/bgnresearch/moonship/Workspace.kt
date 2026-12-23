@@ -23,12 +23,6 @@ import androidx.lifecycle.repeatOnLifecycle
 @Composable
 internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
     val state = remember(host) { WorkspaceState(fleet, host) }
-    // A tab its row in the list was asked to close: here it asks whether to, as for its own tab, and can be undone.
-    LaunchedEffect(fleet.closeAsked) {
-        val asked = fleet.closeAsked?.takeIf { it.host === host } ?: return@LaunchedEffect
-        fleet.closeAsked = null
-        if (asked.valid) state.closing = CloseIntent(asked)
-    }
     val active = host.selectedSession
     KeyboardWatch(host)
     ShipWatch(host)

@@ -132,7 +132,7 @@ internal class TourSession : Tour() {
             wait("workspace-tools")
             shot("session-helpers", 700)
             choose("tab-close")
-            wait("close-helpers")
+            wait("keep-helpers")
             shot("session-close-helpers", 350)
         }
         part("file") {

@@ -16,6 +16,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.Request
 import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -825,17 +826,14 @@ internal class FootTest : Tour() {
         room.emptied()
     }
 
-    /** A tab that is closed, here or anywhere, gives back what was written in its chat and nobody has. The lab has one tab less after it. */
+    /** A tab that somebody else closed gives back what was written in its chat and nobody has. The lab has one tab less after it. */
     @Test fun whatWasWrittenInAClosedTabCanBeTakenAlong() {
         begin()
         val room = chat("Copy from a chat")
         write(FIELD)
         type("Nobody has read this yet")
         hide()
-        main {
-            assertTrue(host.scheduleClose(room.terminal, emptyList(), accessible = false))
-            host.finishClose(room.terminal)
-        }
+        main { host.perform(Request.close(room.terminal, emptyList())) }
         waitFor("the tab gone", 15_000) { room.terminal !in host.sessions }
         seen("chat-unsent")
         tap("chat-unsent-copy")

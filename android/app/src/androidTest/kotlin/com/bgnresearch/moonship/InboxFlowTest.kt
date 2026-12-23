@@ -120,7 +120,7 @@ internal class InboxFlowTest : SceneTour() {
         val flaky = "workspace-" + workspace("Flaky test")
         inbox()
         tap(HomeTab.Agents.tag)
-        // Closed from its row in the list, it asks on its Terminal.
+        // Closed from its row in the list, it asks there.
         val agent = "agent-row-" + review.substringAfterLast('-')
         see(agent, "workspace-list")
         hold(agent)
@@ -128,7 +128,7 @@ internal class InboxFlowTest : SceneTour() {
         tap("tab-close")
         wait("confirm-action")
         tap("confirm-action")
-        if (!exists("wide")) back()
+        wait("undo-close-" + review.substringAfterLast('-'))
         wait("workspace-list")
         see(flaky, "workspace-list")
         hold(flaky)

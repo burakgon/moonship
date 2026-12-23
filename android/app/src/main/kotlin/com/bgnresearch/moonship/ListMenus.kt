@@ -116,8 +116,8 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
     }
 }
 
-/** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away and muted by itself. A tab that is to be closed asks
- * on its Terminal, as it does from its own tab. */
+/** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away and muted by itself. Its tab is the
+ * agent's own: a file that lies over it there stays as it is. */
 internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRow?, put: ListMark.Put?): (MenuRows.() -> Unit)? {
     val session = host.sessions[terminal]?.takeIf { host.interactive } ?: return null
     val target = Target(session)
@@ -129,10 +129,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
             if (mark != null) muteRow(this, host, mark)
         }
         group {
-            item(t(R.string.home_close_tab), G.X, "tab-close", danger = true) {
-                fleet.show(host, terminal)
-                fleet.closeAsked = target
-            }
+            item(t(R.string.home_close_tab), G.X, "tab-close", danger = true) { CloseIntent.of(session) { ListFoot.closing = RowClosing(fleet.spot, host, it) } }
         }
     }
 }

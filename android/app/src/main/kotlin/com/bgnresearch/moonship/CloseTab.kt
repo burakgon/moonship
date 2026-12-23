@@ -19,46 +19,54 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Capture on the user's tap. Another helper can appear before the
- * confirmation window gets its first frame, even on a healthy link. */
+/** A tab that is to be closed, and the helpers it has at that moment: another can come up before the question stands there. */
 internal class CloseIntent(val target: Target) {
-    val helpers = target.host.sidebar.helpers(target.id)
-    val originals = helpers.map { target.host.sessions[it] }
+    val helpers = target.host.sidebar.helpers(target.id).mapNotNull(target.host.sessions::get)
     val name = visibleText(target.session.tabTitle)
+
+    companion object {
+        /** What is to be asked before [session]'s tab closes, if anything is. One that is closing already needs no Undo any more. */
+        fun of(session: Session, ask: (CloseIntent) -> Unit) {
+            val host = session.host
+            if (host.pendingClose?.session === session) host.finishClose() else if (!session.closing) ask(CloseIntent(Target(session)))
+        }
+    }
 }
 
-private fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {
+/** Words or files in one of its fields, or messages that wait in its chat, which nobody has yet: they go with the tab. */
+internal val Session.holdsWords: Boolean get() {
+    val room = host.chat(id) ?: host.talk(id)
+    return draft.isNotBlank() || room != null && (room.writing.unsaid || room.waiting.isNotEmpty())
+}
+
+internal fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {
     for (tab in documents) if (tab.dirty || tab.saving) add(tab.path)
     for (editor in projectDrafts) if (editor.dirty || editor.requiresCheck) add(editor.path)
     fileDraft?.let { if (it.changed || it.uncertain) add(it.name.ifBlank { untitled }) }
 }
 
 /** Closes a tab that was asked to close. Where nothing would be lost with it that Undo does not bring back it goes at once; one in which
- * a program runs, whose helpers are open or that holds what is not saved is asked about first, with all of that by name. */
+ * a program runs, whose helpers are open or that holds what was not sent or saved is asked about first, with all of that by name. */
 @Composable
 internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -> Unit) {
     val context = LocalContext.current
     val target = intent.target
     val host = target.host
     val helpers = intent.helpers
-    val originals = intent.originals
     val untitled = t(R.string.file_new)
     val files = target.session.unwrittenFiles(untitled)
+    val words = (helpers + target.session).any { it.holdsWords }
     var foreground by remember(intent) { mutableStateOf<Reply.Foreground?>(null) }
     var asks by remember(intent) { mutableStateOf(false) }
-    fun close(include: Boolean) {
+    fun close(with: List<Session>) {
         val accessible = context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
         cancel()
-        if (!target.valid || fleet.lookup(host.id) !== host || fleet.locked || helpers != host.sidebar.helpers(target.id) ||
-            helpers.indices.any { originals[it] == null || originals[it] !== host.sessions[helpers[it]] }
-        ) fleet.notice = R.string.target_changed
-        else {
-            // It can be taken back from wherever the person goes meanwhile, so nothing they open or are told stands in its way.
-            val scheduled = host.scheduleClose(target.id, helpers, accessible, includeHelpers = include) {
-                !fleet.locked && fleet.lookup(host.id) === host
-            }
-            if (!scheduled) fleet.notice = R.string.target_changed
-        }
+        if (fleet.locked || fleet.lookup(host.id) !== host || host.sessions[target.id] !== target.session || target.session.closing) return
+        // Whoever closes a tab here has done with the one that was closing on another computer.
+        for (other in fleet.saved) if (other !== host) other.finishClose()
+        // One of them may have ended since it was asked.
+        val there = with.filter { host.sessions[it.id] === it }.map { it.id }
+        if (!host.scheduleClose(target.id, there, accessible)) host.unclosed = intent.name
     }
     LaunchedEffect(intent) {
         if (!target.valid) {
@@ -80,7 +88,7 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             null
         }
         late.cancel()
-        if (!asks && closesAtOnce(answer?.running, helpers.size, files.size)) close(include = false)
+        if (!asks && closesAtOnce(answer?.running, helpers.size, files.size, words)) close(emptyList())
         else {
             if (target.valid) foreground = answer
             asks = true
@@ -88,18 +96,18 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
     }
     if (!asks) return
     val answers = buildList {
-        add(Answer(t(R.string.session_close_tab), "confirm-action") { close(include = false) })
-        if (helpers.isNotEmpty()) add(Answer(t(R.string.session_close_helpers), "close-helpers") { close(include = true) })
+        add(Answer(t(R.string.session_close_tab), "confirm-action") { close(helpers) })
+        if (helpers.isNotEmpty()) add(Answer(t(R.string.session_keep_helpers), "keep-helpers", danger = false) { close(emptyList()) })
     }
-    AskBeside(t(R.string.session_close_title, intent.name), answers, cancel, "close-tab", closeLines(target.session, foreground, files, originals.filterNotNull(), untitled))
+    AskBeside(t(R.string.session_close_title, intent.name), answers, cancel, "close-tab", closeLines(target.session, foreground, files, helpers, words, untitled))
 }
 
 /** Whether a tab goes without a question. [running] is what its computer says of it, and nothing where it does not say. */
-internal fun closesAtOnce(running: Boolean?, helpers: Int, files: Int) = running == false && helpers == 0 && files == 0
+internal fun closesAtOnce(running: Boolean?, helpers: Int, files: Int, words: Boolean) = running == false && helpers == 0 && files == 0 && !words
 
 /** What closing a tab ends or loses, each in a line of its own. */
 @Composable
-private fun closeLines(session: Session, foreground: Reply.Foreground?, files: Set<String>, helpers: List<Session>, untitled: String): List<String> = buildList {
+private fun closeLines(session: Session, foreground: Reply.Foreground?, files: Set<String>, helpers: List<Session>, words: Boolean, untitled: String): List<String> = buildList {
     val facts = session.facts
     val agent = if (facts.status.isEmpty() && !facts.conversation && session.id !in session.host.sidebar.chats) null else AgentProgram.told(facts.app, facts.program)?.label
     val program = agent ?: foreground?.program?.let { visibleText(it.take(80)).agentTitle() }.orEmpty()
@@ -109,6 +117,7 @@ private fun closeLines(session: Session, foreground: Reply.Foreground?, files: S
         foreground == null || program.isEmpty() -> add(t(R.string.session_close_may_run))
         else -> add(t(R.string.session_close_runs, program))
     }
+    if (words) add(t(R.string.session_close_words))
     if (files.isNotEmpty()) add(t(R.string.session_close_files, files.joinToString(transform = ::visibleText)))
     if (helpers.isNotEmpty()) add(pluralStringResource(R.plurals.session_helpers, helpers.size, helpers.size, helpers.joinToString { visibleText(it.tabTitle) }))
     val theirs = helpers.flatMap { it.unwrittenFiles(untitled) }

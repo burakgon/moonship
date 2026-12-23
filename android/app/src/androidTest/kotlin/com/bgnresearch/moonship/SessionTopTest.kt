@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -248,28 +249,113 @@ internal class SessionTopTest : Tour() {
         wait("tab-close")
         tap("tab-close")
         wait("undo-close-$shell")
-        main { here.finishClose(shell) }
+        main { here.finishClose() }
         waitFor("it is gone") { shell !in here.sessions }
         assertEquals(talk, ui.runOnUiThread { here.selected })
         assertFalse(exists(chip(shell)))
     }
 
-    @Test fun aTabWithHelpersSaysWhoTheyAreAndCanTakeThemAlong() {
+    @Test fun aTabWithHelpersSaysWhoTheyAreAndTakesThemAlongUnlessTheyAreKept() {
         begin()
         val here = computer()
         val opener = ui.runOnUiThread { here.projects.listing.workspaces.flatMap { it.terminals }.first { here.sidebar.helpers(it).isNotEmpty() } }
         val helper = ui.runOnUiThread { here.sidebar.helpers(opener).first() }
         main { fleet.show(here, opener) }
         wait("workspace-tools")
+        for (kept in listOf(true, false)) {
+            choose("tab-close")
+            wait("keep-helpers")
+            assertTrue(asked(ui.runOnUiThread { visibleText(checkNotNull(here.sessions[helper]).tabTitle) }))
+            if (kept) shot("session-close-helpers")
+            tap(if (kept) "keep-helpers" else "confirm-action")
+            wait("undo-close-$opener")
+            assertEquals(true to !kept, ui.runOnUiThread { here.sessions[opener]?.closing to (here.sessions[helper]?.closing == true) })
+            if (!kept) break
+            tap("undo-close-$opener")
+            waitFor("both kept") { here.sessions[opener]?.closing == false && here.sessions[helper]?.closing == false }
+        }
+        main { here.finishClose() }
+        waitFor("both gone", 15_000) { opener !in here.sessions && helper !in here.sessions }
+    }
+
+    /** What was written there and not sent goes with a tab: the question says so, also where nothing else would be lost. */
+    @Test fun whatWasNotSentIsNamedBeforeItsTabCloses() {
+        begin()
+        open("Skip idle frames")
+        freshShell()
+        val tab = ui.runOnUiThread { session }
+        main { tab.compose("cargo test") }
         choose("tab-close")
-        wait("close-helpers")
-        assertTrue(asked(ui.runOnUiThread { visibleText(checkNotNull(here.sessions[helper]).tabTitle) }))
-        shot("session-close-helpers")
-        tap("close-helpers")
-        wait("undo-close-$opener")
-        assertTrue(ui.runOnUiThread { here.sessions[opener]?.closing == true })
-        tap("undo-close-$opener")
-        waitFor("both kept") { here.sessions[opener]?.closing == false && here.sessions[helper]?.closing == false }
+        wait("close-tab")
+        assertTrue(asked(context.getString(R.string.session_close_words)))
+        shot("session-close-words")
+        tap("close-tab-cancel")
+        gone("close-tab")
+        main { tab.draft = "" }
+        choose("tab-close")
+        wait("undo-close-${tab.id}")
+        tap("undo-close-${tab.id}")
+    }
+
+    /** Whoever goes on to a page or a sheet, closes another tab or leaves the app has closed it: it is gone on the computer, and does not come back. */
+    @Test fun goingOnToSomethingElseClosesTheTabAtOnce() {
+        begin()
+        open("Skip idle frames")
+        val here = computer()
+        fun closing(): Int {
+            freshShell()
+            val id = ui.runOnUiThread { session.id }
+            close(ui.runOnUiThread { session })
+            wait("undo-close-$id")
+            return id
+        }
+        for ((what, go) in listOf<Pair<String, () -> Unit>>("a page" to { fleet.open(Panel.Settings) }, "another app" to { fleet.foreground(false) })) {
+            val id = closing()
+            main(go)
+            assertNull(what, ui.runOnUiThread { here.pendingClose })
+            main { fleet.foreground(true) }
+            waitFor("it is gone after $what", 20_000) { here.interactive && id !in here.sessions }
+            main { while (fleet.panel != null) fleet.back() }
+            open("Skip idle frames")
+        }
+        assertNull(ui.runOnUiThread { here.unclosed })
+    }
+
+    /** With the connection gone nothing was closed, and that is said. Reached again, the tab is there. */
+    @Test fun aLostConnectionSaysThatTheTabWasNotClosed() {
+        begin()
+        open("Skip idle frames")
+        val here = computer()
+        freshShell()
+        val tab = ui.runOnUiThread { session }
+        val name = ui.runOnUiThread { visibleText(tab.tabTitle) }
+        close(tab)
+        wait("undo-close-${tab.id}")
+        main { here.disconnect() }
+        wait("tab-not-closed")
+        assertTrue(ui.onAllNodes(hasText(context.getString(R.string.frame_unclosed, name))).fetchSemanticsNodes().isNotEmpty())
+        shot("session-not-closed", 300)
+        assertFalse(ui.runOnUiThread { tab.closing })
+        main { fleet.connect(here) }
+        waitFor("the computer again", 30_000) { here.interactive && here.sessions[tab.id] === tab }
+        Thread.sleep(1_000)
+        assertNotNull(ui.runOnUiThread { here.sessions[tab.id] })
+        // Asked for, and the connection breaks before the answer: whether it was closed tells the next list, and only a tab that is there is told of.
+        ui.waitUntil(30_000) { !exists("tab-not-closed") }
+        close(tab)
+        wait("undo-close-${tab.id}")
+        main {
+            here.finishClose()
+            here.disconnect()
+            assertNull(here.unclosed)
+        }
+        Thread.sleep(500)
+        assertFalse(exists("tab-not-closed"))
+        main { fleet.connect(here) }
+        waitFor("the computer once more", 30_000) { here.interactive }
+        ui.waitUntil(5_000) { exists("tab-not-closed") == ui.runOnUiThread { here.sessions[tab.id] === tab } }
+        log("the tab was ${if (exists("tab-not-closed")) "not " else ""}closed as the connection broke")
+        assertFalse(ui.runOnUiThread { tab.closing })
     }
 
     @Test fun aFilesTabClosesAtOnceUnlessSomethingInItIsNotSaved() {

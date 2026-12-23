@@ -156,6 +156,6 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.AsChat -> continueAsChat(target)
         SessionAct.Side -> fleet.panelOpen = !fleet.panelOpen
         SessionAct.Rename -> rename = target
-        SessionAct.Close -> if (document != null) document.leave() else closing = CloseIntent(target)
+        SessionAct.Close -> if (document != null) document.leave() else close(session)
     }
 }

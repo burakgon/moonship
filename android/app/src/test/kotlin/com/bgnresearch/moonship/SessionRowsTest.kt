@@ -206,11 +206,12 @@ class SessionRowsTest {
     // Closing
 
     @Test fun aTabGoesAtOnceOnlyWhereNothingRunsAndNothingIsLost() {
-        assertTrue(closesAtOnce(running = false, helpers = 0, files = 0))
-        assertFalse(closesAtOnce(running = true, helpers = 0, files = 0))
-        assertFalse("What runs there is not known", closesAtOnce(running = null, helpers = 0, files = 0))
-        assertFalse(closesAtOnce(running = false, helpers = 1, files = 0))
-        assertFalse(closesAtOnce(running = false, helpers = 0, files = 1))
+        assertTrue(closesAtOnce(running = false, helpers = 0, files = 0, words = false))
+        assertFalse(closesAtOnce(running = true, helpers = 0, files = 0, words = false))
+        assertFalse("What runs there is not known", closesAtOnce(running = null, helpers = 0, files = 0, words = false))
+        assertFalse(closesAtOnce(running = false, helpers = 1, files = 0, words = false))
+        assertFalse(closesAtOnce(running = false, helpers = 0, files = 1, words = false))
+        assertFalse("What was not sent goes with it", closesAtOnce(running = false, helpers = 0, files = 0, words = true))
     }
 
     @Test fun aTabThatWasNamedStillKnowsWhatItIsCalledWithoutThatName() {

@@ -233,7 +233,9 @@ internal class Computer(
         if (room.keeper != profile.greeting) return
         scope.launch {
             delay(NAMED)
-            if (!holds(room.chat)) tellUnsent(room.closed())
+            if (holds(room.chat)) return@launch
+            val words = room.closed()
+            if (!told.remove(room.chat)) tellUnsent(words)
         }
     }
 
@@ -695,7 +697,6 @@ internal class Computer(
         focused = null
         liveSince = null
         opening = null
-        cancelClose()
         link = null
         sessions.values.toList().forEach(Session::detach)
         if (source.login != null && next.direct != null) {
@@ -783,7 +784,11 @@ internal class Computer(
             if (online) saveSelection()
         }
         selectedSession?.let { if (it !== known) enterTalk(it) }
-        if (pendingClose?.valid == false) cancelClose()
+        if (pendingClose?.gone == true) finishClose()
+        if (first) {
+            unanswered.lastOrNull { !it.gone }?.let { unclosed = it.name }
+            unanswered.clear()
+        }
         if (ids.isEmpty()) lostAt = null
         reconcile()
         if (first) selectedSession?.takeIf { it.ready }?.let { firstScreen(it.id) }
@@ -939,6 +944,8 @@ internal class Computer(
 
     fun foreground(value: Boolean) {
         if (background == !value || retired) return
+        // While its computer is there to be told.
+        if (!value) finishClose()
         opening = null
         background = !value
         probe?.cancel()
@@ -946,7 +953,6 @@ internal class Computer(
         if (!value) {
             upgrade?.cancel()
             browser.pause()
-            cancelClose()
             if (link == null) connection?.cancel()
             selectedSession?.cancelInput()
             reconcile()
@@ -1093,54 +1099,64 @@ internal class Computer(
         reconcile()
     }
 
-    /** The whole confirmed group pauses together. A new child, a moved
-     * helper or a replaced process invalidates the entire confirmation. */
-    inner class PendingClose(
-        private val reviewed: List<Session>, includeHelpers: Boolean,
-        val duration: Long, private val visible: () -> Boolean,
-    ) {
-        val session = reviewed.first()
-        private val group = reviewed.drop(1).map { it.id }
-        val originals = if (includeHelpers) reviewed else listOf(session)
-        val helpers = if (includeHelpers) group else emptyList()
-        val due = now() + duration
+    /** A tab on its way to be closed, and the helpers that close with it. What runs there lives until the time for Undo is over, or the person
+     * goes on to something else: only Undo and a lost connection call it off. It is asked for once, and never again on a new connection. */
+    inner class PendingClose(val session: Session, private val helpers: List<Session>, val duration: Long) {
+        private val targets = listOf(session) + helpers
         private val token = connectionId
+        val name = visibleText(session.tabTitle)
+        val due = now() + duration
         var job: Job? = null
-        val valid get() = interactive && token == connectionId && visible() &&
-            originals.all { it.closing } && reviewed.all { sessions[it.id] === it } && sidebar.helpers(session.id) == group
+        /** It was closed elsewhere meanwhile, or another has its number. */
+        val gone get() = sessions[session.id] !== session
+        /** The connection it was closed over is there still. */
+        val reached get() = interactive && token == connectionId
+        /** A helper that has ended by itself meanwhile is not asked for. */
+        val request get() = Request.close(session.id, helpers.filter { sessions[it.id] === it }.map { it.id })
 
-        fun pause() {
-            originals.forEach {
-                it.closing = true
-                it.keyboard = false
-                it.cancelInput()
-            }
+        fun pause() = targets.forEach {
+            it.closing = true
+            it.keyboard = false
+            it.cancelInput()
         }
 
-        fun release() { originals.forEach { it.closing = false } }
+        fun release() = targets.forEach { it.closing = false }
+
+        /** The conversations that go with them, with what was not sent there. */
+        val chats get() = chatsOf(targets.map { it.id })
     }
 
-    fun scheduleClose(
-        id: Int, helpers: List<Int>, accessible: Boolean, includeHelpers: Boolean = false, visible: () -> Boolean = { true },
-    ): Boolean {
-        val ids = listOf(id) + helpers
-        if (!interactive || !visible() || ids.distinct().size != ids.size || sidebar.helpers(id) != helpers) return false
-        val originals = ids.map { sessions[it] ?: return false }
-        if (originals.any { it.closing }) return false
-        // One waits at a time. Whoever closes another has done with the one before: it closes now, and does not come back.
-        pendingClose?.let { finishClose(it.session.id) }
-        val ticket = PendingClose(originals, includeHelpers, if (accessible) 20_000L else 8_000L, visible)
+    /** Conversations whose tab was closed here: what is lost with them was said before, and needs no word any more. */
+    private val told = mutableSetOf<String>()
+
+    /** The conversations the Terminals [ids] hold, as far as they were seen here. */
+    fun chatsOf(ids: List<Int>): List<String> = ids.mapNotNull { rooms[it]?.chat }
+
+    /** The tabs of these conversations closed after the person was told what is lost with them. */
+    fun lost(chats: List<String>) { told += chats }
+
+    /** Tabs that were to close when the connection went, before the computer answered: whether they did tells the first list of the next one. */
+    private val unanswered = mutableListOf<PendingClose>()
+    /** A tab that is there still, though it was to close, by its name. */
+    var unclosed by mutableStateOf<String?>(null)
+
+    /** Closes Terminal [id] once the time for Undo is over, with those of its [helpers] that are to go with it. False where it cannot be asked for. */
+    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean): Boolean {
+        val targets = (listOf(id) + helpers).distinct().map { sessions[it] ?: return false }
+        // One waits at a time. Whoever closes another has done with the one before.
+        finishClose()
+        if (!interactive || targets.any { it.closing }) return false
+        val ticket = PendingClose(targets.first(), targets.drop(1), if (accessible) 20_000L else 8_000L)
         pendingClose = ticket
         ticket.pause()
         ticket.job = scope.launch {
             delay(ticket.duration)
-            if (pendingClose === ticket) {
-                if (now() > ticket.due + 1_000L) cancelClose() else finishClose(id)
-            }
+            if (pendingClose === ticket) finishClose()
         }
         return true
     }
 
+    /** Undo: nothing was closed. */
     fun cancelClose() {
         val ticket = pendingClose ?: return
         pendingClose = null
@@ -1148,26 +1164,35 @@ internal class Computer(
         ticket.release()
     }
 
-    fun finishClose(id: Int) {
-        val ticket = pendingClose?.takeIf { it.session.id == id } ?: return
-        if (!ticket.valid) {
-            cancelClose()
-            notice = R.string.target_changed
-            return
-        }
+    /** Closes the tab now: its time is over, or the person goes on to something else. */
+    fun finishClose() {
+        val ticket = pendingClose ?: return
         pendingClose = null
         ticket.job?.cancel()
         val current = bridge
-        if (!profile.isBridge) {
-            closeShell(id)
-            ticket.release()
-        } else if (current != null) {
-            current.submit(Request.close(id, ticket.helpers)) { result ->
+        when {
+            retired || ticket.gone -> ticket.release()
+            !ticket.reached -> {
                 ticket.release()
-                if (bridge === current && result.isFailure && sessions[id] === ticket.session)
-                    notice = R.string.failure_conflict
+                unclosed = ticket.name
             }
-        } else ticket.release()
+            !profile.isBridge || current == null -> {
+                closeShell(ticket.session.id)
+                ticket.release()
+            }
+            else -> {
+                val chats = ticket.chats
+                current.submit(ticket.request) { result ->
+                    ticket.release()
+                    when {
+                        result.isSuccess -> lost(chats)
+                        ticket.gone -> Unit
+                        current.active -> unclosed = ticket.name
+                        else -> unanswered += ticket
+                    }
+                }
+            }
+        }
     }
 
     /** A separate login used by tools must prove the same installation and
@@ -1313,7 +1338,7 @@ internal class Computer(
         verificationAt = null
         focused = null
         liveSince = null
-        cancelClose()
+        finishClose()
         sessions.values.toList().forEach(Session::detach)
         val current = link
         link = null

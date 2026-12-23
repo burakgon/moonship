@@ -931,7 +931,7 @@ internal class ShotsTest : ProjectClient() {
 
     private fun Computer.terminal(title: String) = ui.runOnUiThread { sessions.values.first { it.facts.title == title }.id }
 
-    /** "Close" on an agent's row: its Terminal asks as it does for its tab, and it can be undone. */
+    /** "Close" on an agent's row: it is asked about over the list, which stays, and it can be undone. */
     @Test fun listCloses() {
         val host = scene()
         val review = host.terminal("Review of render.rs")
@@ -941,7 +941,6 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(600)
         capture("list-menu-$theme")
         click("tab-close")
-        waitFor("its Terminal, asking") { fleet.selected === host && host.selected == review }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("confirm-action").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(600)
         capture("list-close-$theme")

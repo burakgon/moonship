@@ -6,6 +6,7 @@
     <string name="frame_choose_task">Bir görev seçin</string>
     <string name="frame_choose_row">Bir satır seçin</string>
     <string name="frame_closing">“%1$s” kapatılıyor</string>
+    <string name="frame_unclosed">“%1$s” kapatılmadı.</string>
     <string name="frame_close_now">Şimdi Kapat</string>
     <string name="frame_undo">Geri Al</string>
     <string name="frame_said_of">%1$s: %2$s</string>

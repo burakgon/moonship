@@ -123,7 +123,7 @@ internal fun nextAt(now: Long, hour: Int, minute: Int): Long = Calendar.getInsta
 internal fun ListBoard.snoozeUntil(row: ListRow, until: Long, words: String) =
     snooze(row, (until - System.currentTimeMillis() / 1000).coerceAtLeast(1), words)
 
-/** What the list asks that has no place at a row: a time on a clock, and a new name. Both are asked over the window, for the row they are about can leave the
+/** What the list asks that has no place at a row: a time on a clock, a new name, and whether a tab is to close. They are asked over the window, for the row they are about can leave the
  * list meanwhile, and what is typed stays while the device is folded. A page that comes to the front takes the question away. */
 @Composable
 internal fun ListQuestions(fleet: Fleet) {
@@ -133,6 +133,10 @@ internal fun ListQuestions(fleet: Fleet) {
             over()
             ask.host.board.snoozeUntil(ask.row, until, words)
         }
+    }
+    ListFoot.closing?.let { ask ->
+        val over = { if (ListFoot.closing === ask) ListFoot.closing = null }
+        if (stands(fleet, ask, over)) TerminalClosePrompt(fleet, ask.intent, over)
     }
     val ask = ListFoot.renaming ?: return
     val done = { if (ListFoot.renaming === ask) ListFoot.renaming = null }

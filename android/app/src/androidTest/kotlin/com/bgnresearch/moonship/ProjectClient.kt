@@ -70,7 +70,7 @@ internal abstract class ProjectClient : EmulatorClient() {
 
     /** Closes [tab] as its own menu does, and says yes where it is asked: a tab in which nothing runs is not asked about. */
     protected fun close(tab: Session) {
-        ui.runOnUiThread { fleet.closeAsked = Target(tab) }
+        ui.runOnUiThread { CloseIntent.of(tab) { ListFoot.closing = RowClosing(fleet.spot, tab.host, it) } }
         ui.waitUntil(10_000) { shown("confirm-action") || shown("undo-close-${tab.id}") }
         if (shown("confirm-action")) ui.pressOnceSettled("confirm-action")
         ui.waitForIdle()

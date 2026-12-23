@@ -121,6 +121,8 @@ internal object ListFoot {
     var snoozing by mutableStateOf<Snoozing?>(null)
     /** What is given another name. */
     var renaming by mutableStateOf<Renaming?>(null)
+    /** A tab whose row was asked to close it. */
+    var closing by mutableStateOf<RowClosing?>(null)
 
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true) {
         if (words.isNotEmpty()) note = Note(words, undo, failed, ofList)
@@ -135,6 +137,9 @@ internal class Snoozing(spot: Fleet.Spot, host: Computer, val row: ListRow) : Ro
 
 /** A workspace or a tab that is given another name. */
 internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null) : RowQuestion(spot, host)
+
+/** A tab that is to be closed. */
+internal class RowClosing(spot: Fleet.Spot, host: Computer, val intent: CloseIntent) : RowQuestion(spot, host)
 
 /** The mark of a row of the list: a workspace made for a task by its id; an agent in a project's own folder by its Terminal;
  * an agent or a Helper of a task by its workspace; none for a heading or one on its way. */

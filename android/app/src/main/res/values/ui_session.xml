@@ -17,15 +17,16 @@
     <string name="session_close_tab">Close Tab</string>
     <string name="session_close_file">Close File</string>
     <string name="session_close_title">Close “%1$s”?</string>
-    <string name="session_close_helpers">Close with Its Helpers</string>
+    <string name="session_keep_helpers">Keep Its Helpers</string>
     <string name="session_close_runs">%1$s is running.</string>
     <string name="session_close_may_run">Closing this terminal may end running work.</string>
     <string name="session_close_detaches">This detaches the client. The session stays on the computer.</string>
+    <string name="session_close_words">What you wrote there and did not send is lost.</string>
     <string name="session_close_files">What you wrote in %1$s is not saved. It goes with the tab.</string>
     <string name="session_close_helper_files">With its helpers goes what you wrote in %1$s and did not save.</string>
     <plurals name="session_helpers">
-        <item quantity="one">It has %1$d helper: %2$s.</item>
-        <item quantity="other">It has %1$d helpers: %2$s.</item>
+        <item quantity="one">Its helper closes with it: %2$s.</item>
+        <item quantity="other">Its %1$d helpers close with it: %2$s.</item>
     </plurals>
     <string name="session_action_show">Show Its Terminal</string>
     <string name="session_action_now">Run Now</string>

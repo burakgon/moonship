@@ -79,7 +79,7 @@ internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean,
     when (way) {
         InTheWay.Away -> ConnectionLine(state.fleet, host, beside, LINE, words, spoken)
         InTheWay.Over -> NetLine(Net.Over, if (code == null || code == 0) t(R.string.ended) else t(R.string.terminal_end, code), beside, LINE,
-            t(R.string.line_close_tab)) { if (host.interactive) state.closing = CloseIntent(Target(session)) }
+            t(R.string.line_close_tab)) { if (host.interactive) state.close(session) }
         InTheWay.Unsent -> {
             val stale = session.error != null
             NetLine(Net.Failed, words.orEmpty(), beside, LINE,
@@ -180,9 +180,9 @@ internal fun OfferedCopy(session: Session, notices: Notices) {
     }
 }
 
-/** A tab of [host] that closes in a moment, told in the app's one line over whatever foot is there, with Undo: from every place, and
- * for as long as it can be taken back. Only Undo takes it back, the computer going away, or the app leaving the screen; a page that
- * opens or a word about something else does not. "Close Now" is there for a long press and for TalkBack. */
+/** A tab of [host] that closes in a moment, told in the app's one line over whatever foot is there, with Undo: over the list, the other tabs and
+ * places, and for as long as it can be taken back. A page or a sheet that opens has done with it: it closes then. "Close Now" is there for a
+ * long press and for TalkBack. One that is there still, as its computer went away before it was asked, is told of too. */
 @Composable
 internal fun Closing(host: Computer, notices: Notices) {
     val item = host.pendingClose
@@ -193,10 +193,17 @@ internal fun Closing(host: Computer, notices: Notices) {
     DisposableEffect(item, notices) {
         if (item == null || session == null) return@DisposableEffect onDispose { }
         val notice = Notice(said, undo, due = item.due, whole = item.duration, tag = "closing", actionTag = "undo-close-${session.id}",
-            other = NoticeOther(now, "finish-close-${session.id}", danger = true) { if (host.pendingClose === item) host.finishClose(session.id) }) {
+            other = NoticeOther(now, "finish-close-${session.id}", danger = true) { if (host.pendingClose === item) host.finishClose() }) {
             if (host.pendingClose === item) host.cancelClose()
         }
         notices.say(notice)
         onDispose { notices.drop(notice) }
+    }
+    val left = host.unclosed
+    val stands = left?.let { t(R.string.frame_unclosed, it) }
+    LaunchedEffect(left) {
+        if (left == null || stands == null) return@LaunchedEffect
+        if (host.unclosed == left) host.unclosed = null
+        notices.say(Notice(stands, failed = true, tag = "tab-not-closed"))
     }
 }

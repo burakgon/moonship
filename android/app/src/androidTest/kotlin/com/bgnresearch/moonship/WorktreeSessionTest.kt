@@ -93,7 +93,7 @@ internal class WorktreeSessionTest : ProjectClient() {
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("confirm-action").fetchSemanticsNodes().isNotEmpty() }
         press("confirm-action")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("undo-close-$first").fetchSemanticsNodes().isNotEmpty() }
-        ui.runOnUiThread { host.finishClose(first) }
+        ui.runOnUiThread { host.finishClose() }
         waitFor("the closed one is gone") { host.sessions.keys.toList() == listOf(next) }
         waitFor("neighbor remains usable") { host.selected == next && session.view?.inputEnabled == true }
     }

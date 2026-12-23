@@ -142,8 +142,6 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     var loaded by mutableStateOf(false)
         private set
     var notice by mutableStateOf<Int?>(null)
-    /** A tab its row in the list was asked to close: its Terminal, now in front, asks whether to as it does for its tab. */
-    var closeAsked by mutableStateOf<Target?>(null)
     var locked by mutableStateOf(settings.locked)
         private set
     private var visible = false
@@ -328,6 +326,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     private fun turnTo(next: Panel) {
         if (next !is Overlay) moves++
         selected?.leaveOpening()
+        // Whoever goes on to something else has done with the tab that closes.
+        saved.forEach(Computer::finishClose)
         val previous = panel
         for (page in stacks.pages(tab)) if (page is PrivatePanel && (page === previous || page.keeps(previous)) && !page.keeps(next)) {
             page.hide()
@@ -363,8 +363,6 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     /** The pages open in this place go. */
     fun reset() {
         selected?.leaveOpening()
-        // A close the list asked for is asked where it was sent at once, or not at all.
-        if (tab.holdsWork) closeAsked = null
         leavePages(tab)
     }
 
@@ -377,7 +375,6 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     fun leave() {
         moves++
         selected?.leaveOpening()
-        closeAsked = null
         leavePages(HomeTab.Agents)
         selected?.showWorkspace(false)
         selected = null
