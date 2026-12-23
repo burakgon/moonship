@@ -619,7 +619,7 @@ has no `turn`; a message sent into a running turn has it.
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer
             names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
-    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
+    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"access"?,"ran"?}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back; an agent over ACP once a sub-agent is): stopped, joined and waited for like any other.
@@ -669,6 +669,54 @@ has no `turn`; a message sent into a running turn has it.
             The turns of a conversation that goes on in its Terminal have a `checkpoint` too (0.38), `files`, `add` and
             `del` with it, also those that ran while nobody read it: "The files of agents in Terminals" below. What
             has no `before` says so in `why` alone, with no note.
+            `"access":"ask|edits|auto|full"` (0.39): the widest access the turn ran with, as the choices of "mode" name it.
+            In a Terminal the records of Claude Code and Codex alone tell it.
+            `"ran"` (0.39), once it ended: which tests, checks and other commands ran in it and how they ended, the
+            pictures and recordings it left and what the person allowed: "What ran in a turn" below.
+
+### What ran in a turn
+
+The program of the conversation makes a turn's `ran` from its steps (0.39, ADR-0058), never from what the agent says, and
+asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words of `line`, the worst that is still true.
+
+    {"line":"failed|stale|running|then|none|unfinished|unknown|passed|untested|commands|pictures|answers",
+     "about"?:"tests|build|types|lint|format|checks","was"?:"passed|failed","then"?:"cargo fmt","n"?:42,"of"?:43,
+     "runs"?:[{"step","kind":"tests|build|types|lint|format","what":"cargo test --workspace",
+               "how":"passed|failed|running|unfinished|unknown|none|refused","passed"?,"failed"?,"skipped"?,"exit"?,"ms"?,
+               "began"?,"stale"?:true,"then"?,"why"?:"piped|joined|untold","hid"?:"tail","times"?:3,"in"?}],"more"?:2,
+     "others"?:6,"othersFailed"?:1,"pictures"?:3,"clips"?:[{"step","path","bytes"?}],
+     "answers"?:[{"ask","said":"yes|always|no","what","by"?}],"allowed"?:2,"refused"?:1,"unseen"?:true}
+
+    line        the first of these that is true, and what a window says
+    failed      a test failed: "1 of 43 tests failed" (`n`, `of`) or "Tests failed"; else a check: "Build failed", "Type check
+                failed", "Lint failed", "Format check failed", by `about`
+    stale       files changed after it: "Tests failed before the last change" where it `was` failed, and after `running`
+                "Tests passed before the last change" where it `was` passed, with no tests "Build passed before …"
+    running     tests go on in the background: "Tests still running"
+    then        they passed, and a command that writes files ran after them, with nothing here to tell whether it changed one:
+                "Tests passed, then cargo fmt ran"
+    none        no test met the filter: "0 tests ran", never "passed"
+    unfinished  stopped, killed, or past a time limit: "Tests did not finish"
+    unknown     "Tests ran, result not known"
+    passed      "42 tests passed" where every run told its number, else "Tests passed"; with no tests "Build passed",
+                "Checks passed" for several kinds
+    untested    "No tests ran", before the checks that passed: files changed, tests exist here, the turn ended by itself
+                and nothing in it was out of sight
+    commands    "Ran 6 commands"
+    pictures    "3 pictures, 1 recording"
+    answers     "2 allowed, 1 not"
+
+`runs` are at most 12, `more` those left out; the first is the one the line speaks of. Of the same command the last run
+stands, `times` how often it ran. `exit` is there only where it is the run's own, `ms` where the step ran nothing else. An
+`unknown` one says `why`: its output was `piped` through the program `hid`, which hides how it ended; it was `joined` with
+others in one line; the agent told no exit status (`untold`). `running` counts from `began`. A `refused` one never ran.
+`clips` are at most 4 recordings of Moonship's browser, by their path on this computer; a picture it took is one of its
+step's `pictures`. `answers` are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused` count
+them all; the words of a standing answer are its `what`. `unseen`: its sub-agents ran something that is not told here.
+
+It comes with `files`, `add` and `del`, in one `set`, and again when what went on in the background ended. In a Terminal
+it waits for the files, at most ten seconds. A turn that ended in a chat before 0.39 has none, nor has one with nothing to
+tell, and then nothing is known of it: no client says "No tests ran" there. A client of before passes both members by.
 
 ### The files of agents in Terminals
 

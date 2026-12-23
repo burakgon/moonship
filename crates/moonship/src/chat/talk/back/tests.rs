@@ -132,6 +132,17 @@ fn a_turns_checkpoint_stays_on_its_item_when_its_agent_tells_it_again() {
 }
 
 #[test]
+fn what_ran_in_a_turn_and_its_access_stay_on_its_item_when_its_agent_tells_it_again() {
+    let (mut talk, dir) = lab("ran");
+    talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","access":"full","ran":{"line":"commands","n":2,"others":2}}"#).unwrap());
+    talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","ms":41}"#).unwrap());
+    let turn = talk.item("t3").unwrap();
+    assert_eq!((turn.str(ACCESS), turn.num("ms")), (Some("full"), Some(41.0)));
+    assert_eq!(turn.get(RAN).and_then(|ran| ran.num("n")), Some(2.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
     let (mut talk, dir) = lab("left");
     let mut driver = Back::default();

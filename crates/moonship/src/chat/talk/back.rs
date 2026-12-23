@@ -14,7 +14,10 @@ pub const CHECKPOINT: &str = "checkpoint";
 /// What the head keeps for another agent to be told with the first
 /// message, until it went.
 pub const CARRY: &str = "carry";
-const CARRIED: [&str; 4] = [CHECKPOINT, "files", "add", "del"];
+/// The widest access a turn ran with, and what ran in it: told in its item.
+pub const ACCESS: &str = "access";
+pub const RAN: &str = "ran";
+const CARRIED: [&str; 6] = [CHECKPOINT, "files", "add", "del", ACCESS, RAN];
 
 /// A turn that began or ended, for its checkpoint.
 #[derive(Debug, Clone, PartialEq)]

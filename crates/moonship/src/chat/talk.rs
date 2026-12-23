@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod back;
-pub use back::{BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
+pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, RAN, up_to};
 #[cfg(test)]
 pub(crate) use back::copied;
 mod going_on;
