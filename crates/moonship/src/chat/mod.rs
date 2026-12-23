@@ -632,6 +632,10 @@ fn program(start: Start) -> Result<(), String> {
             pi.forked(&talk.head);
             if let Some(copy) = copy {
                 copy.into(&mut talk);
+                // What came along was said in the conversation it is of, and
+                // what is said from here on in its own: a copy of this one
+                // looks for each where it was said.
+                talk.apply(drive::Event::Head(J::obj().with("session", session.as_str())), &mut pi);
             }
             if new.resume.is_some() {
                 // What was said so far, from Pi's own file of it.

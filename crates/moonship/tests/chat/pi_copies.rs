@@ -304,6 +304,37 @@ fn a_chat_with_pi_is_forked_and_asked_on_the_side_after_the_answer_it_was_asked_
     assert_eq!((file_of(&ms, &hello), left(&ms)), (was, 0));
 }
 
+/// A copy is a conversation like any other, however soon after the one it is
+/// of: forked from an answer of its own it has that, though the first was
+/// written in meanwhile too, and from one that came along it ends there. So
+/// begun empty, and with words that went before its Pi was there.
+#[test]
+fn a_fork_of_a_fork_has_what_was_said_in_that_one() {
+    let ms = both(false);
+    let (_, mut client, hello) = own(&ms);
+    send(&mut client, "one");
+    quiet(&mut client);
+    let (chat, at) = (field(&hello, "chat").unwrap(), answer(&page(&mut client), "You said: one"));
+    let mut n = 0;
+    for first in [false, true] {
+        let (mut copy, told) = goes_on(&ms, "chat:pi", &chat, &at, if first { &["--as", "side", "--first", "in the copy"] } else { &[] });
+        assert_eq!(copied(&ms, n), said(&["one"]));
+        if !first {
+            send(&mut copy, "in the copy");
+        }
+        let its = field(&told, "chat").unwrap();
+        until(|| page_state(&ms, &chat_of(&ms, &told)).contains(r#""phase":"quiet""#) && journal(&ms, &told).contains("You said: in the copy"));
+        send(&mut client, "meanwhile");
+        quiet(&mut client);
+        let lines = page(&mut copy);
+        for (k, words) in ["one", "in the copy"].into_iter().enumerate() {
+            goes_on(&ms, "chat:pi", &its, &answer(&lines, &format!("You said: {words}")), &[]);
+            assert_eq!(copied(&ms, n + 1 + k), said(&["one", "in the copy"][..=k]), "{first} {words}");
+        }
+        n += 3;
+    }
+}
+
 /// A copy goes on after the last thing Pi wrote down for its answer: the
 /// message that waited for that answer went the moment it was given, and a
 /// line run with `!` later is none of it.
