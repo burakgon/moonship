@@ -678,6 +678,14 @@ impl Theme {
         if self.is_dark() { [0xff, 0x69, 0x61] } else { [0xc9, 0x34, 0x2b] }
     }
 
+    /// What is said on the ground of a chosen thing, and the name of what
+    /// can be chosen in its place: between the label and the secondary,
+    /// which is too pale for small words on such a ground.
+    pub fn said(&self) -> Rgb {
+        let c = &self.chrome;
+        std::array::from_fn(|i| ((u16::from(c.label[i]) + 2 * u16::from(c.secondary[i])) / 3) as u8)
+    }
+
     /// Moonship's blue, as light as the theme needs it.
     pub fn accent(&self) -> Rgb {
         match self.is_dark() {
@@ -834,6 +842,9 @@ mod tests {
             // more than a sign does.
             for paper in [c.window, theme.background, c.card] {
                 assert!(contrast(c.tertiary, paper) >= 4.1, "{} tertiary on {paper:?}: {}", theme.name, contrast(c.tertiary, paper));
+            }
+            for paper in [c.card, on(c.card, c.tile), c.chosen] {
+                assert!(contrast(theme.said(), paper) >= 4.5, "{} said on {paper:?}: {}", theme.name, contrast(theme.said(), paper));
             }
             for hue in 0..HUES {
                 let (ink, tint) = theme.hue(hue);

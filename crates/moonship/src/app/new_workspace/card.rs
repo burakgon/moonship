@@ -425,9 +425,8 @@ impl NewWorkspace {
         if keys && self.focus == half.part {
             the::ring(p, r, HALF_ROUND, theme);
         }
-        let ink = if half.chosen { c.label } else { c.secondary };
-        p.sized(Rect { x: r.x + p.px(13.), y: r.y + p.px(11.), width: p.px(16.), height: p.px(16.) }, half.icon, 16., ink);
-        p.text(laid.title, &half.title, Style::Heading, Align::Start, ink);
+        p.sized(Rect { x: r.x + p.px(13.), y: r.y + p.px(11.), width: p.px(16.), height: p.px(16.) }, half.icon, 16., if half.chosen { c.label } else { c.secondary });
+        p.text(laid.title, &half.title, Style::Heading, Align::Start, if half.chosen { c.label } else { theme.said() });
         let warns = theme.status_label("blocked");
         let busy = matches!(half.says, Says::Busy(_));
         if let (true, Some(first)) = (busy, laid.runs.first()) {
@@ -439,7 +438,7 @@ impl NewWorkspace {
             let (style, ink) = match (run.name, busy) {
                 (true, _) => (Style::Tab, c.label),
                 (false, true) => (Style::Entry, warns),
-                (false, false) => (Style::Entry, c.secondary),
+                (false, false) => (Style::Entry, if half.chosen { theme.said() } else { c.secondary }),
             };
             p.text(run.rect, &run.words, style, Align::Start, ink);
         }
