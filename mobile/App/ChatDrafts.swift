@@ -240,16 +240,19 @@ extension ChatValue {
 }
 
 /// What waits to be sent, at the conversation's end where it will stand once
-/// sent: each message in outline, what it waits for, Send Now, and in its
-/// menu Edit, Move Up, Move Down and Remove. What was written without a
-/// connection waits here too, on this phone, until it goes.
+/// sent: each message in outline, what it waits for, Send Now where it can
+/// go before its turn, and in its menu Edit, Move Up, Move Down and Remove.
+/// What was written without a connection waits here too, on this phone, until
+/// it goes.
 struct ChatQueue: View {
     let feed: ChatFeed
     @Environment(\.theme) private var theme
     @State private var all = false
 
     private var moves: Bool { feed.state?.can.contains("move") == true }
-    private var working: Bool { feed.busy }
+    /// One can go before its turn: into the turn at work, where the agent
+    /// reads a message meanwhile, or past what holds the queue.
+    private var goes: Bool { moves && (feed.busy && feed.steers || feed.state?.held != nil) }
 
     /// Whether anything waits: the list gives the queue its row only then.
     static func shows(_ feed: ChatFeed) -> Bool {
@@ -261,7 +264,7 @@ struct ChatQueue: View {
         let held = feed.state?.held
         VStack(alignment: .trailing, spacing: 14) {
             if let held, !queued.isEmpty { heldLine(held) }
-            if queued.count >= 2 && moves && working && held == nil {
+            if queued.count >= 2 && goes && held == nil {
                 HStack(spacing: 14) {
                     Text("\(queued.count) waiting").foregroundStyle(Ink.secondary)
                     Button("Send All Now") {
@@ -367,7 +370,7 @@ struct ChatQueue: View {
             outline(Self.words(Self.words(item), files: files))
             HStack(spacing: 14) {
                 Label(held ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(Ink.secondary)
-                if moves {
+                if goes {
                     Button("Send Now") { feed.ask(["do": "now", "id": item.id]) }
                         .fontWeight(.medium).foregroundStyle(Brand.blue)
                         .accessibilityIdentifier("chat-queue-now-\(at)")

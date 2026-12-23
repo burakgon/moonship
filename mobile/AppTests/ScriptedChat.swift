@@ -374,6 +374,12 @@ import Testing
         return Self.element(in: window) { Self.name(of: $0) == id } != nil
     }
 
+    /// What a control says of itself.
+    func label(_ id: String) -> String? {
+        Self.heard
+        return Self.element(in: window) { Self.name(of: $0) == id }?.accessibilityLabel
+    }
+
     /// The same for one that has only what VoiceOver says of it.
     func press(label: String, _ place: SourceLocation = #_sourceLocation) async throws {
         _ = try await press(place) { $0.isAccessibilityElement && $0.accessibilityLabel == label }

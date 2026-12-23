@@ -679,6 +679,9 @@ extension ChatFeed {
             || ["working", "asking", "compacting", "stopping", "starting"].contains(state?.phase ?? "")
     }
 
+    /// Its agent reads a message while it works.
+    var steers: Bool { state?.can.contains("steer") == true }
+
     /// Whether its turn goes on through a change of form: its agent's own
     /// program joins the conversation where it is, as Codex's does.
     var keepsItsTurn: Bool { state?.can.contains("terminal") == true }

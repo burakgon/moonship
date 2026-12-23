@@ -102,12 +102,12 @@ Sohbet olarak çalışan bir ajan telefonda terminal istemez: yanıtları
 metindir, biten bir turun adımları da dokununca açılan tek satırdır. Bir şey
 sorduğunda kart komutun veya değişikliğin tamamını gösterir; **İzin Ver**,
 sonunu gördükten sonra çalışır. Alana yazın, **+** ile fotoğraf ve dosya
-gönderin. Ajan çalışırken **Şimdi Gönder** sözünüzü o tura katar, **Sıraya
-Al** turun bitmesini bekletir, sondaki düğme ajanı durdurur. Alandaki ajan
-işareti modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı
-yokken yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar,
-masaüstü penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt
-geçerlidir.
+gönderin. Ajan çalışırken **Şimdi Gönder** sözünüzü o tura katar, yanındaki
+**Sıraya Al** turun bitmesini bekletir. O sırada söz okumayan bir ajanda
+yalnız Sıraya Al vardır. Sondaki düğme ajanı durdurur. Alandaki ajan işareti
+modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
+yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
+penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
 Yeni bir çalışma alanı ajanını sohbet olarak başlatır. Terminalini
 isterseniz oradaki ajan menüsünden **Terminal**’i seçin, telefon bunu
@@ -197,7 +197,8 @@ Request**, **Hakkında** ve **Dosyalar** sağda durur; olmadığında terminalin
 yerine açılır. Kitap duruşunda her yarı menteşenin kendi tarafında kalır.
 Klavyeyle: ⌘N yeni çalışma alanı, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara,
 ⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌥⌘G
-Değişiklikler, ⇧⌘C kopyalama modu.
+Değişiklikler, ⇧⌘C kopyalama modu. Bir sohbette ⌘Return gönderir, Return yeni
+satır açar.
 
 ## Diğer
 

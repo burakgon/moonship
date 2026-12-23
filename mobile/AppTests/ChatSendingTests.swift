@@ -1,0 +1,63 @@
+import Foundation
+import Testing
+
+@testable import Moonship
+@testable import MoonshipBridge
+
+/// How a message is sent while its agent works: into the turn at once, or after it, each by its
+/// name, and only what this agent can do.
+@MainActor @Suite(.serialized) struct ChatSendingTests {
+    private func when(_ talk: ScriptedChat) -> [String?] { talk.asked("send").map { $0["when"] as? String } }
+
+    @Test func whileItsAgentWorksSendNowLeadsAndQueueStandsBesideIt() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        talk.working = true
+        talk.plan([:]) // It tells how it stands.
+        try await talk.until { talk.feed.busy }
+        talk.feed.write("Draw the ring")
+        try await talk.until { talk.shows("chat-queue") }
+        // The one that leads is the one its field always sends with.
+        try await talk.press("chat-send")
+        try await talk.until { talk.asked("send").count == 1 }
+        talk.feed.write("Then the rows")
+        try await talk.press("chat-queue")
+        try await talk.until { talk.asked("send").count == 2 }
+        #expect(when(talk) == ["now", "after"])
+        #expect(talk.asked("send").map { $0["text"] as? String } == ["Draw the ring", "Then the rows"])
+        try await talk.until { talk.shows("chat-queue-now-0") }
+    }
+
+    /// As those over ACP: a message would only wait, so nothing says that it goes now.
+    @Test func anAgentThatReadsNoMessageMeanwhileIsOfferedTheQueueAlone() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.can = ["queue", "draft", "move", "stop"]
+        try await talk.appear()
+        _ = try await talk.wait("Draw the ring")
+        _ = try await talk.wait("Then the rows")
+        try await talk.until { talk.shows("chat-queue-menu-1") }
+        #expect(!talk.shows("chat-queue-now-0") && !talk.shows("chat-queue-send-all"))
+        talk.feed.write("And the cover")
+        try await talk.until { talk.shows("chat-queue") }
+        #expect(!talk.shows("chat-send") && talk.shows("chat-stop"))
+        try await talk.press("chat-queue")
+        try await talk.until { talk.asked("send").count == 1 }
+        #expect(when(talk) == ["after"])
+    }
+
+    /// Being changed, a waiting message goes back to its place: neither way is meant.
+    @Test func aWaitingMessageThatIsChangedHasOneWayBack() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let item = try await talk.wait("Draw the ring")
+        talk.feed.change(item)
+        try await talk.until { talk.feed.draft == "Draw the ring" && talk.shows("chat-send") }
+        #expect(!talk.shows("chat-queue") && talk.label("chat-send") == String(localized: "Send"))
+        talk.feed.write("Draw the ring in blue")
+        try await talk.press("chat-send")
+        try await talk.until { talk.feed.editing == nil }
+    }
+}

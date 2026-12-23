@@ -453,15 +453,20 @@ struct ChatApprovalCard: View {
                 onPlain: { press(no) }, onMain: { press(main) }
             )
             .background {
-                Button("") { press(main) }.keyboardShortcut(.return, modifiers: .command).opacity(0)
-                    .accessibilityHidden(true)
+                Button("") { press(main) }.keyboardShortcut(key).opacity(0).accessibilityHidden(true)
             }
         } else if let main {
             stacked(main, id: "ask-allow", main: true).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
-                .keyboardShortcut(.return, modifiers: .command)
+                .keyboardShortcut(key)
         } else if let no {
             stacked(no, id: "ask-deny", main: false).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
         }
+    }
+
+    /// What allows from a keyboard. With words in the field the same keys
+    /// send those, and allow nothing.
+    private var key: KeyboardShortcut? {
+        feed.writing.holdsWords ? nil : KeyboardShortcut(.return, modifiers: .command)
     }
 
     private func stacked(_ choice: ChatValue, id: String?, main: Bool) -> some View {

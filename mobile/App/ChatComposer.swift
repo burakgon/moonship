@@ -173,13 +173,14 @@ struct ChatComposer<Over: View>: View {
     }
 
     /// What the plane shows now, the highest claim first.
-    private enum Shown: Equatable { case chat(ChatPlaneLayer), suggestions, pair }
+    private enum Shown: Equatable { case chat(ChatPlaneLayer), suggestions, ways }
 
     private var shown: Shown? {
         if layer == .net { return .chat(.net) }
         if !suggestions.isEmpty { return .suggestions }
         if layer == .card { return .chat(.card) }
-        if working && !empty { return .pair }
+        // A waiting message that is changed only goes back to its place.
+        if working && !empty && feed.editing == nil { return .ways }
         if layer == .step { return .chat(.step) }
         return nil
     }
@@ -187,7 +188,7 @@ struct ChatComposer<Over: View>: View {
     /// The field's last control stops the turn: while nothing is typed, and
     /// while the two ways to send stand over the field.
     private var stops: Bool {
-        working && (feed.state?.can.contains("stop") ?? true) && (empty || shown == .pair)
+        working && (feed.state?.can.contains("stop") ?? true) && (empty || shown == .ways)
     }
 
     var body: some View {
@@ -195,15 +196,7 @@ struct ChatComposer<Over: View>: View {
             switch shown {
             case .chat: plane
             case .suggestions: suggestionList
-            case .pair:
-                // While the agent works (0.31): Send Now goes into its turn,
-                // Queue waits for the turn's end.
-                AnswerPair(
-                    plain: Text("Send Now"), main: Text("Queue"), mainEnabled: !waits,
-                    plainID: "chat-send-now", mainID: "chat-send",
-                    onPlain: { send(after: false) }, onMain: { send(after: true) }
-                )
-                .disabled(waits)
+            case .ways: ways.disabled(waits)
             case nil: EmptyView()
             }
             notes
@@ -242,6 +235,25 @@ struct ChatComposer<Over: View>: View {
             Text(verbatim: ChatAccessSheet.warning(choice))
         }
     }
+
+    /// The ways to send while the agent works: Send Now goes into its turn,
+    /// Queue waits for the turn's end. To one that reads no message meanwhile
+    /// only the second is there.
+    @ViewBuilder private var ways: some View {
+        if feed.steers {
+            AnswerPair(
+                plain: Text("Queue"), main: Text("Send Now"), mainShortcut: Self.key, plainID: "chat-queue",
+                mainID: "chat-send", onPlain: { send(after: true) }, onMain: { send(after: false) })
+        } else {
+            Button { send(after: true) } label: { Text("Queue").frame(maxWidth: .infinity, minHeight: 30) }
+                .buttonStyle(.borderedProminent).tint(Brand.blue).buttonBorderShape(.capsule)
+                .font(.subheadline.weight(.semibold)).keyboardShortcut(Self.key)
+                .accessibilityIdentifier("chat-queue")
+        }
+    }
+
+    /// What sends from a keyboard: Return is a new line.
+    private static var key: KeyboardShortcut { KeyboardShortcut(.return, modifiers: .command) }
 
     /// Where words in the field came from that were not written for what is
     /// shown now, and what did not go.
@@ -542,7 +554,7 @@ struct ChatComposer<Over: View>: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Stop"))
             .accessibilityIdentifier("chat-stop")
-        } else if shown != .pair {
+        } else if shown != .ways {
             Button {
                 send(after: false)
             } label: {
@@ -551,6 +563,8 @@ struct ChatComposer<Over: View>: View {
                     ground: empty ? AnyShapeStyle(Plane.field) : AnyShapeStyle(Brand.blue))
             }
             .buttonStyle(.plain)
+            // With nothing to send the key is a card's, for its Allow.
+            .keyboardShortcut(empty ? nil : Self.key)
             .disabled(empty || waits)
             .accessibilityLabel(Text("Send"))
             .accessibilityIdentifier("chat-send")

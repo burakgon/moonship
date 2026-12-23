@@ -7511,13 +7511,35 @@ final class Flows: XCTestCase {
     }
 
     /// Writes in the chat's field and queues it: while the agent works the
-    /// words bring Send Now and Queue over the field.
+    /// words bring Send Now, and Queue beside it, over the field.
     private func queue(_ words: String) {
         XCTAssertTrue(typeInChat(words), app.debugDescription)
-        let queue = button("chat-send")
+        let queue = button("chat-queue")
         XCTAssertEqual(queue.label, "Queue", app.debugDescription)
-        XCTAssertTrue(button("chat-send-now").exists, app.debugDescription)
+        XCTAssertEqual(button("chat-send").label, "Send Now", app.debugDescription)
         queue.tap()
+    }
+
+    /// On a hardware keyboard ⌘Return sends what is written, into the turn at
+    /// work too; Return alone begins a new line.
+    func testCommandReturnSendsFromAKeyboard() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "round" else {
+            throw XCTSkip("Play the chats of 0.29 in the fixture (MS_TEST_CHAT_PLAY=round).")
+        }
+        if ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == nil { try start() } else { try start(list: true) }
+        openPlayed("Waiting")
+        XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(typeInChat("First the ring"), app.debugDescription)
+        connectSimulatedKeyboard()
+        app.typeKey(.return, modifierFlags: [])
+        app.typeText("then the rows")
+        XCTAssertEqual(element("chat-field").value as? String, "First the ring\nthen the rows", app.debugDescription)
+        app.typeKey(.return, modifierFlags: .command)
+        let mine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "You said, First the ring"))
+        XCTAssertTrue(mine.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // It went into the turn, and does not wait for its end.
+        XCTAssertFalse(element("chat-queue-card-0").exists, app.debugDescription)
+        capture("Sent from a keyboard", fold: false)
     }
 
     /// The chat lines in sight between the tabs and what stands over the

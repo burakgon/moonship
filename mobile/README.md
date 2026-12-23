@@ -95,11 +95,12 @@ An agent that runs as a chat needs no terminal on the phone: its answers
 are text, and a finished turn's steps one line that opens on a tap. When it
 asks, the card shows the whole command or change, and **Allow** works once
 you have seen its end. Write in the field and send photos and files with
-**+**. While the agent works, **Send Now** goes into its turn, **Queue**
-waits for its end, and the last button stops it. The agent's mark in the
-field changes the mode, the model and what it may do. What you write without
-a connection waits on the phone and is sent once. The computer, the desktop
-window and the phone show the same conversation, and the first answer counts.
+**+**. While the agent works, **Send Now** goes into its turn, and **Queue**
+beside it waits for the turn's end. An agent that reads nothing meanwhile has
+Queue alone. The last button stops it. The agent's mark in the field changes
+the mode, the model and what it may do. What you write without a connection
+waits on the phone and is sent once. The computer, the desktop window and the
+phone show the same conversation, and the first answer counts.
 
 A new workspace starts its agent as a chat; choose **Terminal** in the
 agent's menu there if you want that, and the phone remembers it. Behind the
@@ -189,7 +190,8 @@ Request**, **About** and **Files** stand at the right; elsewhere they open in
 the terminal's place. In book posture each half keeps to its side of the
 fold. With a keyboard: ⌘N new workspace, ⌘T new tab, ⌘W close tab, ⌘P
 search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G
-Changes, ⇧⌘C copy mode.
+Changes, ⇧⌘C copy mode. In a chat ⌘Return sends, and Return begins a new
+line.
 
 ## More
 
