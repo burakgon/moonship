@@ -557,7 +557,7 @@ pub struct Bar {
     home: String,
     /// Whether it lists another computer, which does not tell its home.
     pub away: bool,
-    /// Whether a card such as New Workspace stands over the window: the
+    /// Whether a page such as New Work stands over the window: the
     /// empty page then says nothing of its own.
     pub covered: Cell<bool>,
     /// The button whose card stands open under it, lit as while pressed.
@@ -572,7 +572,7 @@ pub struct Bar {
     /// Where something lies over those buttons, as drawn.
     frame_covered: RefCell<Vec<Rect>>,
     /// Whether the Main area shows the page new work is written on: the
-    /// strip has its one tab, and the list lights "New workspace".
+    /// strip has its one tab, and the list lights "New Work".
     pub new_work: bool,
     numbered: HashSet<u32>,
     widths: Widths,
@@ -1013,7 +1013,7 @@ impl Bar {
 
     /// What one of them says.
     fn empty_words(button: Button) -> &'static str {
-        if button == Button::OpenFolder { "Open a Project Folder…" } else { "New Workspace…" }
+        if button == Button::OpenFolder { "Open a Project Folder…" } else { "New Work…" }
     }
 
     /// Whether there is nothing open on this computer.

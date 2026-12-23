@@ -1277,6 +1277,19 @@ mod tests {
         assert_eq!(added.last().map(String::as_str), Some("super+shift+j=moonship_help"));
     }
 
+    /// New Work was called New Workspace: the keys a person gave it then are
+    /// still its own, and a change on the page takes that line out.
+    #[test]
+    fn the_keys_given_to_new_workspace_are_new_works() {
+        for name in ["new_work", "new_workspace"] {
+            assert_eq!(named(name), Some(Command::NewWorkspace), "{name}");
+        }
+        let lines = vec!["super+shift+k=new_workspace".to_owned()];
+        let k = Chord { key: "k".into(), held: COMMAND | SHIFT };
+        assert_eq!(Keymap::of(&lines, &[]).command(&k), Some(Command::NewWorkspace));
+        assert_eq!(change(&lines, &[], &Change::Reset(Command::NewWorkspace)), (Some(lines.clone()), vec![]));
+    }
+
     #[test]
     fn a_change_on_the_page_writes_only_the_lines_it_needs_and_takes_back_its_own() {
         let k = Chord { key: "k".into(), held: COMMAND | SHIFT };

@@ -1,5 +1,5 @@
 //! Talking instead of typing: what is said goes into the chat's field, the
-//! New Workspace page's field or a Terminal. Who hears it is the person's
+//! New Work page's field or a Terminal. Who hears it is the person's
 //! choice (0.30): the Mac's own recognizer, which gives the words as they
 //! are said; or a service with their key, their own server, or another
 //! computer of theirs, given the recording once they stop.
@@ -93,7 +93,7 @@ pub struct Choices {
     pub language: String,
     pub key: KeyMode,
     /// Whether Return is pressed for the person once the words land in a
-    /// chat or on the New Workspace page.
+    /// chat or on the New Work page.
     pub sends: bool,
     /// Seconds without speech after which listening that was pressed to
     /// start stops by itself; 0 never.
@@ -373,7 +373,7 @@ pub enum Tidying {
 pub enum Target {
     /// The field of the chat of a Terminal, on a computer.
     Chat(Connection, u32),
-    /// The New Workspace page's field.
+    /// The New Work page's field.
     NewWork,
     /// A Terminal, at its cursor.
     Terminal(Connection, u32),

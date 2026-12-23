@@ -492,7 +492,7 @@ fn a_chat_started_with_a_model_and_effort_keeps_them_in_its_other_form() {
     let folder = ms.dir.join("folder").canonicalize().unwrap();
     let source = ms.ok(&["projects", "add", folder.to_str().unwrap()]);
     let project = field(&source, "id").unwrap();
-    // As the New Workspace card starts it.
+    // As the New Work page starts it.
     let made = ms.ok(&["projects", "share", &project, "", "--agent", "chat:claude", "--model", "claude-haiku-5-5", "--effort", "high", "--task", "Fix it"]);
     let id = number(&made, "terminal").unwrap().to_string();
     let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);

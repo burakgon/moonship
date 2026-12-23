@@ -117,7 +117,7 @@ fn commits(root: &str, most: usize, range: &str) -> Result<Vec<Version>> {
 
 /// The newest commits of what is checked out, `most` of them, newest
 /// first: each one's whole hash, its subject, its author and when it was
-/// made, in seconds. For "Start from" on the New workspace page (0.31).
+/// made, in seconds. For "Start from" on the New Work page (0.31).
 pub(super) fn newest(root: &str, most: usize) -> Result<Vec<(String, String, String, u64)>> {
     Ok(commits(root, most, "HEAD")?
         .into_iter()

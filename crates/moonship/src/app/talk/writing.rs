@@ -403,7 +403,7 @@ impl Talk {
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
-                // The New workspace page's alone (0.31).
+                // The New Work page's alone (0.31).
                 Press::Unlink | Press::Linked => "linked".to_owned(),
                 Press::Field => continue,
             };
@@ -1823,7 +1823,7 @@ impl Talk {
                 }
             }
             Press::Parked => self.show_parked(),
-            // The New workspace page's alone (0.31).
+            // The New Work page's alone (0.31).
             Press::Unlink | Press::Linked => {}
             // Over a question, words of the field's own wait their turn, as
             // Return sends them there.

@@ -32,7 +32,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
 
-**To start as a chat**, for Codex from version 0.156, choose **Chat** beside **Open as** in the card under **+**, or **Chat** at the top right of the **New workspace** page. Once an agent started so, the next ones open so too. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** at the end of the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
+**To start as a chat**, for Codex from version 0.156, choose **Chat** beside **Open as** in the card under **+**, or **Chat** at the top right of the **New Work** page. Once an agent started so, the next ones open so too. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** at the end of the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
 
 | To | Do this |
 |---|---|
@@ -77,7 +77,7 @@ Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on L
 
 Nothing more is typed at a start. Arguments, variables, another program and another sign-in belong to a profile, which you set up once: **Edit Profile…** opens the one that is lit on the Agents page, and **New Profile…** makes another. To start the same agent in two ways, make two profiles of it: they can share one sign-in, and one plan.
 
-The same picker opens from the chip in the field of the **New workspace** page, and from the model chip of a chat that runs, where it changes that chat’s model and effort. An agent on another computer starts by what is set up on that computer. From a shell, one start can still take words of its own: `moonship open -- agent:claude@work --arguments '--add-dir ../shared'`.
+The same picker opens from the chip in the field of the **New Work** page, and from the model chip of a chat that runs, where it changes that chat’s model and effort. An agent on another computer starts by what is set up on that computer. From a shell, one start can still take words of its own: `moonship open -- agent:claude@work --arguments '--add-dir ../shared'`.
 
 ### Profiles
 
@@ -155,7 +155,7 @@ The cup is always in the bar, lit with **Kept awake** while it holds, struck thr
 
 ## Talk instead of typing
 
-Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone beside Send, and talk: the words stand in a chat's field, the **New workspace** page or a Terminal, for you to read and send. In a Terminal Moonship never presses Return for you.
+Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone beside Send, and talk: the words stand in a chat's field, the **New Work** page or a Terminal, for you to read and send. In a Terminal Moonship never presses Return for you.
 
 **Who Hears Your Words**, in Settings › Voice, is one list. Each row says where your words go:
 
@@ -180,7 +180,7 @@ While you talk, the field shows the level, the language and the time, and says s
 | Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
 | Language | The model's own guess, or one of 41. Apple Speech can follow the keyboard |
 | Tidy the text | As heard, Without filler words, or rewritten by a service's model, which shows what it changed. **Use the Words as Heard** puts them back |
-| Send when I stop | Return is pressed for you once your words are in a chat or on the New Workspace page, never in a Terminal |
+| Send when I stop | Return is pressed for you once your words are in a chat or on the New Work page, never in a Terminal |
 
 On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec` or `arecord`, whichever the computer has.
 

@@ -1,4 +1,4 @@
-//! From "New workspace" to an agent at work: the card, what it starts and
+//! From "New Work" to an agent at work: the card, what it starts and
 //! what becomes of it, against a real repository.
 use super::*;
 
@@ -2338,10 +2338,10 @@ fn the_page_takes_the_main_area_and_esc_gives_the_workspace_back() {
     see(&mut app, "new-workspace page ");
     let scene = app.scene();
     // Over the whole of the workspace's place: one tab of its own without
-    // ×, no Split; its row behind and New workspace lit in the list.
+    // ×, no Split; its row behind and New Work lit in the list.
     let page = rect_of(&scene, "new-workspace page ");
     assert!(page[0] <= pane[0] && page[1] <= pane[1] && page[0] + page[2] >= pane[0] + pane[2] && page[1] + page[3] >= pane[1] + pane[3], "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New workspace")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")), "{scene}");
     assert!(!scene.contains("\nbutton split ") && !scene.contains("\nbutton 1.close ") && !scene.contains("\ntab 1 "), "{scene}");
     assert!(scene.contains("\nnew-workspace-lit sidebar ") && !app.row("local.Orbit").unwrap().front, "{scene}");
     // The panel beside it tells what comes, and its button puts it away.

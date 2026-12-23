@@ -250,8 +250,8 @@ def exercise(cli, home, output):
         fresh = wait_for(lambda: next((tab for tab in ms("layout").split("focus ")[1].split() if tab != ident), None))
         ms("close", fresh)
         wait_for(lambda: ms("layout").count("tab ") == 1)
-        # Cards: Search, settings, a new workspace.
-        for keys, words in (("ctrl+shift+p", "search commands"), ("ctrl+shift+o", "search everything"), ("ctrl+shift+n", "new-workspace card")):
+        # Search, and the page for new work.
+        for keys, words in (("ctrl+shift+p", "search commands"), ("ctrl+shift+o", "search everything"), ("ctrl+shift+n", "new-workspace page")):
             win.key(keys)
             wait_for(lambda: win.rect(words))
             capture(words.replace(" ", "-"))

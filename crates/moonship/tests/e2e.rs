@@ -6884,7 +6884,7 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
     // What is made first in File, what is gone to in Go.
-    assert!(has("File", "item New Workspace…\tcommand:\tn\t100000\t"), "{:#?}", menu("File"));
+    assert!(has("File", "item New Work…\tcommand:\tn\t100000\t"), "{:#?}", menu("File"));
     assert!(has("File", "item New Tab\tcommand:\tt\t100000\t") && has("File", "item Close Tab\tcommand:\tw\t100000\t"), "{:#?}", menu("File"));
     assert!(has("Go", "item Search…\tcommand:\tp\t100000\t") && has("Go", "item Next Waiting Agent\tcommand:\tj\t100000\t"), "{:#?}", menu("Go"));
     assert!(has("Go", "item Connect a Phone…\tcommand:\t"), "{:#?}", menu("Go"));

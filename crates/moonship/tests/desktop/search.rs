@@ -443,10 +443,10 @@ fn search_has_four_tabs_under_its_field_that_its_keys_open_with_the_words_kept()
     app.ask("command 57");
     see(&mut app, "\nsearch commands ");
     let picks = app.picks();
-    assert!(picks[0].starts_with("*New Workspace…") && picks.contains(&"[Moonship]".to_owned()), "{picks:?}");
+    assert!(picks[0].starts_with("*New Work…") && picks.contains(&"[Moonship]".to_owned()), "{picks:?}");
     let first_head = picks.iter().position(|row| row.starts_with('[')).unwrap();
     // Browser is among them where the build has it.
-    let first = ["New Workspace…", "New Tab", "Browser", "Split Right", "Split Down", "Changes", "Next Waiting Agent", "Settings…"];
+    let first = ["New Work…", "New Tab", "Browser", "Split Right", "Split Down", "Changes", "Next Waiting Agent", "Settings…"];
     let names: Vec<&str> = picks[..first_head].iter().map(|row| row.trim_start_matches('*').split(" | ").next().unwrap_or_default()).collect();
     assert!(names.len() >= 7 && names.iter().all(|name| first.contains(name)) && picks[first_head] == "[Moonship]", "{picks:?}");
     // Conversations: This Project and Everything at the right of the tabs;

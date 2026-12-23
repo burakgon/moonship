@@ -32,7 +32,7 @@ Every command tells its own help: `moonship ask --help`. It runs nothing.
 
 ## Open an interactive agent
 
-Choose the agent behind the **+** beside the tabs, or give it a task with **New workspace**. Both start the agent as it is. To start one with Moonship’s tools, use the command below in a terminal. To assign a tracked job with a receipt, use `moonship assign`.
+Choose the agent behind the **+** beside the tabs, or give it a task with **New Work**. Both start the agent as it is. To start one with Moonship’s tools, use the command below in a terminal. To assign a tracked job with a receipt, use `moonship assign`.
 
 Moonship checks the computer’s PATH and common package manager folders, including versioned Node installs. If you use a custom location, put the executable or a link to it in `~/.local/bin`. A shell alias alone won’t appear in the list.
 

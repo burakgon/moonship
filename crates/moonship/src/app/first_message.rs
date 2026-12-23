@@ -1,4 +1,4 @@
-//! The first message of a chat started on the New Workspace card, when
+//! The first message of a chat started on the New Work page, when
 //! pictures or files go with it: sent once the chat is there, over its own
 //! line as its composer sends one, the files first, in parts, then the
 //! words with them. Over a Bridge the files go to the other computer so.

@@ -573,7 +573,7 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
     }
     let terminal = |made: J| made.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32).ok_or_else(|| "The workspace was made, but its Terminal did not open.".to_owned());
     // A folder that is no Git repository has no branches: a workspace that
-    // shares its files, as the New Workspace page makes there.
+    // shares its files, as the New Work page makes there.
     if project.is_some_and(|w| !w.flag("git")) {
         let mut args = vec!["share", id.as_str(), name.as_str()];
         args.extend(&chosen);

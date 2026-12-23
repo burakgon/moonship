@@ -1,5 +1,5 @@
 //! Files that go with words: over the field of a chat's composer, and over
-//! the New Workspace card's. A picture shows as itself, another file as its
+//! the New Work page's. A picture shows as itself, another file as its
 //! symbol, each with its name, its size or how far it got, and an × to take
 //! it off.
 

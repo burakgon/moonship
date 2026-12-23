@@ -214,7 +214,7 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             "computers",
             "command 57", // Commands
             "go-to-terminal",
-            "command 81", // New Workspace
+            "command 81", // New Work
             "browse-folders",
             "review-changes",
             "command 44", // Rename Terminal

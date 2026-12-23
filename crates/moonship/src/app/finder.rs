@@ -1728,7 +1728,7 @@ fn aliases(command: Command) -> &'static str {
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
         Command::OpenFolder => "add project browse directory files open path git proje klasör",
-        Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
+        Command::NewWorkspace => "create start new workspace task worktree branch project separate agent ajan görev yeni iş çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
         Command::SwitchForm => "conversation claude code view form show sohbet",
         Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
@@ -1972,7 +1972,7 @@ mod tests {
         let found = names(&finder("split right"));
         assert_eq!(found[..2], ["Commands", "Split Right"]);
         // A name in another language, and a state.
-        assert!(names(&finder("çalışma alanı")).contains(&"New Workspace…".to_owned()));
+        assert!(names(&finder("çalışma alanı")).contains(&"New Work…".to_owned()));
         assert!(names(&finder("waiting")).contains(&"orbit".to_owned()));
     }
 
@@ -2204,7 +2204,7 @@ mod tests {
         // its commands: each menu once, in the menu bar's order.
         let first: Vec<&str> = FIRST.iter().filter_map(|&command| finder.commands.iter().find(|entry| matches!(entry.goal, Goal::Command(of) if of == command))).map(|entry| entry.name.as_str()).collect();
         assert_eq!(found[..first.len()], first[..]);
-        assert_eq!((found[0].as_str(), found[first.len()].as_str()), ("New Workspace…", "Moonship"));
+        assert_eq!((found[0].as_str(), found[first.len()].as_str()), ("New Work…", "Moonship"));
         let heads: Vec<&str> = finder.rows.iter().filter_map(|row| if let Row::Head(name) = row { Some(*name) } else { None }).collect();
         let menus: Vec<&str> = menus::APP.iter().map(|menu| menu.title).filter(|title| heads.contains(title)).collect();
         assert_eq!(heads, menus);

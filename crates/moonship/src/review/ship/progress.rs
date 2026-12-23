@@ -33,7 +33,7 @@ pub(crate) struct Progress {
 }
 
 /// Prefer the recorded start. Without one, follow the same convention
-/// as New workspace until GitHub can tell us its default.
+/// as New Work until GitHub can tell us its default.
 pub(super) fn base(root: &str, repo: &Checkout) -> Result<(String, String, bool)> {
     let setting = |name: &str| repo.config.get(&format!("branch.{}.{}", repo.branch, name));
     let start = setting("moonshipbase").filter(|s| safe(s));

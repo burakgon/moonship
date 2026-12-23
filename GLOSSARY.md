@@ -31,7 +31,7 @@ What the user asks of an agent when starting a workspace. It is the agent’s fi
 _Avoid_: prompt, issue, ticket
 
 **Setup** (of a project)
-The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the New workspace page, and only as they saved it.
+The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the New Work page, and only as they saved it.
 _Avoid_: setup script, bootstrap, init, hook
 
 **Next step**
@@ -149,12 +149,12 @@ An **Agent** as its user set it up on one computer: a name and, where they diffe
 _Avoid_: account (for the whole), instance, preset, configuration; profile (for a shell’s startup files)
 
 **Agent picker**:
-The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. A model and an effort chosen in it are for one start, until its tick, Make This the Default, makes them the **Profile**'s own (ADR-0051). It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip in the field of the **New workspace page**, and above the model chip of a **Chat** that runs (ADR-0029).
+The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. A model and an effort chosen in it are for one start, until its tick, Make This the Default, makes them the **Profile**'s own (ADR-0051). It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip in the field of the **New Work page**, and above the model chip of a **Chat** that runs (ADR-0029).
 _Avoid_: start card, new-tab card, launcher, model picker
 
-**New workspace page**:
-The **Main area** while new work is started: the **Project** in its headline, the chat's own field for the **Task**, the place of the work under it and the project's recent conversations. It stands too wherever the window has nothing else to show.
-_Avoid_: New Workspace card, start page, home
+**New Work page**:
+The **Main area** while new work is started: the **Project** in its headline, the chat's own field for the **Task**, the place of the work under it and the project's recent conversations. A project's name in the list opens it, and starts nothing. It stands too wherever the window has nothing else to show.
+_Avoid_: New Workspace page, New Workspace card, start page, home
 
 **Agents page**:
 The section of Settings where the **Profiles** of each computer are set up, opened by Agents… (⇧⌘A): listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.

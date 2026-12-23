@@ -134,12 +134,12 @@ pub struct Composer {
     /// A `!` was typed into the empty field: Return runs its line in the
     /// workspace while it is one (0.29, parity).
     pub bang: bool,
-    /// The dock of the New workspace page (0.31): "Start" in words in
+    /// The dock of the New Work page (0.31): "Start" in words in
     /// place of the arrow, and the chip of where the work goes after the
     /// model's (0.32). A chat's never.
     pub starts: bool,
     /// What the work is linked to, as a chip over the field: an issue or a
-    /// pull request, with its ×. The New workspace page's alone.
+    /// pull request, with its ×. The New Work page's alone.
     pub linked: Option<Linked>,
 }
 
@@ -740,7 +740,7 @@ pub struct Dock {
     pub folded: bool,
     /// What Send and the button beside it say, where they say it in words.
     pub ways: [Option<&'static str>; 2],
-    /// The New workspace page's chip of where the work goes, where it has
+    /// The New Work page's chip of where the work goes, where it has
     /// one (0.32).
     pub place: Rect,
 }
@@ -812,7 +812,7 @@ pub struct Who<'a> {
     pub left: Option<(f32, crate::app::marks::Tone)>,
 }
 
-/// Where the work of the New workspace page goes, as its chip on the line
+/// Where the work of the New Work page goes, as its chip on the line
 /// under the field says it (0.32): its words and icon; whether it is under
 /// the pointer or its card is open; and whether it only says something,
 /// with nothing to open yet.
@@ -872,7 +872,7 @@ pub struct Shown<'a> {
     /// What the line of the agent's panels takes over the field, in
     /// points: the words said over the field stand above it (0.30).
     pub over: f64,
-    /// The New workspace page's chip of where the work goes, after the
+    /// The New Work page's chip of where the work goes, after the
     /// model's (0.32). A chat has none.
     pub place: Option<Where<'a>>,
 }
@@ -903,7 +903,7 @@ impl Composer {
         let top = card.y - px(6.);
         // The field's words: its own, or one's own answer to a question.
         let editor = shown.field.unwrap_or(&self.editor);
-        // The composer's card; on the New workspace page a little less
+        // The composer's card; on the New Work page a little less
         // round (0.32).
         let dark = t.is_dark();
         let round = if self.starts { PAGE_ROUND } else { 18. };
@@ -951,7 +951,7 @@ impl Composer {
         let low = Rect { x: card.x + px(10.), y: card.y + card.height - px(10. + 32.), width: card.width - px(20.), height: px(32.) };
         let chip = Rect { height: px(28.), y: low.y + px(2.), ..low };
         let mut x = low.x - px(6.) + px(6.);
-        // The New workspace page has the chat's own "+" too (0.32).
+        // The New Work page has the chat's own "+" too (0.32).
         let plus = Rect { x, width: px(31.), ..chip };
         // Each is lit under the pointer, and while the menu it opened is.
         let lit = |press: Press, r: Rect| crate::app::look::lit(r, hover == Some(&press));
@@ -1001,7 +1001,7 @@ impl Composer {
             None => send_w,
         };
         let room = room_left(right_w);
-        // The New workspace page's chip of where the work goes stands after
+        // The New Work page's chip of where the work goes stands after
         // the model's and gives way first, down to its icon and arrow: the
         // model's keeps that much room for it (0.32).
         let place = shown.place.filter(|_| self.starts);
@@ -1049,7 +1049,7 @@ impl Composer {
             }
         }
         // Where even then the model's name is cut, the chips fold into "+"
-        // as on the phones, and "+" offers them. Not on the New workspace
+        // as on the phones, and "+" offers them. Not on the New Work
         // page, whose "+" only attaches: its chip is cut instead (0.32).
         let folded = !self.starts && (has_model || has_mode || access.is_some()) && model_w(false, false) + 4. + mode_icon > room;
         let model_room = (room - 4. - if icon_mode { mode_icon } else { mode_full }).max(40.);
@@ -1091,7 +1091,7 @@ impl Composer {
             hits.push((Press::Mode, r));
             mode = r;
         }
-        // Where the work goes, on the New workspace page: as wide as its
+        // Where the work goes, on the New Work page: as wide as its
         // words where the line has room for them, cut where a few letters
         // still stand, and else its icon and its arrow alone. Where not
         // even they fit before Start, it goes: Tab and ⌘E still open its
@@ -1201,7 +1201,7 @@ impl Composer {
             p.fill(Rect { x: send.x + px(12.), y: send.y + px(12.), width: px(8.), height: px(8.) }, 2., tint(t.background, 0xff));
             hits.push((Press::Stop, send));
         } else if self.starts {
-            // "Start" in words with its arrow, as the New workspace page
+            // "Start" in words with its arrow, as the New Work page
             // draws it (0.31): the primary button, or one that cannot be
             // pressed while nothing could start.
             let accent = t.blue();
@@ -1226,7 +1226,7 @@ impl Composer {
             p.fill(send, 16., c.tile);
             p.sized(send, Icon::Send, 16., c.tertiary);
         }
-        // The New workspace page says why over its field; a chat says it in
+        // The New Work page says why over its field; a chat says it in
         // the notice line over its own.
         if self.starts
             && let Some(why) = &self.warning
@@ -1255,7 +1255,7 @@ fn start_width() -> f64 {
     12. + text::wide(Style::Tab, "Start") + 6. + 14. + 12.
 }
 
-/// How round the composer's card is on the New workspace page, in points.
+/// How round the composer's card is on the New Work page, in points.
 const PAGE_ROUND: f64 = 16.;
 
 /// What parts the chip of where the work goes from the chip before it, in

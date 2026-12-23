@@ -3992,7 +3992,7 @@ impl Viewer {
             view.request_frame();
         }
         self.draw_voice(&mut over);
-        // New Workspace, over the chats, has a microphone of its own.
+        // New Work, over the chats, has a microphone of its own.
         if self.starting.writing() {
             super::voice::hide();
         }
@@ -4026,7 +4026,7 @@ impl Viewer {
             card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         // Settings and the pages of the middle take the place of what is
-        // there: a diff page, a file or New Workspace waits under them, as it
+        // there: a diff page, a file or New Work waits under them, as it
         // is, and is drawn again once they have gone (0.31, one surface at a
         // time).
         let middle = self.screen.is_some() || self.middle_open();

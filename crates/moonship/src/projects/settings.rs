@@ -430,7 +430,7 @@ pub fn branch_ok(pattern: &str) -> Result<(), String> {
 }
 
 /// Why `name` cannot be a new branch's whole name, as a person writes it
-/// on the New workspace page (0.31): Git's rules for a branch's name, as
+/// on the New Work page (0.31): Git's rules for a branch's name, as
 /// [`branch_ok`] keeps them for a pattern.
 pub fn branch_name_ok(name: &str) -> Result<(), String> {
     if name.is_empty() || name.contains(['{', '}']) || name.len() > 90 {

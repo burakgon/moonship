@@ -1165,7 +1165,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
             None => "Only languages this Mac recognizes by itself are listed. Add one in System Settings, Keyboard, Dictation.".into(),
         },
         Row::TalkKey => voice.key.line().into(),
-        Row::Sends if voice.sends => "Return is pressed for you once your words are in a chat or on the New Workspace page. Never in a Terminal.".into(),
+        Row::Sends if voice.sends => "Return is pressed for you once your words are in a chat or on the New Work page. Never in a Terminal.".into(),
         Row::Sends => "Your words wait in the field for you to read and send. Return while you talk stops and sends them.".into(),
         Row::Silence if voice.silence == 0 => "Listening goes on until you stop it.".into(),
         Row::Silence => "Talking you started with a press stops after this long without a word. A hold never does.".into(),

@@ -32,7 +32,7 @@ impl Viewer {
         let projects = if here { Some(&bar.projects) } else { self.fleet.ready_bars().find(|(name, _)| name == computer).map(|(_, bar)| &bar.projects) };
         let ready = projects.is_some_and(|projects| projects.ready);
         if ready {
-            menu.add("New Workspace…", Offer::List(Action::Add { computer: computer.clone(), project: root.clone() }));
+            menu.add("New Work…", Offer::List(Action::Add { computer: computer.clone(), project: root.clone() }));
         }
         menu.rule();
         if let Some(projects) = projects {

@@ -28,7 +28,7 @@ pub(super) struct Strip {
 }
 
 /// What the tab of the page new work is written on says.
-const NEW: &str = "New workspace";
+const NEW: &str = "New Work";
 
 /// The least and the most a tab is made, and the room it needs beside its
 /// name: the icon before it, and the cross after it, whether that shows or

@@ -206,7 +206,7 @@ fn a_right_press_on_a_commands_row_offers_what_can_be_done_with_its_keys() {
     app.choose("Add Keys…");
     until(|| line(&mut app, &format!("{row} ")).contains(" recording "));
     // Asked of another row, the keys being recorded are let go.
-    app.menu_of("keys-row new_workspace");
+    app.menu_of("keys-row new_work");
     assert!(!app.scene().contains(" recording "), "{}", app.scene());
     app.menu_of(row);
     app.choose("Reset");

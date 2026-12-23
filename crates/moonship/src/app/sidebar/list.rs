@@ -315,7 +315,7 @@ pub enum Action {
     New,
     Search,
     Computer(String),
-    /// A new workspace on one computer.
+    /// New work on one computer.
     Start(String),
     /// A workspace where it was left: in a tab of it, or where none is open
     /// on the page for new work, at its folder.
@@ -455,7 +455,7 @@ pub(super) enum Kind {
 }
 
 /// Where a row's icon has its middle and where its words begin, in points
-/// from the row's left: under those of "New workspace" and "Search".
+/// from the row's left: under those of "New Work" and "Search".
 const MIDDLE: f64 = 18.;
 const WORDS: f64 = 36.;
 /// How much further in a row stands that belongs to the one above it: its
@@ -1567,7 +1567,7 @@ impl Bar {
                 }
                 Kind::TempMore(..) => "More".into(),
                 Kind::TempClose(..) => "Close Temp Project".into(),
-                Kind::Folder(_) => "Open a project folder to start a branch in it".into(),
+                Kind::Folder(_) => "Open a project folder to start work in it".into(),
                 Kind::Task(_, task) => {
                     let task = self.tasks.get(task)?;
                     format!("{} · {} · {}", task.name, task.count, task.last)
@@ -1631,7 +1631,7 @@ impl Bar {
         use crate::app::menus::Command;
         Some(match self.list_action_at(x, y)? {
             Action::Hide => keys("Hide the sidebar", Command::ToggleSidebar),
-            Action::New => keys("New workspace", Command::NewWorkspace),
+            Action::New => keys("New Work", Command::NewWorkspace),
             Action::Search => keys("Find a workspace, a terminal or a command", Command::GoToTerminal),
             Action::Computers => keys("Computers and phones", Command::Computers),
             Action::Settings => keys("Settings", Command::Settings),
@@ -2115,7 +2115,7 @@ impl Bar {
                 Action::New | Action::Search => {
                     use crate::app::menus::Command;
                     let (icon, label, command) = if action == Action::New {
-                        (Icon::Plus, "New workspace", Command::NewWorkspace)
+                        (Icon::Plus, "New Work", Command::NewWorkspace)
                     } else {
                         (Icon::Search, "Search", Command::GoToTerminal)
                     };
@@ -2184,7 +2184,7 @@ impl Bar {
         for (rect, action) in self.fixed() {
             let (name, text) = match action {
                 Action::Hide => ("sidebar", Cow::Borrowed("")),
-                Action::New => ("new-workspace", "New workspace".into()),
+                Action::New => ("new-workspace", "New Work".into()),
                 Action::Search => ("search", "Search".into()),
                 Action::Computers => ("computers", self.computer_words().into()),
                 Action::Settings => ("settings", "Settings".into()),

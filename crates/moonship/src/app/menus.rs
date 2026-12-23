@@ -609,7 +609,7 @@ pub const APP: [Menu; 7] = [
     Menu {
         title: "File",
         items: &[
-            Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND),
+            Do("New Work…", Command::NewWorkspace as isize, "n", COMMAND),
             Do("New Temp Project", Command::NewTempProject as isize, "n", COMMAND | SHIFT),
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
@@ -743,7 +743,7 @@ const HELP: Menu = Menu {
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.
 pub const DOCK: [desktop::window::MenuItem; 2] = [
-    Do("New Workspace…", Command::NewWorkspace as isize, "", 0),
+    Do("New Work…", Command::NewWorkspace as isize, "", 0),
     Do("New Tab", Command::NewTerminal as isize, "", 0),
 ];
 

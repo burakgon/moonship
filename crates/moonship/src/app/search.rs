@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn letters_in_their_order_count_only_where_they_follow_or_begin_a_word() {
-        assert_eq!(found("nw", "New workspace"), Some(5));
+        assert_eq!(found("nw", "New Work"), Some(5));
         assert_eq!(found("cc", "Claude Code"), Some(5));
         assert_eq!(found("gst", "git status"), Some(5));
         // An earlier place of a letter can be the one that goes on.
@@ -91,7 +91,7 @@ mod tests {
         // Letters that only stand somewhere in it in their order.
         assert_eq!(found("ren", "Claude Code · Work in a Terminal"), None);
         assert_eq!(found("ren", "Work in a Terminal"), None);
-        assert_eq!(found("wrk", "New workspace"), None);
+        assert_eq!(found("wrk", "New Work"), None);
         // Where it belongs, by the same rule.
         assert_eq!(score("ob", "x", "orbit board", ""), Some(6));
         assert_eq!(score("ob", "x", "orange tablet", ""), None);

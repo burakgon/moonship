@@ -59,12 +59,12 @@ moonship projects keep ID
 
 ## Start a workspace
 
-Press **⌘N** on Mac or **Ctrl+Shift+N** on Linux, or choose **New workspace**
-in the list. The **+** beside another computer does the same there. The
-window shows a page in place of the workspace: **New Workspace in** the
-project, a field as a chat has, and under it the last conversations you had
-in the project. Press one to go on with it. **All Conversations** (⌘Y) lists
-them all.
+Choose a project in the list: its name opens its page for new work. **⌘N** on
+Mac or **Ctrl+Shift+N** on Linux, or **New Work** in the list, opens the page of
+the project you are in. A project of a computer that is not connected connects
+to it first. The page stands in place of the workspace, with the project’s name,
+a field as a chat has, and under it the last conversations you had in the
+project. Press one to go on with it. **All Conversations** (⌘Y) lists them all.
 
 - **The task.** Write what the agent should do and press Return. It is the
   agent’s first message, and the workspace takes its name from the first line.
@@ -166,7 +166,7 @@ command line or your phone starts. Take the tick away to stop. You can change
 the command or write your own. Empty the field to go back to what the project
 proposes.
 
-The card of **New Workspace** says it too, such as “pnpm install runs first”.
+The page says it too, such as “pnpm install runs first”.
 **⌘E** (**Ctrl+Shift+E** on Linux) opens it there, and **Edit in orbit’s
 Settings…** leads to the field. In the project’s own folder nothing new is
 made, and nothing runs.

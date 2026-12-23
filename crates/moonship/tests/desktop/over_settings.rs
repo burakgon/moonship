@@ -133,7 +133,7 @@ fn a_slash_goes_to_the_search_of_settings_from_everywhere_but_a_field() {
     assert!(!has_keys(&mut app), "{}", app.scene());
 }
 
-/// The setup of a project is changed from the New Workspace page in Settings,
+/// The setup of a project is changed from the New Work page in Settings,
 /// which stands over the page and has the commands that are its own: Select
 /// All is of its field, Find of its search, Close closes Settings, and what
 /// was written on the page stands there whole.
@@ -665,7 +665,7 @@ fn a_projects_remove_is_asked_over_settings_which_stays_as_it_was() {
     assert!(host.0.join("Orbit").is_dir());
 }
 
-/// Settings opened from New Workspace, as New Profile… of its agents opens
+/// Settings opened from New Work, as New Profile… of its agents opens
 /// it, has the whole of its place: the page waits under it as a diff page
 /// does, with what was written on it. It was drawn through Settings.
 #[test]

@@ -96,7 +96,7 @@ than its menus.
 
 | Action | Shortcut |
 | --- | --- |
-| New workspace | Ctrl+Shift+N |
+| New work | Ctrl+Shift+N |
 | New temp project | Ctrl+Alt+N |
 | New tab, close tab | Ctrl+Shift+T, Ctrl+Shift+W |
 | Choose what a new tab starts: an agent, its account, model and effort | Ctrl+Alt+Shift+N |

@@ -567,7 +567,7 @@ pub static PLACES: [Place; 35] = [
     },
     Place {
         word: "new-workspace",
-        name: "New workspace",
+        name: "New Work",
         source: Source::Copied("app/new_workspace.rs (key)"),
         rows: &[
             row(&[RET], "Start"),

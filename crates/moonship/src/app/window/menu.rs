@@ -1051,7 +1051,7 @@ impl Viewer {
                 }
                 return self.workspace_menu(ws, &computer);
             }
-            Action::Add { computer, project } => menu.add("New Workspace…", Offer::List(Action::Add { computer, project })),
+            Action::Add { computer, project } => menu.add("New Work…", Offer::List(Action::Add { computer, project })),
             // A named row under the list goes, and comes back in Settings
             // (0.30).
             ref named if let Some(page) = crate::app::sidebar::named::Page::of(named) => {
@@ -1093,7 +1093,7 @@ impl Viewer {
                 menu.caption(&bar.computer_called(&name));
                 let connected = self.fleet.connected(&name);
                 if connected != Some(false) {
-                    menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
+                    menu.add("New Work…", Offer::List(Action::Start(name.clone())));
                     menu.add("Open Folder…", Offer::List(Action::Folder(name.clone())));
                     menu.add("Add Project…", Offer::AddProjectOn(name.clone()));
                     menu.rule();
@@ -1139,8 +1139,8 @@ impl Viewer {
                 | Offer::PageTab(_) | Offer::PageBeside(_)
         );
         if opens {
-            // And of a page, with New Workspace among them unless it is
-            // what opens: what is written on it is there the next time.
+            // And of a page, with New Work among them unless it is what
+            // opens: what is written on it is there the next time.
             match &offer {
                 Offer::From(_) => self.close_middle(view),
                 _ => self.leave_pages(view),

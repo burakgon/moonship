@@ -3492,7 +3492,7 @@ fn talking_on_a_page_never_speaks_to_the_chat_behind_it() {
         }
         until(|| !app.scene().contains(&format!("\n{page}")));
     }
-    // New Workspace has a field and a microphone of its own: the chat's,
+    // New Work has a field and a microphone of its own: the chat's,
     // under it, is not to be pressed.
     app.ask("command 81");
     until(|| app.scene().lines().filter(|line| line.starts_with("voice-mic ")).count() == 1 && app.center_of("voice-mic mic") != mic);

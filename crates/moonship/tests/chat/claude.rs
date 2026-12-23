@@ -52,7 +52,7 @@ fn a_message_streams_back_as_items_and_its_turn_ends_done() {
     let first = first.join("\n");
     assert!(first.contains(r#"{"id":"model","name":"Model","value":"default","shown":"Opus 5.5""#), "{first}");
     assert!(first.contains(r#"{"id":"effort","name":"Effort","value":"","shown":"""#), "{first}");
-    // Each level says the same word as the New Workspace card's menu.
+    // Each level says the same word as the New Work page's menu.
     assert!(first.contains(r#"{"id":"xhigh","name":"XHigh"}"#), "{first}");
     let id = send(&mut client, "hello there 🌙");
     let turn = quiet(&mut client);

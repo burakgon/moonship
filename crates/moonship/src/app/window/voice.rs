@@ -1,6 +1,6 @@
 //! Talking instead of typing, as the window has it (0.29): the key and the
 //! menu's item, the presses on the microphones, where the words go, and
-//! their landing there: in a chat's field and the New Workspace page's, as
+//! their landing there: in a chat's field and the New Work page's, as
 //! if typed at the cursor; in a Terminal as a paste at its cursor, never
 //! with a Return.
 use super::*;
@@ -509,7 +509,7 @@ impl Viewer {
     }
 
     /// Whether a card, a sheet or a page covers the fields words go in, and
-    /// talking's controls with them. New Workspace has a field of its own.
+    /// talking's controls with them. New Work has a field of its own.
     fn voice_covered(&self) -> bool {
         self.card_in_front()
             || self.desk.page.is_some()
