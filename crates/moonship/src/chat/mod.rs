@@ -579,7 +579,7 @@ fn program(start: Start) -> Result<(), String> {
             }
             (talk, Box::new(joined))
         }
-        Start::New(new) if new.agent == "pi" => {
+        Start::New(mut new) if new.agent == "pi" => {
             let chat = journal::new_id()?;
             // A conversation of Pi's found again, or one that ran in a
             // Terminal, goes on here; else one of its own, named now.
@@ -587,6 +587,7 @@ fn program(start: Start) -> Result<(), String> {
                 Some(session) => session.clone(),
                 None => drive::claude::uuid_of(&journal::new_id()?),
             };
+            let copy = copy_of(&mut new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "pi")
@@ -600,7 +601,13 @@ fn program(start: Start) -> Result<(), String> {
                     head.set(id, chosen.as_str());
                 }
             }
+            if let Some(copy) = &copy {
+                copy.mark(&mut head);
+            }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
+            if let Some(copy) = copy {
+                copy.into(&mut talk);
+            }
             let mut pi = drive::pi::Pi::new(&chat, &folder, &session, new.model.clone(), new.effort.clone());
             pi.after(new.after);
             if new.resume.is_some() {

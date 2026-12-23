@@ -21,6 +21,31 @@ fn pi_chat(ms: &Moonship) -> Client {
     client
 }
 
+/// Continue with Another Agent, and that one is Pi: what was said with the
+/// first one stands in the new chat, and Pi gets it with the first message.
+#[test]
+fn a_conversation_goes_on_with_pi_with_what_was_said_in_it() {
+    let (ms, first, mut client) = super::claude::claude_chat();
+    let (_, hello) = Client::hello(&ms, &first, r#"{"hello":1,"app":"test","last":40}"#);
+    let from = field(&hello.join("\n"), "chat").unwrap();
+    send(&mut client, "keep the port at 8080");
+    let turn = super::claude::turn_of(&quiet(&mut client));
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi.pl").as_bytes());
+    let id = ms.open(&["chat:pi", "--from", &from, "--at", &turn, "--as", "continue"]);
+    let (mut client, hello) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let hello = hello.join("\n");
+    assert!(hello.contains("keep the port at 8080") && hello.contains("Continues a conversation with Claude Code."), "{hello}");
+    assert!(!log(&ms).contains("prompt"), "{}", log(&ms));
+    send(&mut client, "which port was it");
+    quiet(&mut client);
+    let told = log(&ms);
+    assert!(told.contains("keep the port at 8080") && told.contains("## The person's message now\n\nwhich port was it"), "{told}");
+    // It is given once.
+    send(&mut client, "and why");
+    quiet(&mut client);
+    assert!(log(&ms).ends_with("\nprompt and why\n"), "{}", log(&ms));
+}
+
 /// A new conversation begun by hand in Pi's own program, as /new begins one,
 /// is the chat's once it comes back: shown from its start after a note, and
 /// the next message goes on in it.
