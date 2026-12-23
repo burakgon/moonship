@@ -311,6 +311,33 @@ import UIKit
         #expect(talk.feed.instead == nil && talk.feed.draft == "Go on.\n\n" + left && fates(talk) == ["moved", "sent"])
     }
 
+    /// The same words were said for an earlier plan with the same lines: those
+    /// for this one have not gone, and are in the field.
+    @Test func wordsSaidForAnEarlierPlanAreSaidForThisOneToo() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.reach()
+        let earlier = try #require(PlanNote(on: 5...5, of: "p0", saying: Self.plan, asked: "a0", text: "Only on 5xx."))
+        let words = try #require(PlanNote.message([earlier]))
+        talk.begin(with: [
+            Self.text.merging(["id": "p0"]) { $1 }, ["id": "u1", "kind": "user", "text": words], Self.text,
+        ])
+        _ = try await talk.ask(card())
+        try note(5...5, "Only on 5xx.", in: talk)
+        talk.withdraw("a1", as: "answered", ["by": "MacBook", "choice": "yes"])
+        try await talk.until { talk.feed.asked == nil }
+        #expect(fates(talk) == ["moved"] && talk.feed.draft.hasSuffix("Only on 5xx."))
+        // Said after its plan, it has gone.
+        _ = try await talk.ask(card("a2"))
+        talk.feed.write("")
+        try note(5...5, "Only on 5xx.", in: talk)
+        _ = try await talk.wait(words)
+        talk.next()
+        talk.withdraw("a2", as: "answered", ["by": "MacBook", "choice": "yes"])
+        try await talk.until { talk.feed.asked == nil }
+        #expect(fates(talk) == ["moved", "sent"] && talk.feed.draft.isEmpty)
+    }
+
     /// Withdrawn, the same plan may be asked about again a moment later; if
     /// it is not, the words are in the field. What was being typed on it is
     /// a note by then, and its sheet gone.
