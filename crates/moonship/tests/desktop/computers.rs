@@ -74,7 +74,7 @@ fn a_row_of_another_computer_opens_while_an_agent_works_here_and_its_row_goes_on
     let out = pair.here.command(&["open", "--", "sh", "-c", agent]).current_dir(pair.here.0.join("Atlas")).output().unwrap();
     assert!(out.status.success());
     until(|| app.row("local.Atlas").is_some_and(|row| row.state == "working" && row.says == "Measuring"));
-    app.click("workspace studio.Atlas");
+    app.back_to("studio.Atlas");
     works_in(&mut app, &pair, "studio.Atlas", "2", "over-there");
     let row = app.row("local.Atlas").unwrap();
     assert_eq!((row.state.as_str(), row.front, row.says.as_str()), ("working", false, "Measuring"));
@@ -98,7 +98,7 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     assert_eq!(app.menu_of(&format!("agent {name}")), ["Open", "Mark as Done", "Snooze…", "Mute Notifications"]);
     pair.there.ok(&["write", &agent, "\r"]);
     agent_reads(&mut app, &name, "waiting back now Fix the list | Which port?");
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, "\npane 2 ");
     app.click(&format!("agent {name}"));
     see(&mut app, "active-computer studio ");
@@ -121,7 +121,7 @@ fn a_computer_lost_while_in_front_lets_the_user_go_on_elsewhere_and_takes_nothin
     let pair = Pair::new();
     let mut app = both(&pair);
     for way in ["command 28", "button search", "workspace local.Atlas"] {
-        app.click("workspace studio.Orbit");
+        app.back_to("studio.Orbit");
         works_in(&mut app, &pair, "studio.Orbit", "1", "before");
         pair.run(&["bridge", "disconnect", "studio"]);
         until(|| offline(&mut app));
@@ -135,6 +135,11 @@ fn a_computer_lost_while_in_front_lets_the_user_go_on_elsewhere_and_takes_nothin
             see(&mut app, "picker card ");
             app.ask("commit this atlas");
             app.pick("Atlas");
+        } else if way.starts_with("workspace ") {
+            // Its name opens its page, and Escape leaves that for what was
+            // last in front on this computer.
+            until(|| page_of(&mut app).as_deref() == Some("Atlas"));
+            send_key(&mut app, 0x35, 0);
         }
         works_in(&mut app, &pair, "local.Atlas", "2", "elsewhere");
         pair.run(&["bridge", "connect", "studio"]);
@@ -153,7 +158,7 @@ fn an_agent_that_waits_here_can_be_answered_while_the_computer_in_front_is_lost(
     let out = pair.here.command(&["open", "--", "sh", "-c", agent]).current_dir(pair.here.0.join("Atlas")).output().unwrap();
     assert!(out.status.success());
     until(|| app.row("local.Atlas").is_some_and(|row| row.state == "working"));
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "before");
     pair.run(&["bridge", "disconnect", "studio"]);
     until(|| offline(&mut app));
@@ -170,7 +175,7 @@ fn an_agent_that_waits_here_can_be_answered_while_the_computer_in_front_is_lost(
 fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
     let pair = Pair::new();
     let mut app = both(&pair);
-    app.click("workspace studio.Atlas");
+    app.back_to("studio.Atlas");
     works_in(&mut app, &pair, "studio.Atlas", "2", "before");
     // The route breaks; nobody disconnected it.
     let journal = pair.here.0.join("connections");
@@ -192,7 +197,7 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
 fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     let pair = Pair::new();
     let mut app = both(&pair);
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "said last");
     // How many pixels of the first lines are not the background.
     let words = |app: &mut App| {
@@ -254,7 +259,7 @@ fn a_computer_nobody_asked_for_is_not_dialed_and_its_heading_connects_to_it_alon
 fn the_list_put_away_comes_back_while_the_computer_in_front_is_lost() {
     let pair = Pair::new();
     let mut app = both(&pair);
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "before");
     app.ask("command 26"); // Sidebar
     until(|| rows(&mut app).is_empty());
@@ -262,7 +267,7 @@ fn the_list_put_away_comes_back_while_the_computer_in_front_is_lost() {
     until(|| app.scene().contains("bridge studio 0 0 0 0 offline"));
     app.click("button sidebar");
     until(|| offline(&mut app) && app.row("local.Orbit").is_some());
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     works_in(&mut app, &pair, "local.Orbit", "1", "still-local");
 }
 
@@ -284,16 +289,58 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
     until(|| app.row("local.Atlas").is_some_and(|row| row.front));
     assert_terminal_folder(&pair.here, "1", "Atlas");
     works_in(&mut app, &pair, "local.Atlas", "1", "local-shell");
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "there-again");
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
+}
+
+/// A project of another computer opens its page there, connecting first
+/// where it has to, and nothing starts on either. "Open" in the menu of its
+/// row goes back to its last tab, and to the page where none is open.
+#[test]
+fn a_project_of_another_computer_opens_its_page_there_and_starts_nothing() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    std::fs::create_dir(pair.there.0.join("Comet")).unwrap();
+    pair.there.ok(&["projects", "add", pair.there.0.join("Comet").to_str().unwrap()]);
+    until(|| app.row("studio.Comet").is_some());
+    let page = |app: &mut App, project: &str| {
+        until(|| page_of(app).as_deref() == Some(project));
+        assert!(app.scene().contains("active-computer studio "), "{}", app.scene());
+        for host in [&pair.here, &pair.there] {
+            assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+        }
+    };
+    for project in ["Comet", "Atlas"] {
+        app.back_to("local.Atlas");
+        works_in(&mut app, &pair, "local.Atlas", "2", "here");
+        app.click(&format!("workspace studio.{project}"));
+        page(&mut app, project);
+    }
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "again");
+    app.menu_of("workspace studio.Comet");
+    app.choose("Open");
+    page(&mut app, "Comet");
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "and-again");
+    app.menu_of("workspace studio.Orbit");
+    app.choose("Open");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    // Lost while it is in front, its rows stay: it is connected again, and
+    // then the page opens.
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| offline(&mut app));
+    app.click("workspace studio.Comet");
+    page(&mut app, "Comet");
+    assert!(!offline(&mut app), "{}", app.scene());
 }
 
 #[test]
 fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
     let pair = Pair::new();
     let mut app = both(&pair);
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "before");
     pair.here.ok(&["shutdown"]);
     until(|| app.row("local.Orbit").is_none());
@@ -320,7 +367,7 @@ fn the_first_keys_after_a_row_of_another_computer_wait_for_its_screen() {
     // Stop just the stand-in's transport, so that the row is in front
     // before its first screen. A real round trip can take much longer.
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     see(&mut app, "bridge studio 0 0 0 0 syncing");
     app.ask("commit first-");
     app.ask("commit İkinci");
@@ -400,10 +447,10 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
     called(&mut app, "Logs");
     // The Terminal of the same number on another computer keeps its own.
     hide(&mut app, "Server");
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "over-there");
     called(&mut app, "Another shell");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, "active-computer local ");
     called(&mut app, "Server");
 }

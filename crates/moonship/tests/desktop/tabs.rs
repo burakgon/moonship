@@ -60,9 +60,9 @@ fn the_strip_has_the_tabs_of_the_workspace_in_front_and_its_row_comes_back_to_th
     let mut app = four(&host);
     app.click("tab 2");
     until(|| panes(&mut app) == ["2"]);
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     until(|| strip(&mut app) == ["4"] && panes(&mut app) == ["4"]);
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| strip(&mut app) == ["1", "2", "3"] && panes(&mut app) == ["2"]);
     app.ask("commit server-only");
     until(|| host.ok(&["read", "2"]).contains("server-only"));
@@ -143,7 +143,7 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     // Nothing happened here, and the menu of this computer has its own.
     assert!(!pair.here.0.join("agent-started").exists());
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, "active-computer local ");
     // Claude Code can be a chat here: the form agents open in is under it.
     until(|| app.new_tab() == ["Terminal", "Resume a Conversation…", "Claude Code"] && app.scene().contains("\npicker-open-as chat "));
@@ -289,16 +289,18 @@ fn a_narrow_window_still_opens_another_tab_and_leads_to_the_list() {
     app.click("button sidebar");
     see(&mut app, "\nworkspace local.Atlas ");
     app.click("workspace local.Atlas");
-    until(|| panes(&mut app) == ["4"]);
+    until(|| page_of(&mut app).as_deref() == Some("Atlas"));
     assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    until(|| panes(&mut app) == ["5"]);
     // A press beside it puts it away and does nothing else.
     app.click("button sidebar");
     see(&mut app, "\nworkspace local.Atlas ");
     app.ask("click 900 700");
     assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
-    assert_eq!(panes(&mut app), ["4"]);
+    assert_eq!(panes(&mut app), ["5"]);
     app.ask("commit docs");
-    until(|| host.ok(&["read", "4"]).contains("docs"));
+    until(|| host.ok(&["read", "5"]).contains("docs"));
 }
 
 /// Reads what comes back over a Bridge and holds some of it while a file in

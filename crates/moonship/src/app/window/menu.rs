@@ -1030,15 +1030,14 @@ impl Viewer {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
         match action {
-            Action::Open { computer, workspace, terminal } => {
-                // What a row's computer can do is known once it is in front.
-                if computer != self.connection.name() {
-                    let row = crate::rows::Row::Workspace(workspace.clone());
-                    menu.caption(&bar.row_words(&computer, &row));
-                    menu.add("Open", Offer::List(Action::Open { computer: computer.clone(), workspace, terminal }));
-                    self.tidy_items(&mut menu, &computer, row, None);
-                    return menu;
-                }
+            // What a row's computer can do is known once it is in front.
+            ref away @ (Action::Open { ref computer, ref workspace, .. } | Action::Work { ref computer, ref workspace }) if *computer != self.connection.name() => {
+                let row = crate::rows::Row::Workspace(workspace.clone());
+                menu.caption(&bar.row_words(computer, &row));
+                menu.add("Open", Offer::List(away.clone()));
+                self.tidy_items(&mut menu, computer, row, None);
+            }
+            Action::Open { computer, workspace, .. } | Action::Work { computer, workspace } => {
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
                 // A temp project has a menu of its own: nothing branches
                 // from it, and it has no settings and nothing to delete.

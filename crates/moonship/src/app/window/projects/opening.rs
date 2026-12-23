@@ -796,7 +796,8 @@ impl Viewer {
         }
         let Some(job) = &self.project_actions.opening else {
             let host = self.fleet.connecting_to().unwrap_or_default();
-            return (format!("Connecting to {host}…"), false);
+            let there = host == self.connection.name() && !self.connection.stale();
+            return (if there { "Reading the projects…".into() } else { format!("Connecting to {host}…") }, false);
         };
         let verb = if job.start.is_some() { "Starting" } else { "Opening" };
         let says = if job.held.is_empty() { format!("{verb} {}…", job.label) } else { format!("What you typed goes to {}", job.label) };

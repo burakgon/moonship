@@ -285,13 +285,22 @@ def exercise(cli, home, output):
         ms("rename", ident, "Workspace")
         assert remote == ident, (remote, ident)
         row = wait_for(lambda: next((s.split()[1] for s in win.scene() if s.startswith("workspace studio.") and "Build logs" in s), None))
+
+        # A project's name opens its page; its number goes back to its tab.
+        def go_back_to(row):
+            rows = [s.split()[1] for s in win.scene() if s.startswith("workspace ")]
+            win.key(f"ctrl+shift+{rows.index(row) + 1}")
+
         win.click(f"workspace {row}")
+        wait_for(lambda: win.rect("new-workspace page"))
+        capture("project")
+        go_back_to(row)
         wait_for(lambda: "Build logs" in win.xdo("getwindowname", win.id))
         win.type("remote input")
         win.key("Return")
         wait_for(lambda: "remote input" in ms("--on", "studio", "read", remote))
         capture("remote")
-        win.click("workspace local.Orbit")
+        go_back_to("local.Orbit")
         wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
         win.type("local input")
         win.key("Return")
@@ -301,7 +310,7 @@ def exercise(cli, home, output):
         time.sleep(.6)
         capture("light")
         # Lost, the last screen stays, and one press leads back.
-        win.click(f"workspace {row}")
+        go_back_to(row)
         wait_for(lambda: "Build logs" in win.xdo("getwindowname", win.id))
         ms("bridge", "disconnect", "studio")
         wait_for(lambda: win.rect("link"))
@@ -309,7 +318,7 @@ def exercise(cli, home, output):
         win.click("button connect")
         wait_for(lambda: not win.rect("link") and "online" in ms("bridge", "status", "studio").lower())
         wait_for(lambda: "remote input" in ms("--on", "studio", "read", remote))
-        win.click("workspace local.Orbit")
+        go_back_to("local.Orbit")
         wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
 
         print("GTK window, letters put together, the list's edge and key, clipboard, menus, cards, two computers, a lost one and splits passed.")

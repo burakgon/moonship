@@ -386,11 +386,11 @@ fn a_workspace_without_git_says_so_and_each_keeps_its_own() {
         shell_in(host, &host.0.join("Plain"));
     });
     ship.see("\nship-file 0 ");
-    ship.app.click("workspace local.Plain");
+    ship.app.back_to("local.Plain");
     ship.see(" This folder is not a Git repository yet.\n");
     assert_eq!(ship.panel(), ["empty This folder is not a Git repository yet.", "then Make It a Git Repository"]);
     // The last answer is there with the click, before a new one can be.
-    ship.app.click("workspace local.Orbit");
+    ship.app.back_to("local.Orbit");
     assert!(ship.panel().contains(&"file 0 M README.md +1 −1".to_owned()), "{:?}", ship.panel());
 }
 
@@ -556,9 +556,9 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     ship.app.ask("commit to-the-shell");
     until(|| ship.host.ok(&["read", "1"]).contains("to-the-shell"));
     assert_eq!(ship.message(), "Half a thought");
-    ship.app.click("workspace local.Plain");
+    ship.app.back_to("local.Plain");
     ship.see(" not a Git repository yet.\n");
-    ship.app.click("workspace local.Orbit");
+    ship.app.back_to("local.Orbit");
     ship.see("\nship message ");
     assert_eq!(ship.message(), "Half a thought");
     ship.app.click("ship message");

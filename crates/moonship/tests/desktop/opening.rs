@@ -272,9 +272,36 @@ fn type_ahead(open: impl FnOnce(&mut App)) {
     assert!(!pair.here.0.join("received").exists());
 }
 
+/// A new tab of the project that has none, as its row's menu opens it.
+fn atlas_tab(app: &mut App) {
+    app.menu_of("workspace studio.Atlas");
+    app.choose("New Tab");
+}
+
+/// The page of the project without a tab has what is typed at once: the
+/// shell in front before gets none of it, and no other is started.
+fn its_page_has_the_first_keys(open: impl FnOnce(&mut App)) {
+    let pair = Pair::new();
+    let mut app = studio(&pair);
+    let paused = pause_bridge(&pair);
+    open(&mut app);
+    app.ask("commit next-");
+    app.ask("key down 0 0 61 61 41");
+    app.ask("paste -draft");
+    assert_eq!((page_of(&mut app).as_deref(), page_words(&mut app).as_str()), (Some("Atlas"), "next-a-draft"));
+    drop(paused);
+    send_key(&mut app, 0x35, 0);
+    until(|| page_of(&mut app).is_none());
+    app.ask("commit -continue");
+    until(|| pair.there.ok(&["read", "1"]).contains("-continue"));
+    assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft-continue");
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
+    assert!(pair.here.ok(&["read", "1"]).trim().is_empty());
+}
+
 #[test]
 fn a_saved_project_opened_from_search_keeps_the_first_keys_out_of_the_previous_shell() {
-    type_ahead(|app| {
+    its_page_has_the_first_keys(|app| {
         app.search("studio Atlas");
         // Once both computers answered, each row says whose it is.
         until(|| app.picks().contains(&"*Atlas | studio".to_owned()));
@@ -283,8 +310,13 @@ fn a_saved_project_opened_from_search_keeps_the_first_keys_out_of_the_previous_s
 }
 
 #[test]
-fn clicking_a_project_without_a_running_terminal_keeps_early_input() {
-    type_ahead(|app| app.click("workspace studio.Atlas"));
+fn a_project_without_a_terminal_has_the_keys_after_a_press_on_its_page() {
+    its_page_has_the_first_keys(|app| app.click("workspace studio.Atlas"));
+}
+
+#[test]
+fn a_tab_opened_from_a_projects_menu_keeps_early_input() {
+    type_ahead(atlas_tab);
 }
 
 #[test]
@@ -365,26 +397,24 @@ fn a_second_split_takes_only_its_own_input_while_the_first_is_still_opening() {
 }
 
 #[test]
-fn clicking_a_saved_project_while_a_split_opens_routes_input_to_the_project() {
+fn a_project_pressed_while_a_split_opens_keeps_its_page_in_front_of_the_late_split() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
     app.ask("new-pane-right");
     app.ask("commit DO-NOT-SEND");
     app.click("workspace studio.Atlas");
-    app.ask("commit printf new > received");
-    send_key(&mut app, 0x24, 0);
+    app.ask("commit For the page");
+    assert_eq!((page_of(&mut app).as_deref(), page_words(&mut app).as_str()), (Some("Atlas"), "For the page"));
     drop(paused);
-    let path = pair.there.0.join("Atlas/received");
-    until(|| path.exists() || app.scene().contains("opening failed "));
+    until(|| pair.there.ok(&["layout"]).contains("split "));
+    std::thread::sleep(std::time::Duration::from_millis(400));
     let scene = app.scene();
     assert!(!scene.contains("opening failed "), "{scene}");
-    until(|| std::fs::read_to_string(&path).is_ok_and(|s| s == "new"));
-    assert!(!pair.there.0.join("Orbit/received").exists());
+    assert_eq!((page_of(&mut app).as_deref(), page_words(&mut app).as_str()), (Some("Atlas"), "For the page"));
     assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft");
-    for id in ["2", "3"] {
-        assert!(!pair.there.ok(&["read", id]).contains("DO-NOT-SEND"));
-    }
+    let split = pair.there.ok(&["read", "2"]);
+    assert!(!split.contains("DO-NOT-SEND") && !split.contains("For the page"), "{split}");
 }
 
 #[test]
@@ -392,7 +422,7 @@ fn a_quick_return_runs_once_in_the_intended_folder() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("commit printf done >> received");
     send_key(&mut app, 0x24, 0);
     drop(paused);
@@ -410,7 +440,7 @@ fn escape_discards_held_input_and_keeps_focus() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("paste DO-NOT-SEND");
     send_key(&mut app, 0x24, 0);
     send_key(&mut app, 0x35, 0);
@@ -429,9 +459,9 @@ fn switching_computers_discards_input_even_with_matching_terminal_numbers() {
     let mut app = studio(&pair);
     until(|| app.scene().contains("workspace local.Orbit "));
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("paste DO-NOT-SEND");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| app.scene().contains("active-computer local ") && app.scene().contains("pane 1 "));
     drop(paused);
     until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "tab 2"));
@@ -447,7 +477,7 @@ fn a_failed_open_cannot_submit_an_old_draft() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("commit next");
     std::fs::rename(pair.there.0.join("Atlas"), pair.there.0.join("Moved")).unwrap();
     drop(paused);
@@ -483,7 +513,7 @@ fn a_disconnected_open_cannot_replay_after_reconnect() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("commit NEVER-REPLAY");
     let connections = || std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
     paused.disconnect();
@@ -503,7 +533,7 @@ fn a_long_wait_never_submits_stale_or_partial_text() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("paste DO-NOT-SEND");
     until(|| app.scene().contains("opening failed "));
     send_key(&mut app, 0x24, 0);
@@ -581,11 +611,11 @@ fn a_late_reply_respects_a_deliberate_return_to_the_same_project() {
     terminal_in(&pair.there, "Labs", "Other");
     until(|| app.scene().contains("workspace studio.Labs "));
     let paused = pause_bridge(&pair);
-    app.click("workspace studio.Atlas");
+    atlas_tab(&mut app);
     app.ask("commit DO-NOT-SEND");
-    app.click("workspace studio.Labs");
+    app.back_to("studio.Labs");
     until(|| app.scene().contains("pane 2 "));
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     until(|| app.scene().contains("pane 1 "));
     drop(paused);
     until(|| pair.there.ok(&["layout"]).lines().any(|l| l == "tab 3"));

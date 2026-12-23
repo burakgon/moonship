@@ -132,14 +132,14 @@ fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_onc
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
     see(&mut app, "\npane-sending 1 Sending a file to studio… ");
     see(&mut app, "\nworkspace local.Orbit ");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     assert!(!app.scene().contains("\npane-sending "), "{}", app.scene());
     std::fs::remove_file(&hold).unwrap();
     until(|| taken(&pair.there).iter().any(|p| p.ends_with("notes.txt")));
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert!(!rows_of(&pair.here, "1").contains("notes.txt") && !rows_of(&pair.there, "1").contains("notes.txt"));
-    app.click("workspace studio.Atlas");
+    app.back_to("studio.Atlas");
     until_written(&pair.there, "1", &dropped(&taken(&pair.there)[0]));
     assert!(!rows_of(&pair.here, "1").contains("notes.txt"));
 }

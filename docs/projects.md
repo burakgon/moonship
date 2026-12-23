@@ -211,8 +211,17 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
 
 ## Work in it
 
-- A row leads to the tab you used last, or to an agent there that waits for
-  you. A workspace whose terminals are all closed stays in the list. Choose it to open a shell there again.
+- The row of an agent, or of a task, leads to its tab. A workspace whose
+  terminals are all closed stays in the list: choose it, and the page for new
+  work opens with its folder chosen. No press in the list starts a terminal by
+  itself. To open one, press **⌘T** (Ctrl+Shift+T on Linux), or choose **New
+  Tab** in the menu of a row.
+- A project’s name opens [its page](#start-a-workspace), also while tabs of it
+  are open; Escape goes back to where you were. Its coloured mark folds and
+  unfolds it, the gear has its settings, and **+** does what the name does.
+  Folded, the sign at the end of its line goes to the agent that waits for you.
+- **⌘1** to **⌘9** (Ctrl+Shift+1 to 9 on Linux), and a project in **⌘P**, go
+  back to the tab you used last there. With none open they open its page.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
 - **Rename…** in the menu of a row changes its name. The folder and the branch

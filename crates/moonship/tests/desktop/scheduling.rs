@@ -388,14 +388,14 @@ fn the_rows_of_a_computers_tasks_stay_as_it_comes_in_front_again() {
     app.ask("resize 1280 800");
     app.ask("focus in");
     until(|| app.row("studio.Orbit").is_some() && app.row("local.Orbit").is_some());
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     row_says(&mut app, &review, " Nightly review | ");
     for _ in 0..3 {
-        app.click("workspace local.Orbit");
+        app.back_to("local.Orbit");
         see(&mut app, "active-computer local ");
         // Long enough for this computer to be asked for its own.
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        app.click("workspace studio.Orbit");
+        app.back_to("studio.Orbit");
         see(&mut app, "active-computer studio ");
         let back = std::time::Instant::now();
         while back.elapsed() < std::time::Duration::from_millis(500) {
@@ -451,7 +451,7 @@ fn a_tasks_last_run_opens_its_conversation_and_no_terminal_that_has_its_number_s
     app.click(&format!("task {review}"));
     see(&mut app, "\npane 3 ");
     // The run's own Open goes there too, and starts nothing twice.
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, "\npane 2 ");
     app.click("button tasks");
     see(&mut app, "\ntasks run 0 ");

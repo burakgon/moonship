@@ -77,11 +77,23 @@ pub(super) enum Then {
     Start,
     /// In the project of a folder there.
     StartIn(String),
+    /// A workspace there where it was left, or its page where none of its
+    /// tabs is open; and its page whatever of it is open.
+    Resume(String),
+    Work(String),
     Folder,
     /// A temp project in its home.
     Temp,
     /// A shell in a folder of this computer.
     Shell(String),
+}
+
+impl Then {
+    /// Whether it leads to one of the projects: that is known once the
+    /// computer has told them.
+    fn asks_projects(&self) -> bool {
+        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_))
+    }
 }
 
 struct Parked {
@@ -887,7 +899,7 @@ impl Viewer {
             if Instant::now() > until {
                 self.fleet.after = None;
                 self.opening_failed(view, "Connection timed out · input paused");
-            } else if !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) {
+            } else if !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) && !self.awaits_projects(&then) {
                 self.fleet.after = None;
                 self.once_there(view, then);
             }
@@ -949,24 +961,43 @@ impl Viewer {
     }
 
     pub(super) fn visit_saved(&mut self, view: View, computer: &str, id: &str) {
-        if self.machine_blocked() || !self.activate(view, computer, None) {
+        if self.machine_blocked() {
             return;
         }
-        self.resume_workspace(view, id);
+        self.go_to_computer(view, computer.to_owned(), Then::Resume(id.to_owned()));
     }
 
     // A workspace opens on its last document or review. Explicit terminal
     // choices (including individual search hits) still select the shell.
+    // With no tab of it open, its page asks what to do there: nothing is
+    // started that was not asked for.
     pub(super) fn resume_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.find(id) else { return };
         // Another window may have reopened this while the search was up.
-        if let Some(t) = bar.workspace_terminal(ws) {
-            self.look_at(view, t);
-            self.restore_workspace(view, t);
-        } else if bar.projects.ready {
+        match bar.projects.find(id).map(|ws| bar.workspace_terminal(ws)) {
+            Some(Some(t)) => {
+                self.look_at(view, t);
+                self.restore_workspace(view, t);
+            }
+            _ => self.workspace_page(view, id),
+        }
+    }
+
+    /// The page for new work of a workspace: of a project's own folder the
+    /// project's, of any other the same with its folder chosen.
+    pub(super) fn workspace_page(&mut self, view: View, id: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.find(id) else {
+            // Deleted or taken off meanwhile, here or in another window.
+            let why = bar.projects.error.clone().filter(|_| !bar.projects.ready);
+            return self.opening_failed(view, why.as_deref().unwrap_or("This workspace is gone."));
+        };
+        if ws.main() && !ws.temp {
+            let root = ws.root.clone();
+            self.new_workspace_of(view, &root);
+        } else {
             let id = ws.id.clone();
-            self.open_workspace_tab(view, id);
+            self.new_work_at(view, &id);
         }
     }
 
@@ -1103,6 +1134,7 @@ impl Viewer {
             Action::TempMenu(workspace) => self.temp_more(view, &workspace),
             Action::CloseTemp(workspace) => self.close_temp(view, &workspace),
             Action::Add { computer, project } => self.go_to_computer(view, computer, Then::StartIn(project)),
+            Action::Work { computer, workspace } => self.go_to_computer(view, computer, Then::Work(workspace)),
             Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
             Action::Open { computer, workspace, .. } if self.resume_page(view, &computer, &workspace) => {}
             Action::Open { computer, terminal: Some(id), .. } => {
@@ -1169,10 +1201,11 @@ impl Viewer {
             self.leave_front(view);
         }
         self.fleet.after = None;
-        if self.activate(view, &name, None) {
+        let there = self.activate(view, &name, None);
+        if there && !self.awaits_projects(&then) {
             return self.once_there(view, then);
         }
-        if name == "local" || self.fleet.connected(&name) == Some(false) {
+        if !there && (name == "local" || self.fleet.connected(&name) == Some(false)) {
             self.fleet.run(view, name.clone(), Doing::Connect);
         }
         self.fleet.due = None;
@@ -1181,11 +1214,19 @@ impl Viewer {
         self.refresh_machines(view);
     }
 
+    /// Whether the computer in front has yet to tell the projects that what
+    /// is asked of it is about, as one that was just connected to has.
+    fn awaits_projects(&self, then: &Then) -> bool {
+        then.asks_projects() && self.bar.as_ref().is_some_and(|bar| bar.projects.untold())
+    }
+
     fn once_there(&mut self, view: View, then: Then) {
         match then {
             Then::Show => {}
             Then::Start => self.new_selected_workspace(view),
             Then::StartIn(project) => self.new_workspace_of(view, &project),
+            Then::Resume(workspace) => self.resume_workspace(view, &workspace),
+            Then::Work(workspace) => self.workspace_page(view, &workspace),
             Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
             Then::Temp => self.open_temp(view, "~".into()),
             Then::Shell(folder) => self.open_folder(view, &folder),

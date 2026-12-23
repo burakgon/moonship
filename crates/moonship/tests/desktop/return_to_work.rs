@@ -97,7 +97,7 @@ fn what_is_new_is_read_and_left_with_the_keys_as_a_mac_sends_them() {
 fn adding_a_tab_to_a_parked_project_keeps_both_drafts_and_targets_the_new_shell() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     until(|| app.scene().contains("pane 2 "));
     app.ask("commit atlas-draft");
     app.ask("resize 820 620");
@@ -125,7 +125,7 @@ fn search_by_project_or_branch_leads_back_to_the_draft_and_by_number_to_its_shel
     let mut app = start(&host);
     app.ask("resize 820 620");
     for words in ["Orbit", "main"] {
-        app.click("workspace local.Atlas");
+        app.back_to("local.Atlas");
         see(&mut app, "\npane 2 ");
         app.search(words);
         app.pick("Orbit | main");
@@ -154,7 +154,7 @@ fn search_by_branch_returns_to_the_tab_used_last() {
     let mut app = App::start(&host, &["app", "--control"]);
     until(|| app.row("local.Atlas").is_some() && app.scene().contains("\npane 2 "));
     app.ask("commit build-draft");
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, "\npane 3 ");
     app.search("main");
     app.pick("Orbit | main");
@@ -179,7 +179,7 @@ fn search_leads_to_the_draft_on_the_computer_it_is_on() {
     see(&mut app, "files-lines ");
     app.ask("select-all");
     app.ask("commit Studio-edit");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, "active-computer local ");
     app.search("orbit studio");
     app.pick("Orbit | studio");
@@ -263,9 +263,9 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
 fn a_tool_opened_over_a_file_is_not_a_stop_for_back_and_forward() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     until(|| app.scene().contains("pane 2 "));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| app.scene().contains("files-lines "));
     for tool in ["settings", "computers", "go-to-terminal", "command 81", "browse-folders"] {
         app.ask(tool);

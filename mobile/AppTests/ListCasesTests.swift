@@ -86,6 +86,8 @@ private final class ListCasesMarker {}
             case "folded": made.folded.insert("/code/" + fields[1])
             case "front": made.layout.focus = id
             case "row": made.said.append(fields.dropFirst().map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t"))
+            // What a press there opens is no row.
+            case "press": break
             default: Issue.record("Unknown line: \(line)")
             }
         }

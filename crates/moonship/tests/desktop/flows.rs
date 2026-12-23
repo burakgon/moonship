@@ -132,6 +132,21 @@ fn first_workspace(list: &str) -> &str {
         .unwrap()
 }
 
+/// The project the page for new work stands on, if that is in front.
+fn page_of(app: &mut App) -> Option<String> {
+    let scene = app.scene();
+    let on = scene.lines().find_map(|line| line.strip_prefix("chip project ")).filter(|_| scene.contains("\nnew-workspace page "))?;
+    Some(on.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
+}
+
+/// What is written on that page.
+#[track_caller]
+fn page_words(app: &mut App) -> String {
+    let scene = app.scene();
+    let field = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("no page: {scene}"));
+    field.split_once(" text ").unwrap().1.to_owned()
+}
+
 fn terminal_in(host: &Client, folder: &str, title: &str) -> String {
     let path = host.0.join(folder);
     std::fs::create_dir_all(&path).unwrap();
@@ -338,8 +353,15 @@ fn a_start_after_everything_was_closed_opens_nothing_and_leads_to_the_work_there
         assert!(app.scene().lines().any(|line| line.starts_with("chip project ") && line.ends_with(" Orbit")), "{}", app.scene());
     }
     assert!(app.row("local.Orbit").is_none(), "{}", app.scene());
+    // So does its row in the list, and a shell opens once it is asked for.
     app.click("button sidebar");
     app.click("workspace local.Orbit");
+    until(|| app.row("local.Orbit").is_none() && page_of(&mut app).as_deref() == Some("Orbit"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!app.scene().contains("\npane ") && !host.ok(&["layout"]).contains("tab "), "{}", app.scene());
+    app.click("button sidebar");
+    app.menu_of("workspace local.Orbit");
+    app.choose("New Tab");
     see(&mut app, "\npane 2 ");
     assert_terminal_folder(&host, "2", "Orbit");
     assert_eq!(host.ok(&["projects", "list"]).matches("\"project\":").count(), 1);

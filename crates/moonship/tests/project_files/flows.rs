@@ -688,7 +688,7 @@ fn inspector_expands_a_folder_and_opens_the_file_on_its_original_computer() {
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1366 768");
     until(|| app.row("studio.Orbit").is_some());
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     app.show_files("folder Sources");
     let scene = app.scene();
@@ -774,10 +774,10 @@ fn an_expanded_tree_follows_tabs_and_restores_each_project_without_reusing_an_ol
     app.click("tab 2");
     until(|| app.scene().contains("pane 2 ") && app.scene().contains("explorer-folder Sources "));
     assert!(app.scene().contains("explorer-file Sources/Navigation.swift "));
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     until(|| app.scene().contains("explorer-file atlas.md "));
     assert!(!app.scene().contains("explorer-folder Sources "));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| app.scene().contains("explorer-folder Sources "));
     app.click("explorer-file Sources/Navigation.swift");
     ready(&mut app, "file-line 5 ");
@@ -805,32 +805,34 @@ fn files_and_workspaces_in_sight_take_one_click_from_the_editor_or_a_review() {
     let other = host.0.join("Atlas");
     fs::create_dir(&other).unwrap();
     fs::write(other.join("notes.md"), "A separate project").unwrap();
-    assert!(
-        host.command(&["open", "--", "cat"])
-            .current_dir(&other)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    let works = r"printf '\033]7501;state=working:app=codex\007'; exec cat";
+    let out = host.command(&["open", "--", "sh", "-c", works]).current_dir(&other).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let agent = format!("agent local.{}", String::from_utf8(out.stdout).unwrap().trim());
     host.ok(&["focus", &first]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1320 720");
-    see(&mut app, "\nworkspace local.Atlas ");
+    see(&mut app, &format!("\n{agent} "));
     app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "files-lines 1 1 1 false");
-    app.click("workspace local.Atlas");
+    app.click(&agent);
     ready(&mut app, "explorer-file notes.md ");
     assert!(!app.scene().contains("files-lines "));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
+    ready(&mut app, "files-lines 1 1 1 false");
+    // The page of a project comes over it, and Escape leads back.
+    app.click("workspace local.Atlas");
+    ready(&mut app, "\nnew-workspace page ");
+    assert!(!app.scene().contains("files-lines "));
+    send_key(&mut app, 0x35, 0);
     ready(&mut app, "files-lines 1 1 1 false");
     app.ask("review-changes");
     ready(&mut app, "\nchanges ");
-    app.click("workspace local.Atlas");
+    app.click(&agent);
     ready(&mut app, "explorer-file notes.md ");
     assert!(!app.scene().contains("\nchanges "));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     ready(&mut app, "\nchanges ");
 }
 
@@ -1107,10 +1109,10 @@ fn workspace_rows_reopen_the_front_document_and_history_walks_back_to_the_termin
     app.click("explorer-file README.md");
     ready(&mut app,"file-tab README.md ");
     app.ask("commit unsaved");
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     app.show_files("file Info.md");
     assert!(app.scene().contains(&format!("pane {other} ")));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     ready(&mut app,"files-lines 1 1 1 true");
     maybe_save_frame(&mut app,&host.0,"front-document");
     app.ask("command 45"); // Back
@@ -1629,7 +1631,7 @@ fn search_finds_a_project_by_its_branch_and_cancels_back_to_the_same_draft() {
     send_key(&mut app, 0x24, 0);
     until(|| host.ok(&["read",&other]).contains("atlas-only"));
     assert!(host.ok(&["read",&orbit]).trim().is_empty());
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     ready(&mut app, "files-lines 1 1 1 true");
     app.ask("select-all");
     assert!(app.ask("copy").contains("unfinished"));

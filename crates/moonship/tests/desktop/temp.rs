@@ -54,7 +54,7 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     until(|| host.ok(&["projects", "list"]) == before);
     assert!(!host.ok(&["layout"]).contains("tab 2"), "{}", host.ok(&["layout"]));
     // Another, kept: the same Terminal, now a saved row.
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, "\npane 1 ");
     app.ask("command 344");
     until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front 3 | ")));

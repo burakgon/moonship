@@ -67,9 +67,12 @@ fn search_finds_a_closed_project_on_the_right_computer_without_running_it_as_you
     assert_eq!(places(&mut app), ["*Orbit | studio"]);
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
     send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("\npane 2 "));
-    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
-    assert_terminal_folder(&pair.there, "2", "Orbit");
+    // It has no tab to go back to: its page, there, and nothing is run.
+    until(|| app.scene().contains("active-computer studio ") && page_of(&mut app).as_deref() == Some("Orbit"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    for host in [&pair.here, &pair.there] {
+        assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+    }
 }
 
 #[test]

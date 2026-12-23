@@ -367,9 +367,9 @@ fn resume_a_question_from_another_project_before_ever_opening_the_conversation()
     app.ask("commit Tablet");
     see(&mut app,"chat 2.draft ");
     app.ask("resize 820 620");
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app,&format!("pane {atlas} "));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app,"chat 2.draft ");
     maybe_save_frame(&mut app,&c.0,"resume-narrow");
     app.click("chat 2.send");

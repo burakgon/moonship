@@ -14,8 +14,84 @@ fn window(host: &Client, size: &str) -> App {
     app
 }
 
+/// Git in a folder of the test's home.
+fn git(host: &Client, folder: &str, args: &[&str]) {
+    let who = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null"];
+    let out = Command::new("git").current_dir(host.0.join(folder)).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").args(who).args(args).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// One of every kind of row, and the agent that asks: a project with a
+/// shell, one with an agent and a branch of it that has no tab, one with no
+/// tab, one that has only a branch in the list, and a temp project.
+fn every_row(host: &Client) -> String {
+    terminal_in(host, "Atlas", "Notes");
+    github_fixture(host);
+    let asks = agent_in(host, "Orbit", &[("blocked:kind=question", "Which port?", "Second look")]);
+    std::fs::create_dir(host.0.join("Kite")).unwrap();
+    git(host, "Kite", &["init", "-q", "-b", "main"]);
+    std::fs::create_dir(host.0.join("Comet")).unwrap();
+    for (project, branch) in [("Orbit", "Flaky"), ("Kite", "Kite-fix")] {
+        git(host, project, &["commit", "-q", "--allow-empty", "-m", "First"]);
+        git(host, project, &["worktree", "add", "-q", "-b", branch, &format!("../{branch}")]);
+    }
+    for folder in ["Flaky", "Comet", "Kite-fix"] {
+        host.ok(&["projects", "add", host.0.join(folder).to_str().unwrap()]);
+    }
+    std::fs::create_dir(host.0.join("Loose")).unwrap();
+    assert!(host.command(&["projects", "temp"]).current_dir(host.0.join("Loose")).output().unwrap().status.success());
+    host.ok(&["focus", "1"]);
+    asks
+}
+
+/// What starts a Terminal is asked for by its name: no press in the list
+/// does it by itself, whatever is under a project.
 #[test]
-fn a_row_opens_a_new_shell_in_its_folder_once_its_last_tab_was_closed() {
+fn no_press_in_the_list_starts_a_terminal_by_itself() {
+    let host = Client::new();
+    let asks = every_row(&host);
+    let mut app = window(&host, "1280 900");
+    until(|| app.row("local.Kite-fix").is_some() && app.scene().contains("\nprojects-ready\n") && app.scene().contains("\ntemp local.Loose ") && app.scene().contains("\npane 1 "));
+    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).map(str::to_owned).collect::<Vec<_>>();
+    let before = tabs(&host);
+    assert_eq!(before.len(), 4, "{before:?}");
+    let pages = [
+        ("workspace local.Atlas", "Atlas"),
+        ("workspace local.Orbit", "Orbit"),
+        // A branch of it without a tab.
+        ("workspace local.Flaky", "Orbit"),
+        ("workspace local.Comet", "Comet"),
+        // Only a branch of it is in the list, and that has no tab either.
+        ("project local.Kite", "Kite"),
+        ("workspace local.Kite-fix", "Kite"),
+        ("temp local.Loose", "Loose"),
+        ("project-new local.Atlas", "Atlas"),
+    ];
+    for (row, project) in pages {
+        app.click(row);
+        until(|| page_of(&mut app).as_deref() == Some(project) || tabs(&host) != before);
+        assert_eq!((page_of(&mut app).as_deref(), tabs(&host)), (Some(project), before.clone()), "{row}: {}", app.scene());
+        // Escape leads back to where one was.
+        send_key(&mut app, 0x35, 0);
+        until(|| page_of(&mut app).is_none());
+        assert!(app.scene().contains("\npane 1 "), "{row}: {}", app.scene());
+    }
+    // Folded, its name opens the page all the same, and the sign at its end
+    // leads to the agent that asks.
+    app.click("fold local.Orbit");
+    until(|| fold(&mut app, "local.Orbit") == "folded 1 waiting");
+    app.click("workspace local.Orbit");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    app.click("project-sign local.Orbit");
+    see(&mut app, &format!("\npane {asks} "));
+    assert_eq!(page_of(&mut app), None);
+    assert_eq!(fold(&mut app, "local.Orbit"), "folded 1 waiting");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(tabs(&host), before);
+}
+
+#[test]
+fn a_row_whose_last_tab_was_closed_opens_its_page_and_a_shell_only_where_one_is_asked_for() {
     let host = Client::new();
     let editor = terminal_in(&host, "Orbit", "Editor");
     terminal_in(&host, "Atlas", "Notes");
@@ -24,10 +100,41 @@ fn a_row_opens_a_new_shell_in_its_folder_once_its_last_tab_was_closed() {
     host.ok(&["close", &editor]);
     // The row stays, with nothing to show yet.
     until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "0" && row.says.ends_with("Orbit")));
-    app.click("workspace local.Orbit");
+    // Its number finds no tab to go back to, and does as its name does.
+    for by_number in [false, true] {
+        if by_number { app.back_to("local.Orbit") } else { app.click("workspace local.Orbit") }
+        until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+        send_key(&mut app, 0x35, 0);
+        until(|| page_of(&mut app).is_none());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+    app.menu_of("workspace local.Orbit");
+    app.choose("New Tab");
     see(&mut app, "\npane 3 ");
     assert_terminal_folder(&host, "3", "Orbit");
     assert!(app.row("local.Orbit").is_some_and(|row| row.front && row.terminal == "3"), "{}", app.scene());
+}
+
+/// News of a tab that was closed leads to what is left of its work, as the
+/// work's number does: to its page where no tab of it is open.
+#[test]
+fn news_of_a_closed_tab_leads_to_the_page_of_its_work() {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Notes");
+    let asks = agent_in(&host, "Orbit", &[("working", "Reading", "Fix the list"), ("blocked:kind=question", "Which port?", "Fix the list")]);
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1280 800");
+    agent_reads(&mut app, &format!("local.{asks}"), "working back now Fix the list | Reading");
+    host.ok(&["write", &asks, "\r"]);
+    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with("Notifications 1")));
+    host.ok(&["close", &asks]);
+    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
+    app.click("button bell");
+    app.click("bell-row 0");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit") || host.ok(&["layout"]).contains("tab 3"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!((page_of(&mut app).as_deref(), host.ok(&["layout"]).matches("tab ").count()), (Some("Orbit"), 1), "{}", app.scene());
 }
 
 #[test]
@@ -38,7 +145,7 @@ fn projects_of_one_name_show_only_the_parents_that_tell_them_apart() {
     }
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Client/src/api", "Server/src/api", "Tools/api", "Notes"]);
-    app.click("workspace local.Client/src/api");
+    app.back_to("local.Client/src/api");
     see(&mut app, "\npane 1 ");
 }
 
@@ -81,9 +188,9 @@ fn a_terminal_pinned_elsewhere_lifts_its_workspace_and_leaves_the_last_tab_in_fr
     host.ok(&["focus", &editor]);
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Orbit", "Atlas"]);
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, "\npane 1 ");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, &format!("\npane {editor} "));
     host.ok(&["unpin", &runner]);
     until(|| rows(&mut app) == ["Atlas", "Orbit"]);
@@ -111,8 +218,9 @@ fn a_row_tells_a_question_from_a_guess_and_leads_to_who_asks() {
     let scene = app.scene();
     assert!(scene.contains(" waiting back now Review navigation | Which branch?\n"), "{scene}");
     assert!(scene.contains("\nagent local.4 ") && !scene.contains(&format!("\nagent local.{shell} ")), "{scene}");
-    // The project leads back to where the user was, and the row to who asks.
-    app.click("workspace local.Orbit");
+    // The project's number leads back to where the user was, and the row
+    // to who asks.
+    app.back_to("local.Orbit");
     see(&mut app, &format!("\npane {shell} "));
     app.click("agent local.2");
     see(&mut app, "\npane 2 ");
@@ -281,8 +389,8 @@ fn a_folded_project_keeps_one_line_that_tells_and_leads_and_the_next_window_fold
     drop(app);
     let mut app = window(&host, "1280 800");
     until(|| app.row("local.Orbit").is_some() && fold(&mut app, "local.Orbit") == "folded 2 waiting");
-    // It leads to the one that wants the user, and stays folded.
-    app.click("workspace local.Orbit");
+    // Its sign leads to the one that wants the user, and it stays folded.
+    app.click("project-sign local.Orbit");
     see(&mut app, &format!("\npane {asks} "));
     assert_eq!(fold(&mut app, "local.Orbit"), "folded 2 waiting");
     assert!(!app.menu_of("workspace local.Orbit").contains(&"Fold Project".to_owned()));
@@ -411,7 +519,7 @@ fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
     let [x, y, w, h] = rect_of(&app.scene(), "button search ");
     app.ask(&format!("wheel {} {} 40", x + w / 2, y + h + 40));
     until(|| seen(&mut app, "Project-01"));
-    app.click("workspace local.Project-01");
+    app.back_to("local.Project-01");
     see(&mut app, "\npane 1 ");
 }
 

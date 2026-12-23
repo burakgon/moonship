@@ -318,13 +318,33 @@ fn whoever_turns_to_something_else_is_not_taken_away_from_it() {
     app.ask("commit In the background");
     app.ask(RETURN);
     see(&mut app, "\nstarting ");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     app.ask("commit meanwhile");
     until(|| host.ok(&["read", "1"]).contains("meanwhile"));
     gate.open();
     until(|| app.row("local.In_the_background").is_some());
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(app.row("local.Orbit").unwrap().front, "{}", app.scene());
+}
+
+/// Nor from the page of a project opened from the list meanwhile, and what
+/// is written on it.
+#[test]
+fn a_page_opened_from_the_list_stays_as_what_was_started_before_it_opens() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let gate = Gate::close(&host);
+    new_card(&mut app);
+    app.ask("commit Another one");
+    app.ask(RETURN);
+    see(&mut app, "\nstarting ");
+    app.click("workspace local.Orbit");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    app.ask("commit And a third");
+    gate.open();
+    until(|| app.row("local.Another_one").is_some());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!((page_of(&mut app).as_deref(), page_words(&mut app).as_str()), (Some("Orbit"), "And a third"));
 }
 
 #[test]
@@ -402,7 +422,7 @@ fn one_that_cannot_be_made_comes_back_with_everything_and_the_reason() {
     let gate = Gate::close(&host);
     app.ask(RETURN);
     see(&mut app, "\nstarting ");
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     gate.open();
     see(&mut app, " failed Not today | ");
     assert!(!app.scene().contains("new-workspace page "));
@@ -2338,13 +2358,16 @@ fn the_page_takes_the_main_area_and_esc_gives_the_workspace_back() {
 }
 
 #[test]
-fn choosing_in_the_list_leaves_the_page_and_keeps_what_was_written() {
+fn going_to_a_tab_leaves_the_page_and_keeps_what_was_written() {
     let host = Client::new();
     let mut app = orbit(&host);
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     app.ask("commit Half a thought");
+    // Its own name in the list is the page that is there.
     app.click("workspace local.Orbit");
+    assert_eq!((page_of(&mut app).as_deref(), words(&mut app).as_str()), (Some("Orbit"), "Half a thought"));
+    app.back_to("local.Orbit");
     until(|| !app.scene().contains("new-workspace page "));
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     // Back where it was, with what was written; ⌘N puts the caret back in
@@ -2560,7 +2583,6 @@ fn pictures_of_the_page() {
     app.ask("resize 1360 850");
     until(|| app.row("studio.Orbit").is_some());
     app.click("workspace studio.Orbit");
-    app.ask("command 81");
     see(&mut app, "new-workspace page ");
     std::thread::sleep(std::time::Duration::from_millis(1500));
     shoot(&mut app, "other-computer");

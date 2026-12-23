@@ -618,7 +618,7 @@ fn the_agents_page_has_a_tab_for_another_computer_whose_changes_go_there() {
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some());
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
     app.click("button picker-agents");

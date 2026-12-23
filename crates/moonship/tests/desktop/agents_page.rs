@@ -368,7 +368,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     std::fs::write(pair.here.0.join("config/settings"), format!("theme = {theme}\n")).unwrap();
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude ", " | Claude Code | ");
@@ -1480,7 +1480,7 @@ fn the_pickers_doors_open_the_page_on_the_computer_its_account_is_of_where_anoth
     let mut app = window(&pair.here, now, (1360, 850));
     read_lab(&mut app);
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
     highlight(&mut app, "Claude Code");
@@ -1612,7 +1612,7 @@ fn a_computer_of_before_shows_a_profiles_program_and_the_names_of_its_variables_
     terminal_in(&pair.there, "Ingest", "Shell");
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
@@ -1888,7 +1888,7 @@ fn a_computer_of_before_has_the_same_form_without_what_it_cannot_take_and_says_s
     terminal_in(&pair.there, "Ingest", "Shell");
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude ", " | Claude Code | ");
@@ -2286,7 +2286,7 @@ fn values_come_over_a_bridge_and_a_computer_of_before_tells_none_its_rows_dotted
     terminal_in(&pair.there, "Ingest", "Shell");
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
@@ -2306,7 +2306,7 @@ fn values_come_over_a_bridge_and_a_computer_of_before_tells_none_its_rows_dotted
     terminal_in(&pair.there, "Ingest", "Shell");
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
@@ -2424,7 +2424,7 @@ fn pictures_of_a_profiles_environment_its_ways_to_sign_in_and_saved() {
     std::fs::write(pair.here.0.join("config/settings"), format!("theme = {theme}\n")).unwrap();
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
@@ -2587,7 +2587,7 @@ fn far_work(environment: &str) -> (Pair, App) {
     terminal_in(&pair.there, "Ingest", "Shell");
     let mut app = window(&pair.here, now, (1360, 850));
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");

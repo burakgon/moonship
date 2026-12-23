@@ -227,8 +227,9 @@ struct Sum {
     agents: usize,
     state: State,
     inferred: bool,
-    /// Where a press goes: to the one that wants the user.
-    wants: Option<(usize, u32)>,
+    /// The one it tells of, where that one wants the user: its workspace,
+    /// by its place, and its Terminal, or none for a start that failed.
+    wants: Option<(usize, Option<u32>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,11 +285,12 @@ impl Group {
             for (terminal, state, inferred) in agents.chain(helpers) {
                 if state > sum.state {
                     (sum.state, sum.inferred) = (state, inferred);
-                    sum.wants = (!matches!(state, State::Quiet | State::Plan | State::Working)).then_some((first + at, terminal));
+                    sum.wants = (!matches!(state, State::Quiet | State::Plan | State::Working)).then_some((first + at, Some(terminal)));
                 }
             }
             if entry.agents.is_empty() && entry.state > sum.state {
                 (sum.state, sum.inferred) = (entry.state, entry.inferred);
+                sum.wants = (entry.start.is_some() && entry.state == State::Failed).then_some((first + at, None));
             }
         }
         sum
@@ -315,10 +317,14 @@ pub enum Action {
     Computer(String),
     /// A new workspace on one computer.
     Start(String),
+    /// A workspace where it was left: in a tab of it, or where none is open
+    /// on the page for new work, at its folder.
     Open { computer: String, workspace: String, terminal: Option<u32> },
+    /// The page for new work at the folder of a workspace.
+    Work { computer: String, workspace: String },
     /// Puts away what is under a project's heading, or shows it again.
     Fold { computer: String, project: String },
-    /// Starts something in a project.
+    /// The page of a project, where new work is written.
     Add { computer: String, project: String },
     /// The settings of the project of a workspace, by its id (0.30).
     ProjectSettings(String),
@@ -419,6 +425,9 @@ pub(super) enum Kind {
     Add(usize, usize),
     /// The gear there, to the project's settings (0.30).
     Gear(usize, usize),
+    /// The sign at the end of a folded project, where it tells of one that
+    /// wants the user: a press on it goes there.
+    Sign(usize, usize),
     /// A workspace made for a task.
     Entry(usize, usize),
     Agent(usize, usize, usize),
@@ -452,6 +461,8 @@ const WORDS: f64 = 36.;
 /// How much further in a row stands that belongs to the one above it: its
 /// icon comes under the other's words.
 const STEP: f64 = 18.;
+/// How far before a folded project's sign its "+" stands.
+const SIGNED: f64 = 28.;
 
 /// What a project's line shows beside its name: the arrow in place of its
 /// tile and the "+" at its end while the pointer is over it, and folded
@@ -491,7 +502,7 @@ impl Kind {
     /// The project it is the heading of, or a part of that heading.
     fn heading(self) -> Option<(usize, usize)> {
         match self {
-            Kind::Project(group, row) | Kind::Fold(group, row) | Kind::Add(group, row) | Kind::Gear(group, row) => Some((group, row)),
+            Kind::Project(group, row) | Kind::Fold(group, row) | Kind::Add(group, row) | Kind::Gear(group, row) | Kind::Sign(group, row) => Some((group, row)),
             _ => None,
         }
     }
@@ -577,6 +588,7 @@ impl List {
         | Kind::Fold(group, row)
         | Kind::Add(group, row)
         | Kind::Gear(group, row)
+        | Kind::Sign(group, row)
         | Kind::Entry(group, row)
         | Kind::Agent(group, row, _)
         | Kind::Helper(group, row, _)
@@ -607,29 +619,23 @@ impl List {
             Kind::Start(group) => Action::Start(name(group)?),
             Kind::Folder(group) => Action::Folder(name(group)?),
             Kind::Task(_, task) => Action::Task(task),
-            Kind::Project(_, at) => {
-                let (group, first) = self.entry(kind)?;
-                let computer = group.name.clone();
-                // Folded, it goes to the one under it that wants the user.
-                let wants = self.away(&group.name, &first.root).then(|| group.sum(at).wants).flatten();
-                if let Some((row, terminal)) = wants {
-                    return Some(Action::Open { computer, workspace: group.rows[row].workspace.clone(), terminal: Some(terminal) });
-                }
-                if !first.own {
-                    return Some(Action::Fold { computer, project: first.root.clone() });
-                }
-                // Each agent has a row to press: this one goes back to where
-                // the user was.
-                let terminal = if first.spreads() { first.last } else { first.terminal };
-                Action::Open { computer, workspace: first.workspace.clone(), terminal }
-            }
             Kind::Fold(..) => {
                 let (group, first) = self.entry(kind)?;
                 Action::Fold { computer: group.name.clone(), project: first.root.clone() }
             }
-            Kind::Add(..) => {
+            // A project's name opens its page, whatever is under it and
+            // whatever of it is open: what is there has a row of its own, or
+            // a number of the keys. Its "+" does the same.
+            Kind::Project(..) | Kind::Add(..) => {
                 let (group, first) = self.entry(kind)?;
                 Action::Add { computer: group.name.clone(), project: first.root.clone() }
+            }
+            Kind::Sign(_, at) => {
+                let (group, _) = self.entry(kind)?;
+                match group.sum(at).wants? {
+                    (_, Some(terminal)) => Action::Agent { computer: group.name.clone(), terminal },
+                    (row, None) => Action::Starting(group.rows.get(row)?.start?),
+                }
             }
             Kind::Gear(..) => Action::ProjectSettings(self.entry(kind)?.1.workspace.clone()),
             Kind::Entry(..) => {
@@ -661,11 +667,10 @@ impl List {
                     Quick::Snooze => Action::Snooze { computer, row },
                 }
             }
-            // As a project's own heading: back to where the person was.
+            // As a project's name: its page, at the only folder it has.
             Kind::Temp(..) => {
                 let (group, row) = self.entry(kind)?;
-                let terminal = if row.spreads() { row.last } else { row.terminal };
-                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal }
+                Action::Work { computer: group.name.clone(), workspace: row.workspace.clone() }
             }
             Kind::TempMore(..) => Action::TempMenu(self.entry(kind)?.1.workspace.clone()),
             Kind::TempClose(..) => Action::CloseTemp(self.entry(kind)?.1.workspace.clone()),
@@ -1164,11 +1169,11 @@ impl Bar {
         group.folds(first).then(|| self.list.away(computer, root))
     }
 
-    /// The project whose heading, or the chevron that folds it, is at a
-    /// point: its menu is the project's.
+    /// The project whose heading, or the chevron that folds it or the sign
+    /// at its end, is at a point: its menu is the project's.
     pub fn heading_at(&self, x: f64, y: f64) -> Option<Heading> {
         let kind = self.place_at(x, y)?.kind;
-        if !matches!(kind, Kind::Project(..) | Kind::Fold(..)) {
+        if !matches!(kind, Kind::Project(..) | Kind::Fold(..) | Kind::Sign(..)) {
             return None;
         }
         let (group, first) = self.list.entry(kind)?;
@@ -1423,12 +1428,27 @@ impl Bar {
             })
             .collect();
         places.extend(tiles);
+        // The sign of a folded project that leads to someone ends its row.
+        let signs: Vec<_> = places
+            .iter()
+            .filter_map(|place| {
+                let Kind::Project(at, row) = place.kind else { return None };
+                let group = &self.list.groups[at];
+                let leads = self.list.away(&group.name, &group.rows[row].root) && group.sum(row).wants.is_some();
+                let square = px(26.);
+                let rect = Rect { x: side - px(28.) - square / 2, y: place.rect.y + (place.rect.height - square) / 2, width: square, height: square };
+                leads.then_some(Place { rect, kind: Kind::Sign(at, row) })
+            })
+            .collect();
         let adds: Vec<_> = places
             .iter()
             .filter_map(|place| {
                 let Kind::Project(at, row) = place.kind else { return None };
                 let square = px(26.);
-                let rect = Rect { x: side - px(27.) - square / 2, y: place.rect.y + (place.rect.height - square) / 2, width: square, height: square };
+                // The sign stays where it is under the pointer: a press that
+                // was on its way to it never meets the "+".
+                let end = if signs.iter().any(|sign| sign.kind == Kind::Sign(at, row)) { px(SIGNED) } else { 0 };
+                let rect = Rect { x: side - px(27.) - square / 2 - end, y: place.rect.y + (place.rect.height - square) / 2, width: square, height: square };
                 self.list.groups[at].connected().then_some(Place { rect, kind: Kind::Add(at, row) })
             })
             .collect();
@@ -1441,6 +1461,7 @@ impl Bar {
                 ready.then_some(Place { rect: Rect { x: add.rect.x - px(28.), ..add.rect }, kind: Kind::Gear(at, row) })
             })
             .collect();
+        places.extend(signs);
         places.extend(adds);
         places.extend(gears);
         let ends = self.temp_ends(&places);
@@ -1481,7 +1502,7 @@ impl Bar {
         if self.new_work {
             return false;
         }
-        if matches!(kind, Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
+        if matches!(kind, Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
             return false;
         }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
@@ -1576,6 +1597,16 @@ impl Bar {
                 }
                 Kind::Add(..) => format!("Start something in {}", self.list.entry(place.kind)?.1.project),
                 Kind::Gear(..) => "Project Settings".into(),
+                Kind::Sign(_, first) => {
+                    let (group, _) = self.list.entry(place.kind)?;
+                    let (row, terminal) = group.sum(first).wants?;
+                    let entry = &group.rows[row];
+                    // By the name its row has where the project is open.
+                    let agents = entry.agents.iter().map(|agent| (agent.terminal, if entry.spreads() { &agent.name } else { &entry.name }, &agent.line));
+                    let helpers = entry.helpers.iter().map(|helper| (helper.terminal, &helper.name, &helper.line));
+                    let (name, line) = agents.chain(helpers).find(|(id, ..)| Some(*id) == terminal).map_or((&entry.name, &entry.line), |(_, name, line)| (name, line));
+                    if line.is_empty() { format!("Go to {name}") } else { format!("Go to {name} · {line}") }
+                }
                 Kind::Agent(_, _, at) => {
                     // The profile it runs in, where the row does not say it.
                     let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
@@ -1731,6 +1762,16 @@ impl Bar {
                 p.sized(r, Icon::Settings, 14., if over { c.label } else { c.secondary });
             }
             Kind::Gear(..) => {}
+            Kind::Sign(_, first) => {
+                let Some((group, _)) = self.list.entry(place.kind) else { return };
+                let sum = group.sum(first);
+                if over {
+                    p.fill(r, 8., c.hover);
+                }
+                if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {
+                    p.sized(r, icon, 15., ink);
+                }
+            }
             Kind::Entry(..) => {
                 let Some((_, entry)) = self.list.entry(place.kind) else { return };
                 self.face(place, over, theme, &mut p);
@@ -1851,7 +1892,8 @@ impl Bar {
 
     /// A project: its tile, or the arrow that folds it, its name and its
     /// branch. Folded it tells how many agents are under it and what goes on
-    /// there, up to the "+" that stands at its end under the pointer.
+    /// there, up to the buttons at its end: those under the pointer, and the
+    /// sign that leads to who wants the user.
     fn heading_marks(&self, entry: &Entry, beside: &Beside, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
         let side = p.px(20.);
@@ -1865,12 +1907,20 @@ impl Bar {
             None => p.text(tile, &entry.letters, Style::Chip, Align::Center, ink),
         }
         let x = r.x + p.px(WORDS);
-        let mut end = r.x + r.width - p.px(if beside.adds { 62. } else { 10. });
+        // A sign that leads to someone is drawn by itself, at the row's end.
+        let signed = beside.sum.as_ref().is_some_and(|sum| sum.wants.is_some());
+        let buttons = match (beside.adds, signed) {
+            (true, true) => 62. + SIGNED,
+            (true, false) => 62.,
+            (false, true) => 34.,
+            (false, false) => 10.,
+        };
+        let mut end = r.x + r.width - p.px(buttons);
         if entry.own && beside.sum.is_none() {
             end = crate::app::pull_marks::draw(self.pulls.get(&entry.workspace), r, end, theme, p);
         }
         if let Some(sum) = &beside.sum {
-            if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {
+            if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme).filter(|_| !signed) {
                 p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, 15., ink);
                 end -= p.px(24.);
             }
@@ -2120,7 +2170,7 @@ impl Bar {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
                 Kind::Agent(_, _, at) => entry.agents.get(at).map(|agent| agent.state),
                 Kind::Project(_, first) => self.list.away(&group.name, &entry.root).then(|| group.sum(first).state),
-                Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::TempMore(..) | Kind::TempClose(..) => None,
+                Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::TempMore(..) | Kind::TempClose(..) => None,
                 _ => (!entry.spreads()).then_some(entry.state),
             }
         });
@@ -2219,6 +2269,10 @@ impl Bar {
                 Kind::Gear(..) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
                     let _ = writeln!(out, "project-settings {}.{} {rect}", group.name, word(&entry.project));
+                }
+                Kind::Sign(_, first) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let _ = writeln!(out, "project-sign {}.{} {rect} {}", group.name, word(&entry.project), group.sum(first).state.word());
                 }
                 Kind::Fold(_, first) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
@@ -2377,6 +2431,14 @@ mod tests {
         Some(Action::Open { computer: "local".into(), workspace: format!("id-{workspace}"), terminal })
     }
 
+    fn page(project: &str) -> Option<Action> {
+        Some(Action::Add { computer: "local".into(), project: format!("/code/{project}") })
+    }
+
+    fn goes_to(terminal: u32) -> Option<Action> {
+        Some(Action::Agent { computer: "local".into(), terminal })
+    }
+
     #[test]
     fn every_agent_has_a_row_under_its_project_in_the_order_of_the_tabs_and_a_shell_has_none() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4, 6]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[5])]);
@@ -2476,18 +2538,24 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_a_row_goes_to_its_agent_and_one_on_a_heading_back_to_where_the_user_was() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[4])]);
+    fn a_press_on_a_row_goes_to_its_agent_and_one_on_a_projects_name_to_its_page() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[4]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);
         agent(&mut bar, 1, "working", "Running cargo test");
         agent(&mut bar, 2, "blocked", "Allow edit?");
         bar.facts.insert(3, Facts { id: 3, program: "zsh".into(), ..Facts::default() });
         agent(&mut bar, 4, "done", "Pushed");
         bar.look_at(3);
         shown(&mut bar);
-        assert_eq!(press(&bar, "agent local.2"), Some(Action::Agent { computer: "local".into(), terminal: 2 }));
-        assert_eq!(press(&bar, "workspace local.orbit"), open("orbit", Some(3)));
+        assert_eq!(press(&bar, "agent local.2"), goes_to(2));
         assert_eq!(press(&bar, "workspace local.Flaky_test"), open("Flaky test", Some(4)));
-        assert_eq!(press(&bar, "project-new local.orbit"), Some(Action::Add { computer: "local".into(), project: "/code/orbit".into() }));
+        // Its name and its "+" do the same; back to where the user was in
+        // it goes the number of the keys.
+        assert_eq!(press(&bar, "workspace local.orbit"), page("orbit"));
+        assert_eq!(press(&bar, "project-new local.orbit"), page("orbit"));
+        assert_eq!(bar.row_action(0), open("orbit", Some(3)));
+        // Nothing is open in this one: it is told so, and nothing is opened
+        // for it here.
+        assert_eq!(press(&bar, "workspace local.Plain"), open("Plain", None));
         // Its row is lit for the agent in front, and the heading for a shell
         // of the project, which has no row.
         let lit = |bar: &Bar| bar.list.places.iter().filter(|place| bar.in_front(place.kind)).map(|place| place.kind).collect::<Vec<_>>();
@@ -2503,7 +2571,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_project_tells_how_many_are_under_it_and_a_press_goes_to_the_one_that_wants_the_user() {
+    fn a_folded_project_tells_how_many_are_under_it_and_its_sign_goes_to_the_one_that_wants_the_user() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[3]), ("notes", "", "notes", "", &[])]);
         agent(&mut bar, 1, "working", "Running cargo test");
         agent(&mut bar, 2, "idle", "Looks right");
@@ -2513,22 +2581,63 @@ mod tests {
         assert_eq!(press(&bar, "fold local.notes"), None);
         assert_eq!(bar.heading_folds("local", "/code/orbit"), Some(false));
         assert_eq!(bar.heading_folds("local", "/code/notes"), None);
+        // Open, each one under it has its own sign and its own row.
+        assert_eq!(press(&bar, "project-sign local.orbit"), None);
         let Some(Action::Fold { computer, project }) = press(&bar, "fold local.orbit") else { panic!() };
         bar.fold_project(&computer, &project);
         assert_eq!(names(&mut bar), ["workspace orbit", "workspace notes"]);
         assert!(bar.describe().lines().any(|line| line.starts_with("fold local.orbit ") && line.ends_with(" folded 3 waiting")));
-        assert_eq!(press(&bar, "workspace local.orbit"), open("Flaky test", Some(3)));
+        assert_eq!(press(&bar, "project-sign local.orbit"), goes_to(3));
+        assert_eq!(press(&bar, "workspace local.orbit"), page("orbit"));
+        let (x, y) = middle(&bar, "project-sign local.orbit").unwrap();
+        assert_eq!(bar.list_tip(x, y).as_deref(), Some("Go to Flaky test · Allow edit?"));
+        assert_eq!(bar.heading_at(x, y).map(|heading| heading.root).as_deref(), Some("/code/orbit"));
+        // It is drawn once, where it is pressed, with the pointer on the row
+        // and without: what comes in under the pointer stands beside it.
+        let signs = |bar: &Bar| {
+            let marks = bar.marks(&Theme::named("dark").unwrap());
+            marks.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Question, x, .. } = mark { Some(*x) } else { None }).collect::<Vec<_>>()
+        };
+        let still = signs(&bar);
+        assert_eq!(still.len(), 1);
+        for what in ["workspace local.orbit", "project-sign local.orbit", "project-new local.orbit"] {
+            bar.pointer = middle(&bar, what);
+            assert_eq!(signs(&bar), still, "{what}");
+        }
+        bar.pointer = None;
+        let across = |what: &str| told_at(&bar.describe(), &format!("{what} local.orbit ")).map(|(_, r)| (r.x, r.x + r.width)).unwrap();
+        let (sign, plus, gear) = (across("project-sign"), across("project-new"), across("project-settings"));
+        assert!(gear.1 <= plus.0 && plus.1 <= sign.0, "{gear:?} {plus:?} {sign:?}");
         // Whatever is in front there lights the heading, and the numbers of
         // the keys stay as they were.
         bar.look_at(3);
         shown(&mut bar);
         assert!(bar.list.places.iter().any(|place| place.kind == Kind::Project(0, 0) && bar.in_front(place.kind)));
         assert_eq!(bar.row_action(1), open("Flaky test", Some(3)));
-        // With nobody waiting it is the way back to the project's folder.
+        // With nobody waiting there is nobody to go to: one at work turns,
+        // and is no button.
         agent(&mut bar, 3, "idle", "Done");
         bar.projects.remember(2);
         shown(&mut bar);
-        assert_eq!(press(&bar, "workspace local.orbit"), open("orbit", Some(2)));
+        assert_eq!(press(&bar, "project-sign local.orbit"), None);
+        assert_eq!(press(&bar, "workspace local.orbit"), page("orbit"));
+        assert_eq!(bar.row_action(0), open("orbit", Some(2)));
+        // An answer nobody read is gone to as a question is.
+        agent(&mut bar, 1, "idle", "Built");
+        agent(&mut bar, 2, "done", "Looks right");
+        bar.sidebar.unseen.push(2);
+        shown(&mut bar);
+        assert_eq!(press(&bar, "project-sign local.orbit"), goes_to(2));
+        // So is new work that was not made. While it is made, it asks
+        // nothing, whoever has an answer beside it.
+        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), failed: failed.map(str::to_owned) };
+        bar.starting = vec![start(None)];
+        shown(&mut bar);
+        assert_eq!(press(&bar, "project-sign local.orbit"), None);
+        bar.starting = vec![start(Some("The disk is full."))];
+        shown(&mut bar);
+        assert_eq!(press(&bar, "project-sign local.orbit"), Some(Action::Starting(7)));
+        bar.starting.clear();
         // A project that is gone is not kept folded; one on a computer that
         // is away is.
         bar.list.away.extend([("local".into(), "/code/gone".into()), ("studio".into(), "/code/ingest".into())]);
@@ -2546,8 +2655,10 @@ mod tests {
         agent(&mut bar, 1, "working", "Reading retry.rs");
         let rows = shown(&mut bar);
         assert_eq!(rows.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["project orbit", "workspace Flaky_test"]);
-        // No folder to go to: a press folds it.
-        assert_eq!(press(&bar, "project local.orbit"), Some(Action::Fold { computer: "local".into(), project: "/code/orbit".into() }));
+        // Its name opens its page as any project's does, and its tile folds
+        // what is under it.
+        assert_eq!(press(&bar, "project local.orbit"), page("orbit"));
+        assert_eq!(press(&bar, "fold local.orbit"), Some(Action::Fold { computer: "local".into(), project: "/code/orbit".into() }));
         // Its menu is the project's, as any heading's; a row's is not.
         let heading = |what: &str| middle(&bar, what).and_then(|(x, y)| bar.heading_at(x, y));
         assert_eq!(heading("project local.orbit"), Some(Heading { computer: "local".into(), root: "/code/orbit".into(), name: "orbit".into(), own: None }));
@@ -2597,7 +2708,7 @@ mod tests {
     fn case(lines: &[&str]) -> (Vec<String>, Vec<String>) {
         let mut bar = listing(&[]);
         let mut layout = crate::layout::Layout::default();
-        let (mut said, mut helpers, mut since) = (vec![], vec![], vec![]);
+        let (mut said, mut helpers, mut since, mut presses) = (vec![], vec![], vec![], vec![]);
         let now = crate::core::seconds();
         for line in lines {
             let (kind, rest) = line.split_once('\t').unwrap();
@@ -2644,6 +2755,7 @@ mod tests {
                 ("folded", &[project]) => bar.fold_project("local", &format!("/code/{project}")),
                 ("front", _) => layout.focus(id).unwrap(),
                 ("row", _) => said.push(rest.to_owned()),
+                ("press", &[what, which, ..]) => presses.push((what, which, rest)),
                 _ => panic!("{line}"),
             }
             if bar.facts.contains_key(&id) || kind == "terminal" {
@@ -2680,7 +2792,36 @@ mod tests {
             let words = [deep.to_string(), kind.into(), name.clone(), state.into(), age, line];
             Some(words.map(|word| if word.is_empty() { "-".to_owned() } else { word }).join("\t"))
         };
-        (said, bar.list.places.iter().filter_map(row).collect())
+        let mut shown: Vec<_> = bar.list.places.iter().filter_map(row).collect();
+        for (what, which, press) in presses {
+            said.push(press.to_owned());
+            shown.push(format!("{what}\t{which}\t{}", opens(&bar, what, which)));
+        }
+        (said, shown)
+    }
+
+    /// What a press on one opens, as the cases say it.
+    fn opens(bar: &Bar, what: &str, which: &str) -> String {
+        let pressed = |place: &&Place| {
+            let Some((_, entry)) = bar.list.entry(place.kind) else { return false };
+            match (what, place.kind) {
+                ("project", Kind::Project(..)) | ("fold", Kind::Fold(..)) | ("sign", Kind::Sign(..)) => entry.project == which,
+                ("task", Kind::Entry(..)) => entry.workspace == which,
+                ("agent", Kind::Agent(_, _, at)) => entry.agents[at].terminal.to_string() == which,
+                ("helper", Kind::Helper(_, _, at)) => entry.helpers[at].terminal.to_string() == which,
+                _ => false,
+            }
+        };
+        let Some(Rect { x, y, width, height }) = bar.list.places.iter().find(pressed).map(|place| place.rect) else { return "none\t-".into() };
+        let project = |root: String| root.trim_start_matches("/code/").to_owned();
+        match bar.list_action_at(f64::from(x + width / 2), f64::from(y + height / 2)) {
+            Some(Action::Add { project: root, .. }) => format!("page\t{}", project(root)),
+            // Nothing of it is open: the page, at its folder.
+            Some(Action::Open { workspace, terminal: None, .. } | Action::Work { workspace, .. }) => format!("folder\t{workspace}"),
+            Some(Action::Open { terminal: Some(id), .. } | Action::Agent { terminal: id, .. } | Action::Helper { terminal: id, .. }) => format!("tab\t{id}"),
+            Some(Action::Fold { project: root, .. }) => format!("fold\t{}", project(root)),
+            other => format!("{other:?}"),
+        }
     }
 
     /// The phones' tests read the same file.
@@ -2859,7 +3000,8 @@ mod tests {
             (n[0] + n[2] / 2., n[1] + n[3] / 2.)
         };
         let (x, y) = at(&bar, "local.atlas");
-        assert_eq!(bar.list_action_at(x, y), Some(Action::Open { computer: "local".into(), workspace: "id-atlas".into(), terminal: Some(2) }));
+        assert_eq!(bar.list_action_at(x, y), page("atlas"));
+        assert_eq!(press(&bar, "workspace studio.ingest"), Some(Action::Add { computer: "studio".into(), project: "/code/ingest".into() }));
         bar.lay_out((1280, 340), 1.);
         assert!(bar.scroll_list(-60., true));
         let (_, below) = at(&bar, "studio.ingest");
@@ -3053,9 +3195,10 @@ mod tests {
         assert!(scene.contains("temp-end local.api ") && scene.lines().any(|line| line.starts_with("temp-end local.api ") && line.ends_with(" 2 2 tabs")), "{scene}");
         assert_eq!(scene.matches("project-new ").count(), 1, "{scene}");
         assert_eq!(scene.matches("temp-more ").count(), 2, "{scene}");
-        // A press on its row shows it, on its cross closes it, on its
-        // menu opens that.
-        assert_eq!(press(&bar, "temp local.Old_notes"), Some(Action::Open { computer: "local".into(), workspace: "t2".into(), terminal: Some(5) }));
+        // A press on its row opens its page, on its cross closes it, on its
+        // menu opens that. Its number of the keys goes back to its tab.
+        assert_eq!(press(&bar, "temp local.Old_notes"), Some(Action::Work { computer: "local".into(), workspace: "t2".into() }));
+        assert_eq!(bar.row_action(3), Some(Action::Open { computer: "local".into(), workspace: "t2".into(), terminal: Some(5) }));
         let ends = |what: &str, at: usize| {
             let line = scene.lines().filter(|line| line.starts_with(what)).nth(at).unwrap();
             let n: Vec<f64> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();

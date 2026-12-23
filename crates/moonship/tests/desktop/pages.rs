@@ -505,9 +505,9 @@ fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_term
     until(|| pages(&mut app).len() == 1);
     let (key, ..) = pages(&mut app).remove(0);
     // Another workspace and back: the page is in front again.
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     until(|| tabs(&mut app) == (vec!["3".into()], "3".into()));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| tabs(&mut app).1 == key);
     // Its Terminals close; the page stays, its workspace in front.
     host.ok(&["close", "1"]);

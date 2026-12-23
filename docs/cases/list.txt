@@ -17,11 +17,21 @@
 # since      id, seconds it has been as it is
 # folded     project
 #
-# and then what is shown, from the top down:
+# then what is shown, from the top down:
 # row        how deep, kind, name, state, age, line
 #
 # The line of a project is its branch. Folded, its state is the one that
 # asks most of all under it, and its age says how many agents are there.
+#
+# and what a press there opens:
+# press      what is pressed, which one, what that opens, which one
+#
+# Pressed is a project (its name, and all of its row that is no button), what
+# folds it, the sign of one that is folded, a task, an agent or a helper; one
+# is named by its project, its workspace's id or its Terminal's. It opens the
+# page of a project, where new work is written; that page at the folder of a
+# workspace; or a tab that is there, by its Terminal. It folds a project. Or
+# there is nothing of it to press: none. No press starts a Terminal by itself.
 
 case	every agent has a row under its project, in the order of the tabs, and a shell has none
 workspace	w1	orbit	orbit	main	1,2,3,4
@@ -37,6 +47,10 @@ row	0	project	orbit	-	-	main
 row	0	agent	Fix the list	working	now	Running cargo test
 row	0	agent	Review of render.rs	waiting	4m	Allow edit to render.rs?
 row	0	agent	Why frames drop	quiet	2h	The surface is made anew
+press	project	orbit	page	orbit
+press	agent	3	tab	3
+press	sign	orbit	none	-
+press	fold	orbit	fold	orbit
 
 case	one that was opened and says nothing yet has a row, and one that is over says so
 workspace	w1	orbit	orbit	main	1,2,3
@@ -83,6 +97,10 @@ row	0	project	orbit	-	-	main
 row	0	task	Flaky test	done	now	All 14 tests pass
 row	0	task	Plain	quiet	-	-
 row	0	task	Put away	quiet	-	-
+press	project	orbit	page	orbit
+press	task	w2	tab	1
+press	task	w3	tab	2
+press	task	w4	folder	w4
 
 case	a task with two agents has a line of its own and a row for each, a helper under the one that opened it
 workspace	w1	orbit	orbit	main	-
@@ -97,6 +115,9 @@ row	0	task	Flaky test	-	-	-
 row	1	agent	Retry test sleeps	working	-	Reading retry.rs
 row	2	helper	Second opinion	working	-	Reading socket.rs
 row	1	agent	Second look	quiet	-	Found it
+press	task	w2	tab	1
+press	agent	2	tab	2
+press	helper	3	tab	3
 
 case	a helper is there while it works, asks or is in front
 workspace	w1	orbit	orbit	main	1
@@ -122,6 +143,11 @@ folded	orbit
 front	4
 row	0	project	orbit	waiting	3	main
 row	0	project	notes	-	-	-
+press	project	orbit	page	orbit
+press	sign	orbit	tab	3
+press	fold	orbit	fold	orbit
+press	project	notes	page	notes
+press	fold	notes	none	-
 
 case	the project's own folder stands first, whenever it was added
 workspace	w2	orbit	Flaky test	ms/flaky-test	1
@@ -136,3 +162,33 @@ row	0	agent	Fix the list	quiet	-	Ready
 row	0	task	Flaky test	working	-	Reading retry.rs
 row	0	project	atlas	-	-	-
 row	0	task	Other	quiet	-	-
+press	project	orbit	page	orbit
+press	project	atlas	page	atlas
+press	task	w3	tab	3
+
+case	the sign of a folded project leads to the one it tells of, where that one wants the user
+workspace	w1	orbit	orbit	main	1,2
+workspace	w2	atlas	atlas	main	3
+workspace	w3	atlas	Other	ms/other	4,5
+workspace	w4	notes	notes	main	6
+terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
+terminal	2	codex	codex	idle	Looks right	Review	-
+terminal	3	claude	claude-code	done	All 14 tests pass	Retry test sleeps	-
+unseen	3
+terminal	4	claude	claude-code	idle	Ready	Read the log	-
+terminal	5	codex	codex	working	Reading socket.rs	Second opinion	-
+helper	5	4
+terminal	6	claude	claude-code	done	Pushed	Write the notes	-
+unseen	6
+folded	orbit
+folded	atlas
+folded	notes
+front	2
+row	0	project	orbit	working	2	main
+row	0	project	atlas	working	2	main
+row	0	project	notes	done	1	main
+press	project	orbit	page	orbit
+press	sign	orbit	none	-
+press	sign	atlas	none	-
+press	project	notes	page	notes
+press	sign	notes	tab	6

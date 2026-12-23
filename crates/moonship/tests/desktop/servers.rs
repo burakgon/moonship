@@ -90,7 +90,7 @@ fn at_studio(pair: &Pair, line: &str) -> App {
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Atlas").is_some() && app.row("local.Orbit").is_some());
-    app.click("workspace studio.Atlas");
+    app.back_to("studio.Atlas");
     see(&mut app, "bridge studio 0 0 0 0 online");
     app
 }
@@ -266,7 +266,7 @@ fn a_port_kept_for_a_server_reaches_no_other_program_and_closes_with_its_compute
     let _other = Server::on(there, &pair);
     let reply = answer(connect(port), "GET / HTTP/1.0\r\nCookie: private-test-value\r\n\r\n");
     assert!(reply.starts_with("HTTP/1.1 503") && !reply.contains("private-test-value"), "{}", &reply[..reply.len().min(256)]);
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, "active-computer local ");
     pair.run(&["bridge", "disconnect", "studio"]);
     until(|| TcpStream::connect(("127.0.0.1", port)).is_err());

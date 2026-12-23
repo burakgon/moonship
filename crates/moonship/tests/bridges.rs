@@ -1868,6 +1868,25 @@ impl App {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
+    /// Goes back to the tab a workspace was left at, by the number its row
+    /// has for the keys, as soon as the row is there. A press on the name of
+    /// a project opens its page instead.
+    #[track_caller]
+    fn back_to(&mut self, name: &str) {
+        let (row, deadline) = (format!("workspace {name} "), patience());
+        let place = loop {
+            let scene = self.scene();
+            let mut rows = scene.lines().filter(|line| ["workspace ", "starting ", "temp "].iter().any(|kind| line.starts_with(kind)));
+            if let Some(place) = rows.position(|line| line.starts_with(&row)) {
+                break place;
+            }
+            assert!(std::time::Instant::now() < deadline, "no row of {name}: {scene}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(place < 9, "{name} has no number: it is row {}", place + 1);
+        // ⌘1 is 27.
+        self.ask(&format!("command {}", 27 + place));
+    }
     /// Whether the rows of the card have only just moved, which takes no
     /// press meanwhile; waits until they stand still.
     #[track_caller]

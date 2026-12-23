@@ -67,6 +67,8 @@ class ListCasesTest {
                 "folded" -> folded += "/code/" + words[0]
                 "front" -> front = id
                 "row" -> said += line.substringAfter('\t')
+                // What a press there opens is no row.
+                "press" -> {}
                 else -> throw AssertionError(line)
             }
         }

@@ -10,7 +10,7 @@ From 0.24 the list shows everything that is at work:
 - **A Helper stands under the agent that opened it** while it works, asks or has an answer nobody read.
 - **A shell has no row.** It is found in the tabs and in Search. Any program that wants the user has a row while it does.
 - **What rests steps back.** An agent without news is drawn in the second ink. Colour always means a state.
-- **A project folds into its heading**, which then says how many agents are under it and shows the state that asks most. A press goes to the one that asks. What is folded stays folded the next time.
+- **A project folds into its heading**, which then says how many agents are under it and shows the state that asks most. A press on that sign goes to the one that asks; the name opens the project's page, folded or not. What is folded stays folded the next time.
 
 The marks of the agents belong to their makers and are used only to say which agent is meant.
 

@@ -202,7 +202,7 @@ fn pictures_of_the_usage_card() {
     app.click("button usage-shows-left");
     send_key(&mut app, 0x35, 0);
     // A session of studio in front: the bar shows studio's account.
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     holds(&mut app, "foot-account ", "studio.");
     app.ask("mouse move 0 1700 300");
@@ -256,7 +256,7 @@ fn the_bell_of_a_computer_of_before_reads_and_marks_read_without_the_kinds() {
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Ingest").is_some());
-    app.click("workspace studio.Ingest");
+    app.back_to("studio.Ingest");
     see(&mut app, "active-computer studio ");
     holds(&mut app, "button bell ", "Notifications 2");
     app.click("button bell");

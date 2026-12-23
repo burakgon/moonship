@@ -714,7 +714,7 @@ fn another_computer_in_front_counts_its_own_updates_and_one_of_before_none() {
         // This computer has no agent behind.
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(bar_updates(&mut app).is_none(), "{}", app.scene());
-        app.click("workspace studio.Orbit");
+        app.back_to("studio.Orbit");
         see(&mut app, "active-computer studio ");
         if version.is_some() {
             // It tells no versions, and is asked none.
@@ -730,7 +730,7 @@ fn another_computer_in_front_counts_its_own_updates_and_one_of_before_none() {
         send_key(&mut app, ESCAPE, 0);
         until(|| !app.scene().contains("\nagents page "));
         // This computer in front again: its own, which is none.
-        app.click("workspace local.Orbit");
+        app.back_to("local.Orbit");
         see(&mut app, "active-computer local ");
         bar_says(&mut app, None);
         answered(&pair.there);

@@ -198,6 +198,17 @@ impl Viewer {
         self.compose_for(view, project, false);
     }
 
+    /// Opens the page for the project of a workspace.
+    pub(super) fn new_work_at(&mut self, view: View, workspace: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.find(workspace) else { return };
+        // A temp project is of no other project.
+        let project = if ws.temp { Some(ws) } else { bar.projects.main(&ws.root) };
+        if let Some(source) = project.map(|ws| Source::of(ws, bar)) {
+            self.compose(view, Some(source), false);
+        }
+    }
+
     /// Opens the card for the project a folder is in, or, if `here`, from the
     /// branch checked out in it. While the projects are being read, as those
     /// of a computer just gone to are, it opens once they tell of that

@@ -263,11 +263,11 @@ fn a_computer_brought_in_front_shows_the_account_of_its_session_in_front() {
     let mut app = window(&pair.here, true);
     until(|| app.row("studio.Orbit").is_some());
     until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@work"));
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     // The session in front there: its account, read by studio's Core.
     until(|| account(&mut app).is_some_and(|(id, ..)| id == "studio.claude@lab") && !limits(&mut app).is_empty());
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     see(&mut app, "active-computer local ");
     until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@work"));
 }
@@ -282,7 +282,7 @@ fn a_computer_in_front_with_nothing_to_ask_has_its_bar_tended_once_and_not_at_ev
     terminal_in(&pair.there, "Orbit", "Shell");
     let mut app = window(&pair.here, true);
     until(|| app.row("studio.Orbit").is_some());
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     let tended = |app: &mut App| app.ask("tended").trim().trim_start_matches("ok").trim().parse::<u64>().unwrap();
     let start = tended(&mut app);
@@ -401,7 +401,7 @@ fn another_computers_cup_tells_its_own_and_its_card_sets_it_there_and_one_of_bef
         computer(&pair.there, "");
         let mut app = window(&pair.here, true);
         until(|| app.row("studio.Orbit").is_some());
-        app.click("workspace studio.Orbit");
+        app.back_to("studio.Orbit");
         see(&mut app, "active-computer studio ");
         let agent = pair.there.ok(&["open", "--", "sh", "-c", WORKS]).trim().to_owned();
         // It holds over there either way.
@@ -554,7 +554,7 @@ fn another_computer_in_front_counts_its_own_servers_and_one_of_before_too() {
         let mut app = window(&pair.here, true);
         until(|| servers(&mut app).is_some_and(|(_, words)| words == "1 server"));
         until(|| app.row("studio.Orbit").is_some());
-        app.click("workspace studio.Orbit");
+        app.back_to("studio.Orbit");
         see(&mut app, "active-computer studio ");
         // Its own Terminals and folders decide there: the stray one is in
         // its project, the other's is in neither.

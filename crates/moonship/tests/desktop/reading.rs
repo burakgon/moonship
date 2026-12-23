@@ -55,11 +55,11 @@ fn reading_history_survives_tab_and_project_switches_even_as_output_arrives() {
     app.click("tab 1");
     until(|| app.scene().contains("pane 1 "));
     until(|| first_row(&mut app) == row);
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     until(|| app.scene().contains("pane 3 "));
     host.ok(&["write", "1", "\r"]);
     until(|| host.ok(&["read", "1"]).contains("End"));
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| app.scene().contains("pane 1 "));
     until(|| first_row(&mut app) == row);
     maybe_save_frame(&mut app, &host.0, "history-after");
@@ -80,11 +80,11 @@ fn two_computers_with_the_same_terminal_number_keep_independent_reading_position
     app.ask("resize 1280 800");
     until(|| app.scene().contains("workspace studio.Orbit "));
     let local = read_earlier(&mut app, &pair.here, "local", 194);
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     until(|| app.scene().contains("active-computer studio "));
     let remote = read_earlier(&mut app, &pair.there, "remote", 114);
-    app.click("workspace local.Orbit");
+    app.back_to("local.Orbit");
     until(|| app.scene().contains("active-computer local ") && first_row(&mut app) == local);
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     until(|| app.scene().contains("active-computer studio ") && first_row(&mut app) == remote);
 }
