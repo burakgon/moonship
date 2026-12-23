@@ -46,6 +46,10 @@ _Avoid_: remove, close, archive
 Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays. Clean Up Workspaces… proposes many at once, by the **Cleanup rule**.
 _Avoid_: remove, discard, clean up
 
+**Remove from Moonship** (a project)
+Close its Terminals, take its rows off the list and forget what was set for it on its page. Its folder, those of its workspaces and their branches stay.
+_Avoid_: delete, forget, archive
+
 **Sidebar**:
 The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull Requests and Scheduled Tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
 _Avoid_: tab bar, navigator, folder tree
@@ -223,7 +227,7 @@ The **Waiting messages** of a **Chat** whose Agent the user stopped: they wait u
 _Avoid_: held, blocked (Blocked is a Status)
 
 **Draft put aside**:
-The words of a **Chat**'s field kept in its Project's list with ⌘S, for any Chat of that Project to take up.
+The words of a **Chat**'s field kept in its Project's list, with ⌘S or as its tab closes with them unsent, for any Chat of that Project to take up.
 _Avoid_: saved prompt, snippet, template
 
 **Quote**:
@@ -447,7 +451,7 @@ A page of settings on one subject, listed at the left of Settings, the first six
 _Avoid_: tab; pane (a **Pane** is a Terminal)
 
 **Toast**:
-A short note at the window's bottom right of what was just done, its action such as Undo at its end, that goes by itself after five seconds while the pointer is not on it; three at most.
+A short note at the window's bottom right of what was just done, its action such as Undo at its end, that goes by itself after five seconds while the pointer is not on it; three at most. The one that offers a closed tab back stays eight, and the tab's program ends with it.
 _Avoid_: snackbar; banner (an **Alert**'s)
 
 **Short screen**:

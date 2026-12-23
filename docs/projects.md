@@ -144,8 +144,10 @@ goes, how its branch is named and what it starts from, and where each of
 these comes from: “From all projects”, or “Set for orbit” with **Reset**. A
 variable can be ticked **Hidden**, and **Import .env…** takes a file. The
 **…** menu holds **Show in Finder**, **Publish to GitHub…**, **Pin to Top**,
-**Archive**, **Clean Up Workspaces…** and **Remove from Moonship…**, which
-asks first and deletes no folder. A pinned project stands first in the list;
+**Archive**, **Clean Up Workspaces…** and **Remove from Moonship…**, as the
+project's menu in the list has it: it names the tabs that close, the rows that
+leave the list and the settings that go, and does it once you say so. Its
+files stay where they are. A pinned project stands first in the list;
 an archived one leaves it, and the list's foot says “2 archived · Show”.
 
 A clone that failed gives its reason first, such as “No repository at that
@@ -226,6 +228,10 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
   back to the tab you used last there. With none open they open its page.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
+- A tab you close can come back for eight seconds. **Undo** in the window's
+  corner, or **⇧⌘T**, puts it where it was, in its split and with its helpers:
+  its program went on until then. What you wrote in a chat and did not send
+  goes into the project's drafts, and the line in the corner says so.
 - **Rename…** in the menu of a row changes its name. The folder and the branch
   keep theirs.
 - **Pin to Top** keeps a workspace at the top of its computer.
@@ -341,7 +347,7 @@ moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
 moonship projects locate FOLDER
 moonship projects relocate FOLDER NEW [--anyway]
-moonship projects remove FOLDER
+moonship projects remove FOLDER [--look | KEY]
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -586,9 +592,15 @@ moonship projects remove FOLDER
   has settings of its own, and one whose Git keeps a workspace of the same
   name for another folder. Where the folder may hold another repository
   (another origin, a copy, nothing noted to tell) it answers how it
-  differs as `"differs"` and does nothing; `--anyway` goes on. `remove`
-  takes it out of the list with its settings; its folder and its
-  workspaces stay on the disk.
+  differs as `"differs"` and does nothing; `--anyway` goes on.
+- `remove` takes a project out of Moonship: its rows in the list and what was
+  set for it, never its folder, those of its workspaces or their branches.
+  With `--look` it does nothing and answers what goes: `workspaces`, the ids
+  of its rows, `terminals`, `settings`, the tabs of its page something was set
+  on, with how many `variables`, and a `key`. `remove FOLDER KEY` then closes
+  exactly those Terminals and does the rest, all of it at once; where
+  something changed since the look, nothing is done and it says so. Without
+  either it refuses while a Terminal of the project is open.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked

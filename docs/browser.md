@@ -18,10 +18,12 @@ The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
   page it came from.
 - ⇧⌘B goes to the page you used last in this workspace, or opens one. From a
   page, ⇧⌘B goes back to the Terminal.
-- ⇧⌘T opens the page you closed last again, where it was: beside its Terminal
-  or as a tab between the same two. For a few seconds after you close one,
-  **Reopen** in the window's corner does the same. Moonship remembers the last
-  ten until it quits, and no private page.
+- A page you close can come back for eight seconds: **Undo** in the window's
+  corner, or ⇧⌘T, shows it as it stood, with what you typed in it. After that
+  ⇧⌘T opens the page you closed last again, where it was: beside its Terminal
+  or as a tab between the same two. Moonship remembers the last ten until it
+  quits, and no private page. One whose site asks before you leave it closes
+  once you answer, and **Reopen** stands in the corner.
 
 Chromium's own toolbar stays at the top of each page: back, forward, reload,
 the address and its menu.
@@ -177,7 +179,7 @@ where to save its file.
 | --- | --- |
 | Go to the page used last, or back to the Terminal | ⇧⌘B |
 | Open a new page while you type in one | ⌘T |
-| Open the page closed last again | ⇧⌘T |
+| Bring back what you closed last | ⇧⌘T |
 | Open a private page | ⌃⌘N |
 | Reload without the cache | ⇧⌘R |
 | Find in the page | ⌘F |
@@ -260,8 +262,8 @@ agent can show and close them, but not script or type in them.
 ## Linux
 
 Ctrl takes the place of ⌘ and Alt the place of ⌥, but Ctrl+Shift+T opens a
-new tab: Reopen Closed Browser Page is under **Browser** in the main menu,
-with the rows a Mac has under View. Chromium draws no toolbar of its own on
+new tab: **Reopen Closed Tab** is in the main menu after **Close Tab**, and
+the rows a Mac has under View are under **Browser**. Chromium draws no toolbar of its own on
 Linux: Moonship's address row has back, forward, reload and the address, and
 a menu at its end with **Manage Extensions…** and **Visit Chrome Web
 Store…**, which open in a separate Chromium window of the same profile.

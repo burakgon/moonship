@@ -145,8 +145,8 @@ def client(cli, path, url, mode="agent"):
             link.sendall((json.dumps([result.returncode, result.stdout, result.stderr]) + "\n").encode())
 
 
-def retry(fn):
-    until = time.monotonic() + 10
+def retry(fn, seconds=10):
+    until = time.monotonic() + seconds
     while not (value := fn()):
         if time.monotonic() > until:
             raise TimeoutError(str(fn))
