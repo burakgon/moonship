@@ -79,10 +79,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
   (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
   conversation begun as the title last said no name, or the only one that has the title's name in that project, and
-  none where two could be meant. An Antigravity is there with the conversation whose lock (`presence/ID.lock`) it keeps
-  open, while it has written down where its own server is heard. A follower joins either's server as one more client
-  (ADR-0023): nothing is typed into the Terminal but, since 0.38, `/resume ID` and `/clear`, by which a Codex there shows
-  another conversation when its chat is asked to go back or to begin a new one.
+  none where two could be meant. So it does where a Codex takes back what it told (0.38), though it shows the same one
+  still: until the end of a turn that may do other things than the one before, and for as long as it may write
+  everywhere, as it is not to be brought back by that command then. An Antigravity is there with the conversation
+  whose lock (`presence/ID.lock`) it keeps open, while it has written down where its own server is heard. A follower
+  joins either's server as one more client (ADR-0023): nothing is typed into the Terminal but, since 0.38, `/resume
+  ID` and `/clear`, by which a Codex there shows another conversation when its chat is asked to go back or to begin a
+  new one.
   `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what a hold keeps waiting goes on, `{"do":"go"}`;
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,

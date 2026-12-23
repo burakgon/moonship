@@ -176,6 +176,7 @@ sub ended {
     note($t, 'turn/completed', turn => shown_turn($turn)) unless $t->{parent} && -e "$ENV{HOME}/codex-mute";
     return if $t != $thread;
     if ($how eq 'completed' && $planned && $t->{mode} eq 'plan') { $planned = 2; shown('Implement this plan?') }
+    tells($t) if delete $t->{back};
     status('done');
     drawn();
 }
@@ -415,6 +416,9 @@ sub hear {
     }
     if ($method eq 'turn/start') {
         chosen($t, $params) if $params->{collaborationMode};
+        # Its Terminal takes back how it is resumed until the end of a turn that was told what it may do, and for as long
+        # as that is everything.
+        if ($params->{sandboxPolicy} && $t == $thread) { report('clear=1'); $t->{back} = $params->{sandboxPolicy}{type} ne 'dangerFullAccess' }
         # One it takes as the connection goes: nobody hears that it did.
         away() if $json->encode($params->{input}) =~ /lost on the way/;
         my $turn = begins($t, $params->{input}, $params->{clientUserMessageId});

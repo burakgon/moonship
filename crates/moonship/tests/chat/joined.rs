@@ -290,6 +290,30 @@ fn a_plan_is_begun_from_here_and_a_mode_keeps_how_much_codex_thinks() {
     assert!(modes.last().is_some_and(|l| l.contains(r#""reasoning_effort":"high""#)), "{modes:#?}");
 }
 
+/// Codex takes back how to resume it until the end of a turn that may do other
+/// things than the one before, and for as long as it may do everything. It
+/// shows its conversation all the same, and so does its chat.
+#[test]
+fn a_codex_that_takes_back_how_to_resume_it_is_a_chat_while_it_shows_the_conversation() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    for access in ["plan", "full", "edits"] {
+        let chosen = client.ask(&format!(r#"{{"do":"option","id":"mode","value":"{access}"}}"#));
+        assert!(chosen.contains(r#""ok":true"#), "{access}: {chosen}");
+        send(&mut client, "approve cargo doc");
+        let (ask, _) = card(&mut client);
+        // Long enough for its program to have asked the Core what is shown.
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(listed(&ms, &id), "{access}: {}", ms.ok(&["layout"]));
+        answer(&mut client, &ask, r#""choice":"allow""#);
+        turn(&mut client, "done");
+    }
+    // Another conversation is another chat's all the same.
+    ms.ok(&["write", &id, "/new\r"]);
+    assert!(client.ends());
+    silent(&ms, &id);
+}
+
 #[test]
 fn a_server_that_went_is_joined_again_and_nothing_is_told_twice_or_lost() {
     let ms = agents();

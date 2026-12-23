@@ -558,6 +558,8 @@ impl Core {
                 if !self.hear_end(heard.pid) {
                     self.layout.forget_resumes(heard.pid, |r| r.started == started);
                 }
+                // A Codex may show on what it takes back here.
+                self.find_codex(id);
                 true
             }
         };
@@ -747,13 +749,18 @@ impl Core {
         !self.layout.gone(id) && self.terminals.get(&id).is_some_and(reports)
     }
 
-    /// Finds which conversation a Codex in Terminal `id` shows that was
-    /// started with options of its own, and so does not tell how to resume
-    /// it: none before its first message.
+    /// Finds which conversation a Codex in Terminal `id` shows that does not
+    /// tell how to resume it: none before its first message. One does not
+    /// that was started with options of its own. And one takes back what it
+    /// told, though it shows it still: until the end of a turn that began
+    /// with other permissions than the one before, and for as long as it may
+    /// write everywhere.
     fn find_codex(&mut self, id: u32) {
         let talks = self.layout.talks();
         let top = self.terminals.get(&id).filter(|_| self.has_codex(id)).map(|t| (t.pid, t.screen.title().to_owned()));
-        let tells = self.layout.resumes_by(id).any(|(pid, _)| sys::process(pid).is_some());
+        let told = || self.layout.resumes_by(id).filter(|(pid, _)| sys::process(*pid).is_some());
+        let tells = told().any(|(_, told)| !told.argv.is_empty());
+        let teller = told().map(|(pid, _)| pid).find(|&pid| codex::in_front(pid) == Some(pid));
         let shows = top.and_then(|(top, title)| {
             let kept = self.codexes.entry(id).or_default();
             kept.titled(&title);
@@ -761,12 +768,12 @@ impl Core {
             if let Some((pid, session, folder)) = kept.opened() {
                 return Some(Untold { pid, session, folder });
             }
-            // One that tells knows best, also that it shows none now.
+            // One that tells knows best.
             if tells {
                 return None;
             }
             let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
-            let pid = Self::front_of(top).and_then(codex::in_front).filter(|&pid| codex::shares(pid))?;
+            let pid = teller.or_else(|| Self::front_of(top).and_then(codex::in_front)).filter(|&pid| codex::shares(pid))?;
             kept.look(pid, &others).map(|(session, folder)| Untold { pid, session, folder })
         });
         let shows = shows.filter(|shown| self.hear_end(shown.pid));
