@@ -113,8 +113,8 @@ fn compact_while_the_form_is_terminal_is_refused_and_starts_nothing() {
 fn a_moonship_put_in_the_background_in_a_terminal_never_answers_a_card() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
-    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
-    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     let exe = ms.dir.join("moonship");
     for (n, strip) in ["", "env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT "].into_iter().enumerate() {
         let out = ms.dir.join(format!("bg-{n}.out"));
@@ -253,8 +253,8 @@ fn a_plain_ampersand_or_nohup_never_answers_a_card() {
     for (name, form) in forms {
         for trial in 0..4 {
             let id = play(&ms, CARD);
-            let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
-            watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+            let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+            watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
             let out = ms.dir.join(format!("bg-{}-{trial}.out", name.replace(' ', "-")));
             let inner = form.replace("{exe}", exe.to_str().unwrap()).replace("{id}", &id).replace("{out}", out.to_str().unwrap());
             let agent = ms.open(&["sh", "-c", &format!("sh -c \"{}\"; sleep 30", inner.replace('"', "\\\""))]);

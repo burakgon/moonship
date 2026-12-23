@@ -211,6 +211,13 @@ impl Client {
         (client, lines)
     }
 
+    /// Lines until one `wanted` takes, as `until`; none where the chat said it
+    /// before it was greeted: then it stands in the `first` part, and nothing
+    /// says it again.
+    fn told(&mut self, first: &[String], wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        if first.iter().any(|line| wanted(line)) { Vec::new() } else { self.until(wanted) }
+    }
+
     /// Says hello to a chat that may renew itself just then, which ends its
     /// connections: the first part through `ready`, or nothing.
     fn greets(ms: &Moonship, terminal: &str, hello: &str) -> Option<Vec<String>> {
@@ -305,8 +312,8 @@ fn a_chat_tells_a_client_what_it_holds_then_each_change_and_an_answer_counts_onc
 fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
-    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
-    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     let exe = ms.dir.join("moonship");
     let exe = exe.to_str().unwrap();
     // An agent in another Terminal tries to answer the card for the person:
@@ -592,8 +599,8 @@ fn orbit_offers_its_commands_and_its_cards_name_what_they_ask() {
 fn a_window_that_stayed_open_across_an_update_still_answers() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
-    let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
-    window.until(|l| l.contains(r#""asks":["i4"]"#));
+    let (mut window, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    window.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     // Its program's file is replaced under it, as an update does.
     ms.install_update();
     let answer = window.ask(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
@@ -604,8 +611,8 @@ fn a_window_that_stayed_open_across_an_update_still_answers() {
 fn an_orphan_of_a_terminal_may_not_answer_by_command_or_through_connect() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
-    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
-    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     // From a Terminal, both leave their parents before they speak.
     let (exe, out) = (ms.dir.join("moonship"), ms.dir.join("orphan"));
     let (exe, out) = (exe.display(), out.display());
@@ -632,8 +639,8 @@ fn an_orphan_of_a_terminal_may_not_answer_by_command_or_through_connect() {
 fn a_program_that_left_its_terminal_by_a_double_fork_may_not_answer_but_the_person_may() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
-    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
-    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     // In a Terminal, a program leaves its parents and answers the card
     // over the socket itself.
     let socket = ms.dir.join(format!("run/chat/{id}.sock"));
@@ -670,7 +677,7 @@ fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
     let id = play(&ms, CARD);
     let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
     let chat = field(&first[0], "chat").unwrap();
-    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     let line = format!("chat {id} {chat}");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ms.ok(&["layout"]).contains(&line) {
