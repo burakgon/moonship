@@ -43,8 +43,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -248,13 +246,6 @@ internal fun ToTerminal(room: ChatRoom, card: ChatItem, main: Boolean) {
     else PlainAnswer(t(R.string.chat_show_terminal), tag = "ask-terminal-${card.id}", onClick = room::showTerminal)
 }
 
-/** What a line of a change is. */
-internal enum class Tone {
-    Same, Added, Removed,
-    /** Where the lines after it are: a file's name, a place in it. */
-    Place
-}
-
 /** A line of what is asked. One that is very long comes in pieces, the later ones [more] of it. */
 internal class AskedLine(val text: String, val tone: Tone = Tone.Same, val more: Boolean = false)
 
@@ -293,50 +284,13 @@ internal class Asked(
 /** The lines of a command or of a tool's input. What ends with a break has no line after it. */
 private fun codeLines(code: String) = code.removeSuffix("\n").split('\n').map { AskedLine(it) }
 
-/** The change that [diff] tells, its lines without the signs they begin with. The name of a file stands over its lines, but where there is only
- * one. A hunk says how many lines it has, and all of them are lines of the file: what is added there as "++i" and taken out as "-- so" look like
- * the head of a file. */
+/** The change that [diff] tells. The name of a file stands over its lines, but where there is only one: then the title names it. */
 internal fun changeOf(diff: String): AskedChange {
-    val all = diff.removeSuffix("\n").split('\n')
-    val lines = ArrayList<AskedLine>()
-    val files = HashSet<String>()
-    val heads = HashSet<Int>()
-    var gone = false
-    var old = 0
-    var new = 0
-    var at = 0
-    while (at < all.size) {
-        val line = all[at++]
-        val outside = old <= 0 && new <= 0
-        val next = all.getOrNull(at)
-        if (outside && line.startsWith("--- ") && next?.startsWith("+++ ") == true) {
-            at++
-            val ends = next == "+++ /dev/null"
-            val name = if (ends) line.drop(4).removePrefix("a/") else next.drop(4).removePrefix("b/")
-            if (ends) gone = true
-            files += name
-            heads += lines.size
-            lines += AskedLine(name, Tone.Place)
-            continue
-        }
-        val hunk = if (outside) HUNK.find(line) else null
-        when {
-            hunk != null -> {
-                old = hunk.groupValues[1].toIntOrNull() ?: 1
-                new = hunk.groupValues[2].toIntOrNull() ?: 1
-                lines += AskedLine(line, Tone.Place)
-            }
-            line.startsWith("+") -> { new--; lines += AskedLine(line.drop(1), Tone.Added) }
-            line.startsWith("-") -> { old--; lines += AskedLine(line.drop(1), Tone.Removed) }
-            line.startsWith("\\") || outside && line.startsWith("@@") -> lines += AskedLine(line, Tone.Place)
-            else -> { old--; new--; lines += AskedLine(line.removePrefix(" ")) }
-        }
-    }
-    val file = files.singleOrNull()?.takeUnless { gone } ?: return AskedChange(lines, null)
-    return AskedChange(lines.filterIndexed { index, _ -> index !in heads }, file)
+    val lines = changeLines(diff)
+    val names = lines.filter { it.tone == Tone.File || it.tone == Tone.Gone }
+    val file = names.map { it.text }.distinct().singleOrNull()?.takeIf { names.none { it.tone == Tone.Gone } }
+    return AskedChange((if (file == null) lines else lines - names.toSet()).map { AskedLine(it.text, it.tone) }, file)
 }
-
-private val HUNK = Regex("^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@")
 
 /** No line is laid out at more than so many letters at once: a tool's input may be one line of megabytes. */
 private const val LONG_LINE = 2_000
@@ -417,21 +371,7 @@ private fun CodeLine(line: AskedLine, change: Boolean, first: Boolean, last: Boo
         .semantics(mergeDescendants = true) {}) {
         if (change) Text(if (line.more) "" else when (line.tone) { Tone.Added -> "+"; Tone.Removed -> "−"; else -> "" }, Modifier.width(14.dp.grown()), color = tint ?: ink.muted,
             style = Type.code, maxLines = 1, softWrap = false)
-        Text(line.text.ifEmpty { " " }, Modifier.weight(1f), color = if (line.tone == Tone.Place) ink.muted else ink.text, style = Type.code)
-    }
-}
-
-/** A diff with its added lines green, removed red and its hunks quiet. */
-internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) = buildAnnotatedString {
-    for ((index, line) in diff.split('\n').withIndex()) {
-        if (index > 0) append('\n')
-        val color = when {
-            line.startsWith("@@") || line.startsWith("+++") || line.startsWith("---") -> quiet
-            line.startsWith("+") -> added
-            line.startsWith("-") -> removed
-            else -> null
-        }
-        if (color == null) append(line) else { pushStyle(SpanStyle(color = color)); append(line); pop() }
+        Text(line.text.ifEmpty { " " }, Modifier.weight(1f), color = if (line.tone == Tone.Same || tint != null) ink.text else ink.muted, style = Type.code)
     }
 }
 

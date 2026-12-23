@@ -383,18 +383,18 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
     val diff = json.optString("diff")
     when {
         diff.isNotEmpty() -> {
-            val lines = remember(diff) { diff.lines().filterNot { it.startsWith("---") || it.startsWith("+++") || it.startsWith("diff ") || it.startsWith("index ") } }
+            val lines = remember(diff) { stepLines(diff) }
             val along = rememberScrollState()
             WorkBox {
                 // Longer lines than the plane is wide move sideways in it, all of them together.
                 Column(Modifier.fillMaxWidth().fadingEdges(along).horizontalScroll(along).width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
                     for (line in lines.take(DIFF)) {
-                        val (ground, color) = when {
-                            line.startsWith("+") -> ink.good.copy(alpha = .14f) to ink.text
-                            line.startsWith("-") -> ink.danger.copy(alpha = .14f) to ink.text
+                        val (ground, color) = when (line.tone) {
+                            Tone.Added -> ink.good.copy(alpha = .14f) to ink.text
+                            Tone.Removed -> ink.danger.copy(alpha = .14f) to ink.text
                             else -> Color.Transparent to ink.muted
                         }
-                        Text(line.ifEmpty { " " }, Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp), color = color, style = Type.code, maxLines = 1, softWrap = false)
+                        Text(line.words.ifEmpty { " " }, Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp), color = color, style = Type.code, maxLines = 1, softWrap = false)
                     }
                 }
                 val rest = lines.size - DIFF
@@ -513,7 +513,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
         val quiet = ink.muted
         if (code != null && whole) WorkBox {
             Text(remember(code, diff, added) {
-                if (diff != null) diffText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(given(item.json, code))
+                if (diff != null) changeText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(given(item.json, code))
             }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("answered-whole-${item.id}"), color = ink.text, style = Type.code)
         }
         AnsweredFirst(room, item)

@@ -15,7 +15,7 @@ class ChatCardsTest {
 
     /** Its lines, each behind a sign of what it is. */
     private fun Asked.drawn() = lines.map { line ->
-        when (line.tone) { Tone.Added -> "+"; Tone.Removed -> "-"; Tone.Place -> "@"; Tone.Same -> " " } + line.text
+        when (line.tone) { Tone.Added -> "+"; Tone.Removed -> "-"; Tone.Same -> " "; else -> "@" } + line.text
     }
 
     @Test fun anEditNamesItsFileAndShowsEveryLineOfTheChange() {
