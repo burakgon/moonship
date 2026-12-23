@@ -219,6 +219,57 @@ fn what_a_sub_agent_of_antigravity_asks_is_answered_here_or_there() {
     }
 }
 
+/// The step of the sub-agent that works in `lines`, as it is told last.
+fn helped(lines: &str) -> String {
+    let step = lines.lines().rfind(|l| l.contains(r#""title":"Asking a sub-agent""#)).unwrap_or_else(|| panic!("no sub-agent: {lines}"));
+    let id = step.split(r#"{"id":""#).find(|part| part.contains(r#""title":"Asking a sub-agent""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
+    let step = item(lines, &id).unwrap();
+    assert!(step.contains(r#""state":"doing","background":true,"began":1"#) && !step.contains(r#""stop""#), "{step}");
+    id
+}
+
+#[test]
+fn a_sub_agent_of_antigravity_works_past_the_turn_until_its_own_conversation_says_otherwise() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    send(&mut client, "spawn approve cargo bench");
+    let begun = client.until(|l| l.contains(r#""phase":"asking""#) && l.contains(r#""background":1"#)).join("\n");
+    let step = helped(&begun);
+    assert!(begun.contains(r#""end":"done""#) && begun.contains(r#""what":"approve cargo bench""#), "{begun}");
+    // What it asks is inside its step.
+    let card = begun.lines().rfind(|l| l.contains(r#""kind":"ask""#)).unwrap();
+    assert!(card.contains(&format!(r#""in":"{step}""#)), "{card}");
+    let ask = card.split(r#"{"id":""#).find(|part| part.contains(r#""kind":"ask""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
+    let types = client.ask(r#"{"do":"look","at":"agents"}"#);
+    assert!(types.contains(r#""agents":[]"#) && types.contains(r#""new":false"#) && !types.contains("untold"), "{types}");
+    let mut ended = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
+    // That it ended and that the agent heard of it are told side by side.
+    let quiet = |line: &String| line.contains(r#""state":{"#) && line.contains(r#""phase":"quiet""#) && !line.contains(r#""background""#);
+    while !(ended.last().is_some_and(quiet) && ended.iter().any(|l| l.contains("The sub-agent is done."))) {
+        ended.push(client.line());
+    }
+    let ended = ended.join("\n");
+    let over = item(&ended, &step).unwrap();
+    assert!(over.contains(r#""title":"Asked a sub-agent""#) && over.contains(r#""state":"done""#) && over.contains(r#""ms":"#), "{over}");
+    // Its server is away for a while: it works on.
+    send(&mut client, "spawn slow words");
+    let step = helped(&client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""background":1"#)).join("\n"));
+    ms.ok(&["write", &id, "/away\r"]);
+    shows(&ms, &id, "the server is away");
+    ms.ok(&["write", &id, "said meanwhile\r"]);
+    shows(&ms, &id, "• You said: said meanwhile");
+    ms.ok(&["write", &id, "/back\r"]);
+    let back = client.until(|l| l.contains("You said: said meanwhile")).join("\n") + "\n" + &turn(&mut client, "done");
+    assert!(item(&back, &step).is_none_or(|step| step.contains(r#""state":"doing""#)), "{back}");
+    // Taken back with the turn that began it, it is not here any more.
+    ms.ok(&["write", &id, "/rewind 2\r"]);
+    let gone = client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#)).join("\n");
+    assert!(gone.lines().any(|l| l.contains(r#""gone":["#) && l.contains(&step)), "{gone}");
+    send(&mut client, "after that");
+    let after = turn(&mut client, "done");
+    assert!(after.contains("You said: after that") && !after.contains(&step), "{after}");
+}
+
 #[test]
 fn a_connection_to_antigravity_that_broke_is_made_again_and_nothing_is_told_twice_or_lost() {
     let ms = agents();

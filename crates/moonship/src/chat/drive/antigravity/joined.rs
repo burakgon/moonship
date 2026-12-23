@@ -8,6 +8,8 @@
 //! Nobody promised that server's calls to anyone. Where it does not answer
 //! as it did, the conversation stays in the Terminal, and that is said.
 
+mod helpers;
+
 use super::steps;
 use crate::antigravity::{COMMANDS, server};
 use crate::chat::drive::calls::{Came, Calls, Failed, Place};
@@ -137,6 +139,8 @@ pub struct Joined {
     kin: HashMap<String, Kin>,
     /// The step each sub-agent was begun by, and its turn.
     parents: HashMap<String, (String, String)>,
+    /// The steps that began some, with those that work.
+    helped: HashMap<String, helpers::Helped>,
     /// Sub-agents its steps name, not listened to yet.
     found: Vec<(String, String)>,
     out: Outbox<()>,
@@ -153,7 +157,13 @@ pub struct Joined {
 impl Joined {
     /// Joins the conversation the Core `told` of, and reads what was said.
     pub fn open(watch: Watch, told: Told) -> Result<Joined, String> {
-        let mut joined = Joined {
+        let mut joined = Joined::new(watch, told);
+        joined.join()?;
+        Ok(joined)
+    }
+
+    fn new(watch: Watch, told: Told) -> Joined {
+        Joined {
             watch,
             folder: told.folder.clone(),
             told,
@@ -172,6 +182,7 @@ impl Joined {
             asks: HashMap::new(),
             kin: HashMap::new(),
             parents: HashMap::new(),
+            helped: HashMap::new(),
             found: Vec::new(),
             out: Outbox::new(),
             models: HashMap::new(),
@@ -181,9 +192,7 @@ impl Joined {
             context: None,
             state: J::obj(),
             over: false,
-        };
-        joined.join()?;
-        Ok(joined)
+        }
     }
 
     pub fn folder(&self) -> &str {
@@ -267,7 +276,15 @@ impl Joined {
         if let Some(kin) = self.kin.iter().find(|(_, kin)| kin.stream == id).map(|(kin, _)| kin.clone()) {
             match came {
                 Came::Next(answer) => self.beside(&kin, answer.get("update").unwrap_or(&J::Null)),
-                Came::Over(_) => drop(self.kin.remove(&kin)),
+                // Its connection went: it is listened to again.
+                Came::Over(Err(Failed::Lost | Failed::Unreached)) => {
+                    let name = self.kin.remove(&kin).map(|kin| kin.name).unwrap_or_default();
+                    self.found.push((kin, name));
+                }
+                Came::Over(_) => {
+                    self.kin.remove(&kin);
+                    self.helper_is(&kin, false, None);
+                }
             }
             return;
         }
@@ -360,6 +377,7 @@ impl Joined {
         for id in &gone {
             self.shown.remove(id);
             self.asks.remove(id);
+            self.helped.remove(id);
         }
         self.events.push(Event::Gone(gone));
     }
@@ -430,6 +448,9 @@ impl Joined {
             let card = steps::card(step, one.get("request")?, &format!("ask-{id}-{k}"), &id, &self.folder)?;
             Some(card.with("state", "answered").with("answer", steps::settled(one.get("response")?)).with("turn", named(&run)))
         }));
+        if !steps::kin(step).is_empty() {
+            self.helps(&id, when, &mut items);
+        }
         self.show(n, run, items);
         let own = self.told.session.clone();
         self.asked(&own, n, step, &id, None);
@@ -508,9 +529,10 @@ impl Joined {
     }
 
     /// Steps that were at work when its program ended stay so in what it
-    /// wrote down.
+    /// wrote down. What a sub-agent works on ends as its own conversation
+    /// says.
     fn settle(&mut self) {
-        let open: Vec<J> = self.shown.values().filter_map(|shown| if let Shown::Whole(item) = shown { Some(item.clone()) } else { None }).collect();
+        let open: Vec<J> = self.shown.iter().filter(|(id, _)| !self.is_helped(id)).filter_map(|(_, shown)| if let Shown::Whole(item) = shown { Some(item.clone()) } else { None }).collect();
         for mut item in open {
             if item.remove("open").is_none() {
                 item.set("state", "stopped");
@@ -544,6 +566,9 @@ impl Joined {
             item.remove("step");
             let why = item.str("why").map_or_else(String::new, |why| format!("\n{why}"));
             item.set("why", format!("For a sub-agent: {name}{why}"));
+            if let Some((helped, _)) = self.parents.get(of).filter(|(step, _)| self.is_helped(step)) {
+                item.set("in", helped.as_str());
+            }
         }
         // A sub-agent's comes after what was told last.
         let last = self.steps.keys().next_back().copied();
@@ -557,21 +582,28 @@ impl Joined {
     /// Listens to the sub-agents that were begun, the last of them: what
     /// they ask is asked here, too.
     fn listen(&mut self) {
+        let Some(calls) = self.calls.as_mut() else { return };
         let mut found = std::mem::take(&mut self.found);
         let mut seen = HashSet::new();
         found.reverse();
         found.retain(|(id, _)| *id != self.told.session && !self.kin.contains_key(id) && seen.insert(id.clone()));
         found.truncate(KIN);
-        let Some(calls) = self.calls.as_mut() else { return };
+        let mut left = Vec::new();
+        // Those that work stay the longest.
+        let works = |kid: &String| self.parents.get(kid).and_then(|(step, _)| self.helped.get(step)).is_some_and(|helped| helped.by(kid));
         for (id, name) in found.into_iter().rev() {
             while self.kin.len() >= KIN
-                && let Some(oldest) = self.kin.iter().min_by_key(|(_, kin)| kin.stream).map(|(id, _)| id.clone())
+                && let Some(oldest) = self.kin.iter().min_by_key(|(id, kin)| (works(id), kin.stream)).map(|(id, _)| id.clone())
                 && let Some(kin) = self.kin.remove(&oldest)
             {
                 calls.end(kin.stream);
+                left.push(oldest);
             }
             let stream = calls.stream("StreamAgentStateUpdates", &listens(&id, last(FIRST)));
             self.kin.insert(id, Kin { name, trajectory: String::new(), stream });
+        }
+        for kid in left {
+            self.helper_is(&kid, false, None);
         }
     }
 
@@ -582,6 +614,7 @@ impl Joined {
             kin.trajectory = line.to_owned();
         }
         let name = kin.name.clone();
+        self.helper_told(id, update);
         let steps = update.get("mainTrajectoryUpdate").and_then(|main| main.get("stepsUpdate")).map(|told| told.arr("steps")).unwrap_or_default();
         for (n, step) in places(update).into_iter().zip(steps) {
             self.found.extend(steps::kin(step));
@@ -659,6 +692,7 @@ impl Joined {
         if let Some(context) = &self.context {
             state.set("context", context.clone());
         }
+        state.set("background", Some(self.helpers_at_work()).filter(|count| *count > 0).map_or(J::Null, J::from));
         if state != self.state {
             self.state = state.clone();
             self.events.push(Event::State(state));
@@ -777,6 +811,7 @@ impl Driver for Joined {
             }
         }
         self.events.extend(self.out.late(GONE, now));
+        self.listen();
         self.tell_state();
     }
 
