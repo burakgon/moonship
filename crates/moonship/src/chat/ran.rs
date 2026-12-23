@@ -923,6 +923,62 @@ impl Run {
     }
 }
 
+/// How many of something a record tells, where it does.
+pub fn count(of: &J, what: &str) -> Option<u64> {
+    of.num(what).filter(|n| n.is_finite() && *n >= 0.).map(|n| n as u64)
+}
+
+/// "6 commands", "1 command".
+pub fn many(n: u64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What a record says of its turn, in the words a window and the command
+/// line have for it. None where its word is not known here, as one of a
+/// newer version is: never that something passed.
+pub fn words(ran: &J) -> Option<String> {
+    let about = match ran.str("about").unwrap_or_default() {
+        "tests" => Some("Tests"),
+        "build" => Some("Build"),
+        "types" => Some("Type check"),
+        "lint" => Some("Lint"),
+        "format" => Some("Format check"),
+        "checks" => Some("Checks"),
+        _ => None,
+    };
+    let (n, of) = (count(ran, "n"), count(ran, "of"));
+    Some(match ran.str("line")? {
+        "failed" => match (about?, n, of) {
+            ("Tests", Some(n), Some(of)) => format!("{n} of {of} tests failed"),
+            (about, _, _) => format!("{about} failed"),
+        },
+        "stale" => format!("{} {} before the last change", about?, ran.str("was").filter(|was| matches!(*was, "passed" | "failed"))?),
+        "running" => format!("{} still running", about?),
+        "then" => format!("{} passed, then {} ran", about?, ran.str("then").filter(|then| !then.is_empty())?),
+        "none" => "0 tests ran".to_owned(),
+        "unfinished" => format!("{} did not finish", about?),
+        "unknown" => format!("{} ran, result not known", about?),
+        "passed" => match (about?, n) {
+            ("Tests", Some(n)) => format!("{} passed", many(n, "test")),
+            (about, _) => format!("{about} passed"),
+        },
+        "untested" => "No tests ran".to_owned(),
+        "commands" => format!("Ran {}", many(n?, "command")),
+        "pictures" => {
+            let all = [(count(ran, "pictures").unwrap_or_default(), "picture"), (ran.arr("clips").len() as u64, "recording")];
+            let all: Vec<String> = all.into_iter().filter(|(n, _)| *n > 0).map(|(n, one)| many(n, one)).collect();
+            Some(all.join(", ")).filter(|words| !words.is_empty())?
+        }
+        "answers" => match (count(ran, "allowed").unwrap_or_default(), count(ran, "refused").unwrap_or_default()) {
+            (0, 0) => return None,
+            (yes, 0) => format!("{yes} allowed"),
+            (0, no) => format!("{no} not allowed"),
+            (yes, no) => format!("{yes} allowed, {no} not"),
+        },
+        _ => return None,
+    })
+}
+
 /// What one of the project's own commands tests or checks, by its name and
 /// the sign a person gave it.
 pub fn kind_of(name: &str, icon: &str) -> Option<Kind> {

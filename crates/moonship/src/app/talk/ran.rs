@@ -1,14 +1,16 @@
 //! What ran in a finished turn and how it ended, "What Ran": a button
 //! beside the files the turn changed, and what it opens in place, a line
 //! for each run of tests, build and check, and for what else there was. The
-//! chat's program reads it off the steps (`chat/ran.rs`); here are its
-//! words, its signs and where each line stands. Of a word this window does
-//! not know it says less, never that something passed.
+//! chat's program reads it off the steps (`chat/ran.rs`, which has the
+//! button's words); here are its signs, the words of each line and where it
+//! stands. Of a word this window does not know it says less, never that
+//! something passed.
 
 use super::feed::{self, Act, Body, Chip, Picture, took};
 use super::text::{self, Ink};
 use crate::app::{card::{Paint, tint}, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
+use crate::chat::ran::{self, count, many};
 
 /// What the button is called where its own words cannot be told.
 pub const TITLE: &str = "What Ran";
@@ -81,68 +83,23 @@ impl Sign {
     }
 }
 
-/// How many of something, where it is told.
-fn count(of: &J, what: &str) -> Option<u64> {
-    of.num(what).filter(|n| n.is_finite() && *n >= 0.).map(|n| n as u64)
-}
-
-/// "6 commands", "1 command".
-fn many(n: u64, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
-
 /// What the button says of a turn: its sign and its words. None where the
 /// turn tells nothing.
 pub fn said(ran: &J) -> Option<(Sign, String)> {
     let line = ran.str("line").filter(|line| !line.is_empty())?;
-    let about = match ran.str("about").unwrap_or_default() {
-        "tests" => "Tests",
-        "build" => "Build",
-        "types" => "Type check",
-        "lint" => "Lint",
-        "format" => "Format check",
-        "checks" => "Checks",
-        _ => "",
+    let Some(words) = ran::words(ran) else { return Some((Sign::Commands, TITLE.into())) };
+    let sign = match line {
+        "failed" => Sign::Failed,
+        "stale" | "then" | "none" => Sign::Before,
+        "running" => Sign::Running,
+        "unfinished" | "untested" => Sign::Unfinished,
+        "unknown" => Sign::Unknown,
+        "passed" => Sign::Passed,
+        "pictures" => Sign::Pictures,
+        "answers" => Sign::Answers,
+        _ => Sign::Commands,
     };
-    let n = count(ran, "n");
-    let known = !about.is_empty();
-    Some(match line {
-        "failed" if known => {
-            let words = match (n, count(ran, "of")) {
-                (Some(n), Some(of)) if about == "Tests" => format!("{n} of {of} tests failed"),
-                _ => format!("{about} failed"),
-            };
-            (Sign::Failed, words)
-        }
-        "stale" if known && matches!(ran.str("was"), Some("passed" | "failed")) => (Sign::Before, format!("{about} {} before the last change", ran.str("was").unwrap_or_default())),
-        "running" if known => (Sign::Running, format!("{about} still running")),
-        "then" if known && ran.str("then").is_some_and(|then| !then.is_empty()) => (Sign::Before, format!("{about} passed, then {} ran", ran.str("then").unwrap_or_default())),
-        "none" => (Sign::Before, "0 tests ran".into()),
-        "unfinished" if known => (Sign::Unfinished, format!("{about} did not finish")),
-        "unknown" if known => (Sign::Unknown, format!("{about} ran, result not known")),
-        "passed" if known => {
-            let words = match n {
-                Some(n) if about == "Tests" => format!("{} passed", many(n, "test")),
-                _ => format!("{about} passed"),
-            };
-            (Sign::Passed, words)
-        }
-        "untested" => (Sign::Unfinished, "No tests ran".into()),
-        "commands" if n.is_some() => (Sign::Commands, format!("Ran {}", many(n.unwrap_or_default(), "command"))),
-        "pictures" => {
-            let clips = ran.arr("clips").len() as u64;
-            let all = [(count(ran, "pictures").unwrap_or_default(), "picture"), (clips, "recording")];
-            let words: Vec<String> = all.into_iter().filter(|(n, _)| *n > 0).map(|(n, one)| many(n, one)).collect();
-            if words.is_empty() { (Sign::Commands, TITLE.into()) } else { (Sign::Pictures, words.join(", ")) }
-        }
-        "answers" => match (count(ran, "allowed").unwrap_or_default(), count(ran, "refused").unwrap_or_default()) {
-            (0, 0) => (Sign::Commands, TITLE.into()),
-            (yes, 0) => (Sign::Answers, format!("{yes} allowed")),
-            (0, no) => (Sign::Answers, format!("{no} not allowed")),
-            (yes, no) => (Sign::Answers, format!("{yes} allowed, {no} not")),
-        },
-        _ => (Sign::Commands, TITLE.into()),
-    })
+    Some((sign, words))
 }
 
 /// Where the button's sign and words stand, and the arrow after them: in

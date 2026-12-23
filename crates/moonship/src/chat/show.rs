@@ -83,12 +83,12 @@ impl Show {
 
     /// Whether `item`, printed as `lines`, says something new since it was
     /// printed last (parity). A turn's fold says so by how the turn ended,
-    /// never by the files counted once it was over, which come later: each
-    /// fold is printed once.
+    /// never by the files counted once it was over and by what ran in it,
+    /// which come later: each fold is printed once.
     fn says_new(&mut self, item: &J, lines: &str) -> bool {
         let said = if item.str("kind") == Some("turn") {
             let mut ended = item.clone();
-            for counted in ["files", "add", "del"] {
+            for counted in ["files", "add", "del", "ran"] {
                 ended.remove(counted);
             }
             render(&ended).unwrap_or_default()
@@ -415,10 +415,13 @@ fn render_alone(item: &J) -> Option<String> {
                 ("unknown", _) => "  Lost unseen".to_owned(),
                 (end, _) => format!("  {end}"),
             };
-            if let (Some(files), Some(add), Some(del)) = (item.num("files"), item.num("add"), item.num("del")) {
-                dim(&format!("{line} · {files} files +{add} −{del}"))
-            } else {
-                dim(&line)
+            let line = match (item.num("files"), item.num("add"), item.num("del")) {
+                (Some(files), Some(add), Some(del)) => format!("{line} · {files} files +{add} −{del}"),
+                _ => line,
+            };
+            match item.get("ran").and_then(super::ran::words) {
+                Some(ran) => dim(&format!("{line} · {}", clean(&ran))),
+                None => dim(&line),
             }
         }
         "text" | "thought" | "step" => return None,
@@ -518,12 +521,23 @@ mod tests {
     fn a_turns_fold_is_printed_once_whatever_is_counted_after_it() {
         let mut show = Show::new("t", false);
         let ended = J::obj().with("id", "t1").with("kind", "turn").with("end", "done").with("ms", 2000.0);
-        let counted = ended.clone().with("files", 0.0).with("add", 0.0).with("del", 0.0);
+        let counted = ended.clone().with("files", 0.0).with("add", 0.0).with("del", 0.0).with("ran", J::obj().with("line", "commands").with("n", 1.0));
         let mut says = |item: &J| show.says_new(item, &render(item).unwrap());
         assert!(says(&ended));
         assert!(!says(&counted) && !says(&ended));
         // How it ended is news.
         assert!(says(&counted.with("end", "stopped")));
+    }
+
+    /// `moonship chat read` says of a turn what the windows and phones say
+    /// under it.
+    #[test]
+    fn a_turn_says_what_ran_in_it_after_what_it_changed() {
+        let read = |more: &str| render(&J::parse(&format!(r#"{{"id":"t1","kind":"turn","end":"done","ms":184000{more}}}"#)).unwrap()).unwrap();
+        assert_eq!(read(r#","files":3,"add":64,"del":12,"ran":{"line":"stale","about":"tests","was":"passed"}"#), "\x1b[2m  Worked for 3 m 4 s · 3 files +64 −12 · Tests passed before the last change\x1b[0m");
+        assert_eq!(read(r#","ran":{"line":"then","about":"tests","then":"cargo\u001b fmt"}"#), "\x1b[2m  Worked for 3 m 4 s · Tests passed, then cargo fmt ran\x1b[0m");
+        // One of before has nothing said of it, nor has a word not known.
+        assert_eq!(read(""), read(r#","ran":{"line":"sorted"}"#));
     }
 
     #[test]
