@@ -95,25 +95,35 @@ impl Talk {
         told
     }
 
-    /// What is kept of the files of turn `turn` is `files`, whatever was
-    /// told of it before.
-    pub fn files_there(&mut self, turn: &str, files: Option<kept::Files>) {
-        let Some(time) = self.times.as_mut().and_then(|times| times.turns.get_mut(turn)) else { return };
-        if time.files == files {
+    /// What is kept of the files of each of these turns, whatever was told
+    /// of it before.
+    pub fn files_there(&mut self, all: Vec<(String, Option<kept::Files>)>) {
+        let Some(times) = self.times.as_mut() else { return };
+        let mut changed = Vec::new();
+        for (turn, files) in all {
+            let Some(time) = times.turns.get_mut(&turn).filter(|time| time.files != files) else { continue };
+            let counted = time.files.as_ref().is_some_and(|files| files.counts.is_some());
+            time.files.clone_from(&files);
+            changed.push((turn, files, counted));
+        }
+        if changed.is_empty() {
             return;
         }
-        let counted = time.files.as_ref().is_some_and(|files| files.counts.is_some());
-        time.files.clone_from(&files);
-        let Some(mut item) = self.item(turn) else { return };
-        self.looked(turn, files.as_ref().and_then(|files| files.look));
-        let (checkpoint, counts) = files.map_or((J::obj(), None), |files| (files.checkpoint, files.counts));
-        item.set(CHECKPOINT, checkpoint);
-        if let Some((files, add, del)) = counts.or(counted.then_some((0, 0, 0))) {
-            item.set("files", files);
-            item.set("add", add);
-            item.set("del", del);
+        let together = self.together(changed.iter().map(|(turn, ..)| turn.as_str()));
+        for (turn, files, counted) in changed {
+            let Some(mut item) = self.item(&turn) else { continue };
+            self.looked(&turn, files.as_ref().and_then(|files| files.look));
+            let (checkpoint, counts) = files.map_or((J::obj(), None), |files| (files.checkpoint, files.counts));
+            item.set(CHECKPOINT, checkpoint);
+            if let Some((files, add, del)) = counts.or(counted.then_some((0, 0, 0))) {
+                item.set("files", files);
+                item.set("add", add);
+                item.set("del", del);
+            }
+            if self.record_due(&item) {
+                item = self.recorded(item, &together);
+            }
+            self.put(item);
         }
-        let item = self.with_record(item);
-        self.put(item);
     }
 }

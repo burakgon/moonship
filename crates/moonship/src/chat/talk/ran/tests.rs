@@ -231,6 +231,27 @@ fn a_shell_that_stays_somewhere_begins_anew_with_the_agents_program() {
     assert_eq!(fails_here_then_passes_in_web(&mut t, 5), "failed tests");
 }
 
+#[test]
+fn records_that_are_made_together_follow_each_other_as_their_turns_do() {
+    let mut t = lab("together", "claude");
+    let own = t.1.join("orbit").display().to_string();
+    for n in 1..=9 {
+        t.turn(&format!("t{n}"));
+        // It fails where the shell stands, which is where the last turn
+        // left it, and passes in this turn's own folder.
+        t.ran(&format!("a{n}"), "npm test", 1, "");
+        t.ran(&format!("b{n}"), &format!("cd {own}/w{n} && npm test"), 0, "");
+        t.ran(&format!("c{n}"), &format!("cd {own}/w{}", n + 1), 0, "");
+        t.settle("done");
+    }
+    t.none_looks();
+    let owed = t.ran_owed();
+    t.records(None);
+    assert!(owed && !t.ran_owed());
+    let told: Vec<String> = (1..=9).map(|n| t.told(&format!("t{n}"))).collect();
+    assert_eq!((told[0].as_str(), &told[1..]), ("failed tests", &["passed tests"; 8].map(str::to_owned)[..]));
+}
+
 struct Quiet;
 
 impl Driver for Quiet {

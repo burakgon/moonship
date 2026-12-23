@@ -111,7 +111,9 @@ impl Talk {
             item.set("del", del);
         }
         // What ran in it comes with them.
-        let item = self.with_record(item);
+        if self.record_due(&item) {
+            item = self.recorded(item, &self.together([turn].into_iter()));
+        }
         self.put(item);
     }
 

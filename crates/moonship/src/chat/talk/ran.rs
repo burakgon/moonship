@@ -11,11 +11,14 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-/// What the project's own commands test or check, name, command and kind;
-/// and whether its files propose a test: looked at once for all the turns
-/// whose records are made together.
+/// What is looked for once for all the turns whose records are made
+/// together: of a long conversation in its Terminal these are all of them.
 #[derive(Default)]
-struct Own {
+pub(super) struct Together {
+    /// The steps and the cards of each turn, in their order.
+    parts: HashMap<String, Vec<String>>,
+    /// What the project's own commands test or check, name, command and
+    /// kind; and whether its files propose a test.
     commands: Vec<(String, String, Kind)>,
     proposes: std::cell::OnceCell<bool>,
 }
@@ -37,9 +40,9 @@ pub struct Notes {
     /// Steps whose output the agent cut, and those of tools that ran nothing.
     part: HashSet<String>,
     tame: HashSet<String>,
-    /// Turns whose record is to be made, in their order, and those of them
-    /// whose files are still to be looked at.
-    due: Vec<String>,
+    /// Turns whose record is to be made, and those of them whose files are
+    /// still to be looked at.
+    due: HashSet<String>,
     waits: HashSet<String>,
     /// The look at the files after each turn.
     looks: HashMap<String, Look>,
@@ -71,12 +74,6 @@ impl Default for Ended {
 }
 
 impl Notes {
-    fn due(&mut self, turn: &str) {
-        if !self.due.iter().any(|due| due == turn) {
-            self.due.push(turn.to_owned());
-        }
-    }
-
     /// Now, where what is taken in happens now.
     pub(super) fn now(&self) -> Option<f64> {
         (!self.there && !self.past).then(js::now_ms)
@@ -105,8 +102,8 @@ impl Notes {
             self.tame.remove(id);
             self.waits.remove(id);
             self.looks.remove(id);
+            self.due.remove(id);
         }
-        self.due.retain(|turn| !ids.contains(turn));
     }
 }
 
@@ -174,7 +171,7 @@ impl Talk {
         let over = |turn: &str| self.running.as_deref() != Some(turn) && self.ids.contains_key(turn);
         let turn = item.str("turn").filter(|turn| over(turn)).map(str::to_owned);
         match item.str("kind") {
-            Some("turn") if item.str("end").is_some() && item.str("end") != old.and_then(|old| old.str("end")) => self.ran.due(id),
+            Some("turn") if item.str("end").is_some() && item.str("end") != old.and_then(|old| old.str("end")) => drop(self.ran.due.insert(id.to_owned())),
             Some("step") if state(item).as_deref() != Some("doing") => {
                 let how = (state(item).unwrap_or_default(), item.num("exit"));
                 // One told as stopped may be told later how it ended.
@@ -189,15 +186,9 @@ impl Talk {
                 if self.ran.tested.get() != Some(true) && ran::tested(item, self.head.str("folder").unwrap_or_default(), &[]) {
                     self.ran.tested.set(Some(true));
                 }
-                if let Some(turn) = turn {
-                    self.ran.due(&turn);
-                }
+                self.ran.due.extend(turn);
             }
-            Some("ask") if state(item).as_deref() == Some("answered") && (new || old.and_then(state).as_deref() == Some("open")) => {
-                if let Some(turn) = turn {
-                    self.ran.due(&turn);
-                }
-            }
+            Some("ask") if state(item).as_deref() == Some("answered") && (new || old.and_then(state).as_deref() == Some("open")) => self.ran.due.extend(turn),
             _ => {}
         }
     }
@@ -214,7 +205,7 @@ impl Talk {
             Some(look) => drop(self.ran.looks.insert(turn.to_owned(), look)),
             None => drop(self.ran.looks.remove(turn)),
         }
-        self.ran.due(turn);
+        self.ran.due.insert(turn.to_owned());
     }
 
     /// Nobody looks at files any more: what waited for that is known as far
@@ -237,61 +228,74 @@ impl Talk {
             return;
         }
         let waits = |turn: &String| self.ran.waits.contains(turn) || Some(turn.as_str()) == last;
-        let (later, now): (Vec<String>, Vec<String>) = std::mem::take(&mut self.ran.due).into_iter().partition(waits);
+        let (later, now): (HashSet<String>, HashSet<String>) = std::mem::take(&mut self.ran.due).into_iter().partition(waits);
         self.ran.due = later;
         if now.is_empty() || self.helper {
             return;
         }
-        let own = self.own_commands();
+        let together = self.together(now.iter().map(String::as_str));
+        // As they follow each other: the agent's shell goes on from one to
+        // the next.
+        let mut now: Vec<String> = now.into_iter().collect();
+        now.sort_by_key(|turn| self.ids.get(turn).copied());
         for turn in now {
             let Some(item) = self.item(&turn).filter(|item| item.str("kind") == Some("turn") && item.get("end").is_some()) else { continue };
-            let told = self.recorded(item.clone(), &own);
+            let told = self.recorded(item.clone(), &together);
             if told != item {
                 self.put(told);
             }
         }
     }
 
-    /// The item of a turn, with what ran in it where that is due by now.
-    pub(super) fn with_record(&mut self, item: J) -> J {
+    /// Whether the record of a turn is due by now, `item` as it is told.
+    pub(super) fn record_due(&self, item: &J) -> bool {
         let id = item.str("id").unwrap_or_default();
-        if self.helper || item.get("end").is_none() || self.ran.waits.contains(id) || !self.ran.due.iter().any(|due| due == id) {
-            return item;
+        !self.helper && item.get("end").is_some() && !self.ran.waits.contains(id) && self.ran.due.contains(id)
+    }
+
+    /// What the records of `turns` ask for.
+    pub(super) fn together<'a>(&self, turns: impl Iterator<Item = &'a str>) -> Together {
+        let mut parts: HashMap<String, Vec<String>> = turns.map(|turn| (turn.to_owned(), Vec::new())).collect();
+        for entry in self.entries.iter().filter(|entry| matches!(entry.kind.as_str(), "step" | "ask")) {
+            if let Some(all) = entry.turn.as_deref().and_then(|turn| parts.get_mut(turn)) {
+                all.push(entry.id.clone());
+            }
         }
-        let own = self.own_commands();
-        self.recorded(item, &own)
+        let folder = self.head.str("folder").filter(|folder| !folder.is_empty());
+        Together { parts, commands: folder.map(crate::projects::actions::checks).unwrap_or_default(), ..Together::default() }
     }
 
     /// The item of a turn that ended, with what ran in it.
-    fn recorded(&mut self, mut item: J, own: &Own) -> J {
+    pub(super) fn recorded(&mut self, mut item: J, together: &Together) -> J {
         let Some(id) = item.str("id").map(str::to_owned) else { return item };
-        self.ran.due.retain(|due| *due != id);
+        self.ran.due.remove(&id);
         let folder = self.head.str("folder").unwrap_or_default().to_owned();
         let after = item.num("at").unwrap_or_default();
         let (mut steps, mut asks) = (Vec::new(), Vec::new());
-        for entry in self.entries.iter().filter(|entry| entry.turn.as_deref() == Some(id.as_str()) && matches!(entry.kind.as_str(), "step" | "ask")) {
-            let Some(one) = self.item(&entry.id) else { continue };
-            if entry.kind == "ask" {
+        for part in together.parts.get(&id).into_iter().flatten() {
+            let Some(one) = self.item(part) else { continue };
+            if one.str("kind") == Some("ask") {
                 asks.push(one);
                 continue;
             }
-            let ended = self.ran.ended.get(&entry.id);
-            let (part, tame) = (self.ran.part.contains(&entry.id), self.ran.tame.contains(&entry.id));
-            steps.push(Step { part, tame, ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(&entry.id).cloned(), until: ended.map(|ended| ended.until), item: one });
+            let ended = self.ran.ended.get(part);
+            let (cut, tame) = (self.ran.part.contains(part), self.ran.tame.contains(part));
+            steps.push(Step { part: cut, tame, ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(part).cloned(), until: ended.map(|ended| ended.until), item: one });
         }
-        // Edits since, where a run went on into another turn: of a long
-        // conversation they are many, and each has to be read.
-        let turns: HashMap<&str, f64> = self.entries.iter().filter(|entry| entry.kind == "turn" && entry.at > after).map(|entry| (entry.id.as_str(), entry.at)).collect();
-        let next = turns.values().copied().fold(f64::INFINITY, f64::min);
-        let past = steps.iter().any(|step| step.item.str("verb") == Some("run") && step.until.is_none_or(|until| until > next));
-        let edits = self.entries.iter().filter(|entry| past && entry.kind == "step" && entry.turn.as_deref().is_some_and(|turn| turns.contains_key(turn)));
+        // Edits of the turns since, where a run went on into them and up to
+        // where it ended: each has to be read.
+        let since = &self.entries[self.entries.partition_point(|entry| entry.at <= after)..];
+        let next = since.iter().find(|entry| entry.kind == "turn").map_or(f64::INFINITY, |entry| entry.at);
+        let until = steps.iter().filter(|step| step.item.str("verb") == Some("run")).map(|step| step.until.unwrap_or(f64::INFINITY)).fold(0.0, f64::max);
+        let of_later = |entry: &&Entry| entry.turn.as_deref().and_then(|turn| self.ids.get(turn)).is_some_and(|turn| self.entries[*turn].at > after);
+        let edits = since.iter().take_while(|entry| until > next && entry.at < until).filter(|entry| entry.kind == "step").filter(of_later);
         let later = edits.filter_map(|entry| Some((entry.at, ran::changes(&self.item(&entry.id)?)?))).collect();
         let clips = steps.iter().filter(|step| step.item.str("state") == Some("done")).flat_map(|step| ran::clips(&step.item, step.here.as_deref(), &folder)).collect();
         let stood = self.ran.stands.as_ref().filter(|_| self.ran.fresh <= self.ran.stood);
         let mut stands = self.ran.here.get(&id).or(stood).cloned().unwrap_or_else(|| if self.ran.there { "?".to_owned() } else { folder.clone() });
         // As it began, for when it is made again.
         self.ran.here.entry(id.clone()).or_insert_with(|| stands.clone());
-        let tests = || self.has_tests(own);
+        let tests = || self.has_tests(together);
         let told = ran::record(
             Facts {
                 agent: self.head.str("agent").unwrap_or_default(),
@@ -304,7 +308,7 @@ impl Talk {
                 later,
                 folder: &folder,
                 clips,
-                own: &own.commands,
+                own: &together.commands,
                 tests: &tests,
             },
             &mut stands,
@@ -320,14 +324,8 @@ impl Talk {
         item
     }
 
-    /// The commands of the project's own that test or check.
-    fn own_commands(&self) -> Own {
-        let folder = self.head.str("folder").filter(|folder| !folder.is_empty());
-        Own { commands: folder.map(crate::projects::actions::checks).unwrap_or_default(), ..Own::default() }
-    }
-
     /// Whether this conversation ran tests, or the project has some.
-    fn has_tests(&self, own: &Own) -> bool {
+    fn has_tests(&self, own: &Together) -> bool {
         let folder = self.head.str("folder").unwrap_or_default();
         if own.commands.iter().any(|(_, _, kind)| *kind == Kind::Tests) || *own.proposes.get_or_init(|| crate::projects::actions::proposes_tests(folder)) {
             return true;

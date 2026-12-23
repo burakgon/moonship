@@ -176,10 +176,8 @@ impl There {
         }
         (self.written, self.times) = (written, times);
         let told = talk.times_there();
-        for (turn, files) in told.turns.iter().zip(kept::files_of(&told, &self.record.stretches, &self.folder)) {
-            let files = files.map(|files| self.counted(files));
-            talk.files_there(&turn.id, files);
-        }
+        let files = kept::files_of(&told, &self.record.stretches, &self.folder);
+        talk.files_there(told.turns.iter().zip(files).map(|(turn, files)| (turn.id.clone(), files.map(|files| self.counted(files)))).collect());
     }
 
     /// `files` with what its turn changed in all, once that is counted.
