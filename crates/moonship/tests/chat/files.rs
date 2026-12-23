@@ -224,6 +224,35 @@ fn the_files_of_turns_in_a_terminal_go_back_with_them_and_come_again_with_undo()
     assert_eq!(files(&ms, &ALL), "- | two and mine | as committed | mine");
 }
 
+/// Claude Code says that it works for as long as a command runs that it left
+/// in the background, a server for ever. Its turn is over all the same: what
+/// that changed is shown, its conversation goes back and the files with it,
+/// and those of another agent in the folder may, too.
+#[test]
+fn a_turn_that_left_a_command_running_is_over() {
+    let ms = agents();
+    repository(&ms);
+    draws(&ms);
+    let codex = codex_terminal(&ms, &[]);
+    writes(&ms, &codex, "a.txt", "codex");
+    kept(&ms, 1);
+    let id = terminal(&ms, "claude");
+    // Well after that change, or whose it is nobody can tell.
+    std::thread::sleep(Duration::from_millis(400));
+    ms.ok(&["write", &id, "leaves notes.txt served\r"]);
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = told(&mut client, first.join("\n"), "leaves notes.txt served", |turn| card(turn, 1, 1, 1));
+    talks(&ms, &codex);
+    let (mut other, firsts) = Client::reach(&ms, &codex);
+    let firsts = told(&mut other, firsts.join("\n"), "writes a.txt codex", |turn| card(turn, 1, 1, 0));
+    let (_, answer) = back(&mut other, &message(&firsts, "writes a.txt codex"));
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    let (lines, answer) = back(&mut client, &message(&first, "leaves notes.txt served"));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too."), "{lines}\n{answer}");
+    assert_eq!(files(&ms, &["a.txt", "notes.txt"]), "- | as committed");
+}
+
 /// Two agents at once in one folder: which of them changed what nobody can
 /// tell, so none of it goes back; it is shown all the same. And while
 /// another works there, no file is touched.
@@ -249,7 +278,7 @@ fn files_two_agents_changed_at_once_stay_and_none_go_back_while_another_works() 
     // Alone when it worked, and now another does.
     holds(&ms, &claude, "b.txt", "again");
     let (_, answer) = back(&mut client, &message(&first, "writes a.txt alone"));
-    assert!(answer.contains("Claude Code") && answer.contains("works in this folder now: the files can be taken back once it stops."), "{answer}");
+    assert!(answer.contains(&format!("Claude Code in Terminal {claude} works in this folder now: the files can be taken back once it stops.")), "{answer}");
     assert_eq!(files(&ms, &["a.txt", "b.txt", "notes.txt"]), "alone | again | codex");
     ends(&ms);
 }

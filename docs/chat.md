@@ -70,8 +70,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet: an
   option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
   a command and stands there again. One that Claude Code brings back only with Ctrl+S, a command half typed (`/hel`) or a
-  line for the shell (`! ls`), stays where it is, and nothing is typed over it. A Claude Code of before 2.1.336 does not
-  go back, nor does a session in the background: which one it shows the program in the Terminal alone knows.
+  line for the shell (`! ls`), stays where it is, and nothing is typed over it. While a command runs that it left in the
+  background its Status stays `working`, with "1 shell still running" for words: its turn is over all the same, for the
+  chat and for the files. A Claude Code of before 2.1.336 does not go back, nor does a session in the background: which
+  one it shows the program in the Terminal alone knows.
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON

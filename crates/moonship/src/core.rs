@@ -899,7 +899,10 @@ impl Core {
         };
         let agent = agent(id, terminal, &self.layout);
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
-        let (status, kind, message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
+        let (mut status, kind, message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
+        if speaking(terminal.screen.records()).is_some_and(rests) {
+            status = status_word(vt::Status::Done).into();
+        }
         Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into() }
     }
 
@@ -3015,6 +3018,12 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
         .rfind(|r| r.status == vt::Status::Blocked)
         .or_else(|| records.iter().find(|r| r.id.is_empty()))
         .or_else(|| records.last())
+}
+
+/// Whether the Agent of this record has ended its turn, though it reports
+/// that it works.
+fn rests(record: &vt::Record) -> bool {
+    record.status == vt::Status::Working && record.app.as_deref() == Some("claude-code") && record.msg.as_deref().is_some_and(claude::left_running)
 }
 
 /// Whether a title only repeats what every client knows of a Terminal: who

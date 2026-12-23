@@ -90,7 +90,7 @@ impl Core {
         let phase = phase(id, terminal, &self.layout)?;
         let was = self.files.told.get(&id).filter(|told| told.works);
         // One that asks goes on once it is answered.
-        let works = phase == Phase::Works || phase == Phase::Asks && (was.is_some() || !self.files.looked);
+        let works = phase == Phase::Works && !speaking(terminal.screen.records()).is_some_and(rests) || phase == Phase::Asks && (was.is_some() || !self.files.looked);
         if !works && self.files.looked && !self.files.told.contains_key(&id) {
             return None;
         }

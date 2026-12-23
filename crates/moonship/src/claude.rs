@@ -180,6 +180,15 @@ pub(crate) fn written(file: &Path) -> Option<Session> {
     resume::uuid(&id).then(|| Session { id, name, folder, background: word("kind") == "bg", left: !word("parkedJobId").is_empty() })
 }
 
+/// Whether a Claude Code that reports work with the words `said` has ended
+/// its turn, and only what it left running in the background goes on: a
+/// command, or a watch over one, for ever where that is a server. An agent
+/// it left at work is work still, and is told with no words.
+pub fn left_running(said: &str) -> bool {
+    let one = |left: &str| left.split_once(' ').is_some_and(|(count, what)| count.parse::<u32>().is_ok() && matches!(what.trim_end_matches('s'), "shell" | "monitor"));
+    said.strip_suffix(" still running").is_some_and(|left| left.split(", ").all(one))
+}
+
 /// The command of Moonship's hook: run only in a Moonship Terminal, by the
 /// binary that keeps it, wherever it is installed; whatever becomes of
 /// it, claude goes on.
@@ -259,8 +268,18 @@ fn keep(file: Option<PathBuf>, answer: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::version_in;
+    use super::{left_running, version_in};
     use crate::update::Version;
+
+    #[test]
+    fn a_claude_code_that_only_left_commands_running_is_told_by_its_words() {
+        for said in ["1 shell still running", "2 shells still running", "1 monitor still running", "2 shells, 1 monitor still running"] {
+            assert!(left_running(said), "{said}");
+        }
+        for said in ["", "still running", "Reading retry.rs", "1 agent still running", "1 shell, 1 agent still running", "the tests are still running"] {
+            assert!(!left_running(said), "{said}");
+        }
+    }
 
     #[test]
     fn an_installed_claude_codes_version_is_the_folder_it_is_in() {

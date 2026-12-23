@@ -611,9 +611,9 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folder: &str, 
     Ok(ids
         .into_iter()
         .filter_map(|id| facts.get(id))
-        .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && within(&f.folder))
+        .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && !(f.status == "working" && crate::claude::left_running(&f.message)) && within(&f.folder))
         .map(|f| {
-            let agent = match f.app.as_str() {
+            let agent = match f.app() {
                 "claude" => "Claude Code",
                 "codex" => "Codex",
                 "opencode" => "OpenCode",

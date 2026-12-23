@@ -766,9 +766,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->('appended'); next
         }
         # A turn that writes a file of its folder, at the times it does; while
-        # `holds` is in its home it goes on.
-        if ($line =~ /^writes (\S+) (.+)$/) {
-            my ($path, $words, $since) = ($1, $2, Time::HiRes::time());
+        # `holds` is in its home it goes on. One that `leaves` a command in
+        # the background says at its end that it works still, with this alone
+        # to tell it by, until its next turn.
+        if ($line =~ /^(writes|leaves) (\S+) (.+)$/) {
+            my ($left, $path, $words, $since) = ($1 eq 'leaves', $2, $3, Time::HiRes::time());
             my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
             $n++;
             my ($last, $asked, $answered) = ($ends->(), $uuid->(), $uuid->());
@@ -780,7 +782,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             select undef, undef, undef, 0.1;
             select undef, undef, undef, 0.05 while -e "$ENV{HOME}/holds";
             $write->($json->encode({ type => 'assistant', uuid => $answered, parentUuid => $asked, timestamp => $now->(), message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Wrote $path: $words" }] } }) . "\n");
-            print "\e]7501;state=idle:app=claude-code\e\\";
+            print "\e]7501;state=" . ($left ? 'working' : 'idle') . ':app=claude-code' . ($left ? ':msg=' . MIME::Base64::encode_base64('1 shell still running', '') : '') . "\e\\";
             $say->("wrote $words"); next;
         }
         logged('message', length $line);
