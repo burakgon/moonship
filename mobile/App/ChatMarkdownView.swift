@@ -77,35 +77,52 @@ struct ChatBlockView: View {
     let block: MarkdownBlock
     var said: String?
     @Environment(\.theme) private var theme
+    @Environment(\.chatWidth) private var width
+    @Environment(\.chatInset) private var inset
+    @Environment(\.displayScale) private var scale
+    @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+
+    /// What a formula in a line may take of it.
+    private var room: CGFloat { max(80, min(measure, width > 0 ? width : 375) - 2 * Measure.edge - inset) }
 
     var body: some View {
         switch block {
         case .paragraph(let spans):
-            let words = ChatSpans.attributed(spans, theme: theme, size: text)
-            Text(words).chatFont(size: ChatType.text)
-                .lineSpacing(ChatType.leading).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .modifier(SaidBy(name: said, words: String(words.characters), links: ChatSpans.links(words)))
+            ChatFormulas(spans: spans) { formulas in
+                let words = ChatSpans.words(
+                    spans, theme: theme, size: text, formulas: formulas, room: room, scale: scale)
+                words.text.chatFont(size: ChatType.text)
+                    .lineSpacing(ChatType.leading).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: !formulas.isEmpty))
+            }
         case .heading(let level, let spans):
-            // The runs carry the font, so the heading's size and weight go into them.
-            Text(
-                ChatSpans.attributed(
+            ChatFormulas(spans: spans) { formulas in
+                // The runs carry the font, so the heading's size and weight go into them.
+                let words = ChatSpans.words(
                     spans, theme: theme,
                     size: [22, 20, 18, 17, 17, 17][min(5, max(0, level - 1))] * text / ChatType.text,
-                    weight: .semibold)
-            )
-            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            .modifier(
-                SaidBy(name: said, words: String(ChatSpans.attributed(spans, theme: theme, size: text).characters))
-            )
-            .accessibilityAddTraits(.isHeader)
-        case .code(let lang, let text):
-            ChatCode(lang: lang, text: text, said: said)
+                    weight: .semibold, formulas: formulas, room: room, scale: scale)
+                words.text.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
+                    .accessibilityAddTraits(.isHeader)
+            }
+        case .code(let lang, let text, let open):
+            // Drawn once its fence is closed.
+            switch look == nil || open ? "" : lang.lowercased() {
+            case "mermaid": ChatDiagram(text: text, said: said)
+            case "math": ChatFormula(text: text, written: nil, said: said)
+            default: ChatCode(lang: lang, text: text, said: said)
+            }
+        case .formula(let text, let written):
+            ChatFormula(text: text, written: written, said: said)
         case .quote(let blocks):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Ink.rule).frame(width: 3)
                 ChatMarkdownView(blocks: blocks, said: said).foregroundStyle(Ink.secondary)
+                    .environment(\.chatInset, inset + 13)
             }
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 6) {
@@ -119,6 +136,7 @@ struct ChatBlockView: View {
                                     words: check.map { String(localized: $0 ? "Done" : "Not done") }
                                         ?? (ordered ? "\(start + index)." : "•")))
                         ChatMarkdownView(blocks: items[index].blocks)
+                            .environment(\.chatInset, inset + ChatType.mark * text / ChatType.text + 8)
                     }
                 }
             }
@@ -148,6 +166,11 @@ struct ChatBlockView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// How far in from the column's edge the words of a quote or a list stand.
+    @Entry var chatInset: CGFloat = 0
+}
+
 enum ChatSpans {
     static func attributed(
         _ spans: [MarkdownSpan], theme: Theme, size: CGFloat = ChatType.text, weight: Font.Weight = .regular
@@ -172,18 +195,64 @@ enum ChatSpans {
         return result
     }
 
+    /// Words as they are shown and as they are said, and the links among them.
+    struct Words {
+        let text: Text
+        let said: String
+        let links: [(words: String, url: URL)]
+    }
+
+    /// The same with the formulas that are drawn among them, in the words'
+    /// own colour and on their line, none wider than `room`.
+    @MainActor static func words(
+        _ spans: [MarkdownSpan], theme: Theme, size: CGFloat, weight: Font.Weight = .regular,
+        formulas: [String: ChatDrawing], room: CGFloat, scale: CGFloat
+    ) -> Words {
+        guard !formulas.isEmpty else {
+            let words = attributed(spans, theme: theme, size: size, weight: weight)
+            return Words(text: Text(words), said: String(words.characters), links: links(words))
+        }
+        var parts = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: spans.count)
+        var said = ""
+        var links = [(words: String, url: URL)]()
+        for span in spans {
+            if let formula = span.formula, let one = formulas[formula], let drawn = one.drawn,
+                case let by = min(size / Drawing.points, room / drawn.size.width),
+                let picture = one.picture(by: by, scale: scale)
+            {
+                parts.appendInterpolation(
+                    Text(Image(uiImage: picture)).baselineOffset((drawn.base - drawn.size.height) * by))
+                said += formula
+            } else {
+                let words = attributed([span], theme: theme, size: size, weight: weight)
+                parts.appendInterpolation(Text(words))
+                said += String(words.characters)
+                links += self.links(words)
+            }
+        }
+        return Words(text: Text(LocalizedStringKey(stringInterpolation: parts)), said: said, links: links)
+    }
+
     /// The links among the words, in order.
     static func links(_ words: AttributedString) -> [(words: String, url: URL)] {
         words.runs[\.link].compactMap { url, range in url.map { (String(words[range].characters), $0) } }
     }
 
-    /// The width of the longest word of a cell, at most 180 points.
-    static func longestWord(_ spans: [MarkdownSpan], size: CGFloat = 15) -> CGFloat {
+    /// The width of the longest word of a cell, at most 180 points; of a
+    /// formula that is drawn, all of it.
+    @MainActor static func longestWord(
+        _ spans: [MarkdownSpan], size: CGFloat = 15, formulas: [String: ChatDrawing] = [:]
+    ) -> CGFloat {
         let font = UIFont.systemFont(ofSize: size, weight: .regular)
-        let words = spans.flatMap { $0.text.split(whereSeparator: \.isWhitespace) }
+        let drawn = spans.map { $0.formula.flatMap { formulas[$0]?.drawn } }
+        let words = zip(spans, drawn).flatMap { $1 == nil ? $0.text.split(whereSeparator: \.isWhitespace) : [] }
         let widest = words.map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return min(180, ceil(widest) + 1)
+        let formula = drawn.compactMap { $0.map { $0.size.width * size / Drawing.points } }.max() ?? 0
+        return max(min(180, ceil(widest) + 1), min(widestFormula, ceil(formula)))
     }
+
+    /// The widest a formula in a table is.
+    static let widestFormula: CGFloat = 420
 }
 
 /// Fenced code: its language by name, moving sideways, never wrapped.
@@ -191,6 +260,8 @@ struct ChatCode: View {
     let lang: String
     let text: String
     var said: String?
+    /// What it is the text of, where it can be drawn.
+    var drawing: ChatDrawing?
 
     static func name(_ lang: String) -> String {
         let names: [String: String] = [
@@ -213,13 +284,20 @@ struct ChatCode: View {
                         .modifier(SaidBy(name: said, words: Self.name(lang)))
                 }
                 Spacer(minLength: 0)
-                ChatCopyButton(name: "Copy Code", words: text).padding(.vertical, -14).padding(.trailing, -14)
+                Group {
+                    if let drawing, drawing.drawn != nil {
+                        ChatDrawingButton(name: Text("Show Diagram"), symbol: "photo") { drawing.asText = false }
+                    }
+                    ChatCopyButton(name: "Copy Code", words: text).padding(.trailing, -14)
+                }
+                .padding(.vertical, -14)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)
                     .lineSpacing(4).fixedSize().textSelection(.enabled)
                     .modifier(SaidBy(name: lang.isEmpty ? said : nil, words: text))
             }
+            if let why = drawing?.why { ChatNotDrawn(why: why) }
         }
         .padding(12)
         .background(Plane.raised, in: .rect(cornerRadius: 12))
@@ -234,6 +312,7 @@ struct ChatTable: View {
     let rows: [[[MarkdownSpan]]]
     var said: String?
     @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var scale
     @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
 
     private func alignment(_ column: Int) -> Alignment {
@@ -244,22 +323,34 @@ struct ChatTable: View {
         }
     }
 
-    private var widths: [CGFloat] {
+    private func widths(_ formulas: [String: ChatDrawing]) -> [CGFloat] {
         head.indices.map { column in
             ([head[column]] + rows.map { $0.indices.contains(column) ? $0[column] : [] })
-                .map { ChatSpans.longestWord($0, size: cell) }.max() ?? 40
+                .map { ChatSpans.longestWord($0, size: cell, formulas: formulas) }.max() ?? 40
         }
     }
 
+    private func words(
+        _ spans: [MarkdownSpan], weight: Font.Weight = .regular, _ formulas: [String: ChatDrawing]
+    ) -> ChatSpans.Words {
+        ChatSpans.words(
+            spans, theme: theme, size: cell, weight: weight, formulas: formulas, room: ChatSpans.widestFormula,
+            scale: scale)
+    }
+
     var body: some View {
-        let widths = widths
-        ScrollView(.horizontal, showsIndicators: false) {
+        ChatFormulas(spans: (head + rows.joined()).flatMap(\.self)) { table($0) }
+    }
+
+    private func table(_ formulas: [String: ChatDrawing]) -> some View {
+        let widths = widths(formulas)
+        return ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {
                     ForEach(head.indices, id: \.self) { column in
-                        let words = ChatSpans.attributed(head[column], theme: theme, size: cell, weight: .semibold)
-                        Text(words)
-                            .modifier(SaidBy(name: column == 0 ? said : nil, words: String(words.characters)))
+                        let words = words(head[column], weight: .semibold, formulas)
+                        let named = SaidBy(name: column == 0 ? said : nil, words: words.said, drawn: !formulas.isEmpty)
+                        words.text.modifier(named)
                             .frame(minWidth: widths[column], alignment: alignment(column))
                             // The whole column stands on its side: a figure under its head's end.
                             .gridColumnAlignment(alignment(column).horizontal)
@@ -269,7 +360,9 @@ struct ChatTable: View {
                 ForEach(rows.indices, id: \.self) { row in
                     GridRow {
                         ForEach(head.indices, id: \.self) { column in
-                            Text(ChatSpans.attributed(rows[row][column], theme: theme, size: cell))
+                            let words = words(rows[row][column], formulas)
+                            words.text
+                                .modifier(SaidBy(name: nil, words: words.said, drawn: !formulas.isEmpty))
                                 .frame(minWidth: widths[column], alignment: alignment(column))
                         }
                     }
@@ -293,11 +386,13 @@ struct SaidBy: ViewModifier {
     let name: String?
     let words: String
     var links: [(words: String, url: URL)] = []
+    /// A formula among them is drawn: it is said by what it says.
+    var drawn = false
     @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
-        if let name {
-            content.accessibilityLabel(Text("\(name) said, \(words)"))
+        if name != nil || drawn {
+            content.accessibilityLabel(name.map { Text("\($0) said, \(words)") } ?? Text(verbatim: words))
                 .accessibilityActions {
                     ForEach(links.indices, id: \.self) { n in
                         Button {

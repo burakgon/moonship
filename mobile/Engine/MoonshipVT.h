@@ -81,4 +81,10 @@ void ms_find_free(MSFinder *);
 MSMoved ms_motion(MSViewer *, uint64_t row, uint32_t col, uint32_t tag, uint32_t times, MSBytes text);
 MSBytes ms_copy_text(MSViewer *, uint64_t row, uint32_t col, uint64_t endRow, uint32_t endCol, uint32_t shape);
 MSBytes ms_viewport(MSViewer *, uint64_t top);
+
+// Not this engine's but of draw/phone, a library beside it: diagrams and
+// formulas as shapes and words. One asking in JSON, one answer in JSON, NULL
+// where there is none. It may be called on any thread, and takes its time.
+char *moonship_draw(const uint8_t *asked, size_t length);
+void moonship_draw_free(char *said);
 #endif

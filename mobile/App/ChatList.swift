@@ -147,6 +147,13 @@ final class ChatListLayout: UICollectionViewLayout {
         get { cache[bucket] ?? [:] }
         _modify { yield &cache[bucket, default: [:]] }
     }
+    /// The height a row has now holds for no other width or text size.
+    func forget(others id: String) {
+        for key in cache.keys where key != bucket { cache[key]?[id] = nil }
+    }
+    /// Rows measured in this pass: a cell on the screen may not know yet what
+    /// was drawn in it, and says its height of before.
+    var fresh = Set<String>()
     var estimate: CGFloat = 60
     /// The end is followed: nothing above is held, the view goes to the end.
     var following = true
@@ -227,6 +234,7 @@ final class ChatListLayout: UICollectionViewLayout {
         withOriginalAttributes original: UICollectionViewLayoutAttributes
     ) -> Bool {
         abs(preferred.size.height - original.size.height) > 0.01
+            && !(preferred.indexPath.item < ids.count && fresh.contains(ids[preferred.indexPath.item]))
     }
 
     override func invalidationContext(
@@ -293,6 +301,12 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private var source: UICollectionViewDiffableDataSource<Int, String>!
     private let store = ChatRowStore()
     private let sizer = ChatListCell()
+    /// The diagrams and formulas of the rows that were measured, and how far
+    /// they were then.
+    private var drawings: [String: (ones: [ChatDrawing], turn: Int)] = [:]
+    /// Counted up after each row with any: its views measure no other, for
+    /// they may not have heard yet of what changed in them.
+    private var sized = 0
     /// The rows as the collection has them.
     private(set) var shown: [String] = []
     private var queued = false
@@ -332,6 +346,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             cell.contentConfiguration = UIHostingConfiguration {
                 ChatListRow(store: store, id: id, host: host, terminal: terminal, feed: feed)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
+                    .environment(feed.drawings)
             }
             .margins(.all, 0).minSize(height: 0)
         }
@@ -351,6 +366,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             if ChatListMeter.on { meter = ChatListMeter(list: self) }
         #endif
         observe()
+        ChatDrawings.shared.lists.add(self)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -420,6 +436,57 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         if !unknown.isEmpty && !measure(unknown, next.rows) { return }
         made = nil
         apply(next)
+        redraw()
+    }
+
+    /// Rows take their new heights where a diagram or a formula was drawn
+    /// since they were measured, and what is read stays where it is: those
+    /// in sight now, before their cells are laid out anew, each other once
+    /// all of its own are drawn.
+    func redraw() {
+        guard !drawings.isEmpty, !stopped, collection.bounds.width > 0 else { return }
+        let seen = Set(collection.indexPathsForVisibleItems.compactMap { $0.item < shown.count ? shown[$0.item] : nil })
+        let changed = shown.filter { id in
+            guard store.rows[id] != nil, let had = drawings[id], had.turn != had.ones.reduce(0, { $0 + $1.turn })
+            else { return false }
+            layout.forget(others: id)
+            // Rows that are measured to go in do so first: this follows them.
+            return seen.contains(id) || made == nil && had.ones.allSatisfy(\.settled)
+        }
+        guard !changed.isEmpty else { return }
+        let hold = layout.following ? nil : layout.firstInSight()
+        let over = shown.prefix(hold?.index ?? 0)
+        let height = { [layout] in over.reduce(0) { $0 + (layout.heights[$1] ?? layout.estimate) } }
+        let before = height()
+        var shift: CGFloat = 0
+        for id in changed where seen.contains(id) {
+            measure(id, store.rows[id])
+            if let hold, id == hold.id { shift = moved(in: hold.index, from: hold.y) }
+        }
+        _ = measure(changed.filter { !seen.contains($0) }, store.rows)
+        shift += height() - before
+        layout.fresh = Set(changed)
+        defer { layout.fresh = [] }
+        UIView.performWithoutAnimation {
+            layout.invalidateLayout()
+            if shift != 0 {
+                layout.note(held: shift)
+                collection.contentOffset.y += shift
+            }
+            collection.layoutIfNeeded()
+        }
+    }
+
+    /// How far what is read in a row on the screen, measured just now, moves
+    /// within it: as far as the end of the last drawing that begins over it.
+    private func moved(in item: Int, from y: CGFloat) -> CGFloat {
+        guard let cell = collection.cellForItem(at: IndexPath(item: item, section: 0)) else { return 0 }
+        let top = collection.contentOffset.y + collection.adjustedContentInset.top - y
+        sizer.frame.size.height = layout.heights[shown[item]] ?? 0
+        sizer.layoutIfNeeded()
+        let (before, after) = (ChatDrawingMark.places(in: cell), ChatDrawingMark.places(in: sizer))
+        guard before.count == after.count, let last = before.lastIndex(where: { $0.minY < top }) else { return 0 }
+        return after[last].maxY - before[last].maxY
     }
 
     /// The feed's rows read last, until the feed changes.
@@ -468,22 +535,32 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func measure(_ ids: [String], _ rows: [String: ChatFeed.Row]) -> Bool {
         let start = CACurrentMediaTime()
         let budget = 0.4 / Double(max(60, window?.screen.maximumFramesPerSecond ?? 60))
-        let width = collection.bounds.width
         for id in ids {
             if CACurrentMediaTime() - start > budget {
                 guard !measuring else { return false }
                 measuring = true
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(1))
-                    self?.measuring = false
-                    self?.update()
+                    guard let self else { return }
+                    measuring = false
+                    if made == nil { redraw() } else { update() }
                 }
                 return false
             }
-            guard let row = rows[id] else { continue }
+            measure(id, rows[id])
+        }
+        return true
+    }
+
+    private func measure(_ id: String, _ row: ChatFeed.Row?) {
+        guard let row else { return }
+        let width = collection.bounds.width
+        let drawn = ChatDrawings.shared.noting {
             sizer.contentConfiguration = UIHostingConfiguration {
                 ChatListColumn { ChatRowView(host: host, terminal: terminal, feed: feed, row: row) }
+                    .id(sized)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
+                    .environment(feed.drawings)
             }
             .margins(.all, 0).minSize(height: 0)
             // The size of a cell in the list: what is laid out relative to its container sees the same.
@@ -491,7 +568,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             sizer.layoutIfNeeded()
             layout.heights[id] = sizer.height(width: width)
         }
-        return true
+        drawings[id] = drawn.isEmpty ? nil : (drawn, drawn.reduce(0) { $0 + $1.turn })
+        if !drawn.isEmpty { sized += 1 }
     }
 
     private func apply(_ made: Made) {

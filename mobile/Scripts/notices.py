@@ -46,6 +46,7 @@ entries.append(
 )
 entries.append((kit / "LICENSE").read_text().strip())
 entries.append((mobile.parent / "LICENSE-UNICODE").read_text().strip())
+entries.append((mobile.parent / "draw/NOTICES.txt").read_text().strip())
 body = "\n\n————————————————\n\n".join(entries)
 actual = "\n".join(line.rstrip() for line in body.splitlines()) + "\n"
 output = mobile / "App/Acknowledgements.txt"

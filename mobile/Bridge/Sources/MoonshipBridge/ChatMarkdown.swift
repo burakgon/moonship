@@ -9,10 +9,13 @@ public struct MarkdownSpan: Equatable, Sendable {
     public var code = false
     /// "" while the link is still being written.
     public var link: String?
+    /// The formula it is, without its signs: its text has them, for where
+    /// nothing draws it.
+    public var formula: String?
 
     public init(
         _ text: String, bold: Bool = false, italic: Bool = false, strike: Bool = false, code: Bool = false,
-        link: String? = nil
+        link: String? = nil, formula: String? = nil
     ) {
         self.text = text
         self.bold = bold
@@ -20,11 +23,13 @@ public struct MarkdownSpan: Equatable, Sendable {
         self.strike = strike
         self.code = code
         self.link = link
+        self.formula = formula
     }
 
+    /// Whether the two are read as one. A formula is always one of its own.
     func sameStyle(_ other: Self) -> Bool {
         bold == other.bold && italic == other.italic && strike == other.strike && code == other.code
-            && link == other.link
+            && link == other.link && formula == nil && other.formula == nil
     }
 }
 
@@ -39,7 +44,11 @@ public struct MarkdownItem: Equatable, Sendable {
 public indirect enum MarkdownBlock: Equatable, Sendable {
     case paragraph([MarkdownSpan])
     case heading(level: Int, spans: [MarkdownSpan])
-    case code(lang: String, text: String)
+    /// `open`: its fence is still to close, in a text that streams.
+    case code(lang: String, text: String, open: Bool)
+    /// A formula on lines of its own, between `$$` and `$$` or `\[` and
+    /// `\]`: what stands between the signs, and all of it as written.
+    case formula(text: String, written: String)
     case quote([MarkdownBlock])
     case list(ordered: Bool, start: Int, items: [MarkdownItem])
     case rule
@@ -71,11 +80,11 @@ public enum ChatMarkdown {
     }
 
     private static func words(_ blocks: [MarkdownBlock]) -> String {
-        func said(_ spans: [MarkdownSpan]) -> String { spans.map(\.text).joined() }
+        func said(_ spans: [MarkdownSpan]) -> String { spans.map { $0.formula ?? $0.text }.joined() }
         return blocks.map { block in
             switch block {
             case .paragraph(let spans), .heading(_, let spans): said(spans)
-            case .code(_, let text): text
+            case .code(_, let text, _), .formula(let text, _): text
             case .quote(let inside): words(inside)
             // Its items stand under each other: in a line they need a sign between them.
             case .list(_, _, let items): items.map { words($0.blocks) }.joined(separator: " · ")
@@ -165,10 +174,78 @@ private struct ListMark {
     }
 }
 
+/// A table's cell: its letters, and which of them are a `|` that was
+/// written `\|`.
+private struct Cell {
+    var text = [Character]()
+    var pipes = Set<Int>()
+
+    /// Without the spaces at its two ends.
+    var trimmed: Self {
+        let lead = text.prefix(while: \.isWhitespace).count
+        let end = text.lastIndex { !$0.isWhitespace }.map { $0 + 1 } ?? lead
+        return Self(text: Array(text[lead..<end]), pipes: lead == 0 ? pipes : Set(pipes.map { $0 - lead }))
+    }
+}
+
 private struct Blocks {
     let lines: [String]
     let open: Bool
     let depth: Int
+    /// The formulas on lines of their own, by the line each begins at.
+    private let formulas: [Int: (block: MarkdownBlock, next: Int)]
+
+    init(lines: [String], open: Bool, depth: Int) {
+        self.lines = lines
+        self.open = open
+        self.depth = depth
+        // For each pair of signs, the line before which none that begins
+        // closes on another.
+        var none = [0, 0]
+        var formulas = [Int: (block: MarkdownBlock, next: Int)]()
+        for at in lines.indices {
+            let body = text(of: lines[at])
+            guard let pair = Self.signs.firstIndex(where: { body.hasPrefix($0.open) }), spaces(lines[at]) <= 3 else {
+                continue
+            }
+            formulas[at] = Self.formula(lines, at, closing: Self.signs[pair].close, none: &none[pair])
+        }
+        self.formulas = formulas
+    }
+
+    private static let signs = [(open: "$$", close: "$$"), (open: "\\[", close: "\\]")]
+
+    /// The formula that the signs at the start of a line begin, and the line
+    /// after it: nothing stands beside its signs, no line in it is blank, and
+    /// it does close.
+    private static func formula(
+        _ lines: [String], _ at: Int, closing close: String, none: inout Int
+    ) -> (block: MarkdownBlock, next: Int)? {
+        // Whether the sign that closes stands at a line's end, or elsewhere
+        // in it; nil without one.
+        func closes(_ line: Substring) -> Bool? {
+            line.range(of: close, options: .literal).map { $0.upperBound == line.endIndex }
+        }
+        var written = [lines[at].trimmingCharacters(in: .whitespaces)]
+        var inner = written[0].dropFirst(2)
+        while closes(inner) == nil {
+            let next = at + written.count
+            guard next >= none, next < lines.count else {
+                none = max(none, next)
+                return nil
+            }
+            written.append(lines[next].trimmingCharacters(in: .whitespaces))
+            inner = Substring(written[written.count - 1])
+            if inner.isEmpty || closes(inner) == false {
+                none = next
+                return nil
+            }
+        }
+        guard closes(inner) == true else { return nil }
+        let whole = written.joined(separator: "\n")
+        let said = whole.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
+        return said.isEmpty ? nil : (.formula(text: said, written: whole), at + written.count)
+    }
 
     func read() -> [MarkdownBlock] {
         var blocks = [MarkdownBlock]()
@@ -183,8 +260,11 @@ private struct Blocks {
             if let fence = fence(at) {
                 blocks.append(fence.block)
                 at = fence.next
+            } else if let formula = formulas[at] {
+                blocks.append(formula.block)
+                at = formula.next
             } else if let heading = heading(line) {
-                blocks.append(.heading(level: heading.level, spans: spans(heading.text, end: last)))
+                blocks.append(.heading(level: heading.level, spans: spans(Array(heading.text), end: last)))
                 at += 1
             } else if rule(line) {
                 blocks.append(.rule)
@@ -209,21 +289,23 @@ private struct Blocks {
                     text.append(lines[at].trimmingCharacters(in: .whitespaces))
                     at += 1
                 }
-                blocks.append(.paragraph(spans(text.joined(separator: "\n"), end: at == lines.count)))
+                blocks.append(.paragraph(spans(Array(text.joined(separator: "\n")), end: at == lines.count)))
             }
         }
         return blocks
     }
 
     /// Inline spans; only the very end of the text is open.
-    private func spans(_ text: String, end: Bool) -> [MarkdownSpan] {
-        Spans(open: open && end).read(text)
+    private func spans(_ text: [Character], pipes: Set<Int> = [], end: Bool) -> [MarkdownSpan] {
+        Spans(text, pipes: pipes).read(open: open && end)
     }
+
+    private func spans(_ cell: Cell, end: Bool) -> [MarkdownSpan] { spans(cell.text, pipes: cell.pipes, end: end) }
 
     /// Whether the line at `at` starts a block that ends a paragraph.
     private func interrupts(_ at: Int) -> Bool {
         let line = lines[at]
-        if fence(at) != nil || heading(line) != nil || rule(line) { return true }
+        if fence(at) != nil || formulas[at] != nil || heading(line) != nil || rule(line) { return true }
         if depth < ChatMarkdown.deepest, quoted(line) != nil { return true }
         if depth < ChatMarkdown.deepest, let mark = ListMark(line), !mark.rest.isEmpty,
             !mark.ordered || mark.number == 1
@@ -284,12 +366,12 @@ private struct Blocks {
             if spaces(candidate) <= 3, close.prefix(while: { $0 == mark }).count >= size,
                 close.drop(while: { $0 == mark }).allSatisfy({ $0 == " " })
             {
-                return (.code(lang: lang, text: content.joined(separator: "\n")), next + 1)
+                return (.code(lang: lang, text: content.joined(separator: "\n"), open: false), next + 1)
             }
             content.append(dropping(lead, of: candidate))
             next += 1
         }
-        return (.code(lang: lang, text: content.joined(separator: "\n")), next)
+        return (.code(lang: lang, text: content.joined(separator: "\n"), open: open), next)
     }
 
     private func list(_ start: Int, _ first: ListMark) -> (block: MarkdownBlock, next: Int) {
@@ -349,39 +431,41 @@ private struct Blocks {
 
     private func startsBlock(_ at: Int) -> Bool {
         let line = lines[at]
-        return fence(at) != nil || heading(line) != nil || rule(line) || quoted(line) != nil || ListMark(line) != nil
+        return fence(at) != nil || formulas[at] != nil || heading(line) != nil || rule(line) || quoted(line) != nil
+            || ListMark(line) != nil
     }
 
     // MARK: Tables
 
-    private func cells(_ line: String) -> [String] {
+    private func cells(_ line: String) -> [Cell] {
         var row = line.trimmingCharacters(in: .whitespaces)
         if row.hasPrefix("|") { row.removeFirst() }
         if row.hasSuffix("|") && !row.hasSuffix("\\|") { row.removeLast() }
-        var cells = [String]()
-        var cell = ""
+        var cells = [Cell]()
+        var cell = Cell()
         var escaped = false
         for character in row {
             if escaped {
-                cell += character == "|" ? "|" : "\\" + String(character)
+                if character == "|" { cell.pipes.insert(cell.text.count) } else { cell.text.append("\\") }
+                cell.text.append(character)
                 escaped = false
             } else if character == "\\" {
                 escaped = true
             } else if character == "|" {
                 cells.append(cell)
-                cell = ""
+                cell = Cell()
             } else {
-                cell.append(character)
+                cell.text.append(character)
             }
         }
-        if escaped { cell += "\\" }
+        if escaped { cell.text.append("\\") }
         cells.append(cell)
-        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+        return cells.map(\.trimmed)
     }
 
     private func alignment(_ line: String) -> [String]? {
         guard line.contains("-") else { return nil }
-        let marks = cells(line)
+        let marks = cells(line).map { String($0.text) }
         var align = [String]()
         for mark in marks {
             let dashes = mark.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
@@ -394,7 +478,7 @@ private struct Blocks {
     }
 
     /// The head of a table at `at`: its cells and the alignment under them.
-    private func tableHead(_ at: Int) -> (head: [String], align: [String])? {
+    private func tableHead(_ at: Int) -> (head: [Cell], align: [String])? {
         guard at + 1 < lines.count, lines[at].contains("|"), spaces(lines[at]) <= 3 else { return nil }
         let head = cells(lines[at])
         guard let align = alignment(lines[at + 1]), align.count == head.count else { return nil }
@@ -404,13 +488,13 @@ private struct Blocks {
     private func table(_ at: Int) -> (block: MarkdownBlock, next: Int)? {
         let end = open && at + 2 >= lines.count
         if let head = tableHead(at) {
-            var rows = [[String]]()
+            var rows = [[Cell]]()
             var next = at + 2
             while next < lines.count, !isBlank(lines[next]), lines[next].contains("|") {
                 var row = cells(lines[next])
                 row =
                     Array(row.prefix(head.head.count))
-                    + Array(repeating: "", count: max(0, head.head.count - row.count))
+                    + Array(repeating: Cell(), count: max(0, head.head.count - row.count))
                 rows.append(row)
                 next += 1
             }
@@ -437,13 +521,128 @@ private struct Blocks {
 }
 
 /// The spans of one paragraph, heading or cell.
-struct Spans {
-    /// The text ends where the stream does.
-    let open: Bool
+private struct Spans {
+    private let text: [Character]
+    /// Where the formula in a line that begins at each letter ends, 0 where
+    /// none begins; empty for a text without any.
+    private var formulas = [Int]()
 
-    func read(_ text: String) -> [MarkdownSpan] {
-        merge(parse(Array(text), MarkdownSpan(""), depth: 0, links: true, end: open))
+    /// `pipes`: which of its letters are a `|` that was written `\|`.
+    init(_ text: [Character], pipes: Set<Int>) {
+        self.text = text
+        formulas = ends(pipes)
     }
+
+    /// `open`: the text ends where the stream does.
+    func read(open: Bool) -> [MarkdownSpan] {
+        merge(parse(text, from: 0, MarkdownSpan(""), depth: 0, links: true, end: open))
+    }
+
+    // MARK: Formulas in a line
+
+    /// `\(…\)`; and `$…$` or `$$…$$` with no space inside its signs, and
+    /// nothing beside them that makes one the sign of a price or of a
+    /// shell's variable.
+    private func ends(_ pipes: Set<Int>) -> [Int] {
+        let c = text
+        guard c.contains("$") || c.indices.contains(where: { bracket(c, $0, "(") }) else { return [] }
+        var ends = Array(repeating: 0, count: c.count)
+        // Up to where no `\)`, and no `$`, comes any more on the line.
+        var noBracket = 0
+        var noSign = 0
+        var at = 0
+        while at < c.count {
+            let end: Int?
+            switch c[at] {
+            case "`":
+                let size = run(c, at, "`")
+                at = codeClose(c, from: at + size, size).map { $0 + size } ?? at + size
+                continue
+            case "\\" where bracket(c, at, "("): end = bracketed(c, at, &noBracket)
+            case "\\":
+                at += 2
+                continue
+            case "$": end = signed(c, at, &noSign)
+            default:
+                at += 1
+                continue
+            }
+            // One that was not written as it reads, as a | in a table is, is
+            // no formula.
+            if let end, (at..<end).allSatisfy({ !pipes.contains($0) }) {
+                ends[at] = end
+                at = end
+            } else {
+                at += c[at] == "$" ? run(c, at, "$") : 2
+            }
+        }
+        return ends
+    }
+
+    /// Whether `\(`, or `\)`, stands at `at`.
+    private func bracket(_ c: [Character], _ at: Int, _ bracket: Character) -> Bool {
+        c[at] == "\\" && at + 1 < c.count && c[at + 1] == bracket
+    }
+
+    /// Where the formula that `\(` at `at` begins ends.
+    private func bracketed(_ c: [Character], _ at: Int, _ none: inout Int) -> Int? {
+        guard at >= none else { return nil }
+        var scan = at + 2
+        while scan < c.count, c[scan] != "\n" {
+            if bracket(c, scan, ")") { return c[(at + 2)..<scan].allSatisfy(\.isWhitespace) ? nil : scan + 2 }
+            scan += escape(c, scan)
+        }
+        none = scan
+        return nil
+    }
+
+    /// Where the formula that the one or two `$` at `at` begin ends: at the
+    /// very next of these signs, or it is none.
+    private func signed(_ c: [Character], _ at: Int, _ none: inout Int) -> Int? {
+        func plain(_ at: Int) -> Bool { c[at].isASCII && (c[at].isLetter || c[at].isNumber) }
+        let size = run(c, at, "$")
+        guard at >= none, size <= 2, at == 0 || !plain(at - 1), at + size < c.count, !c[at + size].isWhitespace else {
+            return nil
+        }
+        var scan = at + size
+        while scan < c.count, c[scan] != "$", c[scan] != "`", c[scan] != "\n" { scan += escape(c, scan) }
+        guard scan < c.count, c[scan] == "$" else {
+            none = scan
+            return nil
+        }
+        let end = scan + size
+        guard run(c, scan, "$") == size, !c[scan - 1].isWhitespace else { return nil }
+        // "$5-$10", "$HOME/bin:$PATH", "${a}${b}"; but the "$n$th" of many.
+        let word = String((end..<min(end + 3, c.count)).prefix(while: plain).map { c[$0] })
+        guard ["", "th", "st", "nd", "rd", "s"].contains(word), end == c.count || !"_{(".contains(c[end]) else {
+            return nil
+        }
+        return end
+    }
+
+    /// How many letters stand for one at `at`: two where a mark takes the
+    /// other's meaning, but never the line's end.
+    private func escape(_ c: [Character], _ at: Int) -> Int {
+        c[at] == "\\" && at + 1 < c.count && c[at + 1] != "\n" ? 2 : 1
+    }
+
+    /// Where the formula at `at` in the part `c` of the text, which begins at
+    /// `from`, ends in it.
+    private func formula(_ c: [Character], from: Int, at: Int) -> Int? {
+        guard !formulas.isEmpty, case let end = formulas[from + at] - from, end > 0, end <= c.count else { return nil }
+        return end
+    }
+
+    /// The span of a formula as it was written, its signs with it.
+    private func formula(_ c: ArraySlice<Character>, _ style: MarkdownSpan) -> MarkdownSpan {
+        let signs = c.starts(with: "$$") || c.first == "\\" ? 2 : 1
+        var span = style
+        span.text = String(c)
+        span.formula = String(c.dropFirst(signs).dropLast(signs)).trimmingCharacters(in: .whitespaces)
+        return span
+    }
+
+    // MARK: Marks
 
     private func merge(_ spans: [MarkdownSpan]) -> [MarkdownSpan] {
         var merged = [MarkdownSpan]()
@@ -491,12 +690,19 @@ struct Spans {
 
     private static let trailing: Set<Character> = [".", ",", ":", ";", "!", "?", "'", "\"", "*", "_", "~"]
 
-    /// Where an emphasis of `size` marks closes: its marks' start and end.
-    private func closer(_ c: [Character], from: Int, _ mark: Character, _ size: Int) -> (start: Int, end: Int)? {
+    /// Where an emphasis of `size` marks closes that begins before `first`:
+    /// its marks' start and end.
+    private func closer(
+        _ c: [Character], from: Int, first: Int, _ mark: Character, _ size: Int
+    ) -> (start: Int, end: Int)? {
         var longer: (start: Int, end: Int)?
-        var at = from
+        var at = first
         while at < c.count {
             let character = c[at]
+            if let end = formula(c, from: from, at: at) {
+                at = end
+                continue
+            }
             if character == "\\" {
                 at += 2
                 continue
@@ -516,7 +722,7 @@ struct Spans {
             }
             let length = run(c, at, mark)
             let after = at + length < c.count ? c[at + length] : nil
-            let follows = at > from && !c[at - 1].isWhitespace
+            let follows = at > first && !c[at - 1].isWhitespace
             let free = mark != "_" || !(after.map { $0.isLetter || $0.isNumber } ?? false)
             if follows && free {
                 if length == size { return (at, at + length) }
@@ -538,9 +744,10 @@ struct Spans {
         return style
     }
 
-    /// `end`: this text reaches the stream's open end.
+    /// The spans of the part `c` of the text, which begins at `from`. `end`:
+    /// it reaches the stream's open end.
     private func parse(
-        _ c: [Character], _ style: MarkdownSpan, depth: Int, links: Bool, end: Bool
+        _ c: [Character], from: Int, _ style: MarkdownSpan, depth: Int, links: Bool, end: Bool
     ) -> [MarkdownSpan] {
         var out = [MarkdownSpan]()
         var plain = ""
@@ -551,9 +758,17 @@ struct Spans {
             out.append(span)
             plain = ""
         }
+        // Marks that nothing closed: none of what follows does either.
+        var unclosed = Set<ArraySlice<Character>>()
         var at = 0
         while at < c.count {
             let character = c[at]
+            if links, depth < ChatMarkdown.deepest, let end = formula(c, from: from, at: at) {
+                flush()
+                out.append(formula(c[at..<end], style))
+                at = end
+                continue
+            }
             switch character {
             case "\\":
                 if at + 1 < c.count, c[at + 1].isASCII, c[at + 1].isPunctuation || c[at + 1].isSymbol {
@@ -587,18 +802,23 @@ struct Spans {
                 let before = at > 0 ? c[at - 1] : nil
                 var opens = valid && depth < ChatMarkdown.deepest && next.map { !$0.isWhitespace } ?? false
                 if character == "_", let before, before.isLetter || before.isNumber { opens = false }
-                if opens, let close = closer(c, from: at + size, character, size) {
+                let marks = c[at..<(at + size)]
+                let close =
+                    opens && !unclosed.contains(marks)
+                    ? closer(c, from: from, first: at + size, character, size) : nil
+                if opens && close == nil { unclosed.insert(marks) }
+                if let close {
                     flush()
                     out += parse(
-                        Array(c[(at + size)..<close.start]), styled(style, character, size), depth: depth + 1,
-                        links: links, end: false)
+                        Array(c[(at + size)..<close.start]), from: from + at + size, styled(style, character, size),
+                        depth: depth + 1, links: links, end: false)
                     at = close.end
                 } else if opens && end {
                     // Opened and not closed at the open end: it runs to the end.
                     flush()
                     out += parse(
-                        Array(c[(at + size)...]), styled(style, character, size), depth: depth + 1, links: links,
-                        end: true)
+                        Array(c[(at + size)...]), from: from + at + size, styled(style, character, size),
+                        depth: depth + 1, links: links, end: true)
                     at = c.count
                 } else if end && at + size == c.count {
                     at = c.count
@@ -607,7 +827,7 @@ struct Spans {
                     at += size
                 }
             case "!" where links && at + 1 < c.count && c[at + 1] == "[" && depth < ChatMarkdown.deepest:
-                if let link = link(c, at + 1, style, depth: depth, image: true, end: end) {
+                if let link = link(c, from: from, at + 1, style, depth: depth, image: true, end: end) {
                     flush()
                     out += link.spans
                     at = link.next
@@ -616,7 +836,7 @@ struct Spans {
                     at += 1
                 }
             case "[" where links && depth < ChatMarkdown.deepest:
-                if let link = link(c, at, style, depth: depth, image: false, end: end) {
+                if let link = link(c, from: from, at, style, depth: depth, image: false, end: end) {
                     flush()
                     out += link.spans
                     at = link.next
@@ -687,8 +907,15 @@ struct Spans {
 
     /// [label](target), or ![alt](source) with `image`.
     private func link(
-        _ c: [Character], _ at: Int, _ style: MarkdownSpan, depth: Int, image: Bool, end: Bool
+        _ c: [Character], from: Int, _ at: Int, _ style: MarkdownSpan, depth: Int, image: Bool, end: Bool
     ) -> (spans: [MarkdownSpan], next: Int)? {
+        /// Its label up to `close`, read again with no links inside.
+        func label(_ close: Int, link: String) -> [MarkdownSpan] {
+            var style = style
+            style.link = link
+            return parse(
+                Array(c[(at + 1)..<close]), from: from + at + 1, style, depth: depth + 1, links: false, end: false)
+        }
         // The label's end, past nested brackets, code and escapes.
         var close: Int?
         var nesting = 0
@@ -719,11 +946,11 @@ struct Spans {
         guard let close else {
             // Being written at the open end: a link of "" with its label so far.
             guard end, !word, !image else { return nil }
-            return (label(c[(at + 1)...], style, link: "", depth: depth), c.count)
+            return (label(c.count, link: ""), c.count)
         }
         guard close + 1 < c.count, c[close + 1] == "(" else {
             if end, !word, !image, close + 1 == c.count {
-                return (label(c[(at + 1)..<close], style, link: "", depth: depth), c.count)
+                return (label(close, link: ""), c.count)
             }
             return nil
         }
@@ -731,7 +958,7 @@ struct Spans {
         var cursor = close + 2
         if cursor < c.count, c[cursor] == "<" {
             guard let angle = c[(cursor + 1)...].firstIndex(of: ">") else {
-                return end && !word ? (label(c[(at + 1)..<close], style, link: "", depth: depth), c.count) : nil
+                return end && !word ? (label(close, link: ""), c.count) : nil
             }
             target = String(c[(cursor + 1)..<angle])
             cursor = angle + 1
@@ -754,14 +981,14 @@ struct Spans {
         if cursor < c.count, c[cursor] == "\"" || c[cursor] == "'" {
             let quote = c[cursor]
             guard let ending = c[(cursor + 1)...].firstIndex(of: quote) else {
-                return end && !word ? (label(c[(at + 1)..<close], style, link: "", depth: depth), c.count) : nil
+                return end && !word ? (label(close, link: ""), c.count) : nil
             }
             cursor = ending + 1
             while cursor < c.count, c[cursor] == " " { cursor += 1 }
         }
         guard cursor < c.count, c[cursor] == ")" else {
             // The target is still being written.
-            return end && !word ? (label(c[(at + 1)..<close], style, link: "", depth: depth), c.count) : nil
+            return end && !word ? (label(close, link: ""), c.count) : nil
         }
         if image {
             var span = style
@@ -770,13 +997,6 @@ struct Spans {
             span.link = target
             return ([span], cursor + 1)
         }
-        return (label(c[(at + 1)..<close], style, link: target, depth: depth), cursor + 1)
-    }
-
-    /// A link's label, read again with no links inside.
-    private func label(_ c: ArraySlice<Character>, _ style: MarkdownSpan, link: String, depth: Int) -> [MarkdownSpan] {
-        var style = style
-        style.link = link
-        return parse(Array(c), style, depth: depth + 1, links: false, end: false)
+        return (label(close, link: target), cursor + 1)
     }
 }

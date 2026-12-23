@@ -10,6 +10,11 @@ if ! grep -qx aarch64-apple-ios <<<"$installed" || ! grep -qx aarch64-apple-ios-
     rustup toolchain install "$toolchain" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
 fi
 cargo +"$toolchain" build --offline --locked --release -p moonship-mobile --target aarch64-apple-ios --target aarch64-apple-ios-sim
+# What draws diagrams and formulas, beside the engine: its pinned crates are
+# fetched the first time.
+for product in ios:aarch64-apple-ios ios-simulator:aarch64-apple-ios-sim; do
+    RUSTUP_TOOLCHAIN="$toolchain" sh tools/draw.sh "target/${product#*:}/release" "${product%%:*}"
+done
 
 # Use the same generator on every Mac without changing the system copy.
 generate_moonship_project() (

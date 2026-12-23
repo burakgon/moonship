@@ -3,6 +3,8 @@
 //! asks a helper program for it, `moonship-draw`; the phones carry this
 //! library in their apps. No file is read, nothing is sent.
 #![warn(missing_debug_implementations)]
+// A phone's app has the system's own fence around it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod fence;
 pub mod list;
 

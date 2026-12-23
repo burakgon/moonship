@@ -16,6 +16,8 @@ import SwiftUI
     /// The computer said at least once what there is.
     private(set) var known = false
     private(set) var problem: String?
+    /// The diagram that is looked at large.
+    @ObservationIgnored let drawings = ChatDrawingLook()
     @ObservationIgnored private var attempt = 0
 
     /// The message a tab's conversation is read by. The computer names the
@@ -153,6 +155,7 @@ struct ConversationTab: View {
             refused = nil
         }
         .onChange(of: ready) { bind() }
+        .modifier(ChatDraws(look: talk.drawings))
         .recoversDraft(.agent, of: terminal)
         .modifier(HoldsKeyboard(terminal: terminal, composing: $composing, inFront: inFront, page: page))
         .animation(.snappy(duration: 0.25), value: notice)

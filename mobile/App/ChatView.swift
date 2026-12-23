@@ -94,6 +94,7 @@ struct ChatView: View {
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
         }
+        .modifier(ChatDraws(look: feed.drawings))
         .onAppear { terminal.goOnWithChat() }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
         .onChange(of: terminal.conversation) { terminal.goOnWithChat() }

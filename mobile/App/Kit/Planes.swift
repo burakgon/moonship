@@ -51,6 +51,12 @@ extension Theme {
         Color(planeResolved(plane, contrast: contrast))
     }
 
+    /// The same as a number, for what is drawn on it.
+    func planeRGB(_ plane: Plane, contrast: ColorSchemeContrast) -> UInt32 {
+        let color = planeResolved(plane, contrast: contrast)
+        return [color.red, color.green, color.blue].reduce(0) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+    }
+
     fileprivate func planeResolved(
         _ plane: Plane, contrast: ColorSchemeContrast, ground: UInt32? = nil
     ) -> Color.Resolved {

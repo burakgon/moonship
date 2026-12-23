@@ -273,6 +273,8 @@ final class ChatFeed {
 
     /// Shows a picture large.
     func look(at picture: ChatPicture) { looking = picture }
+    /// The diagram that is looked at large.
+    @ObservationIgnored let drawings = ChatDrawingLook()
 
     private func sync() {
         // The ids of another conversation may be those of this one, and its

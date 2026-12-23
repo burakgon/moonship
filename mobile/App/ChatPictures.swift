@@ -390,88 +390,68 @@ struct ChatFileChip: View {
     }
 }
 
-/// A picture large, over the app, and from there every other of the
-/// conversation: a swipe to the next one, two fingers or two taps to come
-/// closer, down to close, Share. It is dark in every theme: a picture is seen
-/// best so, and its bar stays readable whatever lies under it.
-struct ChatLook: View {
-    let feed: ChatFeed
-    /// Those there were when it was pressed: none comes in between.
-    @State private var pictures: [ChatPicture]
-    @State private var at: String?
-    @State private var bars = true
-    @State private var close = false
+/// What is looked at large, over the app: two fingers or two taps to come
+/// closer, down to close, and over it a bar with its name and Share. It is
+/// dark in every theme: a picture is seen best so, and its bar stays readable
+/// whatever lies under it.
+struct LookFrame<Pages: View>: View {
+    let name: String
+    /// Which of how many it is.
+    var place: Text?
+    /// Its file, once it is there to be shared.
+    let file: URL?
+    /// It is seen closer than whole.
+    let close: Bool
+    let bars: Bool
+    /// What is looked at, and whether it is held still.
+    @ViewBuilder let pages: (_ still: Bool) -> Pages
     /// How far it was drawn down.
     @State private var pull: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
 
-    init(feed: ChatFeed, picture: ChatPicture) {
-        self.feed = feed
-        _pictures = State(initialValue: feed.items.flatMap(ChatPicture.of))
-        _at = State(initialValue: picture.id)
-    }
-
-    private static let glass = Glass.regular.tint(.black.opacity(0.45)).interactive()
-    private var index: Int { pictures.firstIndex { $0.id == at } ?? 0 }
+    // Reckoned each time: a generic type keeps no static of its own.
+    private var glass: Glass { Glass.regular.tint(.black.opacity(0.45)).interactive() }
 
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(pictures) { picture in
-                    ChatLookPage(picture: picture, shelf: feed.shelf, close: $close) {
-                        withAnimation(.easeOut(duration: 0.15)) { bars.toggle() }
-                    }
-                    .containerRelativeFrame([.horizontal, .vertical])
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging).scrollPosition(id: $at).scrollIndicators(.hidden)
-        .scrollDisabled(close || pull > 0)
-        .offset(y: pull)
-        .ignoresSafeArea()
-        .simultaneousGesture(drawnDown)
-        .background { Color.black.opacity(1 - min(0.7, pull / 500)).ignoresSafeArea() }
-        .overlay(alignment: .top) { if bars && pull == 0 { bar } }
-        .presentationBackground(.clear)
-        .preferredColorScheme(.dark)
-        .statusBarHidden(!bars)
-        .onChange(of: at, initial: true) {
-            close = false
-            guard pictures.indices.contains(index) else { return }
-            feed.shelf.want(pictures[index], large: true)
-            for beside in [index + 1, index - 1] where pictures.indices.contains(beside) { feed.shelf.want(pictures[beside]) }
-        }
-        .onDisappear { feed.shelf.done() }
+        pages(close || pull > 0)
+            .offset(y: pull)
+            .ignoresSafeArea()
+            .simultaneousGesture(drawnDown)
+            .background { Color.black.opacity(1 - min(0.7, pull / 500)).ignoresSafeArea() }
+            .overlay(alignment: .top) { if bars && pull == 0 { bar } }
+            .presentationBackground(.clear)
+            .preferredColorScheme(.dark)
+            .statusBarHidden(!bars)
     }
 
     private var bar: some View {
-        let picture = pictures.indices.contains(index) ? pictures[index] : nil
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark").chatFont(size: 16, weight: .semibold)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain).glassEffect(Self.glass, in: .circle)
+            .buttonStyle(.plain).glassEffect(glass, in: .circle)
             .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Close").accessibilityIdentifier("look-close")
             VStack(spacing: 1) {
-                Text(verbatim: picture?.name ?? "").chatFont(size: 15, weight: .semibold).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: name).chatFont(size: 15, weight: .semibold).lineLimit(1).truncationMode(.middle)
                     .accessibilityIdentifier("look-name")
-                Text("\(index + 1) of \(pictures.count)").chatFont(size: 12.5, digits: true).foregroundStyle(.white.opacity(0.75))
-                    .accessibilityIdentifier("look-place")
+                if let place {
+                    place.chatFont(size: 12.5, digits: true).foregroundStyle(.white.opacity(0.75))
+                        .accessibilityIdentifier("look-place")
+                }
             }
             // Readable over whatever the picture has there.
-            .padding(.horizontal, 18).frame(minHeight: 44).glassEffect(Self.glass, in: .capsule)
+            .padding(.horizontal, 18).frame(minHeight: 44).glassEffect(glass, in: .capsule)
             .frame(maxWidth: .infinity)
-            if let url = picture.flatMap({ feed.shelf.files[$0.id] }) {
-                ShareLink(item: url) {
+            if let file {
+                ShareLink(item: file) {
                     Image(systemName: "square.and.arrow.up").chatFont(size: 16, weight: .medium)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain).glassEffect(Self.glass, in: .circle)
+                .buttonStyle(.plain).glassEffect(glass, in: .circle)
                 .accessibilityLabel("Share").accessibilityIdentifier("look-share")
             } else {
                 Color.clear.frame(width: 44, height: 44)
@@ -479,16 +459,6 @@ struct ChatLook: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14).padding(.vertical, 6)
-        .background {
-            // A keyboard turns the pages, too.
-            Button("Previous") { turn(-1) }.keyboardShortcut(.leftArrow, modifiers: []).hidden()
-            Button("Next") { turn(1) }.keyboardShortcut(.rightArrow, modifiers: []).hidden()
-        }
-    }
-
-    private func turn(_ by: Int) {
-        guard pictures.indices.contains(index + by) else { return }
-        withAnimation { at = pictures[index + by].id }
     }
 
     /// Down, while none is seen closer.
@@ -506,6 +476,64 @@ struct ChatLook: View {
                     withAnimation(.spring(duration: 0.25)) { pull = 0 }
                 }
             }
+    }
+}
+
+/// A picture large, and from there every other of the conversation: a swipe
+/// leads to the next one.
+struct ChatLook: View {
+    let feed: ChatFeed
+    /// Those there were when it was pressed: none comes in between.
+    @State private var pictures: [ChatPicture]
+    @State private var at: String?
+    @State private var bars = true
+    @State private var close = false
+
+    init(feed: ChatFeed, picture: ChatPicture) {
+        self.feed = feed
+        _pictures = State(initialValue: feed.items.flatMap(ChatPicture.of))
+        _at = State(initialValue: picture.id)
+    }
+
+    private var index: Int { pictures.firstIndex { $0.id == at } ?? 0 }
+
+    var body: some View {
+        let picture = pictures.indices.contains(index) ? pictures[index] : nil
+        LookFrame(
+            name: picture?.name ?? "", place: Text("\(index + 1) of \(pictures.count)"),
+            file: picture.flatMap { feed.shelf.files[$0.id] }, close: close, bars: bars
+        ) { still in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(pictures) { picture in
+                        ChatLookPage(picture: picture, shelf: feed.shelf, close: $close) {
+                            withAnimation(.easeOut(duration: 0.15)) { bars.toggle() }
+                        }
+                        .containerRelativeFrame([.horizontal, .vertical])
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging).scrollPosition(id: $at).scrollIndicators(.hidden)
+            .scrollDisabled(still)
+        }
+        .background {
+            // A keyboard turns the pages, too.
+            Button("Previous") { turn(-1) }.keyboardShortcut(.leftArrow, modifiers: []).hidden()
+            Button("Next") { turn(1) }.keyboardShortcut(.rightArrow, modifiers: []).hidden()
+        }
+        .onChange(of: at, initial: true) {
+            close = false
+            guard pictures.indices.contains(index) else { return }
+            feed.shelf.want(pictures[index], large: true)
+            for beside in [index + 1, index - 1] where pictures.indices.contains(beside) { feed.shelf.want(pictures[beside]) }
+        }
+        .onDisappear { feed.shelf.done() }
+    }
+
+    private func turn(_ by: Int) {
+        guard pictures.indices.contains(index + by) else { return }
+        withAnimation { at = pictures[index + by].id }
     }
 }
 
@@ -547,7 +575,7 @@ private struct ChatLookPage: View {
 }
 
 /// A picture as large as its place, and closer.
-private struct ChatZoom: UIViewRepresentable {
+struct ChatZoom: UIViewRepresentable {
     let image: UIImage
     @Binding var close: Bool
     let tapped: () -> Void

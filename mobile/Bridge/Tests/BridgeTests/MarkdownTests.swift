@@ -10,14 +10,18 @@ private struct Case: Sendable {
     let blocks: Data
 }
 
-/// The cases every Moonship client reads alike.
-private let cases: [Case] = {
+/// The cases every Moonship client reads alike, and those of the clients
+/// that draw diagrams and formulas, which tell whether a fence is still open.
+private let cases = read("cases")
+private let drawn = read("drawn")
+
+private func read(_ name: String) -> [Case] {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "crates/moonship/tests/markdown/cases.json")
     guard let data = try? Data(contentsOf: file),
         let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let list = root["cases"] as? [[String: Any]]
+        let list = root[name] as? [[String: Any]]
     else { return [] }
     return list.compactMap { item in
         guard let md = item["md"] as? String,
@@ -25,7 +29,7 @@ private let cases: [Case] = {
         else { return nil }
         return Case(name: item["name"] as? String ?? "", md: md, open: item["open"] as? Bool ?? false, blocks: blocks)
     }
-}()
+}
 
 /// As the cases write them: members that are false or empty are left out.
 private func plain(_ value: Any) -> Any? {
@@ -56,6 +60,7 @@ private func json(_ spans: [MarkdownSpan]) -> [[String: Any]] {
             "text": span.text, "bold": span.bold, "italic": span.italic, "strike": span.strike, "code": span.code,
         ]
         if let link = span.link { object["link"] = link }
+        if let formula = span.formula { object["formula"] = formula }
         return object
     }
 }
@@ -64,7 +69,8 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
     switch block {
     case .paragraph(let spans): ["kind": "paragraph", "spans": json(spans)]
     case .heading(let level, let spans): ["kind": "heading", "level": level, "spans": json(spans)]
-    case .code(let lang, let text): ["kind": "code", "lang": lang, "text": text]
+    case .code(let lang, let text, let open): ["kind": "code", "lang": lang, "text": text, "open": open]
+    case .formula(let text, _): ["kind": "formula", "text": text]
     case .quote(let blocks): ["kind": "quote", "blocks": blocks.map(json)]
     case .list(let ordered, let start, let items):
         [
@@ -83,14 +89,26 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
 
 @Suite struct ChatMarkdownCases {
     @Test func theSharedCasesAreThere() {
-        #expect(cases.count >= 100)
+        #expect(cases.count >= 100 && drawn.count >= 37)
     }
 
     @Test(arguments: cases.indices)
     func aCaseReadsAsWritten(_ index: Int) throws {
-        let item = cases[index]
+        try reads(cases[index]) { block in
+            var block = block
+            block["open"] = nil
+            return block
+        }
+    }
+
+    @Test(arguments: drawn.indices)
+    func aCaseOfWhatIsDrawnReadsAsWritten(_ index: Int) throws {
+        try reads(drawn[index]) { $0 }
+    }
+
+    private func reads(_ item: Case, as told: ([String: Any]) -> [String: Any]) throws {
         let expected = plain(try JSONSerialization.jsonObject(with: item.blocks))
-        let got = plain(ChatMarkdown.blocks(item.md, open: item.open).map(json))
+        let got = plain(ChatMarkdown.blocks(item.md, open: item.open).map(json).map(told))
         let want = NSArray(array: expected as? [Any] ?? [])
         let have = NSArray(array: got as? [Any] ?? [])
         #expect(want == have, "\(item.name)\nwant \(want)\nhave \(have)")

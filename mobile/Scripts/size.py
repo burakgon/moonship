@@ -26,6 +26,8 @@ def module(path):
     obj = Path(path).stem
     if "libmoonship_mobile.a(" in path:
         return "Rust engine"
+    if "libmoonship_draw.a(" in path:
+        return "Diagrams and formulas"
     if obj.startswith("Mosh"):
         return "swift-mosh"
     if obj in {"OpenScreensCore", "OpenScreensUI", "RDP"}:
