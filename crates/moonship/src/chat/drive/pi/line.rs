@@ -37,8 +37,6 @@ pub enum Heard {
     /// Pi leaves the conversation for the one in this file: it waits a
     /// moment for [`Line::go`].
     Leaves(PathBuf),
-    /// A summary that had begun did not come to be.
-    Uncompacted(String),
     /// The line is gone, and what was asked over it is not answered.
     Gone,
 }
@@ -96,7 +94,7 @@ impl Line {
         Line::at(crate::runtime::Runtime::locate().dir.join("pi").join(format!("{terminal}.sock")), pid)
     }
 
-    fn at(path: PathBuf, pid: i32) -> Line {
+    pub(super) fn at(path: PathBuf, pid: i32) -> Line {
         Line { path, pid, listener: None, again: Instant::now(), peer: None, next: None, count: 0 }
     }
 
@@ -218,8 +216,6 @@ fn read(line: &[u8], greeted: &mut bool, heard: &mut Vec<Heard>) {
         && let Some(file) = path("file")
     {
         heard.push(Heard::Leaves(file));
-    } else if let Some(why) = said.str("uncompacted") {
-        heard.push(Heard::Uncompacted(why.to_owned()));
     } else if let Some(n) = said.num("n").filter(|n| *n >= 1.0 && n.fract() == 0.0) {
         let answer = said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap_or_default()), |why| Err(why.to_owned()));
         heard.push(Heard::Answer(n as u64, answer));
@@ -485,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn compacting_is_answered_as_it_begins_and_told_where_it_does_not_come_to_be() {
+    fn compacting_is_answered_as_it_begins_or_with_why_it_does_not() {
         let Some(mut pi) = Pi::begin("compact", &[]) else { return };
         pi.hello();
         pi.says("one");
@@ -497,9 +493,11 @@ mod tests {
         assert_eq!(pi.ask(r#"{"do":"send","text":"look","pictures":[]}"#, LONG).unwrap_err(), "compacting");
         pi.does(r#"{"do":"compacted"}"#);
         assert_eq!(pi.rows().pop().unwrap().str("summary"), Some("keep the names"));
-        pi.ask(r#"{"do":"compact","about":"fail"}"#, LONG).unwrap();
-        pi.does(r#"{"do":"compacted"}"#);
-        pi.until(|heard| *heard == Heard::Uncompacted("the model is away".into()));
+        // One that fails later is answered already, and another can begin.
+        for _ in 0..2 {
+            pi.ask(r#"{"do":"compact","about":"fail"}"#, LONG).unwrap();
+            pi.does(r#"{"do":"compacted"}"#);
+        }
     }
 
     #[test]

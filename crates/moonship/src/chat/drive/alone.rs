@@ -74,7 +74,6 @@ pub enum Next {
     /// These bytes, in one write.
     Type(Vec<u8>),
     /// What goes to the program another way goes now ([`Went::Now`]).
-    #[allow(dead_code)]
     Act,
     /// Nothing yet: the screen is read again, or the driver hears the sign.
     Wait,

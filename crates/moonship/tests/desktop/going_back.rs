@@ -443,3 +443,36 @@ fn what_cannot_be_chosen_now_says_why_and_takes_no_press() {
     assert_eq!(host.ok(&["chat", "read", &id, "--json"]), before);
     assert!(app.scene().lines().any(|l| l.starts_with("talk-dock access ") && l.contains(" Ask Before Edits | ")), "{}", app.scene());
 }
+
+/// A Pi in its Terminal without what it needs to go back: the pencil says so,
+/// one question later it is there, Pi has loaded it, and the pencil goes back
+/// as in every chat.
+#[test]
+fn a_pi_in_a_terminal_is_given_what_it_needs_from_the_pencil_on_and_goes_back() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "pi", include_str!("../chat/pi-tui.pl"));
+    say("pi", "pi stand-in");
+    for words in ["one", "two"] {
+        say(words, &format!("You said: {words}"));
+    }
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "You said: two");
+    edit(&mut app, "two");
+    until(|| over(&mut app).as_deref() == Some("warning | Going back in Pi needs Moonship's extension."));
+    app.click("talk-dock offer");
+    see(&mut app, "\nextension set-up ");
+    app.click("extension set-up");
+    until(|| host.ok(&["read", &id]).contains("did reload"));
+    until(|| !app.scene().contains("\nextension card ") && over(&mut app).is_none());
+    assert!(host.0.join(".pi/agent/extensions/moonship.js").exists());
+    edit(&mut app, "two");
+    see(&mut app, "\ntakeback edit ");
+    app.click("takeback keep");
+    stays_a_chat_until(&mut app, "Went back to before “two”. The files stay as they are.", " changing | Going back…\n");
+    until(|| written(&app.scene()).as_deref() == Some("two"));
+    assert!(!app.scene().contains("You said: two") && host.ok(&["read", &id]).contains("gone back"), "{}", app.scene());
+    undo(&mut app);
+    see(&mut app, "You said: two");
+    until(|| host.ok(&["read", &id]).contains("back again"));
+}

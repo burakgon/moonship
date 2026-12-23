@@ -52,9 +52,21 @@ pub struct Said {
     /// The last time a line told, and the last time the turn that runs did.
     pub last: f64,
     worked: f64,
-    /// It was gone back in, by a row of Moonship's extension
-    /// (`extensions/pi-v1.js`), and nothing was said since.
-    pub back: bool,
+    /// How often it was compacted.
+    pub summaries: u32,
+    /// What Moonship's extension did in it last, where nothing was said
+    /// since.
+    pub moved: Option<Moved>,
+}
+
+/// A row of Moonship's extension (`extensions/pi-v1.js`): Pi itself writes
+/// down no going back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moved {
+    /// Back to before the message of this row.
+    Back(String),
+    /// And that undone.
+    Undone,
 }
 
 impl Said {
@@ -133,15 +145,18 @@ impl Said {
         }
         match entry.str("type").unwrap_or_default() {
             "message" if !id.is_empty() => {
-                self.back = false;
+                self.moved = None;
                 let message = entry.get("message").cloned().unwrap_or_default();
                 self.message(&id, &message, when);
             }
-            "custom" if entry.str("customType") == Some("moonship") => match entry.get("data").and_then(|data| data.str("did")) {
-                Some("back") => self.back = true,
-                Some("undo") => self.back = false,
-                _ => {}
-            },
+            "custom" if entry.str("customType") == Some("moonship") => {
+                let data = entry.get("data").cloned().unwrap_or_default();
+                match data.str("did") {
+                    Some("back") => self.moved = data.str("to").map(|to| Moved::Back(to.to_owned())),
+                    Some("undo") => self.moved = Some(Moved::Undone),
+                    _ => {}
+                }
+            }
             "model_change" => {
                 if let (Some(provider), Some(model)) = (entry.str("provider"), entry.str("modelId")) {
                     self.model = Some(format!("{provider}/{model}"));
@@ -150,6 +165,7 @@ impl Said {
             "thinking_level_change" => self.effort = entry.str("thinkingLevel").map(str::to_owned),
             "session_info" => self.title = entry.str("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned),
             "compaction" if !id.is_empty() => {
+                self.summaries += 1;
                 // A compaction, as the live chat tells it; its size before,
                 // all Pi's file keeps of its sizes.
                 let mut note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact");
@@ -578,13 +594,29 @@ pub fn change(tool: &str, args: &J, folder: &str, now: Option<&str>) -> Option<S
 
 /// Where Pi keeps its own files for what runs here: its profile's home,
 /// as its program is given it, else `~/.pi/agent`.
-pub fn agent_dir() -> Option<PathBuf> {
+fn agent_dir() -> Option<PathBuf> {
     let given = |key: &str| -> Option<String> {
         let command = crate::profiles::program(crate::agents::Agent::Pi).map(|path| crate::agents::command(&path));
         let from_command = command.as_ref().and_then(|c| c.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())));
         from_command.or_else(|| std::env::var(key).ok()).filter(|v| !v.is_empty())
     };
-    let home = given("HOME").or_else(|| std::env::var("HOME").ok())?;
+    kept_by(given)
+}
+
+/// The folder the Pi in process `pid` keeps its own in: by the variables that
+/// process has, as another account's has others; the usual one where the
+/// system does not tell them.
+pub fn home_of(pid: crate::sys::Pid) -> Option<PathBuf> {
+    kept_by(|key| variable(pid, key)).or_else(agent_dir)
+}
+
+fn variable(pid: crate::sys::Pid, key: &str) -> Option<String> {
+    crate::sys::variable(pid, key)?.into_string().ok().filter(|value| !value.is_empty())
+}
+
+/// Pi's own folder, by the variables it is `given`.
+fn kept_by(given: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let home = given("HOME")?;
     let dir = match given("PI_CODING_AGENT_DIR") {
         Some(dir) if dir == "~" => PathBuf::from(&home),
         Some(dir) if dir.starts_with("~/") => Path::new(&home).join(&dir[2..]),
@@ -594,23 +626,35 @@ pub fn agent_dir() -> Option<PathBuf> {
     dir.is_absolute().then_some(dir)
 }
 
-/// The folder Pi keeps the conversations of `folder` in.
-pub fn sessions_of(folder: &str) -> Option<PathBuf> {
-    if let Some(dir) = std::env::var("PI_CODING_AGENT_SESSION_DIR").ok().filter(|d| d.starts_with('/')) {
+/// The folder a Pi that keeps its own in `home` keeps the conversations of
+/// `folder` in, unless it was `given` another for all.
+fn sessions_of(folder: &str, home: Option<PathBuf>, given: Option<String>) -> Option<PathBuf> {
+    if let Some(dir) = given.filter(|d| d.starts_with('/')) {
         return Some(PathBuf::from(dir));
     }
     let safe = format!("--{}--", folder.trim_start_matches(['/', '\\']).replace(['/', '\\', ':'], "-"));
-    Some(agent_dir()?.join("sessions").join(safe))
+    Some(home?.join("sessions").join(safe))
 }
+
+/// What says where all conversations are kept, in place of Pi's own folder.
+const SESSIONS: &str = "PI_CODING_AGENT_SESSION_DIR";
 
 /// Pi's file of conversation `session`, begun in `folder`.
 pub fn file_of(session: &str, folder: &str) -> Option<PathBuf> {
+    file_in(sessions_of(folder, agent_dir(), std::env::var(SESSIONS).ok())?, session)
+}
+
+/// The same where the Pi in process `pid` keeps its own.
+pub fn file_there(pid: crate::sys::Pid, session: &str, folder: &str) -> Option<PathBuf> {
+    file_in(sessions_of(folder, home_of(pid), variable(pid, SESSIONS))?, session)
+}
+
+fn file_in(dir: PathBuf, session: &str) -> Option<PathBuf> {
     if session.is_empty() {
         return None;
     }
     let end = format!("_{session}.jsonl");
     let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&end)) && p.is_file();
-    let dir = sessions_of(folder)?;
     if let Some(found) = std::fs::read_dir(&dir).ok().and_then(|all| all.flatten().map(|d| d.path()).find(|p| named(p))) {
         return Some(found);
     }
@@ -919,7 +963,7 @@ mod tests {
         };
         let user = |id: &str, parent: &str, text: &str| row(id, parent, &format!(r#""type":"message","message":{{"role":"user","content":"{text}"}}"#));
         let answer = |id: &str, parent: &str, text: &str| row(id, parent, &format!(r#""type":"message","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}],"stopReason":"stop"}}"#));
-        let moved = |id: &str, parent: &str, did: &str| row(id, parent, &format!(r#""type":"custom","customType":"moonship","data":{{"did":"{did}"}}"#));
+        let moved = |id: &str, parent: &str, did: &str| row(id, parent, &format!(r#""type":"custom","customType":"moonship","data":{{"did":"{did}","to":"a3"}}"#));
         let words = |items: &[J]| -> Vec<String> { items.iter().filter_map(|item| item.str("text").map(str::to_owned)).collect() };
         let write = |all: &[String]| std::fs::write(&path, all.concat()).unwrap();
         let head = "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"cwd\":\"/tmp/orbit\"}\n".to_owned();
@@ -928,20 +972,20 @@ mod tests {
         let (mut said, mut grow) = (Said::new("/tmp/orbit"), Grow::at(Some(path.clone()), 0));
         assert!(!grow.grow(&mut said, "/tmp/orbit"));
         assert_eq!(words(&said.take()), ["one", "first", "two", "second"]);
-        assert!(!said.back && grow.rows() == 4);
+        assert!(said.moved.is_none() && grow.rows() == 4);
         // Before the second message: the row that says so follows the first
         // answer.
         all.push(moved("a5", "a2", "back"));
         write(&all);
         assert!(grow.grow(&mut said, "/tmp/orbit"));
         assert_eq!(words(&said.take()), ["one", "first"]);
-        assert!(said.back);
+        assert_eq!(said.moved, Some(Moved::Back("a3".into())));
         // What is said now goes on from there, in one line.
         all.extend([user("a6", "a5", "three"), answer("a7", "a6", "third")]);
         write(&all);
         assert!(!grow.grow(&mut said, "/tmp/orbit"));
         assert_eq!(words(&said.take()), ["three", "third"]);
-        assert!(!said.back);
+        assert_eq!(said.moved, None);
         // The person goes to the other branch: Pi says where it ends, and
         // writes it down with the next row.
         assert!(!grow.ends(Some("a7"), &mut said, "/tmp/orbit") && !grow.ends(Some("nowhere"), &mut said, "/tmp/orbit"));
@@ -966,7 +1010,7 @@ mod tests {
         let mut said = Said::new("/tmp/orbit");
         Grow::at(Some(path.clone()), 0).grow(&mut said, "/tmp/orbit");
         assert_eq!(words(&said.take()), ["one", "first", "two", "second", "four"]);
-        assert!(!said.back);
+        assert_eq!(said.moved, Some(Moved::Undone));
         // Rows that follow each other in a ring end somewhere.
         write(&[user("c1", "c2", "x"), user("c2", "c1", "y"), user("c1", "c2", "z")]);
         assert!(words(&said_from(&path, 0, "/tmp/orbit")).len() <= 3);

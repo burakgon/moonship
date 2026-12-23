@@ -31,7 +31,6 @@ const BOOT: Duration = Duration::from_secs(90);
 /// The most read of a file to show an edit of it as the change it makes.
 const READ_MOST: u64 = 4 << 20;
 
-/// The names of its thinking levels.
 /// A count of tokens as a person reads it: 120k, 950.
 fn thousands(n: u64) -> String {
     if n >= 1000 { format!("{}k", (n + 500) / 1000) } else { n.to_string() }
@@ -66,6 +65,7 @@ pub(super) fn shell_line(command: &str) -> Option<(bool, String)> {
     runs(&line).map(|(hidden, command)| (hidden, command.to_owned()))
 }
 
+/// The name of a thinking level.
 fn level_name(level: &str) -> String {
     match level {
         "off" => "Off".into(),
@@ -77,6 +77,41 @@ fn level_name(level: &str) -> String {
         "max" => "Max".into(),
         other => other.to_owned(),
     }
+}
+
+/// The model as an option of the chat's, called `shown`.
+fn model_option(value: &str, shown: &str, choices: Vec<J>) -> J {
+    J::obj().with("id", "model").with("name", "Model").with("value", value).with("shown", shown).with("choices", J::Arr(choices))
+}
+
+/// How hard it thinks: none where its model does not, with one level alone.
+fn effort_option(level: &str, levels: &[String]) -> Option<J> {
+    let choices = || levels.iter().map(|l| J::obj().with("id", l.as_str()).with("name", level_name(l))).collect();
+    (levels.len() > 1).then(|| J::obj().with("id", "effort").with("name", "Effort").with("value", level).with("shown", level_name(level)).with("choices", J::Arr(choices())))
+}
+
+/// Whether `model`, as Pi describes it, takes pictures.
+fn takes_pictures(model: &J) -> bool {
+    model.arr("input").iter().any(|kind| kind.as_str() == Some("image"))
+}
+
+/// What fills the context, of what Pi `counted`: known once it answered.
+fn room(counted: &J) -> Option<J> {
+    let usage = counted.get("contextUsage")?;
+    let (used, of) = (usage.num("tokens")?, usage.num("contextWindow")?);
+    (used >= 0.0 && of > 0.0).then(|| J::obj().with("used", used).with("of", of))
+}
+
+/// What the whole conversation took so far, as the panel beside it shows it:
+/// input, cached, output and cost.
+fn took(counted: &J) -> Option<J> {
+    let tokens = counted.get("tokens")?;
+    let count = |key: &str| tokens.num(key).filter(|n| *n >= 0.0 && *n < 1e13).unwrap_or(0.0);
+    let usage = J::obj().with("input", count("input") + count("cacheWrite")).with("cached", count("cacheRead")).with("output", count("output"));
+    Some(match counted.num("cost").filter(|c| *c >= 0.0 && *c < 1e9) {
+        Some(cost) => usage.with("cost", cost),
+        None => usage,
+    })
 }
 
 /// A card Pi's extension waits on: Pi's id, the card, its question's
@@ -288,14 +323,10 @@ impl Pi {
                 .take(400)
                 .map(|m| J::obj().with("id", named(m)).with("name", m.str("name").or_else(|| m.str("id")).unwrap_or_default()).with("about", m.str("provider").unwrap_or_default()))
                 .collect();
-            options.push(J::obj().with("id", "model").with("name", "Model").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
+            options.push(model_option(&value, &shown, choices));
         }
-        // No levels where its model does not think.
         let level = self.thinking.clone().or_else(|| self.effort.clone()).unwrap_or_default();
-        if self.levels.len() > 1 {
-            let choices: Vec<J> = self.levels.iter().map(|l| J::obj().with("id", l.as_str()).with("name", level_name(l))).collect();
-            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", level.as_str()).with("shown", level_name(&level)).with("choices", J::Arr(choices)));
-        }
+        options.extend(effort_option(&level, &self.levels));
         J::Arr(options)
     }
 
@@ -308,7 +339,7 @@ impl Pi {
     fn can(&self) -> J {
         let mut can = vec![J::from("steer"), J::from("queue"), J::from("compact"), J::from("stop"), J::from("shell")];
         // Pictures go where its model takes them.
-        if self.model_now().is_none_or(|m| m.arr("input").iter().any(|i| i.as_str() == Some("image"))) {
+        if self.model_now().is_none_or(takes_pictures) {
             can.insert(0, J::from("images"));
         }
         J::Arr(can)
@@ -404,23 +435,10 @@ impl Pi {
             }
             "commands" if ok => self.commands = data.arr("commands").iter().take(200).cloned().collect(),
             "stats" if ok => {
-                let usage = data.get("contextUsage");
-                let (used, of) = (usage.and_then(|u| u.num("tokens")), usage.and_then(|u| u.num("contextWindow")));
-                if let (Some(used), Some(of)) = (used, of)
-                    && used >= 0.0
-                    && of > 0.0
-                {
-                    self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", of))));
-                }
-                // What the whole conversation took, as the read part's card
-                // shows it: input, cached, output and cost.
-                if let Some(tokens) = data.get("tokens") {
-                    let count = |key: &str| tokens.num(key).filter(|n| *n >= 0.0 && *n < 1e13).unwrap_or(0.0);
-                    let mut usage = J::obj().with("input", count("input") + count("cacheWrite")).with("cached", count("cacheRead")).with("output", count("output"));
-                    if let Some(cost) = data.num("cost").filter(|c| *c >= 0.0 && *c < 1e9) {
-                        usage.set("cost", cost);
+                for (what, told) in [("context", room(&data)), ("usage", took(&data))] {
+                    if let Some(told) = told {
+                        self.events.push(Event::State(J::obj().with(what, told)));
                     }
-                    self.events.push(Event::State(J::obj().with("usage", usage)));
                 }
             }
             // A command of the person's ended: its whole output, its exit.

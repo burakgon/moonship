@@ -2,16 +2,38 @@
 # A stand-in for Pi's own program in a Terminal, as `pi` typed into a shell: it tells how its
 # conversation is resumed (OSC 7577, `pi --session ID`) and when it works (OSC 7501), draws its
 # prompt between two rules across the screen, takes a paste in brackets and Return, and writes
-# each message and answer to its file of the conversation as Pi does (docs/session-format.md).
+# each message and answer to its file of the conversation as Pi does (docs/session-format.md):
+# rows that each name the one before, so that it goes back within one file.
+# Begun, it tells of its conversation at once, for the tests to need no first message; one begun
+# with /new it tells of as Pi does, with the first message, and takes back what it told before.
+# Where Moonship's extension is in its folder as it begins, or as /reload is typed, it speaks what
+# that one does (extensions/pi-v1.js). `pi-will` in the home says what it does of what is asked
+# over that line: `cancel`, `deaf` (nothing, and no answer), `gone` (the line ends), `slow`.
 use strict;
 use warnings;
 use Cwd qw(getcwd);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+use IO::Select;
+use IO::Socket::UNIX;
 use JSON::PP;
 use MIME::Base64 qw(encode_base64);
 use POSIX ();
-use Time::HiRes ();
+use Time::HiRes qw(time);
 $| = 1;
+$SIG{PIPE} = 'IGNORE';
 my $json = JSON::PP->new->canonical->utf8;
+my @models = (
+    { provider => 'stand', id => 'neon', name => 'Neon', reasoning => JSON::PP::true, input => ['text', 'image'], contextWindow => 200000 },
+    { provider => 'stand', id => 'argon', name => 'Argon', reasoning => JSON::PP::false, input => ['text'], contextWindow => 100000 },
+);
+if ("@ARGV" =~ /--mode rpc/) {
+    while (my $in = <STDIN>) {
+        my $asked = $json->decode($in);
+        print $json->encode({ type => 'response', command => $asked->{type}, success => JSON::PP::true, data => { models => \@models } }), "\n";
+    }
+    exit;
+}
+my $home = $ENV{HOME};
 my $id = '0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6';
 for my $at (0 .. $#ARGV - 1) {
     $id = $ARGV[$at + 1] if $ARGV[$at] eq '--session' || $ARGV[$at] eq '--session-id';
@@ -19,117 +41,359 @@ for my $at (0 .. $#ARGV - 1) {
 my $folder = getcwd();
 (my $safe = $folder) =~ s{^/}{};
 $safe =~ s{[/\\:]}{-}g;
-my $dir = "$ENV{HOME}/.pi/agent/sessions/--$safe--";
+my $dir = "$home/.pi/agent/sessions/--$safe--";
 system('mkdir', '-p', $dir);
 my $file = "$dir/2026-12-19T09-00-00-000Z_$id.jsonl";
-my $n = 0;
-# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
-# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
-sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
+sub noted { my ($name, $text) = @_; open my $out, '>>', "$home/$name" or die; print $out "$text\n"; close $out }
+
+# The conversation: its rows, each by its id, and the one it ends at.
+my (@rows, %row, $leaf, $there);
+sub head { return { type => 'session', version => 3, id => $id, timestamp => '2026-12-19T09:00:00.000Z', cwd => $folder } }
 sub entry {
     my ($entry) = @_;
-    my $new = !-e $file;
-    open my $out, '>>', $file or return;
-    print $out $json->encode({ type => 'session', version => 3, id => $id, timestamp => '2026-12-19T09:00:00.000Z', cwd => $folder }), "\n" if $new;
-    $n++;
-    print $out $json->encode({ id => sprintf('t%07d', $n), timestamp => '2026-12-19T09:00:01.000Z', %$entry }), "\n";
+    my $added = { id => sprintf('t%07d', @rows + 1), parentId => $leaf, timestamp => '2026-12-19T09:00:01.000Z', %$entry };
+    push @rows, $added;
+    $row{ $leaf = $added->{id} } = $added;
+    # Nothing is there before something is said.
+    my @new = $there ? ($added) : $entry->{type} eq 'message' || $entry->{type} eq 'session_info' ? (head(), @rows) : return;
+    sysopen my $out, $file, O_WRONLY | ($there ? 0 : O_CREAT | O_EXCL) or die "$file: $!";
+    seek $out, 0, 2;
+    print $out map { $json->encode($_) . "\n" } @new;
     close $out;
+    $there = 1;
 }
-sub b64 { my $s = encode_base64($_[0], ''); return $s }
-# Tells the Terminal how its conversation is resumed, when it may.
+sub path { my @path; for (my $at = $leaf; defined $at; $at = $row{$at}{parentId}) { unshift @path, $row{$at} } return @path }
+sub written { my ($row) = @_; return $row && $row->{type} eq 'message' && $row->{message}{role} eq 'user' }
+
+sub b64 { return encode_base64($_[0], '') }
+# Tells the Terminal how its conversation is resumed, when it may; or that there is none.
 sub report {
+    my ($clear) = @_;
     return unless defined $ENV{OSC7577_TOKEN};
     require Digest::SHA;
-    my $body = "pid=$$:time=" . time . ':argv=' . join(',', b64('pi'), b64('--session'), b64($id)) . ':cwd=' . b64($folder);
+    my $body = "pid=$$:time=" . int(time) . ($clear ? ':clear=1' : ':argv=' . join(',', b64('pi'), b64('--session'), b64($id)) . ':cwd=' . b64($folder));
     print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
 }
-sub status { print "\e]7501;state=$_[0]:app=pi\e\\" }
-my ($editor, $last) = ('', '');
+sub status { my ($state, $said) = @_; print "\e]7501;state=$state:app=pi" . (defined $said ? ':msg=' . b64($said) : '') . "\e\\" }
+
+my ($editor, $last, $list) = ('', '', 0);
 sub draw {
     print "\e[H\e[2J";
     print " pi stand-in\r\n";
     print " $last\r\n" if $last ne '';
+    return print " Which model?\r\n > neon\r\n   argon\r\n" if $list;
+    (my $shown = $editor) =~ s/\n/\r\n /g;
     print '─' x 60, "\r\n";
-    print " $editor\r\n";
+    print " $shown\r\n";
     print '─' x 60, "\r\n";
 }
-entry({ type => 'session_info', name => '' }) if !-e $file;
+sub shown { $last = $_[0]; draw() }
+
+# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
+# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
+sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$home/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
+
+# What it does now, until when: a message answered (until Esc, where it begins with "wait"), or a
+# summary; and the messages that wait for its next step.
+my ($model, $level) = ($models[0], 'medium');
+my ($does, $until, $answers, $about, @steered) = ('', 0, '');
+sub answered { my ($text, $why) = @_; entry({ type => 'message', message => { role => 'assistant', content => [{ type => 'text', text => $text }], stopReason => $why, provider => $model->{provider}, model => $model->{id}, usage => { input => 1000, output => 200, cacheRead => 0, cacheWrite => 0, cost => { total => 0.25 } } } }) }
+sub begins {
+    my ($content) = @_;
+    my $text = join '', map { $_->{text} // '' } @$content;
+    return writes($text, $1, $2) if $text =~ /^writes (\S+) (.+)$/;
+    entry({ type => 'message', message => { role => 'user', content => $content } });
+    report() if @{ [grep { written($_) } @rows] } == 1;
+    ($does, $answers) = ('answers', join '', map { $_->{text} // '' } @$content);
+    $until = $answers =~ /^wait/ ? 9e99 : time + (-e "$home/pi-quick" ? 0.002 : 0.2);
+    status('working');
+}
+# A turn that writes a file of its folder, at the times it does; while `holds` is in its home it goes on.
+sub writes {
+    my ($text, $path, $words) = @_;
+    my $since = time;
+    my $now = sub { my $t = time; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
+    status('working');
+    entry({ type => 'message', timestamp => $now->(), message => { role => 'user', content => [{ type => 'text', text => $text }] } });
+    report() if @{ [grep { written($_) } @rows] } == 1;
+    select(undef, undef, undef, 0.4);
+    select(undef, undef, undef, 0.05) until files_kept($since) || time > $since + 1.5;
+    { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
+    select(undef, undef, undef, 0.1);
+    select(undef, undef, undef, 0.05) while -e "$home/holds";
+    $last = "wrote $words";
+    entry({ type => 'message', timestamp => $now->(), message => { role => 'assistant', content => [{ type => 'text', text => $last }], stopReason => 'stop', provider => $model->{provider}, model => $model->{id} } });
+    status('done');
+    tells();
+}
+sub message { my ($content) = @_; $does ? push @steered, $content : begins($content) }
+sub compacts {
+    ($about) = @_;
+    my $users = grep { written($_) } path();
+    return 'Nothing to compact (session too small)' if $users < 2;
+    ($does, $until) = ('compacts', time + ($about =~ /slowly/ ? 1.5 : 0.3));
+    status('working', 'Compacting context');
+    return;
+}
+sub ends {
+    if ($does eq 'compacts') {
+        $does = '';
+        if ($about =~ /fail/) {
+            status('error', 'the model is away');
+        } else {
+            entry({ type => 'compaction', summary => "Summed up. $about", firstKeptEntryId => $leaf, tokensBefore => 900 });
+            status('done');
+        }
+    } else {
+        answered("You said: $answers", 'stop');
+        $last = "You said: $answers";
+        $does = '';
+        status('done') unless @steered;
+    }
+    tells();
+    begins(shift @steered) if @steered;
+    draw();
+}
+
+# Moonship's extension.
+my ($loaded, $why, $line, $heard, $goes) = (0, 'startup');
+sub load {
+    ($why) = @_;
+    # One of another's by that name is not it.
+    my ($in, $first);
+    $first = <$in> if open($in, '<', "$home/.pi/agent/extensions/moonship.js");
+    $loaded = ($first // '') =~ /moonship skill setup/ && !-e "$home/pi-keeps-out" && ($ENV{MOONSHIP_TERMINAL} // '') =~ /^\d+$/;
+    comes();
+}
+sub say { my ($what) = @_; syswrite $line, $json->encode($what) . "\n" if $line }
+# As Pi counts: the tokens and the cost of every answer there is, the context of the way it goes on
+# with, which is unknown after a summary until the next answer.
+sub state {
+    my @used = map { $_->{message}{usage} // () } grep { $_->{type} eq 'message' } @rows;
+    my %tokens = map { my $kind = $_; my $sum = 0; $sum += $_->{$kind} for @used; ($kind => $sum) } qw(input output cacheRead cacheWrite);
+    my $fills = 0;
+    for (path()) { $fills = $_->{type} eq 'compaction' ? undef : $_->{type} eq 'message' && $_->{message}{usage} ? ($fills // 0) + 1200 : $fills }
+    return { end => $leaf, rows => scalar @rows, model => $model, thinkingLevel => $level, contextUsage => { tokens => $fills, contextWindow => $model->{contextWindow}, percent => undef }, tokens => \%tokens, cost => 0.25 * @used };
+}
+sub tells { say({ state => state() }) }
+sub will { open my $in, '<', "$home/pi-will" or return ''; return <$in> // '' }
+sub comes {
+    return if !$loaded || $line;
+    $line = IO::Socket::UNIX->new(Peer => "$ENV{MOONSHIP_RUNTIME_DIR}/pi/$ENV{MOONSHIP_TERMINAL}.sock") or return;
+    $heard = '';
+    say({ hello => 1, session => $id, file => $file, reason => $why, state => state() });
+}
+sub hears {
+    my $n = sysread $line, my $piece, 65536;
+    return undef $line if !$n;
+    $heard .= $piece;
+    while ($line && $heard =~ s/^(.*)\n//) {
+        my $ask = $json->decode($1);
+        if ($ask->{go}) { $goes = 1; next }
+        noted('pi-asked', "$ask->{do}" . join '', map { defined $ask->{$_} ? " $ask->{$_}" : '' } qw(provider model level about text));
+        my $will = will();
+        next if $will =~ /deaf/ && $ask->{do} ne 'models';
+        return undef $line if $will =~ /gone/ && $ask->{do} ne 'models';
+        select undef, undef, undef, 0.6 if $will =~ /slow/ && $ask->{do} ne 'models';
+        my ($done, $error) = $will =~ /cancel/ && $ask->{do} =~ /back|undo|new|model$|thinking/ ? (undef, 'cancelled') : acts($ask);
+        # One that began anew answered nobody: its line is the next one's.
+        next if $ask->{do} eq 'new' && !defined $error;
+        say({ n => $ask->{n}, defined $error ? (error => $error) : (ok => $done) });
+        tells();
+    }
+}
+sub acts {
+    my ($ask) = @_;
+    my $do = $ask->{do};
+    return (undef, 'late') if time * 1000 >= $ask->{until};
+    return { models => \@models } if $do eq 'models';
+    return (undef, 'compacting') if $do eq 'send' && $does eq 'compacts';
+    if ($do eq 'send') {
+        my @pictures = map { my ($path, $type) = ($_->{path}, $_->{type}); open my $in, '<:raw', $path or return (undef, "$path: $!"); local $/; { type => 'image', data => b64(<$in>), mimeType => $type } } @{ $ask->{pictures} };
+        # Pi says behind the words what became of a picture's size.
+        message([{ type => 'text', text => $ask->{text} . "\n\n[Image: original 4000x3000, displayed at 2000x1500.]" }, @pictures]);
+        return draw();
+    }
+    return (undef, 'working') if $does;
+    if ($do eq 'model') {
+        return (undef, 'no such model') unless chooses("$ask->{provider}/$ask->{model}");
+    } elsif ($do eq 'thinking') {
+        thinks($ask->{level});
+    } elsif ($do eq 'compact') {
+        my $not = compacts($ask->{about});
+        return defined $not ? (undef, $not) : undef;
+    } elsif ($do eq 'back' || $do eq 'undo') {
+        my $to = $ask->{message};
+        if ($do eq 'undo') {
+            undef $to;
+            for (reverse path()) {
+                last if $_->{type} eq 'message';
+                next if $_->{type} ne 'custom';
+                $to = $_->{data}{from} if $_->{data}{did} eq 'back';
+                last;
+            }
+        } elsif (!grep { $_->{id} eq $to } path()) {
+            undef $to;
+        }
+        return (undef, 'not there') if !defined $to;
+        entry({ type => 'custom', customType => 'moonship', data => { did => 'stands' } }) if $do eq 'back' && written($row{$leaf});
+        my $from = $leaf;
+        $leaf = $do eq 'back' ? $row{$to}{parentId} : $to;
+        entry({ type => 'custom', customType => 'moonship', data => { did => $do, from => $from, to => $to } });
+        shown($do eq 'back' ? 'gone back' : 'back again');
+    } elsif ($do eq 'new') {
+        anew('new');
+        return;
+    } else {
+        return (undef, 'unknown');
+    }
+    return state();
+}
+sub chooses {
+    my ($name) = @_;
+    my ($chosen) = grep { "$_->{provider}/$_->{id}" eq $name } @models or return 0;
+    $model = $chosen;
+    entry({ type => 'model_change', provider => $model->{provider}, modelId => $model->{id} });
+    return 1;
+}
+sub thinks {
+    my ($to) = @_;
+    return if $to eq $level;
+    $level = $to;
+    entry({ type => 'thinking_level_change', thinkingLevel => $level });
+}
+
+# Another conversation: a run that goes on ends, what was told of this one is taken back, and the
+# next is told of with its first message.
+sub anew {
+    my ($reason) = @_;
+    answered('', 'aborted') if $does eq 'answers';
+    ($does, @steered) = ('');
+    my $next = sprintf('0197a4c2-5b1e-7c3d-8e4f-%012x', $$ * 1000 + int(time) % 1000);
+    my $into = "$dir/2026-12-19T09-10-00-000Z_$next.jsonl";
+    if ($line) {
+        say({ leaves => $reason, file => $into });
+        ($goes, my $most) = (0, time + 0.3);
+        while ($line && !$goes && time < $most) { hears() if IO::Select->new($line)->can_read(0.02) }
+        undef $line;
+    }
+    report('clear');
+    ($id, $file, $leaf, $there) = ($next, $into);
+    (@rows, %row) = ();
+    entry({ type => 'model_change', provider => $model->{provider}, modelId => $model->{id} });
+    status('idle');
+    load($reason);
+    shown('a new conversation');
+}
+
+sub entered {
+    my ($text) = @_;
+    # As Pi's prompt: all of a trimmed text that begins with ! is one
+    # command (interactive-mode.js). Told where it ran, not run.
+    (my $trimmed = $text) =~ s/^\s+|\s+$//g;
+    noted('pi-typed', $trimmed =~ s/\n/\\n/gr);
+    if ($trimmed =~ m{^/(new|compact|model|thinking|reload|tree|stop)(?: +(.*))?$}s) {
+        my ($command, $rest) = ($1, $2 // '');
+        return anew('new') if $command eq 'new';
+        # As Ctrl+Z in Pi: the shell has the Terminal until `fg`.
+        if ($command eq 'stop') {
+            print "\e[?2004l";
+            system('stty', 'sane');
+            kill 'TSTP', 0;
+            system('stty', 'raw', '-echo');
+            print "\e[?2004h";
+            return shown('back in front');
+        }
+        return shown("Wait for the current response to finish before $command.") if $does;
+        if ($command eq 'compact') {
+            my $not = compacts($rest);
+            status('error', $not) if defined $not;
+        } elsif ($command eq 'model') {
+            $list = !chooses($rest);
+        } elsif ($command eq 'thinking') {
+            thinks($rest);
+        } elsif ($command eq 'tree') {
+            # To the answer to `rest`, as chosen in its list: written down
+            # nowhere before something follows.
+            ($leaf) = map { $_->{id} } grep { $_->{type} eq 'message' && $_->{message}{content}[0]{text} eq "You said: $rest" } @rows;
+        } else {
+            undef $line;
+            load('reload');
+        }
+        tells();
+        return shown("did $command");
+    }
+    if ($trimmed =~ /^!!?(.*)$/s) {
+        (my $command = $1) =~ s/^\s+|\s+$//g;
+        if ($command ne '') {
+            noted('pi-ran', $command);
+            return draw();
+        }
+    }
+    # Told `ask`, it asks something, as an extension's confirm does,
+    # until the next line.
+    if ($text eq 'ask') {
+        status('blocked');
+        return shown('Allow it?');
+    }
+    message([{ type => 'text', text => $text }]);
+    draw();
+}
+
+if (open my $in, '<', $file) {
+    <$in>;
+    @rows = map { $json->decode($_) } <$in>;
+    %row = map { $_->{id} => $_ } @rows;
+    ($leaf, $there) = ($rows[-1]{id}, 1);
+} else {
+    entry({ type => 'session_info', name => '' });
+}
 system('stty', 'raw', '-echo');
 print "\e[?2004h";
 report();
 draw();
-my $pasting = 0;
-my $in = '';
-while (sysread(STDIN, my $byte, 1)) {
-    $in .= $byte;
-    if ($in =~ /\e\[200~$/) { $pasting = 1; $in = ''; next }
-    if ($in =~ /^(.*)\e\[201~$/s) { $editor .= $1; $pasting = 0; $in = ''; draw(); next }
-    next if $pasting || $in =~ /^\e/ && length($in) < 6 && $in !~ /^\e[^\[]/;
-    if ($in eq "\r") {
-        $in = '';
-        next if $editor eq '';
-        my $text = $editor;
-        $editor = '';
-        # As Pi's prompt: all of a trimmed text that begins with ! is one
-        # command (interactive-mode.js). Told where it ran, not run.
-        (my $trimmed = $text) =~ s/^\s+|\s+$//g;
-        # A new conversation, as /new begins one: in a file of its own, told.
-        if ($trimmed eq '/new') {
-            $id = sprintf('0197a4c2-5b1e-7c3d-8e4f-%012x', $$ * 1000 + time % 1000);
-            $file = "$dir/2026-12-19T09-10-00-000Z_$id.jsonl";
-            $n = 0;
-            entry({ type => 'session_info', name => '' });
-            report();
-            $last = 'a new conversation';
-            draw();
-            next;
-        }
-        if ($trimmed =~ /^!!?(.*)$/s) {
-            (my $command = $1) =~ s/^\s+|\s+$//g;
-            if ($command ne '') {
-                open my $ran, '>>', "$ENV{HOME}/pi-ran" or die;
-                print $ran "$command\n";
-                close $ran;
-                draw();
+load('startup');
+my ($pasting, $in) = (0, '');
+while (1) {
+    my $wait = $does ? $until - time : 1;
+    $wait = 0 if $wait < 0;
+    my $most = $loaded && !$line ? 0.05 : 1;
+    $wait = $most if $wait > $most;
+    my @ready = IO::Select->new(\*STDIN, $line // ())->can_read($wait);
+    comes();
+    ends() if $does && time >= $until;
+    for my $from (@ready) {
+        if ($line && $from == $line) { hears(); next }
+        next if $from != \*STDIN;
+        sysread(STDIN, my $typed, 4096) or exit;
+        for my $byte (split //, $typed) {
+            $in .= $byte;
+            if ($in =~ /\e\[200~$/) { $pasting = 1; $in = ''; next }
+            if ($in =~ /^(.*)\e\[201~$/s) { $editor .= $1; $pasting = 0; $in = ''; next }
+            next if $pasting || $in =~ /^\e\[/ && length($in) < 6;
+            if ($in eq "\r") {
+                $in = '';
+                my $text = $editor;
+                $editor = '';
+                entered($text) if $text ne '' && !$list;
                 next;
             }
+            next if $in eq "\e";
+            $editor .= $in if $in !~ /^\e/;
+            $in = '';
         }
-        # Told `ask`, it asks something, as an extension's confirm does,
-        # until the next line.
-        if ($text eq 'ask') {
-            status('blocked');
-            $last = 'Allow it?';
-            draw();
-            next;
+        # One Esc alone stops it, or closes the list.
+        if ($in eq "\e") {
+            $in = '';
+            $list = 0;
+            if ($does eq 'answers') {
+                answered('', 'aborted');
+                ($does, $last) = ('', 'stopped');
+                status('idle');
+                tells();
+                begins(shift @steered) if @steered;
+            }
         }
-        # A turn that writes a file of its folder, at the times it does; while
-        # `holds` is in its home it goes on.
-        if ($text =~ /^writes (\S+) (.+)$/) {
-            my ($path, $words, $since) = ($1, $2, Time::HiRes::time());
-            my $now = sub { my $t = Time::HiRes::time(); POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
-            status('working');
-            entry({ type => 'message', timestamp => $now->(), message => { role => 'user', content => [{ type => 'text', text => $text }] } });
-            select(undef, undef, undef, 0.4);
-            select(undef, undef, undef, 0.05) until files_kept($since) || Time::HiRes::time() > $since + 1.5;
-            { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
-            select(undef, undef, undef, 0.1);
-            select(undef, undef, undef, 0.05) while -e "$ENV{HOME}/holds";
-            $last = "wrote $words";
-            entry({ type => 'message', timestamp => $now->(), message => { role => 'assistant', content => [{ type => 'text', text => $last }], stopReason => 'stop', provider => 'stand', model => 'neon' } });
-            status('done');
-            draw();
-            next;
-        }
-        status('working');
-        entry({ type => 'message', message => { role => 'user', content => [{ type => 'text', text => $text }] } });
-        select(undef, undef, undef, -e "$ENV{HOME}/pi-quick" ? 0.002 : 0.2);
-        entry({ type => 'message', message => { role => 'assistant', content => [{ type => 'text', text => "You said: $text" }], stopReason => 'stop', provider => 'stand', model => 'neon' } });
-        $last = "You said: $text";
-        status('done');
         draw();
-        next;
     }
-    $editor .= $in if $in !~ /^\e/;
-    $in = '';
-    draw();
 }

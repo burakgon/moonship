@@ -16,7 +16,6 @@ pub mod follow;
 pub mod helper;
 pub mod join;
 pub mod dialect;
-#[allow(dead_code)]
 pub mod open;
 pub mod pi;
 pub mod prompt;

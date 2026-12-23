@@ -434,6 +434,15 @@ pub fn discover(agent: &str) -> Catalog {
     list
 }
 
+/// The models of `told`, as a Pi tells its list: over its RPC mode, or
+/// through Moonship's extension in it.
+pub fn of_pi(told: &crate::chat::js::J) -> Vec<Model> {
+    let line = crate::chat::js::J::obj().with("command", "get_available_models").with("data", told.clone()).text();
+    let mut models = metadata(&line, "pi").unwrap_or_default();
+    models.retain(Model::valid);
+    models
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

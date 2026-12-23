@@ -148,26 +148,12 @@ export default function moonship(pi) {
         pi.sendUserMessage([{ type: "text", text: ask.text }, ...pictures], { deliverAs: "steer", expandPromptTemplates: true });
     }
 
-    // Answered as it begins: a summary takes its time.
+    // Answered as it begins: a summary takes its time, and Pi itself tells
+    // the Terminal what becomes of it.
     function compact(ask) {
         return new Promise((done, fail) => {
-            let began = false;
-            begins = () => {
-                began = true;
-                done();
-            };
-            ctx.compact({
-                customInstructions: ask.about || undefined,
-                onComplete: () => {
-                    begins = undefined;
-                    done();
-                },
-                onError: (error) => {
-                    begins = undefined;
-                    if (began) say({ uncompacted: String(error?.message ?? error) });
-                    else fail(error);
-                },
-            });
+            begins = done;
+            ctx.compact({ customInstructions: ask.about || undefined, onComplete: done, onError: fail });
         });
     }
 

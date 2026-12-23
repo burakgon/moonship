@@ -7,14 +7,31 @@
 //! while it works at its next step. What Pi asks is answered in the
 //! Terminal. Nothing of it is kept: it ends a minute after its last
 //! client, or once the Terminal, its conversation or its program is gone.
+//!
+//! What Pi lets only an extension do, Moonship's does there where the person
+//! has it ([`extension`]): it goes back in the conversation, takes pictures,
+//! and tells what fills the context and what it cost. What a client asks
+//! beside a message goes in one at a time ([`asks`]).
 
-use super::file::{Grow, Said, file_of};
+mod asks;
+mod extension;
+
+use super::file::{Grow, Moved, Said, file_there, home_of};
+use super::line::Line;
 use crate::chat::drive::alone;
+use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
-use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
+use crate::chat::drive::{Driver, ELSEWHERE, Event, Message, whole};
 use crate::chat::js::J;
-use std::collections::VecDeque;
+use asks::Wish;
+use extension::Extension;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::os::fd::RawFd;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// The agent, as a person reads it.
+const NAME: &str = "Pi";
 
 /// How often the screen is looked at while a message is typed.
 const STEP: Duration = Duration::from_millis(50);
@@ -23,6 +40,14 @@ const SHOWS: Duration = Duration::from_secs(2);
 /// How long a message may stay in the prompt after its Return before it is
 /// told unsure.
 const LANDS: Duration = Duration::from_secs(20);
+/// How long the extension may take with a message, whose pictures it reads.
+const GIVEN: Duration = Duration::from_secs(10);
+/// How often it is given one again while Pi sums up its conversation.
+const SUMS_UP: Duration = Duration::from_millis(500);
+/// What Pi says in its Status while it does.
+const COMPACTING: &str = "Compacting context";
+/// Why a message is not typed there.
+const RUNS: &str = "In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word.";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Step {
@@ -35,6 +60,8 @@ enum Step {
     Pastes,
     /// Return pressed: sent once the prompt is empty again.
     Lands,
+    /// Given to the extension, which answers with this number.
+    Given(u64),
 }
 
 /// A client's message on its way into the Terminal, or a line run with `!`
@@ -63,6 +90,47 @@ struct Out {
 /// long after it was asked for.
 const LINE_MOST: Duration = Duration::from_secs(5);
 
+/// A message sent from here, as Pi's file will tell it: its item, its words,
+/// and the names of the pictures given whole with it.
+#[derive(Debug, Clone)]
+struct Sent {
+    id: String,
+    key: String,
+    words: String,
+    pictures: Vec<String>,
+}
+
+impl Sent {
+    /// Whether `item`, a message as the file has it, is this one. Of one with
+    /// pictures Pi may say more behind its words: what became of their size.
+    fn is(&self, item: &J) -> bool {
+        let (told, words) = (squash(item.str("text").unwrap_or_default()), squash(&self.words));
+        match self.pictures.is_empty() {
+            true => told == words,
+            false if words.is_empty() => !item.arr("files").is_empty(),
+            false => told.starts_with(&words),
+        }
+    }
+
+    /// Makes `item` the one the chat has of it.
+    fn name(&self, item: &mut J) {
+        item.set("id", self.id.as_str());
+        item.set("key", self.key.as_str());
+        item.remove("by");
+        if self.pictures.is_empty() {
+            return;
+        }
+        item.set("text", self.words.as_str());
+        let files = item.arr("files").to_vec();
+        // Of one Pi left out, or none can say what it is, the name alone.
+        let files = if files.len() == self.pictures.len() { files } else { vec![J::obj(); self.pictures.len()] };
+        item.set("files", J::Arr(files.into_iter().zip(&self.pictures).map(|(file, name)| file.with("name", name.as_str())).collect()));
+    }
+}
+
+/// How far an item is: its state, and how it ended.
+type Far = (Option<String>, Option<String>);
+
 #[derive(Debug)]
 pub struct Follow {
     watch: Watch,
@@ -71,6 +139,8 @@ pub struct Follow {
     served: Vec<String>,
     grow: Grow,
     said: Said,
+    /// The items of the conversation that were told, each as far as it was.
+    known: HashMap<String, Far>,
     events: Vec<Event>,
     over: bool,
     /// The turn one Esc was pressed in: never a second.
@@ -82,21 +152,32 @@ pub struct Follow {
     asked: u32,
     state: J,
     out: VecDeque<Out>,
-    /// Messages sent from here, as the file will tell them: their items and
-    /// words.
-    expected: VecDeque<(String, String, String)>,
+    /// Messages sent from here that the file does not have yet, and those it
+    /// has, by its own names of them.
+    expected: VecDeque<Sent>,
+    sent: HashMap<String, Sent>,
     notes: u32,
+    extension: Extension,
+    wishes: VecDeque<Wish>,
+    /// Whether a client is there.
+    seen: bool,
 }
 
 impl Follow {
     /// The conversation the Core `told` of: `read` reads it.
     pub fn new(watch: Watch, told: Told) -> Follow {
+        let line = Line::new(watch.terminal, told.pid);
+        Follow::with(watch, told, line)
+    }
+
+    fn with(watch: Watch, told: Told, line: Line) -> Follow {
         Follow {
             watch,
             said: Said::new(&told.folder),
             told,
             served: Vec::new(),
             grow: Grow::default(),
+            known: HashMap::new(),
             events: Vec::new(),
             over: false,
             stopped: None,
@@ -106,7 +187,11 @@ impl Follow {
             state: J::obj(),
             out: VecDeque::new(),
             expected: VecDeque::new(),
+            sent: HashMap::new(),
             notes: 0,
+            extension: Extension::new(line),
+            wishes: VecDeque::new(),
+            seen: false,
         }
     }
 
@@ -120,38 +205,44 @@ impl Follow {
         &self.told.folder
     }
 
+    /// Whether Pi works or asks, as its Status says.
+    fn works(&self) -> bool {
+        matches!(self.told.status.as_str(), "working" | "blocked")
+    }
+
     /// What the Core told: a new conversation is read from its start, the
     /// Status asks or no longer does.
-    fn heard(&mut self, told: Told) {
+    fn heard(&mut self, mut told: Told) {
         let asks = told.status == "blocked" && told.kind != "auth";
         let anew = crate::chat::drive::follow::counted_anew(&self.told, &told, self.asking);
         if !asks {
             self.asked_there();
             self.asking = None;
         }
-        if told.session != self.told.session {
-            if !self.told.session.is_empty() {
-                self.grow();
-                self.said.finish();
-                self.tell();
-            }
-            // Under a note, where another went before it (`host::opening`).
-            self.events.push(Event::Session(told.session.clone()));
-            self.served.push(told.session.clone());
-            self.said = Said::new(&told.folder);
-            self.grow = Grow::default();
-            self.stopped = None;
+        // Pi itself says which it shows, where the extension is there: the
+        // Core hears of a new one with its first message.
+        if let Some(shows) = self.extension.shown(Instant::now()) {
+            told.session = shows.to_owned();
         }
+        if told.session != self.told.session {
+            self.another(told.session.clone(), &told.folder, None);
+        }
+        let summed_up = self.sums_up();
         self.told = told;
-        let works = matches!(self.told.status.as_str(), "working" | "blocked");
-        if !works {
+        // Its file has nothing of a summary that did not come to be.
+        if summed_up && let Some(why) = self.failed_to_sum_up() {
+            self.notes += 1;
+            let id = format!("note-compact-{}-{}", std::process::id(), self.notes);
+            self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "bad").with("text", why)));
+        }
+        if !self.works() {
             self.stopped = None;
         }
         self.grow();
         // A turn the file leaves open while Pi waits has ended.
-        if self.said.running() && !works {
+        if self.said.running() && !self.works() {
             self.said.finish();
-            self.tell();
+            self.tell(false);
         }
         if anew {
             self.asking = Some(self.told.reports);
@@ -163,33 +254,91 @@ impl Follow {
         self.tell_state();
     }
 
-    /// Reads what the file has that was not read.
+    /// Pi shows conversation `session` now, in `file` where that is known:
+    /// the last is told to its end, and this one read from its start.
+    fn another(&mut self, session: String, folder: &str, file: Option<PathBuf>) {
+        if !self.told.session.is_empty() {
+            self.grow();
+            self.said.finish();
+            self.tell(false);
+        }
+        // Under a note, where another went before it (`host::opening`).
+        self.events.push(Event::Session(session.clone()));
+        self.served.push(session.clone());
+        self.said = Said::new(folder);
+        self.grow = Grow::at(file, 0);
+        self.known.clear();
+        self.extension.state = J::Null;
+        self.stopped = None;
+        self.told.session = session;
+    }
+
+    /// Reads what the file has that was not read, and all of it anew where
+    /// the conversation went to another point of it.
     fn grow(&mut self) {
         if self.grow.path.is_none() {
-            self.grow.path = file_of(&self.told.session, &self.told.folder);
+            self.grow.path = file_there(self.told.pid, &self.told.session, &self.told.folder);
         }
         let folder = self.told.folder.clone();
-        self.grow.grow(&mut self.said, &folder);
-        self.tell();
+        let mut anew = self.grow.grow(&mut self.said, &folder);
+        // Gone back in with Pi's own /tree, the file has nothing of it yet.
+        if let Some(end) = self.extension.end(self.grow.rows()) {
+            anew |= self.grow.ends(end.as_deref(), &mut self.said, &folder);
+        }
+        if anew && !self.works() {
+            self.said.finish();
+        }
+        self.tell(anew);
     }
 
     /// What the file told goes on to the clients: a message sent from here
-    /// keeps its item.
-    fn tell(&mut self) {
-        for mut item in self.said.take() {
-            if item.str("kind") == Some("user")
-                && let Some(at) = self.expected.iter().position(|(_, _, words)| squash(words) == squash(item.str("text").unwrap_or_default()))
-                && let Some((id, key, _)) = self.expected.remove(at)
-            {
-                item.set("id", id.as_str());
-                item.set("key", key.as_str());
-                item.remove("by");
-                // Sent, wherever it was on its way.
-                if self.out.front().is_some_and(|o| o.id == id) {
-                    self.next_out(Instant::now());
-                }
+    /// keeps its item. Read `anew`, the file says all of the conversation
+    /// again: only what is not as it was told is told, and what is no longer
+    /// in it is gone.
+    fn tell(&mut self, anew: bool) {
+        let mut items = self.said.take();
+        if anew {
+            items = once(items);
+        }
+        for item in items.iter_mut().filter(|item| item.str("kind") == Some("user")) {
+            self.ours(item);
+        }
+        if anew {
+            let there: HashSet<&str> = items.iter().filter_map(|item| item.str("id")).collect();
+            let gone: Vec<String> = self.known.keys().filter(|id| !there.contains(id.as_str())).cloned().collect();
+            self.known.retain(|id, _| there.contains(id.as_str()));
+            if !gone.is_empty() {
+                self.events.push(Event::Gone(gone));
             }
-            self.events.push(Event::Set(item));
+        }
+        for item in items {
+            let word = |key: &str| item.str(key).map(str::to_owned);
+            let far = (word("state"), word("end"));
+            let was = self.known.insert(word("id").unwrap_or_default(), far.clone());
+            if !anew || was != Some(far) {
+                self.events.push(Event::Set(item));
+            }
+        }
+    }
+
+    /// Whether the file's message `item` was sent from here: it is the one
+    /// the chat has then.
+    fn ours(&mut self, item: &mut J) {
+        let named = item.str("id").unwrap_or_default().to_owned();
+        if !self.sent.contains_key(&named) {
+            // One told before is none that is on its way.
+            if self.known.contains_key(&named) {
+                return;
+            }
+            let Some(sent) = self.expected.iter().position(|sent| sent.is(item)).and_then(|at| self.expected.remove(at)) else { return };
+            // Sent, wherever it was on its way.
+            if self.out.front().is_some_and(|out| out.id == sent.id) {
+                self.next_out(Instant::now());
+            }
+            self.sent.insert(named.clone(), sent);
+        }
+        if let Some(sent) = self.sent.get(&named) {
+            sent.name(item);
         }
     }
 
@@ -225,32 +374,46 @@ impl Follow {
     }
 
     fn tell_state(&mut self) {
-        let works = matches!(self.told.status.as_str(), "working" | "blocked");
-        let mut can = vec![J::from("queue"), J::from("steer"), J::from("shell")];
-        if works {
+        let mut can: Vec<J> = ["queue", "steer", "shell", open::BACK, "clear", "compact"].map(J::from).to_vec();
+        // How full the conversation is, and not what fills it.
+        if self.extension.counts(Instant::now()) {
+            can.push(J::from("room"));
+        }
+        if self.takes_pictures() {
+            can.insert(0, J::from("images"));
+        }
+        if self.works() {
             can.push(J::from("stop"));
         }
         let phase = match self.told.status.as_str() {
+            "working" if self.sums_up() => "compacting",
             "working" => "working",
             "blocked" => "asking",
             _ => "quiet",
         };
         let mut state = J::obj().with("follows", true).with("form", "chat").with("phase", phase).with("can", J::Arr(can));
-        let mut options = Vec::new();
-        if let Some(model) = &self.said.model {
-            let shown = model.rsplit('/').next().unwrap_or(model);
-            options.push(J::obj().with("id", "model").with("name", "Model").with("value", model.as_str()).with("shown", shown).with("locked", true).with("choices", J::Arr(Vec::new())));
-        }
-        if let Some(effort) = &self.said.effort {
-            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", effort.as_str()).with("shown", super::level_name(effort)).with("locked", true).with("choices", J::Arr(Vec::new())));
-        }
+        let options = self.options();
         if !options.is_empty() {
             state.set("options", J::Arr(options));
+        }
+        for (what, told) in [("context", super::room(&self.extension.state)), ("usage", super::took(&self.extension.state)), (open::BACK, self.no_way_back(Instant::now()))] {
+            state.set(what, told.unwrap_or(J::Null));
         }
         if state.text() != self.state.text() {
             self.state = state.clone();
             self.events.push(Event::State(state));
         }
+    }
+
+    /// Whether Pi sums up its conversation now.
+    fn sums_up(&self) -> bool {
+        self.told.status == "working" && self.told.message.trim() == COMPACTING
+    }
+
+    /// Why it did not, where its Status says that.
+    fn failed_to_sum_up(&self) -> Option<String> {
+        let why = self.told.message.trim();
+        (self.told.status == "error" && !why.is_empty()).then(|| uncompacted(why))
     }
 
     /// The Terminal's screen as it is now.
@@ -331,8 +494,16 @@ impl Follow {
     fn hear(&mut self, now: Instant) {
         match self.watch.hear(now) {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE),
-            Some(Ok(told)) => self.heard(told),
-            Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }),
+            Some(Ok(told)) => {
+                self.extension.unknown = None;
+                self.heard(told);
+            }
+            Some(Err(why)) if Watch::closed(&why) => self.end(CLOSED),
+            Some(Err(_)) if self.shows_more(now) => {}
+            Some(Err(_)) => {
+                self.began_there();
+                self.end(ELSEWHERE);
+            }
             // Only a Core out of reach for longer than an update takes ends
             // it: never one read that failed.
             None if self.watch.lost(now) => self.end(OUT_OF_REACH),
@@ -343,8 +514,11 @@ impl Follow {
     /// The Terminal, its conversation or its program is gone: what was not
     /// typed yet never is, and its messages say `why`.
     fn end(&mut self, why: &str) {
+        while let Some(wish) = self.wishes.pop_front() {
+            self.done(wish, Err(why.into()));
+        }
         while let Some(out) = self.out.pop_front() {
-            if out.step == Step::Lands {
+            if matches!(out.step, Step::Lands | Step::Given(_)) {
                 self.told_of(out.id, Event::Unsure);
             } else {
                 self.failed(out, why);
@@ -374,7 +548,7 @@ impl Follow {
             self.events.push(Event::Set(note));
             return;
         }
-        self.expected.retain(|(id, _, _)| *id != out.id);
+        self.expected.retain(|sent| sent.id != out.id);
         let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files)).with("key", out.key.as_str()).with("state", "failed").with("why", why);
         self.events.push(Event::Set(item));
     }
@@ -394,7 +568,8 @@ impl Follow {
         }
         let began = Instant::now();
         let (step, until) = (out.step, out.until);
-        if self.too_late(now) {
+        // What a client asked of Pi goes in alone, before it.
+        if step == Step::Waits && !self.wishes.is_empty() || self.too_late(now) {
             return;
         }
         // Held while it asks: the answer is the person's. Looked at again
@@ -402,6 +577,21 @@ impl Follow {
         if step == Step::Waits && self.told.status == "blocked" {
             self.out[0].at = self.again(self.watch.after(now), now);
             return;
+        }
+        if step == Step::Waits && self.goes_whole(&self.out[0].files) {
+            return self.give(now);
+        }
+        // Its pictures were to go the other way, and by their paths it would
+        // run as a command.
+        if step == Step::Waits && !self.out[0].id.is_empty() && super::runs(&self.out[0].words).is_some() {
+            if let Some(out) = self.out.pop_front() {
+                self.failed(out, RUNS);
+            }
+            return self.next_at(now);
+        }
+        // It would have said so by itself.
+        if matches!(step, Step::Given(_)) {
+            return self.given(Err("late".to_owned()), now);
         }
         // Stopped with Ctrl-Z, or behind another program, Pi leaves another
         // screen in view: whether it has the Terminal in front is asked as
@@ -438,6 +628,7 @@ impl Follow {
         };
         let draft = editor(&screen);
         match step {
+            Step::Given(_) => {}
             Step::Lands => {
                 // Taken once the prompt lets it go.
                 let id = self.out[0].id.clone();
@@ -528,6 +719,67 @@ impl Follow {
         }
     }
 
+    /// Whether a message with `files` goes to Pi through the extension, which
+    /// gives it its pictures whole: Pi's prompt takes words alone.
+    fn goes_whole(&self, files: &[J]) -> bool {
+        self.takes_pictures() && files.iter().any(whole)
+    }
+
+    /// Gives the extension the message at the head, unless Pi is stopped in
+    /// its shell or behind another program: then it waits as one typed does.
+    fn give(&mut self, now: Instant) {
+        let (began, pid) = (Instant::now(), self.told.pid);
+        match self.watch.front(|told| told.pid == pid) {
+            Wrote::Yes | Wrote::Older => {}
+            Wrote::Behind(_) => return self.behind(crate::wire::held(NAME, self.watch.terminal), worked(now, began)),
+            Wrote::Elsewhere => {
+                if let Some(out) = self.out.pop_front() {
+                    self.failed(out, ELSEWHERE);
+                }
+                return self.next_at(now);
+            }
+            Wrote::Not => {
+                let now = worked(now, began);
+                self.out[0].at = self.watch.soon(now);
+                return;
+            }
+        }
+        let out = &mut self.out[0];
+        let (pictures, others): (Vec<&J>, Vec<&J>) = out.files.iter().partition(|file| whole(file));
+        let words = typed(&out.text, others);
+        let of = |file: &J, key: &str| file.str(key).unwrap_or_default().to_owned();
+        let given = pictures.iter().map(|file| J::obj().with("path", of(file, "path")).with("type", of(file, "type"))).collect();
+        let named = pictures.iter().map(|file| Some(of(file, "name")).filter(|name| !name.is_empty()).unwrap_or_else(|| "Picture".into())).collect();
+        if let Some(n) = self.extension.line.ask(J::obj().with("do", "send").with("text", words.as_str()).with("pictures", J::Arr(given)), GIVEN) {
+            let until = worked(now, began) + GIVEN + STEP;
+            (out.step, out.until, out.at, out.behind) = (Step::Given(n), until, until, None);
+            if let Some(sent) = self.expected.iter_mut().find(|sent| sent.id == out.id) {
+                (sent.words, sent.pictures) = (words, named);
+            }
+        }
+    }
+
+    /// What the extension said of the message at the head.
+    fn given(&mut self, result: Result<J, String>, now: Instant) {
+        let why = match result {
+            Ok(_) => {
+                let id = self.out[0].id.clone();
+                self.told_of(id, Event::Sent);
+                return self.next_out(now);
+            }
+            Err(why) if why == "compacting" => {
+                (self.out[0].step, self.out[0].at) = (Step::Waits, now + SUMS_UP);
+                return;
+            }
+            Err(why) if why == "late" => "The Terminal did not take the message.".to_owned(),
+            Err(why) => format!("Pi did not take it: {why}"),
+        };
+        if let Some(out) = self.out.pop_front() {
+            self.failed(out, &why);
+        }
+        self.next_at(now);
+    }
+
     /// The one being typed is over: what the person typed meanwhile goes on,
     /// and the next is typed.
     fn next_at(&mut self, now: Instant) {
@@ -549,6 +801,40 @@ impl Follow {
             .with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
         self.events.push(Event::Set(note));
     }
+}
+
+/// Why a summary did not come to be.
+fn uncompacted(why: &str) -> String {
+    format!("It could not compact the conversation: {why}")
+}
+
+/// Of items as a whole conversation tells them, a step as it began and as it
+/// ended, each once, as it is in the end.
+fn once(items: Vec<J>) -> Vec<J> {
+    let (mut all, mut at): (Vec<J>, HashMap<String, usize>) = (Vec::with_capacity(items.len()), HashMap::new());
+    for item in items {
+        match at.get(item.str("id").unwrap_or_default()) {
+            Some(&at) => all[at] = item,
+            None => {
+                at.insert(item.str("id").unwrap_or_default().to_owned(), all.len());
+                all.push(item);
+            }
+        }
+    }
+    all
+}
+
+/// A message as it is typed into Pi's prompt: its words, and the paths of
+/// `files`, one a line.
+fn typed<'a>(text: &str, files: impl IntoIterator<Item = &'a J>) -> String {
+    let mut words: String = text.trim_end().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
+    for path in files.into_iter().filter_map(|file| file.str("path")) {
+        if !words.is_empty() {
+            words.push('\n');
+        }
+        words.push_str(path);
+    }
+    words
 }
 
 /// Words as they compare, whatever their spaces and line ends.
@@ -614,24 +900,39 @@ impl Driver for Follow {
     }
 
     fn clients(&mut self, count: usize) {
+        self.seen = count > 0;
         self.watch.clients(count);
+    }
+
+    fn fds(&self) -> Vec<RawFd> {
+        self.extension.line.fds()
+    }
+
+    fn ready(&mut self, fd: RawFd) {
+        for heard in self.extension.line.ready(fd) {
+            self.hears(heard, Instant::now());
+        }
     }
 
     fn wake(&self) -> Option<Instant> {
         if self.over {
             return Some(Instant::now());
         }
-        let typing = self.out.front().map(|o| o.at);
-        [Some(self.watch.wake()), typing].into_iter().flatten().min()
+        let typing = self.out.front().filter(|out| out.step != Step::Waits || self.wishes.is_empty()).map(|o| o.at);
+        [Some(self.watch.wake()), typing, self.extension.line.wake(), self.wish_wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
-        if self.watch.left(now) && self.out.is_empty() {
+        let busy = |this: &Self| !this.out.is_empty() || !this.wishes.is_empty();
+        if self.watch.left(now) && !busy(self) {
             self.over = true;
             return;
         }
+        self.extension.line.tick(now);
+        self.listed(now);
+        self.wish(now);
         self.typing(now);
-        if self.watch.due(now, !self.out.is_empty()) {
+        if self.watch.due(now, busy(self)) {
             self.hear(now);
         }
     }
@@ -643,31 +944,29 @@ impl Driver for Follow {
     /// Typed into the Terminal, one message at a time; the files as their
     /// paths. The turn is the file's.
     fn send(&mut self, message: &Message) -> Result<bool, String> {
-        let mut words: String = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
-        for path in message.files.iter().filter_map(|f| f.str("path")) {
-            if !words.is_empty() {
-                words.push('\n');
-            }
-            words.push_str(path);
-        }
+        let words = typed(message.text, message.files);
         // Pi's prompt runs all of what begins with `!`, and nothing typed
         // keeps that words there; a message is words, so Pi would run what
         // the person never asked to (a paste, a draft taken up, words handed
         // over, a message from the queue): refused. A command goes as one
         // typed after a `!` into the chat's empty field (`asks`).
-        if super::runs(&words).is_some() {
-            return Err("In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word.".into());
+        if super::runs(&words).is_some() && !self.goes_whole(message.files) {
+            return Err(RUNS.into());
         }
         let now = Instant::now();
-        self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
+        self.expected.push_back(Sent { id: message.id.to_owned(), key: message.key.to_owned(), words: words.clone(), pictures: Vec::new() });
         self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now, since: now, unsent: None, behind: None });
         Ok(false)
     }
 
     /// A line typed after a `!` into the chat's empty field (`shell`):
     /// typed into Pi's prompt with its `!`, as a person runs one there, once
-    /// Pi is quiet; `!!` keeps its output from the model.
-    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+    /// Pi is quiet; `!!` keeps its output from the model. Else what goes in
+    /// alone ([`asks`]).
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if matches!(what, "option" | "compact" | "set-up") {
+            return self.asked_for(key, what, request);
+        }
         if what != "shell" || request.flag("stop") {
             return Err(crate::chat::asked::NOT_HERE.into());
         }
@@ -690,7 +989,7 @@ impl Driver for Follow {
     fn withdraw(&mut self, id: &str) -> bool {
         let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks)) else { return false };
         self.out.remove(at);
-        self.expected.retain(|(expected, _, _)| expected != id);
+        self.expected.retain(|sent| sent.id != id);
         if at == 0 {
             self.next_at(Instant::now());
         }
@@ -725,6 +1024,32 @@ impl Driver for Follow {
 
     fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
         Err("Do it in the Terminal.".into())
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        home_of(self.told.pid)
+    }
+
+    fn opens(&self) -> bool {
+        true
+    }
+
+    fn may_open(&mut self, what: &Open) -> Result<(), Refusal> {
+        self.may_wish(what)
+    }
+
+    /// Goes back within Pi's own file, whose tree keeps both ways, so that
+    /// the conversation stays the one it is; a new one is another.
+    fn open(&mut self, what: Open) -> Result<(), Refusal> {
+        self.wish_open(&what)
+    }
+
+    fn went_back(&self) -> Option<bool> {
+        Some(matches!(self.said.moved, Some(Moved::Back(_))))
+    }
+
+    fn takes_a_moment(&self, what: &str) -> bool {
+        matches!(what, "option" | "compact")
     }
 }
 
@@ -761,7 +1086,7 @@ mod tests {
 mod line {
     use super::super::super::{Driver, Event};
     use super::super::super::watch::{Told, Watch};
-    use super::{Follow, Out, Step};
+    use super::{Follow, Line, Out, Step};
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
@@ -788,7 +1113,8 @@ mod line {
             }
         });
         let start = Instant::now();
-        let mut follow = Follow::new(Watch::stand_in(7, ours, start), told());
+        let nowhere = std::env::temp_dir().join(format!("ms-pi-line-{}/7.sock", std::process::id()));
+        let mut follow = Follow::with(Watch::stand_in(7, ours, start), told(), Line::at(nowhere, 4242));
         follow.clients(1);
         // Refused at its paste: Pi is stopped in its shell.
         let behind = Some((crate::wire::held("Pi", 7), start));

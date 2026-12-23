@@ -97,12 +97,14 @@ pub(super) fn readers(ms: &Moonship, id: &str) -> Vec<String> {
     String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect()
 }
 
-/// It ends at once, as with the computer or an update gone wrong.
+/// It ends at once, as with the computer or an update gone wrong. It has no
+/// name any more a moment before its socket closes, so that is waited for too.
 pub(super) fn killed(ms: &Moonship, id: &str) {
     for pid in readers(ms, id) {
         assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
     }
-    while !readers(ms, id).is_empty() {
+    let path = ms.dir.join(format!("run/chat/{id}.sock"));
+    while !readers(ms, id).is_empty() || UnixStream::connect(&path).is_ok() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -514,13 +516,13 @@ fn a_codex_that_does_not_come_to_show_the_copy_is_given_up_and_undo_is_there_sho
 }
 
 /// A person at the keyboard of a window: each key a write of its own.
-struct Keys {
+pub(super) struct Keys {
     core: UnixStream,
     terminal: u32,
 }
 
 impl Keys {
-    fn of(ms: &Moonship, id: &str) -> Keys {
+    pub(super) fn of(ms: &Moonship, id: &str) -> Keys {
         let core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
         core.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         Keys { core, terminal: id.parse().unwrap() }
@@ -541,7 +543,7 @@ impl Keys {
     }
 
     /// `words` and Return, letter by letter.
-    fn types(&mut self, words: &str) {
+    pub(super) fn types(&mut self, words: &str) {
         for letter in words.bytes().chain(*b"\r") {
             self.press(&[letter]);
             std::thread::sleep(Duration::from_millis(3));

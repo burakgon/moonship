@@ -20,7 +20,7 @@ const SLOW: &str = "The files did not answer in time. Try again.";
 
 /// What the panels ask by `do`: those the agent answers (`Driver::asks`),
 /// and those read from or written to its files here.
-pub const ASKED: [&str; 10] = ["look", "mcp", "shell", "remember", "forget", "new-agent", "review", "background", "thinking", "init"];
+pub const ASKED: [&str; 11] = ["look", "mcp", "shell", "remember", "forget", "new-agent", "review", "background", "thinking", "init", "set-up"];
 
 /// Whether `what` is one of them.
 pub fn ours(what: &str) -> bool {
