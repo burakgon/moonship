@@ -852,9 +852,12 @@ impl Follow {
     }
 }
 
+/// How the name of a message ends that is the words given with an answer.
+pub const WITH: &str = "-words";
+
 /// Words given with the answer to `ask`, as a message of the person's.
 pub fn said_with(ask: &J, words: &str, state: &str) -> J {
-    J::obj().with("id", format!("{}-words", ask.str("id").unwrap_or_default())).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", state)
+    J::obj().with("id", format!("{}{WITH}", ask.str("id").unwrap_or_default())).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", state)
 }
 
 impl Driver for Follow {

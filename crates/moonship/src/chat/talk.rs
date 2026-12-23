@@ -4,6 +4,7 @@
 //! holds the items since the last turn began and an index of the rest;
 //! older items are read from the journal when asked for.
 
+use super::drive::follow::{WITH, said_with};
 use super::drive::{Driver, ELSEWHERE, Event, Message};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
@@ -2014,7 +2015,7 @@ impl Talk {
         // what the agent did not get with it goes to it next.
         match words.filter(|_| !driver.follows()) {
             Some(words) if told => {
-                let mut said = crate::chat::drive::follow::said_with(&ask, words, "sent");
+                let mut said = said_with(&ask, words, "sent");
                 for (key, value) in [("turn", ask.str("turn")), ("by", who.inside.then_some(who.by.as_str()))] {
                     if let Some(value) = value {
                         said.set(key, value);
@@ -2067,15 +2068,15 @@ impl Talk {
     /// What a chat that followed a Terminal ends with of the person's that
     /// did not reach the agent, kept by `session` for the next chat of that
     /// conversation on this computer: each message it took that failed, or
-    /// still waited, as not sent with its words, and what it took in of a
-    /// chat before that is still not sent. One on its way (`sending`)
-    /// the driver ends first; one that may have gone (`unsure`) is in the
-    /// agent's own record if it did.
+    /// still waited, as not sent with its words, those given with an answer
+    /// too, and what it took in of a chat before that is still not sent. One
+    /// on its way (`sending`) the driver ends first; one that may have gone
+    /// (`unsure`) is in the agent's own record if it did.
     pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
         let items: Vec<J> = self
             .entries
             .iter()
-            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
+            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || e.id.ends_with(WITH) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
             // A scheduled task's words are its run's, never the person's to
             // send again: they go with this chat.
@@ -2090,6 +2091,11 @@ impl Talk {
                 };
                 item.remove("at");
                 item.remove("turn");
+                // Words with an answer go by what was asked, which the next
+                // chat may count the same way.
+                if let Some(id) = item.str("id").filter(|id| !id.starts_with(&self.own) && !self.taken.iter().any(|taken| taken == id)) {
+                    item.set("id", format!("{}{id}", self.own));
+                }
                 Some(item)
             })
             .collect();
@@ -2594,6 +2600,36 @@ mod tests {
         let (mut one, mut next) = (begin(), begin());
         let ids = [one.new_id(), one.new_id(), next.new_id(), next.new_id()];
         assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
+    }
+
+    /// Words given with an answer, as the notes on a plan with a yes, are a
+    /// message of the person's as any other: those that could not be typed
+    /// are there in the next chat, beside words of its own answers, however
+    /// often a chat ends with them.
+    #[test]
+    fn words_given_with_an_answer_that_did_not_go_are_there_in_the_next_chat() {
+        let begin = |name: &str| {
+            let mut talk = talk(&format!("with-an-answer-{name}"));
+            (talk.own, talk.head) = (format!("i{name}-"), J::obj().with("agent", "claude").with("session", "with-an-answer"));
+            talk
+        };
+        let with = |words: &str, state: &str| said_with(&J::obj().with("id", "ask-4-1"), words, state);
+        let shown = |talk: &Talk| talk.entries.iter().filter_map(|e| talk.item(&e.id)).map(|item| ["text", "state", "why"].map(|of| item.str(of).unwrap_or_default().to_owned())).collect::<Vec<_>>();
+        let notes = ["My notes on your plan.", "failed", "There is unsent text in the Terminal's own prompt."].map(str::to_owned);
+        let mut first = begin("1");
+        first.put(with(&notes[0], &notes[1]).with("why", notes[2].as_str()));
+        first.keep_unsent("with-an-answer").unwrap();
+        let of_its_own = ["And log it.", "sent", ""].map(str::to_owned);
+        for name in ["2", "3"] {
+            let mut next = begin(name);
+            next.put(with(&of_its_own[0], &of_its_own[1]));
+            next.take_unsent();
+            assert_eq!(shown(&next), [of_its_own.clone(), notes.clone()]);
+            next.put(with("And test it.", "sent"));
+            assert_eq!(shown(&next)[1], notes);
+            next.keep_unsent("with-an-answer").unwrap();
+            next.let_go_unsent();
+        }
     }
 
     /// Words a part of Moonship gives wait for the turn under way, also

@@ -1313,6 +1313,34 @@ fn what_was_typed_of_a_plan_and_did_not_go_goes_once_as_it_is_said_again() {
     }
 }
 
+/// Notes given with a yes are a message of their own once the plan is begun.
+/// Where the prompt takes none, as something is typed there and something is
+/// put aside already, the chat says so, and so does the next one: they are
+/// not lost with the one they were given in.
+#[test]
+fn notes_given_with_a_yes_that_could_not_be_typed_are_there_in_the_next_chat() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    // Its minute is a second.
+    let mut follower = Follower::start(&ms, &id, 1_000);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    plans(&ms, "short", SHORT);
+    ms.ok(&["write", &id, "\x15put aside\x13"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("draft stashed")));
+    ms.ok(&["write", &id, "plan short\r"]);
+    let (ask, _) = card(&mut client, "", "Start on this plan?");
+    let notes = format!(r"{NOTES}\n\n1. Line 3\n> 1. Write it\nWhere?");
+    let told = answers_as_one_types(&ms, &id, &mut client, &format!(r#"{{"do":"answer","ask":"{ask}","choice":"1","words":"{notes}"}}"#));
+    assert!(told.contains(r#""ok":true"#), "{told}\n{}", log(&ms));
+    let failed = |line: &str| line.contains(&notes) && line.contains(r#""state":"failed","why":"There is unsent text in the Terminal's own prompt.""#);
+    client.until(failed);
+    drop(client);
+    follower.ended(Duration::from_secs(20));
+    let (_client, first) = Client::reach(&ms, &id);
+    assert!(first.iter().any(|line| failed(line)), "{first:#?}");
+}
+
 /// A plan longer than the Terminal shows is answered from its card, too:
 /// whether that shows its end, or its beginning under what was said before.
 #[test]
