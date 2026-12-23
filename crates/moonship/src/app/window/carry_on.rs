@@ -232,14 +232,7 @@ impl Viewer {
         let Some(connection) = self.agent_picker.as_ref().map(|picker| picker.connection.clone()) else { return };
         let listed = self.bar_of(&connection).and_then(|bar| bar.projects.profiles.as_mut()?.iter_mut().find(|profile| profile.id == id));
         let Some(profile) = listed else { return };
-        let mut words = vec![];
-        for (key, own, value) in [("model", &mut profile.model, model), ("effort", &mut profile.effort, effort)] {
-            if own != value {
-                value.clone_into(own);
-                words.push(["set", id, key, value].map(str::to_owned).to_vec());
-            }
-        }
-        profile.just_set = true;
+        let words = profile.set_default(model, effort).to_vec();
         self.page_holds(id);
         self.tell_profiles(view, &connection, words);
         self.agent_picker_listed(view);

@@ -80,6 +80,17 @@ impl Profile {
     pub fn called(&self) -> &str {
         if self.name.is_empty() { self.agent.title() } else { &self.name }
     }
+
+    /// Sets its model and effort from this window: the words that tell its
+    /// computer. Both are told, also one that the list has so already: that
+    /// may have been read between two words told before, one of them taken
+    /// and the other on its way.
+    pub fn set_default(&mut self, model: &str, effort: &str) -> [Vec<String>; 2] {
+        model.clone_into(&mut self.model);
+        effort.clone_into(&mut self.effort);
+        self.just_set = true;
+        [("model", model), ("effort", effort)].map(|(key, value)| ["set", self.id.as_str(), key, value].map(str::to_owned).to_vec())
+    }
 }
 
 /// The hue of a colour's name, as `Theme::hue` takes it.
@@ -570,5 +581,13 @@ mod tests {
         // A copy of a chat names its account alone, and has the chat's.
         assert_eq!(start_word(&own, true), "chat:claude");
         assert_eq!(start_words(&Profile { just_set: true, ..work }, false, "", ""), ["agent:claude@work", "--model", ""]);
+    }
+
+    #[test]
+    fn a_default_made_here_is_told_whole_whatever_was_listed_last() {
+        // Listed as both were being taken from it: its model went already.
+        let mut work = profile("claude@work", "Claude Code · Work", "", "high");
+        assert_eq!(work.set_default("claude-haiku-5-5", "high"), [["set", "claude@work", "model", "claude-haiku-5-5"], ["set", "claude@work", "effort", "high"]]);
+        assert_eq!((work.model.as_str(), work.effort.as_str(), work.just_set), ("claude-haiku-5-5", "high", true));
     }
 }
