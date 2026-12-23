@@ -140,6 +140,14 @@ import XCTest
         await withCheckedContinuation { gone in question.dismiss(animated: false) { gone.resume() } }
     }
 
+    /// Presses an answer of the system's question and lets it go as the
+    /// system does. After `answer` it counts as shown for a moment longer
+    /// now and then, and the next that is asked right then does not come.
+    func press(_ words: String, of question: UIAlertController) throws {
+        let answer = try XCTUnwrap(question.actions.first { $0.title == words }, "\(question.actions.map(\.title))")
+        question.perform(Selector(("_dismissWithAction:")), with: answer)
+    }
+
     var over: UIViewController? { window.rootViewController?.presentedViewController }
     var scene: UIWindowScene? { window.windowScene }
     /// The sheet that is opened, or comes back, is there.

@@ -288,7 +288,7 @@ import XCTest
         try await stage.until("It cannot be the name") {
             (stage.over as? UIAlertController)?.actions.first { $0.title == rename }?.isEnabled == true
         }
-        try await stage.answer(XCTUnwrap(stage.over as? UIAlertController), rename)
+        try stage.press(rename, of: XCTUnwrap(stage.over as? UIAlertController))
         try await stage.until("It is called as before") { host.projects.catalog?.groups.first?.name == "WORK" }
         XCTAssertEqual(stage.computer.asked("groups"), [["groups", "rename", "work", "WORK"]])
 
