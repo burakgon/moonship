@@ -1922,7 +1922,7 @@ impl Viewer {
                 }
                 super::talk::Want::Changed(id, path) => self.open_changed_by(view, id, &path),
                 super::talk::Want::Show(path) => self.show_file(&path),
-                super::talk::Want::Changes => self.toggle_changes(view),
+                super::talk::Want::Changes => self.show_panel(view, sidebar::Panel::Changes),
                 super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
                 super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
                 super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),

@@ -298,6 +298,11 @@ impl Viewer {
             Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),
             Goal::Said(route, conversation, words) => self.go_to_said(view, route, conversation, &words),
             Goal::Setting(word) => self.show_setting(view, &word),
+            // Found, Changes only shows: its keys alone put it away again.
+            Goal::Command(Command::Review) => {
+                self.leave_pages(view);
+                self.show_panel(view, sidebar::Panel::Changes);
+            }
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));

@@ -242,7 +242,7 @@ impl Viewer {
             Outcome::SignIn(root) => self.sign_in_to_github(view, &root),
             Outcome::Changes => {
                 self.close_pulls_page(view);
-                self.toggle_changes(view);
+                self.show_panel(view, sidebar::Panel::Changes);
             }
         }
     }

@@ -1,8 +1,9 @@
 //! A thing opens in the same place wherever it is pressed: the pull request
 //! of a workspace in its own tab, from the card under a chat's name, the
 //! bell and the system's notification as from Changes; a file the agent
-//! changed on what changed in it, from that card as from Changes.
-use super::pull_page::{GH, at_github};
+//! changed on what changed in it, from that card as from Changes. And all
+//! that promises to show the changes only opens them.
+use super::pull_page::{GH, at_github, pulls_of_orbit};
 use super::talking::play;
 use super::*;
 
@@ -362,4 +363,65 @@ fn a_file_opens_what_changed_in_it_however_the_chat_names_it() {
         drop(app);
         host.ok(&["close", &chat]);
     }
+}
+
+/// Whether the panel stands open at Changes, once nothing is on its way.
+fn shows_changes(app: &mut App) -> bool {
+    app.still();
+    app.scene().contains("\nship panel ")
+}
+
+/// All that promises to show the changes leaves them in sight, whether the
+/// panel stands there already, shows the files or is put away. Its key
+/// alone opens and closes it.
+#[test]
+fn what_promises_to_show_the_changes_opens_them_and_never_puts_them_away() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    let ways: [Way<'_>; 4] = [
+        ("the turn's line", &|app, _| app.click("talk-changes i2")),
+        ("the card", &|app, _| press_in_card(app, &chat, " more Review Changes")),
+        ("/diff", &|app, _| {
+            app.click(&format!("talk-composer {chat}"));
+            app.ask("commit /diff");
+            app.ask("key down 24 0 0d 0d 0d");
+        }),
+        ("Search", &|app, _| {
+            app.search(">changes");
+            until(|| app.picks().iter().any(|row| row.starts_with("*Changes")));
+            app.ask("key down 24 0 0d 0d 0d");
+        }),
+    ];
+    for (name, press) in ways {
+        // In a wide window the panel stands beside the chat by itself.
+        assert!(shows_changes(&mut app), "before {name}: {}", app.scene());
+        press(&mut app, name);
+        assert!(shows_changes(&mut app), "{name} put them away: {}", app.scene());
+        // From the files.
+        app.click("button files");
+        see(&mut app, "\nfiles tree-more ");
+        press(&mut app, name);
+        assert!(shows_changes(&mut app), "{name} left the files: {}", app.scene());
+        // Put away by its key.
+        app.ask("command 67");
+        until(|| !app.scene().contains("\npanel right "));
+        press(&mut app, name);
+        assert!(shows_changes(&mut app), "{name} left them away: {}", app.scene());
+    }
+    app.ask("command 67");
+    assert!(!shows_changes(&mut app), "{}", app.scene());
+    app.ask("command 67");
+    assert!(shows_changes(&mut app), "{}", app.scene());
+}
+
+#[test]
+fn the_list_of_pull_requests_leads_to_the_changes_with_the_panel_open_already() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    assert!(shows_changes(&mut app), "{}", app.scene());
+    // Typed with nothing else to take it, it is a search.
+    app.ask("commit nothing of that name");
+    app.click("pulls empty-button Open a Pull Request from Changes");
+    until(|| !app.scene().contains("\npulls page "));
+    assert!(shows_changes(&mut app), "{}", app.scene());
 }
