@@ -269,7 +269,14 @@ private func line(_ json: String) -> [String: ChatValue] {
             line(
                 #"{"n":6,"state":{"phase":"quiet","context":{"used":-1,"of":1000},"usage":{"input":"many","output":2},"goOn":{"at":"soon"},"background":-4}}"#
             ))
-        #expect(chat.state?.context == nil && chat.state?.usage == nil && chat.state?.goOn == nil)
+        #expect(chat.state?.context == nil && chat.state?.goOn == nil)
+        #expect(chat.state?.usage?.input == nil && chat.state?.usage?.output == 2)
+        // An agent may tell what it cost alone, or nothing of it.
+        let costs = { (usage: String) in
+            ChatUsage(ChatValue((try? JSONSerialization.jsonObject(with: Data(usage.utf8))) as Any))
+        }
+        #expect(costs(#"{"cost":0.42}"#)?.cost == 0.42 && costs(#"{"cost":0.42}"#)?.input == nil)
+        #expect(costs("{}") == nil && costs(#"{"input":-1,"cost":"much"}"#) == nil)
         #expect(chat.state?.background == 0)
         // Another epoch: the draft goes with the rest.
         chat.apply(line(#"{"hello":1,"chat":"c","epoch":"e2"}"#))

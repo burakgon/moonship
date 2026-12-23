@@ -31,6 +31,8 @@ enum WorkPage: Hashable {
     case file(UUID)
     /// What a chat is and has used, at one of its parts.
     case about(ChatAboutPart?)
+    /// The sub-agents of a chat: those at work, and their types.
+    case agents
 
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
@@ -38,9 +40,27 @@ enum WorkPage: Hashable {
         case .changes: .changes
         case .pull: .pull
         case .folder: .files
-        case .about: .about
+        case .about, .agents: .about
         default: nil
         }
+    }
+}
+
+/// What was asked for of About where a wide screen's column shows it: one of
+/// its parts, or a page over it. Asked for once more, it is shown once more.
+struct AboutAsked: Hashable {
+    var terminal: TerminalID?
+    var page = WorkPage.about(nil)
+    private let id = UUID()
+
+    /// The part About opens at.
+    func part(of terminal: TerminalID) -> ChatAboutPart? {
+        if self.terminal == terminal, case .about(let part) = page { part } else { nil }
+    }
+
+    /// The page over it.
+    func over(_ terminal: TerminalID) -> WorkPage? {
+        if self.terminal == terminal, case .agents = page { page } else { nil }
     }
 }
 
@@ -89,7 +109,7 @@ extension Fleet {
         guard host.selected == terminal else { return }
         if pagesInColumn, let tool = page.tool {
             host.inspectorTool = tool
-            if case .about(let part) = page { host.aboutPart = part }
+            if tool == .about { host.aboutAsked = AboutAsked(terminal: terminal, page: page) }
             UserDefaults.standard.set(true, forKey: "wide-panel")
         } else {
             pages = [WorkRoute(page, terminal, on: host)]
@@ -103,7 +123,8 @@ extension Fleet {
 /// The pages open in the column of a wide screen, over what it shows.
 @MainActor @Observable
 final class ColumnPages {
-    var pages = [WorkRoute]()
+    var pages: [WorkRoute]
+    init(_ pages: [WorkRoute] = []) { self.pages = pages }
 }
 
 extension EnvironmentValues {
@@ -124,6 +145,12 @@ struct PageStack: DynamicProperty {
     func open(_ route: WorkRoute) {
         if let column { column.pages.append(route) } else { fleet.openPages.append(route) }
     }
+
+    /// It stands beside its session, not over it.
+    var beside: Bool { column != nil }
+
+    /// Whether a page is the one in front.
+    func shows(_ route: WorkRoute) -> Bool { (column?.pages ?? fleet.openPages).last == route }
 
     /// Leaves the page in front, once.
     func back(from route: WorkRoute) {
@@ -180,6 +207,7 @@ struct WorkPageView: View {
                 case .file(let id): FilePage(host: host, terminal: terminal, id: id)
                 case .about(let part):
                     ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: part)
+                case .agents: ChatAgentsPage(host: host, terminal: terminal, feed: terminal.chatFeed())
                 }
             } else {
                 ContentUnavailableView("This session is no longer available", systemImage: "apple.terminal")

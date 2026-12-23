@@ -16,6 +16,8 @@ import Testing
     /// name of its own each time it starts.
     private var program = ""
     private let follows: Bool
+    /// The agent whose chat it is, and the name it goes by.
+    private let agent: (id: String, name: String)
     private(set) var computer: ScriptedComputer
     /// What the chat was asked, in order.
     private(set) var asked = [[String: Any]]()
@@ -44,14 +46,19 @@ import Testing
     private var clock = 1
     private var window: UIWindow?
     private var before: UIWindow?
+    /// The page shown over the chat, where a test shows one: what is looked
+    /// for is on it, not under it.
+    private weak var page: UIViewController?
+    private var sight: UIView? { page?.view ?? window }
 
     var feed: ChatFeed { terminal.chatFeed() }
     /// The words this phone keeps for the conversation.
     var kept: String { UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? "" }
 
     /// `follows`: the conversation goes on in the Terminal's own program.
-    init(follows: Bool = false) async throws {
+    init(follows: Bool = false, agent: (id: String, name: String) = ("claude", "Claude Code")) async throws {
         self.follows = follows
+        self.agent = agent
         computer = try await ScriptedComputer([:])
         host = computer.host
         terminal = Terminal(id: 5, host: host)
@@ -72,7 +79,7 @@ import Testing
         computer.chats[5] =
             [
                 line([
-                    "hello": 1, "chat": program, "epoch": program, "agent": "claude", "name": "Claude Code",
+                    "hello": 1, "chat": program, "epoch": program, "agent": agent.id, "name": agent.name,
                     "folder": "/shop",
                 ])
             ]
@@ -382,20 +389,20 @@ import Testing
     /// Whether a control of that name is in sight.
     func shows(_ id: String) -> Bool {
         Self.heard
-        return Self.element(in: window) { Self.name(of: $0) == id } != nil
+        return Self.element(in: sight) { Self.name(of: $0) == id } != nil
     }
 
     /// What a control says of itself.
     func label(_ id: String) -> String? {
         Self.heard
-        return Self.element(in: window) { Self.name(of: $0) == id }?.accessibilityLabel
+        return Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityLabel
     }
 
     /// Whether the window says these words to VoiceOver, by themselves or
     /// among others.
     func reads(_ words: String) -> Bool {
         Self.heard
-        return Self.element(in: window) { $0.accessibilityLabel?.contains(words) == true } != nil
+        return Self.element(in: sight) { $0.accessibilityLabel?.contains(words) == true } != nil
     }
 
     /// The same for one that has only what VoiceOver says of it.
@@ -407,7 +414,7 @@ import Testing
         Self.heard
         var control: NSObject?
         for _ in 0..<1_000 {
-            control = Self.element(in: window, meant)
+            control = Self.element(in: sight, meant)
             if control?.accessibilityTraits.contains(.notEnabled) == false { break }
             control = nil
             try await Task.sleep(for: .milliseconds(4))
@@ -445,7 +452,7 @@ import Testing
 
     private var names: String {
         var found = [String]()
-        _ = Self.element(in: window) {
+        _ = Self.element(in: sight) {
             found.append("\(type(of: $0))" + (Self.name(of: $0).map { " " + $0 } ?? ""))
             return false
         }
@@ -460,6 +467,43 @@ import Testing
             unsafeBitCast(set, to: (@convention(c) (Int32) -> Void).self)(1)
         }
     }()
+
+    /// Shows a page of the chat over it, with what the window tells its
+    /// pages, in place of the one shown before.
+    func show(_ page: some View) async throws {
+        window?.rootViewController?.dismiss(animated: false)
+        try await until { self.window?.rootViewController?.presentedViewController == nil }
+        let page = NavigationStack { page.opensWorkPages() }
+            .environment(fleet).environment(Preferences.shared).environment(\.theme, .dark)
+        let shown = UIHostingController(rootView: page)
+        window?.rootViewController?.present(shown, animated: false)
+        self.page = shown
+        try await until { !shown.isBeingPresented }
+    }
+
+    /// The page shown over the chat is left.
+    func leavePage() async throws {
+        window?.rootViewController?.dismiss(animated: false)
+        try await until { self.window?.rootViewController?.presentedViewController == nil }
+        page = nil
+    }
+
+    /// How far into the words the caret stands, where the keyboard writes.
+    var caret: Int? {
+        func writing(in view: UIView) -> UITextInput? {
+            if view.isFirstResponder { return view as? UITextInput }
+            for inner in view.subviews { if let found = writing(in: inner) { return found } }
+            return nil
+        }
+        guard let input = sight.flatMap(writing), let at = input.selectedTextRange?.end else { return nil }
+        return input.offset(from: input.beginningOfDocument, to: at)
+    }
+
+    /// Whether a control of that name is there and takes a press.
+    func takes(_ id: String) -> Bool {
+        Self.heard
+        return Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityTraits.contains(.notEnabled) == false
+    }
 
     /// Another tab is in front: the chat's view goes, as a pane lets it go.
     func leave() async throws {

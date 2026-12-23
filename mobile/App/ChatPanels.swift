@@ -3,16 +3,16 @@ import SwiftUI
 import UIKit
 
 /// The agent's own panels a phone opens: from `/` and from the chat's menu.
-/// Memory files, permissions, sub-agents and the review stay on the window
-/// in 0.29.
+/// Memory files, permissions and the review stay on the window.
 enum ChatPanel: String, Identifiable, CaseIterable {
-    case status, context, mcp, todos
+    case status, context, agents, mcp, todos
     var id: Self { self }
 
     var title: LocalizedStringKey {
         switch self {
         case .status: "Status"
         case .context: "Context"
+        case .agents: "Sub-agents"
         case .mcp: "MCP Servers"
         case .todos: "To-dos"
         }
@@ -22,6 +22,7 @@ enum ChatPanel: String, Identifiable, CaseIterable {
         switch self {
         case .status: "info.circle"
         case .context: "chart.bar.doc.horizontal"
+        case .agents: "sparkle"
         case .mcp: "puzzlepiece.extension"
         case .todos: "checklist"
         }
@@ -34,7 +35,8 @@ enum ChatPanel: String, Identifiable, CaseIterable {
         return allCases.filter { panel in
             switch panel {
             case .status: can.contains("status")
-            case .context: can.contains("context")
+            case .context: feed.tellsContext
+            case .agents: can.contains("agents")
             case .mcp: can.contains("mcp")
             case .todos: feed.items.contains { $0.kind == "plan" } || ["claude", "codex"].contains(feed.hello?.agent ?? "")
             }
@@ -51,7 +53,6 @@ struct ChatPanelLook: View {
     @State private var busy: Set<String> = []
     /// The servers whose tools are open.
     @State private var shown: Set<String> = []
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         List {
@@ -63,9 +64,9 @@ struct ChatPanelLook: View {
             } else if let told {
                 switch panel {
                 case .status: status(told)
-                case .context: context(told)
                 case .mcp: servers(told)
-                case .todos: EmptyView()
+                // Each has a page of its own.
+                case .context, .agents, .todos: EmptyView()
                 }
             } else {
                 HStack(spacing: 10) {
@@ -135,79 +136,10 @@ struct ChatPanelLook: View {
             if let usage = feed.state?.usage {
                 row(
                     String(localized: "Used"),
-                    ([usage.cost.map(ChatCount.cost)].compactMap { $0 } + [ChatCount.used(usage)]).joined(
-                        separator: " · "))
+                    [usage.cost.map(ChatCount.cost), ChatCount.used(usage)].compactMap { $0 }.joined(separator: " · "))
             }
         } header: {
             CardTitle("Now")
-        }
-    }
-
-    // MARK: Context
-
-    @ViewBuilder private func context(_ told: ChatValue) -> some View {
-        let used = told["used"]?.number ?? 0
-        let of = told["of"]?.number ?? 0
-        if of <= 0 {
-            Text("\(feed.agentName) has not said how much this conversation holds yet: send a message first.")
-                .foregroundStyle(Ink.secondary)
-        } else {
-            let kinds = (told["kinds"]?.array ?? []).prefix(40).filter {
-                ($0["tokens"]?.number ?? 0) > 0 && $0["name"]?.string?.lowercased() != "free space"
-            }
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: ChatCount.fullness(used: used, of: of)).monospacedDigit()
-                    ChatMeter(
-                        parts: kinds.filter { $0["later"]?.bool != true }.map { ($0["tokens"]?.number ?? 0) / of })
-                    if let at = told["compacts"]?.number {
-                        Text("Compacts by itself at \(ChatCount.tokens(at))").font(.footnote).foregroundStyle(
-                            Ink.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-                ForEach(Array(kinds.enumerated()), id: \.offset) { n, kind in
-                    let tokens = kind["tokens"]?.number ?? 0
-                    let later = kind["later"]?.bool == true
-                    HStack(spacing: 10) {
-                        Circle().fill(later ? Ink.tertiary : ChatMeter.ink(n)).frame(width: 9, height: 9)
-                        FactRow(value: "\(ChatCount.tokens(tokens)) · \(Int((tokens / of * 100).rounded()))%") {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: kind["name"]?.string ?? "")
-                                if later {
-                                    Text("Loaded when it is used").font(.footnote).foregroundStyle(Ink.secondary)
-                                }
-                            }
-                        }
-                        .monospacedDigit()
-                    }
-                }
-                let free = max(0, of - used)
-                FactRow(value: "\(ChatCount.tokens(free)) · \(Int((free / of * 100).rounded()))%") { Text("Free") }
-                    .monospacedDigit()
-            }
-            let files = (told["files"]?.array ?? []).prefix(60)
-            if !files.isEmpty {
-                Section {
-                    ForEach(Array(files.enumerated()), id: \.offset) { _, file in
-                        let name = file["shown"]?.string ?? file["path"]?.string ?? ""
-                        FactRow(value: ChatCount.tokens(file["tokens"]?.number ?? 0)) {
-                            Text(verbatim: name).font(.callout.monospaced())
-                                .lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
-                        }
-                    }
-                } header: {
-                    CardTitle("Memory files in it")
-                }
-            }
-            if feed.state?.can.contains("compact") == true {
-                Section {
-                    Button("Compact") { feed.ask(["do": "compact"]) }
-                } footer: {
-                    Text("Compact sums the conversation up, to free its room for what comes.")
-                        .foregroundStyle(Ink.secondary)
-                }
-            }
         }
     }
 
@@ -328,30 +260,6 @@ struct ChatPanelLook: View {
     }
 }
 
-/// A bar of what fills the conversation, a colour by kind.
-struct ChatMeter: View {
-    let parts: [Double]
-
-    static func ink(_ n: Int) -> Color {
-        [Ink.working, Color.purple, Color.teal, Ink.waiting, Color.pink, Ink.done][n % 6]
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            HStack(spacing: 1) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { n, part in
-                    Self.ink(n).frame(width: max(2, geometry.size.width * min(1, max(0, part))))
-                }
-                Spacer(minLength: 0)
-            }
-            .background(Ink.tertiary.opacity(0.25))
-            .clipShape(.capsule)
-        }
-        .frame(height: 8)
-        .accessibilityHidden(true)
-    }
-}
-
 /// What the chat's menu holds, over the tab's own: the card about it, its
 /// panels, how much a chat shows, and going on from it.
 struct ChatMenuItems: View {
@@ -425,7 +333,8 @@ struct ChatSheets: ViewModifier {
             .onChange(of: feed.sheet, initial: true) { _, sheet in
                 guard let sheet, sheet.page else { return }
                 feed.sheet = nil
-                fleet.open(.about(ChatAboutPart(sheet)), of: terminal.id, on: host)
+                let page: WorkPage = sheet == .panel(.agents) ? .agents : .about(ChatAboutPart(sheet))
+                fleet.open(page, of: terminal.id, on: host)
             }
     }
 }

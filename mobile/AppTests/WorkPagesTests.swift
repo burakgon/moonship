@@ -67,9 +67,16 @@ import Testing
         fleet.pagesInColumn = true
         fleet.open(.pull, of: ids[0], on: host)
         #expect(fleet.openPages.isEmpty && host.inspectorTool == .pull && UserDefaults.standard.bool(forKey: "wide-panel"))
-        // A chat's About too, at the part asked for.
+        // A chat's About too, at the part asked for; no other session's.
         fleet.open(.about(.context), of: ids[0], on: host)
-        #expect(fleet.openPages.isEmpty && host.inspectorTool == .about && host.aboutPart == .context)
+        #expect(fleet.openPages.isEmpty && host.inspectorTool == .about)
+        #expect(host.aboutAsked.part(of: ids[0]) == .context && host.aboutAsked.part(of: ids[1]) == nil)
+        // Its sub-agents stand over it there, also as they are asked for once more.
+        fleet.open(.agents, of: ids[0], on: host)
+        let asked = host.aboutAsked
+        #expect(fleet.openPages.isEmpty && asked.over(ids[0]) == .agents && asked.over(ids[1]) == nil)
+        fleet.open(.agents, of: ids[0], on: host)
+        #expect(host.aboutAsked != asked && host.aboutAsked.over(ids[0]) == .agents)
         fleet.open(.notes, of: ids[0], on: host)
         #expect(fleet.openPages.map(\.page) == [.notes] && host.inspectorTool == .about)
     }

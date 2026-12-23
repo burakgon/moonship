@@ -141,6 +141,15 @@ hepsini geri getirir. Kendi terminalinde çalışan bir ajan da bunu yapar ve
 terminalinde görünür. Yapamadığında alanın üstündeki satır nedenini söyler,
 yanında terminaline götüren bir düğme olur.
 
+**Bağlam**, sohbetin Eylemler menüsündeki Paneller’den ya da `/context` ile
+açılır: bunu bildiren her ajanda konuşmanın ne kadar dolu olduğunu, ajan
+söylüyorsa neyin doldurduğunu da gösterir. **Alt Ajanlar** şu an çalışanları,
+her birini durduran düğmesiyle, sonra ajanın burada iş verebileceği türleri
+listeler: **Aç** türün dosyasını gösterir, **Kullan** adını alana yazar,
+**Yeni Alt Ajan** projede bir tane oluşturur. Yanıttan sonra çalışmayı
+sürdürürlerse alanın üstündeki satır kaç tane olduklarını söyler. Şu an
+seçilemeyen bir model ya da mod soluk durur ve nedenini söyler.
+
 Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
 resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
 **Büyüt** düğmesine dokununca bütün ekranda açılır, iki parmakla yaklaşır,

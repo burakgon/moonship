@@ -171,6 +171,20 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == copy ]]; then
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/copy-chat.jsonl")
     fixture rename "$played" "Copying"
 fi
+# MS_TEST_CHAT_PLAY=helpers: a Codex whose sub-agents work on after its
+# answer, with a type of the project's own; and a Claude Code whose choices
+# cannot all be made.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == helpers ]]; then
+    mkdir -p .codex/agents
+    printf 'name = "reviewer"\ndescription = "Reads a change for faults before it is committed"\ndeveloper_instructions = """\nLook for what breaks.\n"""\n' \
+        >.codex/agents/reviewer.toml
+    python3 -I "$round_chat" helpers "$MS_TEST_DIR/helpers.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/helpers.jsonl")
+    fixture rename "$played" "Retry tests"
+    python3 -I "$round_chat" shut "$MS_TEST_DIR/shut.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/shut.jsonl")
+    fixture rename "$played" "Cover screen"
+fi
 # MS_TEST_SCENE=list: the scene of the window's pictures of 0.24, in place of
 # the three tabs: orbit with four agents in its tabs and a shell, a task with
 # two Helpers and one that failed; atlas with a task done; notes, a folder

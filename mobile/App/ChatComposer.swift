@@ -340,14 +340,16 @@ struct ChatComposer<Over: View>: View {
             goesOn = terminal.chatKeyboard != nil
             if focused.wrappedValue { goOn() }
         }
+        .onChange(of: feed.goesOn) { if $1 { goesOn = true } }
         .onChange(of: focused.wrappedValue) { _, active in if active { goOn() } }
     }
 
-    /// Made anew as the Duo folds, or as new work is left, the field has its
-    /// caret after the first letter, and what is typed next would go in
-    /// there: it goes to the end of the words. It is taken away from there
-    /// first, because one the field believes to have already is not set; and
-    /// not once a page has put the keyboard down, which would bring it up.
+    /// Made anew as the Duo folds, or as new work is left, or given words by
+    /// a page, the field has its caret after the first letter, and what is
+    /// typed next would go in there: it goes to the end of the words. It is
+    /// taken away from there first, because one the field believes to have
+    /// already is not set; and not once a page has put the keyboard down,
+    /// which would bring it up.
     private func goOn() {
         guard goesOn else { return }
         goesOn = false
@@ -481,37 +483,55 @@ struct ChatComposer<Over: View>: View {
 
     @ViewBuilder private var whoMenu: some View {
         if let access {
-            Picker(selection: modeChoice(access)) {
-                ForEach(access.choices.filter { $0.kind == "ask" || $0.kind == "edits" }) { choice in
-                    Text(verbatim: choice.name).tag(choice.id)
-                }
-                if let plan = access.plan { Text("Plan First").tag(plan.id) }
-                ForEach(access.choices.filter { $0.kind == "auto" || $0.kind == "full" }) { choice in
-                    Text(verbatim: choice.name).tag(choice.id)
-                }
-            } label: {
-                Text("Mode")
+            modes(access.items, modeChoice(access), locked: access.locked, why: access.why)
+        } else if let mode = ChatStart.option(feed.state, "mode") {
+            if !ChatStart.choices(mode).isEmpty {
+                modes(
+                    ChatStart.choices(mode), optionChoice("mode", mode), locked: ChatStart.locked(mode),
+                    why: ChatStart.why(mode))
+            } else if let why = ChatStart.why(mode) {
+                shut("Mode", why)
             }
-            .disabled(access.locked)
-        } else if let mode = ChatStart.option(feed.state, "mode"), !ChatStart.choices(mode).isEmpty {
-            Picker(selection: optionChoice("mode", mode)) {
-                ForEach(ChatStart.choices(mode)) { Text(verbatim: $0.title).tag($0.id) }
-            } label: {
-                Text("Mode")
-            }
-            .disabled(mode["locked"]?.bool == true)
         }
-        if let model = ChatStart.option(feed.state, "model"), !ChatStart.choices(model).isEmpty {
-            Picker(selection: optionChoice("model", model)) {
-                ForEach(ChatStart.choices(model)) { Text(verbatim: $0.title).tag($0.id) }
-            } label: {
-                Text("Model")
+        if let model = ChatStart.option(feed.state, "model") {
+            let choices = ChatStart.choices(model)
+            if let why = ChatStart.why(model) {
+                shut("Model", why)
+            } else if ChatStart.locked(model), !choices.isEmpty {
+                shut("Model", ChatStart.shown(model))
+            } else if !choices.isEmpty {
+                Menu {
+                    ChoiceItems(choices: choices, selection: optionChoice("model", model))
+                } label: {
+                    Text("Model")
+                    Text(verbatim: ChatStart.shown(model))
+                }
             }
-            .pickerStyle(.menu)
-            .disabled(model["locked"]?.bool == true)
         }
         if access != nil {
             Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
+        }
+    }
+
+    /// An option none of whose choices can be made now, and why, or the one
+    /// in force: a menu in a menu stays bright, whatever is said of it.
+    private func shut(_ name: LocalizedStringKey, _ words: String) -> some View {
+        Button {
+        } label: {
+            Text(name)
+            Text(verbatim: words)
+        }
+        .disabled(true)
+    }
+
+    /// The modes in the menu; over them why none can be chosen now.
+    private func modes(
+        _ choices: [MenuChoice], _ selection: Binding<String>, locked: Bool, why: String?
+    ) -> some View {
+        Section {
+            ChoiceItems(choices: choices, selection: selection).disabled(locked)
+        } header: {
+            if let why { Text(verbatim: why) }
         }
     }
 
@@ -543,7 +563,7 @@ struct ChatComposer<Over: View>: View {
         Binding(
             get: { option["value"]?.string ?? "" },
             set: { value in
-                guard option["locked"]?.bool != true else { return }
+                guard !ChatStart.locked(option) else { return }
                 feed.ask(["do": "option", "id": id, "value": value])
             })
     }
@@ -701,6 +721,11 @@ struct ChatComposer<Over: View>: View {
         let after = asked || feed.asked != nil
         if attached.isEmpty, feed.extras.empty, let (slash, rest) = ChatSlash.typed(words, feed: feed) {
             choose(slash, words: rest, after: after)
+            return
+        }
+        // The words stay: they may be meant as they are, with more to them.
+        if attached.isEmpty, feed.extras.empty, let none = ChatSlash.none(words, feed: feed) {
+            feed.problemWithSend = none
             return
         }
         // Words begun under a card are its answer: an approval's no, as its

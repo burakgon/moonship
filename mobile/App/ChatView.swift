@@ -35,12 +35,13 @@ struct ChatView: View {
 
     /// What claims the plane over the field, the highest first: the
     /// connection, then a card (a question no longer told stays in sight a
-    /// moment, 0.31), then the step the agent is on. Idle, nothing.
+    /// moment, 0.31), then the step the agent is on, or the sub-agents that
+    /// work on after its answer. Idle, nothing.
     private var layer: ChatPlaneLayer? {
         if !host.online { return .net }
         if asked != nil || feed.lingering != nil { return .card }
         if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
-        return working || feed.goingWords != nil ? .step : nil
+        return working || feed.goingWords != nil || !feed.helpers.isEmpty ? .step : nil
     }
 
     var body: some View {
@@ -122,6 +123,12 @@ struct ChatView: View {
             composing = false
             terminal.chatKeyboard = nil
         }
+        // But for words it put into the field: it asks once it is away.
+        .onChange(of: feed.goesOn) {
+            guard $1 else { return }
+            feed.goesOn = false
+            if inFront && !fleet.covered { composing = true }
+        }
         // A card that comes while nothing is written opens whole: the
         // keyboard goes down. Words being written keep it up, the card folded.
         .onChange(of: feed.state?.asks.first) {
@@ -200,7 +207,7 @@ struct ChatView: View {
             if let going = feed.goingWords {
                 StepLine(step: Text(going)).accessibilityIdentifier("chat-going")
             } else {
-                ChatStepLine(feed: feed) {
+                ChatStepLine(feed: feed, working: working) {
                     feed.sheet = !feed.running.isEmpty ? .running : feed.plan != nil ? .panel(.todos) : .about
                 }
             }

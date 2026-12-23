@@ -21,9 +21,27 @@ enum ChatStart {
     /// The choices of an option, as the chat names them.
     static func choices(_ option: ChatValue?) -> [MenuChoice] {
         (option?["choices"]?.array ?? []).compactMap { choice in
-            choice["id"]?.string.map { MenuChoice(id: $0, title: ChatWords.local(choice["name"]?.string ?? $0)) }
+            choice["id"]?.string.map {
+                MenuChoice(id: $0, title: ChatWords.local(choice["name"]?.string ?? $0), why: why(choice))
+            }
         }
     }
+
+    /// What an option says now: its own words, or Default where it is the
+    /// agent's own.
+    static func shown(_ option: ChatValue?) -> String {
+        let words = option.flatMap { $0["shown"]?.string ?? $0["value"]?.string } ?? ""
+        return words.isEmpty ? String(localized: "Default") : ChatWords.local(words)
+    }
+
+    /// Why an option, or one of its choices, cannot be chosen now, where the
+    /// chat says it.
+    static func why(_ told: ChatValue?) -> String? {
+        told?["why"]?.string.flatMap { $0.isEmpty ? nil : ChatWords.sentences($0) }
+    }
+
+    /// An option that takes no choice now.
+    static func locked(_ option: ChatValue?) -> Bool { option?["locked"]?.bool == true || why(option) != nil }
 }
 
 /// The third form of the picker, from a chat's chip: the account as its
@@ -52,12 +70,13 @@ struct ChatStartsWith: View {
                         StartsWithRows(
                             models: ChatStart.choices(model),
                             model: choosing("model", model),
-                            modelValue: shown(model),
+                            modelValue: ChatStart.shown(model),
                             efforts: effort == nil ? [] : ChatStart.choices(effort),
                             effort: choosing("effort", effort),
-                            effortValue: shown(effort),
-                            modelLocked: model?["locked"]?.bool == true || model == nil,
-                            effortLocked: effort?["locked"]?.bool == true,
+                            effortValue: ChatStart.shown(effort),
+                            modelLocked: ChatStart.locked(model) || model == nil,
+                            effortLocked: ChatStart.locked(effort),
+                            modelWhy: ChatStart.why(model), effortWhy: ChatStart.why(effort),
                             identifiers: ("chat-start-model", "chat-start-effort"))
                     }
                     if host.agentProfiles != nil {
@@ -83,21 +102,14 @@ struct ChatStartsWith: View {
         }
     }
 
-    /// What an option says now: its own words, or Default where it is the
-    /// agent's own.
-    private func shown(_ option: ChatValue?) -> String {
-        let words = option.flatMap { $0["shown"]?.string ?? $0["value"]?.string } ?? ""
-        return words.isEmpty ? String(localized: "Default") : ChatWords.local(words)
-    }
-
-    /// A choice goes to the chat at once, as the app's sheet of options sends
-    /// it; the row shows it once the chat says so.
-    private func choosing(_ id: String, _ option: ChatValue?) -> Binding<String> {
+    /// A choice goes to the chat at once; the row shows it once the chat says
+    /// so. Why one was not taken stands over the field.
+    func choosing(_ id: String, _ option: ChatValue?) -> Binding<String> {
         Binding(
             get: { option?["value"]?.string ?? "" },
             set: { value in
-                guard option?["locked"]?.bool != true else { return }
-                Task { try? await feed.session.request(["do": "option", "id": id, "value": value]) }
+                guard !ChatStart.locked(option) else { return }
+                feed.ask(["do": "option", "id": id, "value": value])
             })
     }
 }

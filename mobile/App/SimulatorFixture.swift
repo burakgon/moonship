@@ -369,7 +369,7 @@
                 case "rename": rename(id, on: host)
                 case "close": panel = .close(host.id, id)
                 case "copy": panel = .copyMode(host.id, id)
-                case "about", "context", "running", "todos", "mcp", "continue", "access", "shows":
+                case "about", "context", "agents", "running", "todos", "mcp", "continue", "access", "shows":
                     // A chat's About, pushed over it, at its top or at one of
                     // its parts; or a sheet over the chat.
                     guard let terminal = host.terminals[id], terminal.showsChatView else { return "no chat in front" }

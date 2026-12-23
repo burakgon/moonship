@@ -4,7 +4,7 @@ import SwiftUI
 /// Counts of tokens as the window writes them: 412K, 1.8M.
 enum ChatCount {
     static func tokens(_ count: Double) -> String {
-        guard count.isFinite, count >= 0 else { return "0" }
+        guard count.isFinite, count >= 0, count < 1e15 else { return "0" }
         if count >= 999_500 {
             let tenths = (count / 100_000).rounded()
             return tenths.truncatingRemainder(dividingBy: 10) == 0
@@ -13,12 +13,23 @@ enum ChatCount {
         return count >= 1000 ? "\(Int((count / 1000).rounded()))K" : "\(Int(count))"
     }
 
-    /// "1.8M in · 1.6M cached · 92K out".
-    static func used(_ usage: ChatUsage) -> String {
-        var parts = [String(localized: "\(tokens(usage.input)) in")]
-        if usage.cached > 0 { parts.append(String(localized: "\(tokens(usage.cached)) cached")) }
-        parts.append(String(localized: "\(tokens(usage.output)) out"))
-        return parts.joined(separator: " · ")
+    /// "1.8M in · 1.6M cached · 92K out", of those the agent tells; none of
+    /// one that tells no tokens.
+    static func used(_ usage: ChatUsage) -> String? {
+        var parts = [String]()
+        if let input = usage.input, input > 0 { parts.append(String(localized: "\(tokens(input)) in")) }
+        if let cached = usage.cached, cached > 0 { parts.append(String(localized: "\(tokens(cached)) cached")) }
+        if let output = usage.output, output > 0 { parts.append(String(localized: "\(tokens(output)) out")) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A part of a conversation's room, `of` more than nothing: "48K · 18%".
+    static func share(_ count: Double, of: Double) -> String {
+        "\(tokens(count)) · " + (Double(percent(count, of: of)) / 100).formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    private static func percent(_ count: Double, of: Double) -> Int {
+        Int(min(9_999, max(0, count / of * 100)).rounded())
     }
 
     static func cost(_ dollars: Double) -> String {
@@ -27,7 +38,7 @@ enum ChatCount {
 
     /// How full a conversation is: "84K of 1M tokens · 8%".
     static func fullness(used: Double, of: Double) -> String {
-        String(localized: "\(tokens(used)) of \(tokens(of)) tokens · \(Int((used / of * 100).rounded()))%")
+        String(localized: "\(tokens(used)) of \(tokens(of)) tokens · \(percent(used, of: of))%")
     }
 }
 
@@ -82,20 +93,24 @@ struct ChatLiveTail: View {
     }
 }
 
-/// Stops one step that goes on by itself, the conversation going on.
+/// Stops one step that goes on by itself, the conversation going on. Why it
+/// did not is said by the row it stands in, where that takes it, else over
+/// the field.
 struct ChatStopStep: View {
     let item: ChatItem
     let feed: ChatFeed
+    var refused: Binding<String?>? = nil
     @State private var asked = false
 
     var body: some View {
         Button {
             asked = true
+            refused?.wrappedValue = nil
             Task {
                 do {
                     try await feed.session.request(["do": "act", "id": item.id, "action": "stop"])
                 } catch ChatFailure.refused(let words) {
-                    feed.problemWithSend = words
+                    if let refused { refused.wrappedValue = words } else { feed.problemWithSend = words }
                     asked = false
                 } catch { asked = false }
             }
@@ -115,25 +130,38 @@ struct ChatStopStep: View {
 }
 
 extension ChatFeed {
-    /// The steps that go on by themselves: sub-agents and commands in the
-    /// background, oldest first.
+    /// What goes on by itself, oldest first: sub-agents at work and commands
+    /// in the background. What a sub-agent does is in its own step.
     var running: [ChatItem] {
-        items.filter { $0.kind == "step" && $0.state == "doing" && $0["background"]?.bool == true }
+        items.filter {
+            $0.kind == "step" && $0.state == "doing" && $0["in"] == nil
+                && ($0["background"]?.bool == true || $0["verb"]?.string == "agent")
+        }
     }
+
+    /// The sub-agents at work.
+    var helpers: [ChatItem] { running.filter { $0["verb"]?.string == "agent" } }
+
+    /// The agent tells what fills the conversation's room.
+    var tellsKinds: Bool { state?.can.contains("context") == true }
+    /// It tells how full the conversation is, with what fills it or without.
+    var tellsContext: Bool { tellsKinds || state?.can.contains("room") == true }
 }
 
 /// What the agent has under way, on the plane above the field while it
 /// works: the step of its plan and how far along ("2/3"), then what runs
-/// beside it and for how long. A press opens About at what runs.
+/// beside it and for how long. While it is quiet and its sub-agents work on,
+/// how many do. A press opens About at what runs.
 struct ChatStepLine: View {
     let feed: ChatFeed
+    let working: Bool
     let open: () -> Void
 
     private var steps: [ChatValue] { feed.plan?["steps"]?.array ?? [] }
 
     /// "1 agent · 2 shells": what goes on by itself.
     private var running: [String] {
-        let agents = feed.running.filter { $0["verb"]?.string == "agent" }.count
+        let agents = feed.helpers.count
         let shells = feed.running.count - agents
         var parts = [String]()
         if agents > 0 { parts.append(agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents")) }
@@ -147,20 +175,83 @@ struct ChatStepLine: View {
             ?? feed.running.compactMap { $0["began"]?.number }.min()
     }
 
+    /// How many sub-agents work on after the agent's answer.
+    private var alone: String {
+        let count = feed.helpers.count
+        return count == 1 ? String(localized: "1 sub-agent working") : String(localized: "\(count) sub-agents working")
+    }
+
     var body: some View {
+        let steps = working ? steps : []
         let current =
             steps.firstIndex { $0["state"]?.string == "doing" } ?? steps.firstIndex { $0["state"]?.string != "done" }
-        let words = current.flatMap { steps[$0]["text"]?.string } ?? String(localized: "Working")
+        let words = working ? current.flatMap { steps[$0]["text"]?.string } ?? String(localized: "Working") : alone
         let count = steps.isEmpty ? nil : Text(verbatim: "\((current ?? steps.count - 1) + 1)/\(steps.count)")
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let time = since.flatMap { ChatTime.since($0, at: context.date) }
-            let detail = (running + [time].compactMap { $0 }).joined(separator: " · ")
+            let detail = ((working ? running : []) + [time].compactMap { $0 }).joined(separator: " · ")
             StepLine(
                 step: Text(verbatim: words), count: count,
                 detail: detail.isEmpty ? nil : Text(verbatim: detail),
                 shortDetail: time.map { Text(verbatim: $0) }, open: open)
         }
         .accessibilityIdentifier("chat-step")
+    }
+}
+
+/// Something that runs by itself: what, what kind and for how long, and its
+/// stop.
+struct ChatRunningRow: View {
+    let step: ChatItem
+    let feed: ChatFeed
+    /// Why it was not stopped.
+    @State private var refused: String?
+    @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .body) private var sign: CGFloat = 17
+
+    var body: some View {
+        let command = step["verb"]?.string != "agent"
+        let what = command ? (step["short"]?.string ?? step["what"]?.string ?? "") : (step["what"]?.string ?? "")
+        let title = ChatWords.local(step["title"]?.string ?? "")
+        // Its title is said once, where nothing says what it does.
+        let kind = command ? String(localized: "Command") : what.isEmpty ? nil : title
+        HStack(spacing: 10) {
+            Group {
+                if command {
+                    ProgressView().controlSize(.small)
+                } else {
+                    // Within its column at the largest text too.
+                    Image(systemName: "sparkle").font(.system(size: min(sign, 20))).foregroundStyle(Ink.working)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: 20)
+            Button {
+                feed.opened.insert(step.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: what.isEmpty ? title : what)
+                        .font(command ? .subheadline.monospaced() : .body)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let time = step["began"]?.number.flatMap { began in
+                            ChatTime.duration(Int(context.date.timeIntervalSince1970 * 1000 - began))
+                        }
+                        Text(verbatim: [kind, time].compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(Ink.secondary).monospacedDigit()
+                    }
+                    if let refused {
+                        Text(verbatim: ChatWords.sentences(refused)).font(.footnote).foregroundStyle(Ink.failedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed, refused: $refused) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-running-" + step.id)
     }
 }
 
@@ -193,8 +284,8 @@ extension ChatSheet {
 /// What a conversation is, what it has used and what it has under way, on
 /// one page: the agent, its model, mode and folder; how full its context is
 /// and what it used; what runs by itself, each with its stop; its to-dos;
-/// its MCP servers and how much a chat shows. "/status", "/context",
-/// "/cost", "/todos" and "/mcp" open it at their part.
+/// its sub-agents, its MCP servers and how much a chat shows. "/status",
+/// "/context", "/cost", "/todos" and "/mcp" open it at their part.
 struct ChatAboutPage: View {
     let host: Computer
     let terminal: Terminal
@@ -214,7 +305,7 @@ struct ChatAboutPage: View {
         ScrollViewReader { reader in
             List {
                 Section { facts }.listSectionSeparator(.hidden, edges: .top).id(ChatAboutPart.top)
-                if feed.state?.context != nil || feed.state?.usage != nil {
+                if feed.state?.context != nil || feed.state?.usage != nil || feed.tellsContext {
                     Section {
                         context
                     } header: {
@@ -224,7 +315,7 @@ struct ChatAboutPage: View {
                 }
                 if !feed.running.isEmpty {
                     Section {
-                        ForEach(feed.running) { step in running(step) }
+                        ForEach(feed.running) { ChatRunningRow(step: $0, feed: feed) }
                     } header: {
                         SectionTitle(Text("Running · \(feed.running.count)"))
                     }
@@ -241,6 +332,10 @@ struct ChatAboutPage: View {
                     .accessibilityIdentifier("chat-panel-todos")
                 }
                 Section {
+                    if can.contains("agents") {
+                        NavigationLink(value: WorkRoute(.agents, terminal, on: host)) { Text("Sub-agents") }
+                            .accessibilityIdentifier("chat-about-agents")
+                    }
                     if can.contains("mcp") {
                         NavigationLink {
                             ChatPanelLook(feed: feed, panel: .mcp)
@@ -353,70 +448,54 @@ struct ChatAboutPage: View {
         return path
     }
 
-    /// How full its context is, what it used, and what that cost. Its
-    /// parts open from the first row.
+    /// How full its context is, what it used, and what that cost. Where the
+    /// agent tells its total, the first row opens the page about it; before
+    /// it told one, that row says so.
     @ViewBuilder private var context: some View {
-        if let context = feed.state?.context, context.of > 0 {
-            let fullness = VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("\(ChatCount.tokens(context.used)) / \(ChatCount.tokens(context.of)) tokens")
-                        .monospacedDigit()
-                    Spacer(minLength: 12)
-                    Text(min(1, context.used / context.of), format: .percent.precision(.fractionLength(0)))
-                        .foregroundStyle(Ink.secondary).monospacedDigit()
-                }
-                ProgressView(value: min(1, context.used / context.of)).tint(.primary)
+        let total = feed.state?.context
+        if feed.tellsContext {
+            NavigationLink {
+                ChatContextLook(feed: feed)
+                    .navigationTitle(Text("Context")).navigationBarTitleDisplayMode(.inline)
+                    .hidesPlaces()
+            } label: {
+                if let total { fullness(total) } else { untold }
             }
-            .padding(.vertical, 4)
-            .accessibilityElement(children: .combine)
-            if can.contains("context") {
-                NavigationLink {
-                    ChatPanelLook(feed: feed, panel: .context)
-                        .navigationTitle(Text("Context")).navigationBarTitleDisplayMode(.inline)
-                        .hidesPlaces()
-                } label: {
-                    fullness
-                }
-                .accessibilityIdentifier("chat-panel-context")
-            } else {
-                fullness
-            }
+            .accessibilityIdentifier("chat-panel-context")
+        } else if let total {
+            fullness(total)
         }
         if let usage = feed.state?.usage {
-            FactRow(value: ChatCount.used(usage), lines: 2) {
-                Text(String(localized: "about.used", defaultValue: "Used"))
+            if let used = ChatCount.used(usage) {
+                FactRow(value: used, lines: 2) { Text(String(localized: "about.used", defaultValue: "Used")) }
             }
             if let cost = usage.cost { fact("Cost", ChatCount.cost(cost)) }
         }
     }
 
-    /// Something that runs by itself: what, what kind and for how long, and
-    /// its stop.
-    private func running(_ step: ChatItem) -> some View {
-        let command = step["verb"]?.string != "agent"
-        let what = command ? (step["short"]?.string ?? step["what"]?.string ?? "") : (step["what"]?.string ?? "")
-        return HStack(spacing: 10) {
-            ProgressView().controlSize(.small).frame(width: 20)
-            Button {
-                feed.opened.insert(step.id)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: what.isEmpty ? ChatWords.local(step["title"]?.string ?? "") : what)
-                        .font(command ? .subheadline.monospaced() : .body).lineLimit(1)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let kind = command ? String(localized: "Command") : ChatWords.local(step["title"]?.string ?? "")
-                        let time = step["began"]?.number.flatMap { began in
-                            ChatTime.duration(Int(context.date.timeIntervalSince1970 * 1000 - began))
-                        }
-                        Text(verbatim: ([kind] + [time].compactMap { $0 }).joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(Ink.secondary).monospacedDigit()
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+    private func fullness(_ context: (used: Double, of: Double)) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(ChatCount.tokens(context.used)) / \(ChatCount.tokens(context.of)) tokens").monospacedDigit()
+                Spacer(minLength: 12)
+                Text(min(1, context.used / context.of), format: .percent.precision(.fractionLength(0)))
+                    .foregroundStyle(Ink.secondary).monospacedDigit()
             }
-            .buttonStyle(.plain)
-            if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed) }
+            ProgressView(value: min(1, context.used / context.of)).tint(.primary)
         }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// No total was told yet: one that tells what fills the conversation is
+    /// asked for it on its page.
+    private var untold: some View {
+        Text(
+            feed.tellsKinds
+                ? "What fills the conversation, and how full it is"
+                : "\(feed.agentName) has not said how much this conversation holds yet: send a message first."
+        )
+        .foregroundStyle(Ink.secondary)
     }
 
     private func todo(_ step: ChatValue) -> some View {

@@ -15,6 +15,10 @@
                  read: an answer with headings, lists, a table, code and a
                  quote; steps with a change, a failure and a sub-agent's own
                  steps; an answered question; then a short second turn
+  helpers FILE   a chat of Codex at rest whose two sub-agents work on: it
+                 tells how full it is, and not what fills it
+  shut FILE      a Claude Code whose choices cannot all be made: one says
+                 why, and its models are not told yet
   transcripts HOME FOLDER
                  three past conversations of a project, as Claude Code writes
                  them under HOME/.claude/projects, for the New Workspace's band
@@ -339,6 +343,55 @@ def reading():
     ]
 
 
+def helpers():
+    """Codex answered, and its sub-agents work on. Its types are the files of
+    the folder the chat runs in, which the computer reads itself."""
+    return [
+        {"agent": "codex", "name": "Codex", "session": "0c5d7e12-stand-in"},
+        {"after": 0, "state": {
+            "options": [dict(MODEL, value="fast", shown="Fast", choices=[{"id": "fast", "name": "Fast"}]), MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "fork", "room", "agents"],
+            "context": {"used": 48000, "of": 272000},
+            "usage": {"input": 31000, "cached": 12000, "output": 5000},
+            "background": 2,
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Find out why the retry tests are slow", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -150000, "ms": 21000, "end": "done"},
+            {"id": "a1", "kind": "step", "turn": "t1", "verb": "agent", "title": "Asking a sub-agent",
+             "what": "Survey the retry tests", "state": "doing", "background": True, "began": -135000, "stop": True},
+            {"id": "a2", "kind": "step", "turn": "t1", "verb": "agent", "title": "Asking a sub-agent",
+             "what": "Read the callers of Backoff", "state": "doing", "background": True, "began": -131000,
+             "stop": True},
+            {"id": "x1", "kind": "text", "turn": "t1",
+             "text": "Two helpers look into it: one runs the tests by themselves, the other reads who waits for what. "
+                     "I say what they found once both are back."},
+        ]},
+    ]
+
+
+def shut():
+    modes = dict(MODES, value="default", shown="Ask First", choices=[
+        dict(choice, why="Only where Claude Code was started with it.") if choice.get("access") == "full" else choice
+        for choice in MODES["choices"]])
+    return [
+        {"agent": "claude", "name": "Claude Code", "session": "5b8f03da-stand-in"},
+        {"after": 0, "state": {
+            "options": [dict(MODEL, why="Asking Claude Code for its models…"), modes],
+            "can": ["queue", "compact", "clear", "stop", "room"],
+            "context": {"used": 171000, "of": 200000},
+            "usage": {"cost": 0.42},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Is the cover screen done?", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -300000, "ms": 9000, "end": "done"},
+            {"id": "x1", "kind": "text", "turn": "t1", "text": "It is, but for the largest text."},
+        ]},
+    ]
+
+
 PAST = [
     ("4b1d6a52-0f3e-4c3a-9d6b-1e2f3a4b5c6d", "Fold the field's row on the cover screen", "Cover screen field"),
     ("8e2c7f10-5a6b-4d3c-8e9f-0a1b2c3d4e5f", "Measure how many chat lines the cover shows", "Chat lines on the cover"),
@@ -373,6 +426,9 @@ if __name__ == "__main__":
         transcripts(sys.argv[2], sys.argv[3])
         sys.exit(0)
     which, path = sys.argv[1], sys.argv[2]
-    lines = {"waiting": waiting, "limit": limit, "behind": behind, "cut": cut, "reading": reading}[which]()
+    lines = {
+        "waiting": waiting, "limit": limit, "behind": behind, "cut": cut, "reading": reading, "helpers": helpers,
+        "shut": shut,
+    }[which]()
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(json.dumps(line) for line in lines) + "\n")

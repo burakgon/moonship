@@ -6160,6 +6160,90 @@ final class Flows: XCTestCase {
         capture("The chat again", fold: false)
     }
 
+    /// A Codex tells how full its conversation is and which sub-agents work
+    /// on after its answer; a type of them is opened, used and made; and a
+    /// Claude Code says why a choice cannot be made (MS_TEST_CHAT_PLAY=helpers).
+    func testContextAndSubAgentsOfACodexAndAChoiceThatIsShut() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "helpers" else {
+            throw XCTSkip("Play a Codex with sub-agents in the fixture (MS_TEST_CHAT_PLAY=helpers).")
+        }
+        try start()
+        openTab("Retry tests")
+        // It answered, and its two helpers work on: one line over the field.
+        let field = element("chat-field")
+        let line = element("chat-step")
+        XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("2 sub-agents working").exists, app.debugDescription)
+        XCTAssertLessThanOrEqual(line.frame.maxY, field.frame.minY, "The line stands over the field")
+        capture("Helpers at work", fold: false)
+        // How full it is, and not what fills it.
+        panel("Context")
+        button("chat-panel-context").tap()
+        XCTAssertTrue(said("48K of 272K tokens · 18%").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(said("Codex says how full it is, not what fills it.").exists, app.debugDescription)
+        XCTAssertTrue(said("224K · 82%").exists, app.debugDescription)
+        capture("The total alone", fold: false)
+        back()
+        back()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        // Those at work and their types; a new one is a file of the project.
+        panel("Sub-agents")
+        XCTAssertTrue(element("chat-agent-open-reviewer").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Survey the retry tests").exists, app.debugDescription)
+        XCTAssertTrue(element("chat-stop-step-a1").exists, app.debugDescription)
+        capture("Sub-agents", fold: false)
+        let new = element("chat-agents-new")
+        for _ in 0..<4 where !(new.exists && new.isHittable) { app.swipeUp(velocity: .slow) }
+        new.tap()
+        XCTAssertTrue(said("Made new-agent").waitForExistence(timeout: 10), app.debugDescription)
+        let open = element("chat-agent-open-new-agent")
+        for _ in 0..<4 where !(open.exists && open.isHittable) { app.swipeDown(velocity: .slow) }
+        open.tap()
+        let text = app.textViews.firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue((text.value as? String)?.contains("name = \"new-agent\"") == true, text.debugDescription)
+        capture("A new type, to be written", fold: false)
+        back()
+        // Its name goes into the field, to be told what to do.
+        let use = element("chat-agent-use-reviewer")
+        for _ in 0..<4 where !(use.exists && use.isHittable) { app.swipeDown(velocity: .slow) }
+        use.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(holds(field, "Use the reviewer sub-agent to "), field.debugDescription)
+        let keys = app.keyboards.firstMatch
+        XCTAssertTrue(keys.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeText("read the change")
+        XCTAssertTrue(holds(field, "Use the reviewer sub-agent to read the change"), field.debugDescription)
+        XCTAssertLessThanOrEqual(field.frame.maxY, keys.frame.minY, "The keyboard stands under the field")
+        capture("A type in the field", fold: false)
+        keyboardDown()
+        // What cannot be chosen now stands dim in the menu, with why.
+        openTab("Cover screen")
+        let chip = element("chat-model")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        chip.tap()
+        let full = menuButton("Full Access")
+        XCTAssertTrue(full.exists && !full.isEnabled, full.debugDescription)
+        XCTAssertTrue(said("Only where Claude Code was started with it.").exists, app.debugDescription)
+        XCTAssertFalse(menuButton("Model").isEnabled, app.debugDescription)
+        capture("A choice that is shut", fold: false)
+        menuButton("What It May Do…").tap()
+        let row = element("chat-access-full")
+        XCTAssertTrue(row.waitForExistence(timeout: 5) && !row.isEnabled, app.debugDescription)
+        XCTAssertTrue(element("chat-access-ask").isEnabled, app.debugDescription)
+        capture("What it may do, one shut", fold: false)
+    }
+
+    /// Opens one of the panels of the chat in front, from its "…".
+    private func panel(_ words: String) {
+        sessionMenu().tap()
+        for item in ["Actions", "Panels", words] {
+            let row = menuButton(item)
+            scrollMenu(to: row)
+            row.tap()
+        }
+    }
+
     private func wait(for element: XCUIElement, label: String) {
         let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [says], timeout: 5), .completed, "\(label): \(element.debugDescription)")

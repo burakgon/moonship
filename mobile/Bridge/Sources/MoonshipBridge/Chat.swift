@@ -172,20 +172,17 @@ public struct ChatState: Sendable, Equatable {
 }
 
 /// The tokens a conversation used (0.29): read fresh, read from the cache,
-/// written; its cost in US dollars only as the agent counts it.
+/// written; its cost in US dollars only as the agent counts it. Each where
+/// the agent tells it: one may tell the cost alone.
 public struct ChatUsage: Sendable, Equatable {
-    public let input, cached, output: Double
-    public let cost: Double?
+    public let input, cached, output, cost: Double?
 
     init?(_ value: ChatValue) {
         func count(_ key: String) -> Double? {
             value[key]?.number.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         }
-        guard let input = count("input"), let output = count("output") else { return nil }
-        self.input = input
-        self.cached = count("cached") ?? 0
-        self.output = output
-        self.cost = count("cost")
+        (input, cached, output, cost) = (count("input"), count("cached"), count("output"), count("cost"))
+        if input == nil && cached == nil && output == nil && cost == nil { return nil }
     }
 }
 

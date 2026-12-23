@@ -169,24 +169,56 @@ extension PlanLeft {
 struct MenuChoice: Identifiable, Equatable {
     let id: String
     let title: String
+    /// Why it cannot be chosen now.
+    var why: String? = nil
+}
+
+/// The choices in their menu: the one in force has the check, and one that
+/// cannot be chosen now stands dim and says why.
+struct ChoiceItems: View {
+    let choices: [MenuChoice]
+    @Binding var selection: String
+
+    var body: some View {
+        ForEach(choices) { choice in
+            Toggle(
+                isOn: Binding(
+                    get: { selection == choice.id }, set: { _ in if selection != choice.id { selection = choice.id } })
+            ) {
+                Text(verbatim: choice.title)
+                if let why = choice.why { Text(verbatim: why) }
+            }
+            .disabled(choice.why != nil)
+        }
+    }
 }
 
 /// A row of a group whose value is a menu of the platform: its name, and
-/// at its right the value with the menu's sign.
+/// at its right the value with the menu's sign. One that takes no choice now
+/// says why under it, where that is told.
 struct MenuRow: View {
     let name: LocalizedStringKey
     let value: String
     let choices: [MenuChoice]
     @Binding var selection: String
     var locked = false
+    var why: String? = nil
     let identifier: String
 
     var body: some View {
-        Menu {
-            Picker(name, selection: $selection) {
-                ForEach(choices) { Text(verbatim: $0.title).tag($0.id) }
+        VStack(alignment: .leading, spacing: 0) {
+            menu
+            if let why {
+                Text(verbatim: why).font(.footnote).foregroundStyle(Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
+                    .accessibilityIdentifier(identifier + "-why")
             }
-            .pickerStyle(.inline)
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            ChoiceItems(choices: choices, selection: $selection)
         } label: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
@@ -235,6 +267,8 @@ struct StartsWithRows: View {
     let effortValue: String
     var modelLocked = false
     var effortLocked = false
+    var modelWhy: String? = nil
+    var effortWhy: String? = nil
     /// No Model row: an agent with no models to choose.
     var showsModel = true
     /// The profile's arguments; empty: no row.
@@ -248,12 +282,12 @@ struct StartsWithRows: View {
                 if showsModel {
                     MenuRow(
                         name: "Model", value: modelValue, choices: models, selection: $model, locked: modelLocked,
-                        identifier: identifiers.model)
-                    if !efforts.isEmpty {
+                        why: modelWhy, identifier: identifiers.model)
+                    if !efforts.isEmpty || effortWhy != nil {
                         Rectangle().fill(GroupInk.rule).frame(height: 1)
                         MenuRow(
                             name: "Effort", value: effortValue, choices: efforts, selection: $effort,
-                            locked: effortLocked, identifier: identifiers.effort)
+                            locked: effortLocked, why: effortWhy, identifier: identifiers.effort)
                     }
                 }
                 if !arguments.isEmpty {

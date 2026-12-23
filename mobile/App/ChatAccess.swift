@@ -12,6 +12,8 @@ struct ChatAccess: Equatable {
         let kind: String
         let name: String
         let about: String
+        /// Why it cannot be chosen now.
+        var why: String? = nil
     }
 
     static let words: [(kind: String, name: String)] = [
@@ -22,14 +24,17 @@ struct ChatAccess: Equatable {
     let choices: [Choice]
     /// The kind in force; while it plans, the one it goes back to.
     let current: String?
-    /// The plan's choice: its id, whether it holds, and what turning it off
-    /// chooses.
-    let plan: (id: String, on: Bool, back: String)?
+    /// The plan's choice: its id, whether it holds, what turning it off
+    /// chooses, and why it cannot be chosen now.
+    let plan: (id: String, on: Bool, back: String, why: String?)?
+    /// None of them can be chosen now, and why, where the chat says it.
     let locked: Bool
+    let why: String?
 
     static func == (a: ChatAccess, b: ChatAccess) -> Bool {
-        a.choices == b.choices && a.current == b.current && a.locked == b.locked && a.plan?.id == b.plan?.id
-            && a.plan?.on == b.plan?.on && a.plan?.back == b.plan?.back
+        a.choices == b.choices && a.current == b.current && a.locked == b.locked && a.why == b.why
+            && a.plan?.id == b.plan?.id && a.plan?.on == b.plan?.on && a.plan?.back == b.plan?.back
+            && a.plan?.why == b.plan?.why
     }
 
     init?(_ state: ChatState?) {
@@ -39,7 +44,8 @@ struct ChatAccess: Equatable {
             guard let id = choice["id"]?.string, let kind = choice["access"]?.string,
                 let name = Self.words.first(where: { $0.kind == kind })?.name
             else { return nil }
-            return Choice(id: id, kind: kind, name: name, about: choice["about"]?.string ?? "")
+            return Choice(
+                id: id, kind: kind, name: name, about: choice["about"]?.string ?? "", why: ChatStart.why(choice))
         }
         choices.sort { a, b in
             (Self.words.firstIndex { $0.kind == a.kind } ?? 0) < (Self.words.firstIndex { $0.kind == b.kind } ?? 0)
@@ -53,11 +59,24 @@ struct ChatAccess: Equatable {
         self.choices = choices
         current = choices.first { $0.id == held }?.kind
         if let id = planChoice?["id"]?.string {
-            plan = (id, planning, held.isEmpty || held == value ? (choices.first?.id ?? "default") : held)
+            plan = (
+                id, planning, held.isEmpty || held == value ? (choices.first?.id ?? "default") : held,
+                ChatStart.why(planChoice)
+            )
         } else {
             plan = nil
         }
-        locked = mode["locked"]?.bool == true
+        locked = ChatStart.locked(mode)
+        why = ChatStart.why(mode)
+    }
+
+    /// As the choices of a menu, Plan First among them after those that ask.
+    var items: [MenuChoice] {
+        func named(_ kinds: [String]) -> [MenuChoice] {
+            choices.filter { kinds.contains($0.kind) }.map { MenuChoice(id: $0.id, title: $0.name, why: $0.why) }
+        }
+        let first = plan.map { [MenuChoice(id: $0.id, title: String(localized: "Plan First"), why: $0.why)] } ?? []
+        return named(["ask", "edits"]) + first + named(["auto", "full"])
     }
 
     /// What it may do unasked in one word, beside the agent's mark at the
@@ -116,14 +135,21 @@ struct ChatAccessSheet: View {
                                 }
                             } label: {
                                 ChatChoiceRow(
-                                    name: choice.name, about: ChatWords.local(choice.about),
-                                    ink: ChatAccess.ink(choice.kind), chosen: choice.kind == access.current)
+                                    name: choice.name, about: ChatWords.local(choice.about), why: choice.why,
+                                    ink: ChatAccess.ink(choice.kind), chosen: choice.kind == access.current,
+                                    shut: access.locked || choice.why != nil)
                             }
-                            .buttonStyle(.plain).disabled(access.locked)
+                            .buttonStyle(ChoicePress()).disabled(access.locked || choice.why != nil)
                             .accessibilityIdentifier("chat-access-" + choice.kind)
                         }
                     } header: {
-                        CardTitle("What \(feed.agentName) may do unasked")
+                        VStack(alignment: .leading, spacing: 4) {
+                            CardTitle("What \(feed.agentName) may do unasked")
+                            if let why = access.why {
+                                Text(verbatim: why).font(.subheadline).foregroundStyle(Ink.waitingText).textCase(nil)
+                                    .accessibilityIdentifier("chat-access-why")
+                            }
+                        }
                     }
                     if let plan = access.plan {
                         Section {
@@ -133,13 +159,17 @@ struct ChatAccessSheet: View {
                                     set: { feed.ask(["do": "option", "id": "mode", "value": $0 ? plan.id : plan.back]) })
                             ) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Plan First")
+                                    let shut = access.locked || plan.why != nil
+                                    Text("Plan First").foregroundStyle(shut ? Ink.secondary : Color.primary)
                                     Text("It plans and changes nothing until you agree.")
                                         .font(.footnote).foregroundStyle(Ink.secondary)
+                                    if let why = plan.why {
+                                        Text(verbatim: why).font(.footnote).foregroundStyle(Ink.waitingText)
+                                    }
                                 }
                             }
                             .toggleStyle(GreenSwitch())
-                            .disabled(access.locked)
+                            .disabled(access.locked || plan.why != nil)
                             .accessibilityIdentifier("chat-access-plan")
                         }
                     }
@@ -199,20 +229,36 @@ struct ChatShowsSheet: View {
     }
 }
 
+/// A row that is pressed, and leaves its look to the row where it cannot be:
+/// the system would dim the words that say why.
+private struct ChoicePress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
 /// A choice with its line under it, and a check where it is the one chosen.
+/// One that cannot be chosen now is dim and says why; its words can be read.
 struct ChatChoiceRow: View {
     let name: String
     let about: String
+    var why: String? = nil
     let ink: Color?
     let chosen: Bool
+    var shut = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if let ink { Circle().fill(ink).frame(width: 8, height: 8) }
+            if let ink { Circle().fill(ink).frame(width: 8, height: 8).opacity(shut ? 0.45 : 1) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name).font(.body.weight(chosen ? .semibold : .regular))
+                    .foregroundStyle(shut ? Ink.secondary : Color.primary)
                 if !about.isEmpty {
                     Text(verbatim: about).font(.footnote).foregroundStyle(Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let why {
+                    Text(verbatim: why).font(.footnote).foregroundStyle(Ink.waitingText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -245,7 +291,7 @@ struct ChatSlash: Identifiable, Equatable {
 
     /// Commands that open a panel the phones have not got in this round:
     /// left out rather than opening nothing.
-    static let notHere: Set<String> = ["/memory", "/permissions", "/agents", "/review", "/drafts", "/btw", "/side"]
+    static let notHere: Set<String> = ["/memory", "/permissions", "/review", "/drafts", "/btw", "/side"]
 
     /// Moonship's own commands for this chat, those it can do now.
     @MainActor static func own(_ feed: ChatFeed) -> [ChatSlash] {
@@ -256,7 +302,15 @@ struct ChatSlash: Identifiable, Equatable {
             if offered { list.append(ChatSlash(name: name, about: about, hint: "", run: run)) }
         }
         add("/status", String(localized: "Version, account, model, folder and what is left"), .panel(.status), can.contains("status"))
-        add("/context", String(localized: "What fills the conversation’s room, by kind"), .panel(.context), can.contains("context"))
+        // One with a command of that name that fills more than the total
+        // says keeps its own.
+        add(
+            "/context", String(localized: "How full the conversation is, and what fills it where the agent says"),
+            .panel(.context),
+            feed.tellsKinds || feed.tellsContext && !feed.commands.contains { $0.name == "/context" })
+        add(
+            "/agents", String(localized: "Sub-agents: the helpers at work, and the types it may start"),
+            .panel(.agents), can.contains("agents"))
         add("/mcp", String(localized: "MCP servers, their tools, and turning one off"), .panel(.mcp), can.contains("mcp"))
         add("/todos", String(localized: "The to-do list of this conversation"), .panel(.todos), ["claude", "codex"].contains(agent))
         add("/cost", String(localized: "What this conversation used, with its status"), .panel(.context), can.contains("status"))
@@ -312,6 +366,17 @@ struct ChatSlash: Identifiable, Equatable {
         return (command, trimmed.dropFirst(word.count).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// One of the panels typed to an agent that has none of it and no command
+    /// of its own by that name: why it is no message to it.
+    @MainActor static func none(_ text: String, feed: ChatFeed) -> String? {
+        guard feed.commandsRead, !names(text, feed: feed) else { return nil }
+        switch text {
+        case "/context": return String(localized: "\(feed.agentName) cannot show Context in this chat.")
+        case "/agents": return String(localized: "\(feed.agentName) cannot show Sub-agents in this chat.")
+        default: return nil
+        }
+    }
+
     /// Whether it is a command: one of Moonship's own, which is done at once,
     /// or one the agent has by that name, which is a turn of its own.
     @MainActor static func names(_ text: String, feed: ChatFeed) -> Bool {
@@ -327,6 +392,7 @@ extension ChatFeed {
         guard commands.isEmpty, let hello else { return }
         let answer = try? await session.request(["do": "commands"])
         guard self.hello?.chat == hello.chat else { return }
+        commandsRead = answer != nil
         commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
             guard let name = command["name"]?.string else { return nil }
             // What it does, in the phone's language where the engine's table says it.

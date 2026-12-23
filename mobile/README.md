@@ -130,6 +130,15 @@ the chat brings everything back until you send something. An agent in its own
 terminal does this too, and its terminal shows it. Where it cannot, a line
 over the field says why, with a button to its terminal.
 
+**Context**, among the Panels in a chat's Actions or by `/context`, says how
+full the conversation is for every agent that tells it, and what fills it
+where the agent says that too. **Sub-agents** lists those at work now, each
+with its stop, then the types the agent may hand work to here: **Open** shows
+the file a type is in, **Use** puts its name in the field, and **New
+Sub-agent** makes one in the project. While they work on after an answer, the
+line over the field says how many. A model or a mode that cannot be chosen
+now stands dim and says why.
+
 A diagram an agent writes in Mermaid and a formula it writes in TeX stand in
 its answer as pictures, drawn on the phone, also without a connection. Tap a
 diagram, or **Open Large**, to see it over the whole screen, closer with two

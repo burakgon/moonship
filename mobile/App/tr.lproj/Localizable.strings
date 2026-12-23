@@ -700,7 +700,6 @@
 "For every chat on this phone." = "Bu telefondaki tüm sohbetlerde.";
 "Chats Show" = "Sohbetlerde Görünen";
 "Version, account, model, folder and what is left" = "Sürüm, hesap, model, klasör ve kalan kullanım";
-"What fills the conversation’s room, by kind" = "Konuşmanın alanını dolduranlar, türüne göre";
 "MCP servers, their tools, and turning one off" = "MCP sunucuları, araçları ve birini kapatma";
 "The to-do list of this conversation" = "Bu konuşmanın yapılacaklar listesi";
 "What this conversation used, with its status" = "Bu konuşmanın harcadığı ve durumu";
@@ -2000,3 +1999,32 @@
 "Update Moonship on %@ to arrange its projects." = "Projelerini düzenlemek için %@ üzerindeki Moonship’i güncelleyin.";
 "%@ is not connected. Nothing was moved." = "%@ bağlı değil. Hiçbir şey taşınmadı.";
 "%@ did not answer. The list shows whether it was done." = "%@ yanıt vermedi. Yapılıp yapılmadığı listede görünür.";
+
+/* Context and sub-agents of a chat, for every agent that tells them */
+"Sub-agents" = "Alt Ajanlar";
+"Reading the conversation…" = "Konuşma okunuyor…";
+"What fills the conversation, and how full it is" = "Konuşmayı neyin doldurduğu ve ne kadar dolu olduğu";
+"%@ says how full it is, not what fills it." = "%@ ne kadar dolu olduğunu söylüyor, neyin doldurduğunu söylemiyor.";
+"Without Moonship’s mod Claude Code says how full it is here, not what fills it." = "Moonship’in modu olmadan Claude Code burada ne kadar dolu olduğunu söylüyor, neyin doldurduğunu söylemiyor.";
+"The whole conversation" = "Konuşmanın tamamı";
+"Tokens used" = "Harcanan token";
+"Cost, as the agent counts it" = "Maliyet, ajanın hesabıyla";
+"How full the conversation is, and what fills it where the agent says" = "Konuşmanın ne kadar dolu olduğu ve ajan söylüyorsa neyin doldurduğu";
+"Sub-agents: the helpers at work, and the types it may start" = "Alt ajanlar: çalışan yardımcılar ve başlatabileceği türler";
+"%@ cannot show Context in this chat." = "%@ bu sohbette Bağlam’ı gösteremiyor.";
+"%@ cannot show Sub-agents in this chat." = "%@ bu sohbette Alt Ajanlar’ı gösteremiyor.";
+"1 sub-agent working" = "1 alt ajan çalışıyor";
+"%lld sub-agents working" = "%lld alt ajan çalışıyor";
+"Working now" = "Şu an çalışanlar";
+"%@ does not say which helpers work now." = "%@ şu anda hangi yardımcıların çalıştığını söylemiyor.";
+"Types" = "Türler";
+"Built in" = "Yerleşik";
+"No sub-agent types are set up for this folder yet." = "Bu klasör için henüz alt ajan türü kurulmadı.";
+"Model: %@" = "Model: %@";
+"Tools: %@" = "Araçlar: %@";
+"A link to %@" = "Şuraya giden bir bağlantı: %@";
+"A link that leads nowhere" = "Hiçbir yere gitmeyen bir bağlantı";
+"Use the %@ sub-agent to " = "%@ alt ajanını kullanarak ";
+"A new one is a file in %@: its name, when to use it, its tools, then what it is." = "Yenisi şu klasörde bir dosyadır: %@. Adı, ne zaman kullanılacağı, araçları, sonra da ne olduğu yazılır.";
+"New Sub-agent" = "Yeni Alt Ajan";
+"Made %@: press Open beside it to say what it does." = "%@ oluşturuldu: ne yapacağını yazmak için yanındaki Aç’a basın.";

@@ -98,6 +98,8 @@ final class ChatFeed {
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.
     var commands = [(name: String, about: String, hint: String)]()
+    /// They were told: an agent may have none.
+    @ObservationIgnored var commandsRead = false
     var paths: ChatFiles?
     @ObservationIgnored private var questionsKey: String?
     /// The conversation for which what this phone kept was sent again.
@@ -201,6 +203,10 @@ final class ChatFeed {
         state?.asks.lazy.compactMap { id in self.items.first { $0.id == id && $0.state == "open" } }.first
     }
 
+    /// A page put words into the field that wait to be gone on with: the chat
+    /// takes the keyboard.
+    var goesOn = false
+
     /// What the person types in the field: begun under a card, it is written
     /// for that card. The computer is told a moment after.
     func write(_ words: String) {
@@ -281,7 +287,7 @@ final class ChatFeed {
         // agent and its folder others.
         if let hello, session.hello?.chat != hello.chat {
             shelf.clear()
-            commands = []
+            (commands, commandsRead) = ([], false)
             paths = nil
         }
         if openSteps { opened.formUnion(session.items.filter { $0.kind == "step" }.map(\.id)) }

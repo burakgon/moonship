@@ -76,11 +76,12 @@ struct WidePanel: View {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
             case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
             case .about:
-                ColumnStack {
-                    ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: host.aboutPart)
-                        .id(host.aboutPart)
+                let asked = host.aboutAsked
+                ColumnStack(open: asked.over(terminal.id).map { [WorkRoute($0, terminal, on: host)] } ?? []) {
+                    ChatAboutPage(
+                        host: host, terminal: terminal, feed: terminal.chatFeed(), at: asked.part(of: terminal.id))
                 }
-                .id(terminal.id)
+                .id([AnyHashable(terminal.id), AnyHashable(asked)])
             case .files: ProjectPicker(host: host, terminal: terminal).id(terminal.id)
             }
         }
@@ -98,6 +99,8 @@ struct WidePanel: View {
     private func segment(_ title: LocalizedStringKey, _ tool: InspectorTool) -> some View {
         let on = shown == tool
         return Button {
+            // Chosen here it is About itself, not what was asked for last.
+            if tool == .about, !on { host.aboutAsked = AboutAsked() }
             host.inspectorTool = tool
         } label: {
             Text(title).font(.subheadline).lineLimit(1).foregroundStyle(on ? .primary : Ink.secondary)
@@ -115,8 +118,14 @@ struct WidePanel: View {
 /// Changes, the pull request or About in the column, with a stack of its own:
 /// what their rows open stays there, beside the work.
 private struct ColumnStack<Page: View>: View {
-    @ViewBuilder let page: Page
-    @State private var open = ColumnPages()
+    private let page: Page
+    @State private var open: ColumnPages
+
+    /// `open`: the pages that stand over it as it comes into sight.
+    init(open pages: [WorkRoute] = [], @ViewBuilder page: () -> Page) {
+        self.page = page()
+        _open = State(initialValue: ColumnPages(pages))
+    }
 
     var body: some View {
         NavigationStack(path: $open.pages) { page.opensWorkPages() }.environment(\.columnPages, open)

@@ -108,8 +108,8 @@ final class Computer: Identifiable {
     let conversations = ComputerConversations()
     let unsent = UnsentMessages()
     var inspectorTool: InspectorTool = .changes
-    /// The part of About that was asked for, where the column shows it.
-    var aboutPart: ChatAboutPart?
+    /// What of About was asked for, where the column shows it.
+    var aboutAsked = AboutAsked()
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
     /// A Sidebar of this computer carried `talks` while the app runs: it
