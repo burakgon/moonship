@@ -357,7 +357,7 @@ impl Talk {
         let (mut cards, top) = self.paint_cards(p, t, frame.column, over);
         cards.extend(picks);
         head(p, t, frame, heading, top.min(over));
-        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, menu_over) {
+        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, menu_over, frame.area.y) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
             cards.retain(|(_, card)| apart(card));

@@ -1085,7 +1085,7 @@ impl NewWorkspace {
             self.ask_named(key);
         }
         let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
-        self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new() });
+        self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new(), shows: composer::Shows::default() });
     }
 
     fn ask_named(&mut self, key: Naming) {
@@ -2115,7 +2115,7 @@ mod tests {
     #[test]
     fn the_menu_of_files_leaves_the_words_in_sight_and_cuts_no_button_in_two() {
         let (bar, mut card) = (bar(), opened());
-        card.composer.menu = Some(Menu { files: true, at: 0, query: "re".into(), items: vec![("render.rs".into(), "src".into(), "src/render.rs".into()); 4], chosen: 0, hints: Vec::new() });
+        card.composer.menu = Some(Menu { files: true, at: 0, query: "re".into(), items: vec![("render.rs".into(), "src".into(), "src/render.rs".into()); 4], chosen: 0, hints: Vec::new(), shows: composer::Shows::default() });
         for points in [11, 14, 20] {
             let _text = crate::app::talk::TextOf::points(points);
             for lines in 1..=9 {

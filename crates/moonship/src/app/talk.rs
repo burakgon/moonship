@@ -810,9 +810,14 @@ impl Talks {
                 let dx = if s.modifiers & modifiers::SHIFT != 0 && s.dx == 0. { s.dy } else { s.dx };
                 let field = talk.field_place();
                 let in_field = if talk.writes_note() { talk.note_field_at(s.x, s.y) } else { field.contains(s.x, s.y) };
-                // One's own words, and those of a note, scroll in their place
-                // only where they are more than it shows.
-                if talk.panel_at(s.x, s.y) {
+                // The menu over the field is over all else. One's own words,
+                // and those of a note, scroll in their place only where they
+                // are more than it shows.
+                if let Some(moved) = talk.composer.scroll_menu(s.x, s.y, s.dy * step) {
+                    if !moved {
+                        return Some(None);
+                    }
+                } else if talk.panel_at(s.x, s.y) {
                     if let Some(open) = &mut talk.panel
                         && !open.panel.scroll(-s.dy * if s.precise { 1. } else { 24. })
                     {

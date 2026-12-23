@@ -26,9 +26,12 @@ use std::path::PathBuf;
 const ROW: f64 = 21.;
 const ROWS_LEAST: f64 = 2.;
 const ROWS_MOST: f64 = 8.;
-/// The menu's rows.
+/// The menu's rows, and what is over the first of them and under the last.
 const MENU_ROW: f64 = 30.;
+const MENU_AIR: f64 = 6.;
 const MENU_WIDTH: f64 = 430.;
+/// The rows it shows at least, however low its Pane is.
+const MENU_LEAST: f64 = 2.5;
 
 /// A menu over the field: files to name, or commands.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +45,34 @@ pub struct Menu {
     pub chosen: usize,
     /// Of a command, what may follow it, shown after its name (0.29).
     pub hints: Vec<String>,
+    pub shows: Shows,
+}
+
+/// What a menu shows of its rows where its Pane has no room for all.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Shows {
+    /// How far they are scrolled, and how far they can be, in points.
+    pub scrolled: f64,
+    pub most: f64,
+    /// Where it was drawn last, and which row was the chosen one then.
+    place: Rect,
+    chosen: Option<usize>,
+}
+
+impl Menu {
+    /// It stands in `r` now, all its rows `whole` pixels high. A row chosen
+    /// since it was drawn last comes in sight, with half of the one after
+    /// it.
+    fn stands(&mut self, r: Rect, whole: i32, scale: f64) {
+        let shows = &mut self.shows;
+        if shows.chosen.replace(self.chosen) != Some(self.chosen) {
+            let (row, high) = (MENU_AIR + MENU_ROW * self.chosen as f64, f64::from(r.height) / scale);
+            shows.scrolled = shows.scrolled.max(row + 1.5 * MENU_ROW - high).min(row - 0.5 * MENU_ROW);
+        }
+        shows.most = f64::from((whole - r.height).max(0)) / scale;
+        shows.scrolled = shows.scrolled.clamp(0., shows.most);
+        shows.place = r;
+    }
 }
 
 /// A waiting message taken out of the queue to change in the field.
@@ -636,12 +667,28 @@ impl Composer {
                 })
                 .collect()
         };
-        // The same one stays chosen where the files were read anew.
-        let chosen = self.menu.as_ref().filter(|m| m.query == query && m.files == is_files).map_or(0, |m| {
+        // The same one stays chosen where the files were read anew, and the
+        // rows where they were.
+        let same = self.menu.as_ref().filter(|m| m.query == query && m.files == is_files);
+        let shows = same.map_or_else(Shows::default, |m| m.shows);
+        let chosen = same.map_or(0, |m| {
             let was = m.items.get(m.chosen).and_then(|was| items.iter().position(|item| item.2 == was.2));
             was.unwrap_or(m.chosen).min(items.len().saturating_sub(1))
         });
-        self.menu = Some(Menu { files: is_files, at, query, items, chosen, hints });
+        self.menu = Some(Menu { files: is_files, at, query, items, chosen, hints, shows });
+    }
+
+    /// Moves the menu's rows by `dy` points, down where that is more than
+    /// nothing, where it shows only some of them and the point is on it:
+    /// whether they moved, or none where the wheel is not the menu's.
+    pub fn scroll_menu(&mut self, x: f64, y: f64, dy: f64) -> Option<bool> {
+        let shows = &mut self.menu.as_mut()?.shows;
+        if shows.most <= 0. || !shows.place.contains(x, y) {
+            return None;
+        }
+        let was = shows.scrolled;
+        shows.scrolled = (was - dy).clamp(0., shows.most);
+        Some(shows.scrolled != was)
     }
 
     /// Whether a menu is open with a row for Return to take.
@@ -1157,14 +1204,19 @@ impl Composer {
     }
 
     /// The menu of files or commands floats over what stands there, so it
-    /// is drawn after all of that. `top` is where the dock begins. Where it
-    /// is, and its rows.
-    pub fn paint_menu(&self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32) -> Option<(Rect, Vec<(Press, Rect)>)> {
-        let menu = self.menu.as_ref()?;
-        let px = |v: f64| (v * p.scale).round() as i32;
-        let (w, h) = menu_size(menu, column.width, p.scale);
-        let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
-        let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "Neither the agent nor Moonship has such a command here." };
+    /// is drawn after all of that. `top` is where the dock begins, and it
+    /// stays under `roof`, the top of its Pane: over that it would be out
+    /// of the window, or under the shade of a Pane that is not in front.
+    /// Where it is, and its rows.
+    pub fn paint_menu(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32, roof: i32) -> Option<(Rect, Vec<(Press, Rect)>)> {
+        let asking = self.commands.is_none();
+        let menu = self.menu.as_mut()?;
+        let foot = top - p.px(8.);
+        let (w, whole) = menu_size(menu, column.width, p.scale);
+        let h = menu_height(whole, foot - roof, p.scale);
+        let r = Rect { x: column.x, y: foot - h, width: w, height: h };
+        menu.stands(r, whole, p.scale);
+        let none = if menu.files { "No file of the workspace has that name." } else if asking { "Asking the agent for its commands…" } else { "Neither the agent nor Moonship has such a command here." };
         Some((r, paint_menu_in(p, t, menu, r, none)))
     }
 }
@@ -1252,7 +1304,17 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
 /// How wide and high a menu over a field is, in pixels, in a column so wide.
 pub fn menu_size(menu: &Menu, column: i32, scale: f64) -> (i32, i32) {
     let px = |v: f64| (v * scale).round() as i32;
-    (px(MENU_WIDTH).min(column), px(12. + MENU_ROW * menu.items.len().max(1) as f64))
+    (px(MENU_WIDTH).min(column), px(2. * MENU_AIR + MENU_ROW * menu.items.len().max(1) as f64))
+}
+
+/// How high a menu `whole` pixels high stands where there is `room`. Where
+/// that is less, half a row at its edge says that there are more.
+fn menu_height(whole: i32, room: i32, scale: f64) -> i32 {
+    if whole <= room {
+        return whole;
+    }
+    let rows = ((f64::from(room) / scale - MENU_AIR) / MENU_ROW - 0.5).floor() + 0.5;
+    whole.min(((MENU_AIR + MENU_ROW * rows.max(MENU_LEAST)) * scale).round() as i32)
 }
 
 /// Draws a menu of files or commands in `r`, as the composer and the New
@@ -1266,11 +1328,22 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
         let mut hits: Vec<(Press, Rect)> = vec![];
         // The window's one menu: its float, its rows' highlight.
         crate::app::look::float(p, r, crate::app::look::Float::Menu, t);
+        // Rows that are scrolled stay inside it.
+        let (page, cut) = (p.clip(), menu.shows.most > 0.);
+        let inside = if cut { p.inset(r, 1., 1.) } else { r };
+        if cut {
+            p.marks.push(Mark::Clip(Some(page.map_or(inside, |page| inside.within(page)))));
+        }
+        let up = px(menu.shows.scrolled);
         if menu.items.is_empty() {
             p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, none, Style::Entry, Align::Start, c.tertiary);
         }
         for (n, (name, aside, _)) in menu.items.iter().enumerate() {
-            let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
+            let row = Rect { x: r.x + px(6.), y: r.y + px(MENU_AIR + MENU_ROW * n as f64) - up, width: r.width - px(12.), height: px(MENU_ROW) };
+            let seen = row.within(inside);
+            if seen.height == 0 {
+                continue;
+            }
             let chosen = n == menu.chosen;
             if chosen {
                 p.fill(row, crate::app::theme::scale::HIGHLIGHT, t.over());
@@ -1290,7 +1363,10 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
                 at += hw + px(10.);
             }
             p.text(Rect { x: at, width: (row.x + row.width - at - px(8.)).max(0), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
-            hits.push((Press::Menu(n), row));
+            hits.push((Press::Menu(n), seen));
+        }
+        if cut {
+            p.marks.push(Mark::Clip(page));
         }
         hits
     }
@@ -1463,6 +1539,48 @@ mod tests {
             assert_eq!(words, ["Claude Code"]);
             assert!((16..=24).contains(&after), "{after} at {left}");
         }
+    }
+
+    /// In the upper half of a split the first two of ten commands were out
+    /// of the window, the chosen one with them, and Return ran it.
+    #[test]
+    fn the_menu_stays_in_its_pane_with_the_chosen_row_in_sight() {
+        let state = J::obj();
+        let facts = super::super::slash::Facts { agent: "none", state: &state };
+        let mut c = Composer::new(None);
+        c.commands = Some((0..10).map(|n| (format!("/do-{n}"), "About it".into(), "words".into())).collect());
+        c.set("/do-");
+        c.follow(None, &facts);
+        assert_eq!(c.menu.as_ref().unwrap().items.len(), 10);
+        // Which rows are in sight, each with how high it is, under a Pane's
+        // top at `roof`, at a scale of 2.
+        let rows = |c: &mut Composer, roof: i32| {
+            let (r, rows) = c.paint_menu(&mut Paint { marks: &mut Vec::new(), scale: 2. }, &crate::app::theme::DARK, Rect { x: 40, y: 0, width: 1200, height: 800 }, 700, roof).unwrap();
+            assert!(r.y >= roof && r.y + r.height == 684, "{r:?} under {roof}");
+            assert!(rows.iter().all(|(_, row)| row.y >= r.y && row.y + row.height <= r.y + r.height), "{rows:?} in {r:?}");
+            rows.into_iter().map(|(press, row)| if let Press::Menu(n) = press { (n, row.height) } else { unreachable!("{press:?}") }).collect::<Vec<_>>()
+        };
+        let whole = (0..10).map(|n| (n, 60)).collect::<Vec<_>>();
+        assert_eq!(rows(&mut c, 20), whole);
+        assert_eq!(c.scroll_menu(100., 600., -24.), None, "nothing to scroll");
+        // Half a row says that there are more.
+        let first = [(0, 60), (1, 60), (2, 60), (3, 60), (4, 60), (5, 28)];
+        assert_eq!(rows(&mut c, 300), first);
+        // Down to one that is out of sight, and to the last.
+        c.menu.as_mut().unwrap().chosen = 6;
+        assert_eq!(rows(&mut c, 300).last_chunk(), Some(&[(6, 60), (7, 28)]));
+        c.menu.as_mut().unwrap().chosen = 9;
+        assert_eq!(rows(&mut c, 300).last_chunk(), Some(&[(8, 60), (9, 60)]));
+        // The wheel over it, and only there; the names read anew leave it.
+        assert_eq!((c.scroll_menu(100., 200., 24.), c.scroll_menu(100., 600., 24.)), (None, Some(true)));
+        assert_eq!(c.scroll_menu(100., 600., 1000.), Some(true));
+        c.follow(None, &facts);
+        assert_eq!((rows(&mut c, 300).as_slice(), c.menu.as_ref().unwrap().chosen), (&first[..], 9));
+        assert_eq!(c.scroll_menu(100., 600., 24.), Some(false));
+        // Other words begin at the first row again.
+        c.set("/do");
+        c.follow(None, &facts);
+        assert_eq!((rows(&mut c, 300).as_slice(), c.menu.as_ref().unwrap().chosen), (&first[..], 0));
     }
 
     #[test]

@@ -2213,6 +2213,38 @@ fn the_menu_of_commands_lies_over_a_card_and_is_what_a_press_there_means() {
     see(&mut app, "\ntalk-card choice-allow ");
 }
 
+/// Ten commands over the field of a low Pane went on over the window's top,
+/// the chosen one with them.
+#[test]
+fn the_menu_of_commands_stays_in_a_low_pane_and_goes_on_by_the_arrows_and_the_wheel() {
+    let host = Client::new();
+    let named = (0..10).map(|n| format!(r#"{{"name":"/run-{n}","about":"Run it"}}"#)).collect::<Vec<_>>().join(",");
+    let id = play(&host, &format!("{{\"after\":0,\"commands\":[{named}]}}\n{DONE}"));
+    let mut app = open(&host);
+    app.ask("resize 1280 420");
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    app.ask("commit /run-");
+    see(&mut app, "\ntalk-dock menu-0 ");
+    let within = |scene: &str, n: usize| {
+        let (tab, row) = (rect_of(scene, &format!("tab {id} ")), rect_of(scene, &format!("talk-dock menu-{n} ")));
+        assert!(row[1] >= tab[1] + tab[3], "{row:?} over {tab:?}\n{scene}");
+        row
+    };
+    let scene = app.scene();
+    let first = within(&scene, 0);
+    assert!(!scene.contains("\ntalk-dock menu-9 "), "{scene}");
+    // One up from the first is the last.
+    press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    see(&mut app, "\ntalk-dock menu-9 ");
+    let scene = app.scene();
+    let last = within(&scene, 9);
+    assert!(last[3] >= first[3] && !scene.contains("\ntalk-dock menu-0 "), "{scene}");
+    app.ask(&format!("wheel {} {} 50", last[0] + 40, last[1] + last[3] / 2));
+    see(&mut app, "\ntalk-dock menu-0 ");
+    assert_eq!(within(&app.scene(), 0), first);
+}
+
 #[test]
 fn what_is_written_while_trust_is_asked_waits_for_the_agent_and_answers_nothing() {
     let host = Client::new();
