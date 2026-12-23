@@ -287,3 +287,36 @@ fn a_step_whose_sub_agent_nobody_knows_any_more_is_over_once_it_is_stopped() {
     answers(&mut j, &last("T3", "interrupted"));
     assert_eq!(said(&mut j).last().map(String::as_str), Some("a Asked a sub-agent Survey the tests stopped 4000 +background"));
 }
+
+/// What ran in a turn is told with the access it ran with, and by when each
+/// step ended: a Terminal's program hears of both from Codex alone.
+#[test]
+fn a_turn_in_a_terminal_says_the_access_it_began_with_and_a_step_when_it_ended() {
+    let mut j = joined();
+    let set = |j: &mut Joined, approval: &str, sandbox: &str, mode: &str| {
+        hears(j, "thread/settings/updated", &format!(r#"{{"threadId":"root","threadSettings":{{"approvalPolicy":"{approval}","approvalsReviewer":"user","sandboxPolicy":{{"type":"{sandbox}"}},"collaborationMode":{{"mode":"{mode}","settings":{{}}}}}}}}"#));
+    };
+    let told = |j: &mut Joined, kind: &str| j.events().into_iter().filter_map(|event| match event { Event::Set(item) if item.str("kind") == Some(kind) => Some(item), _ => None }).next_back();
+    let access = |j: &mut Joined, turn: &str| {
+        says(j, "root", turn, turn);
+        // Told once, with the turn: what tells its end leaves it as it is.
+        let access = told(j, "turn").expect("a turn").str(crate::chat::talk::ACCESS).map(str::to_owned);
+        ended(j, "root", turn, "completed");
+        access
+    };
+    set(&mut j, "never", "dangerFullAccess", "default");
+    began(&mut j, "root", "T2", None);
+    // Another choice while it runs goes with the next turn.
+    set(&mut j, "on-request", "readOnly", "default");
+    assert_eq!(access(&mut j, "T2").as_deref(), Some("full"));
+    began(&mut j, "root", "T3", None);
+    assert_eq!(access(&mut j, "T3").as_deref(), Some("ask"));
+    // While it plans it may do less than was chosen.
+    set(&mut j, "on-request", "workspaceWrite", "plan");
+    began(&mut j, "root", "T4", None);
+    assert_eq!(access(&mut j, "T4"), None);
+    let run = r#"{"type":"commandExecution","id":"c1","command":"cargo test","cwd":"/tmp/orbit","status":"completed","exitCode":0,"aggregatedOutput":"","commandActions":[],"durationMs":900}"#;
+    began(&mut j, "root", "T5", None);
+    hears(&mut j, "item/completed", &format!(r#"{{"threadId":"root","turnId":"T5","item":{run},"completedAtMs":1790000000000}}"#));
+    assert_eq!(told(&mut j, "step").expect("a step").num(crate::chat::ran::ENDED), Some(1_790_000_000_000.0));
+}

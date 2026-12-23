@@ -4248,7 +4248,7 @@ fn a_photo_is_read_as_a_drawing_is() {
     see(&mut app, "\ntalk-pictures 1 0 0 0 0 asked 3 made 2 failed 1");
 }
 
-fn encoded(bytes: &[u8]) -> String {
+pub(super) fn encoded(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let digit = |chunk: &[u8], n: usize| {
         let bits = chunk.iter().chain([&0, &0]).take(3).fold(0, |bits, byte| bits << 8 | u32::from(*byte));
