@@ -73,9 +73,11 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     let one = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
     until(|| started(&host.0).contains(&format!("claude --resume {ONE} in {orbit}\n")));
     until(|| host.ok(&["read", &one.to_string()]).contains("Stand-in Claude Code in a terminal"));
-    // Asked again, by any client: the Terminal that has it.
+    // Asked again, by any client: the Terminal that has it. That it runs is
+    // Claude Code's own word, in its file of sessions.
     let at = |terminal: u64| format!(r#","terminal":{terminal}"#);
-    until(|| host.ok(&["projects", "conversations"]) == all([&at(one), "", "", ""]));
+    let runs = |terminal: u64| format!(r#","running":true{}"#, at(terminal));
+    until(|| host.ok(&["projects", "conversations"]) == all([&runs(one), "", "", ""]));
     assert_eq!(host.ok(&["projects", "resume", "claude", ONE]), format!(r#"{{"version":1,"terminal":{one},"open":true}}"#));
     // It opened as a project, as Open Folder… does.
     let list = host.ok(&["projects", "list"]);
@@ -97,7 +99,7 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &chat.to_string(), "--json"]).stdout).into_owned();
     until(|| read().contains("Çiz yeni seçiciyi 🎨"));
     assert!(!started(&host.0).contains(TWO), "{}", started(&host.0));
-    until(|| host.ok(&["projects", "conversations"]) == all([&at(one), &at(codex), &at(agy), &at(chat)]));
+    until(|| host.ok(&["projects", "conversations"]) == all([&runs(one), &at(codex), &at(agy), &at(chat)]));
     assert_eq!(host.ok(&["projects", "resume", "claude", TWO]), format!(r#"{{"version":1,"terminal":{chat},"open":true}}"#));
     assert_eq!(started(&host.0).lines().count(), 3, "{}", started(&host.0));
 }
@@ -155,7 +157,8 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     until(|| read().contains("Theirs as a chat"));
     assert_eq!(profile(chat).as_deref(), Some("claude@work"));
     let at = |terminal: u64| format!(r#","terminal":{terminal}"#);
-    until(|| host.ok(&["projects", "conversations"]) == all([&at(one), &at(two), &at(chat)]));
+    let runs = |terminal: u64| format!(r#","running":true{}"#, at(terminal));
+    until(|| host.ok(&["projects", "conversations"]) == all([&runs(one), &runs(two), &at(chat)]));
     // The Core takes the profile from nobody's word alone: one that is
     // none, or another agent's, is no way to go on.
     assert_eq!(host.ok(&["profiles", "add", "codex", "Work"]), "codex@work");
@@ -171,7 +174,7 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     host.ok(&["close", &two.to_string()]);
     host.ok(&["close", &chat.to_string()]);
     host.ok(&["profiles", "remove", "claude@work"]);
-    until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}],{LOOKED}}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", at(one)))));
+    until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}],{LOOKED}}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", runs(one)))));
     assert_eq!(host.fails(&["projects", "resume", "claude", TWO]), "moonship: That conversation is no longer there.\n");
     // Claude Code itself told to keep its own in another folder from now
     // on: what its usual folder keeps goes on there, not through that.
