@@ -468,7 +468,7 @@ struct ComputerState: View {
             let terminal = Button("New Terminal") { host.openDefault() }
             if host.projects.catalog != nil, !fleet.expanded || fleet.visibility == .detailOnly {
                 // The list and its + are out of sight here.
-                Button("New Workspace") { fleet.startWork(on: host) }
+                Button("New Work") { fleet.startWork(on: host) }
                     .mainWay().accessibilityIdentifier("first-workspace")
                 terminal.quietWay().accessibilityIdentifier("first-terminal")
             } else {

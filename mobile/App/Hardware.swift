@@ -68,7 +68,7 @@ extension Fleet {
             self.compactColumn = .sidebar
             self.searchRequested += 1
         }
-        bind("New Workspace", "n") { self.startWorkspace() }
+        bind("New Work", "n") { self.startWorkspace() }
         bind("Next Waiting Agent", "j") { self.nextWaitingAgent() }
         // A page over the session has the keys: none of them is the Terminal's.
         guard let host = current, let terminal = host.selectedTerminal, showsDetail, openPages.isEmpty else {

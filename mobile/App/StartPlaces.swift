@@ -342,10 +342,11 @@ private struct HalfRow: View {
         }
         .foregroundStyle(half.chosen ? .primary : Color.primary.opacity(0.8))
         .padding(.leading, 13).padding(.trailing, half.kind == .work ? Measure.target : 9)
-        .padding(.top, lines > 0 ? 8 : 10).padding(.bottom, 10)
+        .padding(.top, 8).padding(.bottom, lines > 0 ? 10 : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lines > 0 ? .topLeading : .leading)
         .background(ground, in: .rect(cornerRadius: 17))
-        .contentShape(.rect(cornerRadius: 17))
+        // The card's edge is its own as well: a finger's height for the name alone.
+        .contentShape(Rectangle().inset(by: -4))
         .transformEnvironment(\.wordsGround) { if half.chosen { $0 = .chosen } }
     }
 

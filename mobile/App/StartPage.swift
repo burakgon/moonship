@@ -110,10 +110,11 @@ struct StartPage: View {
         let claim = now.claim(slow: slow)
         let bottom = Measure.foot(below: below, column: fleet.sideBar)
         let low = height < 400
+        let top: CGFloat = low ? 2 : 6
         // What the field leaves over it: for the choices, and for what is
         // said over them, which comes first where the keyboard leaves too
         // little for both. The choices are back once it is down.
-        let room = height - 6 - bottom - field
+        let room = height - top - bottom - field
         let said = claim == nil ? 0 : Measure.line * (type.isAccessibilitySize ? 3 : 1.5) + Measure.gap
         return VStack(alignment: .leading, spacing: 0) {
             if let claim {
@@ -139,7 +140,7 @@ struct StartPage: View {
                 }
         }
         .frame(maxWidth: measure)
-        .padding(.horizontal, Measure.edge).padding(.top, 6).padding(.bottom, bottom)
+        .padding(.horizontal, Measure.edge).padding(.top, top).padding(.bottom, bottom)
         .animation(.snappy(duration: 0.25), value: claim)
         .animation(.snappy(duration: 0.25), value: choices == 0)
     }
@@ -780,7 +781,7 @@ private struct StartChoose: View {
                         StartPlaces(places: places, form: .names)
                         chips
                     }
-                    .padding(.bottom, Measure.gap)
+                    .padding(.bottom, 4)
                     Color.clear.frame(height: 0).accessibilityHidden(true)
                 }
                 .opacity(said == nil ? 0 : 1).accessibilityHidden(said == nil)

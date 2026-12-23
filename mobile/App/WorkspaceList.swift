@@ -691,7 +691,7 @@ struct WorkspaceList: View {
             Button {
                 fleet.startWorkspace()
             } label: {
-                Label("New Workspace", systemImage: "plus")
+                Label("New Work", systemImage: "plus")
             }
             .accessibilityIdentifier("new-workspace")
             .keyboardShortcut("n", modifiers: .command)
@@ -798,7 +798,7 @@ struct WorkspaceList: View {
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .contextMenu {
             if host.online, host.profile.mode == .moonship {
-                Button("New Workspace…", systemImage: "plus") {
+                Button("New Work…", systemImage: "plus") {
                     fleet.startWork(on: host)
                 }
                 Button("Open Folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }

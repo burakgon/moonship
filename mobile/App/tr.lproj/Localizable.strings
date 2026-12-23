@@ -467,7 +467,6 @@
 "Moonship couldn’t read the servers on this computer." = "Moonship bu bilgisayardaki sunucuları okuyamadı.";
 "Needs your answer" = "Yanıtınızı bekliyor";
 "Needs your approval" = "Onayınızı bekliyor";
-"New Workspace…" = "Yeni Çalışma Alanı…";
 "No agent works in this workspace. Open one with + beside the tabs." = "Bu çalışma alanında ajan çalışmıyor. Sekmelerin yanındaki + ile birini açın.";
 "None running." = "Çalışan yok.";
 "Open tunnel?" = "Tünel açılsın mı?";
@@ -1923,3 +1922,5 @@
 "%@’s plan is used up. %@ starts instead." = "%1$@ hesabının planı doldu. Yerine %2$@ başlar.";
 "%@’s plan is used up until %@." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir.";
 "%@’s plan is used up." = "%@ hesabının planı doldu.";
+/* A sentence, and an arrow that stays with its last word */
+"%@\U00A0%@" = "%@\U00A0%@";
