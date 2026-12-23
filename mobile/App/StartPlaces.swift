@@ -317,7 +317,7 @@ private struct HalfRow: View {
     }
 
     private var leave: some View {
-        Button("Choose another place", systemImage: "xmark") { fleet.startDraft.place = nil }
+        Button("Choose Another Place", systemImage: "xmark") { fleet.startDraft.place = nil }
             .labelStyle(.iconOnly).buttonStyle(.plain)
             .font(.caption.weight(.semibold)).foregroundStyle(Ink.secondary)
             .frame(width: Measure.target, height: Measure.target).contentShape(.rect)

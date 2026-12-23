@@ -370,7 +370,7 @@ private struct StartRoom: View {
             OpenRow(open: open)
         }
         .accessibilityHint(Text("Goes to this Terminal"))
-        .accessibilityIdentifier("new-workspace-open")
+        .accessibilityIdentifier("new-workspace-open-\(open.id)")
     }
 
     private func row(_ talk: Conversation) -> some View {

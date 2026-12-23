@@ -13,6 +13,9 @@ unset MOONSHIP_TERMINAL
 # of one of those, the stand-ins would write theirs among them.
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR CLAUDECODE
 unset CODEX_HOME CODEX_THREAD_ID OPENCODE_CONFIG_DIR PI_CODING_AGENT_DIR
+# Nor is an agent found that is installed for the whole computer: new work
+# opens on the first one there is, and a flow would start it.
+export MOONSHIP_TEST_SYSTEM_BIN="$dir/system-bin"
 cleanup() {
     if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
     if [[ -n "${MS_TEST_MUX_BIN:-}" && -S "$dir/tmux-$(id -u)/default" ]]; then
@@ -119,6 +122,7 @@ case "$dir" in "$account_home"/*) ;; *) printf 'StrictModes no\n' >>"$dir/config
 # sshd accepts the first SetEnv block only.
 printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_SETTINGS=%s/config/settings MOONSHIP_RESTORE=%s/state/restore' \
     "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+printf ' MOONSHIP_TEST_SYSTEM_BIN=%s' "$MOONSHIP_TEST_SYSTEM_BIN" >>"$dir/configuration"
 # The pull requests' watcher never asks GitHub from a test computer.
 printf ' MOONSHIP_PULL_WATCH=off' >>"$dir/configuration"
 export MOONSHIP_PULL_WATCH=off
