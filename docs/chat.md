@@ -915,15 +915,19 @@ one file; any other is written beside it and put in its place. What a change lef
 (`.<name>.moonship-<pid>-<n>`) goes at the next change to it, once its program has ended or five minutes after.
     {"key","do":"look","at":"agents"}                                → {"re","agents":[{"name","about","kind","path"?,
                                                                      "shown"?,"model"?,"tools"?,"link"?}],"folder",
-                                                                     "untold"?,"new"?}: the project's, the person's,
-                                                                     then the agent's own ("built-in", told by Claude
-                                                                     Code alone), as the agent's own folders have them
-                                                                     (0.38): what is in no file is not listed. `folder`
-                                                                     is where a new one goes. "untold":true: the agent
-                                                                     does not say which work now, so that none at work
-                                                                     is not that none works. "new":false: where a new
-                                                                     one would go is not sure (Antigravity), and a
-                                                                     client offers none
+                                                                     "untold"?,"new"?,"why"?}: the project's, the
+                                                                     person's, then the agent's own ("built-in", told by
+                                                                     Claude Code alone), as the agent's own folders have
+                                                                     them (0.38): what is in no file is not listed.
+                                                                     `folder` is where a new one goes. "untold":true:
+                                                                     the agent does not say which work now, so that none
+                                                                     at work is not that none works. "new":false: where
+                                                                     a new one would go is not sure (Antigravity), and a
+                                                                     client offers none; or none is made there, and
+                                                                     `why` says it: a folder of the project's that is a
+                                                                     link out of it is listed by what stands in it
+                                                                     alone, and nothing is written through it. The
+                                                                     person's own folders may be links
     {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in that
                                                                      folder, `.claude/agents` or `.codex/agents`, in
                                                                      the form the agent reads

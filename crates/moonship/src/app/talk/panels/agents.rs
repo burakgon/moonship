@@ -100,6 +100,8 @@ impl Kind for Agents {
             let folder = told.str("folder").unwrap_or(".claude/agents");
             let shown = folder.strip_prefix(&format!("{}/", self.place.folder)).unwrap_or(folder);
             lines.push(Line::Say(format!("A new one is a file in {shown}: its name, when to use it, its tools, then what it is."), Tone::Quiet, vec![button("New Sub-agent", "new")]));
+        } else if let Some(why) = told.str("why") {
+            lines.push(Line::Say(why.to_owned(), Tone::Quiet, vec![]));
         }
         lines
     }
@@ -168,5 +170,8 @@ mod tests {
         let mut agents = Agents::new("Antigravity", Place::default());
         agents.took(&J::parse(r#"{"agents":[],"folder":"/orbit/.agents/agents","new":false}"#).unwrap());
         assert_eq!(words(&agents), ["Types", none]);
+        // Nor where none is made: why is said in its place.
+        agents.took(&J::parse(r#"{"agents":[],"folder":"/orbit/.agents/agents","new":false,"why":"No new sub-agent is made here."}"#).unwrap());
+        assert_eq!(words(&agents), ["Types", none, "No new sub-agent is made here."]);
     }
 }

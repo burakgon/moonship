@@ -196,8 +196,9 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
         ("new-agent", _) => {
             let told = listed(key, request, driver);
             later.job("new-agent", key, true, move || {
-                let made = types::make(&agent, &folder)?;
-                Ok(types::list(&agent, &folder, &leads(&agent), &told)?.with("made", made))
+                let leads = leads(&agent);
+                let made = types::make(&agent, &folder, &leads)?;
+                Ok(types::list(&agent, &folder, &leads, &told)?.with("made", made))
             });
         }
         ("look", "review") => later.job("review", key, false, move || holds::review_targets(&folder)),

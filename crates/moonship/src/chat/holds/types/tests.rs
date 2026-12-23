@@ -46,6 +46,8 @@ fn names(told: &J) -> Vec<String> {
 }
 
 const MARKDOWN: &str = "---\nname: reviewer\ndescription: Reads a change for faults\n---\n\nYou review.\n";
+/// One that is called by the way to it.
+const NAMELESS: &str = "---\ndescription: Reads a change for faults\n---\n\nYou review.\n";
 
 #[test]
 fn codexs_types_are_its_toml_files_with_what_each_is_for() {
@@ -153,16 +155,16 @@ fn a_new_one_is_made_where_the_agent_looks_and_read_back_and_never_over_a_file()
         ("droid", "Droid", ".factory/droids/new-agent.md"),
         ("auggie", "Auggie", ".augment/agents/new-agent.md"),
     ] {
-        let made = make(agent, &folder).unwrap();
+        let made = make(agent, &folder, &|_| None).unwrap();
         assert_eq!((made.str("name"), made.str("path")), (Some("new-agent"), Some(format!("{folder}/{first}").as_str())), "{agent}");
-        assert_eq!(make(agent, &folder).unwrap().str("name"), Some("new-agent-2"), "{agent}");
+        assert_eq!(make(agent, &folder, &|_| None).unwrap().str("name"), Some("new-agent-2"), "{agent}");
         let told = lab.list_with(agent, "orbit", &[]);
         assert_eq!(names(&told), ["project new-agent", "project new-agent-2"], "{agent}");
         assert_eq!(told.arr("agents")[0].str("about"), Some(format!("When {title} should hand work to this agent, in one line.").as_str()), "{agent}");
         assert!(first.starts_with(told.str("folder").and_then(|dir| dir.strip_prefix(&format!("{folder}/"))).unwrap()), "{agent}");
     }
     // Antigravity's pages do not agree on where one goes.
-    assert_eq!(make("antigravity", &folder).unwrap_err(), "Antigravity’s sub-agents are not made from here.");
+    assert_eq!(make("antigravity", &folder, &|_| None).unwrap_err(), "Antigravity’s sub-agents are not made from here.");
     let told = lab.list_with("antigravity", "orbit", &[]);
     assert!(told.get("new") == Some(&J::Bool(false)) && told.str("folder").is_some(), "{}", told.text());
     assert!(!lab.0.join("home/orbit/.agents").exists());
@@ -180,4 +182,63 @@ fn what_a_program_lists_itself_stands_after_the_files_and_what_it_does_not_say_i
     // In the home folder its own are the person's, once.
     lab.write(".claude/agents/yours.md", &MARKDOWN.replace("reviewer", "yours"));
     assert_eq!(lab.names("claude", ""), ["user yours"]);
+}
+
+/// A repository brings what it wants, a link to anywhere, too.
+#[test]
+fn a_projects_folder_that_leads_out_of_it_is_listed_by_its_top_alone_and_nothing_is_made_there() {
+    let lab = Lab::new("leads-out");
+    let folder = lab.0.join("home/orbit").display().to_string();
+    for (at, way) in [(".opencode/agents", "../../shared/agents"), (".opencode", "../shared")] {
+        lab.write("shared/agents/reviewer.md", NAMELESS);
+        lab.write("shared/agents/private/plans.md", NAMELESS);
+        let link = lab.0.join("home/orbit").join(at);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(way, &link).unwrap();
+        let told = lab.list_with("opencode", "orbit", &[]);
+        assert_eq!(names(&told), ["project reviewer"], "{at}");
+        // As where none is made: one that is asked for says why.
+        assert_eq!(told.get("new"), Some(&J::Bool(false)), "{at}");
+        let why = told.str("why").unwrap_or_default().to_owned();
+        assert!(why.contains(".opencode/agents") && why.contains("shared/agents"), "{at}: {why}");
+        assert_eq!(make("opencode", &folder, &|_| None).unwrap_err(), why, "{at}");
+        assert_eq!(std::fs::read_dir(lab.0.join("home/shared/agents")).unwrap().count(), 2, "{at}");
+        std::fs::remove_file(&link).unwrap();
+        let _ = std::fs::remove_dir_all(lab.0.join("home/orbit/.opencode"));
+    }
+    // Within the project it is one of its own, however it is reached.
+    lab.write("orbit/shared/agents/team/tester.md", NAMELESS);
+    std::fs::create_dir_all(lab.0.join("home/orbit/.opencode")).unwrap();
+    std::os::unix::fs::symlink("../shared/agents", lab.0.join("home/orbit/.opencode/agents")).unwrap();
+    std::os::unix::fs::symlink(&folder, lab.0.join("home/way")).unwrap();
+    for folder in ["orbit", "way"] {
+        assert_eq!(names(&lab.list_with("opencode", folder, &[])), ["project team/tester"], "{folder}");
+    }
+    assert!(make("opencode", &lab.0.join("home/way").display().to_string(), &|_| None).is_ok());
+}
+
+#[test]
+fn a_persons_own_folder_may_be_a_link_to_wherever_they_keep_it() {
+    let lab = Lab::new("dotfiles");
+    let kept = lab.0.join("dotfiles/agents/team");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("reviewer.md"), NAMELESS).unwrap();
+    std::fs::create_dir_all(lab.0.join("home/.config/opencode")).unwrap();
+    std::os::unix::fs::symlink(lab.0.join("dotfiles/agents"), lab.0.join("home/.config/opencode/agents")).unwrap();
+    assert_eq!(lab.names("opencode", "orbit"), ["user team/reviewer"]);
+}
+
+#[test]
+fn a_folder_of_very_many_files_is_looked_through_as_far_as_one_bound_for_all_of_them() {
+    let lab = Lab::new("many");
+    for n in 0..30 {
+        let dir = lab.0.join(format!("home/orbit/.opencode/agents/{n}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for other in 0..100 {
+            std::fs::write(dir.join(format!("{other}.txt")), "").unwrap();
+        }
+        std::fs::write(dir.join("one.md"), NAMELESS).unwrap();
+    }
+    let listed = lab.names("opencode", "orbit").len();
+    assert!((1..30).contains(&listed), "{listed}");
 }

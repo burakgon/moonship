@@ -4,7 +4,7 @@
 //! it. What an agent has built in is listed for Claude Code alone, whose
 //! program tells it.
 
-use super::{FILES, about, field, front, leads_out, read, repository, shown};
+use super::{FILES, about, field, front, homely, leads_out, read, repository, shown};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use std::path::{Path, PathBuf};
@@ -168,6 +168,10 @@ const KEPT: [Kept; 9] = [
     },
 ];
 
+/// How many entries of its folders are looked at, a project's in all and the
+/// person's own in all.
+const LOOKED_AT: usize = 10 * FILES;
+
 /// Where a variable of the environment an agent's program starts in leads.
 pub type Leads<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
 
@@ -197,20 +201,43 @@ fn folders(kept: &Kept, folder: &Path) -> Vec<PathBuf> {
     places.into_iter().flat_map(|place| kept.project.iter().map(|name| place.join(name))).collect()
 }
 
-/// The files in `dir` that `kept`'s agent may take for one, by their names.
-fn files(kept: &Kept, dir: &Path) -> Vec<PathBuf> {
+/// The person's own folders of them.
+fn own(kept: &Kept, leads: Leads<'_>) -> Vec<PathBuf> {
+    let found = |(variable, home, rest): &Own| Some(leads(variable).or_else(|| Some(leads("HOME")?.join((*home)?)))?.join(rest));
+    kept.own.iter().filter_map(found).collect()
+}
+
+/// Where `dir` of the project of `folder` really is, there or to be, where
+/// that is not in the project: what a repository brings may be a link to
+/// anywhere.
+fn outside(dir: &Path, folder: &Path) -> Option<PathBuf> {
+    let top = std::fs::canonicalize(repository(folder).as_deref().unwrap_or(folder)).ok()?;
+    let real = dir.ancestors().find_map(|dir| std::fs::canonicalize(dir).ok())?;
+    (!real.starts_with(top)).then_some(real)
+}
+
+/// Why none is made in `dir` of the project of `folder`, if none is.
+fn not_made(dir: &Path, folder: &Path, own: &[PathBuf]) -> Option<String> {
+    let real = outside(dir, folder).filter(|_| !own.iter().any(|own| own == dir))?;
+    Some(format!("No new sub-agent is made here: {} leads out of this project, to {}.", shown(dir, folder), homely(&real)))
+}
+
+/// The files in `dir` that `kept`'s agent may take for one, by their names,
+/// as far as `most` entries go; `deep` folders down.
+fn files(kept: &Kept, dir: &Path, deep: usize, most: &mut usize) -> Vec<PathBuf> {
     let ends = if kept.says == Says::Toml { "toml" } else { "md" };
-    let (mut found, mut left) = (Vec::new(), vec![(dir.to_owned(), 0)]);
+    let (mut found, mut left) = (Vec::new(), vec![(dir.to_owned(), deep)]);
     while let Some((dir, deep)) = left.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten().take(10 * FILES) {
+        for entry in entries.flatten().take(*most) {
+            *most -= 1;
             let path = entry.path();
             // A link to a folder is not gone into: it might lead back.
             let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
             match kept.within {
                 _ if path.extension().is_some_and(|e| e == ends) => found.push(path),
                 Within::Named(name) if folder => found.push(path.join(name)),
-                Within::Folders if folder && deep < 4 => left.push((path, deep + 1)),
+                Within::Folders if folder && deep > 0 => left.push((path, deep - 1)),
                 _ => {}
             }
         }
@@ -242,19 +269,17 @@ fn left_out(kept: &Kept, path: &Path, fields: &[(String, String)]) -> bool {
 pub fn list(agent: &str, folder: &str, leads: Leads<'_>, told: &J) -> Result<J, String> {
     let kept = kept(agent).ok_or(UNKNOWN)?;
     let folder = Path::new(folder);
-    let own = kept.own.iter().filter_map(|(variable, home, rest)| {
-        let base = leads(variable).or_else(|| Some(leads("HOME")?.join((*home)?)))?;
-        Some(base.join(rest))
-    });
-    let mut places: Vec<(PathBuf, &str)> = folders(kept, folder).into_iter().map(|dir| (dir, "project")).collect();
+    let own = own(kept, leads);
     // The home folder's own are the person's, also where it is a project.
-    for dir in own {
-        places.retain(|(place, _)| *place != dir);
-        places.push((dir, "user"));
-    }
+    let project: Vec<PathBuf> = folders(kept, folder).into_iter().filter(|dir| !own.contains(dir)).collect();
     let mut rows: Vec<J> = Vec::new();
+    let (mut of_project, mut of_own) = (LOOKED_AT, LOOKED_AT);
+    let places = project.iter().map(|dir| (dir, "project")).chain(own.iter().map(|dir| (dir, "user")));
     for (dir, kind) in places {
-        for path in files(kept, &dir) {
+        let ours = kind == "user";
+        // Elsewhere what stands in it is looked at, and no more.
+        let deep = if ours || outside(dir, folder).is_none() { 4 } else { 0 };
+        for path in files(kept, dir, deep, if ours { &mut of_own } else { &mut of_project }) {
             let Some(text) = read(&path) else { continue };
             let (fields, body) = if kept.says == Says::Toml { (toml(&text), "") } else { front(&text) };
             if left_out(kept, &path, &fields) {
@@ -262,7 +287,7 @@ pub fn list(agent: &str, folder: &str, leads: Leads<'_>, told: &J) -> Result<J, 
             }
             let called = match kept.called {
                 Called::File => path.file_stem().map(PathBuf::from),
-                Called::Way => path.strip_prefix(&dir).ok().map(|way| way.with_extension("")),
+                Called::Way => path.strip_prefix(dir).ok().map(|way| way.with_extension("")),
             };
             let name = field(&fields, "name").map(str::to_owned).or_else(|| called?.to_str().map(str::to_owned)).unwrap_or_default();
             if name.is_empty() || rows.iter().any(|r| r.str("name") == Some(&name)) {
@@ -291,12 +316,17 @@ pub fn list(agent: &str, folder: &str, leads: Leads<'_>, told: &J) -> Result<J, 
         }
         rows.push(row);
     }
-    let mut answer = J::obj().with("agents", J::Arr(rows)).with("folder", new_in(kept, folder).display().to_string());
+    let new = new_in(kept, folder);
+    let mut answer = J::obj().with("agents", J::Arr(rows)).with("folder", new.display().to_string());
     if told.flag("untold") {
         answer.set("untold", true);
     }
-    if kept.new.is_none() {
+    let why = kept.new.and_then(|_| not_made(&new, folder, &own));
+    if kept.new.is_none() || why.is_some() {
         answer.set("new", false);
+    }
+    if let Some(why) = why {
+        answer.set("why", why);
     }
     Ok(answer)
 }
@@ -310,11 +340,14 @@ fn new_in(kept: &Kept, folder: &Path) -> PathBuf {
 
 /// Makes a new sub-agent's file in the project, from a beginning a person
 /// fills in, under a name no other file has: its path.
-pub fn make(agent: &str, folder: &str) -> Result<J, String> {
+pub fn make(agent: &str, folder: &str, leads: Leads<'_>) -> Result<J, String> {
     let kept = kept(agent).ok_or(UNKNOWN)?;
     let title = known(agent).map_or("The agent", Agent::title);
     let more = kept.new.ok_or_else(|| format!("{title}’s sub-agents are not made from here."))?;
     let dir = new_in(kept, Path::new(folder));
+    if let Some(why) = not_made(&dir, Path::new(folder), &own(kept, leads)) {
+        return Err(why);
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
     let ends = if kept.says == Says::Toml { "toml" } else { "md" };
     let (name, path) = (1..100)
