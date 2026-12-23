@@ -264,9 +264,12 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
 
 **Resume a Conversation…** in the **+** beside the tabs, in the File menu
 (**⌘Y**) or in **⌘P** lists the conversations Claude Code, Codex, Pi,
-OpenCode and Antigravity keep on the computer in front, newest first: those
-of the project in front, then those of other projects. Type to find one by
-its title, or find them in **⌘P** with the rest.
+OpenCode and Antigravity keep on the computer in front, and the chats you had
+there with Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid, newest first:
+those of the project in front, then those of other projects. Type to find one
+by its title. **⌘P** finds them with the rest, also by what was said in them,
+by you or by the agent, and a press on such a line opens the conversation at
+those words.
 
 - **Return** resumes it in its own folder, in a new tab of the workspace there.
   A folder that is no project yet becomes one. It
@@ -277,6 +280,18 @@ its title, or find them in **⌘P** with the rest.
 - One open in a tab says **Open**, and leads to that tab: nothing starts twice.
 - One that runs outside Moonship, in another terminal or app, says
   **Running**. It is resumed once it has ended there.
+
+What you said to Gemini CLI, Qwen Code, Auggie, Kimi, Cline or Droid in a
+terminal is neither listed nor found: of these, Moonship has only its own
+record of the chats you had here, and that goes 30 days after a chat's tab
+closed. Such a chat opens again as it was. Where its agent cannot load an
+earlier conversation, you can still read it, and what you write next begins
+one anew.
+
+OpenCode keeps its conversations in a database, which Moonship reads through
+the program `sqlite3`. A Mac has it; on Linux it comes with the package
+`sqlite3`, called `sqlite` on Fedora and Arch. Without it, Search says that
+OpenCode’s conversations need it.
 
 Conversations whose folder is gone, those a program ran for itself
 (`claude -p`, `codex exec`), those of sub-agents and the sessions Codex makes
@@ -476,11 +491,26 @@ moonship projects remove FOLDER [--look | KEY]
   two from 0.29) and `used` is in milliseconds
   since 1970. `"chat":true` is on one that can go on as a chat there,
   `"running":true` on one that a program has open, and
-  `"terminal"` on one open in a Terminal there. `resume` opens it in its own
-  folder with its agent's own command, or as a chat with `chat`, and answers
-  the Terminal as `open` does, with `"open":true` where it was open already.
-  It refuses one that runs elsewhere. `list` says `"conversations":true` where
-  the computer has them.
+  `"terminal"` on one open in a Terminal there. `"journal":true` is on a chat
+  known only from Moonship's own journal of it (`gemini`, `qwen`, `auggie`,
+  `kimi`, `cline`, `droid`): its `id` is the chat's, and it opens as a chat
+  alone.
+- `conversations --with WORDS` answers those in whose messages every one of
+  the words stands (`"two words"` together), each with up to three lines:
+  `"hits":[{"you":true,"at":2,"line":"…","spots":[[9,15]]}]`, where `you` is
+  on what the person said, `at` counts the messages from 0 and `spots` says in
+  bytes where in `line` the words stand. `--in FOLDER`, given as often as
+  needed, keeps to conversations of those folders. It reads the newest first,
+  for some 2.5 seconds, and answers what it found with `"read":N,"of":M`:
+  where N is below M, `--from N` goes on from there. `"agents"` names those
+  whose conversations are looked through, `{"name","title"}`: one with
+  `"needs":"sqlite3"` could not be read for want of it, and of one with
+  `"chats":true` only the chats had here are. A computer whose answer has no
+  `agents` looks through those of Claude Code, Codex and Antigravity alone.
+- `resume` opens a conversation in its own folder with its agent's own
+  command, or as a chat with `chat`, and answers the Terminal as `open` does,
+  with `"open":true` where it was open already. It refuses one that runs
+  elsewhere. `list` says `"conversations":true` where the computer has them.
 - `settings` says a project's own settings with what all projects follow
   (`all`) and Moonship's own (`defaults`), or with `all` those of every
   project on the computer, and changes one: `name`, `color`, `mark`,

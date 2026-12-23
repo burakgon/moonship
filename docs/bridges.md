@@ -91,9 +91,11 @@ and another word to narrow the list.
 | `question` or `soru` | Agents waiting for your answer or approval |
 | `#7` | Tab 7 on each computer, not 70 or 71 |
 
-A conversation is found by its title or by what was said in it. Search
-doesn’t read what scrolled by in a terminal, and it doesn’t connect to
-anything.
+A conversation is found by its title or by what was said in it, by you or by
+the agent. Under a line stands who said it and in which conversation; a press
+opens that conversation at those words. Where nothing is found, Search says
+whose conversations it looked through. It doesn’t read what scrolled by in a
+terminal, and it doesn’t connect to anything.
 
 ## Open its development servers
 

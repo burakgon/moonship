@@ -216,8 +216,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         folder, or on the branch of KEY from bases
   upload NAME BYTES                     begin a file for an agent here: its ID
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
-  conversations                         the conversations of Claude Code, Codex and
-                                        Antigravity here, newest first
+  conversations                         the conversations the agents here keep and the
+                                        chats had here with others, newest first
   conversations --with WORDS [--in FOLDER]... [--from N]
                                         those whose messages have WORDS ("two words"
                                         together), each with the lines that have them;

@@ -177,9 +177,17 @@ and so on), each read in its own dialect (its command output, sign-in, limits, q
 variables go along, and its words, but OpenCode's. `moonship chat --agent NAME --resume ID` goes on with one of their
 conversations (`session/load`, or `session/resume` where the agent loads none). They are chats only when started as
 one: typed into a shell, each stays a Terminal, and they have no `form terminal`; signed out, a note says to sign in
-in a Terminal. `conversations` lists Pi's (its session files) and OpenCode's (its `opencode.db`, read only) with
-`"agent":"pi"` and `"agent":"opencode"` (`projects conversations`); `projects resume pi ID [chat]` and `projects resume opencode ID [chat]` open them as a chat or in a Terminal
-(`pi --session ID`, `opencode --session ID`).
+in a Terminal. `conversations` lists Pi's (its session files) and OpenCode's (its `opencode.db`, read only, through
+`sqlite3`; OpenCode 2 keeps its own beside those of OpenCode 1 in `session_v2` and `session_message`, and both are
+read) with `"agent":"pi"` and `"agent":"opencode"` (`projects conversations`); `projects resume pi ID [chat]` and
+`projects resume opencode ID [chat]` open them as a chat or in a Terminal (`pi --session ID`, `opencode --session ID`).
+
+What the agents of that table keep themselves is not read. A chat had here with one of them is listed and searched by
+its journal for as long as that is kept, 30 days after its tab closed, with `"journal":true` and the chat's own id.
+`projects resume gemini CHAT chat` opens it as `moonship chat --open CHAT` does, through the profile it was had with:
+its agent loads the conversation, and where it cannot, the chat is there to be read and says that this one begins anew.
+Of the chats with an agent that lists its conversations itself, a journal adds only what that agent does not keep:
+Antigravity's answers, whose history has the person's words alone. No conversation is listed twice.
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
