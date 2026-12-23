@@ -90,6 +90,24 @@ impl Viewer {
         }
     }
 
+    /// Deletes what is ticked on the list of what can go. What was written
+    /// in the chats there and not sent goes into their project's drafts
+    /// first; where it cannot, all of them stay.
+    fn delete_ticked(&mut self, view: View) {
+        let Some((route, ids)) = self.projects_page.as_ref().and_then(ProjectsPage::ticked) else { return };
+        let written = self.bar_at(&route).map(|bar| {
+            let closing: Vec<u32> = ids.iter().filter_map(|id| bar.projects.find(id)).flat_map(|ws| ws.terminals.iter().copied()).collect();
+            self.talks.written(&route, bar, &closing, |id| bar.drafts_go_to(id, &closing))
+        });
+        let mut written = written.unwrap_or_default();
+        let put = crate::app::talk::put_aside(&mut written);
+        let Some(page) = &mut self.projects_page else { return };
+        match put {
+            Ok(()) => page.delete_ticked(!written.is_empty(), &view.waker()),
+            Err(why) => page.cannot_delete(&why),
+        }
+    }
+
     /// Opens the page on the project of a workspace of the list.
     pub(super) fn open_project_of(&mut self, view: View, workspace: &str) {
         let root = self.bar.as_ref().and_then(|bar| bar.projects.find(workspace)).map(|ws| ws.root.clone());
@@ -236,6 +254,7 @@ impl Viewer {
                 }
             }
             Outcome::Remove(tab, root) => self.remove_shown_project(view, tab, &root),
+            Outcome::DeleteTicked => self.delete_ticked(view),
             Outcome::Actions(root, project, id) => self.edit_actions_of(view, root, project, id),
             Outcome::ImportEnv => {
                 if let Some(page) = &mut self.projects_page {

@@ -278,6 +278,8 @@ struct Deleting {
     done: usize,
     all: usize,
     stayed: Vec<(String, String)>,
+    /// Something written in their chats went into the drafts.
+    aside: bool,
 }
 
 /// A repository of the person's on GitHub.
@@ -1024,7 +1026,7 @@ impl ProjectsPage {
                 if !self.gone && !(self.cleans(at) && self.chosen == Pick::Cleanup(None)) {
                     self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
                 }
-                let Some(Deleting { done, stayed, .. }) = self.deleting.take() else { return };
+                let Some(Deleting { done, stayed, aside, .. }) = self.deleting.take() else { return };
                 // The list it was asked for on is not looked at any more:
                 // what stayed is the window's to say.
                 if !self.cleans(at) {
@@ -1033,11 +1035,15 @@ impl ProjectsPage {
                 }
                 let failed = stayed.len();
                 let gone = done - failed;
-                self.note = Some(match (gone, failed) {
+                let (mut says, ink) = match (gone, failed) {
                     (_, 0) => (if gone == 1 { "Deleted 1 workspace.".into() } else { format!("Deleted {gone} workspaces.") }, Ink::Done),
                     (0, _) => ("Nothing was deleted: each says why.".into(), Ink::Blocked),
                     _ => (format!("Deleted {gone}; {failed} stayed, each says why."), Ink::Blocked),
-                });
+                };
+                if aside {
+                    says.push_str(" What you wrote there is in the project’s drafts.");
+                }
+                self.note = Some((says, ink));
                 // What the computer says now; what each said stays in sight.
                 if let Pick::Cleanup(of) = self.chosen.clone() {
                     self.ask_cleanup(of, waker);
@@ -1685,16 +1691,32 @@ impl ProjectsPage {
         !self.gone && at == self.tab && matches!(self.chosen, Pick::Cleanup(_))
     }
 
+    /// The ticked workspaces that can go: the id, the name and the key of
+    /// each.
+    fn chosen_to_go(&self) -> Vec<(String, String, String)> {
+        let Some(Ok(cleanup)) = self.section().and_then(|section| section.cleanup.as_ref()) else { return vec![] };
+        cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).map(|gone| (gone.id.clone(), gone.name.clone(), gone.key.clone())).collect()
+    }
+
+    /// The computer they are on, and their ids, where Delete would delete
+    /// them now.
+    pub fn ticked(&self) -> Option<(Connection, Vec<String>)> {
+        let ids: Vec<String> = self.chosen_to_go().into_iter().map(|(id, ..)| id).collect();
+        (!ids.is_empty() && self.deleting.is_none()).then_some((self.section()?.connection.clone(), ids))
+    }
+
+    /// What is written in their chats cannot be put aside: they stay.
+    pub fn cannot_delete(&mut self, why: &str) {
+        self.note = Some((format!("Nothing was deleted: what you wrote there and did not send cannot be kept. {why}"), Ink::Blocked));
+    }
+
     /// Deletes the ticked workspaces, one after the other, each by the key
     /// of what it was found to hold: one that changed since is refused by
-    /// its computer and stays.
-    fn delete_ticked(&mut self, waker: &Waker) {
-        let Some(Ok(cleanup)) = self.section().and_then(|section| section.cleanup.clone()) else { return };
-        let chosen: Vec<(String, String, String)> = cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).map(|gone| (gone.id.clone(), gone.name.clone(), gone.key.clone())).collect();
-        if chosen.is_empty() || self.deleting.is_some() {
-            return;
-        }
-        self.deleting = Some(Deleting { done: 0, all: chosen.len(), stayed: Vec::new() });
+    /// its computer and stays. Something written in their chats was put
+    /// `aside`, or nothing is.
+    pub fn delete_ticked(&mut self, aside: bool, waker: &Waker) {
+        let chosen = self.chosen_to_go();
+        self.deleting = Some(Deleting { done: 0, all: chosen.len(), stayed: Vec::new(), aside });
         self.deleted.clear();
         self.note = None;
         let Some(connection) = self.section().map(|section| section.connection.clone()) else { return };

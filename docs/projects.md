@@ -300,9 +300,11 @@ anything happens.
 - The branch goes once each of its commits is somewhere else too.
 - Files you haven’t committed go to Git’s stash, under the workspace’s name.
 - Ignored files that are only there are named, because they would be lost.
+- What you wrote in its chats and did not send goes into the project’s drafts.
 
-A project’s own row can only leave the list. [Why it works this
-way](adr/0014-deleting-a-workspace-keeps-the-work.md).
+A project’s own folder is never deleted: **Remove from Moonship…** takes the
+project off the list with all of its workspaces, and every file stays. [Why it
+works this way](adr/0014-deleting-a-workspace-keeps-the-work.md).
 
 ## From the command line
 

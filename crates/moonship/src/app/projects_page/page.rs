@@ -200,6 +200,9 @@ pub enum Outcome {
     /// Remove from Moonship…: the question, over the page, for the project
     /// `root` of the computer at `tab`.
     Remove(usize, String),
+    /// Delete, on the list of what can go: what is written in the chats of
+    /// the ticked ones is put aside before (`delete_ticked`).
+    DeleteTicked,
     /// What has no room, in a menu under it: its words and the word of
     /// each (`more_chosen`).
     Folded(Rect, Vec<(String, &'static str)>),
@@ -1779,7 +1782,7 @@ impl ProjectsPage {
                     self.look(waker, true);
                 }
             }
-            Act::Delete => self.delete_ticked(waker),
+            Act::Delete => return Outcome::DeleteTicked,
             Act::Clone => self.clone_now(waker),
             Act::Stop(id) => self.ask(self.tab, super::Asked::CloneDone, super::words(&["clone-stop", &id]), waker),
             Act::Dismiss(id) => {

@@ -1,6 +1,7 @@
 //! The Projects page of Settings: what it shows, says and changes is of the
 //! project and the computer chosen on it, also as another is chosen, as the
 //! page goes, and as an answer comes late.
+use super::closing::{ANSWERED, kept, lives};
 use super::shipping::git_in;
 use super::*;
 use std::path::Path;
@@ -215,6 +216,43 @@ fn the_workspaces_ticked_are_deleted_to_the_last_as_the_page_goes_and_one_that_s
     app.at_once(&["click-on button projects-delete".into(), "click-on projects-row all".into()]);
     said(&mut app, "Notes was not deleted. ");
     assert!(folders[3].join("keys.txt").exists());
+}
+
+/// What is written in a chat of one that is deleted here is put aside as in
+/// one that is closed; where it cannot be, all of them stay.
+#[test]
+fn what_was_written_in_the_chats_of_the_ticked_workspaces_is_in_the_drafts() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    workspaces(&host, &orbit, &["Search", "Draw"]);
+    let folders = ["Search", "Draw"].map(|name| folder_of(&host, name));
+    let script = host.0.join("chat.jsonl");
+    std::fs::write(&script, ANSWERED).unwrap();
+    let chat = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]).current_dir(&folders[0]).output().unwrap();
+    assert!(chat.status.success(), "{chat:?}");
+    let chat = String::from_utf8(chat.stdout).unwrap().trim().to_owned();
+    host.ok(&["focus", &chat]);
+    let mut app = page(&host, &["local.Search", "local.Draw"]);
+    app.ask("key down 35 0 1b 1b 1b");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought");
+    until(|| kept(&host, "drafts").contains("half a thought"));
+    app.ask("settings projects");
+    app.click("projects-row cleanup");
+    for name in ["Search", "Draw"] {
+        see(&mut app, &format!("\nprojects-tick {name} "));
+        app.click(&format!("projects-tick {name}"));
+    }
+    // Its folder is taken by a file.
+    std::fs::write(host.0.join("state/parked"), "").unwrap();
+    app.click("button projects-delete");
+    see(&mut app, " | Nothing was deleted: what you wrote there and did not send cannot be kept. ");
+    assert!(folders.iter().all(|folder| folder.exists()) && lives(&host, &chat));
+    std::fs::remove_file(host.0.join("state/parked")).unwrap();
+    app.click("button projects-delete");
+    see(&mut app, " | Deleted 2 workspaces. What you wrote there is in the project’s drafts.\n");
+    assert!(!folders.iter().any(|folder| folder.exists()) && !lives(&host, &chat));
+    assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
 }
 
 #[test]
