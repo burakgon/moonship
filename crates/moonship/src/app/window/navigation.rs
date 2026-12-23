@@ -249,6 +249,11 @@ impl Viewer {
             }
             MouseKind::Down => {
                 self.hold_nothing(view);
+                // Another button while a tab, an edge or a divider is held
+                // ends that too: the menu it shows has the release of both.
+                if !left && matches!(self.pressed, Some(Pressed::Tab { .. } | Pressed::Edge { .. } | Pressed::Divider(_) | Pressed::BrowserDivider(_))) {
+                    self.let_go(view);
+                }
                 if self.puts_away(view, m.x) {
                     return true;
                 }

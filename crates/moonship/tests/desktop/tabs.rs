@@ -178,6 +178,42 @@ fn a_tab_dragged_along_the_strip_goes_there_and_one_let_go_of_elsewhere_stays() 
     assert_eq!(host.ok(&["layout"]), layout);
 }
 
+/// Its menu came over the tab in the air, and had the release of both
+/// buttons: the tab hung there until the menu went.
+#[test]
+fn another_button_in_the_middle_of_a_drag_puts_the_tab_and_the_edge_back() {
+    let host = Client::new();
+    let mut app = four(&host);
+    let layout = host.ok(&["layout"]);
+    let from = app.center_of("tab 3");
+    let to = right_half(&mut app, "1");
+    for button in [1, 2] {
+        drag(&mut app, from, to);
+        assert!(app.scene().contains("\ndrop 1.right "), "{}", app.scene());
+        app.ask(&format!("mouse down {button} {} {}", to.0, to.1));
+        assert!(!app.scene().contains("\ndrop "), "{}", app.scene());
+        app.ask(&format!("mouse up {button} {} {}", to.0, to.1));
+        // The first one is let go of over the Pane, and joins nothing to it.
+        app.ask(&format!("mouse drag 0 {} {}", to.0 - 20, to.1));
+        let_go(&mut app, (to.0 - 20, to.1));
+        send_key(&mut app, 0x35, 0);
+    }
+    let edge = |app: &mut App| rect_of(&app.scene(), "edge sidebar ");
+    let [was, y, wide, high] = edge(&mut app);
+    let (x, y) = (was + wide / 2, y + high / 2);
+    drag(&mut app, (x, y), (x + 80, y));
+    assert_eq!(edge(&mut app)[0], was + 80, "{}", app.scene());
+    app.ask(&format!("mouse down 1 {} {y}", x + 80));
+    assert_eq!(edge(&mut app)[0], was, "{}", app.scene());
+    app.ask(&format!("mouse up 1 {} {y}", x + 80));
+    app.ask(&format!("mouse drag 0 {} {y}", x + 60));
+    let_go(&mut app, (x + 60, y));
+    assert_eq!(edge(&mut app)[0], was, "{}", app.scene());
+    app.ask("commit after");
+    until(|| host.ok(&["read", "1"]).contains("after"));
+    assert_eq!(host.ok(&["layout"]), layout);
+}
+
 #[test]
 fn a_tab_dragged_onto_a_pane_joins_it_and_by_its_line_it_comes_out_again() {
     let host = Client::new();
