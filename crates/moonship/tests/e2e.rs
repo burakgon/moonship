@@ -10194,7 +10194,7 @@ fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_aft
 }
 
 #[test]
-fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_and_the_conversation_keep() {
+fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_are_that_starts_alone_and_never_the_profiles() {
     let ms = Moonship::with_agents();
     let dir = ms.dir.display().to_string();
     write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
@@ -10219,21 +10219,22 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_an
     let b = ms.open(&["agent:claude@work", "--model", "fable", "--effort", "high", "--", "--add-dir", "/a b"]);
     reported(&b);
     assert_eq!(ran()[1], work("<--chrome> <--add-dir> </a b> <--model> <fable> <--effort> <high>"));
-    // The model and effort are the profile's from then on, whoever starts
-    // it next and however; the arguments were that start's alone.
+    // All of it is that start's alone: the profile is as the person set it
+    // up, for whoever starts it next and however.
     let text = std::fs::read_to_string(&file).unwrap();
-    assert_eq!(text, format!("# Mine.\n[claude@work]\nhome = {dir}/homes/work\narguments = --chrome\nmodel = fable\neffort = high\n"));
+    assert_eq!(text, format!("# Mine.\n[claude@work]\nhome = {dir}/homes/work\narguments = --chrome\nmodel = opus\neffort = low\n"));
     let c = ms.open(&["claude@work"]);
     reported(&c);
-    assert_eq!(ran()[2], work("<--chrome> <--model> <fable> <--effort> <high>"));
+    assert_eq!(ran()[2], work("<--chrome> <--model> <opus> <--effort> <low>"));
     let told = ms.ok(&["profiles", "--json"]);
-    assert!(told.contains(r#""model":"fable","effort":"high""#), "{told}");
+    assert!(told.contains(r#""model":"opus","effort":"low""#), "{told}");
 
-    // An agent the file says nothing of is its own profile, in its own words.
+    // An agent the file says nothing of is its own profile, and gets no
+    // line there by a start.
     let d = ms.open(&["agent:codex", "--model", "gpt-6", "--effort", "xhigh", "--", "--search"]);
     reported(&d);
     assert!(ran()[3].starts_with(&format!("ran {dir}/bin/codex <--search> <--model> <gpt-6> <-c> <model_reasoning_effort=\"xhigh\"> ")), "{:#?}", ran());
-    assert!(std::fs::read_to_string(&file).unwrap().ends_with("\n[codex]\nmodel = gpt-6\neffort = xhigh\n"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 
     // An agent's own profile, of which the file says nothing, takes the
     // arguments of a start as any other does.

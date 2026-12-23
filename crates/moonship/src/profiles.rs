@@ -93,10 +93,9 @@ pub struct Start {
     /// The arguments of this start alone, as one line: the Terminal is to
     /// remember them too, and its agent gets them again when it comes back.
     pub extras: String,
-    /// What the start said of the model and the effort, by the profile's
-    /// keys: the profile starts with them from then on.
-    pub chosen: Vec<(&'static str, String)>,
-    /// The words to run in place of those given.
+    /// The words to run in place of those given. A model and an effort the
+    /// start says are among them and nowhere else: they are that start's,
+    /// and the profile stays as the person set it up.
     pub argv: Vec<String>,
     /// What its environment adds, the last word.
     pub env: Vec<(String, String)>,
@@ -666,18 +665,18 @@ impl Profiles {
         // A locked value is named here and read by the Core alone, away
         // from its loop, where it starts the agent: whoever only asks which
         // profile a start goes through never reaches the Keychain.
-        let started = |profile: &Profile, argv: Vec<String>, extras: &str, chosen| -> Result<Start, String> {
+        let started = |profile: &Profile, argv: Vec<String>, extras: &str| -> Result<Start, String> {
             // Never started without them: it would sign in as another.
             let unkept = profile.unkept();
             if !unkept.is_empty() {
                 let (has, them) = if unkept.len() == 1 { ("has", "it") } else { ("have", "them") };
                 return Err(format!("{} did not start: {} {has} no value on this computer, locked by a test build of Moonship. Give {them} again on the Agents page.", profile.title(), crate::versions::and(&unkept)));
             }
-            Ok(Start { id: profile.id(), extras: extras.to_owned(), chosen, argv, env: profile.environment_kept(extras, Vec::new()), home: profile.lives(), keeps: profile.keeps(), locked: profile.secret_names() })
+            Ok(Start { id: profile.id(), extras: extras.to_owned(), argv, env: profile.environment_kept(extras, Vec::new()), home: profile.lives(), keeps: profile.keeps(), locked: profile.secret_names() })
         };
         if let Some(through) = through {
             // One that is gone since leaves the agent as it is installed.
-            return self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras, Vec::new())).transpose();
+            return self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras)).transpose();
         }
         let Some(first) = argv.first() else { return Ok(None) };
         // `agent:` says that the words after it are Moonship's, as a chat's are.
@@ -702,7 +701,7 @@ impl Profiles {
             // The agent by its own word, which the launcher finds, or by the
             // path it was checked at: every word after it is the agent's.
             let first = if path { first.clone() } else { agent.name().to_owned() };
-            return started(profile, std::iter::once(first).chain(profile.chosen(false, rest)).chain(rest.iter().cloned()).collect(), "", Vec::new()).map(Some);
+            return started(profile, std::iter::once(first).chain(profile.chosen(false, rest)).chain(rest.iter().cloned()).collect(), "").map(Some);
         }
         let said = Said::read(chat, word, rest)?;
         let own = Profile::new(agent, "");
@@ -737,21 +736,17 @@ impl Profiles {
         if chat && said.effort.is_some() && told.model.is_empty() {
             return Err("A chat is told an effort only with a model: choose a model too.".into());
         }
-        // What it says of them is the profile's from then on: "as last
-        // time" is one thing, whoever started it last. A conversation taken
-        // up again is no choice of how the next one starts.
-        let again = said.others.iter().any(|word| word == "--resume");
-        let mut chosen = Vec::new();
+        // What it says of them is held to what a profile may say of them:
+        // the agent is told it in the same words.
         for (key, new, old) in [("model", &told.model, &profile.model), ("effort", &told.effort, &profile.effort)] {
             if new != old {
                 check(agent, key, new)?;
-                chosen.extend((!again).then(|| (key, new.clone())));
             }
         }
         let flags = if said.model.is_some() || said.effort.is_some() { told.flags(chat) } else { told.chosen(chat, said.others) };
         let first = if chat { format!("chat:{}", agent.chat_name()) } else { agent.name().to_owned() };
         let task = said.first.map(|text| crate::review::workspaces::first_words(agent.name(), text)).unwrap_or_default();
-        started(profile, std::iter::once(first).chain(flags).chain(said.others.iter().cloned()).chain(task).collect(), &extras, chosen).map(Some)
+        started(profile, std::iter::once(first).chain(flags).chain(said.others.iter().cloned()).chain(task).collect(), &extras).map(Some)
     }
 }
 
@@ -1944,24 +1939,21 @@ mod tests {
         let made = start(&["agent:claude@work", "--model", "fable", "--effort", "high", "--", "--add-dir", "/a b", "--verbose"]).unwrap().unwrap();
         assert_eq!(made.argv, ["claude", "--model", "fable", "--effort", "high"]);
         assert_eq!(made.extras, "--add-dir '/a b' --verbose");
-        assert_eq!(made.chosen, [("model", "fable".to_owned()), ("effort", "high".to_owned())]);
         assert!(made.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '/a b' --verbose".to_owned())), "{:?}", made.env);
-        // Said as it is already, there is nothing to remember; with none said, it starts as the profile says.
-        let same = start(&["agent:claude@work", "--model", "opus", "--effort", "low"]).unwrap().unwrap();
-        assert!(same.chosen.is_empty() && same.extras.is_empty());
-        assert_eq!(start(&["agent:claude@work"]).unwrap().unwrap().argv, ["claude", "--model", "opus", "--effort", "low"]);
+        // Said as it is already, or not at all, it starts as the profile says.
+        for words in [&["agent:claude@work", "--model", "opus", "--effort", "low"][..], &["agent:claude@work"]] {
+            let same = start(words).unwrap().unwrap();
+            assert_eq!((same.argv, same.extras.as_str()), (argv(&["claude", "--model", "opus", "--effort", "low"]), ""));
+        }
         // A model alone is chosen with no effort.
-        let alone = start(&["agent:claude@work", "--model", "fable"]).unwrap().unwrap();
-        assert_eq!((alone.argv, alone.chosen), (argv(&["claude", "--model", "fable"]), vec![("model", "fable".to_owned()), ("effort", String::new())]));
-        // No model, said as an empty word, is the agent's own choice again:
-        // it is told neither, and the profile forgets both with this start,
-        // never before it. A line that is refused beside it makes nothing.
-        for (first, told) in [("agent:claude@work", "claude"), ("chat:claude@work", "chat:claude")] {
-            let default = start(&[first, "--model", ""]).unwrap().unwrap();
-            assert_eq!((default.argv, default.chosen), (argv(&[told]), vec![("model", String::new()), ("effort", String::new())]));
+        assert_eq!(start(&["agent:claude@work", "--model", "fable"]).unwrap().unwrap().argv, ["claude", "--model", "fable"]);
+        // No model, said as an empty word, is the agent's own choice for
+        // this start: it is told neither. A line that is refused beside it
+        // makes nothing.
+        for (first, told) in [("agent:claude@work", "claude"), ("chat:claude@work", "chat:claude"), ("agent:claude", "claude")] {
+            assert_eq!(start(&[first, "--model", ""]).unwrap().unwrap().argv, [told]);
         }
         assert!(start(&["agent:claude@work", "--model", "", "--arguments", "fix it"]).is_err());
-        assert!(start(&["agent:claude", "--model", ""]).unwrap().unwrap().chosen.is_empty());
         // An agent the file says nothing of is its own profile.
         let codex = start(&["agent:codex", "--model", "gpt-6", "--effort", "xhigh", "--", "--search"]).unwrap().unwrap();
         assert_eq!((codex.id.as_str(), codex.extras.as_str()), ("codex", "--search"));
@@ -1969,27 +1961,24 @@ mod tests {
         // A chat keeps its own words, and takes the same.
         let chat = start(&["chat:claude@work", "--model", "fable", "--first", "hello", "--", "--add-dir", "/x"]).unwrap().unwrap();
         assert_eq!(chat.argv, ["chat:claude", "--model", "fable", "--first", "hello"]);
-        assert_eq!((chat.extras.as_str(), chat.chosen.len()), ("--add-dir /x", 2));
+        assert_eq!(chat.extras, "--add-dir /x");
         // First words of -- are words, and a chat says itself what it does not take.
         let dashes = start(&["chat:claude@work", "--first", "--"]).unwrap().unwrap();
         assert_eq!((dashes.argv, dashes.extras.as_str()), (argv(&["chat:claude", "--model", "opus", "--effort", "low", "--first", "--"]), ""));
         assert_eq!(start(&["chat:claude@work", "--first", "a", "b"]).unwrap().unwrap().argv, ["chat:claude", "--model", "opus", "--effort", "low", "--first", "a", "b"]);
-        // A conversation taken up again is told the model it is given, and
-        // is no choice of how the next one starts.
+        // A conversation taken up again is told the model it is given.
         let again = start(&["chat:claude@work", "--model", "fable", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]).unwrap().unwrap();
-        assert_eq!((again.argv, again.chosen.len()), (argv(&["chat:claude", "--model", "fable", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]), 0));
+        assert_eq!(again.argv, ["chat:claude", "--model", "fable", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]);
         assert_eq!(start(&["chat:claude@work", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]).unwrap().unwrap().argv.len(), 3);
         let plain = start(&["chat:codex", "--model", "gpt-6"]).unwrap().unwrap();
-        assert_eq!((plain.id.as_str(), plain.argv, plain.chosen), ("codex", argv(&["chat:codex", "--model", "gpt-6"]), vec![("model", "gpt-6".to_owned())]));
+        assert_eq!((plain.id.as_str(), plain.argv), ("codex", argv(&["chat:codex", "--model", "gpt-6"])));
         // Antigravity: the model and its level are kept apart and told as
         // one name, whichever way they were said.
         for said in [["agent:agy", "--model", "flash", "--effort", "low"], ["agent:agy", "--model", "flash-low", "--effort", "low"]] {
-            let agy = start(&said).unwrap().unwrap();
-            assert_eq!(agy.argv, ["agy", "--model", "flash-low", "--effort", "low"]);
-            assert_eq!(agy.chosen, [("model", "flash".to_owned()), ("effort", "low".to_owned())]);
+            assert_eq!(start(&said).unwrap().unwrap().argv, ["agy", "--model", "flash-low", "--effort", "low"]);
         }
         assert_eq!(start(&["agent:agy"]).unwrap().unwrap().argv, ["agy", "--model", "pro-high", "--effort", "high"]);
-        assert_eq!(start(&["chat:antigravity", "--model", "pro-high", "--effort", "high"]).unwrap().unwrap().chosen, []);
+        assert_eq!(start(&["chat:antigravity", "--model", "pro-high", "--effort", "high"]).unwrap().unwrap().argv, ["chat:antigravity", "--model", "pro-high", "--effort", "high"]);
         // Or as one line, as it was typed: kept with its quotes and its ~,
         // which the computer that starts the agent splits and makes its home.
         let line = start(&["agent:claude@work", "--model", "fable", "--effort", "high", "--arguments", " --add-dir '~/x y' --verbose "]).unwrap().unwrap();
@@ -2043,7 +2032,7 @@ mod tests {
         // What stands in for a Terminal gets that Terminal's arguments again.
         let again = profiles.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude@work", extras: "--add-dir '/a b'" }), "").unwrap().unwrap();
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '/a b'".to_owned())), "{:?}", again.env);
-        assert!(again.extras == "--add-dir '/a b'" && again.chosen.is_empty());
+        assert_eq!(again.extras, "--add-dir '/a b'");
     }
 
     #[test]

@@ -92,7 +92,7 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     let mut result = Options::default();
     let (pairs, rest) = args.as_chunks::<2>();
     for &[flag, value] in pairs {
-        // No model is something to say: the agent's own choice again.
+        // No model is something to say: the agent's own choice this time.
         if value.is_empty() && flag != "--model" {
             return Err(usage.into());
         }

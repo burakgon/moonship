@@ -194,12 +194,13 @@ fn wide_it_opens_a_profile_with_another_model_and_effort_and_the_arguments_it_sa
     claude_starts(&host, &format!("--add-dir /a b {}/x --model claude-haiku-5-5 --effort low", host.0.display()));
     until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
 
-    // What a start chose is the profile's from then on: the next one
-    // starts as this one did.
+    // What a start chose is that start's alone: the next one opens on the
+    // profile as it is set up, of which nothing was written.
     app.new_tab();
     send_key(&mut app, RIGHT, 0);
-    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
-    column_is(&mut app, "effort", &["Default", "*Low", "High"]);
+    column_is(&mut app, "model", &["*Default", "Haiku 5.5"]);
+    column_is(&mut app, "effort", &["*Default"]);
+    assert!(profiles_file(&host).contains("\n[claude]\narguments = --add-dir \"/a b\" ~/x\n\n[codex]\n"), "{}", profiles_file(&host));
     // A chat with another agent than Claude Code starts without its
     // arguments, and the line says so; one with it starts with them.
     app.click("picker-open-as chat");
@@ -664,7 +665,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     let agy = || std::fs::read_to_string(host.0.join("agy.args")).unwrap_or_default();
     until(|| !agy().is_empty());
     assert!(agy().contains("flash") && agy().contains("high"), "{}", agy());
-    until(|| profiles_file(&host).contains("\n[agy]\nmodel = flash\neffort = high\n"));
+    assert!(!profiles_file(&host).contains("[agy]"), "{}", profiles_file(&host));
     // As chats, from now on: it, and one of its profiles; an Antigravity
     // in a Terminal is its chat.
     let mut file = profiles_file(&host);
@@ -689,8 +690,8 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     app.pick("Claude Code");
     until(|| host.ok(&["layout"]).lines().filter(|line| line.starts_with("chat ")).count() == 3);
 
-    // Work's model taken back to the agent's default: its effort goes with
-    // it, and it starts with neither.
+    // Work with the agent's default in place of its own model: its effort
+    // goes with it, and it starts with neither, this once.
     app.new_tab();
     app.click("picker-open-as terminal");
     widen_on(&mut app, "Claude Code · Work");
@@ -698,18 +699,18 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     press_value(&mut app, "model", "Default");
     reads(&mut app, "picker-chosen ", "picker-chosen claude@work - -");
     column_is(&mut app, "effort", &["*Default"]);
-    assert!(profiles_file(&host).contains("model = claude-haiku-5-5\neffort = high\n"), "{}", profiles_file(&host));
-    let before = tabs(&host);
+    let (before, set_up) = (tabs(&host), profiles_file(&host));
+    assert!(set_up.contains("model = claude-haiku-5-5\neffort = high\n"), "{set_up}");
+    let started = || std::fs::read_to_string(host.0.join("claude.started")).unwrap_or_default();
+    assert_eq!(started(), "");
     send_key(&mut app, RETURN, 0);
     until(|| tabs(&host) == before + 1);
-    until(|| {
-        let file = profiles_file(&host);
-        let work = file.split("\n\n").find(|part| part.starts_with("[claude@work]")).unwrap_or_default().to_owned();
-        work.starts_with("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = ") && !work.contains("model") && !work.contains("effort")
-    });
+    until(|| started() == "\n");
+    assert_eq!(profiles_file(&host), set_up);
     until(|| app.new_tab().len() > 3);
     widen_on(&mut app, "Claude Code · Work");
-    column_is(&mut app, "model", &["*Default", "Haiku 5.5"]);
+    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
+    column_is(&mut app, "effort", &["Default", "Low", "*High"]);
 }
 
 /// On the way to the computer over there: what it is asked of its
@@ -747,15 +748,15 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
     let args = || std::fs::read_to_string(there.0.join("claude.started")).unwrap_or_default();
 
     // Default: it starts with neither and with its own arguments, as the
-    // line said, and the profile names neither once it is there.
+    // line said, and the profile names both as before.
+    let set_up = std::fs::read_to_string(&file).unwrap();
     open(&mut app);
     column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
     press_value(&mut app, "model", "Default");
     reads(&mut app, "picker-starts line ", " whole | --verbose |  | --verbose");
     send_key(&mut app, RETURN, 0);
     until(|| args().trim() == "--verbose");
-    // The two go one after the other.
-    until(|| std::fs::read_to_string(&file).is_ok_and(|file| !file.contains("model") && !file.contains("effort")));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), set_up);
 
     // Refused only at the start: the picker is gone, and its computer's
     // words are said where the tab was to be.

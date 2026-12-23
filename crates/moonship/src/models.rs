@@ -34,9 +34,8 @@ pub struct Catalog {
 pub struct Choice {
     pub model: String,
     pub effort: String,
-    /// No model, said on purpose: the agent's own choice again, where a
-    /// profile would start it with the one chosen last. The profile forgets
-    /// that one with this start.
+    /// No model, said on purpose: the agent's own choice for this start,
+    /// where its profile would tell it one.
     pub none: bool,
     /// The mode a chat starts in, as its agent names it: given by a
     /// scheduled run alone, so that its agent never starts wider than the

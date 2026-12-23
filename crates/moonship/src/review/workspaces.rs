@@ -152,8 +152,8 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
     // A chat: its name is its program, which the Core that opens the
     // Terminal makes `moonship chat`; the first words go with it.
     // A profile in Moonship's words: the Core that opens the Terminal starts
-    // it as the profile says, told the model and effort chosen here, which
-    // are the profile's from then on, and its first words.
+    // it as the profile says, told the model and effort chosen here for
+    // this start alone, and its first words.
     if let Some((chat, profile)) = profile_word(agent) {
         let installed = if chat { crate::chat::agents().contains(&profile.chat_name()) } else { crate::directory::program(profile.name()).is_some() };
         if !installed {

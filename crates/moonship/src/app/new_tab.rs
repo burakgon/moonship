@@ -474,10 +474,9 @@ pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
 /// agent's own program, and the model and effort chosen where they are not
 /// the profile's (both, or the model alone where it takes no effort). A
 /// model of none where the profile names one is the agent's default, said
-/// as `--model ""`: its computer forgets the profile's once the Terminal
-/// is there, and never before. Nothing in the window adds arguments of a
-/// start's own: a profile starts with its own. A start of 0.25's CLI or
-/// phones that names some still goes, through the Core.
+/// as `--model ""`. All of it is that start's alone. Nothing in the window
+/// adds arguments of a start's own: a profile starts with its own. A start
+/// of 0.25's CLI or phones that names some still goes, through the Core.
 pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str) -> Vec<String> {
     // A chat is named by the agent's chat name: `chat:antigravity@x`.
     let slug = profile.id.find('@').map_or("", |at| &profile.id[at..]);

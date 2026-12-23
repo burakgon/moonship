@@ -1252,20 +1252,17 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     app.ask("commit In a Terminal");
     app.ask(RETURN);
     until(|| started(&host).ends_with("--model claude-haiku-5-5 --effort high -- In a Terminal"));
-    // Kept in the profile, which the next one begins at once the computer
-    // told it; as a chat the chip says no more. The agent's default is no
-    // choice of a start then.
-    until(|| {
-        new_card(&mut app);
-        let kept = chip(&mut app, "agent") == "Haiku 5.5 · High";
-        if !kept {
-            app.ask("key down 35 0 1b 1b 1b");
-            until(|| !app.scene().contains("new-workspace page "));
-        }
-        kept
-    });
-    assert!(std::fs::read_to_string(host.0.join("config/profiles")).unwrap().contains("[claude]\nmodel = claude-haiku-5-5\neffort = high\n"));
+    until(|| !app.scene().contains("new-workspace page "));
+    // They were that start's alone: the next page opens on the agent as it
+    // is set up, of which nothing was written.
+    new_card(&mut app);
+    assert_eq!(chip(&mut app, "agent"), "Claude Code");
+    assert!(!host.0.join("config/profiles").exists());
     pick(&mut app, "agent", "As a Chat");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code as a Chat");
+    // With a model named the chip says no more of the form.
+    pick(&mut app, "agent", "Haiku 5.5");
+    pick(&mut app, "agent", "High");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
     // Codex can be a chat too: the form stays. Its stand-in's app-server
     // ends at once, so its list of models is empty, and the picker offers
@@ -1278,14 +1275,16 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     until(|| app.picks().iter().any(|row| row.starts_with('*') && row.contains("Codex")));
     assert!(picker_column(&mut app, "model").is_empty() && picker_column(&mut app, "effort").is_empty(), "{}", app.scene());
     close_picker(&mut app);
-    // Back to Claude Code as its profile is set up.
+    // Back to Claude Code as it is set up, and then as chosen again.
     pick(&mut app, "agent", "Claude Code");
-    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code as a Chat");
+    pick(&mut app, "agent", "Haiku 5.5");
+    pick(&mut app, "agent", "High");
     pick(&mut app, "place", "folder");
     app.ask("commit As a chat");
     app.ask(RETURN);
     until(|| started(&host).contains("-p ") && started(&host).contains("--model claude-haiku-5-5 --effort high "));
-    // The "+" beside the tabs starts it the same way.
+    // The "+" beside the tabs starts it as a chat too, as it is set up.
     until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 1);
     let before = started(&host);
     // Once the window shows the new one.
@@ -1295,7 +1294,7 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     let chats: Vec<String> = host.ok(&["layout"]).lines().filter_map(|l| l.strip_prefix("chat ")).map(|l| l.split(' ').next().unwrap().to_owned()).collect();
     host.ok(&["chat", "send", &chats[1], "Hello"]);
     until(|| started(&host) != before);
-    assert!(started(&host).contains("--model claude-haiku-5-5 --effort high "), "{}", started(&host));
+    assert!(started(&host).contains("-p ") && !started(&host).contains("--model"), "{}", started(&host));
 }
 
 #[test]
@@ -1338,9 +1337,10 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     app.ask(RETURN);
     let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
     until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --fix the build");
-    // Which are the profile's from then on.
-    until(|| std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
     until(|| host.ok(&["layout"]).lines().any(|line| line.starts_with("profile ") && line.ends_with(" claude@work")));
+    // Which are that start's alone: the profile is as it was set up.
+    let set_up = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), set_up);
 
     // Search offers each profile by its title, both ways.
     app.search("work");
@@ -1351,21 +1351,24 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     until(|| app.picks().iter().find(|row| row.starts_with('*')).is_some_and(|row| row.contains("Claude Code · Work in a Terminal")));
     app.ask(RETURN);
     until(|| host.ok(&["layout"]).lines().filter(|line| line.ends_with(" claude@work")).count() == started_before + 1);
-    until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low");
+    until(|| args().trim() == "--chrome");
 
-    // A start that leaves the model as it is changes nothing of the profile.
+    // A start that leaves the model as it is starts it as it is set up.
+    host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
+    host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
+    let with_a_model = format!("{set_up}model = claude-haiku-5-5\neffort = low\n");
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
     new_card(&mut app);
-    pick(&mut app, "agent", "Claude Code · Work");
+    work_as_told(&mut app);
     app.ask("commit --as it is");
     app.ask(RETURN);
     until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --as it is");
-    assert!(std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
+    until(|| !app.scene().contains("new-workspace page "));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), with_a_model);
 
-    // Default, though the profile names a model: the start says so itself,
-    // and nothing of the profile is changed before it. In a workspace of
-    // its own the agent starts with neither, and the profile forgets both
-    // once it is there.
+    // Default, though the profile names a model: the start says so itself.
+    // In a workspace of its own the agent starts with neither, and the
+    // profile names both as before.
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
     new_card(&mut app);
     work_as_told(&mut app);
@@ -1374,15 +1377,10 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     app.ask("commit --fix it again");
     app.ask(RETURN);
     until(|| args().trim() == "--chrome -- --fix it again");
-    let set_up = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
-    until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
     until(|| !app.scene().contains("new-workspace page "));
     // Its row is listed before the rows are counted below.
     until(|| app.row("local.--fix_it_again").is_some());
-    // It names a model again, for the same in the project's folder.
-    host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
-    host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
-    assert!(std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), with_a_model);
 
     // The same in the project's folder, with no words: a tab of its row.
     let mut folder = |model: &str, effort: Option<&str>, args_then: &str| {
@@ -1409,7 +1407,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
         assert_eq!(app.scene().lines().filter(|line| line.starts_with("workspace local.")).count(), rows, "{}", app.scene());
     };
     folder("Default", None, "--chrome");
-    until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), with_a_model);
 }
 
 #[test]
@@ -1429,8 +1427,8 @@ fn a_page_that_is_open_says_and_starts_its_profile_as_it_is_set_up_since() {
     new_card(&mut app);
     pick(&mut app, "agent", "Claude Code · Work");
     assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
-    // Set up with a model from elsewhere while the page is open, as a
-    // start in another window does: the chip says so by itself.
+    // Set up with a model from elsewhere while the page is open, as the
+    // Agents page of another window does: the chip says so by itself.
     host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
     host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
     until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · Low");

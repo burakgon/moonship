@@ -150,7 +150,7 @@ pub struct Order {
     /// The model and effort the agent is told at its start.
     pub choice: Choice,
     /// The agent's default model, where the profile names one: the start
-    /// says so, and its computer forgets the profile's once it started.
+    /// says so, for itself alone.
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,

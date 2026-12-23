@@ -2614,14 +2614,6 @@ impl Core {
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         if let Some(profile) = profile {
-            // What the start said of the model and effort is how the
-            // profile starts from now on, whoever asks next.
-            for (key, value) in &profile.chosen {
-                let _ = crate::profiles::set(&profile.id, key, value);
-            }
-            if !profile.chosen.is_empty() {
-                self.look_at_profiles();
-            }
             self.layout.set_profile(id, profile.id, profile.extras);
         }
         self.layout.set_folder(id, cwd.to_owned());
