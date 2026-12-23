@@ -1294,10 +1294,17 @@ pub fn propose(root: &Path) -> Vec<Proposal> {
             }
         }
     }
+    // Where the person's shell cannot say "the port, or else 5173".
+    let fish = std::env::var("SHELL").is_ok_and(|shell| shell.ends_with("/fish"));
     if let Some(text) = read(root, "package.json") {
         let manager = manager(root, &text);
-        for action in package(&text, manager) {
+        for action in package(&text, manager, fish) {
             add(action, "package.json");
+        }
+    }
+    if let Some(text) = read(root, "manage.py") {
+        for action in django(&text, root.join("uv.lock").is_file(), fish) {
+            add(action, "manage.py");
         }
     }
     for file in ["Makefile", "makefile", "GNUmakefile"] {
@@ -1381,9 +1388,35 @@ fn manager(root: &Path, package: &str) -> &'static str {
     }
 }
 
+/// `command` with the port its workspace has as its last word, or `usual`
+/// where it has none, for a server that does not read `PORT` itself. fish
+/// has no such words: there a shell that does runs it.
+fn at_its_port(command: &str, usual: u16, fish: bool) -> String {
+    let command = format!("{command} ${{PORT:-{usual}}}");
+    if fish { format!("sh -c '{command}'") } else { command }
+}
+
+/// Whether a script ends by starting Vite's own server, and says no port
+/// itself: what is written after the script's name is then Vite's.
+fn starts_vite(script: &str) -> bool {
+    let last = script.rsplit(['&', '|', ';']).next().unwrap_or_default();
+    let before = |word: &&str| word.contains('=') || ["cross-env", "npx", "bunx", "--bun"].contains(word);
+    let mut words = last.split_whitespace().skip_while(before);
+    words.next() == Some("vite") && !words.any(|word| ["build", "preview", "optimize"].contains(&word) || word.starts_with("--port"))
+}
+
+/// What serves a Django project; `uv` where its packages are uv's.
+fn django(manage: &str, uv: bool, fish: bool) -> Vec<Action> {
+    if !manage.contains("DJANGO_SETTINGS_MODULE") {
+        return vec![];
+    }
+    let run = if uv { "uv run " } else { "" };
+    vec![named("server", at_its_port(&format!("{run}python manage.py runserver"), 8000, fish))]
+}
+
 /// The scripts of a `package.json`, run with its package manager; not
 /// those a package manager runs by itself around others.
-fn package(text: &str, manager: &str) -> Vec<Action> {
+fn package(text: &str, manager: &str, fish: bool) -> Vec<Action> {
     let Some(value) = json::parse(text) else { return vec![] };
     let Some(Value { kind: Kind::Object(scripts), .. }) = value.get("scripts") else { return vec![] };
     let names: Vec<&str> = scripts.iter().map(|m| m.name.as_str()).collect();
@@ -1404,6 +1437,13 @@ fn package(text: &str, manager: &str) -> Vec<Action> {
             "yarn" => format!("yarn {name}"),
             "bun" => format!("bun run {name}"),
             _ => format!("pnpm {name}"),
+        };
+        let vite = member.value.as_str().is_some_and(starts_vite);
+        // npm takes for its own what no `--` stands before.
+        let command = match manager {
+            _ if !vite => command,
+            "npm" => at_its_port(&format!("{command} -- --port"), 5173, fish),
+            _ => at_its_port(&format!("{command} --port"), 5173, fish),
         };
         out.push(named(name, command));
     }
@@ -1638,7 +1678,7 @@ mod tests {
     fn the_projects_own_files_propose_what_a_person_runs_and_nothing_more() {
         let package = r#"{"packageManager":"pnpm@9.1.0","scripts":{"dev":"vite","predev":"x","build":"vite build","test":"vitest","lint":"eslint .","postinstall":"x","bad name":"x"}}"#;
         let names: Vec<(String, String)> = package_of(package).into_iter().map(|a| (a.name, a.command)).collect();
-        assert_eq!(names, [("Dev".into(), "pnpm dev".into()), ("Build".into(), "pnpm build".into()), ("Test".into(), "pnpm test".into()), ("Lint".into(), "pnpm lint".into())]);
+        assert_eq!(names, [("Dev".into(), "pnpm dev --port ${PORT:-5173}".into()), ("Build".into(), "pnpm build".into()), ("Test".into(), "pnpm test".into()), ("Lint".into(), "pnpm lint".into())]);
         let made = make(".PHONY: test\nall: build\nbuild: main.o\n\tcc -o x\nCC := gcc\n%.o: %.c\ntest lint:\n\t./t\nx = y\n$(OUT): a\n");
         assert_eq!(made.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["make all", "make build", "make test", "make lint"]);
         let recipes = just("set shell := [\"bash\"]\nalias b := build\n# Build it\nbuild:\n    cargo build\n[private]\nhelper:\n    x\n_hidden:\n    y\ntest *args: build\n    cargo test {{args}}\n");
@@ -1656,7 +1696,31 @@ mod tests {
     }
 
     fn package_of(text: &str) -> Vec<Action> {
-        package(text, "pnpm")
+        package(text, "pnpm", false)
+    }
+
+    /// Servers that read no `PORT` are told it, each as its package manager
+    /// hands it on; those that read it are started as they always were.
+    #[test]
+    fn vite_and_django_are_proposed_with_the_workspaces_port() {
+        let one = |script: &str, manager: &str, fish: bool| package(&format!(r#"{{"scripts":{{"dev":"{script}"}}}}"#), manager, fish).remove(0).command;
+        assert_eq!(one("vite", "npm", false), "npm run dev -- --port ${PORT:-5173}");
+        assert_eq!(one("vite", "yarn", false), "yarn dev --port ${PORT:-5173}");
+        assert_eq!(one("vite", "bun", false), "bun run dev --port ${PORT:-5173}");
+        assert_eq!(one("vite", "pnpm", true), "sh -c 'pnpm dev --port ${PORT:-5173}'");
+        for vite in ["vite dev", "vite serve --host", "tsc -b && vite", "NODE_ENV=x cross-env A=b vite", "bunx --bun vite"] {
+            assert_eq!(one(vite, "pnpm", false), "pnpm dev --port ${PORT:-5173}", "{vite}");
+        }
+        // One that says its port keeps it, and what is no server of Vite's
+        // is not told any.
+        for other in ["vite --port 3000", "vite build", "vite preview", "vite build --watch", "vitest", "next dev", "concurrently vite tsc", "vite & node api.js"] {
+            assert_eq!(one(other, "pnpm", false), "pnpm dev", "{other}");
+        }
+        let manage = "import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'orbit.settings')\n";
+        let served = |uv: bool, fish: bool| django(manage, uv, fish).into_iter().map(|a| (a.name, a.command, a.opens)).collect::<Vec<_>>();
+        assert_eq!(served(false, false), [("Server".to_owned(), "python manage.py runserver ${PORT:-8000}".to_owned(), true)]);
+        assert_eq!(served(true, true)[0].1, "sh -c 'uv run python manage.py runserver ${PORT:-8000}'");
+        assert!(django("from flask_script import Manager\n", false, false).is_empty());
     }
 
     #[test]
