@@ -14,6 +14,9 @@ pub mod types;
 const MOST: u64 = 2 << 20;
 /// How many files a list holds at most.
 const FILES: usize = 200;
+/// How many entries of folders are looked at for one, a project's in all and
+/// the person's own in all.
+const LOOKED_AT: usize = 10 * FILES;
 /// How much is read of one thing a file says of itself, in bytes: a list
 /// shows less of it.
 const LONG: usize = 4 << 10;
@@ -55,6 +58,16 @@ fn read(path: &Path) -> Option<String> {
 /// The repository `folder` is in: the nearest folder above with `.git`.
 fn repository(folder: &Path) -> Option<PathBuf> {
     folder.ancestors().find(|dir| dir.join(".git").symlink_metadata().is_ok()).map(Path::to_owned)
+}
+
+/// Where `dir` of the project of `folder` really is, there or to be, where
+/// that is not in the project: what a repository brings may be a link to
+/// anywhere.
+fn outside(dir: &Path, folder: &Path) -> Option<PathBuf> {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    let top = real(repository(folder).as_deref().unwrap_or(folder))?;
+    let there = dir.ancestors().find_map(real)?;
+    (!there.starts_with(top)).then_some(there)
 }
 
 /// A path as a person reads it: from the chat's folder, or from home.
@@ -695,9 +708,8 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
     if let Some(top) = repository(folder).filter(|top| top != folder) {
         places.push(top.join(".claude"));
     }
-    if let Some(own) = &homes.claude {
-        places.push(own.clone());
-    }
+    // The home folder's own are the person's, also where it is a project.
+    places.retain(|place| homes.claude.as_ref() != Some(place));
     let mut rows: Vec<J> = Vec::new();
     let mut add = |name: String, text: &str| {
         if rows.len() >= FILES || rows.iter().any(|r| r.str("name") == Some(&name)) {
@@ -706,10 +718,14 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
         let (fields, body) = front(text);
         rows.push(J::obj().with("name", name).with("about", about(&fields, body)).with("hint", field(&fields, "argument-hint").unwrap_or_default()));
     };
-    for place in places {
+    let (mut of_project, mut of_own) = (LOOKED_AT, LOOKED_AT);
+    for (place, own) in places.iter().map(|place| (place, false)).chain(homes.claude.iter().map(|place| (place, true))) {
+        let most = if own { &mut of_own } else { &mut of_project };
         let commands = place.join("commands");
+        // Elsewhere what stands in it is looked at, and no more.
+        let deep = if own || outside(&commands, folder).is_none() { 3 } else { 0 };
         let mut found = Vec::new();
-        walk(&commands, 3, &mut found);
+        walk(&commands, deep, most, &mut found);
         found.sort();
         for path in found {
             let Ok(rest) = path.strip_prefix(&commands) else { continue };
@@ -719,8 +735,9 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
             }
         }
         let Ok(skills) = std::fs::read_dir(place.join("skills")) else { continue };
-        let mut skills: Vec<PathBuf> = skills.flatten().map(|e| e.path().join("SKILL.md")).filter(|p| p.is_file()).collect();
+        let mut skills: Vec<PathBuf> = skills.flatten().take(*most).map(|e| e.path().join("SKILL.md")).filter(|p| p.is_file()).collect();
         skills.sort();
+        skills.truncate(FILES);
         for path in skills {
             let Some(text) = read(&path) else { continue };
             let (fields, _) = front(&text);
@@ -770,13 +787,17 @@ pub fn review_targets(folder: &str) -> Result<J, String> {
     Ok(J::obj().with("git", true).with("on", on).with("branches", J::Arr(branches)).with("commits", J::Arr(commits)).with("changed", changed))
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+/// The Markdown files in `dir` and `deep` folders down, as far as `most`
+/// entries go.
+fn walk(dir: &Path, deep: usize, most: &mut usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
+        let Some(left) = most.checked_sub(1) else { return };
+        *most = left;
         let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() && depth > 0 {
-            walk(&path, depth - 1, out);
+        if kind.is_dir() && deep > 0 {
+            walk(&path, deep - 1, most, out);
         } else if kind.is_file() && path.extension().is_some_and(|e| e == "md") && out.len() < FILES {
             out.push(path);
         }
@@ -861,6 +882,39 @@ mod tests {
         let told: Vec<(String, String)> = commands("claude", &base.display().to_string(), &homes).iter().map(|c| (c.str("name").unwrap().to_owned(), c.str("hint").unwrap().to_owned())).collect();
         let told: Vec<(&str, &str)> = told.iter().map(|(name, hint)| (name.as_str(), hint.as_str())).collect();
         assert_eq!(told, [("/fix", "[issue-number]"), ("/review", "[pr-number] [priority]"), ("/say", "one of 'a' or 'b'"), ("/tag", "add [name] | remove [name]"), ("/test", "[pattern]")]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// As the types of sub-agents: a repository brings what it wants, a link
+    /// to anywhere, too.
+    #[test]
+    fn a_projects_commands_are_looked_for_within_a_bound_and_no_further_through_a_link_out_of_it() {
+        let base = lab("commands-out");
+        let write = |path: &str| {
+            let path = base.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "---\ndescription: One\n---\nDo it.\n").unwrap();
+        };
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        let names = || commands("claude", &base.join("project").display().to_string(), &homes).iter().filter_map(|c| c.str("name").map(str::to_owned)).collect::<Vec<_>>();
+        write("shared/top.md");
+        write("shared/private/plans.md");
+        std::os::unix::fs::symlink("../../shared", base.join("project/.claude/commands")).unwrap();
+        assert_eq!(names(), ["/top"]);
+        // The person's own may be a link to wherever they keep them.
+        std::os::unix::fs::symlink("../shared", base.join("own/commands")).unwrap();
+        assert_eq!(names(), ["/top", "/private:plans"]);
+        std::fs::remove_file(base.join("own/commands")).unwrap();
+        // One bound for all of the project's.
+        std::fs::remove_file(base.join("project/.claude/commands")).unwrap();
+        for n in 0..30 {
+            write(&format!("project/.claude/commands/{n}/one.md"));
+            for other in 0..100 {
+                std::fs::write(base.join(format!("project/.claude/commands/{n}/{other}.txt")), "").unwrap();
+            }
+        }
+        let found = names().len();
+        assert!((1..30).contains(&found), "{found}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

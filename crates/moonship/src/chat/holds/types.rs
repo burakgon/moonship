@@ -4,7 +4,7 @@
 //! it. What an agent has built in is listed for Claude Code alone, whose
 //! program tells it.
 
-use super::{FILES, about, field, front, homely, leads_out, plain, read, repository, shown};
+use super::{FILES, LOOKED_AT, about, field, front, homely, leads_out, outside, plain, read, repository, shown};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use std::path::{Path, PathBuf};
@@ -168,10 +168,6 @@ const KEPT: [Kept; 9] = [
     },
 ];
 
-/// How many entries of its folders are looked at, a project's in all and the
-/// person's own in all.
-const LOOKED_AT: usize = 10 * FILES;
-
 /// Where a variable of the environment an agent's program starts in leads.
 pub type Leads<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
 
@@ -205,15 +201,6 @@ fn folders(kept: &Kept, folder: &Path) -> Vec<PathBuf> {
 fn own(kept: &Kept, leads: Leads<'_>) -> Vec<PathBuf> {
     let found = |(variable, home, rest): &Own| Some(leads(variable).or_else(|| Some(leads("HOME")?.join((*home)?)))?.join(rest));
     kept.own.iter().filter_map(found).collect()
-}
-
-/// Where `dir` of the project of `folder` really is, there or to be, where
-/// that is not in the project: what a repository brings may be a link to
-/// anywhere.
-fn outside(dir: &Path, folder: &Path) -> Option<PathBuf> {
-    let top = std::fs::canonicalize(repository(folder).as_deref().unwrap_or(folder)).ok()?;
-    let real = dir.ancestors().find_map(|dir| std::fs::canonicalize(dir).ok())?;
-    (!real.starts_with(top)).then_some(real)
 }
 
 /// Why none is made in `dir` of the project of `folder`, if none is.

@@ -736,7 +736,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      there." once its file is gone
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
-    {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]}
+    {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]};
+                                                                     of a `.claude/commands` that is a link out of the
+                                                                     project, what stands in it alone
     {"key","do":"file","name","type","bytes"}                        → {"re","file":ID} at once, at most 50 MB
     {"key","do":"part","file":ID,"data":BASE64}                      → {"re","ok":true,"got":BYTES}; in order, each under 3 MB;
                                                                      `send` takes a file once all its bytes are in
