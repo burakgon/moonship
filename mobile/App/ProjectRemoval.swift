@@ -199,8 +199,8 @@ struct RemovalQuestion: ViewModifier {
                 for chat in chats { ChatWriting.of(chat).dropFiles() }
             case .failure(let why) where why.words == ProjectRemoval.changed:
                 // Nothing was done: it is asked anew, with what is there now,
-                // once the question before has gone, or it would go with it.
-                try? await Task.sleep(for: .milliseconds(500))
+                // once the question before has gone.
+                repeat { try? await Task.sleep(for: .milliseconds(50)) } while UIApplication.shared.isAsking
                 changed = true
                 asked = true
             case .failure(let why): say(ProjectWords.refusal(why.words))

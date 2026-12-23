@@ -146,6 +146,19 @@ extension View {
     }
 }
 
+extension UIApplication {
+    /// The system asks something over a window, or its question is still on
+    /// its way out. As that ends it puts away whatever is asked in its place
+    /// by then: the next one would stand there, and its answers do nothing.
+    var isAsking: Bool {
+        connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { window in
+            var top = window.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            return top is UIAlertController
+        }
+    }
+}
+
 extension Binding where Value == Bool {
     /// The switch as an item that is there while it is on.
     fileprivate var asItem: Binding<Bool?> {
