@@ -138,13 +138,6 @@ impl Viewer {
                 lines.push(line);
             }
         }
-        let unsent = |id: &u32| self.talks.unsent_to_helper(&self.connection, bar, *id);
-        if ids.iter().any(unsent) {
-            lines.push((Tone::Lost, "The reply you did not send is lost.".into()));
-        }
-        if helpers.iter().any(unsent) {
-            lines.push((Tone::Lost, "A reply to a helper that you did not send is lost.".into()));
-        }
         if lines.is_empty() && helpers.is_empty() {
             return self.close_terminals(view, &ids, &[], false);
         }

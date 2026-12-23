@@ -1,6 +1,7 @@
 //! A Helper in a tab of its own, shown as every conversation is, as a chat.
 //! All content is synthetic and the provider is a disposable shell script. No
 //! account, API key or AI service needed.
+use super::closing::{kept, lives, toasts};
 use super::talking::Followed;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
@@ -191,8 +192,18 @@ fn ends(mut app: App, line: &str) {
     }
 }
 
+/// Whether the card shows this as the person's own answer.
+fn answer_reads(app: &mut App, words: &str) -> bool {
+    app.scene().lines().any(|line| line.starts_with("talk-own ") && line.ends_with(&format!(" {words}")))
+}
+
+/// How often the drafts of the projects have this.
+fn in_drafts(c: &Client, words: &str) -> usize {
+    kept(c, "parked").matches(words).count()
+}
+
 #[test]
-fn an_unsent_answer_to_a_helper_is_there_in_the_next_window_and_named_as_its_tab_closes() {
+fn an_unsent_answer_to_a_helper_is_there_in_the_next_window_and_in_the_drafts_as_its_tab_closes() {
     let c = Client::new();
     provider(&c);
     let id = c.ok(&["open", "--", "cat"]);
@@ -209,16 +220,19 @@ fn an_unsent_answer_to_a_helper_is_there_in_the_next_window_and_named_as_its_tab
     app.ask("focus in");
     for width in [1180, 380] {
         app.ask(&format!("resize {width} 764"));
-        until(|| app.scene().lines().any(|line| line.starts_with("talk-own ") && line.ends_with(" Tablet")));
-        // Closing the tab ends the Helper, and what was written to it.
+        until(|| answer_reads(&mut app, "Tablet"));
+        // Closing the tab ends the Helper, and loses nothing written to it.
         app.ask("command 7");
         see(&mut app, "close confirm ");
-        let close = app.scene();
-        assert!(close.contains("close-says Lost The reply you did not send is lost."), "{close}");
+        assert!(!app.scene().contains("you did not send"), "{}", app.scene());
         app.ask("commit should-not-send");
         app.ask("paste hidden");
-        app.click("close cancel");
-        until(|| !app.scene().contains("close confirm "));
+        app.click("close confirm");
+        until(|| toasts(&mut app).iter().any(|line| line.ends_with(". What you wrote is in the project’s drafts. | Undo")));
+        assert!(in_drafts(&c, "Tablet") == 1 && lives(&c, "2"));
+        app.ask("command 60");
+        until(|| answer_reads(&mut app, "Tablet"));
+        assert_eq!(in_drafts(&c, "Tablet"), 0);
     }
     app.click("talk-card answer");
     see(&mut app, "Tablet layout passed 12");
@@ -228,10 +242,51 @@ fn an_unsent_answer_to_a_helper_is_there_in_the_next_window_and_named_as_its_tab
         assert!(!history.contains(text) && !app.scene().contains(text));
         assert!(!c.ok(&["read", parent]).contains(text));
     }
-    // With nothing unsent there is nothing of it to name.
-    app.ask("command 7");
-    until(|| app.scene().contains("close confirm ") || !c.ok(&["layout"]).contains("tab 2"));
-    assert!(!app.scene().contains("you did not send"), "{}", app.scene());
+}
+
+/// A Helper that closes with the one that opened it: what was written to it
+/// goes into the drafts too, and one that stays keeps it.
+#[test]
+fn what_was_written_to_a_helper_is_in_the_drafts_as_its_opener_closes_with_it() {
+    let c = Client::new();
+    provider(&c);
+    let project = c.0.join("Orbit");
+    std::fs::create_dir_all(&project).unwrap();
+    let run = |args: &[&str]| {
+        let out = c.command(args).current_dir(&project).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let parent = &run(&["open", "--", "cat"])[..];
+    run(&["ask", "--async", "--parent", parent, "codex", "Review the layout on a phone and a tablet"]);
+    asks(&c, parent);
+    c.ok(&["focus", "2"]);
+    let _followed = Followed(c.0.join("r/chat/2.sock"));
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1400 860");
+    app.ask("focus in");
+    app.click("button show-chat");
+    takes_words(&mut app);
+    app.ask("commit Tablet");
+    see(&mut app, " written Tablet");
+    c.ok(&["focus", parent]);
+    until(|| app.scene().contains(&format!("\npane-keys {parent} ")));
+    for with_it in [false, true] {
+        app.ask("command 7");
+        see(&mut app, "close helpers-on ");
+        if !with_it {
+            app.click("close helpers-on");
+            see(&mut app, "close helpers-off ");
+        }
+        app.click("close confirm");
+        until(|| !app.scene().contains("close card ") && !toasts(&mut app).is_empty());
+        assert_eq!(toasts(&mut app)[0].contains("in the project’s drafts"), with_it, "{:?}", toasts(&mut app));
+        assert_eq!(in_drafts(&c, "Tablet"), usize::from(with_it));
+        app.ask("command 60");
+        until(|| app.scene().contains(&format!("\npane-keys {parent} ")) && in_drafts(&c, "Tablet") == 0);
+    }
+    c.ok(&["focus", "2"]);
+    until(|| answer_reads(&mut app, "Tablet"));
 }
 
 #[test]

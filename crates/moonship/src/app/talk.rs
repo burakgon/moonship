@@ -219,18 +219,6 @@ impl Talks {
         bar.talk_of(id).map(|_| self.forms.chat(route, bar, id))
     }
 
-    /// Whether words written to the Helper in Terminal `id` were not sent:
-    /// they are lost as it closes. An agent's own conversation is taken up
-    /// again later, and its field as it was with it.
-    pub fn unsent_to_helper(&self, route: &Connection, bar: &Bar, id: u32) -> bool {
-        let Some(name) = bar.talk_of(id).filter(|_| bar.helper_chat(id)) else { return false };
-        match self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)) {
-            Some(talk) => !talk.composer.empty() || talk.composer.editing.is_some() || !talk.composer.asks_kept.is_empty(),
-            // Written in a window before this one, and not looked at since.
-            None => !composer::Composer::new(Some(name)).empty(),
-        }
-    }
-
     /// Whether the chat of Terminal `id` was made, to take what is typed.
     pub fn made(&self, route: &Connection, id: u32) -> bool {
         self.talks.borrow().iter().any(|t| t.terminal == id && t.route.same(route))
