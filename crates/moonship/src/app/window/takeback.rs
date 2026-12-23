@@ -113,18 +113,35 @@ impl Viewer {
         let Some(edit) = self.talks.edit_of(&self.connection, terminal, &item) else { return };
         let message = if edit.words.is_empty() { "The message".to_owned() } else { format!("“{}”", short(&edit.words, 60)) };
         // One button and a box to tick (0.30), as T3 Code and Orca ask it.
-        let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."))];
+        let too = if edit.there { ", in its Terminal too" } else { "" };
+        let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it{too}. Undo brings it all back."))];
         if let Err(why) = &edit.files {
             lines.push((Tone::Plain, why.clone()));
         }
         let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
         let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Edit from Here");
         if edit.files.is_ok() {
-            question.check = Some(("Also take the files back (yours included)".to_owned(), false));
+            // In a Terminal what the person changed since stays, and is named.
+            question.check = Some((if edit.there { "Also take the files back" } else { "Also take the files back (yours included)" }.to_owned(), false));
         }
         // The question is answered before a file or a review has the keys.
         self.set_aside();
         self.ask(view, Matter::Rewind { route: self.connection.clone(), terminal, item, files: false }, question);
+        self.place();
+    }
+
+    /// The question before the agent of the chat of `terminal` is given what
+    /// it needs of Moonship's to go back there, with the file it goes into:
+    /// on the computer the agent runs on, by the chat's program.
+    pub(super) fn set_up_there(&mut self, view: View, terminal: u32) {
+        let Some((agent, file)) = self.talks.needs(&self.connection, terminal) else { return };
+        let words = Words { card: "extension card", cancel: "cancel", accept: "set-up" };
+        let mut question = Question::new(words, format!("Set up {agent}?"), vec![(Tone::Plain, format!("Moonship adds its extension to {agent}:"))], "Set Up");
+        question.block = vec![file];
+        // Something is typed in the person's Terminal: it is said before.
+        question.after = vec![(Tone::Plain, format!("{agent} loads it with /reload, which Moonship types there now.")), (Tone::Plain, "To take it away later: moonship skill remove".to_owned())];
+        self.set_aside();
+        self.ask(view, Matter::SetUp { route: self.connection.clone(), terminal }, question);
         self.place();
     }
 

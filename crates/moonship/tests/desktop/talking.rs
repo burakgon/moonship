@@ -2356,7 +2356,7 @@ fn typed_claude(host: &Client) -> (String, impl Fn(&str, &str)) {
 }
 
 /// A shell in a Terminal, where the agent `name` is the stand-in `script`.
-fn typed(host: &Client, name: &str, script: &str) -> (String, impl Fn(&str, &str)) {
+pub(super) fn typed(host: &Client, name: &str, script: &str) -> (String, impl Fn(&str, &str)) {
     install_in(host, name, script);
     let path = format!("{}:/usr/bin:/bin", host.0.display());
     let folder = host.0.join("Orbit");
@@ -2639,7 +2639,7 @@ fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
 
 /// Presses the button that shows the Terminal in front as a chat, until the
 /// window has `what`: it is there only while the Terminal has a conversation.
-fn show_chat(app: &mut App, what: &str) {
+pub(super) fn show_chat(app: &mut App, what: &str) {
     until(|| {
         app.answer("click-on button show-chat");
         app.scene().contains(what)

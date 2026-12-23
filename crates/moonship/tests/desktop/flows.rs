@@ -29,6 +29,8 @@ mod editing;
 mod failed_action;
 #[path = "foot.rs"]
 mod foot;
+#[path = "going_back.rs"]
+mod going_back;
 #[path = "handing.rs"]
 mod handing;
 #[path = "heard_by.rs"]

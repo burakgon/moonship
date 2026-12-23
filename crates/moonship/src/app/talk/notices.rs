@@ -16,6 +16,7 @@ use crate::app::{
     sidebar::Rect,
     theme::Theme,
 };
+use crate::chat::open::Offer;
 
 /// Between a notice and what stands under it, in points.
 pub const GAP: f64 = 8.;
@@ -27,6 +28,7 @@ enum Of {
     Going,
     Held,
     Lost,
+    Changing,
     Warning,
 }
 
@@ -38,8 +40,17 @@ impl Of {
             Of::Going => "plan",
             Of::Held => "held",
             Of::Lost => "lost",
+            Of::Changing => "changing",
             Of::Warning => "warning",
         }
+    }
+}
+
+/// What the button of `offer` says.
+pub(super) fn offered(offer: Offer) -> &'static str {
+    match offer {
+        Offer::Terminal => "Show Terminal",
+        Offer::SetUp => "Set Up…",
     }
 }
 
@@ -58,6 +69,9 @@ impl Talk {
         }
         if self.lost.is_some() {
             of.push(Of::Lost);
+        }
+        if self.changing_words().is_some() {
+            of.push(Of::Changing);
         }
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
@@ -149,10 +163,21 @@ impl Talk {
                     page::notice(p, &page::notice_at(r, &n, scale), &n, Lit::default(), t, &mut page::quiet);
                     said.push((of, r, words));
                 }
+                Of::Changing => {
+                    let words = self.changing_words().unwrap_or_default().to_owned();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Clock), words: &words, buttons: &[], boxed: true };
+                    page::notice(p, &page::notice_at(r, &n, scale), &n, Lit::default(), t, &mut page::quiet);
+                    said.push((of, r, words));
+                }
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();
-                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: &[], boxed: true };
-                    page::notice(p, &page::notice_at(r, &n, scale), &n, Lit::default(), t, &mut page::quiet);
+                    // The button that helps, where its answer named one.
+                    let help = self.offer().map(offered);
+                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: help.as_slice(), boxed: true };
+                    let laid = page::notice_at(r, &n, scale);
+                    let lit = Lit::hover((self.dock_hover == Some(Press::Offer)).then_some(Part::NoticeButton(0)));
+                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
                     said.push((of, r, words));
                 }
             }

@@ -60,6 +60,11 @@ impl Offer {
             Offer::SetUp => "set-up",
         }
     }
+
+    /// The one of that word: none of one this version does not know.
+    pub fn named(word: &str) -> Option<Offer> {
+        [Offer::Terminal, Offer::SetUp].into_iter().find(|offer| offer.word() == word)
+    }
 }
 
 impl Refusal {
@@ -86,12 +91,7 @@ impl Refusal {
 impl Refusal {
     /// What `json` made, as a state has it.
     pub fn told(value: &J) -> Option<Refusal> {
-        let offer = match value.str("offer") {
-            Some("terminal") => Some(Offer::Terminal),
-            Some("set-up") => Some(Offer::SetUp),
-            _ => None,
-        };
-        Some(Refusal { why: value.str("why")?.to_owned(), offer })
+        Some(Refusal { why: value.str("why")?.to_owned(), offer: value.str("offer").and_then(Offer::named) })
     }
 }
 
@@ -142,26 +142,9 @@ pub fn in_the_terminal() -> Refusal {
     Refusal::offering("Do it in the Terminal.", Offer::Terminal)
 }
 
-/// What came before the message stands behind a summary, where the program
-/// cannot go.
-pub fn summed_up(agent: &str) -> Refusal {
-    Refusal::new(format!("{agent} has summed up what came before this. Go back to a later message."))
-}
-
 /// The program is of before `version`, the first that can.
 pub fn older(agent: &str, version: &str) -> Refusal {
     Refusal::offering(format!("Going back here needs {agent} {version} or newer."), Offer::Terminal)
-}
-
-/// The program began before Moonship gave it what it needs for this.
-pub fn begun_before(agent: &str) -> Refusal {
-    Refusal::new(format!("This {agent} began before Moonship could do this. Start it again to go back here."))
-}
-
-/// The person's settings, or their organisation's, keep Moonship's own part
-/// out of the program, which takes the conversation back with `command`.
-pub fn kept_out(agent: &str, command: &str) -> Refusal {
-    Refusal::offering(format!("{agent}'s settings keep Moonship's mod out. Go back in the Terminal with {command}."), Offer::Terminal)
 }
 
 /// The program needs Moonship's extension, which the person has not set up.

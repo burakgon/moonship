@@ -9,6 +9,9 @@ pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::setup::STEP as SETUP_STEP;
+/// What a chat says of going back in a Terminal, and the button beside why
+/// it did not: the window reads both.
+pub(crate) use drive::open;
 /// What speaks with Codex's shared server, which `usage` asks too.
 pub(crate) use drive::claude::filler;
 /// The words of a message as Pi writes it down.

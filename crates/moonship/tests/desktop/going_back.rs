@@ -1,0 +1,274 @@
+//! Going back to before a message in the chat of an agent in its own
+//! Terminal, undoing that, and a new conversation there: what the window
+//! asks, what it says meanwhile, and what stands in its field after each.
+//! Codex is `shared.pl`, drawn as its own program draws; what an agent may
+//! say of itself besides is played.
+use super::talking::{composer, open, play, press, show_chat, typed, written, Followed};
+use super::*;
+
+/// A Codex in a Terminal that was told `said` there, and the window with the
+/// chat of it in front.
+struct There<'h> {
+    host: &'h Client,
+    id: String,
+    app: App,
+    _followed: Followed,
+}
+
+fn codex<'h>(host: &'h Client, said: &[&str]) -> There<'h> {
+    std::fs::write(host.0.join("codex-draws"), "").unwrap();
+    let (id, say) = typed(host, "codex", include_str!("../chat/shared.pl"));
+    say("codex", "Stand-in Codex in a terminal");
+    for words in said {
+        say(words, &format!("You said: {words}"));
+    }
+    let mut app = open(host);
+    app.ask("focus in");
+    show_chat(&mut app, &format!("You said: {}", said.last().unwrap()));
+    let followed = Followed(host.0.join(format!("r/chat/{id}.sock")));
+    There { host, id, app, _followed: followed }
+}
+
+impl There<'_> {
+    /// What stands in the Terminal.
+    fn screen(&self) -> String {
+        self.host.ok(&["read", &self.id])
+    }
+
+    /// Whether the Terminal shows a row that says `words` alone.
+    fn shows(&self, words: &str) -> bool {
+        self.screen().lines().any(|row| row.trim() == words)
+    }
+}
+
+/// The message of the person's that says `words`: its id.
+#[track_caller]
+fn said(app: &mut App, words: &str) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find(|l| l.starts_with("talk-said ") && l.ends_with(&format!(" {words}"))).unwrap_or_else(|| panic!("no {words}: {scene}"));
+    line.split(' ').nth(1).unwrap().to_owned()
+}
+
+/// Presses the pencil beside the message that says `words`.
+#[track_caller]
+fn edit(app: &mut App, words: &str) {
+    let id = said(app, words);
+    let [x, y, w, h] = rect_of(&app.scene(), &format!("talk-said {id} "));
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    app.click(&format!("talk-under {id}/edit"));
+}
+
+/// Looks at the window until it shows `what`: every look on the way must
+/// have the chat's field, never the Terminal under it. Whether one of them
+/// had `meanwhile`.
+#[track_caller]
+fn stays_a_chat_until(app: &mut App, what: &str, meanwhile: &str) -> bool {
+    let (deadline, mut had) = (patience(), false);
+    loop {
+        let scene = app.scene();
+        assert!(scene.contains("\ntalk-composer "), "the chat went away: {scene}");
+        had |= scene.contains(meanwhile);
+        if scene.contains(what) {
+            return had;
+        }
+        assert!(std::time::Instant::now() < deadline, "no {what}: {scene}");
+    }
+}
+
+/// What stands over the field: its kind and its words.
+fn over(app: &mut App) -> Option<String> {
+    app.scene().lines().find_map(|line| line.strip_prefix("talk-notice ")).map(|rest| rest.splitn(6, ' ').nth(5).unwrap_or_default().to_owned())
+}
+
+/// Edit from Here on a message typed in the Terminal: asked with the
+/// Terminal named and why the files stay, said while it goes, and the
+/// message is in the field with Undo in the conversation. It stands there in
+/// the next window too, by the name the conversation has now; Undo has all
+/// that was said back, and leaves words that were changed since.
+#[test]
+fn edit_from_here_goes_back_in_the_terminal_too_and_undo_has_both_back() {
+    let host = Client::new();
+    let mut there = codex(&host, &["one", "two", "three"]);
+    std::fs::write(host.0.join("codex-swap"), "0.7").unwrap();
+    there.app.ask("commit half a thought");
+    edit(&mut there.app, "two");
+    see(&mut there.app, "\ntakeback edit ");
+    let asked = there.app.scene();
+    assert!(asked.contains("\ntakeback-says Plain “two” returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back.\n"), "{asked}");
+    assert!(asked.contains("\ntakeback-says Plain The files cannot be taken back: ") && !asked.contains("\ntakeback helpers-"), "{asked}");
+    // Cancelled, nothing is asked of the agent.
+    there.app.click("takeback cancel");
+    until(|| !there.app.scene().contains("\ntakeback "));
+    assert_eq!(composer(&mut there.app), "half a thought");
+    edit(&mut there.app, "two");
+    there.app.click("takeback keep");
+    assert!(stays_a_chat_until(&mut there.app, "Went back to before “two”. The files stay as they are.", " changing | Going back…\n"), "never said that it goes back");
+    until(|| written(&there.app.scene()).as_deref() == Some("two"));
+    until(|| over(&mut there.app).is_none());
+    assert!(!there.app.scene().contains("You said: two") && !there.app.scene().contains("You said: three"), "{}", there.app.scene());
+    assert!(there.shows("› one") && !there.screen().contains("three"), "{}", there.screen());
+    // Changed in the field, it is there in the next window: the
+    // conversation has another name now, and the field is kept by it.
+    there.app.ask("commit , better");
+    assert_eq!(composer(&mut there.app), "two, better");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    drop(there.app);
+    there.app = open(&host);
+    there.app.ask("focus in");
+    show_chat(&mut there.app, "Went back to before “two”");
+    until(|| written(&there.app.scene()).as_deref() == Some("two, better"));
+    undo(&mut there.app);
+    assert!(stays_a_chat_until(&mut there.app, "You said: three", " changing | Undoing…\n"), "never said that it undoes");
+    assert!(!there.app.scene().contains("Went back to before"), "{}", there.app.scene());
+    assert_eq!(composer(&mut there.app), "two, better", "changed since, it is the person's");
+    until(|| there.shows("• You said: three"));
+}
+
+/// Presses Undo of the note about going back.
+#[track_caller]
+fn undo(app: &mut App) {
+    see(app, "\ntalk-note-button back-");
+    let scene = app.scene();
+    let button = scene.lines().find(|l| l.starts_with("talk-note-button back-") && l.ends_with(" Undo")).unwrap_or_else(|| panic!("no Undo: {scene}"));
+    let button = button.split(' ').take(2).collect::<Vec<_>>().join(" ");
+    app.click(&button);
+}
+
+/// Undone at once, the message leaves the field again; what stood there
+/// before going back is with the project's drafts, as in a chat.
+#[test]
+fn undo_at_once_takes_the_message_out_of_the_field_again() {
+    let host = Client::new();
+    let mut there = codex(&host, &["one", "two"]);
+    there.app.ask("commit half a thought");
+    edit(&mut there.app, "one");
+    there.app.click("takeback keep");
+    until(|| written(&there.app.scene()).as_deref() == Some("one"));
+    // Before the first message there is a new conversation, still a chat.
+    see(&mut there.app, "Went back to before “one”.");
+    assert!(!there.app.scene().contains("You said: "), "{}", there.app.scene());
+    until(|| !there.screen().contains("You said"));
+    undo(&mut there.app);
+    see(&mut there.app, "You said: two");
+    until(|| composer(&mut there.app).is_empty());
+    let scene = there.app.scene();
+    assert!(scene.lines().any(|l| l.starts_with("talk-dock parked ") && l.ends_with(" 1")), "{scene}");
+    // The next message goes to the old conversation, which goes on.
+    there.app.ask("commit three");
+    press(&mut there.app, 0x24, 0, ["\r"; 3]);
+    see(&mut there.app, "You said: three");
+    until(|| there.shows("• You said: two") && there.shows("• You said: three"));
+}
+
+/// New Conversation in the chat's "…" and in the menu bar: what was said
+/// stays above, what stands in the field stays there, and it goes to the
+/// new conversation.
+#[test]
+fn a_new_conversation_from_the_chat_keeps_what_stands_in_the_field() {
+    let host = Client::new();
+    let mut there = codex(&host, &["one"]);
+    std::fs::write(host.0.join("codex-swap"), "0.7").unwrap();
+    there.app.ask("commit first of the new one");
+    let rows = there.app.menu_from(&format!("talk-more {}", there.id));
+    assert!(rows.iter().any(|row| row == "New Conversation") && rows.iter().any(|row| row == "Compact"), "{rows:?}");
+    there.app.choose("New Conversation");
+    assert!(stays_a_chat_until(&mut there.app, "A new conversation began in the Terminal.", " changing | Beginning a new conversation…\n"), "never said that it begins");
+    until(|| !there.screen().contains("You said"));
+    assert!(there.app.scene().contains("You said: one"), "{}", there.app.scene());
+    assert_eq!(composer(&mut there.app), "first of the new one");
+    press(&mut there.app, 0x24, 0, ["\r"; 3]);
+    see(&mut there.app, "You said: first of the new one");
+    assert_eq!(composer(&mut there.app), "");
+    until(|| there.shows("• You said: first of the new one"));
+}
+
+/// What stands in the agent's own prompt is the person's: nothing is typed
+/// there, the field has its words again, and the button leads to them.
+#[test]
+fn unsent_words_in_the_terminal_are_said_over_the_field_with_the_way_there() {
+    let host = Client::new();
+    let mut there = codex(&host, &["one", "two"]);
+    there.app.ask("commit half a thought");
+    host.ok(&["write", &there.id, "still writing"]);
+    until(|| there.screen().contains("› still writing"));
+    edit(&mut there.app, "two");
+    there.app.click("takeback keep");
+    until(|| over(&mut there.app).as_deref() == Some("warning | There is unsent text in the Terminal's own prompt."));
+    until(|| written(&there.app.scene()).as_deref() == Some("half a thought"));
+    assert!(there.app.scene().contains("You said: two") && there.screen().contains("› still writing"), "{}\n{}", there.app.scene(), there.screen());
+    let button = there.app.scene().lines().find(|l| l.starts_with("talk-dock offer ")).unwrap_or_default().to_owned();
+    assert!(button.ends_with(" Show Terminal"), "{button}");
+    there.app.click("talk-dock offer");
+    until(|| !there.app.scene().contains("\ntalk-composer "));
+    show_chat(&mut there.app, "You said: two");
+    // Taken, the way there is said no more, from the next frame on.
+    until(|| over(&mut there.app).is_none());
+}
+
+/// While it works, no message is one to go back to.
+#[test]
+fn an_agent_that_works_has_no_pencil() {
+    let host = Client::new();
+    let mut there = codex(&host, &["one"]);
+    let pencil = |app: &mut App| app.scene().lines().any(|l| l.starts_with("talk-under ") && l.contains("/edit "));
+    until(|| pencil(&mut there.app));
+    there.app.ask("commit slow words");
+    press(&mut there.app, 0x24, 0, ["\r"; 3]);
+    see(&mut there.app, "word3");
+    assert!(!pencil(&mut there.app), "{}", there.app.scene());
+}
+
+/// What a program that reads a conversation says of its agent: that Pi needs
+/// an extension of Moonship's first, that the model waits until it is quiet,
+/// and that one access cannot be chosen here.
+const SAYS: &str = r#"{"agent":"pi","name":"Pi"}
+{"after":0,"state":{"can":["stop","queue","back"],"back":{"why":"Going back in Pi needs Moonship's extension.","offer":"set-up","file":"~/.pi/agent/extensions/moonship.js"},"options":[{"id":"model","name":"Model","shown":"Opus 5.6","value":"opus","why":"Once it is quiet.","choices":[{"id":"opus","name":"Opus 5.6"},{"id":"haiku","name":"Haiku 5.5"}]},{"id":"mode","name":"Access","shown":"Ask Before Edits","value":"ask","choices":[{"id":"ask","name":"Ask Before Edits","access":"ask"},{"id":"edits","name":"Accept Edits","access":"edits"},{"id":"full","name":"Full Access","access":"full","why":"Only where Claude Code was started with it."}]}],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Make it faster","key":"k1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It is faster."}]}
+"#;
+
+#[test]
+fn an_agent_that_needs_an_extension_first_says_so_and_asks_with_the_file_named() {
+    let host = Client::new();
+    play(&host, SAYS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    edit(&mut app, "Make it faster");
+    until(|| over(&mut app).as_deref() == Some("warning | Going back in Pi needs Moonship's extension."));
+    assert!(!app.scene().contains("\ntakeback "), "{}", app.scene());
+    let button = app.scene().lines().find(|l| l.starts_with("talk-dock offer ")).unwrap_or_default().to_owned();
+    assert!(button.ends_with(" Set Up…"), "{button}");
+    app.click("talk-dock offer");
+    see(&mut app, "\nextension card ");
+    let scene = app.scene();
+    assert!(scene.contains(" Set up Pi?") && scene.contains("\nextension-says Plain Moonship adds its extension to Pi:\n"), "{scene}");
+    app.click("extension cancel");
+    until(|| !app.scene().contains("\nextension card "));
+    assert!(over(&mut app).is_none(), "{:?}", over(&mut app));
+}
+
+/// What cannot be chosen now is shown and not pressed: a chip says why in
+/// its tip and opens nothing, and a choice that cannot be taken has its
+/// reason under it.
+#[test]
+fn what_cannot_be_chosen_now_says_why_and_takes_no_press() {
+    let host = Client::new();
+    let id = play(&host, SAYS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-dock access ");
+    app.click("talk-dock model");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!app.scene().contains("\nagent-picker ") && over(&mut app).is_none(), "{}", app.scene());
+    let (x, y) = app.center_of("talk-dock model");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+    until(|| app.ask("tip").contains("Once it is quiet."));
+    let rows = app.menu_from("talk-dock access");
+    assert!(rows.iter().any(|row| row == "Accept Edits") && rows.iter().any(|row| row == "Full Access · Only where Claude Code was started with it."), "{rows:?}");
+    // Not taken: the chat's program hears nothing of it.
+    let before = host.ok(&["chat", "read", &id, "--json"]);
+    app.answer("context-choose Full Access");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(host.ok(&["chat", "read", &id, "--json"]), before);
+    assert!(app.scene().lines().any(|l| l.starts_with("talk-dock access ") && l.contains(" Ask Before Edits | ")), "{}", app.scene());
+}

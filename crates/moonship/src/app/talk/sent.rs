@@ -94,7 +94,7 @@ impl Composer {
     }
 
     /// Writes what is on its way beside the draft: nothing where nothing is.
-    fn keep_sent(&self) {
+    pub(super) fn keep_sent(&self) {
         let Some(path) = self.sent_path() else { return };
         // It is in memory as well: what this disk does not take is lost only
         // should the window close before its answer.

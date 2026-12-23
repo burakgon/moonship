@@ -31,6 +31,8 @@ pub struct Access {
     /// Each choice: its id, Moonship's word for it, what it means for
     /// this agent.
     pub choices: Vec<(String, &'static str, &'static str, String)>,
+    /// Those of them that cannot be taken now, each with why.
+    pub not: Vec<(String, String)>,
     /// The one in force: its kind ("ask"…), none where the agent's own mode
     /// is none of them; and while it plans, the one it goes back to.
     pub current: Option<&'static str>,
@@ -41,6 +43,15 @@ pub struct Access {
     /// What planning first means for this agent, as its program says it.
     pub plan_about: String,
     pub locked: bool,
+}
+
+/// The key of a menu's row that cannot be chosen now, and is drawn so.
+pub const NOT: &str = "@not";
+
+/// Whether none of an option's choices can be taken now: they are chosen
+/// elsewhere, or not yet, for the `why` it has.
+pub fn shut(option: &J) -> bool {
+    option.flag("locked") || option.str("why").is_some()
 }
 
 /// What the chip says of planning first while it holds, after the one it
@@ -76,6 +87,7 @@ impl Access {
             })
             .collect();
         choices.sort_by_key(|(_, kind, _, _)| words.iter().position(|(k, _)| k == kind));
+        let not = mode.arr("choices").iter().filter_map(|c| Some((c.str("id")?.to_owned(), c.str("why")?.to_owned()))).collect();
         let plan = mode.arr("choices").iter().find(|c| c.flag("plan"));
         if choices.is_empty() && plan.is_none() {
             return None;
@@ -96,11 +108,12 @@ impl Access {
         Some(Access {
             option: "mode".into(),
             choices,
+            not,
             current,
             shown,
             plan: plan.and_then(|p| Some((p.str("id")?.to_owned(), planning, back.clone()))),
             plan_about: plan.and_then(|p| p.str("about")).unwrap_or_default().to_owned(),
-            locked: mode.flag("locked"),
+            locked: shut(mode),
         })
     }
 
@@ -168,9 +181,21 @@ impl Access {
     }
 
     /// The choices of its menu: Moonship's word and, on a line under it,
-    /// what it means here; whether it holds, and the choice's id.
+    /// what it means here, or why it cannot be taken now; whether it holds,
+    /// and the key it is picked by, `NOT` where it cannot be.
     pub fn menu(&self) -> Vec<(String, bool, String)> {
-        self.choices.iter().map(|(id, kind, name, about)| (if about.is_empty() { (*name).to_owned() } else { format!("{name}\n{about}") }, self.current == Some(*kind), id.clone())).collect()
+        let row = |(id, kind, name, about): &(String, &'static str, &'static str, String)| {
+            let why = self.not.iter().find(|(of, _)| of == id).map(|(_, why)| why);
+            let under = why.unwrap_or(about);
+            let title = if under.is_empty() { (*name).to_owned() } else { format!("{name}\n{under}") };
+            (title, self.current == Some(*kind), if why.is_some() { NOT.to_owned() } else { format!("access:{id}") })
+        };
+        self.choices.iter().map(row).collect()
+    }
+
+    /// Whether the choice of that id can be taken now.
+    pub fn takes(&self, id: &str) -> bool {
+        self.not.iter().all(|(of, _)| of != id)
     }
 
     /// Planning first as a row of a menu, under a rule, ticked while it
@@ -205,8 +230,16 @@ mod tests {
         // A Helper answers or may edit, for the next message alone.
         let state = J::parse(r#"{"helper":true,"options":[{"id":"mode","value":"edits","choices":[{"id":"ask","name":"Ask","access":"ask"},{"id":"edits","name":"Edits allowed","access":"edits"}]}]}"#).unwrap();
         let access = Access::of(&state).unwrap();
-        assert_eq!(access.menu(), [("Ask".to_owned(), false, "ask".to_owned()), ("Edits allowed".to_owned(), true, "edits".to_owned())]);
+        assert_eq!(access.menu(), [("Ask".to_owned(), false, "access:ask".to_owned()), ("Edits allowed".to_owned(), true, "access:edits".to_owned())]);
         assert_eq!((access.said().as_str(), access.plan.is_none()), ("Edits allowed", true));
+        // One that cannot be taken now has why under it, and no press; an
+        // option that waits, or that is chosen elsewhere, opens nothing.
+        let state = J::parse(r#"{"options":[{"id":"mode","value":"default","choices":[{"id":"default","access":"ask"},{"id":"full","access":"full","about":"Never asks.","why":"Only where Claude Code was started with it."}]}]}"#).unwrap();
+        let access = Access::of(&state).unwrap();
+        assert_eq!(access.menu(), [("Ask Before Edits".to_owned(), true, "access:default".to_owned()), ("Full Access\nOnly where Claude Code was started with it.".to_owned(), false, NOT.to_owned())]);
+        assert_eq!((access.takes("default"), access.takes("full"), access.locked), (true, false, false));
+        let waits = J::parse(&state.text().replacen(r#""id":"mode","#, r#""id":"mode","why":"Once it is quiet.","#, 1)).unwrap();
+        assert!(Access::of(&waits).unwrap().locked);
         // A program before 0.29 names none: its own chip shows.
         assert!(Access::of(&J::parse(r#"{"options":[{"id":"mode","value":"default","choices":[{"id":"default","name":"Ask before edits"}]}]}"#).unwrap()).is_none());
     }

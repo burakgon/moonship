@@ -355,6 +355,9 @@ pub struct Talk {
     pub marking: Option<Box<super::marking::Marking>>,
     /// What taking back keeps of this chat (0.29).
     pub(super) takeback: super::takeback::Kept,
+    /// Of the other conversations its agent's program was had to show in
+    /// the Terminal.
+    pub(super) there: super::there::There,
     /// The line over the field while its plan is used up.
     pub(super) going: super::going_on::Line,
 }
@@ -401,6 +404,9 @@ pub enum Want {
     Read(String),
     /// What taking back asks of the window (0.29).
     Takeback(super::takeback::Ask),
+    /// The agent of the chat of a Terminal needs something of Moonship's
+    /// first: the question that names it.
+    SetUp(u32),
     /// A chat its plan stopped goes on now with another profile, chosen
     /// under a place where it names none, handed these words.
     Carry(u32, Rect, String),
@@ -500,6 +506,7 @@ impl Talk {
             look_asked: None,
             reading: Default::default(),
             takeback: Default::default(),
+            there: Default::default(),
             waker,
             going: Default::default(),
             files: None,
@@ -591,6 +598,7 @@ impl Talk {
     pub(super) fn hear(&mut self, heard: Vec<Heard>) -> bool {
         let mut changed = Changed::default();
         let mut redraw = false;
+        let changing = self.changing();
         for heard in heard {
             match heard {
                 Heard::Open => {
@@ -670,6 +678,7 @@ impl Talk {
         if let Some(line) = &self.line {
             line.hold(&self.conv.epoch, self.conv.n);
         }
+        self.heard_there(changing);
         if changed.any() {
             self.reading.heard(&self.conv, self.follow, changed.epoch);
         }
@@ -1544,6 +1553,16 @@ impl Talk {
                 for (act, name, left, top, wide) in held_buttons(row) {
                     let what = if matches!(act, Act::DontSend(_)) { "dont-send" } else { TERMINAL };
                     let _ = writeln!(out, "talk-held {}/{what} {} {} {} {} {name}", row.id, x + px(left), y + px(top), px(wide), px(HELD_BUTTON));
+                }
+            }
+            // A note's buttons.
+            if let Body::Note { laid, actions, .. } = &row.body {
+                let px = |v: f64| (v * scale).round() as i32;
+                let mut at = 0.;
+                for (action, name) in actions {
+                    let wide = note_button_width(name);
+                    let _ = writeln!(out, "talk-note-button {}/{action} {} {} {} {} {name}", row.id, x + px(at), y + px(laid.height.max(20.) + 16.), px(wide), px(32.));
+                    at += wide + NOTE_GAP;
                 }
             }
             // Why one was not sent.

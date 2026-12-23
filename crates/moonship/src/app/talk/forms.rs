@@ -24,6 +24,9 @@ struct Held {
     chats: Vec<String>,
     /// The session of each Terminal as it was last told.
     had: Vec<(u32, String)>,
+    /// Those of Terminals whose program was had to show another one, and
+    /// tells of none for a moment: each shows as it did until then.
+    between: Vec<(u32, String)>,
     /// Why their file could not be read, where it could not: it is never
     /// written over, and what is chosen holds in this window alone.
     unread: Option<String>,
@@ -48,7 +51,7 @@ impl Held {
                 (Vec::new(), Some(why))
             }
         };
-        Held { chats, had: vec![], unread }
+        Held { chats, had: vec![], between: vec![], unread }
     }
 
     /// How the conversation `session` was chosen to show: as a chat, or in
@@ -107,16 +110,19 @@ fn file(computer: &str) -> Option<std::path::PathBuf> {
 }
 
 impl Forms {
-    /// Takes what the computer in front tells of its conversations.
-    pub fn sync(&mut self, route: &Connection, bar: &Bar) {
+    /// Takes what the computer in front tells of its conversations, and
+    /// `between`, those it tells nothing of for a moment, as they were.
+    pub fn sync(&mut self, route: &Connection, bar: &Bar, between: Vec<(u32, String)>) {
         let name = route.name();
         if !self.0.contains_key(name) {
             self.0.insert(name.to_owned(), Held::of(name));
         }
-        if let Some(held) = self.0.get_mut(name)
-            && held.told(bar.talks())
-        {
-            held.keep(name);
+        if let Some(held) = self.0.get_mut(name) {
+            held.between = between;
+            let changed = if held.between.is_empty() { held.told(bar.talks()) } else { held.told(&[bar.talks(), &held.between].concat()) };
+            if changed {
+                held.keep(name);
+            }
         }
     }
 
@@ -124,9 +130,15 @@ impl Forms {
     /// chat: as it was chosen, and until then a Helper's in a tab of its own
     /// does. Beside its opener a Helper shows its console.
     pub fn chat(&self, route: &Connection, bar: &Bar, id: u32) -> bool {
-        let Some(session) = bar.talk_of(id) else { return false };
+        self.shows(route, bar, id) == Some(true)
+    }
+
+    /// The same, none where no conversation goes on there.
+    pub fn shows(&self, route: &Connection, bar: &Bar, id: u32) -> Option<bool> {
+        let between = || self.0.get(route.name())?.between.iter().find(|(of, _)| *of == id).map(|(_, session)| session.as_str());
+        let session = bar.talk_of(id).or_else(between)?;
         let chosen = self.0.get(route.name()).and_then(|held| held.chosen(session));
-        chosen.unwrap_or_else(|| bar.helper_chat(id) && bar.parent(id).is_none())
+        Some(chosen.unwrap_or_else(|| bar.helper_chat(id) && bar.parent(id).is_none()))
     }
 
     /// A person chose how the conversation in Terminal `id` shows.
@@ -145,7 +157,7 @@ mod tests {
     #[test]
     fn a_conversation_begun_anew_in_its_terminal_shows_as_the_one_before() {
         let told = |of: &[(u32, &str)]| of.iter().map(|(id, session)| (*id, (*session).to_owned())).collect::<Vec<_>>();
-        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![], unread: None };
+        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![], between: vec![], unread: None };
         // After a restart the sessions are found where they are now.
         assert!(!held.told(&told(&[(3, "a"), (4, "c")])));
         assert!(held.told(&told(&[(3, "d"), (4, "e")])));
@@ -157,9 +169,32 @@ mod tests {
         assert_eq!(held.chats, ["d", "b"]);
     }
 
+    /// A conversation gone back in has another name, and its Terminal may
+    /// tell of none meanwhile: it goes on as it was shown, and is not taken
+    /// for one that ended.
+    #[test]
+    fn a_conversation_whose_terminal_tells_none_for_a_moment_shows_as_it_did() {
+        let route = Connection::default();
+        let name = route.name().to_owned();
+        let mut forms = Forms::default();
+        let held = Held { chats: vec!["a".into()], had: vec![(3, "a".into())], between: vec![], unread: None };
+        forms.0.insert(name.clone(), held);
+        let bar = Bar::new(crate::app::sidebar::Shared::default());
+        assert_eq!(forms.shows(&route, &bar, 3), None);
+        forms.sync(&route, &bar, vec![(3, "a".into())]);
+        assert_eq!((forms.shows(&route, &bar, 3), forms.chat(&route, &bar, 3)), (Some(true), true));
+        assert_eq!(forms.0[&name].had, [(3, "a".to_owned())]);
+        // It comes back under the other name: a chat still.
+        assert!(forms.0.get_mut(&name).unwrap().told(&[(3, "b".to_owned())]));
+        assert_eq!(forms.0[&name].chats, ["b"]);
+        // Over, it is no conversation any more.
+        forms.sync(&route, &bar, vec![]);
+        assert_eq!(forms.shows(&route, &bar, 3), None);
+    }
+
     #[test]
     fn a_helper_chosen_to_show_its_console_does_until_chosen_again_and_an_agent_leaves_no_word() {
-        let mut held = Held { chats: vec!["a".into()], had: vec![], unread: None };
+        let mut held = Held { chats: vec!["a".into()], had: vec![], between: vec![], unread: None };
         assert_eq!((held.chosen("a"), held.chosen("h")), (Some(true), None));
         held.choose("h", false, true);
         held.choose("a", false, false);

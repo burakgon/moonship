@@ -34,6 +34,7 @@ mod size;
 pub(crate) mod slash;
 pub(crate) mod takeback;
 pub(super) mod text;
+mod there;
 mod view;
 mod writing;
 pub(crate) mod panels;
@@ -246,7 +247,7 @@ impl Talks {
         if bar.chat_of(id).is_some() {
             return Some(self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_none_or(|t| t.conv.form() == "chat"));
         }
-        bar.talk_of(id).map(|_| self.forms.chat(route, bar, id))
+        self.forms.shows(route, bar, id)
     }
 
     /// Whether the chat of Terminal `id` was made, to take what is typed.
@@ -311,7 +312,8 @@ impl Talks {
     /// longer there, and takes what their lines heard; whether to draw.
     pub fn sync(&mut self, view: View, route: &Connection, bar: &Bar, wake: bool) -> bool {
         let mut redraw = false;
-        self.forms.sync(route, bar);
+        let between = self.talks.get_mut().iter().filter(|t| t.between(route, bar)).filter_map(|t| Some((t.terminal, t.session.clone()?))).collect();
+        self.forms.sync(route, bar, between);
         let shown: Vec<u32> = self.shown(route, bar).map(|s| s.id).collect();
         let talks = self.talks.get_mut();
         // A chat that began where a conversation was followed is another, and
@@ -332,11 +334,8 @@ impl Talks {
                     // one it showed, until it goes.
                     if talk.followed
                         && let Some(now) = bar.talk_of(id)
-                        && talk.session.as_deref() != Some(now)
                     {
-                        talk.session = Some(now.to_owned());
-                        // Another conversation, whose field is its own.
-                        talk.conversation_changed();
+                        talk.shows_there(now);
                     }
                     if talk.resting() {
                         talk.wake(view);
@@ -372,7 +371,7 @@ impl Talks {
         // that can still come back stays as it is.
         let before = talks.len();
         let mut gone = Vec::new();
-        for mut t in talks.extract_if(.., |t| t.route.retired() || !route.stale() && t.route.same(route) && !bar.closes(t.terminal) && bar.chat_of(t.terminal).is_none() && bar.talk_of(t.terminal).is_none()) {
+        for mut t in talks.extract_if(.., |t| t.route.retired() || !route.stale() && t.route.same(route) && !bar.closes(t.terminal) && bar.chat_of(t.terminal).is_none() && bar.talk_of(t.terminal).is_none() && !t.changes_there()) {
             gone.push((t.route.clone(), t.terminal, t.session.clone().filter(|_| t.followed), t.let_go_of_asks()));
         }
         left_asks(&mut self.asks_left, gone);
@@ -658,6 +657,7 @@ impl Talks {
                             // Why the model cannot change here (write); else the
                             // chip's dot in words, where the plan runs low (profiles).
                             (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
+                            (Some(composer::Press::Access | composer::Press::Mode), _) => talk.not_now("mode"),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::More))) => Some("More: find, fork, continue elsewhere, the steps shown and the agent's panels".to_owned()),

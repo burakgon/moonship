@@ -9,6 +9,7 @@ use super::under::{Action, Under};
 use super::chips::Fill;
 use super::view::{Talk, Want};
 use crate::app::icons::Icon;
+use crate::chat::open::{self, Refusal};
 use crate::chat::js::J;
 
 pub const EDIT: &str = "edit";
@@ -41,14 +42,17 @@ pub fn can(conv: &Conversation, what: &str) -> bool {
 }
 
 /// Whether a person's message can be gone back to: it began a turn that
-/// went to the agent, nothing runs, nothing is asked.
+/// went to the agent, nothing runs, nothing is asked. The chat of a Terminal
+/// has a word of its own for it, and says it also where a press tells why
+/// not.
 pub fn editable(conv: &Conversation, item: &Item) -> bool {
     item.kind == "user"
         && item.j.get("turn").is_none()
         && matches!(item.str("state"), "sent" | "unsure")
-        && can(conv, "rewind")
+        && (can(conv, "rewind") || can(conv, open::BACK))
         && conv.running().is_none()
         && conv.state.arr("asks").is_empty()
+        && conv.state.str("going").is_none()
 }
 
 /// The turn a person's message began: the first after it.
@@ -122,7 +126,13 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
     let terminal = talk.terminal;
     let Some(it) = talk.conv.get(item) else { return };
     let ask = match id {
-        EDIT => Ask::Edit { terminal, item: item.to_owned() },
+        EDIT => {
+            // Why no message of the conversation can be gone back to.
+            if let Some(refusal) = talk.conv.state.get(open::BACK).and_then(Refusal::told) {
+                return talk.refuse(refusal);
+            }
+            Ask::Edit { terminal, item: item.to_owned() }
+        }
         FORK => Ask::Fork { terminal, item: item.to_owned() },
         ADD => {
             let Some(chat) = side_of(&talk.conv) else { return };
@@ -240,6 +250,8 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
                     });
                 }
                 None => {
+                    // It is kept by the name of the conversation shown now.
+                    talk.answered_there(answer);
                     // In place of what stood in the field, which is parked
                     // first; its files come with it as the program keeps
                     // them, on the chat's computer.
@@ -257,6 +269,7 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
             match error {
                 Some(why) => talk.composer.warning = Some(why),
                 None => {
+                    talk.answered_there(answer);
                     talk.takeback.answered.push(Answered::Files);
                     if let Some(words) = talk.takeback.words.take()
                         && talk.composer.text().trim() == words.trim()
@@ -273,13 +286,14 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
 }
 
 /// Why the files of `turn` cannot be taken back where no checkpoint of
-/// before it was kept: as the note under it says, or the conversation's,
-/// or, where its program told that the folder is in no Git repository,
-/// that. Never a reason not known to be the one.
+/// before it was kept: as the turn itself says, or the note under it, or the
+/// conversation's, or, where its program told that the folder is in no Git
+/// repository, that. Never a reason not known to be the one.
 fn unkept(conv: &Conversation, turn: Option<&Item>) -> String {
     const NONE: &str = "The files cannot be taken back: no checkpoint of them was kept when it was sent.";
-    let noted = turn.and_then(|turn| conv.get(&format!("unrecorded-{}", turn.id))).and_then(|note| note.j.str("why")).filter(|why| !why.trim().is_empty());
-    if let Some(why) = noted {
+    let own = turn.and_then(|turn| turn.j.get(CHECKPOINT)?.str("why"));
+    let noted = || turn.and_then(|turn| conv.get(&format!("unrecorded-{}", turn.id))).and_then(|note| note.j.str("why"));
+    if let Some(why) = own.or_else(noted).filter(|why| !why.trim().is_empty()) {
         return format!("The files cannot be taken back: {}", why.trim());
     }
     if let Some(off) = conv.get("checkpoints-off").map(|note| note.str("text")).filter(|text| !text.is_empty()) {
@@ -298,6 +312,9 @@ pub struct Edit {
     pub words: String,
     /// Whether the files can be taken back too, or why not.
     pub files: Result<(), String>,
+    /// It goes on in the agent's own program in its Terminal, which shows
+    /// the conversation as it was before the message, too.
+    pub there: bool,
 }
 
 /// What a new chat that goes on from this one starts with: the chat's id,
@@ -354,7 +371,7 @@ impl super::Talks {
             Some(_) => Ok(()),
             None => Err(unkept(&talk.conv, turn)),
         };
-        Some(Edit { words, files })
+        Some(Edit { words, files, there: talk.followed })
     }
 
     /// Goes back to before message `item`, the files too where `files`.
@@ -375,11 +392,28 @@ impl super::Talks {
                 return;
             }
             talk.takeback.aside = if had { put_aside_last(talk) } else { None };
+            // What was said of an earlier try is over.
+            talk.composer.warning = None;
             let mut request = J::obj().with("do", "rewind").with("id", item);
             if files {
                 request.set("files", true);
             }
             talk.ask(request);
+        }
+    }
+
+    /// What the agent of the chat of `terminal` needs of Moonship's to go
+    /// back there: its name, and the file that goes to it.
+    pub fn needs(&self, route: &crate::app::connection::Connection, terminal: u32) -> Option<(String, String)> {
+        let talk = self.talk_of(route, terminal)?;
+        let file = talk.conv.state.get(open::BACK)?.str("file")?.to_owned();
+        Some((talk.conv.agent_name().to_owned(), file))
+    }
+
+    /// Has the program of the chat of `terminal` put it there.
+    pub fn set_up(&mut self, route: &crate::app::connection::Connection, terminal: u32) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.ask(J::obj().with("do", "set-up"));
         }
     }
 
@@ -470,5 +504,56 @@ pub fn opened(talk: &mut Talk) {
     if talk.composer.text().trim().is_empty() {
         talk.composer.set(&draft);
         talk.composer.keep();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conversation(lines: &[&str]) -> Conversation {
+        let mut c = Conversation::default();
+        for line in lines {
+            c.apply(&J::parse(line).unwrap());
+        }
+        c
+    }
+
+    const SAID: &str = r#"{"set":[{"id":"i1","kind":"user","at":1,"text":"Make it faster","state":"sent","by":"Terminal"},{"id":"i2","kind":"turn","at":2,"end":"done"},{"id":"i3","kind":"text","at":3,"turn":"i2","text":"It is faster."}]}"#;
+
+    /// A message can be gone back to where its program says so: `rewind` for
+    /// a chat of its own, `back` for that of a Terminal, also where a press
+    /// says why not; and never while anything goes on there.
+    #[test]
+    fn a_message_has_its_pencil_by_what_the_program_says_and_only_while_it_is_quiet() {
+        let has = |state: &str| {
+            let c = conversation(&[SAID, state]);
+            editable(&c, c.get("i1").unwrap())
+        };
+        assert!(has(r#"{"state":{"can":["rewind"]}}"#) && has(r#"{"state":{"can":["back"]}}"#));
+        assert!(has(r#"{"state":{"can":["back"],"back":{"why":"Going back in Pi needs Moonship's extension.","offer":"set-up"}}}"#));
+        assert!(!has(r#"{"state":{"can":["queue"]}}"#));
+        assert!(!has(r#"{"state":{"can":["back"],"going":"back"}}"#) && !has(r#"{"state":{"can":["back"],"asks":["i9"]}}"#));
+        let c = conversation(&[SAID, r#"{"state":{"can":["back"]}}"#, r#"{"set":[{"id":"i4","kind":"turn","at":4}]}"#]);
+        assert!(!editable(&c, c.get("i1").unwrap()), "it works");
+        // Said into a turn, it began none.
+        let c = conversation(&[SAID, r#"{"state":{"can":["back"]}}"#, r#"{"set":[{"id":"i5","kind":"user","at":3,"turn":"i2","text":"and this","state":"sent"}]}"#]);
+        assert!(!editable(&c, c.get("i5").unwrap()));
+    }
+
+    /// Why the files stay is the turn's own word first, then the note's
+    /// under it, then the conversation's.
+    #[test]
+    fn why_the_files_stay_is_the_turns_own_word() {
+        let why = |lines: &[&str]| {
+            let c = conversation(&[&[SAID], lines].concat());
+            unkept(&c, c.get("i2"))
+        };
+        let none = "The files cannot be taken back: no checkpoint of them was kept when it was sent.";
+        assert_eq!(why(&[]), none);
+        let noted = r#"{"set":[{"id":"unrecorded-i2","kind":"note","at":4,"turn":"i2","text":"…","why":"the disk was full."}]}"#;
+        assert_eq!(why(&[noted]), "The files cannot be taken back: the disk was full.");
+        let own = r#"{"set":[{"id":"i2","kind":"turn","at":2,"end":"done","checkpoint":{"why":"another agent worked in this folder at the same time."}}]}"#;
+        assert_eq!(why(&[noted, own]), "The files cannot be taken back: another agent worked in this folder at the same time.");
     }
 }

@@ -482,7 +482,7 @@ impl Viewer {
         for name in names {
             let Some(o) = of(name) else { continue };
             menu.rule();
-            if o.flag("locked") {
+            if crate::app::talk::access::shut(&o) {
                 continue;
             }
             let value = o.str("value").unwrap_or_default().to_owned();
@@ -503,6 +503,11 @@ impl Viewer {
                     _ => title.to_owned(),
                 };
                 menu.choose(title, choice_id == value, Offer::Talk(id, (*name).to_owned(), choice_id.to_owned()));
+                // One that cannot be taken now says why.
+                if let Some(why) = choice.str("why") {
+                    menu.line(why);
+                    menu.off();
+                }
             }
         }
         self.offer_at(view, menu, Some(under));

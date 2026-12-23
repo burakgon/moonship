@@ -118,6 +118,8 @@ pub struct Composer {
     pub drag: Option<Drag>,
     /// Why the last send did not go.
     pub warning: Option<String>,
+    /// The button that helps, and the words over the field it stands beside.
+    pub offer: Option<(crate::chat::open::Offer, String)>,
     /// What was sent and not yet answered: it comes back into the field if
     /// it did not go.
     pub in_flight: Vec<super::sent::Sent>,
@@ -299,6 +301,7 @@ impl Composer {
             restore: vec![],
             drag: None,
             warning: None,
+            offer: None,
             in_flight,
             project: None,
             return_waits: false,
@@ -515,6 +518,34 @@ impl Composer {
     pub fn takes_theirs(&self, theirs_at: f64) -> bool {
         let ours = self.shared().text();
         self.refused.is_none() && self.editing.is_none() && (self.synced.as_deref() == Some(ours.as_str()) || self.synced.is_none() && theirs_at > self.at)
+    }
+
+    /// The same field, kept as that of conversation `chat` from here on,
+    /// with what was sent from it and is not answered; whether it is. Not
+    /// where something is kept for that one already.
+    pub fn goes_to(&mut self, chat: Option<&str>) -> bool {
+        self.moves(chat.and_then(DraftFiles::of))
+    }
+
+    fn moves(&mut self, disk: Option<DraftFiles>) -> bool {
+        let there = Composer::with_disk(disk.clone());
+        if !there.empty() || there.editing.is_some() || !there.in_flight.is_empty() {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.disk, disk);
+        self.keep_sent();
+        // Only once it is kept there does it go here.
+        if self.keep_anew() == Kept::Yes
+            && let Some(before) = before
+        {
+            for path in [&before.words, &before.whole, &before.unkept, &before.sent()] {
+                let _ = gone(path);
+            }
+            if let Some(asks) = self.asks_path() {
+                let _ = std::fs::rename(before.whole.with_extension("asks.json"), asks);
+            }
+        }
+        true
     }
 
     /// Adds another draft to what stands in the field: its words after a
@@ -753,6 +784,9 @@ pub enum Press {
     Menu(usize),
     /// The held queue, sent.
     Go,
+    /// The button beside why something could not be done: Show Terminal, or
+    /// Set Up….
+    Offer,
     /// How full the conversation is: it only says so.
     Room,
     /// What the agent may do, and planning first in its menu.
@@ -940,7 +974,7 @@ impl Composer {
         };
         let room = room_left(right_w);
         // What cannot be chosen here says what it is, with no arrow.
-        let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
+        let arrow = |o: &Option<J>| if o.as_ref().is_some_and(super::access::shut) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
         let chip_w = |name: &str, effort: Option<&str>, arrow: f64| 8. + text::wide(Style::Tab, name) + effort.map_or(0., |e| 6. + text::wide(Style::Entry, e)) + arrow + 8.;
         // The model's chip: the agent's tile, the model, its effort, and
@@ -990,7 +1024,7 @@ impl Composer {
         } else if let Some(o) = &model_o {
             let effort = effort.as_deref().filter(|_| show_effort);
             let r = Rect { x, width: px(model_chip_w(&model_name, effort, show_held).min(model_room)), ..chip };
-            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, o.flag("locked"), lit(Press::Model, r));
+            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, super::access::shut(o), lit(Press::Model, r));
             hits.push((Press::Model, r));
             model = r;
             x += r.width + px(4.);
@@ -1007,7 +1041,7 @@ impl Composer {
             // In a narrow column the mode keeps only its icon.
             let nw = if icon_mode { 15. } else { text::wide(Style::Tab, &mode_name) };
             let r = Rect { x, width: px(8. + nw + mode_arrow + 8.), ..chip };
-            let locked = o.flag("locked");
+            let locked = super::access::shut(o);
             if lit(Press::Mode, r) && !locked {
                 p.fill(r, 8., tint(c.label, 0x10));
             }
@@ -1302,6 +1336,41 @@ mod tests {
         assert_eq!(items[0].1, "Sum the conversation up to free its room");
         assert!(c.accept());
         assert_eq!(c.text(), "/compact");
+    }
+
+    /// A conversation that goes on under another name takes its field with
+    /// it, and never into one that has something kept of its own.
+    #[test]
+    fn the_field_goes_with_its_conversation_to_another_name_and_never_over_what_is_kept_there() {
+        let folder = std::env::temp_dir().join(format!("ms-write-goes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let disk = |chat: &str| Some(DraftFiles::in_folder(&folder, chat));
+        let kept = |chat: &str| {
+            let there = Composer::with_disk(disk(chat));
+            (there.text().to_owned(), there.quotes.len(), there.in_flight.len())
+        };
+        // One that is on its way, and has no answer yet, goes along.
+        std::fs::write(disk("old").unwrap().sent(), r#"{"sent":[{"key":"k1","do":"send","draft":{"text":"on its way"}}]}"#).unwrap();
+        let mut c = Composer::with_disk(disk("old"));
+        c.set("half a thought");
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: None });
+        assert_eq!(c.keep(), Kept::Yes);
+        assert!(c.moves(disk("new")));
+        // All of it there, and nothing here.
+        assert_eq!(kept("new"), ("half a thought".into(), 1, 1));
+        assert_eq!(kept("old"), (String::new(), 0, 0));
+        // What is written on is kept there.
+        c.set("half a thought, and more");
+        assert_eq!(c.keep(), Kept::Yes);
+        assert_eq!(kept("new").0, "half a thought, and more");
+        // Another one has words of its own: each stays where it is.
+        let mut other = Composer::with_disk(disk("other"));
+        other.set("its own");
+        assert_eq!(other.keep(), Kept::Yes);
+        assert!(!c.moves(disk("other")));
+        assert_eq!((kept("other").0.as_str(), kept("new").0.as_str()), ("its own", "half a thought, and more"));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A disk nearly full takes the small file of words and refuses the

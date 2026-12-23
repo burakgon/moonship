@@ -1941,6 +1941,7 @@ impl Viewer {
                 super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
                 super::talk::Want::Read(path) => self.read_kept(&path),
                 super::talk::Want::Takeback(ask) => self.takeback(view, ask),
+                super::talk::Want::SetUp(id) => self.set_up_there(view, id),
                 super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 super::talk::Want::Text(path) => self.read_as_text(&path),
                 super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),

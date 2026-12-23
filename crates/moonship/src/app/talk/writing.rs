@@ -198,7 +198,13 @@ impl Talk {
     /// Whether the model cannot be chosen here: told so, or not told at
     /// all by one followed in its Terminal.
     pub(super) fn model_locked(&self) -> bool {
-        self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("model")).is_none_or(|o| o.flag("locked"))
+        self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("model")).is_none_or(super::access::shut)
+    }
+
+    /// Why option `id` cannot be chosen now, where its agent's program says
+    /// it: for the tip of its chip.
+    pub(super) fn not_now(&self, id: &str) -> Option<String> {
+        self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id))?.str("why").map(str::to_owned)
     }
 
     /// What the model's chip says under the pointer, where it cannot be
@@ -206,6 +212,9 @@ impl Talk {
     pub(super) fn model_tip(&self) -> Option<String> {
         if !self.model_locked() {
             return None;
+        }
+        if let Some(why) = self.not_now("model") {
+            return Some(why);
         }
         if self.helper() {
             return Some("A Helper keeps the model it was opened with".to_owned());
@@ -417,6 +426,7 @@ impl Talk {
                 Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
                 Press::Go => "go".to_owned(),
+                Press::Offer => "offer".to_owned(),
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
@@ -446,6 +456,7 @@ impl Talk {
                 Press::Room => self.fullness().unwrap_or_default(),
                 Press::Plus if self.dock.folded => "folded".to_owned(),
                 Press::Go => self.conv.state.str("held").unwrap_or_default().to_owned(),
+                Press::Offer => self.offer().map(super::notices::offered).unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
                 _ => String::new(),
             };
@@ -483,6 +494,12 @@ impl Talk {
 
     /// Takes an answer to something asked; whether to draw again.
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
+        let changed = self.heard_answer(request, answer);
+        self.offered(answer);
+        changed
+    }
+
+    fn heard_answer(&mut self, request: &J, answer: &J) -> bool {
         if let Some(changed) = super::takeback::answered(self, request, answer) {
             return changed;
         }
@@ -534,11 +551,14 @@ impl Talk {
                 }
                 true
             }
-            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" => {
+            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" | "set-up" => {
                 if let Some(error) = error {
                     let what = if given.is_some() { "Your message was not sent: " } else { "" };
                     let on_the_card = format!("{what}{error}");
                     self.did_not_go(error, &on_the_card, given.as_ref());
+                } else {
+                    // A new conversation has another name in a Terminal.
+                    self.answered_there(answer);
                 }
                 true
             }
@@ -1868,7 +1888,7 @@ impl Talk {
             Press::Plus => self.choose_files(),
             // One that changes in its Terminal shows the Terminal; a Helper's
             // never changes.
-            Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() => {
+            Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() && self.not_now("model").is_none() => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
             Press::Model if self.model_locked() => {}
@@ -1876,7 +1896,7 @@ impl Talk {
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
             Press::Access => {
                 if let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) {
-                    let mut lines: Vec<(String, bool, String)> = access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))).collect();
+                    let mut lines = access.menu();
                     lines.extend(access.plan_rows("fold:plan"));
                     self.wants.push(Want::Pick(self.terminal, lines, Some(self.dock.access)));
                 }
@@ -1959,6 +1979,7 @@ impl Talk {
             Press::Go => {
                 self.ask(J::obj().with("do", "go"));
             }
+            Press::Offer => self.take_offer(),
         }
     }
 
@@ -1977,7 +1998,7 @@ impl Talk {
     /// with planning first, or the agent's own mode.
     fn offer_folded(&mut self) {
         let state = &self.conv.state;
-        let shown = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id)).filter(|o| !o.flag("locked")).and_then(|o| o.str("shown").map(str::to_owned));
+        let shown = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id)).filter(|o| !super::access::shut(o)).and_then(|o| o.str("shown").map(str::to_owned));
         let files = if self.helper() { "Add a File’s Path…" } else { "Add Pictures or Files…" };
         let mut lines = vec![(files.to_owned(), false, "fold:files".to_owned())];
         let mut rule = true;
@@ -1994,7 +2015,7 @@ impl Talk {
         match super::access::Access::of(state).filter(|a| !a.locked) {
             Some(access) => {
                 lines.push((String::new(), false, "-".to_owned()));
-                lines.extend(access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))));
+                lines.extend(access.menu());
                 if let Some((_, on, _)) = &access.plan {
                     lines.push(("Plan First".to_owned(), *on, "fold:plan".to_owned()));
                 }
@@ -2121,7 +2142,7 @@ impl Talk {
         let mut round: Vec<String> = Vec::new();
         for kind in ["ask", "edits", "plan", "auto"] {
             let id = if kind == "plan" { access.plan.as_ref().map(|p| p.0.clone()) } else { access.choices.iter().find(|c| c.1 == kind).map(|c| c.0.clone()) };
-            round.extend(id);
+            round.extend(id.filter(|id| access.takes(id)));
         }
         if round.len() < 2 {
             return false;

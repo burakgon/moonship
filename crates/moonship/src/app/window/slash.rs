@@ -47,10 +47,16 @@ impl Viewer {
                 "@add-to-chat" => menu.keyed("Add to Chat", Offer::Command(Command::AddToChat), Command::AddToChat),
                 _ if title.is_empty() => menu.rule(),
                 // A choice that needs saying says what it does under its name.
-                _ => match title.split_once('\n') {
-                    Some((name, line)) => menu.choose_with(name, line, holds, Offer::Pick(terminal, key)),
-                    None => menu.choose(title, holds, Offer::Pick(terminal, key)),
-                },
+                _ => {
+                    let not = key == crate::app::talk::access::NOT;
+                    match title.split_once('\n') {
+                        Some((name, line)) => menu.choose_with(name, line, holds, Offer::Pick(terminal, key)),
+                        None => menu.choose(title, holds, Offer::Pick(terminal, key)),
+                    }
+                    if not {
+                        menu.off();
+                    }
+                }
             }
         }
         self.offer_at(view, menu, under);
