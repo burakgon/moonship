@@ -201,7 +201,6 @@ impl Viewer {
     pub(super) fn block_restart(&self) -> bool {
         self.unsaved_files()
             || self.unsent()
-            || self.unsent_issues_listed()
             || self.unsent_pulls_listed()
             || self.unmade_tasks_listed()
             || self.shipping.busy()
@@ -212,7 +211,6 @@ impl Viewer {
         self.agent_picker = None;
         self.agents_card = None;
         self.tasks_page = None;
-        self.issues_page = None;
         self.pulls_page = None;
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();

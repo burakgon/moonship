@@ -294,7 +294,6 @@ impl Viewer {
             Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),
             Goal::Said(route, conversation, words) => self.go_to_said(view, route, conversation, &words),
             Goal::Setting(word) => self.show_setting(view, &word),
-            Goal::Issue(repo, number) => self.open_issue(view, repo, number),
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));

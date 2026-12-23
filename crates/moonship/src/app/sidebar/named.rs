@@ -1,10 +1,9 @@
 //! What stands under the list, fixed (0.30): a one-point rule, then the
-//! named rows, Pull requests, Issues and Scheduled tasks, each an icon and
-//! its name with what its number means in words at its right; then the
-//! foot's line, Settings with its gear at the left and the computer in
-//! front at the right. The bell stands in the head. Nothing of the list
-//! is ever drawn under any of them: the list has its box, and ends above
-//! them.
+//! named rows, Pull requests and Scheduled tasks, each an icon and its name
+//! with what its number means in words at its right; then the foot's line,
+//! Settings with its gear at the left and the computer in front at the
+//! right. The bell stands in the head. Nothing of the list is ever drawn
+//! under any of them: the list has its box, and ends above them.
 use super::list::Action;
 use super::*;
 use crate::app::menus::Command;
@@ -23,12 +22,11 @@ const LOWEST: f64 = 420.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     PullRequests,
-    Issues,
     Tasks,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::PullRequests, Page::Issues, Page::Tasks];
+    pub const ALL: [Page; 2] = [Page::PullRequests, Page::Tasks];
 
     /// Its word in the settings and in the window's scene.
     pub fn word(self) -> &'static str {
@@ -39,7 +37,6 @@ impl Page {
     pub fn name(self) -> &'static str {
         match self {
             Page::PullRequests => "Pull requests",
-            Page::Issues => "Issues",
             Page::Tasks => "Scheduled tasks",
         }
     }
@@ -47,7 +44,6 @@ impl Page {
     fn icon(self) -> Icon {
         match self {
             Page::PullRequests => Icon::PullRequest,
-            Page::Issues => Icon::Issue,
             Page::Tasks => Icon::Clock,
         }
     }
@@ -56,7 +52,6 @@ impl Page {
     pub fn command(self) -> Command {
         match self {
             Page::PullRequests => Command::PullRequests,
-            Page::Issues => Command::Issues,
             Page::Tasks => Command::ScheduledTasks,
         }
     }
@@ -64,7 +59,6 @@ impl Page {
     pub(super) fn action(self) -> Action {
         match self {
             Page::PullRequests => Action::PullRequests,
-            Page::Issues => Action::Issues,
             Page::Tasks => Action::Tasks,
         }
     }
@@ -72,7 +66,6 @@ impl Page {
     pub(crate) fn of(action: &Action) -> Option<Page> {
         match action {
             Action::PullRequests => Some(Page::PullRequests),
-            Action::Issues => Some(Page::Issues),
             Action::Tasks => Some(Page::Tasks),
             _ => None,
         }
@@ -90,13 +83,13 @@ impl Page {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
     /// Which stand, as the settings say: in `Page::ALL`'s order.
-    pub shown: [bool; 3],
+    pub shown: [bool; 2],
     /// The page open now: its row is lit.
     pub open: Option<Page>,
     /// What each says at its right, in `Page::ALL`'s order, and whether in
     /// the waiting colour: "1 needs you", "12", "next 18:00". Empty where
     /// nothing is known.
-    pub words: [(String, Tone); 3],
+    pub words: [(String, Tone); 2],
 }
 
 /// The ink of what a named row says at its right.
@@ -112,7 +105,7 @@ pub enum Tone {
 
 impl Default for Rows {
     fn default() -> Self {
-        Rows { shown: [true; 3], open: None, words: Default::default() }
+        Rows { shown: [true; 2], open: None, words: Default::default() }
     }
 }
 
@@ -134,12 +127,10 @@ impl Rows {
 }
 
 /// The page a named row opens that is open now, of those the window
-/// shows: the Pull Requests page, the Issues page, the Scheduled Tasks page.
-pub fn open_page(pulls: bool, issues: bool, tasks: bool) -> Option<Page> {
+/// shows: the Pull Requests page, the Scheduled Tasks page.
+pub fn open_page(pulls: bool, tasks: bool) -> Option<Page> {
     if pulls {
         Some(Page::PullRequests)
-    } else if issues {
-        Some(Page::Issues)
     } else if tasks {
         Some(Page::Tasks)
     } else {

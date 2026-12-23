@@ -813,12 +813,12 @@ fn drag_an_edge(app: &mut App, edge: &str, by: i32) {
 /// The Sidebar's edge is dragged over what is beside it, wider and less
 /// wide: over the pages in the middle as over a Terminal.
 #[test]
-fn the_sidebars_edge_is_dragged_over_issues_pull_requests_and_scheduled_tasks() {
+fn the_sidebars_edge_is_dragged_over_pull_requests_and_scheduled_tasks() {
     let host = Client::new();
     two_workspaces(&host);
     let mut app = window(&host, "1300 700");
     until(|| app.row("local.Orbit").is_some());
-    for (page, command) in [("pane 1 ", 0), ("issues page ", 402), ("pulls page ", 121), ("tasks page ", 400)] {
+    for (page, command) in [("pane 1 ", 0), ("pulls page ", 121), ("tasks page ", 400)] {
         if command != 0 {
             app.ask(&format!("command {command}"));
         }

@@ -1549,7 +1549,7 @@ fn a_name_written_in_the_sidebar_is_the_rows_whatever_page_stands_beside_it() {
     rename(&mut app, "Search", "Harbor");
     app.ask("command 81");
     until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Fix the build")));
-    for (command, page, from, to) in [(402, "\nissues ", "Harbor", "Atlas"), (400, "\ntasks ", "Atlas", "Tide"), (121, "\npulls ", "Tide", "Delta")] {
+    for (command, page, from, to) in [(400, "\ntasks ", "Harbor", "Tide"), (121, "\npulls ", "Tide", "Delta")] {
         app.ask(&format!("command {command}"));
         see(&mut app, page);
         rename(&mut app, from, to);
@@ -1581,7 +1581,7 @@ fn what_a_rows_menu_opens_comes_in_front_of_the_page_that_was_open() {
         app.choose(item);
     };
     let mut words = String::new();
-    for (command, page) in [(402, "\nissues "), (400, "\ntasks "), (121, "\npulls ")] {
+    for (command, page) in [(400, "\ntasks "), (121, "\npulls ")] {
         app.ask(&format!("command {command}"));
         see(&mut app, page);
         from_the_menu(&mut app, "New Workspace from Here…");

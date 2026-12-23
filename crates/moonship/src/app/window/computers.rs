@@ -1121,7 +1121,7 @@ impl Viewer {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu => {}
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu => {}
         }
         view.request_frame();
     }
@@ -1201,7 +1201,6 @@ impl Viewer {
             || self.agent_picker.is_some()
             || self.agents_card.is_some()
             || self.tasks_page.is_some()
-            || self.issues_page.is_some()
             || self.pulls_page.is_some()
             || self.renaming.is_some()
             || self.changes.is_some()

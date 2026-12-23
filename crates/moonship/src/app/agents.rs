@@ -24,8 +24,6 @@ mod page;
 pub mod usage;
 
 pub use page::{Outcome, Spot};
-/// The sheet, the scrim under it and the buttons, for the other pages.
-pub(crate) use page::Look;
 /// How a paste of `NAME=value` lines is read, for a project's variables too.
 pub(super) use environment::pasted as pasted_variables;
 

@@ -101,7 +101,6 @@ impl Viewer {
         self.agent_picker = None;
         self.agents_card = None;
         self.tasks_page = None;
-        self.issues_page = None;
         self.finding = None;
         self.screen = None;
         let connection = self.connection.clone();

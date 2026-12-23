@@ -3455,7 +3455,7 @@ fn talking_on_a_page_never_speaks_to_the_chat_behind_it() {
         let of = |start: &str| scene.lines().filter(|line| line.starts_with(start)).map(str::to_owned).collect::<Vec<_>>();
         (of("voice ").iter().any(|line| line.starts_with("voice idle ")), of("voice-note "), of("toast "))
     };
-    for (command, page) in [(402, "issues page "), (400, "tasks page "), (121, "pulls page "), (360, "welcome-page ")] {
+    for (command, page) in [(400, "tasks page "), (121, "pulls page "), (360, "welcome-page ")] {
         app.ask(&format!("command {command}"));
         see(&mut app, &format!("\n{page}"));
         app.ask("command 390");

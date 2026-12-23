@@ -31,7 +31,6 @@ mod tasks_page;
 mod middle;
 mod bar_account;
 mod pull_tabs;
-mod issues_page;
 mod pulls_page;
 mod of_message;
 mod projects_page;
@@ -544,7 +543,6 @@ fn open(
         agent_picker: None,
         agents_card: None,
         tasks_page: None,
-        issues_page: None,
         pulls: Default::default(),
         pulls_page: None,
         pulls_begun: Vec::new(),
@@ -1225,7 +1223,6 @@ struct Viewer {
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
     tasks_page: Option<super::tasks_page::TasksPage>,
-    issues_page: Option<super::issues_page::IssuesPage>,
     /// The open pull requests of the computer in front, read now and then
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
@@ -2000,7 +1997,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2202,8 +2199,6 @@ impl Viewer {
                         Command::NewTabCard => self.open_agent_picker(view),
                         Command::ScheduledTasks => self.open_tasks_page(view, None),
                         Command::NewScheduledTask => self.open_tasks_page(view, Some(Default::default())),
-                        Command::Issues => self.open_issues_page(view, None),
-                        Command::NewIssue => self.open_issues_page(view, Some(Default::default())),
                         // A chat's own: nothing where none is in front.
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
@@ -3038,7 +3033,6 @@ impl Viewer {
             self.take_actions_page(view);
             self.projects_page = None;
             self.tasks_page = None;
-            self.issues_page = None;
             self.pulls_page = None;
             self.usage_popover = None;
             self.awake_card = None;
@@ -3742,7 +3736,6 @@ impl Viewer {
         rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_tasks_page());
-        rows.push_str(&self.describe_issues_page());
         rows.push_str(&self.describe_pulls_page());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
@@ -3951,7 +3944,7 @@ impl Viewer {
             bar.measure(&mut self.glyphs);
             bar.covered.set(self.starting.in_front());
             bar.lit.set(lit);
-            bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.issues_page.is_some(), self.tasks_page.is_some());
+            bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.tasks_page.is_some());
         }
         self.tell_chat_lines(waiting);
         let page = self.review_area();
@@ -4092,7 +4085,6 @@ impl Viewer {
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_tasks_page(view, &mut over);
-        self.draw_issues_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         // They stand on the head of a page in the middle as on the strip.
         if self.middle_open() && let Some(bar) = &self.bar {

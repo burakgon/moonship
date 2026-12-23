@@ -135,8 +135,6 @@ pub(super) enum Offer {
     /// Of a scheduled task's row in the Sidebar, by the task's id
     /// (`window/tasks_page.rs`).
     Task(String, &'static str),
-    /// A choice of the Issues page.
-    IssueChoice(crate::app::issues_page::Which, String),
     /// What a menu of a project's actions or of Open In does.
     Act(super::actions::Act),
     /// What a menu of the page of a pull request does, in its word.
@@ -1207,7 +1205,6 @@ impl Viewer {
             Offer::KeysOf(command, what) => self.keys_of_row(view, command, what),
             Offer::TaskChoice(which, value) => self.task_choice(view, which, &value),
             Offer::Task(id, what) => self.task_row_do(view, id, what),
-            Offer::IssueChoice(which, value) => self.issue_choice(view, which, &value),
             Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Takeback(id, command) => self.takeback_for(view, id, command),

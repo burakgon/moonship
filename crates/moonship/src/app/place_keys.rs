@@ -218,7 +218,7 @@ const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
-pub static PLACES: [Place; 36] = [
+pub static PLACES: [Place; 35] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
@@ -683,20 +683,6 @@ pub static PLACES: [Place; 36] = [
             row(&[RET], "Keep what was written and leave the field").when("in a field"),
             row(&[k(RETURN, COMMAND)], "Make the task").when("in the form of a new task").ctrl(),
             row(&[ESC], "Empty the search, leave the field, then the question, then the form, asking before new words go, then the page"),
-        ],
-    },
-    Place {
-        word: "issues",
-        name: "Issues",
-        source: Source::Copied("app/issues_page.rs (input)"),
-        rows: &[
-            row(&TABS, "Go to the next control, or the one before"),
-            row(&ARROWS, "Go from issue to issue").when("with no new issue open, also in Search"),
-            row(&[RET, k(SPACE, 0)], "Press the control in focus"),
-            row(&[RET], "Find the issues with the words").when("in Search"),
-            row(&[RET], "Go to the new issue's words").when("in its title"),
-            row(&[k(RETURN, COMMAND)], "Send the comment, or make the issue").when("in a comment or a new issue's words").ctrl(),
-            row(&[ESC], "Empty the search, leave the field, then the new issue, asking before its words go, then the page"),
         ],
     },
     Place {

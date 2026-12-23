@@ -1585,13 +1585,6 @@ impl Shipping {
         self.work().is_some_and(|work| work.older)
     }
 
-    /// The GitHub repository of the workspace in front, as its computer
-    /// told it last: none where it has none (0.29, for an issue of it).
-    pub fn repo(&self) -> Option<&str> {
-        let work = self.work()?;
-        work.state.as_ref().or(work.here.as_ref()).map(|state| state.repo.as_str()).filter(|repo| !repo.is_empty())
-    }
-
     pub fn pill(&self) -> Option<Pill> {
         let state = self.work()?.state.as_ref()?;
         // A branch in the middle of a merge says so before what it changes.

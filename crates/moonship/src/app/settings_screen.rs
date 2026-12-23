@@ -400,7 +400,7 @@ impl Section {
     /// Its groups, each a title and its rows: General's first has none.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
+            Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
@@ -628,7 +628,7 @@ impl Row {
             Row::Sounds => "sound sounds bell chime tone notification alert",
             Row::Awake => "awake sleep caffeinate energy battery idle always never",
             Row::AwakeScreen => "screen display sleep awake dim",
-            Row::Sidebar(_) => "sidebar rows row pull requests issues scheduled tasks hide show list",
+            Row::Sidebar(_) => "sidebar rows row pull requests scheduled tasks hide show list",
             Row::AgentUpdates => "agent updates versions newer claude codex check upgrade",
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",

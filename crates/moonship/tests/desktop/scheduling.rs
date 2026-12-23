@@ -1,16 +1,14 @@
-//! The Scheduled Tasks and Issues pages on their main roads: a task made
-//! from its form and listed with its next run, and an issue read and a
-//! workspace started from it with its words and picture. A stand-in takes
-//! GitHub's place, a folder the one its pictures come from, and the clock
-//! of the tasks is off: nothing runs.
+//! The Scheduled Tasks page on its main roads: a task made from its form
+//! and listed with its next run. A stand-in takes GitHub's place, and the
+//! clock of the tasks is off: nothing runs.
 use super::*;
 
 /// ⌘Return as a keyboard here sends it: Ctrl+Return on Linux, as the
 /// buttons it stands for say there.
 const COMMAND_RETURN: &str = if cfg!(target_os = "linux") { "key down 24 40000 0d 0d 0d" } else { "key down 24 100000 0d 0d 0d" };
 
-/// Orbit, a Git project on GitHub with a Terminal in it, the stand-in `gh`
-/// with its three issues, and the picture one of them shows.
+/// Orbit, a Git project on GitHub with a Terminal in it, and the stand-in
+/// `gh` with its three issues.
 fn orbit(host: &Client) {
     let dir = host.0.join("Orbit");
     std::fs::create_dir_all(&dir).unwrap();
@@ -19,8 +17,6 @@ fn orbit(host: &Client) {
         assert!(result.status.success(), "{result:?}");
     }
     install_in(host, "gh", include_str!("../projects/issues-gh"));
-    std::fs::create_dir_all(host.0.join("pictures")).unwrap();
-    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/desktop/photo.jpg"), host.0.join("pictures/checkout.jpg")).unwrap();
     let out = host.command(&["open", "--", "cat"]).current_dir(dir).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("MOONSHIP_TASKS_CLOCK", "off").output().unwrap();
     assert!(out.status.success(), "{out:?}");
 }
@@ -34,8 +30,7 @@ fn window_on(host: &Client, pane: u32) -> App {
     let mut app = App::launch(
         host.command(&["app", "--control"])
             .env("PATH", format!("{}:/usr/bin:/bin", host.0.display()))
-            .env("MOONSHIP_TASKS_CLOCK", "off")
-            .env("MOONSHIP_ISSUE_PICTURES", host.0.join("pictures")),
+            .env("MOONSHIP_TASKS_CLOCK", "off"),
     );
     app.ask("resize 1360 850");
     until(|| app.scene().contains(&format!("\npane {pane} ")));
@@ -155,59 +150,11 @@ fn a_task_is_switched_from_its_head_and_deleted_by_the_question_asked_there() {
 }
 
 #[test]
-fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    see(&mut app, "\nissues picture 0 ");
-    app.click("issues button Start a Workspace");
-    see(&mut app, "\nnew-file 0 ");
-    let scene = app.scene();
-    let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
-    // The issue is the chip over the field (0.31); its words are the field's.
-    assert!(words.contains(" text On Safari 18 the **Pay** button") && !words.contains("Closes #41"), "{words}");
-    assert!(scene.lines().any(|line| line.starts_with("new-linked issue ") && line.ends_with(" #41 Checkout button does nothing on Safari")), "{scene}");
-    assert!(scene.contains(" checkout.jpg | "), "{scene}");
-}
-
-#[test]
-fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("command 81");
-    see(&mut app, "new-workspace page ");
-    app.ask("commit Half a thought");
-    // The issue's words take the page, and it says the others are kept:
-    // one with no picture, which would want an agent to go to.
-    app.ask("command 402");
-    see(&mut app, "\nissues row #38 ");
-    app.click("issues row #38");
-    see(&mut app, "#38 · Orbit · opened");
-    app.click("issues button Start a Workspace");
-    see(&mut app, "Your earlier draft is kept");
-    let scene = app.scene();
-    assert!(scene.lines().any(|line| line.starts_with("new-linked issue ") && line.contains(" #38 ")), "{scene}");
-    // Left, the page has what was written before it again.
-    app.click("workspace local.Orbit");
-    until(|| !app.scene().contains("new-workspace page "));
-    app.ask("command 81");
-    see(&mut app, "new-workspace page ");
-    let scene = app.scene();
-    let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
-    assert!(words.ends_with(" text Half a thought"), "{words}");
-}
-
-#[test]
 fn each_named_row_under_the_list_opens_its_page_lit_and_esc_closes_it() {
     let host = Client::new();
     orbit(&host);
     let mut app = window(&host);
-    for (button, page) in [("button issues", "\nissues page "), ("button tasks", "\ntasks page ")] {
+    for (button, page) in [("button pull-requests", "\npulls page "), ("button tasks", "\ntasks page ")] {
         app.click(button);
         see(&mut app, page);
         // The row of the page open is lit (0.30).
@@ -680,126 +627,6 @@ fn a_right_press_on_a_tasks_row_offers_all_that_can_be_done_with_it() {
     see(&mut app, "Delete “Backup”?");
 }
 
-/// A right press on an issue's row offers what can be done with it before
-/// it is read too: what needs its words is done once they are here, and
-/// never to another issue.
-#[test]
-fn a_right_press_on_an_issues_row_offers_what_can_be_done_also_before_it_is_read() {
-    let host = Client::new();
-    orbit(&host);
-    let gh = include_str!("../projects/issues-gh");
-    let read = "  printf('{\"data\":{\"viewer\":{\"login\":\"mira\",\"id\":\"U_mira\"},\"repository\":{\"id\":\"R_shop\",\"issue\":%s,";
-    let slow = gh.replace(read, &format!("  while ($n != 41 && -f \"$ENV{{HOME}}/held\") {{ select(undef, undef, undef, 0.05); }}\n{read}"));
-    assert_eq!(slow.matches("/held").count(), 1);
-    install_in(&host, "gh", &slow);
-    std::fs::write(host.0.join("held"), "").unwrap();
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    let menu = app.menu_of("issues row #38");
-    assert_eq!(menu, ["Start a Workspace", "Ask the Agent to Look Into It", "Edit…", "Close as Done", "Close as Not Planned", "Open on GitHub"]);
-    app.choose("Edit…");
-    // Another one chosen meanwhile is not the one to be edited.
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    app.menu_of("issues row #35");
-    app.choose("Edit…");
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert!(!app.scene().contains("\nissues title Edit Issue "), "{}", app.scene());
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    see(&mut app, "\nissues title Edit Issue ");
-    see(&mut app, "Images load slowly on the product list");
-    app.click("issues button Cancel");
-    // Closed from its row, without its words.
-    app.menu_of("issues row #38");
-    app.choose("Close as Done");
-    until(|| host.0.join("gh-state/closed-38").exists());
-    assert!(!host.0.join("gh-state/closed-35").exists() && !host.0.join("gh-state/closed-41").exists());
-}
-
-/// What cannot be done from the page is said over it. Esc puts the words
-/// away and leaves the page, and so does a press on them.
-#[test]
-fn what_the_issues_page_cannot_do_is_said_over_it() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("animate off");
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    // The one Terminal there is goes: no agent can be asked any more.
-    host.ok(&["close", "1"]);
-    until(|| !app.scene().contains("\npane 1 "));
-    let ask = |app: &mut App| -> [i32; 4] {
-        app.menu_of("issues row #41");
-        app.choose("Ask the Agent to Look Into It");
-        see(app, " Open a workspace with an agent first: its agent is asked.");
-        rect_of(&app.scene(), "opening failed ")
-    };
-    let away = |app: &mut App| {
-        until(|| !app.scene().contains("\nopening failed "));
-        assert!(app.scene().contains("\nissues row #41 "), "{}", app.scene());
-    };
-    let drawn = |app: &mut App, [x, y, width, height]: [i32; 4]| -> Vec<u8> {
-        let frame = host.0.join("said.png");
-        app.ask(&format!("frame {}", frame.display()));
-        let (across, _, rgba) = ::desktop::png::read(&frame).unwrap();
-        (y..y + height).flat_map(|y| rgba[(y as usize * across + x as usize) * 4..][..width as usize * 4].to_vec()).collect()
-    };
-    let place = ask(&mut app);
-    let with = drawn(&mut app, place);
-    send_key(&mut app, 0x35, 0);
-    away(&mut app);
-    assert!(with != drawn(&mut app, place), "the words are under the page");
-    ask(&mut app);
-    app.click("opening failed");
-    away(&mut app);
-}
-
-/// A new issue on its way is read as soon as it is made, also under a menu:
-/// what the menu offers is done to the issue it was opened for.
-#[test]
-fn what_an_issues_menu_offers_is_done_to_it_though_a_new_one_was_made_and_read_meanwhile() {
-    let host = Client::new();
-    orbit(&host);
-    held(&host);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    app.ask("commit Crash on launch");
-    app.click("issues button Make Issue");
-    until(|| made_and_drafted(&host).0 == "1");
-    app.menu_of("issues row #38");
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    see(&mut app, "#101 · Orbit · opened");
-    app.choose("Close as Done");
-    let closed = |n: u64| host.0.join(format!("gh-state/closed-{n}")).exists();
-    until(|| closed(38) || closed(101));
-    assert!(closed(38) && !closed(101));
-    // Its labels are too: one it has goes from it.
-    see(&mut app, "#38 · Orbit · opened");
-    std::fs::write(host.0.join("held"), "").unwrap();
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    app.ask("commit Checkout is blank");
-    app.click("issues button Make Issue");
-    until(|| made_and_drafted(&host).0 == "2");
-    app.click("issues row #35");
-    see(&mut app, "\nissues pick Labels ");
-    app.click("issues pick Labels");
-    until(|| app.menu().contains(&"performance".to_owned()));
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    see(&mut app, "#102 · Orbit · opened");
-    app.choose("performance");
-    let labels = |of: &str| std::fs::read_to_string(host.0.join("gh-state").join(of)).unwrap_or_default();
-    until(|| !(labels("unlabels-35") + &labels("labels-35") + &labels("labels-102")).is_empty());
-    assert_eq!([labels("unlabels-35"), labels("labels-35"), labels("labels-102")], ["performance\n", "", ""]);
-}
-
 #[test]
 fn a_change_made_while_a_save_is_on_its_way_is_saved_after_it() {
     let host = Client::new();
@@ -1013,485 +840,9 @@ fn a_saves_answer_never_stamps_another_tasks_form() {
     until(|| host.ok(&["tasks", "list"]).contains(r#""when":"weekly mon,fri 22:00""#));
 }
 
-/// The rectangle of the last line that starts so: of the item read where
-/// the page's head has the same.
-fn last_rect(scene: &str, start: &str) -> [i32; 4] {
-    let line = scene.lines().rfind(|line| line.starts_with(start)).unwrap_or_else(|| panic!("no {start}in {scene}"));
-    let n: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
-    [n[0], n[1], n[2], n[3]]
-}
-
-#[test]
-fn an_issues_edit_is_saved_to_it_alone_and_goes_once_another_is_made_and_read() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    // Edit, from the issue's "…".
-    let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
-    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
-    app.choose("Edit…");
-    see(&mut app, "\nissues title Edit Issue ");
-    // A new issue over it, made: the page reads it, and #41's edit is not
-    // over it to be saved there.
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    app.ask("commit Crash on launch");
-    app.click("issues button Make Issue");
-    see(&mut app, "Issue #101 was made.");
-    see(&mut app, "#101 · Orbit · opened");
-    let scene = app.scene();
-    assert!(!scene.contains("\nissues title Edit Issue ") && !scene.contains("\nissues button Save "), "{scene}");
-    assert!(!host.0.join("gh-state/title-101").exists());
-}
-
-/// Atlas, a second Git project on GitHub, with a Terminal in it.
-fn atlas(host: &Client) {
-    let dir = host.0.join("Atlas");
-    std::fs::create_dir_all(&dir).unwrap();
-    for args in [&["init", "-b", "main"][..], &["remote", "add", "origin", "https://github.com/shop-co/atlas.git"]] {
-        let result = Command::new("git").args(args).current_dir(&dir).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
-        assert!(result.status.success(), "{result:?}");
-    }
-    terminal_in(host, "Atlas", "Notes");
-}
-
-/// A click on the middle of the row of issue `n` of `project`.
-fn row_of(app: &mut App, n: u64, project: &str) -> String {
-    let (start, end) = (format!("issues row #{n} "), format!(" · {project}"));
-    // Each project's are read by themselves: those of one may be there first.
-    let mut line = String::new();
-    until(|| {
-        line = app.scene().lines().find(|line| line.starts_with(&start) && line.ends_with(&end)).map(str::to_owned).unwrap_or_default();
-        !line.is_empty()
-    });
-    let r: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
-    format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2)
-}
-
-#[test]
-fn an_issue_made_while_a_row_of_another_project_was_chosen_is_read_in_its_own() {
-    let host = Client::new();
-    orbit(&host);
-    atlas(&host);
-    let mut app = window(&host);
-    app.ask("command 402");
-    until(|| app.scene().lines().any(|line| line.starts_with("issues row #38 ") && line.ends_with(" · Atlas")));
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    let scene = app.scene();
-    let made_in = scene.lines().find_map(|line| line.strip_prefix("issues pick NewProject ")).and_then(|rest| rest.splitn(5, ' ').nth(4)).unwrap_or_else(|| panic!("{scene}")).to_owned();
-    let other = if made_in == "Orbit" { "Atlas" } else { "Orbit" };
-    app.ask("commit Crash on launch");
-    // Made, and a row of the other project chosen before it is answered:
-    // the issue made is read where it was made.
-    let row = row_of(&mut app, 38, other);
-    app.at_once(&["click-on issues button Make Issue".to_owned(), row]);
-    see(&mut app, "Issue #101 was made.");
-    see(&mut app, &format!("#101 · {made_in} · opened"));
-}
-
-/// No project on GitHub yet: Make Issue says so, and what was written is
-/// made there once there is one, also with the page left meanwhile.
-#[test]
-fn a_new_issue_with_no_project_yet_says_what_is_missing_and_keeps_its_words() {
-    let host = Client::new();
-    terminal_in(&host, "Orbit", "Notes");
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues button New Issue ");
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    app.ask("commit Crash on launch");
-    app.click("issues button Make Issue");
-    see(&mut app, "Open a folder of a project on GitHub first: the issue is made there.");
-    app.ask("command 121");
-    until(|| !app.scene().contains("\nissues "));
-    orbit(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues button New Issue");
-    until(|| app.scene().lines().any(|line| line.starts_with("issues field Title ") && line.ends_with(" Crash on launch")));
-    assert!(app.scene().lines().any(|line| line.starts_with("issues pick NewProject ") && line.ends_with(" Orbit")), "{}", app.scene());
-    app.click("issues button Make Issue");
-    see(&mut app, "Issue #101 was made.");
-    assert_eq!(std::fs::read_to_string(host.0.join("gh-state/new-1")).unwrap(), "Crash on launch");
-}
-
-#[test]
-fn a_comment_being_written_stays_in_front_as_a_new_issue_is_made() {
-    let host = Client::new();
-    orbit(&host);
-    held(&host);
-    let mut app = window(&host);
-    app.ask("resize 1360 1300");
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    app.ask("commit Crash on launch");
-    app.click("issues button Make Issue");
-    until(|| made_and_drafted(&host).0 == "1");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    app.click("issues field Comment");
-    app.ask("commit Seen on an iPad");
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    see(&mut app, "Issue #101 was made.");
-    see(&mut app, "\nissues row #101 ");
-    app.ask("commit  too.");
-    let scene = app.scene();
-    assert!(scene.contains("#41 · Orbit · opened") && scene.lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Seen on an iPad too.")), "{scene}");
-}
-
-/// An edit left half done, and the issue's words written anew by others
-/// meanwhile: it comes back with its own title and their words, and Save
-/// leaves those as they are.
-#[test]
-fn an_edit_left_half_done_undoes_nothing_that_others_wrote_meanwhile() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("resize 1360 1300");
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    let edit = |app: &mut App| {
-        let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
-        app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
-        app.choose("Edit…");
-        see(app, "\nissues title Edit Issue ");
-    };
-    let says = |app: &mut App, field: &str, words: &str| app.scene().lines().any(|line| line.starts_with(&format!("issues field {field} ")) && line.ends_with(words));
-    edit(&mut app);
-    app.ask("commit  18");
-    until(|| says(&mut app, "EditTitle", " nothing on Safari 18"));
-    app.click("issues row #38");
-    see(&mut app, "#38 · Orbit · opened");
-    std::fs::write(host.0.join("gh-state/body-of-41"), "Safari alone does it.").unwrap();
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    edit(&mut app);
-    assert!(says(&mut app, "EditTitle", " nothing on Safari 18") && says(&mut app, "EditBody", " Safari alone does it."), "{}", app.scene());
-    app.click("issues button Save");
-    see(&mut app, " Saved.");
-    assert_eq!(std::fs::read_to_string(host.0.join("gh-state/body-of-41")).unwrap(), "Safari alone does it.");
-    assert!(std::fs::read_to_string(host.0.join("gh-state/title-41")).unwrap().ends_with(" nothing on Safari 18"));
-}
-
-#[test]
-fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it() {
-    let host = Client::new();
-    orbit(&host);
-    // GitHub takes a comment at once and answers late while `slow` is there.
-    let gh = include_str!("../projects/issues-gh");
-    let slow = gh.replace(r#"add("comments-$id", "$body\n"); print"#, r#"add("comments-$id", "$body\n"); sleep 3 if -f "$ENV{HOME}/slow"; print"#);
-    assert_ne!(slow, gh);
-    install_in(&host, "gh", &slow);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    app.click("issues field Comment");
-    app.ask("commit Seen on an iPad too.");
-    see(&mut app, " Seen on an iPad too.\n");
-    std::fs::write(host.0.join("slow"), "").unwrap();
-    // ⌘Return sends it from its field, as Comment.
-    app.ask(COMMAND_RETURN);
-    until(|| host.0.join("gh-state/comments-41").exists());
-    // Another issue read while it is answered, and words written for it:
-    // the answer leaves them.
-    app.click("issues row #38");
-    see(&mut app, "#38 · Orbit · opened");
-    app.click("issues field Comment");
-    app.ask("commit Words for this one.");
-    see(&mut app, "Commented.");
-    let scene = app.scene();
-    assert!(scene.lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Words for this one.")), "{scene}");
-}
-
-/// A comment on its way as the page goes is so on the page opened after: its
-/// issue says so, and it is not sent again; another issue takes one of its
-/// own meanwhile.
-/// GitHub takes a comment on #41 and a new issue at once, and answers once
-/// the file `held` is gone.
-fn held(host: &Client) {
-    let gh = include_str!("../projects/issues-gh");
-    let wait = r#"{ select(undef, undef, undef, 0.05); }"#;
-    let slow = gh
-        .replace(r#"add("comments-$id", "$body\n"); print"#, &format!(r#"add("comments-$id", "$body\n"); while ($id == 41 && -f "$ENV{{HOME}}/held") {wait} print"#))
-        .replace(r#"printf('{"data":{"createIssue""#, &format!(r#"while (-f "$ENV{{HOME}}/held") {wait} printf('{{"data":{{"createIssue""#));
-    assert_eq!(slow.matches("/held").count(), 2);
-    install_in(host, "gh", &slow);
-    std::fs::write(host.0.join("held"), "").unwrap();
-}
-
-/// Opens the Issues page with an issue an agent drafted in its form.
-fn with_a_drafted_issue(host: &Client) -> App {
-    let orbit = host.0.join("Orbit");
-    let out = host.command(&["issues", "new", "Crash on launch", "--body", "On every Mac.", "--project", orbit.to_str().unwrap()]).env("MOONSHIP_TERMINAL", "1").output().unwrap();
-    assert!(String::from_utf8_lossy(&out.stdout).contains("drafted"), "{out:?}");
-    let mut app = window(host);
-    app.ask("command 402");
-    see(&mut app, "\nissues draft ");
-    app.click("issues draft");
-    see(&mut app, "\nissues button Discard Draft ");
-    app
-}
-
-/// How many issues GitHub made, and how many wait as drafts.
-fn made_and_drafted(host: &Client) -> (String, usize) {
-    (std::fs::read_to_string(host.0.join("gh-state/made")).unwrap_or_default(), std::fs::read_dir(host.0.join("state/issue-drafts")).map_or(0, Iterator::count))
-}
-
-#[test]
-fn a_draft_whose_issue_is_being_made_is_not_discarded() {
-    let host = Client::new();
-    orbit(&host);
-    held(&host);
-    let mut app = with_a_drafted_issue(&host);
-    app.click("issues button Make Issue");
-    until(|| made_and_drafted(&host).0 == "1");
-    see(&mut app, "\nissues button Making… ");
-    app.click("issues button Discard Draft");
-    assert!(app.scene().contains("\nissues button Making… "), "{}", app.scene());
-    assert_eq!(made_and_drafted(&host).1, 1);
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    see(&mut app, "Issue #101 was made.");
-    until(|| made_and_drafted(&host) == ("1".into(), 0));
-}
-
-/// The page left before GitHub answered: the draft is gone all the same once
-/// its issue is made, and no second one can be made of it.
-#[test]
-fn a_draft_goes_with_the_issue_made_of_it_also_with_the_page_left() {
-    let host = Client::new();
-    orbit(&host);
-    held(&host);
-    let mut app = with_a_drafted_issue(&host);
-    app.click("issues button Make Issue");
-    until(|| made_and_drafted(&host).0 == "1");
-    app.ask("command 121");
-    until(|| !app.scene().contains("\nissues "));
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    until(|| made_and_drafted(&host) == ("1".into(), 0));
-    app.ask("command 402");
-    see(&mut app, "\nissues row #101 ");
-    assert!(!app.scene().contains("\nissues draft "), "{}", app.scene());
-}
-
-#[test]
-fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
-    let host = Client::new();
-    orbit(&host);
-    held(&host);
-    let mut app = window(&host);
-    app.ask("resize 1360 1300");
-    let comments = |number: u32| std::fs::read_to_string(host.0.join(format!("gh-state/comments-{number}"))).unwrap_or_default();
-    let field = |app: &mut App, words: &str| app.scene().lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(words));
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    app.click("issues field Comment");
-    app.ask("commit Seen on an iPad too.");
-    // ⌘Return sends it from its field, as Comment.
-    app.ask(COMMAND_RETURN);
-    until(|| !comments(41).is_empty());
-    // Pull Requests over the page, and Issues again.
-    app.ask("command 121");
-    until(|| !app.scene().contains("\nissues "));
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    see(&mut app, " Commenting…");
-    assert!(field(&mut app, " Seen on an iPad too."), "{}", app.scene());
-    app.click("issues field Comment");
-    app.ask(COMMAND_RETURN);
-    app.click("issues button Comment");
-    // Another issue has nothing on its way.
-    app.click("issues row #38");
-    see(&mut app, "#38 · Orbit · opened");
-    assert!(!app.scene().contains(" Commenting…"), "{}", app.scene());
-    app.click("issues field Comment");
-    app.ask("commit Words for this one.");
-    app.ask(COMMAND_RETURN);
-    see(&mut app, " Commented.");
-    assert_eq!(comments(38), "Words for this one.\n");
-    // Answered while it is read, it is in the issue and no longer written.
-    app.click("issues row #41");
-    see(&mut app, " Commenting…");
-    std::fs::remove_file(host.0.join("held")).unwrap();
-    until(|| field(&mut app, " ") && !app.scene().contains(" Commenting…"));
-    assert_eq!(comments(41), "Seen on an iPad too.\n");
-}
-
-#[test]
-fn what_was_written_for_an_issue_is_there_again_once_another_page_was_opened_over_it() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    app.click("issues field Comment");
-    app.ask("commit Seen on an iPad too.");
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    app.ask("commit Crash on launch");
-    // Pull Requests over it, and Issues again.
-    app.ask("command 121");
-    until(|| !app.scene().contains("\nissues "));
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues button New Issue");
-    see(&mut app, "What you wrote before is back, as you left it.");
-    assert!(app.scene().lines().any(|line| line.starts_with("issues field Title ") && line.ends_with(" Crash on launch")), "{}", app.scene());
-    app.click("issues button Cancel");
-    app.click("issues row #41");
-    until(|| app.scene().lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Seen on an iPad too.")));
-    // Cancelled, the form is empty.
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    assert!(!app.scene().contains("Crash on launch"), "{}", app.scene());
-}
-
-/// What is written on the Issues page is this window's alone until it is
-/// sent: a quit asks first, with the page open and with it gone.
-#[test]
-fn a_quit_asks_before_what_is_written_on_the_issues_page_is_lost() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("resize 1360 1300");
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    app.click("issues field Comment");
-    app.ask("commit Seen on an iPad too.");
-    for page in [true, false] {
-        if !page {
-            app.ask("command 121");
-            until(|| !app.scene().contains("\nissues "));
-        }
-        app.ask("command 23");
-        see(&mut app, "What you wrote on the Issues page and did not send is lost.");
-        app.click("quit stay");
-        until(|| !app.scene().contains("\nquit "));
-    }
-    // Sent, there is nothing to ask about.
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    until(|| app.scene().lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Seen on an iPad too.")));
-    app.click("issues button Comment");
-    see(&mut app, " Commented.");
-    // Quit is answered by the window's end.
-    let _ = std::io::Write::write_all(app.child.stdin.as_mut().unwrap(), b"command 23\n");
-    until(|| app.child.try_wait().unwrap().is_some());
-}
-
-/// `n` more issues are on GitHub, over those of the stand-in.
-fn many_issues(host: &Client, n: u64) {
-    let kept = host.0.join("gh-state");
-    std::fs::create_dir_all(&kept).unwrap();
-    for i in 1..=n {
-        std::fs::write(kept.join(format!("new-{i}")), format!("Report {i}")).unwrap();
-    }
-    std::fs::write(kept.join("made"), n.to_string()).unwrap();
-}
-
-#[test]
-fn the_issues_shown_stay_in_sight_as_the_keys_go_down_and_as_the_list_gets_short() {
-    let host = Client::new();
-    orbit(&host);
-    many_issues(&host, 40);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "issues listing ready 43 of 43");
-    let chosen = |app: &mut App| app.scene().lines().find(|line| line.starts_with("issues row #") && line.contains(" chosen ")).and_then(|line| line.split(' ').nth(2).map(str::to_owned));
-    until(|| chosen(&mut app).is_some());
-    // Down with the keys and up again: the row they are on is always in sight.
-    let mut went = vec![chosen(&mut app).unwrap()];
-    for _ in 0..30 {
-        send_key(&mut app, 0x7d, 0);
-        until(|| chosen(&mut app).is_some_and(|now| now != *went.last().unwrap()));
-        went.push(chosen(&mut app).unwrap());
-    }
-    while went.pop().is_some() && !went.is_empty() {
-        send_key(&mut app, 0x7e, 0);
-        until(|| chosen(&mut app).as_ref() == went.last());
-    }
-    // Somebody closes all but a few: they stand where one looks, not over it.
-    let list = app.scene().lines().find(|line| line.starts_with("issues row #") && line.contains(" chosen ")).unwrap().to_owned();
-    let r: Vec<i32> = list.split(' ').skip(3).take(2).map(|n| n.parse().unwrap()).collect();
-    app.ask(&format!("wheel {} {} -5000", r[0] + 20, r[1] + 20));
-    see(&mut app, "\nissues row #35 ");
-    for n in 101..=140 {
-        std::fs::write(host.0.join(format!("gh-state/closed-{n}")), "COMPLETED").unwrap();
-    }
-    app.menu_of("issues row #35");
-    app.choose("Close as Done");
-    see(&mut app, "issues listing ready 2 of 2");
-    let scene = app.scene();
-    assert!(scene.contains("\nissues row #41 ") && scene.contains("\nissues row #38 "), "{scene}");
-}
-
-/// The issues Show More put to the list stay as it is read anew, which it is
-/// after everything done to one and now and then by itself; a page that
-/// could not be read is said, and can be asked for again.
-#[test]
-fn issues_loaded_by_show_more_stay_as_the_list_is_read_anew() {
-    let host = Client::new();
-    orbit(&host);
-    many_issues(&host, 40);
-    let kept = host.0.join("gh-state");
-    std::fs::write(kept.join("page"), "10").unwrap();
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "issues listing ready 10 of 43 more\n");
-    see(&mut app, "\nissues title ");
-    let more = |app: &mut App| {
-        let row = app.scene().lines().find(|line| line.starts_with("issues row #")).unwrap().to_owned();
-        let r: Vec<i32> = row.split(' ').skip(3).take(2).map(|n| n.parse().unwrap()).collect();
-        app.ask(&format!("wheel {} {} -5000", r[0] + 20, r[1] + 20));
-        app.still();
-        let [x, y, w, h] = last_rect(&app.scene(), "issues more ");
-        app.ask(&format!("click {} {}", x + w - 20, y + h / 2));
-    };
-    more(&mut app);
-    see(&mut app, "issues listing ready 20 of 43 more\n");
-    more(&mut app);
-    see(&mut app, "issues listing ready 30 of 43 more\n");
-    // One is closed: the list is read anew, as far as it was shown.
-    app.menu_of("issues row #115");
-    app.choose("Close as Done");
-    see(&mut app, "issues listing ready 30 of 42 more\n");
-    assert!(!app.scene().contains("\nissues row #115 "), "{}", app.scene());
-    std::fs::write(kept.join("no-more"), "").unwrap();
-    more(&mut app);
-    see(&mut app, "try again later");
-    see(&mut app, " 30 of 42 shown · Show More\n");
-    std::fs::remove_file(kept.join("no-more")).unwrap();
-    more(&mut app);
-    see(&mut app, "issues listing ready 40 of 42 more\n");
-    // Another question begins with one page.
-    app.ask("commit Report");
-    send_key(&mut app, 0x24, 0);
-    see(&mut app, "issues listing ready 10 of 42 more\n");
-}
-
-/// Pull Requests, Issues and Scheduled Tasks answer the keys alike: what is
-/// typed is a search at once, the arrows go through the list with the caret
-/// in it, and Esc empties it before it leaves the page.
+/// Pull Requests and Scheduled Tasks answer the keys alike: what is typed
+/// is a search at once, the arrows go through the list with the caret in it,
+/// and Esc empties it before it leaves the page.
 #[test]
 fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it_leaves() {
     let host = Client::new();
@@ -1501,7 +852,7 @@ fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it
         task(&host, name, "daily 09:00");
     }
     let mut app = window(&host);
-    for (command, page, field, row) in [(121, "pulls", "pulls field Filter ", None), (402, "issues", "issues field Search ", Some("issues row #")), (400, "tasks", "tasks search ", Some("tasks row "))] {
+    for (command, page, field, row) in [(121, "pulls", "pulls field Filter ", None), (400, "tasks", "tasks search ", Some("tasks row "))] {
         let open = format!("\n{page} page ");
         app.ask(&format!("command {command}"));
         see(&mut app, &open);
@@ -1525,37 +876,11 @@ fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it
     }
 }
 
-/// Esc on a new issue with something in it says first that another leaves it
-/// unmade. Written on at the keyboard, it says so again before its words go.
+/// What is written in each field of Scheduled Tasks is selected and copied
+/// there, by their keys, by the Edit menu and by the pointer, also where it
+/// leaves the page before it is let go.
 #[test]
-fn a_new_issue_written_on_after_esc_says_again_that_the_next_one_leaves_it() {
-    let host = Client::new();
-    orbit(&host);
-    let mut app = window(&host);
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    let said = "Press Esc again to leave this issue unmade";
-    for words in ["Crash", " on launch"] {
-        app.click("issues field Title");
-        type_keys(&mut app, words);
-        until(|| !app.scene().contains(said));
-        // Its field first, then the issue.
-        send_key(&mut app, 0x35, 0);
-        send_key(&mut app, 0x35, 0);
-        until(|| app.scene().contains(said));
-    }
-    assert!(app.scene().lines().any(|line| line.starts_with("issues field Title ") && line.ends_with(" Crash on launch")), "{}", app.scene());
-    send_key(&mut app, 0x35, 0);
-    until(|| !app.scene().contains("\nissues button Make Issue "));
-}
-
-/// What is written in each field of Issues and of Scheduled Tasks is
-/// selected and copied there, by their keys, by the Edit menu and by the
-/// pointer, also where it leaves the page before it is let go.
-#[test]
-fn every_field_of_issues_and_scheduled_tasks_is_written_in_and_copied_from() {
+fn every_field_of_scheduled_tasks_is_written_in_and_copied_from() {
     let host = Client::new();
     crate::made_up::claude(&host.0);
     orbit(&host);
@@ -1572,85 +897,10 @@ fn every_field_of_issues_and_scheduled_tasks_is_written_in_and_copied_from() {
         assert_eq!(app.ask("copy"), format!("ok {words}é\n"));
         assert_eq!(app.dragged_over(field), [format!("{words}é"), format!("{words}é")], "{field}");
     };
-    app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    write(&mut app, "issues field Search", "Search");
-    send_key(&mut app, 0x35, 0);
-    app.click("issues row #41");
-    see(&mut app, "#41 · Orbit · opened");
-    write(&mut app, "issues field Comment", "Comment");
-    let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
-    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
-    app.choose("Edit…");
-    see(&mut app, "\nissues title Edit Issue ");
-    write(&mut app, "issues field EditTitle", "Its title");
-    write(&mut app, "issues field EditBody", "Its words");
-    app.click("issues button New Issue");
-    see(&mut app, "\nissues button Make Issue ");
-    write(&mut app, "issues field Title", "New title");
-    write(&mut app, "issues field Body", "New words");
     app.ask("command 400");
     see(&mut app, "\ntasks row Backup ");
     write(&mut app, "tasks search", "Search");
     new_form(&mut app);
     write(&mut app, "tasks field Name", "Name");
     write(&mut app, "tasks field Words", "Words");
-}
-
-/// A workspace that waits for its issue's pictures is let go with another
-/// issue read, also where that one has the same number in its project.
-#[test]
-fn a_start_that_waits_for_its_pictures_never_starts_the_issue_of_that_number_in_another_project() {
-    let host = Client::new();
-    orbit(&host);
-    atlas(&host);
-    // The picture is there once somebody writes it.
-    let picture = host.0.join("pictures/checkout.jpg");
-    std::fs::remove_file(&picture).unwrap();
-    assert!(Command::new("mkfifo").arg(&picture).status().unwrap().success());
-    let mut app = window(&host);
-    app.ask("command 402");
-    until(|| app.scene().lines().any(|line| line.starts_with("issues row #41 ") && line.ends_with(" · Atlas")));
-    let row = row_of(&mut app, 41, "Orbit");
-    app.ask(&row);
-    see(&mut app, "#41 · Orbit · opened");
-    let row = row_of(&mut app, 41, "Atlas");
-    app.at_once(&["click-on issues button Start a Workspace".to_owned(), row]);
-    // Read before the window is asked for anything else.
-    std::thread::sleep(std::time::Duration::from_millis(700));
-    see(&mut app, "#41 · Atlas · opened");
-    std::fs::write(&picture, "").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let scene = app.scene();
-    assert!(!scene.contains("\nnew-workspace page ") && scene.contains("#41 · Atlas · opened"), "{scene}");
-    assert!(scene.contains("\nissues button Start a Workspace "), "{scene}");
-}
-
-#[test]
-fn an_issue_of_another_project_with_the_same_number_is_never_shown_as_the_one_read() {
-    let host = Client::new();
-    orbit(&host);
-    atlas(&host);
-    // Atlas's #41 is its own, and is read slowly while `slow` is there.
-    let gh = include_str!("../projects/issues-gh");
-    let two = gh
-        .replace("  41 => ['Checkout button does nothing on Safari',", r#"  41 => [($in =~ /"name":"atlas"/ ? 'Atlas starts slowly' : 'Checkout button does nothing on Safari'),"#)
-        .replace(r#"} elsif ($in =~ /issue\(number:\$n\)/) {"#, "} elsif ($in =~ /issue\\(number:\\$n\\)/) {\n  sleep 3 if -f \"$ENV{HOME}/slow\" && $in =~ /\"name\":\"atlas\"/;");
-    assert_eq!(two.matches("Atlas starts slowly").count() + two.matches("sleep 3").count(), 2, "{two}");
-    install_in(&host, "gh", &two);
-    let mut app = window(&host);
-    app.ask("command 402");
-    until(|| app.scene().lines().any(|line| line.starts_with("issues row #41 ") && line.ends_with(" · Atlas")));
-    let row = row_of(&mut app, 41, "Orbit");
-    app.ask(&row);
-    see(&mut app, "#41 · Orbit · opened");
-    see(&mut app, "\nissues title Checkout button");
-    // Atlas's #41 chosen: while it is read, Orbit's is not shown for it.
-    std::fs::write(host.0.join("slow"), "").unwrap();
-    let row = row_of(&mut app, 41, "Atlas");
-    app.ask(&row);
-    until(|| app.scene().lines().any(|line| line.starts_with("issues row #41 ") && line.contains(" chosen ") && line.ends_with(" · Atlas")));
-    let scene = app.scene();
-    assert!(!scene.contains("\nissues title Checkout button"), "{scene}");
-    see(&mut app, "\nissues title Atlas starts slowly");
 }

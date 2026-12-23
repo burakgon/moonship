@@ -220,10 +220,9 @@ enum Ink {
 
 /// How a button looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Look {
+enum Look {
     Plain,
     Primary,
-    Quiet,
     Danger,
 }
 
@@ -3226,15 +3225,13 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
     }
 }
 
-/// A button: plain on the tile's ground, the main action's blue, quiet,
-/// or red.
-pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
+/// A button: plain on the tile's ground, the main action's blue, or red.
+fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
     use crate::app::look::{self as the, Kind, State};
     let kind = match look {
         Look::Plain => Kind::Plain,
         Look::Primary => Kind::Main,
         Look::Danger => Kind::Danger,
-        Look::Quiet => Kind::Quiet,
     };
     the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
 }

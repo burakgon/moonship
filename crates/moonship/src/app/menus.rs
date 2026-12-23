@@ -122,11 +122,8 @@ pub enum Command {
     ScheduledTasks = 400,
     /// Its form, for a new task.
     NewScheduledTask = 401,
-    /// The Issues page: the GitHub issues of a project of the computer in
-    /// front.
-    Issues = 402,
-    /// Its form, for a new issue.
-    NewIssue = 403,
+    // 402 and 403 were the Issues page and its form for a new issue. Never
+    // used again.
     /// In a chat: the person's message before the one at the top, the one
     /// after it; the card about the conversation.
     PreviousMessage = 180,
@@ -243,7 +240,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 137] = [
+    const ALL: [Command; 135] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -315,8 +312,6 @@ impl Command {
         Command::NewTabCard,
         Command::ScheduledTasks,
         Command::NewScheduledTask,
-        Command::Issues,
-        Command::NewIssue,
         Command::PreviousMessage,
         Command::NextMessage,
         Command::AboutConversation,
@@ -447,7 +442,7 @@ impl Command {
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
             ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
             MarkDone | Snooze | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
-            ScheduledTasks | NewScheduledTask | Issues | NewIssue => Reach::Front,
+            ScheduledTasks | NewScheduledTask => Reach::Front,
         }
     }
 }
@@ -696,8 +691,6 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Scheduled Tasks", Command::ScheduledTasks as isize, "k", COMMAND | OPTION),
             Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
-            Do("Issues", Command::Issues as isize, "e", COMMAND | OPTION),
-            Do("New Issue…", Command::NewIssue as isize, "", 0),
             Do("Computers and Phones…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect a Phone…", Command::PairPhone as isize, "", 0),

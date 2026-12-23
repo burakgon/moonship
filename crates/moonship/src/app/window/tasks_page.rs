@@ -33,7 +33,6 @@ impl Viewer {
         sections.extend(others);
         self.agent_picker = None;
         self.agents_card = None;
-        self.issues_page = None;
         self.pulls_page = None;
         self.finding = None;
         self.screen = None;

@@ -72,16 +72,17 @@ pub const CHAT_WIDTHS: [(&str, f64); 4] = [("narrow", 600.), ("medium", 720.), (
 
 /// The words of the named rows under the list, in their order, as the
 /// settings file says them (0.30).
-pub const SIDEBAR_ROWS: [&str; 3] = ["pull-requests", "issues", "tasks"];
+pub const SIDEBAR_ROWS: [&str; 2] = ["pull-requests", "tasks"];
 
 /// Which named rows stand, from the setting's value: the rows' words in
-/// any order, or `none`.
-pub fn sidebar_rows(value: &str) -> Result<[bool; 3], String> {
-    let mut rows = [false; 3];
+/// any order, or `none`. A file of before names `issues` too, the row of a
+/// page that went: it is passed over.
+pub fn sidebar_rows(value: &str) -> Result<[bool; 2], String> {
+    let mut rows = [false; 2];
     if value.trim() == "none" {
         return Ok(rows);
     }
-    for word in value.split([' ', ',']).filter(|word| !word.is_empty()) {
+    for word in value.split([' ', ',']).filter(|word| !matches!(*word, "" | "issues")) {
         let at = SIDEBAR_ROWS.iter().position(|row| *row == word).ok_or_else(|| format!("sidebar-rows is none, or any of {}, not {value:?}", SIDEBAR_ROWS.join(", ")))?;
         rows[at] = true;
     }
@@ -89,7 +90,7 @@ pub fn sidebar_rows(value: &str) -> Result<[bool; 3], String> {
 }
 
 /// The setting's value for the rows that stand.
-pub fn sidebar_rows_value(rows: [bool; 3]) -> String {
+pub fn sidebar_rows_value(rows: [bool; 2]) -> String {
     let words: Vec<&str> = SIDEBAR_ROWS.iter().zip(rows).filter(|(_, on)| *on).map(|(word, _)| *word).collect();
     if words.is_empty() { "none".into() } else { words.join(" ") }
 }
@@ -191,9 +192,9 @@ pub struct Settings {
     pub rings: crate::notifications::Rings,
     /// Talking instead of typing, on a Mac (0.29).
     pub voice: crate::app::voice::Choices,
-    /// Which named rows stand under the list: Pull requests, Issues and
-    /// Scheduled tasks, in that order (0.30).
-    pub sidebar_rows: [bool; 3],
+    /// Which named rows stand under the list: Pull requests and Scheduled
+    /// tasks, in that order (0.30).
+    pub sidebar_rows: [bool; 2],
     /// Whether the usage card and the bar say what is used of a limit
     /// rather than what is left (0.31).
     pub usage_used: bool,
@@ -230,7 +231,7 @@ impl Default for Settings {
             go_on: false,
             rings: crate::notifications::Rings::default(),
             voice: Default::default(),
-            sidebar_rows: [true; 3],
+            sidebar_rows: [true; 2],
             usage_used: false,
             git: Default::default(),
         }
@@ -524,7 +525,7 @@ impl fmt::Display for Settings {
         write!(f, "{}", self.voice)?;
         write!(f, "{}", self.git)?;
         // The rows under the list are told only where some are hidden.
-        if self.sidebar_rows != [true; 3] {
+        if self.sidebar_rows != [true; 2] {
             writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;
         }
         if self.usage_used {
@@ -1049,6 +1050,20 @@ mod tests {
         assert_eq!(Settings::parse("chat-width = full\n", &settings).0.chat_width, f64::INFINITY);
         let (kept, problems) = Settings::parse("chat-width = huge\n", &settings);
         assert!(problems.len() == 1 && problems[0].1.contains("narrow, medium, wide, full") && kept.chat_width == 960., "{problems:?}");
+    }
+
+    /// A file of before names the row of the Issues page, which went: the
+    /// others stand or are hidden as it says, and nothing is said of it.
+    #[test]
+    fn the_rows_a_file_of_before_names_stand_and_the_one_that_went_is_passed_over() {
+        for (value, rows) in [("pull-requests issues tasks", [true, true]), ("pull-requests issues", [true, false]), ("issues tasks", [false, true]), ("issues", [false, false]), ("none", [false, false]), ("tasks", [false, true])] {
+            let (settings, told) = Settings::parse(&format!("sidebar-rows = {value}\n"), &Settings::default());
+            assert_eq!((settings.sidebar_rows, told), (rows, vec![]), "{value}");
+            assert_eq!(settings.to_string().contains("sidebar-rows"), rows != [true, true], "{value}");
+            assert!(!settings.to_string().contains("issues"), "{value}");
+        }
+        let (settings, told) = Settings::parse("sidebar-rows = tasks bots\n", &Settings::default());
+        assert!(settings.sidebar_rows == [true, true] && told.len() == 1 && told[0].1.contains("pull-requests, tasks"), "{told:?}");
     }
 
     #[test]

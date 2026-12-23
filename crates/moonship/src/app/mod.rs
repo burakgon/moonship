@@ -65,7 +65,6 @@ mod talk;
 mod tasks_page;
 mod awake_card;
 mod task_rows;
-mod issues_page;
 mod pulls_page;
 mod sending;
 mod servers;

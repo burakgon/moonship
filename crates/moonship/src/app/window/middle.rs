@@ -1,8 +1,8 @@
-//! A page in the window's middle (0.31): Pull requests, Issues and
-//! Scheduled tasks stand in the work card's place, with the right panel put
-//! away, and not as cards over the window. The sidebar stays, its row of
-//! the page lit; a press there goes where it always goes, and leaves the
-//! page. One page stands at a time, and Settings takes its place.
+//! A page in the window's middle (0.31): Pull requests and Scheduled tasks
+//! stand in the work card's place, with the right panel put away, and not
+//! as cards over the window. The sidebar stays, its row of the page lit; a
+//! press there goes where it always goes, and leaves the page. One page
+//! stands at a time, and Settings takes its place.
 use super::*;
 
 impl Viewer {
@@ -16,7 +16,7 @@ impl Viewer {
 
     /// Whether a page stands in the middle.
     pub(super) fn middle_open(&self) -> bool {
-        self.tasks_page.is_some() || self.issues_page.is_some() || self.pulls_page.is_some()
+        self.tasks_page.is_some() || self.pulls_page.is_some()
     }
 
     /// Tells the page in the middle what the window's own buttons take of
@@ -24,9 +24,6 @@ impl Viewer {
     pub(super) fn clear_middle(&mut self) {
         let clear = self.bar.as_ref().map_or((0, 0), |bar| bar.frame_middle_room());
         if let Some(page) = &mut self.tasks_page {
-            page.clear = clear;
-        }
-        if let Some(page) = &mut self.issues_page {
             page.clear = clear;
         }
         if let Some(page) = &mut self.pulls_page {
@@ -63,7 +60,6 @@ impl Viewer {
             return;
         }
         self.tasks_page = None;
-        self.issues_page = None;
         self.pulls_page = None;
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);

@@ -587,7 +587,7 @@ fn a_computer_chosen_in_the_menu_comes_without_the_page_or_the_file_of_the_one_b
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("studio.Atlas").is_some());
-    for (command, page) in [(402, "\nissues "), (400, "\ntasks "), (121, "\npulls ")] {
+    for (command, page) in [(400, "\ntasks "), (121, "\npulls ")] {
         app.ask(&format!("command {command}"));
         see(&mut app, page);
         choose_computer(&mut app, "studio");
@@ -627,13 +627,13 @@ fn a_computer_that_connects_once_it_is_chosen_comes_without_what_was_in_front() 
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("studio.Atlas").is_some());
-    let ways = [("\nissues ", true), ("new-workspace page ", true), ("new-workspace page ", false), ("\nfiles-lines ", true), ("\nfiles-lines ", false)];
+    let ways = [("\ntasks ", true), ("new-workspace page ", true), ("new-workspace page ", false), ("\nfiles-lines ", true), ("\nfiles-lines ", false)];
     for (at, (what, from_menu)) in ways.into_iter().enumerate() {
         pair.run(&["bridge", "disconnect", "studio"]);
         until(|| offline(&mut app));
         match what {
-            "\nissues " => {
-                app.ask("command 402");
+            "\ntasks " => {
+                app.ask("command 400");
             }
             "\nfiles-lines " => {
                 app.show_files("file notes.txt");

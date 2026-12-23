@@ -423,8 +423,8 @@ pub struct Head<'a> {
     pub question: Option<Question<'a>>,
     /// A line under it.
     pub rule: bool,
-    /// The head of one item, or of its form (a task, an issue, a pull
-    /// request): its name is larger than a page's.
+    /// The head of one item, or of its form (a task, a pull request): its
+    /// name is larger than a page's.
     pub item: bool,
     /// The state stresses what it is about: a bit with a tone (not Plain)
     /// has its words in the label's ink, and the tail is in the third (a
@@ -1399,7 +1399,6 @@ mod tests {
     const TASK_PLAIN: [Button<'static>; 2] = [Button { words: "Run Now", icon: Some(Icon::Play), tip: "", key: "", off: false, quiet: false }, Button { words: "Edit", icon: None, tip: "", key: "", off: false, quiet: false }];
     const DELETE: Question<'static> = Question { words: "Delete “Nightly review”? Its history goes; the workspaces its runs made stay.", cancel: "Cancel", go: "Delete", danger: true };
     const CANCEL: [Button<'static>; 1] = [Button { words: "Cancel", icon: None, tip: "", key: "", off: false, quiet: true }];
-    const ASK: [Button<'static>; 1] = [Button { words: "Ask the Agent to Look Into It", icon: None, tip: "", key: "", off: false, quiet: false }];
 
     /// A press meant for one button of a head never takes another that came
     /// to its place just before it, as one beside it came: a moment later it
@@ -1453,13 +1452,13 @@ mod tests {
             Head { tile: Some((Icon::PullRequest, [0x30, 0xd1, 0x58])), name: "Skip the frames nothing changed in", number: Some("#128"), tag: Some(("Open", [0x30, 0xd1, 0x58])), state: &STATE, second: true, plain: &PLAIN, main: Some(main), more: true, ..Head::default() },
             Head { name: "Pull Requests", state: &STATE[2..], search: Some(Search { hint: "Filter, or label:bug author:sam", wide: 290., least: 120., ..Search::default() }), plain: &PLAIN[..1], close: true, ..Head::default() },
             Head { lead: Some("This Branch"), state: &STATE[..2], slots: &[120., 236.], main: Some(Main::new("Commit and Push")), more: true, ..Head::default() },
-            Head { name: "Issues", state: &STATE[3..], main: Some(Main::new("New Issue")), close: true, ..Head::default() },
+            Head { name: "Scheduled Tasks", state: &STATE[3..], main: Some(Main::new("New Task")), close: true, ..Head::default() },
             Head { name: "Close #128?", question: Some(Question { words: "It closes without merging; its branch stays.", cancel: "Cancel", go: "Close Pull Request", danger: true }), close: true, ..Head::default() },
             Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., plain: &TASK_PLAIN, more: true, ..Head::default() },
             Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., question: Some(DELETE), ..Head::default() },
             // An item's heads: its name larger; a form's blue with its keys.
             Head { name: "New Task", plain: &CANCEL, main: Some(save), item: true, ..Head::default() },
-            Head { name: "Show the delivery date before payment", state: &STATE[2..3], second: true, plain: &ASK, main: Some(Main::new("Start a Workspace")), more: true, item: true, ..Head::default() },
+            Head { name: "Edit Task", state: &TASK_STATE, main: Some(Main::new("Done")), item: true, ..Head::default() },
             // A pull request's head as it asks, and a diff's.
             Head { tile: Some((Icon::PullRequest, [0x30, 0xd1, 0x58])), name: "Skip the frames nothing changed in", number: Some("#128"), tag: Some(("Open", [0x30, 0xd1, 0x58])), state: &STATE, second: true, more: true, stress: true, under: true, question: Some(ANYWAY), ..Head::default() },
             Head { lead: Some("This Branch"), lead_icon: Some(Icon::Branch), state: &SUMMARY, counts: Some((32, 10)), slots: &[86.], main: Some(Main { words: "Send 1 Note to Claude Code", arrow: true, arrow_tip: "Send Elsewhere", ..Main::default() }), more: true, ..Head::default() },
@@ -1829,9 +1828,8 @@ mod tests {
         }
     }
 
-    /// The name in the head of a task, an issue or their forms is larger
-    /// than a page's, in one line or two, and still never runs under a
-    /// control.
+    /// The name in the head of a task or its form is larger than a page's,
+    /// in one line or two, and still never runs under a control.
     #[test]
     fn an_items_name_is_larger_than_a_pages() {
         let page = Head { name: "Scheduled Tasks", main: Some(Main::new("New Task")), close: true, ..Head::default() };

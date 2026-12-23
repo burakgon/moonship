@@ -174,9 +174,8 @@ fn the_form_from_the_menu_takes_the_address_over_a_page_and_over_a_file() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
-    for (at, page) in ["new-workspace page ", "\nissues ", "\ntasks ", "\npulls ", "\nfiles-lines "].into_iter().enumerate() {
+    for (at, page) in ["new-workspace page ", "\ntasks ", "\npulls ", "\nfiles-lines "].into_iter().enumerate() {
         match page {
-            "\nissues " => drop(app.ask("command 402")),
             "\ntasks " => drop(app.ask("command 400")),
             "\npulls " => drop(app.ask("command 121")),
             "\nfiles-lines " => {

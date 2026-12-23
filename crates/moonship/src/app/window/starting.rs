@@ -191,20 +191,6 @@ impl Viewer {
         }
     }
 
-    /// Opens the card for a project with words and pictures given, as an
-    /// issue starts a workspace: the card up before is put away first.
-    pub(super) fn new_workspace_with(&mut self, view: View, project: &str, words: String, files: Vec<String>) {
-        self.put_card_away(view);
-        // What was written before is kept aside, also an earlier window's.
-        let earlier = (self.starting.take_words(), self.starting.take_files(), self.starting.chosen.take());
-        if self.starting.aside.is_none() && (!earlier.0.trim().is_empty() || !earlier.1.is_empty()) {
-            self.starting.aside = Some(earlier);
-        }
-        self.starting.draft = words;
-        self.starting.files = files;
-        self.new_workspace_of(view, project);
-    }
-
     /// Opens the card for a project, by its folder.
     pub(super) fn new_workspace_of(&mut self, view: View, project: &str) {
         self.compose_for(view, project, false);

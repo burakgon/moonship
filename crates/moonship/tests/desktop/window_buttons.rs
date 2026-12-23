@@ -36,7 +36,7 @@ fn a_page_in_the_middle_leaves_the_windows_own_buttons_free_and_its_close_closes
     for away in [false, true] {
         for size in ["1736 1133", "900 600", "640 460"] {
             app.ask(&format!("resize {size}"));
-            for (command, page) in [(121, "pulls"), (402, "issues"), (400, "tasks")] {
+            for (command, page) in [(121, "pulls"), (400, "tasks")] {
                 app.ask(&format!("command {command}"));
                 see(&mut app, &format!("\n{page} page "));
                 app.still();

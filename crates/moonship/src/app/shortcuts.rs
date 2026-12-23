@@ -547,6 +547,9 @@ pub enum Does {
     /// `keybind = clear`: every command has no keys, its own included, until
     /// a later line gives it some (Ghostty's own word).
     Clear,
+    /// The keys were given to a command of a page that went. The line says
+    /// nothing now, and nobody is told of it.
+    Nothing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -662,6 +665,10 @@ pub fn parse(value: &str) -> Result<Line, String> {
     if matches!(action, "unbind" | "ignore") {
         return Ok(Line { chord, does: Does::Unbind });
     }
+    // The Issues page and its form for a new one.
+    if matches!(plain_action(action).as_str(), "issues" | "new_issue") {
+        return Ok(Line { chord, does: Does::Nothing });
+    }
     let command = named(action).ok_or_else(|| format!("there is no command called {action:?}"))?;
     Ok(Line { chord, does: Does::Bind(command) })
 }
@@ -745,6 +752,9 @@ impl Keymap {
     }
 
     fn apply(&mut self, line: &Line) {
+        if line.does == Does::Nothing {
+            return;
+        }
         if line.does == Does::Clear {
             self.keys.iter_mut().for_each(Vec::clear);
             return;
@@ -1246,6 +1256,25 @@ mod tests {
         assert_eq!(settings.steps, Steps::Messages);
         let map = Keymap::of(&settings.keybinds, &[]);
         assert_eq!([map.command(&with("f")), map.command(&with("j")), map.command(&with("k"))], [Some(Command::NewTerminal), None, None]);
+    }
+
+    /// A person's keys for the Issues page do nothing now, and nothing is
+    /// said of them: what else has the keys keeps them, and a command they
+    /// are given to takes the line's place.
+    #[test]
+    fn a_line_for_the_page_of_issues_is_passed_over_without_a_word() {
+        use crate::settings::Settings;
+        let with = |key: &str, held: usize| Chord { key: key.into(), held };
+        assert_eq!([Command::numbered(402), Command::numbered(403)], [None, None]);
+        assert_eq!(Keymap::default().command(&with("e", COMMAND | OPTION)), None);
+        let text = "keybind = super+t=issues\nkeybind = super+shift+j=new_issue\n";
+        let (settings, told) = Settings::parse(text, &Settings::default());
+        assert_eq!((told, problems(text)), (vec![], vec![]));
+        let map = Keymap::of(&settings.keybinds, &[]);
+        assert_eq!([map.command(&with("t", COMMAND)), map.command(&with("j", COMMAND | SHIFT))], [Some(Command::NewTerminal), None]);
+        let (gone, added) = change(&settings.keybinds, &[], &Change::Give(Command::Help, with("j", COMMAND | SHIFT), None));
+        assert_eq!(gone, Some(vec!["super+shift+j=new_issue".to_owned()]));
+        assert_eq!(added.last().map(String::as_str), Some("super+shift+j=moonship_help"));
     }
 
     #[test]

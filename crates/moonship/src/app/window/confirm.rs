@@ -191,9 +191,6 @@ impl Viewer {
             let place = self.draft_location().map(|place| format!(" {place}")).unwrap_or_default();
             lines.push((Tone::Lost, format!("A reply you did not send is lost.{place}")));
         }
-        if self.unsent_issues() {
-            lines.push((Tone::Lost, "What you wrote on the Issues page and did not send is lost.".into()));
-        }
         if self.unsent_pulls() {
             lines.push((Tone::Lost, "What you wrote on the page of a pull request and did not send is lost.".into()));
         }

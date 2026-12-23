@@ -359,7 +359,6 @@ pub enum Action {
     Bell,
     /// The pages of the named rows under the list (0.30).
     PullRequests,
-    Issues,
     Tasks,
     /// Puts rows where the person chose, from a menu or a key: each row
     /// with its computer.

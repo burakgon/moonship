@@ -72,7 +72,7 @@ impl Viewer {
             // actions over it.
             return screen.typing() || self.page_typing();
         }
-        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.issues_page.is_some() || self.pulls_page.is_some() || self.tidying.asks_until() || self.page_typing() {
+        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.pulls_page.is_some() || self.tidying.asks_until() || self.page_typing() {
             return true;
         }
         if !self.blocking_dialog() && self.explorer.searching() {
