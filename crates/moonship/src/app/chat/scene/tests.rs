@@ -26,6 +26,7 @@ fn conversation() -> Thread {
             ..Default::default()
         },
         state: State::Answered,
+        answers: 0,
         answer,
     });
     t

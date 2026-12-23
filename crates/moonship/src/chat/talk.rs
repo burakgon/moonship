@@ -94,9 +94,15 @@ pub fn part_of(item: &J) -> Option<&'static str> {
 }
 
 /// The note over such a message once it goes: "Pull requests sent this."
+/// One to a Helper that lets it change files says so, whoever sent it.
 fn sent_by(item: &J) -> Option<String> {
-    let who = sender(item)?;
-    Some(if who == AT_RESET { "Moonship sent this at the plan's reset.".to_owned() } else { format!("{who} sent this.") })
+    let edits = item.str("access") == Some("edits");
+    match sender(item) {
+        Some(who) if who == AT_RESET => Some("Moonship sent this at the plan's reset.".to_owned()),
+        Some(who) if edits => Some(format!("{who} sent this. Edits allowed.")),
+        Some(who) => Some(format!("{who} sent this.")),
+        None => edits.then(|| "Edits allowed.".to_owned()),
+    }
 }
 
 /// The id of the note over a message that says who sent it: named for the
@@ -254,6 +260,9 @@ pub struct Talk {
     /// told in the hello where it is not, for a window to say why no
     /// checkpoint was kept (0.29).
     pub outside_git: bool,
+    /// Whether it is a Helper's: what waits its turn is in the Core's
+    /// record and goes from there (`Driver::helper`).
+    pub helper: bool,
     /// The pictures each answer names, by its text, as last looked at.
     named: HashMap<String, Named>,
 }
@@ -398,6 +407,7 @@ impl Talk {
             sent_count: 0,
             taking_up: false,
             outside_git: false,
+            helper: false,
             named: HashMap::new(),
         };
         let mut seen = seen;
@@ -982,6 +992,8 @@ impl Talk {
         // plan's words do, its fold and the line over the field (0.29).
         let by_plan = self.item(&turn).is_some_and(|item| item.str("by") == Some("plan"));
         match (end, self.held.as_deref()) {
+            // What waits for a Helper is held where it is kept.
+            _ if self.helper => {}
             ("failed", _) => self.held = Some(if by_plan { going_on::WAITS } else { FAILED }.into()),
             // A later turn that ended well makes those words untrue: what
             // waited goes on in its order, as after Resume (0.29). A line
@@ -1120,7 +1132,7 @@ impl Talk {
     /// Whether a waiting message would go now: none goes, and nothing
     /// holds the queue. The files are kept first.
     pub fn next_goes(&self, driver: &dyn Driver) -> bool {
-        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds() && !driver.blocked() && !self.queue().is_empty()
+        !self.helper && self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds() && !driver.blocked() && !self.queue().is_empty()
     }
 
     /// The files are kept: the message that waited for them goes, sent or
@@ -1165,10 +1177,7 @@ impl Talk {
         // over it: a scheduled task, a part of Moonship, a program in a
         // Terminal, the chat itself at its plan's reset.
         if let Some(said) = sent_by(&item) {
-            let note = mark_of(item.str("id").unwrap_or_default());
-            self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", said));
-            let at = self.new_at();
-            item.set("at", at);
+            item = self.under_note(item, &said);
         }
         // Written before it goes (rule 1): what is not on the disk does not
         // go to the agent at all.
@@ -1183,6 +1192,15 @@ impl Talk {
             return;
         }
         self.deliver(item, steer, driver);
+    }
+
+    /// The message `item` with a note of what is `said` over it, both after
+    /// everything before them.
+    fn under_note(&mut self, item: J, said: &str) -> J {
+        let note = mark_of(item.str("id").unwrap_or_default());
+        self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", said));
+        let at = self.new_at();
+        item.with("at", at)
     }
 
     fn deliver(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
@@ -1232,6 +1250,19 @@ impl Talk {
                     && let Some(task) = item.str("id").and_then(|id| self.memory(id)).and_then(|old| old.get("task")).cloned()
                 {
                     item.set("task", task);
+                }
+                // A Helper's message goes once the record says so: after
+                // everything before it, under the note of who sent it and
+                // that it may change files.
+                let goes = self.helper && item.str("kind") == Some("user") && item.str("state") == Some("sent");
+                if goes && item.str("id").and_then(|id| self.item(id)).is_none_or(|old| old.str("state") != Some("sent")) {
+                    item = match sent_by(&item) {
+                        Some(said) => self.under_note(item, &said),
+                        None => {
+                            let at = self.new_at();
+                            item.with("at", at)
+                        }
+                    };
                 }
                 self.put(item);
             }
@@ -1429,7 +1460,11 @@ impl Talk {
         let mut state = J::obj().with("phase", phase);
         if let Some(turn) = self.running.as_deref().and_then(|id| self.memory(id)) {
             let doing = self.told.str("doing").map(str::to_owned).or_else(|| self.doing());
-            let mut t = J::obj().with("began", turn.num("began").unwrap_or(0.0));
+            // A Helper's record tells no times.
+            let mut t = J::obj();
+            if let Some(began) = turn.num("began") {
+                t.set("began", began);
+            }
             if let Some(doing) = doing {
                 t.set("doing", doing);
             }
@@ -1442,7 +1477,8 @@ impl Talk {
         let waiting = !queue.is_empty();
         state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
         // Held is told only while something waits to go.
-        if let Some(held) = self.held.as_deref().or_else(|| self.held_by_form()).filter(|_| waiting) {
+        let held = if self.helper { self.told.str("held") } else { self.held.as_deref().or_else(|| self.held_by_form()) };
+        if let Some(held) = held.filter(|_| waiting) {
             state.set("held", held);
         }
         let mut can = self.told.arr("can").to_vec();
@@ -1464,16 +1500,23 @@ impl Talk {
         if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) && !can.iter().any(|c| c.as_str() == Some("stop")) {
             can.push(J::from("stop"));
         }
-        // What this program does with the queue and the field (0.29).
-        can.extend([J::from("move"), J::from("draft")]);
+        // What this program does with the queue and the field (0.29): the
+        // record a Helper's waits in has no other places.
+        if !self.helper {
+            can.push(J::from("move"));
+        }
+        can.push(J::from("draft"));
         // It tells whether a copy can begin before its tab opens (0.29).
         if can.iter().any(|c| matches!(c.as_str(), Some("fork" | "side"))) {
             can.push(J::from("fork-check"));
         }
         // What the chat's panels read from the agent's files, and what
-        // every chat tells of itself (0.29, `asked`).
-        can.push(J::from("status"));
-        match self.head.str("agent") {
+        // every chat tells of itself (0.29, `asked`). A Helper's agent is
+        // told what it reads by Moonship, anew for each message.
+        if !self.helper {
+            can.push(J::from("status"));
+        }
+        match self.head.str("agent").filter(|_| !self.helper) {
             Some("claude") => can.extend(["memory", "agents", "rules"].map(J::from)),
             Some("codex") => can.extend(["memory", "rules"].map(J::from)),
             _ => {}
@@ -1485,6 +1528,9 @@ impl Talk {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
+        }
+        if self.helper {
+            state.set("helper", true);
         }
         state.set("form", self.told.str("form").unwrap_or("chat"));
         state
@@ -1638,6 +1684,8 @@ impl Talk {
             Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
+        } else if let Some(why) = driver.refuses(who.inside, what, request) {
+            Err(why)
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
@@ -1646,11 +1694,15 @@ impl Talk {
                 "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
+                // Its place and its words are the record's: taken out of it,
+                // a message is sent anew.
+                "edit" | "move" | "now" if self.helper => Err("A message that waits for a Helper can only be taken back.".into()),
                 "edit" => self.edit(who, request),
                 "drop" => self.drop_queued(request, driver),
                 "move" => self.move_queued(request),
                 "now" => self.send_now(request, driver),
                 "draft" => self.draft(who, request),
+                "go" if self.helper => driver.go_on().map(|()| J::obj()),
                 "go" => {
                     self.held = None;
                     self.next(driver);
@@ -1662,6 +1714,7 @@ impl Talk {
                     None => Err("There is no such item.".into()),
                 },
                 "picture" => self.picture(request),
+                "commands" if self.helper => Ok(J::obj().with("commands", J::Arr(Vec::new()))),
                 "commands" => {
                     if self.later.waits(&key) {
                         return String::new();
@@ -1756,6 +1809,11 @@ impl Talk {
             item.set("task", task);
         }
         self.sends.insert(key.to_owned(), id.clone());
+        // Whether it goes now or waits is the record's to say.
+        if self.helper {
+            self.dispatch(item, false, driver);
+            return Ok(J::obj().with("id", id));
+        }
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
@@ -1807,7 +1865,7 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.queue().is_empty() && self.held.is_none() && !go_on {
+        if !self.helper && !self.queue().is_empty() && self.held.is_none() && !go_on {
             self.held = Some(PAUSED.into());
         }
         Ok(J::obj())
@@ -1889,6 +1947,9 @@ impl Talk {
         let id = request.str("id").unwrap_or_default();
         let value = request.get("value").cloned().unwrap_or_default();
         let option = self.told.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned().ok_or("This agent has no such option.")?;
+        if option.flag("locked") && self.helper {
+            return Err("A Helper keeps the model it was opened with.".into());
+        }
         if option.flag("locked") && self.told.flag("follows") {
             return Err("Choose it in the Terminal.".into());
         }
@@ -1925,6 +1986,8 @@ impl Talk {
             .filter_map(|item| {
                 let mut item = match item.str("state") {
                     Some("failed") => item,
+                    // One that waits for a Helper waits on in the record.
+                    Some("waiting") if self.helper => return None,
                     Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
                     _ => return None,
                 };
@@ -2123,6 +2186,9 @@ impl Talk {
             Some(item) if driver.withdraw(id) => item,
             _ => self.waiting(request)?,
         };
+        if self.helper && item.str("state") == Some("waiting") {
+            driver.take_back(id)?;
+        }
         if let Some(key) = item.str("key") {
             self.sends.remove(key);
         }
@@ -2137,8 +2203,9 @@ impl Talk {
         let id = request.str("id").unwrap_or_default();
         match self.memory(id).filter(|i| i.str("kind") == Some("user")) {
             Some(item) if item.str("state") == Some("waiting") => Ok(item.clone()),
-            Some(_) => Err("It is not waiting any more.".into()),
-            None => Err("There is no such message.".into()),
+            // Sent, and so in the journal alone, it is one all the same.
+            None if !self.ids.contains_key(id) => Err("There is no such message.".into()),
+            _ => Err("It is not waiting any more.".into()),
         }
     }
 

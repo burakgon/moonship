@@ -1281,7 +1281,7 @@ impl Core {
             }
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some() && !self.who_asks(client).person() {
-                    return Reply::Failed { reason: "send a follow-up with moonship ask or assign".into() };
+                    return Reply::Failed { reason: crate::consult::BY_COMMAND.into() };
                 }
                 // However much is written, in messages the link carries.
                 for piece in bytes.chunks(link::PIECE) {
@@ -1450,7 +1450,7 @@ impl Core {
             }
             Request::Restore { argv, cwd, env } => self.bring_back(&argv, &cwd, env),
             Request::AsChat { id } => self.as_chat(id),
-            Request::Talk { id } => self.talk(id),
+            Request::Talk { id } => self.helper_talk(id, client).unwrap_or_else(|| self.talk(id)),
             // Heard as if the Terminal's program had written it there.
             Request::Report { id, body } => {
                 if body.len() <= vt::RESUME_MAX {
@@ -2042,10 +2042,11 @@ impl Core {
             ToCore::Exited { id, status } => {
                 let Some(t) = self.terminals.get_mut(&id) else { return };
                 t.exit_status = Some(status);
-                self.layout.consultations.ended(id, false);
-                self.memory_changed = true;
                 t.screen.program_exited();
-                for fd in std::mem::take(&mut t.waiters) {
+                let waiters = std::mem::take(&mut t.waiters);
+                self.helper_over(id);
+                self.memory_changed = true;
+                for fd in waiters {
                     self.send(fd, &Reply::Exited { status });
                 }
                 if self.layout.guess_over(id) {
@@ -2376,7 +2377,7 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), helper_chats: self.helper_chats(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.
@@ -2438,10 +2439,11 @@ impl Core {
     fn output_ended(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
-        self.layout.consultations.ended(id, false);
+        self.helper_over(id);
         if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
         self.memory_changed = true;
         // Output read after the exit may have reported work under way.
+        let Some(t) = self.terminals.get_mut(&id) else { return };
         if t.exit_status.is_some() {
             t.screen.program_exited();
             self.judge(id);

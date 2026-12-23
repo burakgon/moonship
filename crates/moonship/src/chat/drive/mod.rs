@@ -12,6 +12,7 @@ pub mod claude;
 pub mod codex;
 pub mod process;
 pub mod follow;
+pub mod helper;
 pub mod join;
 pub mod dialect;
 pub mod pi;
@@ -432,6 +433,28 @@ pub trait Driver {
     /// this one: what a Terminal shows may have changed by the time it comes.
     fn serves(&mut self, _session: &str) -> bool {
         true
+    }
+    /// Whether the conversation is a Helper's, which an Agent opened: what
+    /// waits its turn is kept in the Core's record and goes on from there,
+    /// so the program gives on every message at once and sends none by
+    /// itself.
+    fn helper(&self) -> bool {
+        false
+    }
+    /// Takes message `id`, which waits in that record, out of it, or says
+    /// why not.
+    fn take_back(&mut self, _id: &str) -> Result<(), String> {
+        Err("It is not waiting any more.".into())
+    }
+    /// What is held in that record goes on.
+    fn go_on(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Why what a client asks (`what` is its `do`) is not taken, said before
+    /// any of it is done or kept; `inside` where a program in a Terminal
+    /// asks.
+    fn refuses(&self, _inside: bool, _what: &str, _request: &J) -> Option<String> {
+        None
     }
     /// Whether the program is to end: what it showed is gone.
     fn over(&self) -> bool {

@@ -11,6 +11,7 @@ mod claude;
 mod earlier;
 mod follow;
 mod forms;
+mod helper;
 mod joined;
 mod names;
 mod own;

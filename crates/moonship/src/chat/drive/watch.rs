@@ -1,6 +1,7 @@
 //! What the Core tells of a conversation that goes on in a Terminal, asked
 //! again and again while a client is there: the part every follower has.
 
+use crate::consult::{Call, Turn};
 use crate::wire::{Reply, Request};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
@@ -108,6 +109,17 @@ impl Wrote {
             Wrote::Not => Err(Fault::Failed("The Terminal could not be written to.".into())),
         }
     }
+}
+
+/// Why the Core did not do what the chat of a Helper asked of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unmet {
+    /// It said no, in these words.
+    Refused(String),
+    /// It could not be reached: nothing was asked.
+    Away,
+    /// It was asked and lost before it answered: it may have done it.
+    Unanswered,
 }
 
 #[derive(Debug)]
@@ -269,6 +281,24 @@ impl Watch {
     /// read here then.
     pub fn front(&mut self, there: impl Fn(&Told) -> bool) -> Wrote {
         self.write(&[], there)
+    }
+
+    /// Asks the Core for the turns of a Helper, or for what the person does
+    /// with it: the turns it tells of then.
+    pub fn consult(&mut self, call: Call) -> Result<Vec<Turn>, Unmet> {
+        if self.core.is_none() {
+            self.core = (self.reach)();
+        }
+        let core = self.core.as_mut().ok_or(Unmet::Away)?;
+        match crate::cli::exchange(core, &Request::Consult(call)) {
+            Ok(Reply::Turns(turns)) => Ok(turns),
+            Ok(Reply::Failed { reason }) => Err(Unmet::Refused(reason)),
+            Ok(_) => Err(Unmet::Refused("This Moonship cannot show a Helper's conversation.".into())),
+            Err(_) => {
+                self.core = None;
+                Err(Unmet::Unanswered)
+            }
+        }
     }
 
     /// How many clients there are now.

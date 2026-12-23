@@ -886,11 +886,12 @@ impl Layout {
 
     /// Each Terminal whose conversation can be followed as a chat, with the
     /// conversation's session: the one it shows, in a Terminal that holds no
-    /// chat.
+    /// chat. Never a Helper's: its record is what is shown of it, whatever
+    /// its program tells.
     pub fn talks(&self) -> Vec<(u32, String)> {
         let chats = self.chats();
         let ids: BTreeSet<u32> = self.resumes.keys().chain(self.untold.keys()).copied().collect();
-        let free = ids.into_iter().filter(|id| !chats.iter().any(|(chat, _)| chat == id));
+        let free = ids.into_iter().filter(|id| self.consultations.latest(*id).is_none() && !chats.iter().any(|(chat, _)| chat == id));
         free.filter_map(|id| self.conversation(id).map(|shown| (id, shown.session))).collect()
     }
 
@@ -948,6 +949,7 @@ impl Layout {
             list: Default::default(),
             notices: (0, 0),
             plans: Vec::new(),
+            helper_chats: Vec::new(),
         }
     }
 
@@ -1669,6 +1671,12 @@ pub struct Sidebar {
     /// program told beside the error a reader of before shows (0.29). After
     /// the notifications, with its count, and before the flag again.
     pub plans: Vec<(u32, crate::plan_stop::PlanStop)>,
+    /// Each Helper whose conversation the one chat shows, with the name it
+    /// is told by. Not among `talks`: a reader that shows Helpers in a view
+    /// of its own would draw both. After the plans and the flag, where that
+    /// reader stops, and only where there is any; the flag then ends the
+    /// answer once more.
+    pub helper_chats: Vec<(u32, String)>,
 }
 
 impl Sidebar {
@@ -1721,7 +1729,7 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty();
+        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty() || !self.helper_chats.is_empty();
         let flag = self.awake_flag();
         if !self.profiles.is_empty() || flag != 0 || tail {
             w.u32(self.profiles.len() as u32);
@@ -1754,6 +1762,16 @@ impl Sidebar {
             // The awake flag ends the answer, as it has since 0.26: told
             // again after them, and this last one is the one read.
             w.u32(flag);
+            // The Helpers the chat shows, where there is any, and the flag
+            // again: one reader takes the one after the plans, another the
+            // answer's last four bytes.
+            if !self.helper_chats.is_empty() {
+                w.u32(self.helper_chats.len() as u32);
+                for (id, session) in &self.helper_chats {
+                    w.u32(*id).str(session);
+                }
+                w.u32(flag);
+            }
         }
     }
 
@@ -1828,12 +1846,17 @@ impl Sidebar {
         if let Some(last) = r.u32() {
             flag = last;
         }
+        // What does not read leaves the Helpers to their own consoles.
+        let helper_chats = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>().unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let (awake, awake_as) = (flag == 1, match flag {
             2 => 2,
             3 => 1,
             _ => 0,
         });
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats })
     }
 }
 
@@ -1875,6 +1898,9 @@ impl fmt::Display for Sidebar {
         // limit's name.
         for (id, stop) in &self.plans {
             writeln!(f, "plan {id} {} {} {}", stop.case.word(), stop.until.unwrap_or(0), stop.limit)?;
+        }
+        if !self.helper_chats.is_empty() {
+            writeln!(f, "helper-chats {}", list(&self.helper_chats.iter().map(|(id, _)| *id).collect::<Vec<_>>()))?;
         }
         Ok(())
     }
@@ -2168,6 +2194,40 @@ mod tests {
     }
 
     #[test]
+    fn the_helpers_the_chat_shows_come_after_the_flag_of_before_and_the_flag_ends_the_answer_again() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let stop = crate::plan_stop::PlanStop { case: crate::plan_stop::Case::GoesOn, until: Some(9000), limit: "5-hour limit".to_owned() };
+        let placed = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], since: vec![(3, 5000)], clock: 5060, workspaces: vec![(3, "w1".to_owned())], plans: vec![(3, stop)], ..Sidebar::default() };
+        let helper_chats = vec![(4, "ab".repeat(16)), (9, "cd".repeat(16))];
+        for (awake, awake_as, flag) in [(true, 0, 1u32), (false, 0, 0), (false, 2, 2)] {
+            let before = Sidebar { awake, awake_as, ..placed.clone() };
+            let told = Sidebar { helper_chats: helper_chats.clone(), ..before.clone() };
+            let (without, with) = (bytes(&before), bytes(&told));
+            assert_eq!(Sidebar::read(&mut Reader(&with[5..])).as_ref(), Some(&told));
+            // A reader that stops at the flag after the plans finds all it
+            // knew, byte for byte, and one that takes the answer's end for
+            // the flag finds it there.
+            assert_eq!(with[5..without.len()], without[5..]);
+            assert_eq!(with[with.len() - 4..], flag.to_le_bytes());
+            assert_eq!(Sidebar::read(&mut Reader(&with[5..without.len()])).as_ref(), Some(&before));
+            // Cut short, they are left to their consoles and the rest reads.
+            for end in without.len()..with.len() - 4 {
+                assert_eq!(Sidebar::read(&mut Reader(&with[5..end])).as_ref(), Some(&before));
+            }
+        }
+        // Alone, after a Sidebar that told none of what comes before them.
+        let alone = Sidebar { rows: vec![Node::Terminal(4)], helper_chats: vec![(4, "ab".repeat(16))], clock: 5060, ..Sidebar::default() };
+        assert_eq!(Sidebar::read(&mut Reader(&bytes(&alone)[5..])).as_ref(), Some(&alone));
+        assert!(alone.to_string().ends_with("helper-chats 4\n"), "{alone}");
+        // They are none of the conversations another reader follows.
+        assert!(alone.talks.is_empty());
+    }
+
+    #[test]
     fn since_when_each_agent_is_as_it_is_comes_last_with_the_clock_it_is_told_by() {
         let talks = vec![(3, "0c1d2e3f-0000-4000-8000-000000000003".to_owned())];
         let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], talks, since: vec![(3, 5000), (4, 4400)], clock: 5060, ..Sidebar::default() };
@@ -2308,7 +2368,7 @@ mod tests {
         use crate::consult::{Question, State, Turn};
         let turn = |terminal: u32, parent| Turn {
             id: format!("{terminal:032x}"), terminal, number: 1, depth: 1, user: true, unread: false,
-            ran: true, history_shortened: false, state: State::NeedsInput, answer: "Which file?".into(),
+            ran: true, history_shortened: false, answers: 0, state: State::NeedsInput, answer: "Which file?".into(),
             question: Question { parent, agent: "codex".into(), text: "Read it".into(), ..Default::default() },
         };
         let mut layout = Layout::default();
@@ -2322,6 +2382,27 @@ mod tests {
         assert!(!layout.consultations.in_inbox(2) && layout.consultations.in_inbox(3));
         assert_eq!(layout.restorable().terminals(), [1, 3]);
         assert_eq!(layout.terminals(), [1, 2, 3]);
+    }
+
+    /// What a Helper's program tells of a conversation of its own is not what
+    /// is said to the Helper: its Terminal is never followed as an agent's.
+    #[test]
+    fn a_helpers_terminal_is_never_named_as_one_an_agent_shows_its_conversation_in() {
+        use crate::consult::{Question, State, Turn};
+        let session = "8f0c1d2e-0000-4000-8000-000000000003";
+        let mut layout = Layout::default();
+        (1..=2).for_each(|id| layout.add(id));
+        let argv = ["claude", "--resume", session].map(str::to_owned).to_vec();
+        layout.set_resume(2, 11, Resume { started: 1, depth: 1, uid: crate::sys::uid(), time: 1, argv, cwd: "/w".into(), folder: String::new() });
+        assert_eq!(layout.talks(), [(2, session.to_owned())]);
+        layout.consultations.push(
+            Turn {
+                id: "a".repeat(32), terminal: 2, number: 1, depth: 1, user: false, unread: false, ran: true, history_shortened: false, answers: 0, state: State::Answered, answer: "Read.".into(),
+                question: Question { parent: 1, agent: "reviewer".into(), text: "Read it".into(), ..Default::default() },
+            },
+            None,
+        );
+        assert!(layout.talks().is_empty());
     }
 
     /// Up to 0.22 a window named the agents it opened, as a person does: the

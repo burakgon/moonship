@@ -369,6 +369,7 @@ pub const TABLE: &[Line] = &[
     // helpers. The person's own answer, and a Helper or a tab they start.
     line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
+    line(CONSULT, &["in-chat"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["start"], 1, Need::Person("start a Helper")),
     line(AGENT_TAB, &[], 0, Need::Person("open an agent tab")),
     // Hearing is a person's: their microphone, and models that can fill a
@@ -474,6 +475,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
             vec![match call {
                 Call::HumanReply { .. } => "human-reply",
                 Call::Continue { .. } => "continue",
+                Call::InChat { .. } => "in-chat",
                 Call::Start { .. } | Call::StartTab { .. } | Call::StartIn { .. } => "start",
                 _ => return None,
             }],
@@ -861,6 +863,7 @@ mod tests {
             projects(&["settings", "/p", "name", "x"]),
             Request::Consult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
             Request::LegacyConsult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
+            Request::Consult(crate::consult::Call::InChat { terminal: 2, call: Box::new(crate::consult::Call::Say { task: true, text: "x".into(), key: "k".into() }) }),
             Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/p".into(), agent: crate::agents::Agent::Claude, options: crate::launch::Options { browser: false, questions: false, review: false }, key: "ab".repeat(16) }),
         ];
         for request in kinds {

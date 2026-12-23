@@ -779,11 +779,14 @@ fn follow(terminal: &str) -> Result<(), String> {
         return Ok(());
     }
     let (watch, told) = drive::watch::Watch::open(terminal)?;
-    let (agent, name) = match told.agent.as_str() {
-        "claude" => ("claude", "Claude Code"),
-        "codex" => ("codex", "Codex"),
-        "antigravity" => ("antigravity", "Antigravity"),
-        "pi" => ("pi", "Pi"),
+    let known = |agent: &str, name: &str| (agent.to_owned(), name.to_owned());
+    let (mut agent, mut name) = match told.agent.as_str() {
+        "claude" => known("claude", "Claude Code"),
+        "codex" => known("codex", "Codex"),
+        "antigravity" => known("antigravity", "Antigravity"),
+        "pi" => known("pi", "Pi"),
+        // Which agent it runs is in its record.
+        crate::consult::HELPER => known(crate::consult::HELPER, ""),
         _ => return Err("This Moonship cannot show that agent's conversation.".into()),
     };
     let listener = match host::listen(&path, false) {
@@ -792,7 +795,13 @@ fn follow(terminal: &str) -> Result<(), String> {
         Err(why) => return Err(why),
     };
     let session = told.session.clone();
-    let (driver, folder): (Box<dyn drive::Driver>, String) = match agent {
+    let (driver, folder): (Box<dyn drive::Driver>, String) = match agent.as_str() {
+        crate::consult::HELPER => {
+            let helper = drive::helper::Helper::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
+            (agent, name) = helper.agent();
+            let folder = helper.folder().to_owned();
+            (Box::new(helper), folder)
+        }
         "codex" => {
             let joined = drive::codex::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
             let folder = joined.folder().to_owned();
@@ -819,7 +828,7 @@ fn follow(terminal: &str) -> Result<(), String> {
     let chat = journal::new_id()?;
     let head = J::obj()
         .with("chat", chat.as_str())
-        .with("agent", agent)
+        .with("agent", agent.as_str())
         .with("name", name)
         .with("folder", folder)
         .with("session", session)
@@ -828,7 +837,7 @@ fn follow(terminal: &str) -> Result<(), String> {
     let fleeting = path.with_file_name(format!("follow-{}.jsonl", std::process::id()));
     let talk = talk::Talk::fleeting(&chat, head, &fleeting)?;
     // Nothing is shown here: it has no Terminal of its own.
-    let mut show = show::Show::new(agent, false);
+    let mut show = show::Show::new(&agent, false);
     show.pause(true);
     host::Host::new(talk, driver, show, listener, path, None)?.run()
 }

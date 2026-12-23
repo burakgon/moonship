@@ -4,7 +4,7 @@ mod command;
 mod console;
 pub(crate) mod provider;
 pub use command::run;
-pub(crate) use command::{ToolClient, json};
+pub(crate) use command::{ToolClient, clean, json};
 pub use console::helper;
 
 use crate::wire::{Reader, Writer};
@@ -14,6 +14,12 @@ pub const ANSWER: usize = 64 << 10;
 const RETAIN: usize = 64;
 pub const ACTIVE: usize = 12;
 pub const DEPTH: u32 = 4;
+/// The agent of a conversation that is a Helper's, whichever agent it runs.
+pub const HELPER: &str = "helper";
+/// What a program is told that writes to a Helper as to a Terminal.
+pub const BY_COMMAND: &str = "send a follow-up with moonship ask or assign";
+/// What a message taken out of the queue ended with: it never began.
+pub const REMOVED: &str = "removed before starting";
 
 /// The composer can be in a different mode from the turn still running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +153,10 @@ pub struct Turn {
     pub ran: bool,
     /// Computed for the running turn when preparing its context.
     pub history_shortened: bool,
+    /// The number of the turn whose question this one answers, 0 where it
+    /// answers none: a question can be asked before messages of a lower
+    /// number ran, so the numbers alone do not tell.
+    pub answers: u32,
     pub question: Question,
     pub state: State,
     pub answer: String,
@@ -165,6 +175,7 @@ impl Turn {
         self.unread = false;
         self.ran = false;
         self.history_shortened = false;
+        self.answers = 0;
         self.state = match self.state {
             State::Stopping => State::Running,
             State::Paused | State::NeedsInput => {
@@ -181,7 +192,8 @@ impl Turn {
     pub fn write_all(w: &mut Writer, turns: &[Self]) {
         w.u32(turns.len() as u32);
         for t in turns {
-            let flags = t.user as u32 | (t.unread as u32) << 1 | (t.ran as u32) << 2 | (t.history_shortened as u32) << 3;
+            // A reader that knows no `answers` leaves the bits above alone.
+            let flags = t.user as u32 | (t.unread as u32) << 1 | (t.ran as u32) << 2 | (t.history_shortened as u32) << 3 | t.answers.min(0xff_ffff) << 8;
             w.str(&t.id).u32(t.terminal).u32(t.number).u32(t.depth).u32(flags);
             t.question.write(w);
             w.u32(t.state as u32).str(&t.answer);
@@ -197,7 +209,7 @@ impl Turn {
         for _ in 0..n {
             let (id, terminal, number, depth, flags) = (r.str()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
             let (user, unread) = (flags & 1 != 0, flags & 2 != 0);
-            let (ran, history_shortened) = (flags & 4 != 0, flags & 8 != 0);
+            let (ran, history_shortened, answers) = (flags & 4 != 0, flags & 8 != 0, flags >> 8);
             let question = Question::read(r)?;
             let state = match r.u32()? {
                 0 => State::Running,
@@ -212,7 +224,7 @@ impl Turn {
                 _ => return None,
             };
             let answer = r.str()?;
-            turns.push(Self { id, terminal, number, depth, user, unread, ran, history_shortened, question, state, answer });
+            turns.push(Self { id, terminal, number, depth, user, unread, ran, history_shortened, answers, question, state, answer });
         }
         Some(turns)
     }
@@ -304,12 +316,29 @@ impl Book {
     /// added, delivered or changes state. Content never rides the Sidebar.
     pub fn revision(&self) -> u64 {
         if self.0.iter().all(|t| t.question.parent == 0) { return 0; }
-        let mut bytes = Vec::with_capacity(36 * self.0.len());
-        for turn in &self.0 {
+        Self::mark(&self.0)
+    }
+
+    /// The same of the turns of `terminal` alone, for who shows them.
+    pub fn revision_of(&self, terminal: u32) -> u64 {
+        Self::mark(self.0.iter().filter(|t| t.terminal == terminal))
+    }
+
+    fn mark<'a>(turns: impl IntoIterator<Item = &'a Turn>) -> u64 {
+        let mut bytes = Vec::new();
+        for turn in turns {
             bytes.extend_from_slice(turn.id.as_bytes());
             bytes.extend([0, turn.state as u8, turn.unread.into(), turn.ran.into()]);
         }
         u64::from_le_bytes(*crate::sys::sha256(&bytes).first_chunk().unwrap()).max(1)
+    }
+
+    /// What the conversation in `terminal` is told by for as long as it
+    /// lasts: the receipt of its first turn, which of a live Helper's is the
+    /// last one forgotten. A Terminal's number is used again, this never.
+    /// None for one an inbox cannot show.
+    pub fn session(&self, terminal: u32) -> Option<&str> {
+        self.in_inbox(terminal).then(|| self.0.iter().filter(|t| t.terminal == terminal).min_by_key(|t| t.number))?.map(|t| t.id.as_str())
     }
 
     pub fn inbox(&self, parent: u32) -> Vec<Turn> {
@@ -398,7 +427,7 @@ impl Book {
         match t.state {
             State::Queued | State::Paused => {
                 t.state = State::Cancelled;
-                t.answer = "removed before starting".into();
+                t.answer = REMOVED.into();
             }
             State::Cancelled if !queued_only => (),
             _ if queued_only => return Err("this message is no longer queued".into()),
@@ -543,6 +572,9 @@ pub enum Call {
     Overview,
     Collected { id: String },
     Watch { seen: Vec<String> },
+    /// What the person does in the chat that shows the Helper in `terminal`:
+    /// one of `Say`, `Reply`, `Cancel` and `Resume`, as in its own Terminal.
+    InChat { terminal: u32, call: Box<Call> },
 }
 
 impl Call {
@@ -614,6 +646,10 @@ impl Call {
             Self::Watch { seen } => {
                 w.u32(13).strs(seen);
             }
+            Self::InChat { terminal, call } => {
+                w.u32(21).u32(*terminal);
+                call.write(w);
+            }
         }
     }
 
@@ -654,6 +690,14 @@ impl Call {
                 task: match r.u32()? { 0 => false, 1 => true, _ => return None },
                 text: r.str()?, key: r.str()?,
             },
+            21 => {
+                let terminal = r.u32()?;
+                // One within another is no request, however many there are.
+                if r.0.get(..4)? == 21u32.to_le_bytes() {
+                    return None;
+                }
+                Self::InChat { terminal, call: Box::new(Self::read(r)?) }
+            }
             _ => return None,
         })
     }
@@ -663,10 +707,56 @@ impl Call {
 mod preview_tests {
     use super::*;
 
+    #[test]
+    fn what_is_done_in_a_helpers_chat_is_one_request_and_never_holds_another_of_its_kind() {
+        let said = Call::InChat { terminal: 7, call: Box::new(Call::Say { task: true, text: "Fix it".into(), key: "k1".into() }) };
+        let bytes = |call: &Call| {
+            let mut w = Writer::default();
+            call.write(w.tag(40));
+            w.finish()[5..].to_vec()
+        };
+        assert_eq!(Call::read(&mut Reader(&bytes(&said))), Some(said));
+        // Nested as deep as a message is long, it is refused at the second.
+        let nested: Vec<u8> = (0..1 << 20).flat_map(|n: u32| (if n.is_multiple_of(2) { 21 } else { 7u32 }).to_le_bytes()).collect();
+        assert_eq!(Call::read(&mut Reader(&nested)), None);
+    }
+
+    #[test]
+    fn a_reply_names_the_question_it_answers_and_a_reader_of_before_reads_the_same_flags() {
+        let mut reply = message(2, 5, "Tablet", State::Running);
+        (reply.user, reply.unread, reply.ran, reply.answers) = (true, false, true, 3);
+        let mut w = Writer::default();
+        Turn::write_all(w.tag(1), std::slice::from_ref(&reply));
+        let bytes = w.finish();
+        assert_eq!(Turn::read_all(&mut Reader(&bytes[5..])), Some(vec![reply.clone()]));
+        // After the count, the receipt and three numbers: the user's, and
+        // it ran, as they stood.
+        let at = 5 + 4 + 4 + reply.id.len() + 3 * 4;
+        assert_eq!(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) & 0xff, 0b101);
+        // The first Helpers took the whole word for one answer.
+        reply.user = false;
+        reply.for_previous_version();
+        let mut w = Writer::default();
+        Turn::write_all(w.tag(1), &[reply]);
+        assert_eq!(w.finish()[at..at + 4], [0; 4]);
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_name_while_it_goes_on_and_a_change_of_it_is_seen_in_it_alone() {
+        let mut book = Book::default();
+        book.push(message(2, 1, "Check the layout", State::Running), None);
+        book.push(message(3, 1, "Another", State::Running), None);
+        let (own, other) = (book.revision_of(2), book.revision_of(3));
+        book.finish("2-1", State::Answered, "Done".into(), true).unwrap();
+        book.push(message(2, 2, "And the phone", State::Running), None);
+        assert_eq!((book.session(2), book.session(3), book.session(4)), (Some("2-1"), Some("3-1"), None));
+        assert!(book.revision_of(2) != own && book.revision_of(3) == other);
+    }
+
     fn message(terminal: u32, number: u32, text: &str, state: State) -> Turn {
         Turn {
             id: format!("{terminal}-{number}"), terminal, number,
-            depth: 1, user: false, unread: true, ran: false, history_shortened: false,
+            depth: 1, user: false, unread: true, ran: false, history_shortened: false, answers: 0,
             question: Question { parent: 42, text: text.into(), key: "sensitive".into(), ..Default::default() },
             state, answer: String::new(),
         }

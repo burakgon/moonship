@@ -34,6 +34,42 @@ impl Core {
         program && matches!(words.get(1..3), Some([bridge, serve]) if bridge == "bridge" && serve == "serve") && self.who(Some(pid)).person()
     }
 
+    /// Each Helper whose conversation the one chat shows, while its program
+    /// runs, with the name the conversation is told by.
+    pub(super) fn helper_chats(&self) -> Vec<(u32, String)> {
+        let book = &self.layout.consultations;
+        self.terminals.keys().filter(|id| self.live(**id)).filter_map(|&id| Some((id, book.session(id)?.to_owned()))).collect()
+    }
+
+    /// The program in Terminal `id` ended: with a Helper's, what was under
+    /// way is over, and the list tells of no chat there any more.
+    pub(super) fn helper_over(&mut self, id: u32) {
+        self.layout.consultations.ended(id, false);
+        self.layout_changed |= self.layout.consultations.latest(id).is_some();
+    }
+
+    /// What is told of a Helper's conversation to the program that shows it
+    /// as a chat: where its record is, by the receipt of its latest turn as
+    /// `message`, and in `reports` a number that changes with it. Only to a
+    /// person's: what that program is told to say goes on as a person's.
+    pub(super) fn helper_talk(&self, id: u32, client: RawFd) -> Option<Reply> {
+        let book = &self.layout.consultations;
+        let (session, latest) = (book.session(id)?, book.latest(id)?);
+        if !self.live(id) || !self.who_asks(client).person() {
+            return None;
+        }
+        Some(Reply::Talk {
+            session: session.to_owned(),
+            folder: latest.question.cwd.clone(),
+            pid: self.terminals[&id].pid,
+            status: String::new(),
+            kind: String::new(),
+            message: latest.id.clone(),
+            reports: book.revision_of(id),
+            agent: consult::HELPER.into(),
+        })
+    }
+
     /// Unlike the CLI an MCP child can never stand in for a user, name
     /// another opener, or adopt another turn in a reused Helper.
     pub(super) fn tool_call(&mut self, fd: RawFd, terminal: u32, turn: &str, call: Call) -> Result<Option<Reply>, String> {
@@ -74,9 +110,32 @@ impl Core {
     }
 
     pub(super) fn consult(&mut self, fd: RawFd, call: Call) -> Result<Option<Reply>, String> {
+        if let Call::InChat { terminal, call } = call {
+            return self.in_chat(fd, terminal, *call);
+        }
         let pid = sys::peer_pid(fd).ok_or("could not verify this caller")? as Pid;
         let owner = self.who_asks(fd).terminal();
         self.consult_as(fd, call, pid, owner)
+    }
+
+    /// What the person does with a Helper in the chat that shows it counts
+    /// as done in its own Terminal: it needs no opener that still runs, and
+    /// waits, pauses and goes on as there. The table beside `who` refused a
+    /// program before this.
+    fn in_chat(&mut self, fd: RawFd, terminal: u32, call: Call) -> Result<Option<Reply>, String> {
+        let book = &self.layout.consultations;
+        if !self.live(terminal) || !book.in_inbox(terminal) {
+            return Err("the Helper is closed".into());
+        }
+        let own = |id: &str| book.all().iter().any(|t| t.id == id && t.terminal == terminal);
+        let allowed = match &call {
+            Call::Say { .. } => true,
+            Call::Reply { id, .. } | Call::Cancel { id, .. } | Call::Resume { id, .. } => own(id),
+            _ => false,
+        };
+        if !allowed { return Err("this operation is outside this conversation".into()); }
+        let pid = self.terminals[&terminal].pid;
+        self.consult_as(fd, call, pid, Some(terminal))
     }
 
     fn consult_as(&mut self, fd: RawFd, call: Call, pid: Pid, owner: Option<u32>) -> Result<Option<Reply>, String> {
@@ -270,6 +329,8 @@ impl Core {
                 self.keep_layout_now();
                 Reply::Turns(finished)
             }
+            // Taken apart before this, and never within another.
+            Call::InChat { .. } => return Err("this operation is outside this conversation".into()),
         };
         Ok(Some(reply))
     }
@@ -364,6 +425,7 @@ impl Core {
         // its delivery address over to the new receipt, regardless of sender.
         let unread = depth == 1 && (!user || (reply_to.is_some() && book.waiting(terminal).is_some_and(|t| t.unread)));
         let mut state = consult::State::Running;
+        let answers = reply_to.and_then(|_| book.waiting(terminal)).map_or(0, |asked| asked.number);
         if follow.is_some() {
             if !self.live(terminal) {
                 return Err("the Helper is closed".into());
@@ -407,6 +469,7 @@ impl Core {
             unread,
             ran: false,
             history_shortened: false,
+            answers,
             question,
             state,
             answer: String::new(),

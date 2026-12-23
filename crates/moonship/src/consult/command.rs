@@ -297,6 +297,6 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
 
 /// A provider cannot print terminal control sequences, change the title,
 /// forge Status or write to the clipboard through a reply.
-pub(super) fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|&c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }

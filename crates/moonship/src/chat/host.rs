@@ -296,6 +296,7 @@ impl Host {
         let taking = takeback::Taking::new(&mut talk, driver.as_ref());
         // A waiting message goes once its files are kept, as one sent does.
         talk.keeps_first = taking.keeps();
+        talk.helper = driver.helper();
         Ok(Host {
             taking,
             talk,
