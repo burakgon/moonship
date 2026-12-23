@@ -25,7 +25,7 @@ fn said(told: &Told, stretches: &[Stretch]) -> Vec<String> {
     let letter = |checkpoint: &J, key: &str| checkpoint.str(key).map_or("-", |tree| &tree[..1]).to_owned();
     let files = files_of(told, stretches, HERE);
     let line = |files: &Option<Files>| {
-        let Some(Files { checkpoint, counts }) = files else { return "nothing".to_owned() };
+        let Some(Files { checkpoint, counts, .. }) = files else { return "nothing".to_owned() };
         let before = checkpoint.str("why").map_or_else(|| letter(checkpoint, "before"), |why| format!("!{why}"));
         format!("{before} {} {} {}", letter(checkpoint, "base"), letter(checkpoint, "after"), counts.map_or(0, |counts| counts.0))
     };
@@ -49,6 +49,18 @@ fn each_turn_is_told_the_files_of_the_stretch_it_ran_in() {
     // A slash command, over at once: seen at work only after its record says
     // it was over.
     assert_eq!(said(&self::told(&[(10.0, 20.0), (22.0, 22.0)]), &[stretch(10.0, 20.1, 'a', 'b'), stretch(22.4, 23.0, 'b', 'c')]), ["a - b 2", "b - c 2"]);
+}
+
+/// A record that tells times by the second may have a turn begin before its
+/// stretch did, or after it ended. What a later turn changed is never told
+/// of an earlier one.
+#[test]
+fn a_turn_has_no_stretch_that_ran_after_the_one_of_a_later_turn() {
+    let two = told(&[(10.0, 10.0), (11.0, 11.0)]);
+    let kept = [stretch(10.98, 11.1, 'a', 'b'), stretch(11.6, 11.7, 'b', 'c')];
+    assert_eq!(said(&two, &kept), ["nothing", "a - b 2"]);
+    // In their order both have theirs.
+    assert_eq!(said(&two, &[stretch(10.3, 10.6, 'a', 'b'), stretch(11.2, 11.7, 'b', 'c')]), ["a - b 2", "b - c 2"]);
 }
 
 #[test]

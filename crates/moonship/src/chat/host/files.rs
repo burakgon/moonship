@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::chat::checkpoint::{Repo, Restored};
-use crate::chat::kept::{self, Record, Told};
+use crate::chat::kept::{self, All, Record, Told};
 use crate::chat::turns::{AHEAD_MOST, Check, none, unread};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::SystemTime;
@@ -42,6 +42,8 @@ enum Job {
     Undo { key: String, session: String, back: String, to: String, what: String, check: Option<Check> },
     /// Conversation `to` goes on as a copy of `from` with the turns of `stay`.
     GoesOn { from: String, to: String, stay: Told },
+    /// What a turn of conversation `session` changed in all.
+    Count { session: String, all: All },
 }
 
 /// What the thread did.
@@ -50,7 +52,12 @@ pub(super) enum Did {
     Ahead { slow: bool },
     Restored { key: String, result: Result<Restored, String> },
     GoesOn,
+    Counted { all: All, changed: Option<Changed> },
 }
+
+/// What a turn changed in all: from which checkpoint, which has what commits
+/// brought in meanwhile, and how much.
+type Changed = (String, (u64, u64, u64));
 
 /// What the reader has of them.
 #[derive(Debug)]
@@ -71,6 +78,9 @@ pub(super) struct There {
     record: Record,
     written: Option<(u64, SystemTime, u64)>,
     times: Option<u64>,
+    /// What turns that rested in their middle changed in all: nothing yet of
+    /// one that is being counted, or could not be.
+    counted: HashMap<All, Option<Changed>>,
 }
 
 impl There {
@@ -82,7 +92,7 @@ impl There {
         let (tell, done) = channel();
         let files = Files { agent: agent.to_owned(), folder: folder.clone(), repo: None };
         std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || files.serve(&asked, &tell)).ok()?;
-        Some(There { agent: agent.to_owned(), folder, jobs, done, owed: 0, going_on: 0, session: String::new(), record: Record::default(), written: None, times: None })
+        Some(There { agent: agent.to_owned(), folder, jobs, done, owed: 0, going_on: 0, session: String::new(), record: Record::default(), written: None, times: None, counted: HashMap::new() })
     }
 
     fn ask(&mut self, job: Job) {
@@ -120,7 +130,12 @@ impl There {
                 Ok(did) => {
                     self.owed = self.owed.saturating_sub(1);
                     self.going_on = self.going_on.saturating_sub(usize::from(matches!(did, Did::GoesOn)));
-                    all.push(did);
+                    if let Did::Counted { all: turn, changed } = did {
+                        self.counted.insert(turn, changed);
+                        self.times = None;
+                    } else {
+                        all.push(did);
+                    }
                 }
                 Err(TryRecvError::Empty) => return all,
                 Err(TryRecvError::Disconnected) => {
@@ -151,8 +166,29 @@ impl There {
         (self.written, self.times) = (written, times);
         let told = talk.times_there();
         for (turn, files) in told.turns.iter().zip(kept::files_of(&told, &self.record.stretches, &self.folder)) {
+            let files = files.map(|files| self.counted(files));
             talk.files_there(&turn.id, files);
         }
+    }
+
+    /// `files` with what its turn changed in all, once that is counted.
+    fn counted(&mut self, mut files: kept::Files) -> kept::Files {
+        let Some(all) = files.all.take() else { return files };
+        match self.counted.get(&all) {
+            Some(changed) => {
+                if let Some((from, counts)) = changed {
+                    if *from != all.before {
+                        files.checkpoint.set("base", from.as_str());
+                    }
+                    files.counts = Some(*counts);
+                }
+            }
+            None => {
+                self.counted.insert(all.clone(), None);
+                self.ask(Job::Count { session: self.session.clone(), all });
+            }
+        }
+        files
     }
 }
 
@@ -191,6 +227,10 @@ impl Files {
                         let _ = kept::hand_on(&self.agent, &from, &to, &stay);
                     }
                     Did::GoesOn
+                }
+                Job::Count { session, all } => {
+                    let turn = self.name(&session).and_then(|name| self.repo()?.turn(&name, &all.before, all.head.as_deref(), &all.after, all.then.as_deref(), all.began));
+                    Did::Counted { all, changed: turn.ok().map(|turn| (turn.from, (turn.files, turn.add, turn.del))) }
                 }
             };
             if tell.send(did).is_err() {
@@ -238,7 +278,7 @@ impl Host {
             match did {
                 Did::Ahead { slow } => self.kept_ahead(slow),
                 Did::Restored { key, result } => self.restored(&key, result),
-                Did::GoesOn => {}
+                Did::GoesOn | Did::Counted { .. } => {}
             }
         }
         // Asked for another one, its record is the old one's still.

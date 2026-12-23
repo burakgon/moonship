@@ -298,6 +298,20 @@ pub struct Told {
 pub struct Files {
     pub checkpoint: J,
     pub counts: Option<(u64, u64, u64)>,
+    /// Of a turn that rested in its middle, what to count that by: no
+    /// stretch has all it changed.
+    pub all: Option<All>,
+}
+
+/// The checkpoints a turn began and ended with, and when it began in
+/// seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct All {
+    pub before: String,
+    pub head: Option<String>,
+    pub after: String,
+    pub then: Option<String>,
+    pub began: u64,
 }
 
 /// Whether all that is known of `told` is kept by now: not while the last
@@ -391,11 +405,12 @@ impl<'a> Matched<'a> {
             }
         }
         // One too short to be seen at work belongs to a stretch right beside
-        // it that has no turn else.
+        // it that has no turn else, where that leaves all in their order.
         for t in left {
             let turn = &told.turns[t];
             let away = |k: usize| (stretches[k].from - turn.ended.unwrap_or(turn.began)).max(turn.began - end(k));
-            let nearest = (0..stretches.len()).filter(|&k| turns[k].is_empty() && away(k) <= NEAR).min_by(|&a, &b| away(a).total_cmp(&away(b)));
+            let free = |k: usize| turns[k].is_empty() && turns[..k].iter().flatten().all(|&other| other < t) && turns[k..].iter().flatten().all(|&other| other > t);
+            let nearest = (0..stretches.len()).filter(|&k| free(k) && away(k) <= NEAR).min_by(|&a, &b| away(a).total_cmp(&away(b)));
             if let Some(k) = nearest {
                 turns[k].push(t);
             }
@@ -472,7 +487,7 @@ impl<'a> Matched<'a> {
             }
         };
         let before = self.before(turn);
-        let mut counts = None;
+        let (mut counts, mut all) = (None, None);
         if self.here(first) && self.here(last) {
             let (began, ended) = (&self.stretches[first], &self.stretches[last]);
             if self.turns[first].first() == Some(&turn) {
@@ -489,14 +504,18 @@ impl<'a> Matched<'a> {
                 set("after", &ended.after);
                 set("then", &ended.then);
             }
-            if of.len() == 1 && self.turns[first].len() == 1 {
-                counts = began.counts;
+            if of.iter().all(|&k| self.turns[k].len() == 1) {
+                if of.len() == 1 {
+                    counts = began.counts;
+                } else if let (Some(before), Some(after)) = (&began.before, &ended.after) {
+                    all = Some(All { before: before.clone(), head: began.head.clone(), after: after.clone(), then: ended.then.clone(), began: (began.from / 1000.0) as u64 });
+                }
             }
         }
         if let Err(Some(why)) = before {
             checkpoint.set("why", why);
         }
-        Some(Files { checkpoint, counts })
+        Some(Files { checkpoint, counts, all })
     }
 }
 

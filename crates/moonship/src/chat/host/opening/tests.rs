@@ -429,19 +429,23 @@ fn a_copy_up_to_an_answer_is_told_in_parts() {
     assert!(read.host.talk.copy_part("r9", 0).is_err());
 }
 
+/// Work in conversation `session` from `from` to `to` that wrote `files`, as
+/// it is kept beside the Core.
+fn worked(lab: &Lab, session: &str, (from, to): (f64, f64), files: &[(&str, &str)]) -> Stretch {
+    let (repo, name) = (Repo::of(&lab.dir).unwrap(), kept::name("codex", session).unwrap());
+    let folder = std::fs::canonicalize(&lab.dir).unwrap().to_str().unwrap().to_owned();
+    let before = repo.take(&name, "before").unwrap();
+    files.iter().for_each(|(path, text)| lab.write(path, text));
+    let after = repo.take(&name, "after").unwrap();
+    let counts = Some((files.len() as u64, 1, 0));
+    Stretch { terminal: 7, folder, from, to: Some(to), before: Some(before.tree), head: before.head, after: Some(after.tree), then: after.head, counts, ..Stretch::default() }
+}
+
 /// A repository whose first turn made a file and whose second changed one,
 /// and the program that reads the conversation with what was kept of them
 /// beside the Core.
 fn with_files(lab: &Lab, session: &str) -> Read {
-    let (repo, name) = (Repo::of(&lab.dir).unwrap(), kept::name("codex", session).unwrap());
-    let folder = std::fs::canonicalize(&lab.dir).unwrap().to_str().unwrap().to_owned();
-    let worked = |at: f64, files: &[(&str, &str)]| {
-        let before = repo.take(&name, "before").unwrap();
-        files.iter().for_each(|(path, text)| lab.write(path, text));
-        let after = repo.take(&name, "after").unwrap();
-        let counts = Some((files.len() as u64, 1, 0));
-        Stretch { terminal: 7, folder: folder.clone(), from: at, to: Some(at), before: Some(before.tree), head: before.head, after: Some(after.tree), then: after.head, counts, ..Stretch::default() }
-    };
+    let worked = |at: f64, files: &[(&str, &str)]| worked(lab, session, (at, at), files);
     let stretches = vec![worked(1.0, &[("src/first.rs", "fn first() {}\n")]), worked(2.0, &[("src/a.rs", "fn a() { by the turn }\n")]), worked(3.0, &[])];
     kept::put("codex", session, stretches);
     read(session, lab.dir.to_str().unwrap(), &SAID)
@@ -450,6 +454,24 @@ fn with_files(lab: &Lab, session: &str) -> Read {
 /// What the turn's card says it changed.
 fn card(read: &Read, turn: &str) -> Option<f64> {
     read.host.talk.item(turn)?.num("files").filter(|files| *files > 0.0)
+}
+
+/// A turn that broke off and went on, as after an error, was at work twice.
+/// Its card says what it changed in all, once that is counted.
+#[test]
+fn a_turn_that_rested_in_its_middle_is_counted_as_one() {
+    let lab = Lab::new("there-rested");
+    let session = name("rested");
+    let first = worked(&lab, &session, (1_000.0, 4_000.0), &[("src/a.rs", "fn a() { once }\n")]);
+    let second = worked(&lab, &session, (6_000.0, 9_000.0), &[("src/a.rs", "fn a() { twice }\nfn b() {}\n"), ("src/c.rs", "fn c() {}\n")]);
+    kept::put("codex", &session, vec![first.clone(), second.clone()]);
+    let turn = r#"{"id":"t-1","kind":"turn","began":1000,"ms":8000,"end":"done"}"#;
+    let mut read = read(&session, lab.dir.to_str().unwrap(), &[SAID[0], turn, SAID[2]]);
+    read.files_done();
+    let turn = read.host.talk.item("t-1").unwrap();
+    assert_eq!((turn.num("files"), turn.num("add"), turn.num("del")), (Some(2.0), Some(3.0), Some(1.0)));
+    let tree = |key: &str| turn.get("checkpoint")?.str(key).map(str::to_owned);
+    assert_eq!((tree("before"), tree("base"), tree("after")), (first.before, None, second.after));
 }
 
 /// The files go back before the conversation is asked for, are put back
