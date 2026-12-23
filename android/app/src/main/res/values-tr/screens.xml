@@ -1,5 +1,5 @@
 <resources>
-    <string name="live_control_allowed">Görüntüleyerek başlayın. İzin varsa daha sonra kontrolü alın.</string>
+    <string name="live_control_allowed">Görüntüleyerek başlayın. İzin varsa daha sonra denetimi alın.</string>
     <string name="live_view_only">Yalnızca görüntüleme</string>
     <string name="live_need_direct">Moonship Direct ile eşleyin</string>
     <string name="live_need_direct_body">Paylaşılan bir ekranı veya tek bir pencereyi görmek için bu bilgisayarı Direct ile eşleyin.</string>

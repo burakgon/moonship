@@ -1,14 +1,14 @@
 <resources>
-    <string name="attach_file">Dosya seç</string>
-    <string name="attach_photo">Fotoğraf seç</string>
-    <string name="attach_paste">Görüntü yapıştır</string>
+    <string name="attach_file">Dosya Seç</string>
+    <string name="attach_photo">Fotoğraf Seç</string>
+    <string name="attach_paste">Görüntü Yapıştır</string>
     <string name="attach_drop">Buraya bir dosya da bırakabilirsiniz.</string>
     <string name="attach_review">Eki incele</string>
-    <string name="attach_upload">Yükle ve yolu ekle</string>
+    <string name="attach_upload">Yükle ve Yolu Ekle</string>
     <string name="attach_destination">%1$s bilgisayarına %2$s olarak yükle</string>
     <string name="attach_where">Dosya ~/.moonship-uploads klasöründe kalır. %1$s taslağına yalnızca tırnak içine alınmış yolu eklenir.</string>
     <string name="attach_oversize">En fazla 64 MB büyüklüğünde bir dosya seçin.</string>
     <string name="attach_long">Bu taslakta yeterince yer yok. Kısaltıp tekrar deneyin.</string>
-    <string name="attach_agent">Yolu ajan taslağına ekle</string>
+    <string name="attach_agent">Yolu Ajan Taslağına Ekle</string>
     <string name="attach_copy">Dosya yüklendi ancak yolu eklenmedi. Daha sonra incelemek için aşağıdan kopyalayın.</string>
 </resources>

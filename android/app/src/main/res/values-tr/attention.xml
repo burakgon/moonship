@@ -1,7 +1,4 @@
 <resources>
-    <string name="needs_reply">Yanıt bekliyor</string>
-    <string name="needs_input">Girdi bekliyor</string>
-    <string name="needs_approval">Onay bekliyor</string>
     <string name="needs_auth">Giriş gerekiyor</string>
     <string name="waiting_for_you">Sizi bekliyor</string>
     <string name="inferred">Tahmini</string>

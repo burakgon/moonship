@@ -10,9 +10,9 @@
     <string name="task_on">On</string>
     <string name="task_request">Says</string>
     <string name="task_permission">Permission</string>
-    <string name="task_new_workspace">New Workspace</string>
-    <string name="task_folder_itself">The Folder Itself</string>
-    <string name="task_one_conversation">One Conversation</string>
+    <string name="task_new_workspace">A New Workspace Each Run</string>
+    <string name="task_folder_itself">In the Folder Itself, Each Run</string>
+    <string name="task_one_conversation">One Conversation, a New Message Each Run</string>
     <string name="task_while">While it runs</string>
     <string name="task_if_still">If the Last Run Still Goes</string>
     <string name="task_if_skip">Skip This Run</string>

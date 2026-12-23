@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="list_done">Done</string>
+    <string name="list_mark_done">Mark as Done</string>
     <string name="list_mark_not_done">Mark as Not Done</string>
     <string name="list_wake">Wake Now</string>
     <string name="list_mute">Mute Notifications</string>
@@ -36,6 +37,6 @@
     <string name="snooze_until">Until a Time…</string>
     <string name="snooze_at">Snooze</string>
     <string name="list_muted_mark">Notifications muted</string>
-    <string name="space_plan">Waits for its plan</string>
+    <string name="space_plan">Waiting for its plan</string>
     <string name="space_plan_needs">Its plan stopped it, needs you</string>
 </resources>

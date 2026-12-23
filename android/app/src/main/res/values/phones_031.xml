@@ -2,12 +2,13 @@
 <resources>
     <!-- The places, the list's head and More. -->
     <string name="tab_agents">Agents</string>
-    <string name="tab_inbox">Inbox</string>
+    <string name="tab_inbox">Notifications</string>
     <string name="tab_tasks">Tasks</string>
+    <string name="tasks_title">Scheduled Tasks</string>
     <string name="list_all_computers">All Computers</string>
     <string name="add_computer_menu">Add a Computer…</string>
     <string name="more_places">Places</string>
-    <string name="more_pulls">Pull requests</string>
+    <string name="more_pulls">Pull Requests</string>
     <string name="more_needs_you">%1$d needs you</string>
     <string name="more_projects">Projects</string>
     <string name="more_rename">Rename…</string>
@@ -29,7 +30,7 @@
     <!-- A workspace's head and its tabs' sheet (0.31). -->
     <string name="tabs_pull_number">Pull Request #%1$d</string>
     <!-- The keys over the keyboard (0.31). -->
-    <string name="key_attach">Attach a picture, a file or words</string>
+    <string name="key_attach">Attach a Picture, a File or Words</string>
     <string name="terminal_backtab">Shift-Tab</string>
     <string name="panel_about">About</string>
     <!-- Changes on the phone (0.31). -->
@@ -39,30 +40,25 @@
     <string name="git_file_changed">Changed</string>
     <string name="git_update_there">Update Moonship on that computer to do this here.</string>
     <!-- A pull request on the phone (0.31). -->
-    <string name="pull_the_agent">the agent</string>
     <string name="pull_tab_conversation">Conversation</string>
     <string name="pull_tab_files">Files %1$d</string>
     <string name="pull_tab_checks">Checks %1$d</string>
     <string name="pull_tab_checks_failed">Checks %1$d failed</string>
     <string name="pull_tab_commits">Commits %1$d</string>
     <string name="pull_tab_commits_plain">Commits</string>
-    <string name="pull_ask_news">Ask %1$s about what is new</string>
-    <string name="pull_ask_fix">Ask %1$s to fix the check</string>
-    <string name="pull_ask_answer">Ask %1$s to answer</string>
-    <string name="pull_ask_conflicts">Ask %1$s to resolve the conflicts</string>
     <string name="pull_merge_waits">Checks fail. Merge is possible once they pass.</string>
     <string name="pull_comment_whole">Comment on the pull request…</string>
     <string name="pull_comment_send">Comment</string>
     <string name="pull_reading">Reading…</string>
     <string name="pull_viewed_of">%1$d of %2$d viewed</string>
-    <string name="pull_hide_viewed">Hide viewed</string>
-    <string name="pull_show_viewed">Show viewed</string>
+    <string name="pull_hide_viewed">Hide Viewed</string>
+    <string name="pull_show_viewed">Show Viewed</string>
     <string name="pull_changed_since">Changed since you viewed it</string>
     <string name="pull_review">Review</string>
     <string name="pull_review_approve">Approve</string>
     <string name="pull_review_comment">Comment</string>
     <string name="pull_review_changes">Request Changes</string>
-    <string name="pull_request_review">Request review</string>
+    <string name="pull_request_review">Request Review</string>
     <string name="pull_ready">Ready for Review</string>
     <string name="pull_to_draft">Convert to Draft</string>
     <string name="pull_edit">Edit…</string>
@@ -75,13 +71,13 @@
     <string name="pull_edit_body">Description</string>
     <string name="pull_review_needs">What should change</string>
     <string name="pull_review_words">What you say with it, if anything</string>
-    <string name="pull_request_send">Ask for a review</string>
-    <string name="pull_review_send">Send review</string>
+    <string name="pull_request_send">Ask for a Review</string>
+    <string name="pull_review_send">Send Review</string>
     <string name="pull_line_about">Your comment opens under the line of this file in the pull request, on its new side.</string>
     <string name="pull_line_number">Line</string>
     <string name="pull_line_words">Comment on this line</string>
-    <string name="pull_line_add">Add to review</string>
-    <string name="pull_line_now">Comment now</string>
+    <string name="pull_line_add">Add to Review</string>
+    <string name="pull_line_now">Comment Now</string>
     <string name="pull_line_n">line %1$d</string>
     <string name="pull_reply_hint">Reply…</string>
     <string name="pull_reply">Reply</string>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shows_everything">Her Şey</string>
+    <string name="shows_everything">Tüm Adımlar</string>
     <string name="shows_hide">Sorunsuz Olanları Gizle</string>
     <string name="shows_messages">Yalnızca Mesajlar</string>
     <plurals name="chat_steps">
@@ -41,7 +41,7 @@
     <string name="queue_resume">Sürdür</string>
     <string name="queue_up">Yukarı Taşı</string>
     <string name="queue_down">Aşağı Taşı</string>
-    <string name="queue_remove">Kaldır</string>
+    <string name="queue_remove">Gönderme</string>
 
     <string name="access_ask">Düzenlemeden Önce Sor</string>
     <string name="access_edits">Düzenlemeleri Kabul Et</string>
@@ -82,7 +82,7 @@
     <string name="rewind_no_checkpoint">Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı. Kontrol noktası için klasörün bir Git deposunda olması gerekir.</string>
     <string name="rewind_keep">Dosyaları Koru</string>
     <string name="rewind_files">Dosyaları da Geri Al</string>
-    <string name="takeback_more">Buradan devam et</string>
+    <string name="takeback_more">Buradan Devam Et</string>
     <string name="fork_here">Buradan Fork’la</string>
     <string name="fork_conversation">Konuşmayı Fork’la</string>
     <string name="continue_with">Başka Bir Ajanla Sürdür…</string>

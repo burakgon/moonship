@@ -19,11 +19,6 @@
     <string name="task_runs_with_follows">%1$s. Şu an ajanının kendi programında sürüyor ve görev oraya mesaj ekleyemez: konuşmayı orada sohbet olarak sürdürün.</string>
     <string name="task_runs_with_full">%1$s; şu an: %2$s: görevin sözleri sorulmadan çalışır.</string>
     <string name="task_runs_with_now">%1$s; şu an: %2$s.</string>
-    <string name="task_may_plan">Önce Planla</string>
-    <string name="task_may_ask">Önce Sor</string>
-    <string name="task_may_edits">Düzenlemeleri Kabul Et</string>
-    <string name="task_may_auto">Otomatik</string>
-    <string name="task_may_full">Tam Erişim</string>
     <string name="task_may_plan_about">Okur ve planlar; hiçbir şeyi değiştirmez.</string>
     <string name="task_may_ask_about">Okur; bir dosyayı düzenlemeden ya da bir komut çalıştırmadan önce size sorar ve çalıştırma sizi bekler.</string>
     <string name="task_may_edits_about">Klasöründeki dosyaları sormadan düzenler; bir komut çalıştırmadan önce size sorar.</string>
@@ -95,6 +90,5 @@
         <item quantity="other">%d saat</item>
     </plurals>
 
-    <string name="task_full_access">Tam erişim</string>
     <string name="task_plan_reached">Ajanı sınırına ulaştı (%1$s); bu bir başarısızlık değil: %2$s.</string>
 </resources>

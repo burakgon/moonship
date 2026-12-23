@@ -1,5 +1,5 @@
 <resources>
-    <string name="open_folder_here">Klasör aç…</string>
+    <string name="open_folder_here">Klasör Aç…</string>
     <string name="space_working">Çalışıyor</string>
     <string name="space_done">Bitti</string>
     <string name="space_failed">Başarısız</string>

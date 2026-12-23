@@ -1,9 +1,9 @@
 <resources>
-    <string name="events_history">Connection history</string>
+    <string name="events_history">Connection History</string>
     <string name="events_elapsed">Time since each event</string>
     <string name="events_empty">No interruptions or checks yet.</string>
     <string name="events_private">The last 16 events stay in memory until you disconnect. No names, addresses or terminal text are recorded.</string>
-    <string name="events_copy">Copy diagnostics</string>
+    <string name="events_copy">Copy Diagnostics</string>
     <string name="events_copy_hint">Includes the app version, connection events and performance measurements. Names, addresses and terminal contents are excluded.</string>
     <string name="events_copied">Diagnostics copied</string>
     <string name="events_age">%1$d s ago</string>

@@ -4,7 +4,7 @@
     <string name="alternate_explainer">Başka bir ağdan da bu bilgisayara ulaşın. Aynı hesap ve bağlantı noktası için Tailscale IP adresi veya yerel bilgisayar adı gibi ikinci bir adres ekleyin.</string>
     <string name="alternate_ssh">Moonship kaydetmeden önce kayıtlı SSH anahtarını doğrular. Bu kontrolde giriş bilgileriniz gönderilmez.</string>
     <string name="alternate_direct">Moonship bu adreste mevcut Direct eşleşmenizi doğrular. Şu anki bağlantınız açık kalır.</string>
-    <string name="alternate_verify">Doğrula ve kaydet</string>
-    <string name="alternate_remove">Alternatif adresi kaldır</string>
+    <string name="alternate_verify">Doğrula ve Kaydet</string>
+    <string name="alternate_remove">Alternatif Adresi Kaldır</string>
     <string name="alternate_untrusted">Bu adres kayıtlı kimliği doğrulayamadı. Bilgisayarınızdaki adresi kontrol edin.</string>
 </resources>

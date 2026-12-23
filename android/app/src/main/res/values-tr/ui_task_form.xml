@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="task_make">Görevi Oluştur</string>
     <string name="task_form_back">Daha önce yazdıklarınız bıraktığınız gibi duruyor. Silmek için çarpıya basın.</string>
     <string name="task_form_discard">Yazdıklarınız silinsin mi?</string>
     <string name="task_never">Bir daha çalışmaz</string>

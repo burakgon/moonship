@@ -4,5 +4,5 @@
     <string name="pair_saved_key">İlk adrese ulaşılamazsa bu adresi yalnızca kayıtlı sunucu anahtarıyla dene.</string>
     <string name="pair_saved_mismatch">%1$s için kayıtlı SSH kimliği farklı. Değişiklik yapmadan önce sunucu anahtarını bilgisayarda doğrulayın.</string>
     <string name="pair_saved_changed">Kayıtlı bilgisayar değişti. Adresleri tekrar kontrol edin.</string>
-    <string name="pair_open_known">Bilgisayarı aç</string>
+    <string name="pair_open_known">Bilgisayarı Aç</string>
 </resources>

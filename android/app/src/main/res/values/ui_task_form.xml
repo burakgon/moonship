@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The form a scheduled task is made or changed in: how it goes, and what it asks before. -->
-    <string name="task_make">Make Task</string>
     <string name="task_form_back">What you wrote before is back, as you left it. The cross discards it.</string>
     <string name="task_form_discard">Discard what you wrote?</string>
     <string name="task_never">It does not run again</string>

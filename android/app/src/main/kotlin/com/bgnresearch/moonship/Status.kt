@@ -7,10 +7,10 @@ import com.bgnresearch.moonship.bridge.Facts
 internal val Facts.labelResource: Int?
     get() = when {
         exitStatus != null -> R.string.exited
-        status == "blocked" && kind == "permission" -> R.string.needs_approval
+        status == "blocked" && kind == "permission" -> R.string.list_approval
         status == "blocked" && kind == "auth" -> R.string.needs_auth
-        openAsyncQuestions > 0 -> R.string.needs_input
-        status == "blocked" && kind == "question" -> R.string.needs_reply
+        openAsyncQuestions > 0 -> R.string.list_answer
+        status == "blocked" && kind == "question" -> R.string.list_answer
         status == "blocked" -> R.string.waiting_for_you
         status == "working" -> R.string.working
         status == "done" -> R.string.finished

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="chat_to_end">Go to the end</string>
+    <string name="chat_to_end">Jump to Latest</string>
     <string name="chat_worked">Worked for %1$s</string>
     <string name="chat_worked_plain">Worked</string>
     <string name="chat_opened">Open</string>
@@ -72,7 +72,6 @@
     <string name="chat_locked">It can\'t change while it works.</string>
     <string name="chat_send_waiting">Send</string>
     <string name="chat_try_again">Try Again</string>
-    <string name="chat_let_go">Let It Go</string>
     <string name="chat_waits">Waits for the connection</string>
     <string name="chat_sending">Sending…</string>
     <string name="chat_allow_title">Allow this?</string>
@@ -92,7 +91,7 @@
     <string name="chat_picture">Picture, %1$s</string>
     <string name="chat_picture_loaded">Loaded</string>
     <string name="chat_fullness">%1$s of %2$s tokens · %3$d%%</string>
-    <string name="chat_copy_command">Copy command</string>
+    <string name="chat_copy_command">Copy Command</string>
     <string name="chat_picture_place">%1$d of %2$d</string>
     <string name="chat_picture_broken">This picture can’t be shown.</string>
     <string name="chat_file_elsewhere">This file is not in the project.</string>
@@ -101,9 +100,4 @@
         <item quantity="other">%d more pictures</item>
     </plurals>
     <!-- A chat's mode in one word, where its whole words do not fit beside the model's chip. -->
-    <string name="chat_mode_ask">Ask</string>
-    <string name="chat_mode_edit">Edit</string>
-    <string name="chat_mode_plan">Plan</string>
-    <string name="chat_mode_auto">Auto</string>
-    <string name="chat_mode_bypass">Bypass</string>
 </resources>

@@ -5,20 +5,20 @@
     </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program ended with status %1$d</string>
-    <string name="terminal_find">Find in terminal</string>
-    <string name="pin">Pin</string>
-    <string name="terminal_prompt_prev">Previous prompt</string>
-    <string name="terminal_prompt_next">Next prompt</string>
-    <string name="terminal_top">Scroll to top</string>
-    <string name="terminal_live">Back to live</string>
-    <string name="terminal_page_up">Page up</string>
-    <string name="terminal_page_down">Page down</string>
+    <string name="terminal_find">Find in Terminal</string>
+    <string name="pin">Pin to Top</string>
+    <string name="terminal_prompt_prev">Previous Prompt</string>
+    <string name="terminal_prompt_next">Next Prompt</string>
+    <string name="terminal_top">Scroll to Top</string>
+    <string name="terminal_live">Back to Live</string>
+    <string name="terminal_page_up">Page Up</string>
+    <string name="terminal_page_down">Page Down</string>
     <string name="terminal_link_unavailable">No compatible app could open this address.</string>
-    <string name="terminal_keyboard_hide">Hide keyboard</string>
-    <string name="terminal_up">Up arrow</string>
-    <string name="terminal_down">Down arrow</string>
-    <string name="terminal_left">Left arrow</string>
-    <string name="terminal_right">Right arrow</string>
+    <string name="terminal_keyboard_hide">Hide Keyboard</string>
+    <string name="terminal_up">Up Arrow</string>
+    <string name="terminal_down">Down Arrow</string>
+    <string name="terminal_left">Left Arrow</string>
+    <string name="terminal_right">Right Arrow</string>
     <string name="terminal_erase">Backspace</string>
     <string name="terminal_enter">Return</string>
     <string name="terminal_tab">Tab</string>
@@ -30,8 +30,8 @@
     <string name="paste_hidden">Hidden characters appear as ⟨U+…⟩. The terminal filters out some controls.</string>
     <string name="paste_length" tools:ignore="PluralsCandidate">Scroll to review the full text (%1$,d bytes).</string>
     <string name="paste_end">End of text</string>
-    <string name="compose_insert">Insert without Return</string>
-    <string name="compose_discard">Discard draft</string>
+    <string name="compose_insert">Insert Without Return</string>
+    <string name="compose_discard">Discard Draft</string>
     <string name="split_drag">Resize split</string>
     <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>
 </resources>

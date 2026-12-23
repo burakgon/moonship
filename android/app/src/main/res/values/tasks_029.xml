@@ -20,11 +20,6 @@
     <string name="task_runs_with_follows">%1$s. It goes on in its agent\'s own program now, where a task cannot add a message: go on with it as a chat there.</string>
     <string name="task_runs_with_full">%1$s; now: %2$s: the task\'s words run without asking.</string>
     <string name="task_runs_with_now">%1$s; now: %2$s.</string>
-    <string name="task_may_plan">Plan First</string>
-    <string name="task_may_ask">Ask First</string>
-    <string name="task_may_edits">Accept Edits</string>
-    <string name="task_may_auto">Auto</string>
-    <string name="task_may_full">Full Access</string>
     <string name="task_may_plan_about">Reads and plans; changes nothing.</string>
     <string name="task_may_ask_about">Reads; asks you before it edits a file or runs a command, and the run waits for you.</string>
     <string name="task_may_edits_about">Edits files in its folder without asking; asks you before it runs a command.</string>
@@ -98,6 +93,5 @@
         <item quantity="other">%d hours</item>
     </plurals>
 
-    <string name="task_full_access">Full access</string>
     <string name="task_plan_reached">Its agent reached its %1$s, which is no failure: %2$s.</string>
 </resources>

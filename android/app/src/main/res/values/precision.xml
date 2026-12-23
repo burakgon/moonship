@@ -1,7 +1,7 @@
 <resources>
-    <string name="markup_precision">Mark by pixel coordinates</string>
+    <string name="markup_precision">Mark by Pixel Coordinates</string>
     <string name="markup_origin">Enter coordinates from the top left. X ranges from 0 to %1$d. Y ranges from 0 to %2$d.</string>
     <string name="markup_point">Start</string>
     <string name="markup_destination">End</string>
-    <string name="markup_draw">Place mark</string>
+    <string name="markup_draw">Place Mark</string>
 </resources>

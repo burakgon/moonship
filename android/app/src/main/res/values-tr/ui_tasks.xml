@@ -10,9 +10,9 @@
     <string name="task_on">Açık</string>
     <string name="task_request">İstek</string>
     <string name="task_permission">İzin</string>
-    <string name="task_new_workspace">Yeni Çalışma Alanı</string>
-    <string name="task_folder_itself">Klasörün Kendisi</string>
-    <string name="task_one_conversation">Tek Konuşma</string>
+    <string name="task_new_workspace">Her Çalıştırmada Yeni Bir Çalışma Alanı</string>
+    <string name="task_folder_itself">Her Çalıştırmada Klasörün Kendisinde</string>
+    <string name="task_one_conversation">Tek Konuşma, Her Çalıştırmada Yeni Bir Mesaj</string>
     <string name="task_while">Çalışırken</string>
     <string name="task_if_still">Önceki Sürüyorsa</string>
     <string name="task_if_skip">Bu Seferi Atla</string>

@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hand_copied">No agent is open in this workspace: the text is copied, to paste where you want it.</string>
+    <string name="hand_agent">Hand to an Agent</string>
+    <string name="hand_claude">Hand to Claude Code</string>
+    <string name="hand_codex">Hand to Codex</string>
+    <string name="hand_opencode">Hand to OpenCode</string>
+    <string name="hand_pi">Hand to Pi</string>
+    <string name="hand_antigravity">Hand to Antigravity</string>
+    <string name="pull_fix_check">Ask an Agent to Fix the Check</string>
+    <string name="pull_fix_checks">Ask an Agent to Fix the Checks</string>
     <string name="actions_title">Actions</string>
     <string name="actions_broken">.moonship/actions.json cannot be read: its actions are left out until it is corrected.</string>
     <string name="action_running">Running</string>

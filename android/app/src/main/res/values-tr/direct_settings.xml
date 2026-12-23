@@ -8,9 +8,9 @@
     <string name="direct_address">Direct adresi (isteğe bağlı)</string>
     <string name="direct_address_error">Bağlantı noktası veya URL ön eki olmadan bir bilgisayar adı ya da IP adresi girin.</string>
     <string name="direct_address_note">Kayıtlı adresleri kullanmak için boş bırakın veya Direct için bir yerel ağ, VPN ya da Tailscale adresi girin.</string>
-    <string name="direct_test">Direct bağlantısını dene</string>
+    <string name="direct_test">Direct’i Denetle</string>
     <string name="direct_response">%1$s, %2$s içinde yanıt verdi</string>
-    <string name="direct_apply">Uygula ve bağlan</string>
+    <string name="direct_apply">Uygula ve Bağlan</string>
     <string name="direct_apply_note">Moonship, çalışan terminalden ayrılmadan önce yeni bağlantıyı doğrular.</string>
     <string name="direct_ports">Yalnızca Direct’e geçmeden önce etkin SSH yönlendirmelerini ve yerel SSH önizlemelerini kapatın.</string>
     <string name="direct_changed">Bilgisayar veya etkin oturumu değişti. Açık terminalinizi kontrol edip tekrar deneyin.</string>

@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="open_folder_here">Open folder…</string>
+    <string name="open_folder_here">Open Folder…</string>
     <string name="space_working">Working</string>
     <string name="space_done">Done</string>
     <string name="space_failed">Failed</string>

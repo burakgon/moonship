@@ -5,20 +5,20 @@
     </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program %1$d durum koduyla sona erdi</string>
-    <string name="terminal_find">Terminalde bul</string>
-    <string name="pin">Sabitle</string>
-    <string name="terminal_prompt_prev">Önceki komut istemi</string>
-    <string name="terminal_prompt_next">Sonraki komut istemi</string>
-    <string name="terminal_top">Başa git</string>
-    <string name="terminal_live">Canlı ekrana dön</string>
-    <string name="terminal_page_up">Sayfa yukarı</string>
-    <string name="terminal_page_down">Sayfa aşağı</string>
+    <string name="terminal_find">Terminalde Bul</string>
+    <string name="pin">En Üste Sabitle</string>
+    <string name="terminal_prompt_prev">Önceki Komut İstemi</string>
+    <string name="terminal_prompt_next">Sonraki Komut İstemi</string>
+    <string name="terminal_top">Başa Git</string>
+    <string name="terminal_live">Canlı Ekrana Dön</string>
+    <string name="terminal_page_up">Sayfa Yukarı</string>
+    <string name="terminal_page_down">Sayfa Aşağı</string>
     <string name="terminal_link_unavailable">Bu adresi açabilecek uyumlu bir uygulama bulunamadı.</string>
-    <string name="terminal_keyboard_hide">Klavyeyi gizle</string>
-    <string name="terminal_up">Yukarı ok</string>
-    <string name="terminal_down">Aşağı ok</string>
-    <string name="terminal_left">Sol ok</string>
-    <string name="terminal_right">Sağ ok</string>
+    <string name="terminal_keyboard_hide">Klavyeyi Gizle</string>
+    <string name="terminal_up">Yukarı Ok</string>
+    <string name="terminal_down">Aşağı Ok</string>
+    <string name="terminal_left">Sol Ok</string>
+    <string name="terminal_right">Sağ Ok</string>
     <string name="terminal_erase">Geri sil</string>
     <string name="terminal_enter">Enter</string>
     <string name="terminal_tab">Sekme</string>
@@ -30,8 +30,8 @@
     <string name="paste_hidden">Gizli karakterler ⟨U+…⟩ biçiminde gösterilir. Terminal bazı denetim karakterlerini atlar.</string>
     <string name="paste_length">Metnin tamamını incelemek için kaydırın (%1$,d bayt).</string>
     <string name="paste_end">Metnin sonu</string>
-    <string name="compose_insert">Enter tuşuna basmadan ekle</string>
-    <string name="compose_discard">Taslağı sil</string>
+    <string name="compose_insert">Enter Tuşuna Basmadan Ekle</string>
+    <string name="compose_discard">Taslağı Sil</string>
     <string name="split_drag">Bölme boyutunu değiştir</string>
     <string name="keeper_warning">Yazmadan önce yeni çalışma alanını kontrol edin. Önceki terminaller artık bulunmayabilir.</string>
 </resources>

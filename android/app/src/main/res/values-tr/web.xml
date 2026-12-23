@@ -13,14 +13,14 @@
     <string name="web_terminal_links">Bu terminaldeki bağlantılar</string>
     <string name="web_recent">Son açılanlar</string>
     <string name="web_forward">İleri</string>
-    <string name="web_new">Yeni sekme</string>
+    <string name="web_new">Yeni Sekme</string>
     <string name="web_tabs">Sekmeler</string>
-    <string name="web_reopen">Kapatılan sekmeyi aç</string>
-    <string name="web_close">Sekmeyi kapat</string>
-    <string name="web_find">Sayfada bul</string>
-    <string name="web_desktop">Masaüstü sitesi</string>
-    <string name="web_back">Çalışma alanına dön</string>
-    <string name="web_menu">Sayfa seçenekleri</string>
+    <string name="web_reopen">Kapatılan Sekmeyi Aç</string>
+    <string name="web_close">Sekmeyi Kapat</string>
+    <string name="web_find">Sayfada Bul</string>
+    <string name="web_desktop">Masaüstü Sitesi</string>
+    <string name="web_back">Çalışma Alanına Dön</string>
+    <string name="web_menu">Sayfa Seçenekleri</string>
     <string name="web_preview">Önizlemeyi aç</string>
     <string name="web_review">Hedefi inceleyin</string>
     <string name="web_tunnel">Moonship bu bilgisayarda seçtiğiniz porta bağlanır. Bağlantıyı sonlandırmak için sekmeyi kapatın.</string>
@@ -28,9 +28,9 @@
     <string name="web_wait">Aynı bilgisayara yeniden bağlanılması bekleniyor…</string>
     <string name="web_exposed">Yerel port açıkken bu Android cihazındaki diğer uygulamalar da kullanabilir. Yalnızca güvendiğiniz servisleri yönlendirin.</string>
     <string name="web_apps">Geliştirme sunucuları</string>
-    <string name="web_forwarding">Port yönlendirme</string>
+    <string name="web_forwarding">Port Yönlendirme</string>
     <string name="web_drag">Tarayıcı denetimlerini taşı</string>
     <string name="web_share">Paylaş</string>
-    <string name="web_markup">İşaretle ve gönder…</string>
+    <string name="web_markup">İşaretle ve Gönder…</string>
     <string name="web_address_or_port">Adres veya port</string>
 </resources>

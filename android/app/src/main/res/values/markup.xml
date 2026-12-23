@@ -1,13 +1,13 @@
 <resources>
-    <string name="markup_capture">Capture and mark up</string>
+    <string name="markup_capture">Capture and Mark Up</string>
     <string name="markup_image">Page screenshot</string>
     <string name="markup_pen">Pen</string>
     <string name="markup_box">Box</string>
     <string name="markup_arrow">Arrow</string>
-    <string name="markup_pin">Numbered pin</string>
+    <string name="markup_pin">Numbered Pin</string>
     <string name="markup_cover">Cover</string>
-    <string name="markup_note">Add a note</string>
-    <string name="markup_edit">Edit note</string>
+    <string name="markup_note">Add a Note</string>
+    <string name="markup_edit">Edit Note</string>
     <string name="markup_red">Red</string>
     <string name="markup_yellow">Yellow</string>
     <string name="markup_green">Green</string>
@@ -28,7 +28,7 @@
     <string name="media_review_info">Check the preview for private information. This copy will be shared as shown.</string>
     <string name="media_upload_info">Check the preview for private information. This copy will be saved in ~/.moonship-uploads on this computer.</string>
     <string name="media_upload_done">Preview uploaded</string>
-    <string name="media_copy_path">Copy file path</string>
+    <string name="media_copy_path">Copy File Path</string>
     <string name="media_insert_note">Paste the path without pressing Enter in terminal #%1$d.</string>
     <string name="media_uncertain">The upload couldn’t be confirmed. Check the private folder before trying again.</string>
 </resources>

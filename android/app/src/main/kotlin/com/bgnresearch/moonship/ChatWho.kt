@@ -40,14 +40,14 @@ import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
 import java.util.Locale
 
-/** An older chat's own mode in one word: "Ask" for "Ask before edits". None where the mode is the agent's own or short already. */
+/** An older chat's own mode in one word: "Asks" for "Ask before edits". None where the mode is the agent's own or short already. */
 internal object ChatModeWord {
     fun short(english: String): Int? = when (english) {
-        "Ask before edits" -> R.string.chat_mode_ask
-        "Edit automatically", "Edit without asking", "Accept edits" -> R.string.chat_mode_edit
-        "Plan first", "Plan mode" -> R.string.chat_mode_plan
-        "Auto mode" -> R.string.chat_mode_auto
-        "Bypass permissions" -> R.string.chat_mode_bypass
+        "Ask before edits" -> R.string.who_asks_word
+        "Edit automatically", "Edit without asking", "Accept edits" -> R.string.who_edits_word
+        "Plan first", "Plan mode" -> R.string.who_plan
+        "Auto mode" -> R.string.who_auto
+        "Bypass permissions", "Full access" -> R.string.who_full
         else -> null
     }
 }
@@ -153,19 +153,14 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
     val access = Access.of(chat)
     if (access != null) group {
         val planning = access.plan?.second == true
-        fun way(id: String, kind: String) = item(t(when (kind) {
-            "ask" -> R.string.who_ask
-            "edits" -> R.string.who_edits
-            "auto" -> R.string.who_auto
-            else -> R.string.who_full
-        }), tag = "access-$kind", chosen = kind == access.current && !planning, enabled = !access.locked, mark = { AccessDot(kind) }) {
+        fun way(id: String, kind: String) = item(t(Access.words(kind)), tag = "access-$kind", chosen = kind == access.current && !planning, enabled = !access.locked, mark = { AccessDot(kind) }) {
             if (kind == "full" && access.current != kind) give(id) else room.option("mode", id)
         }
         // Plan stands after what still asks and before what decides alone.
         val (asks, alone) = access.choices.partition { it.second == "ask" || it.second == "edits" }
         for ((id, kind) in asks) way(id, kind)
         access.plan?.let { (id) ->
-            item(t(R.string.who_plan), tag = "access-plan", chosen = planning, enabled = !access.locked, mark = { AccessDot("ask") }) { room.option("mode", id) }
+            item(t(R.string.access_plan), tag = "access-plan", chosen = planning, enabled = !access.locked, mark = { AccessDot("ask") }) { room.option("mode", id) }
         }
         for ((id, kind) in alone) way(id, kind)
         if (access.locked) item(t(R.string.chat_locked), enabled = false) {}

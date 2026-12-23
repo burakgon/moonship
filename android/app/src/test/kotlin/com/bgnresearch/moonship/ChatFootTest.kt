@@ -322,7 +322,7 @@ class ChatFootTest {
         // A chat of before that says it in its own words, and an agent's own mode.
         val own = JSONObject().put("id", "mode").put("name", "Mode").put("value", "x").put("choices", JSONArray(listOf(JSONObject().put("id", "x").put("name", "x"))))
         fun plain(shown: String) = modeWord(state(JSONObject().put("options", JSONArray(listOf(own.put("shown", shown))))))
-        assertEquals(R.string.chat_mode_ask to "Ask before edits", plain("Ask before edits"))
+        assertEquals(R.string.who_asks_word to "Ask before edits", plain("Ask before edits"))
         assertEquals(null to "Read only", plain("Read only"))
         assertEquals(null to "", modeWord(state(JSONObject())))
     }
@@ -366,10 +366,11 @@ class ChatFootTest {
     }
 
     @Test fun aChatsModeHasOneShortWordWhereItsWholeWordsDoNotFit() {
-        assertEquals("Ask", english(ChatModeWord.short("Ask before edits")!!, emptyArray()))
-        assertEquals("Sor", turkish(ChatModeWord.short("Ask before edits")!!, emptyArray()))
-        assertEquals("Edit", english(ChatModeWord.short("Accept edits")!!, emptyArray()))
-        assertEquals("Atla", turkish(ChatModeWord.short("Bypass permissions")!!, emptyArray()))
+        assertEquals("Asks", english(ChatModeWord.short("Ask before edits")!!, emptyArray()))
+        assertEquals("Sorar", turkish(ChatModeWord.short("Ask before edits")!!, emptyArray()))
+        assertEquals("Edits", english(ChatModeWord.short("Accept edits")!!, emptyArray()))
+        assertEquals("Full", english(ChatModeWord.short("Bypass permissions")!!, emptyArray()))
+        assertEquals("Tam Erişim", turkish(ChatModeWord.short("Bypass permissions")!!, emptyArray()))
         // The agent's own words, and those short already, have none.
         assertNull(ChatModeWord.short("Default"))
         assertNull(ChatModeWord.short("Plan"))

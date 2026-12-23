@@ -33,13 +33,11 @@
     <string name="foot_no_files">The workspace’s files could not be read.</string>
 
     <!-- Who answers, and what it may do unasked: in a menu, and in one word beside its mark. -->
-    <string name="who_ask">Ask</string>
-    <string name="who_edits">Accept Edits</string>
     <string name="who_plan">Plan</string>
     <string name="who_auto">Auto</string>
-    <string name="who_full">Full Access</string>
     <string name="who_asks_word">Asks</string>
     <string name="who_edits_word">Edits</string>
+    <string name="who_full">Full</string>
     <string name="who_may">What It May Do</string>
     <string name="who_may_more">What It May Do…</string>
     <string name="who_give_full">Give %1$s Full Access?</string>

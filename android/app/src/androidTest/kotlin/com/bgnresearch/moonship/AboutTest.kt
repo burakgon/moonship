@@ -128,7 +128,7 @@ internal class AboutTest {
         about(*ALL) { full() }
         says("about-agent", "Claude Code")
         says("about-model", "Opus 5.6 · High")
-        says("about-mode", text(R.string.who_ask))
+        says("about-mode", text(R.string.access_ask))
         says("about-folder", "/orbit")
         says("about-context", "38K / 200K tokens")
         says("about-context", "19%")

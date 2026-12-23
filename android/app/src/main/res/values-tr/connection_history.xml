@@ -1,9 +1,9 @@
 <resources>
-    <string name="events_history">Bağlantı geçmişi</string>
+    <string name="events_history">Bağlantı Geçmişi</string>
     <string name="events_elapsed">Olayların üzerinden geçen süre</string>
     <string name="events_empty">Henüz kesinti veya bağlantı denetimi yok.</string>
     <string name="events_private">Son 16 olay, bağlantıyı kesene kadar bellekte kalır. Adlar, adresler ve terminal metni kaydedilmez.</string>
-    <string name="events_copy">Tanı bilgilerini kopyala</string>
+    <string name="events_copy">Tanı Bilgilerini Kopyala</string>
     <string name="events_copy_hint">Uygulama sürümünü, bağlantı olaylarını ve performans ölçümlerini içerir. Adlar, adresler ve terminal içeriği yer almaz.</string>
     <string name="events_copied">Tanı bilgileri kopyalandı</string>
     <string name="events_age">%1$d sn önce</string>

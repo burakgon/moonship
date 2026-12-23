@@ -6,7 +6,7 @@
     <string name="release_computer">Update Moonship on the computer to 0.17 for new workspaces with a task and for the next step in Changes.</string>
     <string name="release_github">GitHub release notes</string>
     <string name="release_github_hint">Compare with the latest GitHub release before updating.</string>
-    <string name="release_preview">Preview release notes</string>
+    <string name="release_preview">Preview Release Notes</string>
     <string name="release_open">Open on GitHub</string>
     <string name="release_loading">Reading release notes from GitHub…</string>
     <string name="release_failed">Couldn’t load or verify the notes. Check your connection or open the release on GitHub.</string>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="chat_to_end">Sona git</string>
+    <string name="chat_to_end">En Yeniye Git</string>
     <string name="chat_worked">%1$s çalıştı</string>
     <string name="chat_worked_plain">Çalıştı</string>
     <string name="chat_opened">Açık</string>
@@ -71,8 +71,7 @@
     <string name="chat_send">Gönder</string>
     <string name="chat_locked">Çalışırken değişemez.</string>
     <string name="chat_send_waiting">Gönder</string>
-    <string name="chat_try_again">Yeniden Dene</string>
-    <string name="chat_let_go">Vazgeç</string>
+    <string name="chat_try_again">Tekrar Dene</string>
     <string name="chat_waits">Bağlantıyı bekliyor</string>
     <string name="chat_sending">Gönderiliyor…</string>
     <string name="chat_allow_title">İzin verilsin mi?</string>
@@ -92,7 +91,7 @@
     <string name="chat_picture">Resim, %1$s</string>
     <string name="chat_picture_loaded">Yüklendi</string>
     <string name="chat_fullness">%1$s / %2$s token · %%%3$d</string>
-    <string name="chat_copy_command">Komutu kopyala</string>
+    <string name="chat_copy_command">Komutu Kopyala</string>
     <string name="chat_picture_place">%1$d / %2$d</string>
     <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
     <string name="chat_file_elsewhere">Bu dosya projede değil.</string>
@@ -101,9 +100,4 @@
         <item quantity="other">%d resim daha</item>
     </plurals>
     <!-- A chat's mode in one word, where its whole words do not fit beside the model's chip. -->
-    <string name="chat_mode_ask">Sor</string>
-    <string name="chat_mode_edit">Düzenle</string>
-    <string name="chat_mode_plan">Plan</string>
-    <string name="chat_mode_auto">Otomatik</string>
-    <string name="chat_mode_bypass">Atla</string>
 </resources>

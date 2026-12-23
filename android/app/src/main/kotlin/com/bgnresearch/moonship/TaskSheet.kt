@@ -284,7 +284,7 @@ private fun ColumnScope.FormPage(fleet: Fleet, form: TaskForm, go: (() -> Unit) 
     val new = form.id == null
     val inside = form.inside
     val ready = form.host.schedule.able
-    val make = t(if (new) R.string.task_make else R.string.save)
+    val save = t(R.string.save)
     val focus = LocalFocusManager.current
     BackHandler(inside != null) { form.inside = null }
     Row(Modifier.fillMaxWidth().heightIn(min = if (shortWindow()) Measure.target else Measure.head).padding(horizontal = 4.dp),
@@ -304,7 +304,7 @@ private fun ColumnScope.FormPage(fleet: Fleet, form: TaskForm, go: (() -> Unit) 
             null -> if (new) R.string.task_new else R.string.task_edit_title
         }
         NameText(t(title), Modifier.weight(1f).padding(horizontal = 4.dp).semantics { heading() }, style = Type.title, maxLines = 2)
-        if (inside == null) RoundTarget(G.Check, make, if (ready) Brand.blue else Plane.field, if (ready) Brand.onBlue else ink.text, Modifier, "task-save", ready,
+        if (inside == null) RoundTarget(G.Check, save, if (ready) Brand.blue else Plane.field, if (ready) Brand.onBlue else ink.text, Modifier, "task-save", ready,
             chosen = null, busy = draft.going) {
             // What it lacks is written next.
             if (draft.form().lack == null) focus.clearFocus()
@@ -329,7 +329,7 @@ private fun ColumnScope.FormPage(fleet: Fleet, form: TaskForm, go: (() -> Unit) 
         AskBeside(t(if (new) R.string.task_form_discard else R.string.kit_discard_title), listOf(discard), { form.asked = null }, "task-discard-ask")
     }
     if (draft.why == TaskWhy.Never) {
-        val yes = Reply(make, "task-never-yes", danger = false) { form.save(sure = true) }
+        val yes = Reply(save, "task-never-yes", danger = false) { form.save(sure = true) }
         AskBeside(t(R.string.task_never), listOf(yes), { if (draft.why == TaskWhy.Never) draft.why = null }, "task-never", listOf(t(R.string.task_never_about)))
     }
 }

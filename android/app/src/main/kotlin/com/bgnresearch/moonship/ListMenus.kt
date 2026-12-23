@@ -17,7 +17,7 @@ private fun MenuRows.markRows(page: ListPage, host: Computer, row: ListRow?, put
     val mark = board.mark(row)
     val archive = row.workspace?.takeIf { put != ListMark.Put.Archived }
     if (put == null) return trio {
-        item(t(R.string.list_done), G.CircleCheck, "row-done") { board.done(row) }
+        item(t(R.string.list_mark_done), G.CircleCheck, "row-done") { board.done(row) }
         more(t(R.string.home_snooze), G.Moon, "row-snooze") { snoozeRows(page, host, row) }
         if (archive != null) item(t(R.string.home_archive), G.Archive, "row-archive") { board.archive(archive) }
     }

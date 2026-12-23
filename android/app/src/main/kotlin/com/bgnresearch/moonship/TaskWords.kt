@@ -217,8 +217,8 @@ internal class TaskTold(
         ).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
-    /** A mode of a conversation, by the name a task has for it. */
-    private fun mode(name: String) = if (name == "Ask Before Edits") words(R.string.task_may_ask) else say(name)
+    /** A mode of a conversation, which the computer tells by the name it has here. */
+    private fun mode(name: String) = if (name == "Ask Before Edits") words(R.string.access_ask) else say(name)
 
     /** Why a run ended as it did. One its agent's plan stopped names the limit and the plan's line, each said on its own: "Its agent reached its 5-hour limit, which is no
      * failure: Goes on at 14:00." */
@@ -299,18 +299,18 @@ internal fun nowLine(now: JSONObject?): Pair<String, Color> {
         now.opt("open") != true -> t(R.string.task_runs_with_closed, runs) to ink.muted
         now.optBoolean("follows") -> t(R.string.task_runs_with_follows, runs) to ink.warning
         now.text("access") == "full" -> t(R.string.task_runs_with_full, runs,
-            now.text("mode", 100).takeIf { it.isNotEmpty() }?.let(::visibleText) ?: t(R.string.task_full_access)) to ink.warning
+            now.text("mode", 100).takeIf { it.isNotEmpty() }?.let(::visibleText) ?: t(R.string.access_full)) to ink.warning
         else -> listOf(now.text("mode", 100), now.text("model", 100)).filter { it.isNotEmpty() }.map(::visibleText)
             .let { has -> if (has.isEmpty()) runs to ink.muted else t(R.string.task_runs_with_now, runs, has.joinToString(", ")) to ink.text }
     }
 }
 
 internal fun mayWords(may: String) = when (may) {
-    "plan" -> R.string.task_may_plan to R.string.task_may_plan_about
-    "edits" -> R.string.task_may_edits to R.string.task_may_edits_about
-    "auto" -> R.string.task_may_auto to R.string.task_may_auto_about
-    "full" -> R.string.task_may_full to R.string.task_may_full_about
-    else -> R.string.task_may_ask to R.string.task_may_ask_about
+    "plan" -> R.string.access_plan to R.string.task_may_plan_about
+    "edits" -> R.string.access_edits to R.string.task_may_edits_about
+    "auto" -> R.string.access_auto to R.string.task_may_auto_about
+    "full" -> R.string.access_full to R.string.task_may_full_about
+    else -> R.string.access_ask to R.string.task_may_ask_about
 }
 
 /** What a profile with a home or a program of its own leaves to them, in the caution colour; none for one without. */

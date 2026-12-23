@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatState
 
-/** What the agent may do, in the same words for every agent (0.29, talk/access.rs): Ask First, Accept Edits, Auto and Full
+/** What the agent may do, in the same words for every agent (0.29, talk/access.rs): Ask Before Edits, Accept Edits, Auto and Full
  * Access, only those it has, each with its line; Plan First a switch beside them. None where its modes say no access. */
 internal class Access(
     /** The mode's choices of an access kind, in Moonship's order: id, kind, its line. */

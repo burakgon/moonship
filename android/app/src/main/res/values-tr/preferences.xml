@@ -3,14 +3,14 @@
     <string name="theme_system">Sistem</string>
     <string name="theme_dark">Koyu</string>
     <string name="theme_light">Açık</string>
-    <string name="theme_oled">OLED siyah</string>
-    <string name="text_size">Yazı boyutu</string>
-    <string name="keep_keyboard">Bölme geçişlerinde klavyeyi koru</string>
-    <string name="haptics">Dokunma geri bildirimi</string>
-    <string name="app_lock">Moonship’i kilitle</string>
+    <string name="theme_oled">OLED Siyah</string>
+    <string name="text_size">Yazı Boyutu</string>
+    <string name="keep_keyboard">Bölme Geçişlerinde Klavyeyi Koru</string>
+    <string name="haptics">Dokunma Geri Bildirimi</string>
+    <string name="app_lock">Moonship’i Kilitle</string>
     <string name="app_lock_hint">Uygulamaya döndüğünüzde biyometri veya ekran kilidinizle açın.</string>
     <string name="about">Hakkında</string>
-    <string name="licenses">Açık kaynak lisansları</string>
-    <string name="alerts">Uyarılar</string>
-    <string name="alerts_hint">Bir ajan sizi beklediğinde ya da işi bittiğinde kısa bir ses. Uyarılar Moonship açıkken ya da son birkaç dakikada açıkken gelir.</string>
+    <string name="licenses">Açık Kaynak Lisansları</string>
+    <string name="alerts">Bildirimler</string>
+    <string name="alerts_hint">Bir ajan sizi beklediğinde ya da işi bittiğinde kısa bir ses: Moonship açıkken ve ondan sonra birkaç dakika.</string>
 </resources>

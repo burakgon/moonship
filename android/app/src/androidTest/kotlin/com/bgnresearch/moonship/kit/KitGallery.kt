@@ -68,7 +68,7 @@ internal object KitGallery {
         "ask-more" to { AskBeside(say("Close “Waiting”?", "“Waiting” kapatılsın mı?"),
             listOf(Answer(say("Close Tab", "Sekmeyi Kapat"), "close") {}, Answer(say("Close with Its Helpers", "Yardımcılarıyla Birlikte Kapat"), "close-all") {}), {},
             lines = listOf(say("Claude Code is working. It has 2 helpers.", "Claude Code çalışıyor. 2 yardımcısı var."))) },
-        "make" to { MakeSheet(say("New Task", "Yeni Görev"), say("Make Task", "Görevi Oluştur"), {}, {}, foot = { FormFoot() }) { Form() } },
+        "make" to { MakeSheet(say("New Task", "Yeni Görev"), say("Save", "Kaydet"), {}, {}, foot = { FormFoot() }) { Form() } },
         "make-off" to { MakeSheet(say("New Issue", "Yeni Issue"), say("Create", "Oluştur"), {}, {}, ready = false) { Form(rows = 2) } },
         "make-busy" to { MakeSheet(say("New Pull Request", "Yeni Pull Request"), say("Create", "Oluştur"), {}, {}, busy = true) { Form(rows = 4) } },
     )

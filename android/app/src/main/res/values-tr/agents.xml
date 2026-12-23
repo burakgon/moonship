@@ -14,9 +14,9 @@
     <string name="agent_uncertain">Mesajın ulaştığı doğrulanamadı. Tekrar denemeden önce yazışmayı kontrol edin.</string>
     <string name="agent_send">Gönder</string>
     <string name="agent_reply">Yanıtla</string>
-    <string name="agent_expand_table">Tabloyu aç</string>
-    <string name="agent_copy_table">Tabloyu kopyala</string>
+    <string name="agent_expand_table">Tabloyu Aç</string>
+    <string name="agent_copy_table">Tabloyu Kopyala</string>
     <string name="agent_code">Kod</string>
-    <string name="agent_copy_code">Kodu kopyala</string>
+    <string name="agent_copy_code">Kodu Kopyala</string>
     <string name="agent_attach">Bağlam ekle</string>
 </resources>

@@ -137,7 +137,7 @@ class TaskWordsTest {
         assertEquals("Run Now · 2 files changed" to "Şimdi Çalıştır · 2 dosya değişti", says { about(json("""{"how":"now","end":"done","files":2}""")) })
         assertEquals("Caught up · 1 file changed" to "Telafi edildi · 1 dosya değişti", says { about(json("""{"how":"late","end":"done","files":1}""")) })
         // A mode is called as the form calls it.
-        assertEquals("Ran with Ask First, Opus 5.5" to "Önce Sor, Opus 5.5 ile çalıştı", says { about(json("""{"end":"done","met":"Ask Before Edits, Opus 5.5"}""")) })
+        assertEquals("Ran with Ask Before Edits, Opus 5.5" to "Düzenlemeden Önce Sor, Opus 5.5 ile çalıştı", says { about(json("""{"end":"done","met":"Ask Before Edits, Opus 5.5"}""")) })
         // The reason of a check can have more than a line, and the limit of a plan is the engine's word.
         assertEquals("Its check ended with 2: first second", english.about(json("""{"end":"skipped","why":"Its check ended with 2: first\n  second\n"}""")))
         assertEquals("Its agent reached its 5-hour limit, which is no failure: Goes on at 14:00." to

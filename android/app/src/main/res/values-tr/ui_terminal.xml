@@ -7,8 +7,8 @@
     <string name="keys_keyboard_show">Klavyeyi Göster</string>
     <string name="keys_keyboard_hide">Klavyeyi Gizle</string>
     <string name="keys_history">Terminal geçmişi</string>
-    <string name="keys_page_before">Önceki sayfa</string>
-    <string name="keys_page_after">Sonraki sayfa</string>
+    <string name="keys_page_before">Önceki Sayfa</string>
+    <string name="keys_page_after">Sonraki Sayfa</string>
     <string name="keys_live">Canlı</string>
     <plurals name="keys_lines_back">
         <item quantity="one">%1$d satır geride</item>

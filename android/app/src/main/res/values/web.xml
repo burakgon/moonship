@@ -13,14 +13,14 @@
     <string name="web_terminal_links">Links from this terminal</string>
     <string name="web_recent">Recently opened</string>
     <string name="web_forward">Forward</string>
-    <string name="web_new">New tab</string>
+    <string name="web_new">New Tab</string>
     <string name="web_tabs">Tabs</string>
-    <string name="web_reopen">Reopen closed tab</string>
-    <string name="web_close">Close tab</string>
-    <string name="web_find">Find on page</string>
-    <string name="web_desktop">Desktop site</string>
-    <string name="web_back">Back to workspace</string>
-    <string name="web_menu">Page options</string>
+    <string name="web_reopen">Reopen Closed Tab</string>
+    <string name="web_close">Close Tab</string>
+    <string name="web_find">Find in Page</string>
+    <string name="web_desktop">Desktop Site</string>
+    <string name="web_back">Back to Workspace</string>
+    <string name="web_menu">Page Options</string>
     <string name="web_preview">Open preview</string>
     <string name="web_review">Review the destination</string>
     <string name="web_tunnel">Moonship connects to the selected port on this computer. Close the tab to end the connection.</string>
@@ -28,9 +28,9 @@
     <string name="web_wait">Waiting for the same computer to reconnect…</string>
     <string name="web_exposed">Other apps on this Android device can use the local port while it is open. Only forward a service you trust.</string>
     <string name="web_apps">Development servers</string>
-    <string name="web_forwarding">Port forwarding</string>
+    <string name="web_forwarding">Port Forwarding</string>
     <string name="web_drag">Move browser controls</string>
     <string name="web_share">Share</string>
-    <string name="web_markup">Mark up and send…</string>
+    <string name="web_markup">Mark Up and Send…</string>
     <string name="web_address_or_port">Address or port</string>
 </resources>

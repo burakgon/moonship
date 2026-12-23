@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- How much of the work a chat shows (0.29) -->
-    <string name="shows_everything">Everything</string>
+    <string name="shows_everything">All Steps</string>
     <string name="shows_hide">Hide What Worked</string>
-    <string name="shows_messages">Only Messages</string>
+    <string name="shows_messages">Messages Only</string>
     <plurals name="chat_steps">
         <item quantity="one">%d step</item>
         <item quantity="other">%d steps</item>
@@ -44,7 +44,7 @@
     <string name="queue_resume">Resume</string>
     <string name="queue_up">Move Up</string>
     <string name="queue_down">Move Down</string>
-    <string name="queue_remove">Remove</string>
+    <string name="queue_remove">Don’t Send</string>
 
     <!-- What the agent may do -->
     <string name="access_ask">Ask Before Edits</string>
@@ -88,7 +88,7 @@
     <string name="rewind_no_checkpoint">The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository.</string>
     <string name="rewind_keep">Keep the Files</string>
     <string name="rewind_files">Take the Files Back Too</string>
-    <string name="takeback_more">Go on from here</string>
+    <string name="takeback_more">Go On from Here</string>
     <string name="fork_here">Fork from Here</string>
     <string name="fork_conversation">Fork Conversation</string>
     <string name="continue_with">Continue with Another Agent…</string>

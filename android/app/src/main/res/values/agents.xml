@@ -14,9 +14,9 @@
     <string name="agent_uncertain">Delivery is unconfirmed. Check the conversation before trying again.</string>
     <string name="agent_send">Send</string>
     <string name="agent_reply">Reply</string>
-    <string name="agent_expand_table">Open table</string>
-    <string name="agent_copy_table">Copy table</string>
+    <string name="agent_expand_table">Open Table</string>
+    <string name="agent_copy_table">Copy Table</string>
     <string name="agent_code">Code</string>
-    <string name="agent_copy_code">Copy code</string>
+    <string name="agent_copy_code">Copy Code</string>
     <string name="agent_attach">Add context</string>
 </resources>

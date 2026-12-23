@@ -181,8 +181,8 @@ private fun NoNews(shown: List<Computer>, lone: Computer?, away: Set<String>, aw
     val old = here.firstOrNull()?.let { t(R.string.inbox_update, visibleText(it.profile.name)) }
     PlaceState(if (place == PlaceState.Offline) PlaceState.Empty else place, visibleText(lone?.profile?.name.orEmpty()), tag = "inbox-place",
         retry = { lone?.board?.noticeBook?.tryAgain() }, failed = t(R.string.inbox_no_answer, visibleText(lone?.profile?.name.orEmpty())),
-        old = PlaceWords(none, old, icon = G.Inbox),
-        empty = if (place == PlaceState.Offline && lone != null) awayWords(lone, back) else PlaceWords(none, t(R.string.inbox_about), icon = G.Inbox))
+        old = PlaceWords(none, old, icon = G.Bell),
+        empty = if (place == PlaceState.Offline && lone != null) awayWords(lone, back) else PlaceWords(none, t(R.string.inbox_about), icon = G.Bell))
 }
 
 /** What stands between the person and one of the computers of a list: it is [away], or it did not answer; and what to do about it. [place] is what its tags begin with,

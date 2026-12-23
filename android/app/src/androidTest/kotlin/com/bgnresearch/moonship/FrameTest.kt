@@ -591,7 +591,7 @@ internal class FrameTest : Tour() {
                 waitFor("the app in $language", 15_000) {
                     ui.activity.resources.configuration.let { it.locales[0].language == language && it.fontScale == 2f }
                 }
-                for ((width, height) in listOf(360 to 840, 669 to 951)) {
+                for ((width, height) in listOf(320 to 747, 360 to 840, 669 to 951)) {
                     unfold(width, height)
                     wait("tab-bar")
                     shot("frame-largest-$language-$width", 400)

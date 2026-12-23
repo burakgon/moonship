@@ -49,8 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bgnresearch.moonship.bridge.AgentProgram
-import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.foot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -167,11 +165,10 @@ private fun Stands(fleet: Fleet, page: PullPage, pull: JSONObject) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(14.dp)).background(ink.card).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(said(sentence), color = ink.text, fontSize = 15.sp, lineHeight = 20.sp)
-        val agent = agentOf(page.host, page.ws)
-        if (conflicts && state == "open") Action(t(R.string.pull_ask_conflicts, agent), Modifier.testTag("pull-hand-conflicts"), G.Bot, secondary = true) {
+        if (conflicts && state == "open") Action(t(R.string.changes_hand), Modifier.testTag("pull-hand-conflicts"), G.Bot, secondary = true) {
             page.hand(fleet, "conflicts")
         }
-        if (checks == "failing" && state == "open") Action(t(R.string.pull_ask_fix, agent), Modifier.testTag("pull-hand-checks-top"), G.Bot, secondary = true) {
+        if (checks == "failing" && state == "open") Action(t(fixWords(pull)), Modifier.testTag("pull-hand-checks-top"), G.Bot, secondary = true) {
             page.hand(fleet, "checks")
         }
         // Merge stands at the top, dimmed with its reason over it while something holds it.
@@ -295,8 +292,8 @@ private fun FailedLog(log: JSONObject) {
     }
 }
 
-/** A review thread (0.31): its file and line, what each said, a field to answer in, Reply, Resolve and Ask the agent to
- * answer, in words. */
+/** A review thread (0.31): its file and line, what each said, a field to answer in, Reply, Resolve and the way to hand
+ * it to an agent, in words. */
 @Composable
 private fun ThreadCard(fleet: Fleet, page: PullPage, thread: JSONObject) {
     val id = thread.text("id", 200)
@@ -315,15 +312,14 @@ private fun ThreadCard(fleet: Fleet, page: PullPage, thread: JSONObject) {
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (write && typed.isNotBlank()) TextButton({ page.reply(id, typed) }, Modifier.testTag("thread-reply"), enabled = !page.busy) { Text(t(R.string.pull_reply)) }
             if (write) TextButton({ page.resolve(id) }, Modifier.testTag("thread-resolve"), enabled = !page.busy) { Text(t(R.string.pull_resolve_thread)) }
-            TextButton({ page.hand(fleet, "thread", id) }, Modifier.testTag("thread-hand")) { Text(t(R.string.pull_ask_answer, agentOf(page.host, page.ws))) }
+            TextButton({ page.hand(fleet, "thread", id) }, Modifier.testTag("thread-hand")) { Text(t(handsTo(page.host.agentsIn(page.ws)))) }
         }
     }
 }
 
-/** The name of the agent of a workspace, for "Ask Claude Code to …": the agent in its tabs, else "the agent". */
-@Composable
-private fun agentOf(host: Computer, ws: WorkspaceInfo): String =
-    ws.terminals.firstNotNullOfOrNull { id -> host.sessions[id]?.facts?.let { AgentProgram.told(it.app, it.program) } }?.label ?: t(R.string.pull_the_agent)
+/** Asks for the check that fails to be mended, or for all of them. */
+private fun fixWords(pull: JSONObject): Int =
+    if ((pull.opt("checks") as? JSONArray).objects(200).count { it.text("state") == "failing" } == 1) R.string.pull_fix_check else R.string.pull_fix_checks
 
 /** Conversation, Files 4, Checks 1 failed, Commits 3. */
 @Composable
@@ -367,7 +363,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationTab(fleet
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(ink.layer).padding(12.dp)) {
             if (page.untold.isNotEmpty()) Text(said(page.untold), color = ink.text, fontSize = 14.5.sp, lineHeight = 19.sp)
             if (page.outside > 0) Text(pluralStringResource(R.plurals.pull_outside, page.outside.toInt().coerceAtMost(9999), page.outside.toInt().coerceAtMost(9999)), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp)
-            TextButton({ page.hand(fleet, "news") }, Modifier.testTag("pull-hand-news")) { Text(t(R.string.pull_ask_news, agentOf(page.host, page.ws))) }
+            TextButton({ page.hand(fleet, "news") }, Modifier.testTag("pull-hand-news")) { Text(t(handsTo(page.host.agentsIn(page.ws)))) }
         }
     }
     val threads = (pull.opt("threads") as? JSONArray).objects(200).filter { !it.optBoolean("resolved") }
@@ -436,7 +432,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.checksTab(fleet: Flee
     }
     for ((at, check) in checks.withIndex()) item("check/$at") { CheckRow(page, check) }
     if (checks.any { it.text("state") == "failing" }) item("hand-checks") {
-        TextButton({ page.hand(fleet, "checks") }, Modifier.testTag("pull-hand-checks")) { Text(t(R.string.pull_ask_fix, agentOf(page.host, page.ws))) }
+        TextButton({ page.hand(fleet, "checks") }, Modifier.testTag("pull-hand-checks")) { Text(t(fixWords(pull))) }
     }
 }
 

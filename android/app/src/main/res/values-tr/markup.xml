@@ -1,13 +1,13 @@
 <resources>
-    <string name="markup_capture">Görüntü al ve işaretle</string>
+    <string name="markup_capture">Görüntü Al ve İşaretle</string>
     <string name="markup_image">Sayfa görüntüsü</string>
     <string name="markup_pen">Kalem</string>
     <string name="markup_box">Çerçeve</string>
     <string name="markup_arrow">Ok</string>
-    <string name="markup_pin">Numaralı işaret</string>
+    <string name="markup_pin">Numaralı İşaret</string>
     <string name="markup_cover">Gizle</string>
-    <string name="markup_note">Not ekle</string>
-    <string name="markup_edit">Notu düzenle</string>
+    <string name="markup_note">Not Ekle</string>
+    <string name="markup_edit">Notu Düzenle</string>
     <string name="markup_red">Kırmızı</string>
     <string name="markup_yellow">Sarı</string>
     <string name="markup_green">Yeşil</string>
@@ -28,7 +28,7 @@
     <string name="media_review_info">Önizlemede özel bilgi olup olmadığını kontrol edin. Bu kopya göründüğü gibi paylaşılacak.</string>
     <string name="media_upload_info">Önizlemede özel bilgi olup olmadığını kontrol edin. Bu kopya bilgisayardaki ~/.moonship-uploads klasörüne kaydedilecek.</string>
     <string name="media_upload_done">Önizleme yüklendi</string>
-    <string name="media_copy_path">Dosya yolunu kopyala</string>
+    <string name="media_copy_path">Dosya Yolunu Kopyala</string>
     <string name="media_insert_note">Yol, Enter’a basılmadan #%1$d numaralı terminale yapıştırılacak.</string>
     <string name="media_uncertain">Yükleme doğrulanamadı. Yeniden denemeden önce özel klasörü kontrol edin.</string>
 </resources>

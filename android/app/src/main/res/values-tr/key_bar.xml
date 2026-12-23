@@ -1,13 +1,13 @@
 <resources>
-    <string name="bar_title">Tuş çubuğu</string>
+    <string name="bar_title">Tuş Çubuğu</string>
     <string name="bar_hint">Tuşları ve sıralarını seç.</string>
-    <string name="bar_side_left">Sol taraf</string>
-    <string name="bar_side_right">Sağ taraf</string>
+    <string name="bar_side_left">Sol Taraf</string>
+    <string name="bar_side_right">Sağ Taraf</string>
     <string name="bar_split">Katlanır ekranlarda iki tarafı birbirinden bağımsız kaydırabilirsiniz. Diğer ekranlarda tuşlar birlikte kayar.</string>
-    <string name="bar_order">Tuşları sırala</string>
+    <string name="bar_order">Tuşları Sırala</string>
     <string name="bar_order_hint">Sırayı değiştirmek için tutamacı sürükleyin veya okları kullanın.</string>
-    <string name="bar_move_earlier">%1$s tuşunu öne taşı</string>
-    <string name="bar_move_later">%1$s tuşunu arkaya taşı</string>
+    <string name="bar_move_earlier">%1$s Tuşunu Öne Taşı</string>
+    <string name="bar_move_later">%1$s Tuşunu Arkaya Taşı</string>
     <string name="bar_choose">Tuş ekle veya kaldır</string>
     <string name="bar_choose_hint">Tuşu buraya eklemek, diğer taraftan taşımak veya gizlemek için dokunun. Her tarafta en az bir tuş bırakın.</string>
     <string name="bar_selected">Bu tarafta</string>
@@ -19,15 +19,15 @@
     <string name="bar_characters">Karakterler</string>
     <string name="bar_functions">İşlev tuşları</string>
     <string name="bar_tools">Araçlar</string>
-    <string name="bar_reset">Tuş düzenini sıfırla</string>
+    <string name="bar_reset">Tuş Düzenini Sıfırla</string>
     <string name="bar_reset_body">İki taraftaki tuşlar ilk düzene dönsün mü?</string>
-    <string name="bar_shift">Üst karakter</string>
+    <string name="bar_shift">Üst Karakter</string>
     <string name="bar_alt">Alt</string>
     <string name="bar_super">Süper</string>
     <string name="bar_insert">Ekle</string>
-    <string name="bar_delete">İleri sil</string>
-    <string name="bar_home">Satır başı</string>
-    <string name="bar_end">Satır sonu</string>
+    <string name="bar_delete">İleri Sil</string>
+    <string name="bar_home">Satır Başı</string>
+    <string name="bar_end">Satır Sonu</string>
     <string name="bar_space">Boşluk</string>
     <string name="bar_control_letter">Kontrol %1$s</string>
     <string name="bar_locked">Kilitli</string>
@@ -35,7 +35,7 @@
     <string name="bar_disabled">Kapalı</string>
     <string name="bar_lock">Değiştirici tuşu kilitle</string>
     <string name="bar_lock_hint">Değiştirici tuşu kilitlemek için iki kez dokunun. Kapatmak için yeniden dokunun.</string>
-    <string name="arrow_keys">Ok tuşları</string>
+    <string name="arrow_keys">Ok Tuşları</string>
     <string name="arrow_keys_open">Ayrı ok tuşlarını göster</string>
     <string name="arrow_keys_close">Tuş çubuğunu göster</string>
 </resources>

@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hand_copied">Bu çalışma alanında açık ajan yok: metin kopyalandı, istediğiniz yere yapıştırabilirsiniz.</string>
+    <string name="hand_agent">Ajana Ver</string>
+    <string name="hand_claude">Claude Code’a Ver</string>
+    <string name="hand_codex">Codex’e Ver</string>
+    <string name="hand_opencode">OpenCode’a Ver</string>
+    <string name="hand_pi">Pi’ye Ver</string>
+    <string name="hand_antigravity">Antigravity’ye Ver</string>
+    <string name="pull_fix_check">Başarısız Denetimi Ajana Ver</string>
+    <string name="pull_fix_checks">Başarısız Denetimleri Ajana Ver</string>
     <string name="actions_title">Eylemler</string>
     <string name="actions_broken">.moonship/actions.json okunamıyor: düzeltilene kadar eylemleri dışarıda kalır.</string>
     <string name="action_running">Çalışıyor</string>

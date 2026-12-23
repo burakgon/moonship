@@ -6,8 +6,8 @@
     <string name="release_computer">Görevle başlayan yeni çalışma alanları ve Değişiklikler’deki sonraki adım için bilgisayardaki Moonship’i 0.17’ye güncelleyin.</string>
     <string name="release_github">GitHub sürüm notları</string>
     <string name="release_github_hint">Güncellemeden önce GitHub’daki son sürümle karşılaştırın.</string>
-    <string name="release_preview">Sürüm notlarını önizle</string>
-    <string name="release_open">GitHub’da aç</string>
+    <string name="release_preview">Sürüm Notlarını Önizle</string>
+    <string name="release_open">GitHub’da Aç</string>
     <string name="release_loading">GitHub’dan sürüm notları alınıyor…</string>
     <string name="release_failed">Sürüm notları alınamadı veya doğrulanamadı. Bağlantınızı kontrol edin ya da sürümü GitHub’da açın.</string>
     <string name="release_source">İndirmeler Mac ve Linux içindir. Mobil uygulamaların kaynak kodu da bu sürüme dahildir.</string>

@@ -14,6 +14,22 @@ internal fun Computer.wordsOf(error: Exception): String =
         ?.let { if (it == "Unknown Projects command.") app.getString(R.string.git_update_there) else it }
         ?: app.getString(error.failure().message())
 
+/** The agents that work in a workspace, one for each of their tabs; none for one that is not known by its name. */
+internal fun Computer.agentsIn(ws: WorkspaceInfo): List<AgentProgram?> =
+    ws.terminals.mapNotNull(sessions::get).filter { !it.closing && !it.ended }.map { it.id to AgentProgram.told(it.facts.app, it.facts.program) }
+        .filter { (id, agent) -> agent != null || id in sidebar.chats || id in sidebar.talks }.map { it.second }
+
+/** "Hand to Claude Code": who gets the words, where one agent works there; "an Agent" where several do, or none. Each name has a sentence of its own, as Turkish
+ * bends it. */
+internal fun handsTo(agents: List<AgentProgram?>): Int = when (agents.singleOrNull()) {
+    AgentProgram.Claude -> R.string.hand_claude
+    AgentProgram.Codex -> R.string.hand_codex
+    AgentProgram.OpenCode -> R.string.hand_opencode
+    AgentProgram.Pi -> R.string.hand_pi
+    AgentProgram.Antigravity -> R.string.hand_antigravity
+    null -> R.string.hand_agent
+}
+
 /** What a press hands an agent goes into the field of the workspace's agent, to be read before it is sent: a chat's field
  * (after what is written there), or its prompt in a Terminal without Return. Where that takes nothing now, or would run each line
  * as it comes, it waits in the field over its keys. Where no agent is, it is copied. */

@@ -209,7 +209,7 @@ private fun UnsentMessage(room: ChatRoom, outgoing: Outgoing) {
             item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { writing.recall(outgoing) }
             if (outgoing.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "unsent-copy") { context.copy(outgoing.text) }
         }
-        group { item(t(R.string.chat_let_go), G.Trash, "unsent-drop", danger = true) { writing.forget(outgoing) } }
+        group { item(t(R.string.queue_remove), G.Trash, "unsent-drop", danger = true) { writing.forget(outgoing) } }
     })) {
         when {
             why != null -> {

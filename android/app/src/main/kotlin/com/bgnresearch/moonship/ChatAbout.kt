@@ -320,17 +320,11 @@ internal fun modelWords(chat: ChatState?): String {
     return listOf(model, chat?.option("effort")?.shown.orEmpty()).filter { it.isNotEmpty() }.map { said(it) }.joinToString(" · ")
 }
 
-/** What the agent does unasked, in the words of the field's menu: "Plan" while it plans first. A mode of the agent's own by its name. */
+/** What the agent does unasked, as the field's menu names it: "Plan First" while it plans. A mode of the agent's own by its name. */
 @Composable
 internal fun modeName(chat: ChatState?): String? {
     val access = Access.of(chat)
-    val word = if (access?.plan?.second == true) R.string.who_plan else when (access?.current) {
-        null -> null
-        "ask" -> R.string.who_ask
-        "edits" -> R.string.who_edits
-        "auto" -> R.string.who_auto
-        else -> R.string.who_full
-    }
+    val word = if (access?.plan?.second == true) R.string.access_plan else access?.current?.let(Access::words)
     return if (word != null) t(word) else chat?.option("mode")?.shown?.ifEmpty { null }?.let { said(it) }
 }
 

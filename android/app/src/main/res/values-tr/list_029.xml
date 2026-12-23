@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="list_done">Bitti</string>
+    <string name="list_mark_done">Bitti Olarak İşaretle</string>
     <string name="list_mark_not_done">Bitmedi Olarak İşaretle</string>
     <string name="list_wake">Şimdi Uyandır</string>
     <string name="list_mute">Bildirimleri Sustur</string>

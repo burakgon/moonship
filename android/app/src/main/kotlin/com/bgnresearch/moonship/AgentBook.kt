@@ -239,7 +239,7 @@ internal val Turn.statusLabel: Int
         Turn.State.Failed -> R.string.agent_failed
         Turn.State.Cancelled -> R.string.agent_stopped
         Turn.State.Queued -> R.string.agent_queued
-        Turn.State.NeedsInput -> R.string.needs_reply
+        Turn.State.NeedsInput -> R.string.list_answer
         Turn.State.Paused -> R.string.paused
         Turn.State.Clarified -> R.string.agent_clarified
         Turn.State.Stopping -> R.string.agent_stopping
