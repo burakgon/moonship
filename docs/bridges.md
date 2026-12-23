@@ -114,11 +114,12 @@ the window. A development server may need to be told to accept the address.
 ## Hear with another computer
 
 Your words can be heard by another of your computers, with the Whisper models
-downloaded there and the keys of the services kept there. Choose **Another
-computer** under **Who Hears Your Words** in Settings › Voice, then the
-computer and one of its models or services. **Download a Model on studio**
-downloads one there, with how far it has come, and a key that computer lacks
-can be given to it from here; it is kept there as its own keys are.
+downloaded there and the keys of the services kept there. Choose the computer
+in the menu of **Heard by** in Settings › Voice, then one of its models or
+services. **Another computer**, under **Advanced** there, has the same menu
+for all of them. **Download a Model on studio** downloads one there, with how
+far it has come, and a key that computer lacks can be given to it from here; it
+is kept there as its own keys are.
 
 While you talk, this computer records and sends the sound over the connection
 it already has, about 64 KB a second; the other one hears it and sends the

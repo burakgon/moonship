@@ -439,8 +439,12 @@ Copying the cookies of the sites the user ticks from another browser of the Mac 
 Where the elements the user pointed at in a page wait, each with its note, until they go into an Agent's field.
 
 **Talk**:
-Saying words instead of typing them, heard on the Mac alone: Start Talking, or the Talk key. The words stand where the user was typing, and in a Terminal they never end with a Return (ADR-0040).
+Saying words instead of typing them: Start Talking, or the Talk key. The words stand where the user was typing, and in a Terminal they never end with a Return (ADR-0040).
 _Avoid_: dictation (but for macOS's own setting), voice input, speech-to-text
+
+**Heard by**:
+Who hears what the user says as they **Talk**: this computer, by the Mac's own recognizer or a Whisper model, another of their computers, a service with their key, or their own server (ADR-0047).
+_Avoid_: speech provider, engine, recognizer (but for the Mac's own)
 
 **Your words**:
 The user's list of names and words that **Talk** is told to expect.

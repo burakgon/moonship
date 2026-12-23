@@ -158,19 +158,21 @@ The cup is always in the bar, lit with **Kept awake** while it holds, struck thr
 
 Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone beside Send, and talk: the words stand in a chat's field, the **New Work** page or a Terminal, for you to read and send. In a Terminal Moonship never presses Return for you.
 
-**Who Hears Your Words**, in Settings › Voice, is one list. Each row says where your words go:
+Settings › Voice shows five rows: **Talk instead of typing**, **Heard by**, **Talk key**, **Language** and **Microphone**. Models, keys and the finer settings stand under **Advanced**, where Search in Settings finds each of them too. **Heard by** is who hears your words, in one menu:
 
-| Who hears | Where |
+| Heard by | Where your words go |
 |---|---|
 | Apple Speech | The Mac's own recognizer, on a Mac |
-| Whisper on this Mac, or on this computer | A Whisper model downloaded to it: nothing leaves the computer |
-| Another computer | One of your computers, with its own models and keys, over the connection it already has ([Connect computers](bridges.md#hear-with-another-computer)) |
+| Whisper | A Whisper model downloaded to this computer: nothing leaves it |
+| One of your computers | That computer, with its own models and keys, over the connection it already has ([Connect computers](bridges.md#hear-with-another-computer)) |
 | OpenRouter, OpenAI, Groq, Mistral, ElevenLabs, Grok | That service, with your key |
 | Your own server | Any address that takes speech as OpenAI's does |
 
-A Whisper model is downloaded from its row, with its size and how far it has come. It can be stopped and goes on later from where it stopped; it is checked by its hash before it is used, and **Delete a Model** takes it away. It hears on a Mac with Metal and on Linux on the processor, words coming as you talk, and is let go after five idle minutes.
+At the end of a row stands what it needs first. **Add Key…** and **Address…** open their fields under Advanced, and it hears once they are filled; **Choose a Model…** shows the models. The row of Heard by then says what is still missing, or why it cannot hear, with the button for it.
 
-A service takes your key in its row, masked while you type it and never shown again: in the Keychain on a Mac, in a file only you can read on Linux, never sent to a phone. The row then says how many of its models hear, or why not, and its menu lists them as the service tells them, with **Type a Model's Name…** for one it does not list. **Forget Key…** asks once, then forgets it here; the key stays valid at the service. Moonship calls a service with the system's `curl`, the key on its standard input, never on its command line.
+A Whisper model is downloaded from there or from its own row, with its size and how far it has come. It can be stopped and goes on later from where it stopped; it is checked by its hash before it is used, and **Delete a Model** takes it away. It hears on a Mac with Metal and on Linux on the processor, words coming as you talk, and is let go after five idle minutes.
+
+A service takes your key in its row under Advanced, masked while you type it and never shown again: in the Keychain on a Mac, in a file only you can read on Linux, never sent to a phone. The row then says how many of its models hear, or why not, and its menu lists them as the service tells them, with **Type a Model's Name…** for one it does not list. **Forget Key…** asks once, then forgets it here; the key stays valid at the service. Moonship calls a service with the system's `curl`, the key on its standard input, never on its command line.
 
 Moonship refuses a program inside a Terminal what only a person may do here (changing the keys of speech services, downloading or deleting speech models, hearing), and tells the two apart by where the program runs. A program that sets out to leave its Terminal, such as one started anew by the system's own launcher, is not told apart yet.
 
@@ -178,10 +180,13 @@ While you talk, the field shows the level, the language and the time, and says s
 
 | Setting | What it does |
 |---|---|
-| Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
+| Talk key | Whether you hold the key while you talk, press it to start and to stop, or either. Another key you give **Start Talking** in Keyboard Shortcuts starts and stops |
 | Language | The model's own guess, or one of 41. Apple Speech can follow the keyboard |
+| Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
+| Stop after silence | How long without a word ends talking that you started with a press |
 | Tidy the text | As heard, Without filler words, or rewritten by a service's model, which shows what it changed. **Use the Words as Heard** puts them back |
-| Send when I stop | Return is pressed for you once your words are in a chat or on the New Work page, never in a Terminal |
+| Your words | Names and words to hear as you write them |
+| Send when I stop | What you said is sent once it stands in a chat, or starts the new work, never in a Terminal |
 
 On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec` or `arecord`, whichever the computer has.
 
