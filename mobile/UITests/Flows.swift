@@ -3623,6 +3623,7 @@ final class Flows: XCTestCase {
         inSight()
         capture("New work over the keyboard", fold: false)
         // One account is signed out and one used up, which is said over them.
+        // However little is left there, a tap on it puts the keyboard down.
         let agent = element("new-workspace-agent")
         for account in ["Claude Code · Work", "Codex", "Claude Code"] {
             agent.tap()
@@ -3630,6 +3631,12 @@ final class Flows: XCTestCase {
             XCTAssertTrue(holds(agent, account), app.debugDescription)
             capture("New work over the keyboard, " + account, fold: false)
             inSight()
+            let title = app.navigationBars.firstMatch.frame
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: folder.frame.midX, dy: title.maxY + 12)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         }
         folder.tap()
         XCTAssertTrue(folder.isSelected && !branch.isSelected, app.debugDescription)

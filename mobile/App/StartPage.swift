@@ -293,6 +293,9 @@ private struct StartRoom: View {
     @Environment(Fleet.self) private var fleet
     @State private var pressed: String?
     @State private var width: CGFloat = 0
+    /// Lower than a title and a line, the list would show a slice of words:
+    /// nothing of it is there then, to be seen, pressed or read.
+    @State private var slim = false
 
     /// The project's last conversations that rest: one open in a tab stands
     /// in the list of the workspaces.
@@ -352,12 +355,18 @@ private struct StartRoom: View {
         .environment(\.defaultMinListRowHeight, 1)
         .scrollDismissesKeyboard(.interactively)
         .gesture(TapBesideRows(action: rest))
-        // Lower than a title and a line it would show a slice of words.
-        .visualEffect { $0.opacity($1.size.height < 64 ? 0 : 1) }
+        .onGeometryChange(for: Bool.self) {
+            $0.size.height < 64
+        } action: {
+            slim = $0
+        }
+        .opacity(slim ? 0 : 1).allowsHitTesting(!slim).accessibilityHidden(slim)
+        .background { Color.clear.contentShape(.rect).onTapGesture(perform: rest) }
     }
 
     private func title(_ words: Text, first: Bool) -> some View {
         TitleRow(words, first: first, close: fleet.sideBar).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .contentShape(.rect).onTapGesture(perform: rest)
     }
 
     /// A Terminal that has no row in the list of the workspaces.
