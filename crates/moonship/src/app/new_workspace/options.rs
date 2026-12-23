@@ -442,6 +442,8 @@ impl NewWorkspace {
                 self.kept_from = place.clone();
                 self.place = place;
                 self.says = None;
+                // Chosen, the keys go to the words again, as from a half.
+                self.focus = Part::Words;
             }
             (Pick::Take(_), Some(Err(why))) if why.is_empty() => self.branches = Some(list),
             (Pick::Take(_), Some(Err(why))) => self.says = Some(why),

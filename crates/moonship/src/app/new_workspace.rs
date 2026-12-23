@@ -1608,7 +1608,7 @@ impl NewWorkspace {
                 Outcome::Stay
             }
             Part::From => {
-                self.held = None;
+                (self.held, self.focus) = (None, Part::From);
                 // It hangs under its select where six rows fit there, else
                 // it stands in the middle of the window.
                 let bottom = form.area.y + form.area.height;
