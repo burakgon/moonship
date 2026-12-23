@@ -838,7 +838,7 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     };
     let row_of = |cells: &[Vec<Span>], strong: bool, y: &mut f64, laid: &mut Laid| {
         let top = *y;
-        let mut bottom = top;
+        let mut placed = vec![];
         let mut at = x;
         for (c, width) in widths.iter().enumerate() {
             let spans: Vec<Span> = cells
@@ -865,8 +865,18 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
                 line.x += shift.max(0.);
                 line.pan = pan;
             }
-            bottom = f64::max(bottom, top + 6. + height + 6.);
+            placed.push((start..laid.lines.len(), height));
             at += width + gap;
+        }
+        // The words of a row stand on one line, beside a formula higher than
+        // they are too.
+        let over = |lines: &[Line]| lines.first().map_or(0., |line| line.over);
+        let most = placed.iter().map(|(lines, _)| over(&laid.lines[lines.clone()])).fold(0., f64::max);
+        let mut bottom = top;
+        for (lines, height) in placed {
+            let down = most - over(&laid.lines[lines.clone()]);
+            laid.lines[lines].iter_mut().for_each(|line| line.y += down);
+            bottom = f64::max(bottom, top + 6. + down + height + 6.);
         }
         laid.decos.push(Deco::Fill { x, y: bottom - 1., width: at - gap - x, height: 1., radius: 0., alpha: 0xff, ink: Ink::Tertiary, pan });
         *y = bottom;
@@ -954,6 +964,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                     if !visible(r.y, r.height) {
                         continue;
                     }
+                    let r = in_sight(r, clip, px(*radius));
                     // A line or a bar is the theme's rule; a box is its alpha
                     // of the label.
                     let color = if *alpha == 0xff && *ink == Ink::Tertiary { t.chrome.edge } else { tint(ink.rgb(t), *alpha) };
@@ -1020,7 +1031,8 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                 continue;
             }
             // The words' own height, without what a formula takes beyond it.
-            let (ly, h) = (ly + px(line.over), px(line.height - line.over - line.under));
+            let own = line.height - line.over - line.under;
+            let (ly, h) = (ly + px(line.over), px(own));
             for run in &line.runs {
                 let rx = x + px(line.x + run.x) - dx;
                 let w = px(run.width);
@@ -1030,7 +1042,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                 }
                 if run.code {
                     let pad = px(CODE_PAD);
-                    let inset = px(((line.height - 19.) / 2.).max(1.));
+                    let inset = px(((own - 19.) / 2.).max(1.));
                     p.fill(Rect { x: rx - pad, y: ly + inset, width: w + 2 * pad, height: h - 2 * inset }, 5., tint(t.chrome.label, 0x17));
                 }
                 p.marks.push(Mark::Label {
@@ -1068,6 +1080,14 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
             p.marks.push(Mark::Clip(Some(clip)));
         }
     }
+}
+
+/// The part of a box that is in sight, and its corners where they are
+/// beyond that: that of a long text is higher than any mark can be.
+fn in_sight(r: Rect, clip: Rect, corner: i32) -> Rect {
+    let top = r.y.max(clip.y - corner - 1);
+    let bottom = (r.y + r.height).min(clip.y + clip.height + corner + 1);
+    Rect { y: top, height: (bottom - top).max(1), ..r }
 }
 
 fn meet(a: Rect, b: Rect) -> Rect {
@@ -1229,6 +1249,21 @@ mod tests {
             let end = line.x + line.runs.last().map_or(0., |r| r.x + r.width);
             assert!(end <= 301., "{end}");
         }
+    }
+
+    /// The ground of code of thousands of lines is drawn, as that of a few.
+    #[test]
+    fn a_box_higher_than_any_mark_is_drawn_where_it_is_in_sight() {
+        let clip = Rect { x: 0, y: 100, width: 800, height: 900 };
+        for (y, height) in [(-200_000, 400_000), (300, 400_000), (-399_500, 400_000)] {
+            let r = in_sight(Rect { x: 10, y, width: 700, height }, clip, 24);
+            assert!(u16::try_from(r.height).is_ok() && (r.x, r.width) == (10, 700), "{r:?}");
+            // Its corners are where it ends, and out of sight where it goes on.
+            assert!(if y > clip.y { r.y == y } else { r.y + 24 < clip.y }, "{r:?}");
+            assert!(if y + height < 1000 { r.y + r.height == y + height } else { r.y + r.height - 24 > 1000 }, "{r:?}");
+        }
+        let whole = Rect { x: 10, y: 200, width: 700, height: 300 };
+        assert_eq!(in_sight(whole, clip, 24), whole);
     }
 
     #[test]

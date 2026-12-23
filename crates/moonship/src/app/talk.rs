@@ -666,8 +666,8 @@ impl Talks {
                             (_, Some(Hit::Read(reading::Spot::Title))) => Some("What this conversation holds; a double click renames it".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Rename))) => Some("Rename".to_owned()),
                             (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
-                            // Its icon alone, where the Pane is narrow.
-                            (_, Some(Hit::Drawing(_, press))) => Some(press.does.word().to_owned()),
+                            (_, Some(Hit::Drawing(_, press))) => press.tip(),
+                            (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),

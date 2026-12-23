@@ -287,6 +287,23 @@ mod tests {
         }
     }
 
+    /// What is counted is there where it is drawn too, as the whole of it.
+    #[test]
+    fn what_is_counted_is_there_where_it_is_drawn_too() {
+        use super::super::drawing::{self, What, tests::said};
+        let source = "Idle $idle$ words\n\n```mermaid\ngantt\n  idle :idle, 1d\n```\n\n$$idle$$";
+        said(What::Line, "idle", Ok((30., 20.)));
+        said(What::Diagram, "gantt\n  idle :idle, 1d", Ok((300., 120.)));
+        said(What::Block, "idle", Ok((30., 20.)));
+        let (mut c, mut find) = (conversation(&[]), Find::default());
+        c.apply(&J::obj().with("set", J::Arr(vec![J::obj().with("id", "i1").with("kind", "text").with("text", source)])));
+        find.look(&c, "idle");
+        let drawn = drawing::markdown(source, false, 600., super::super::text::Ink::Label, &Default::default());
+        let bare = super::super::text::markdown(source, false, 600., super::super::text::Ink::Label);
+        assert_eq!((find.hits.len(), on_lines(&drawn, "idle").len(), on_lines(&bare, "idle").len()), (5, 5, 5));
+        assert!(on_lines(&drawn, "idle").iter().all(|on| !on.is_empty()));
+    }
+
     /// Every match that is counted is on the lines, however narrow they are:
     /// also one that a full line broke at a space, or within a long word.
     #[test]

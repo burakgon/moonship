@@ -2637,6 +2637,32 @@ mod tests {
         }
     }
 
+    /// What is drawn is chosen whole and copied as it was written, and so is
+    /// what is around it.
+    #[test]
+    fn a_drawing_is_chosen_whole_and_copied_as_it_was_written() {
+        use super::super::drawing::{self, What, tests::said};
+        let source = "Önce $x^2$ sonra\n\n```mermaid\ngantt\n  a :1d\n```\n\n\\[\ny\n\\]\n\nson";
+        said(What::Line, "x^2", Ok((30., 20.)));
+        said(What::Diagram, "gantt\n  a :1d", Ok((300., 120.)));
+        said(What::Block, "y", Ok((30., 20.)));
+        let laid = drawing::markdown(source, false, 600., text::Ink::Label, &Default::default());
+        let lines: Vec<String> = laid.lines.iter().map(feed::line_text).collect();
+        assert_eq!(lines, ["Önce $x^2$ sonra", "gantt\n  a :1d", "\\[\ny\n\\]", "son"]);
+        let copied = |from: (usize, usize), to: (usize, usize)| &source[src_from(&laid, from, Some(to), source)..src_at(&laid, to.0, to.1, source)];
+        // From within it to within it, it is the whole of it.
+        assert_eq!(copied((0, 7), (0, 8)), "$x^2$");
+        assert_eq!(copied((0, 0), (0, 7)), "Önce $x^2$");
+        assert_eq!(copied((1, 3), (1, 4)), "gantt\n  a :1d");
+        assert_eq!(copied((2, 1), (2, 2)), "\\[\ny\n\\]");
+        assert_eq!(copied((0, 11), (3, 3)), &source[source.find("sonra").unwrap()..]);
+        // Its words are the same whether it is drawn or not, so that a place
+        // after it stays.
+        let bare = text::markdown(source, false, 600., text::Ink::Label);
+        let to_the_last = |laid: &text::Laid| chars_before(laid, laid.lines.len() - 1, 1);
+        assert_eq!(to_the_last(&laid), to_the_last(&bare));
+    }
+
     /// A place in an answer is at the same letter once the column is as wide
     /// as another.
     #[test]
