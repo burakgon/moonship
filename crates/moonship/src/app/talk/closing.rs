@@ -15,7 +15,8 @@ pub struct Written {
     /// The chat, or the conversation of an agent in its Terminal, by which
     /// its field is kept.
     name: String,
-    /// The computer and the project whose drafts take it, if any.
+    /// The computer and the folder of the project whose drafts take it, if
+    /// any.
     project: Option<(String, String)>,
     drafts: Vec<J>,
     /// The same as the project's list has them.
@@ -33,8 +34,8 @@ impl Written {
     }
 
     fn put(&mut self) -> Result<(), String> {
-        let (computer, project) = self.project.as_ref().ok_or("Only a chat of a saved project has drafts to keep it in.")?;
-        let mut parked = Parked::of(computer, project);
+        let (computer, root) = self.project.as_ref().ok_or("Only a chat of a saved project has drafts to keep it in.")?;
+        let mut parked = Parked::of(computer, root);
         for draft in &self.drafts {
             // One left there by a close that failed is not put there twice.
             let left = |kept: &&J| kept.get("parked").is_some_and(|at| draft.clone().with("parked", at.clone()).with("chat", self.name.as_str()).text() == kept.text());
@@ -49,10 +50,10 @@ impl Written {
     }
 
     fn take_back(&mut self) {
-        if let Some((computer, project)) = &self.project
+        if let Some((computer, root)) = &self.project
             && self.is_aside()
         {
-            Parked::of(computer, project).let_go(&std::mem::take(&mut self.aside));
+            Parked::of(computer, root).let_go(&std::mem::take(&mut self.aside));
         }
     }
 
@@ -101,7 +102,7 @@ impl Talk {
 
 impl Talks {
     /// What was written and not sent in the chats of Terminals that close
-    /// together, each with the project whose drafts take it, by its name:
+    /// together, each with the project whose drafts take it, by its folder:
     /// also in those this window has not opened yet, as an earlier one kept
     /// it.
     pub fn written(&self, route: &Connection, bar: &Bar, closing: &[u32], into: impl Fn(u32) -> Option<String>) -> Vec<Written> {
@@ -115,7 +116,7 @@ impl Talks {
                     drafts(&composer, kept_under_asks(&composer))
                 }
             };
-            let project = into(id).map(|project| (route.name().to_owned(), project));
+            let project = into(id).map(|root| super::drafts_of(route, bar, &root));
             (!drafts.is_empty()).then(|| Written { terminal: id, name: name.to_owned(), project, drafts, aside: Vec::new() })
         };
         closing.iter().filter_map(of).collect()
@@ -180,8 +181,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&own);
         crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(own.clone()));
         let words = |text: &str| J::obj().with("text", text);
-        let closes = |chat: &str, drafts: Vec<J>| Written { terminal: 1, name: chat.into(), project: Some(("studio".into(), "Orbit".into())), drafts, aside: Vec::new() };
-        let there = || Parked::of("studio", "Orbit").drafts.iter().map(|d| d.str("text").unwrap_or_default().to_owned()).collect::<Vec<_>>();
+        let closes = |chat: &str, drafts: Vec<J>| Written { terminal: 1, name: chat.into(), project: Some(("studio".into(), "/work/orbit".into())), drafts, aside: Vec::new() };
+        let there = || Parked::of("studio", "/work/orbit").drafts.iter().map(|d| d.str("text").unwrap_or_default().to_owned()).collect::<Vec<_>>();
         put_aside(&mut [closes("a", vec![words("one"), words("two")])]).unwrap();
         let mut again = [closes("a", vec![words("one"), words("three")])];
         put_aside(&mut again).unwrap();

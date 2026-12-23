@@ -121,7 +121,8 @@ pub struct Composer {
     /// What was sent and not yet answered: it comes back into the field if
     /// it did not go.
     pub in_flight: Vec<super::sent::Sent>,
-    /// The computer and project the chat is of, for ↑ and parked drafts.
+    /// The computer the chat's project is on and its folder there, for ↑ and
+    /// parked drafts.
     pub project: Option<(String, String)>,
     /// Return makes what is written wait its turn while the agent works,
     /// as the settings say.

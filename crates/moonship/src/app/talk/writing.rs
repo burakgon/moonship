@@ -44,14 +44,18 @@ const TAB: u16 = 0x30;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
-/// Where what was said in a project is kept for ↑, on this computer.
-fn said_path(computer: &str, project: &str) -> Option<std::path::PathBuf> {
-    crate::app::kept::path("said", &[computer, project])
+/// The kind it is kept as, what was said in a project.
+pub const SAID: &str = "said";
+
+/// Where what was said in the project at `root` is kept for ↑, on this
+/// computer.
+fn said_path(computer: &str, root: &str) -> Option<std::path::PathBuf> {
+    crate::app::kept::path(SAID, &[computer, root])
 }
 
 /// What was said in a project, the newest last.
-pub fn project_said(computer: &str, project: &str) -> Vec<String> {
-    said_path(computer, project).map_or(Ok(Vec::new()), |path| said_at(&path)).unwrap_or_default()
+pub fn project_said(computer: &str, root: &str) -> Vec<String> {
+    said_path(computer, root).map_or(Ok(Vec::new()), |path| said_at(&path)).unwrap_or_default()
 }
 
 /// What was said, as kept at `path`: none where nothing is kept, an error
@@ -67,11 +71,11 @@ fn said_at(path: &std::path::Path) -> Result<Vec<String>, String> {
 /// Keeps a message among what was said in its project: the oldest go
 /// where there are too many, or where the list would be more than can be
 /// read back. A list that could not be read is left as it is.
-fn remember_said(computer: &str, project: &str, text: &str) {
+pub fn remember_said(computer: &str, root: &str, text: &str) {
     if text.trim().is_empty() || text.len() > 64 << 10 {
         return;
     }
-    let Some(path) = said_path(computer, project) else { return };
+    let Some(path) = said_path(computer, root) else { return };
     let Ok(mut said) = said_at(&path) else { return };
     said.retain(|s| s != text);
     said.push(text.to_owned());

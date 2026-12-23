@@ -319,9 +319,44 @@ pub fn parked_changes() -> u64 {
     PARKED_CHANGES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Up to 0.36 what is kept of a project was filed under its name, and one
+/// called otherwise since had none of it: what is there under `name` goes to
+/// each of `roots`, the folders of the projects called so, before what is
+/// there already.
+pub fn by_folder(computer: &str, name: &str, roots: &[&str]) {
+    use crate::app::kept;
+    let list = |path: &PathBuf| match kept::read(path).ok()?.map(String::from_utf8) {
+        None => Some(Vec::new()),
+        Some(Ok(text)) => match J::parse(&text) {
+            Some(J::Arr(list)) => Some(list),
+            _ => None,
+        },
+        Some(Err(_)) => None,
+    };
+    for kind in [PARKED, super::writing::SAID] {
+        let Some(old) = kept::path(kind, &[computer, name]).filter(|path| path.exists()) else { continue };
+        let Some(before) = list(&old) else { continue };
+        let went = roots.iter().all(|root| {
+            let Some(path) = kept::path(kind, &[computer, root]) else { return false };
+            let Some(there) = list(&path) else { return false };
+            let new: Vec<J> = before.iter().filter(|one| there.iter().all(|other| other.text() != one.text())).cloned().collect();
+            new.is_empty() || kept::put(&path, J::Arr(new.into_iter().chain(there).collect()).text().as_bytes()).is_ok()
+        });
+        // Not before all of them have it.
+        if went && !roots.is_empty() {
+            let _ = kept::put(&old, &[]);
+            PARKED_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// The kind the lists of drafts are kept as.
+const PARKED: &str = "parked";
+
 impl Parked {
-    pub fn of(computer: &str, project: &str) -> Parked {
-        Parked::at(crate::app::kept::path("parked", &[computer, project]))
+    /// The list of the project at `root` on a computer.
+    pub fn of(computer: &str, root: &str) -> Parked {
+        Parked::at(crate::app::kept::path(PARKED, &[computer, root]))
     }
 
     /// The list kept at `path`. A file that is there and cannot be read,
@@ -537,6 +572,35 @@ mod tests {
 
     fn texts(parked: &Parked) -> Vec<String> {
         parked.drafts.iter().map(|d| d.str("text").unwrap_or_default().to_owned()).collect()
+    }
+
+    #[test]
+    fn what_was_filed_under_a_projects_name_goes_to_its_folder_once() {
+        let folder = folder_of("names");
+        crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        // As 0.36 left it: under the name two projects have.
+        Parked::of("studio", "web").park(J::obj().with("text", "old"), "c1").unwrap();
+        crate::app::talk::writing::remember_said("studio", "web", "Go on");
+        Parked::of("studio", "/a/web").park(J::obj().with("text", "new"), "c2").unwrap();
+        crate::app::talk::writing::remember_said("studio", "/a/web", "Stop");
+        let there = |root: &str| (texts(&Parked::of("studio", root)), crate::app::talk::writing::project_said("studio", root));
+        let all = |list: &[&str]| list.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+        by_folder("studio", "web", &["/a/web", "/b/web"]);
+        assert_eq!(there("/a/web"), (all(&["old", "new"]), all(&["Go on", "Stop"])));
+        assert_eq!(there("/b/web"), (all(&["old"]), all(&["Go on"])));
+        assert_eq!(there("web"), (vec![], vec![]));
+        // One let go since does not come back.
+        Parked::of("studio", "/a/web").take(0).unwrap();
+        by_folder("studio", "web", &["/a/web", "/b/web"]);
+        assert_eq!(there("/a/web").0, ["new"]);
+        // A list that cannot be read keeps the other where it is.
+        Parked::of("studio", "web").park(J::obj().with("text", "older"), "c1").unwrap();
+        std::fs::write(crate::app::kept::path(PARKED, &["studio", "/b/web"]).unwrap(), "no list").unwrap();
+        by_folder("studio", "web", &["/a/web", "/b/web"]);
+        by_folder("studio", "web", &["/a/web", "/b/web"]);
+        assert_eq!((there("web").0, there("/a/web").0), (all(&["older"]), all(&["older", "new"])));
+        crate::app::kept::TESTS.with(|t| *t.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

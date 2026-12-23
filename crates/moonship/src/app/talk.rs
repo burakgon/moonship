@@ -61,6 +61,26 @@ pub(crate) use chips::{Fill, Quote};
 pub(crate) use closing::{Written, put_aside, take_back};
 pub(crate) use drafts::let_go_pending;
 
+/// The computer of a chat's project and the project's folder there, whose
+/// drafts take what is put aside in it. `before` is what it was last.
+fn project_of(route: &Connection, bar: &Bar, id: u32, before: Option<(String, String)>) -> Option<(String, String)> {
+    let root = &bar.workspace_of(id)?.root;
+    before.filter(|(computer, there)| computer == route.name() && there == root).or_else(|| Some(drafts_of(route, bar, root)))
+}
+
+/// The same for a project by its folder. What an earlier Moonship filed
+/// under its name is there then.
+fn drafts_of(route: &Connection, bar: &Bar, root: &str) -> (String, String) {
+    let all = &bar.projects.workspaces;
+    if let Some(name) = all.iter().find(|ws| ws.root == root).map(|ws| &ws.project) {
+        let mut roots: Vec<&str> = all.iter().filter(|ws| ws.project == *name).map(|ws| ws.root.as_str()).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        chips::by_folder(route.name(), name, &roots);
+    }
+    (route.name().to_owned(), root.to_owned())
+}
+
 /// Who holds the conversation of Terminal `id`, as its computer tells:
 /// the account it runs in and what that has left where its computer lists
 /// accounts; the agent alone where it does not; none where it is not
@@ -332,7 +352,7 @@ impl Talks {
                         // of this Terminal: what was written for that one is
                         // not lost with it.
                         if talk.followed && session.is_some() && talk.session != session {
-                            talk.composer.project = bar.workspace_of(id).map(|ws| (route.name().to_owned(), ws.project.clone()));
+                            talk.composer.project = project_of(route, bar, id, None);
                             talk.hand_over(composer::Composer::new(session.as_deref()));
                         }
                     }
@@ -367,7 +387,7 @@ impl Talks {
             }
             talk.composer.return_waits = self.return_waits;
             if talk.route.same(route) {
-                talk.composer.project = bar.workspace_of(talk.terminal).map(|ws| (route.name().to_owned(), ws.project.clone()));
+                talk.composer.project = project_of(route, bar, talk.terminal, talk.composer.project.take());
                 let changes = chips::parked_changes();
                 if talk.composer.parked == usize::MAX || talk.composer.parked_seen != changes {
                     talk.composer.parked = talk.composer.project.as_ref().map_or(0, |(computer, project)| chips::Parked::of(computer, project).drafts.len());

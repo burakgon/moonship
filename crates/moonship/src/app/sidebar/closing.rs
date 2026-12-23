@@ -83,14 +83,14 @@ impl Bar {
     }
 
     /// The project whose drafts take what was written in Terminal `id` and
-    /// not sent, by its name, once all of `closing` close. A temp project
+    /// not sent, by its folder, once all of `closing` close. A temp project
     /// goes with its last tab: then it is the saved one its folder is in,
     /// if any.
     pub fn drafts_go_to(&self, id: u32, closing: &[u32]) -> Option<String> {
         let ws = self.workspace_of(id)?;
         let stays = !ws.temp || self.open_in(ws).any(|other| !closing.contains(&other));
         let ws = if stays { ws } else { self.projects.workspaces.iter().find(|saved| ws.keep_in.as_ref() == Some(&saved.id))? };
-        Some(ws.project.clone())
+        Some(ws.root.clone())
     }
 
     /// How Terminals or a page stand that are about to close.
@@ -273,16 +273,16 @@ mod tests {
     fn the_drafts_of_a_closed_chat_go_to_a_project_that_stays() {
         let mut bar = told();
         let row = |id: &str, name: &str, terminals: Vec<u32>, temp: bool, keep_in: Option<&str>| {
-            let (id, name, keep_in) = (id.to_owned(), name.to_owned(), keep_in.map(str::to_owned));
-            Workspace { id, project: name.clone(), name, terminals, temp, keep_in, ..bar.projects.workspaces[0].clone() }
+            let (id, root, name, keep_in) = (id.to_owned(), format!("/work/{name}"), name.to_owned(), keep_in.map(str::to_owned));
+            Workspace { id, root, project: name.clone(), name, terminals, temp, keep_in, ..bar.projects.workspaces[0].clone() }
         };
         // The folder of Scratch is in orbit.
         bar.projects.workspaces = vec![row("a", "orbit", vec![1, 2], false, None), row("b", "Scratch", vec![3, 4], true, Some("a")), row("c", "Loose", vec![5], true, None)];
         bar.projects.index();
         let goes = |id: u32, closing: &[u32]| bar.drafts_go_to(id, closing);
-        assert_eq!(goes(1, &[1]).as_deref(), Some("orbit"));
-        assert_eq!(goes(3, &[3]).as_deref(), Some("Scratch"));
-        assert_eq!(goes(3, &[4, 3]).as_deref(), Some("orbit"));
+        assert_eq!(goes(1, &[1]).as_deref(), Some("/work/orbit"));
+        assert_eq!(goes(3, &[3]).as_deref(), Some("/work/Scratch"));
+        assert_eq!(goes(3, &[4, 3]).as_deref(), Some("/work/orbit"));
         assert_eq!(goes(5, &[5]), None);
     }
 }

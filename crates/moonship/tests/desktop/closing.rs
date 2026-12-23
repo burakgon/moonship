@@ -415,6 +415,35 @@ fn what_was_written_in_a_closed_chat_is_in_the_drafts_of_its_project() {
     until(|| toasts(&mut app) == ["Closed “Empty” | Undo"]);
 }
 
+/// A project keeps its drafts, whatever it is called since.
+#[test]
+fn the_drafts_of_a_project_are_there_under_another_name_of_it() {
+    let host = Client::new();
+    shell(&host, "Editor");
+    let id = play(&host, ANSWERED);
+    host.ok(&["rename", &id, "Fix login"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    close_at_work(&mut app);
+    until(|| !lives(&host, &id));
+    drop(app);
+    host.ok(&["projects", "settings", host.0.join("Orbit").to_str().unwrap(), "name", "Cartography"]);
+    // With nothing written, that key takes up the only one put aside.
+    let id = play(&host, ANSWERED);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    assert_eq!(written(&app.scene()).unwrap_or_default(), "");
+    app.ask(if cfg!(target_os = "macos") { "key down 1 100000 73 73 53" } else { "key down 1 40000 13 73 53" });
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    until(|| kept(&host, "parked").matches("half a thought").count() == 0);
+}
+
 /// A tab that is ended on another screen, while it can still be brought back
 /// here, is offered back no more, and what was written in it stays in the
 /// drafts.

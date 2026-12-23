@@ -216,10 +216,9 @@ impl Viewer {
     }
 
     /// What was written and not sent in the chats that close with a project.
-    /// Its drafts are kept under its name: added again, it has that of its
-    /// folder.
+    /// Its drafts are kept by its folder: added again, it has them.
     fn unsent_there(&self, route: &Connection, root: &str, plan: &Plan) -> Vec<Written> {
-        self.bar_at(route).map(|bar| self.talks.written(route, bar, &plan.terminals, |_| Some(folder_name(root)))).unwrap_or_default()
+        self.bar_at(route).map(|bar| self.talks.written(route, bar, &plan.terminals, |_| Some(root.to_owned()))).unwrap_or_default()
     }
 
     /// The question answered: the project goes.
