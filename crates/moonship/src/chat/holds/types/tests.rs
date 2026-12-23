@@ -217,6 +217,45 @@ fn a_projects_folder_that_leads_out_of_it_is_listed_by_its_top_alone_and_nothing
     assert!(make("opencode", &lab.0.join("home/way").display().to_string(), &|_| None).is_ok());
 }
 
+fn git(folder: &Path, args: &[&str]) {
+    let mut git = std::process::Command::new("git");
+    git.current_dir(folder).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    assert!(git.output().unwrap().status.success(), "{args:?}");
+}
+
+/// Moonship itself links folders of the main checkout into a workspace.
+#[test]
+fn what_a_worktree_has_by_a_link_to_the_main_checkout_is_of_the_project() {
+    let lab = Lab::new("worktree");
+    let home = lab.0.join("home");
+    lab.write("main/.opencode/agents/team/reviewer.md", NAMELESS);
+    lab.write("main/.claude/agents/tester.md", &MARKDOWN.replace("reviewer", "tester"));
+    git(&home.join("main"), &["init", "-q"]);
+    git(&home.join("main"), &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&home.join("main"), &["worktree", "add", "-q", "../work"]);
+    // An archive may bring a `.git` file that names a repository of the
+    // person's: that one does not name it.
+    std::fs::create_dir(home.join("unpacked")).unwrap();
+    std::fs::copy(home.join("work/.git"), home.join("unpacked/.git")).unwrap();
+    // And a bare repository has no main checkout: least of all is it the
+    // folder that the repository lies in.
+    git(&home, &["clone", "-q", "--bare", "main", "bare.git"]);
+    git(&home.join("bare.git"), &["worktree", "add", "-q", "../beside"]);
+    for (agent, named) in [("opencode", "project team/reviewer"), ("claude", "project tester")] {
+        let own = format!(".{agent}");
+        for folder in ["work", "unpacked", "beside"] {
+            std::os::unix::fs::symlink(home.join("main").join(&own), home.join(folder).join(&own)).unwrap();
+        }
+        let told = lab.list_with(agent, "work", &[]);
+        assert_eq!((names(&told), told.get("new"), told.get("why")), (vec![named.to_owned()], None, None));
+        make(agent, &home.join("work").display().to_string(), &|_| None).unwrap();
+        assert!(home.join("main").join(&own).join("agents/new-agent.md").is_file());
+        for folder in ["unpacked", "beside"] {
+            assert_eq!(lab.list_with(agent, folder, &[]).get("new"), Some(&J::Bool(false)), "{agent} in {folder}");
+        }
+    }
+}
+
 #[test]
 fn a_persons_own_folder_may_be_a_link_to_wherever_they_keep_it() {
     let lab = Lab::new("dotfiles");

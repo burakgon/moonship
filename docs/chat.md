@@ -928,8 +928,10 @@ one file; any other is written beside it and put in its place. What a change lef
                                                                      client offers none; or none is made there, and
                                                                      `why` says it: a folder of the project's that is a
                                                                      link out of it is listed by what stands in it
-                                                                     alone, and nothing is written through it. The
-                                                                     person's own folders may be links
+                                                                     alone, and nothing is written through it. A link to
+                                                                     the main checkout, as Moonship puts one into a
+                                                                     workspace, stays in the project. The person's own
+                                                                     folders may be links
     {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in that
                                                                      folder, `.claude/agents` or `.codex/agents`, in
                                                                      the form the agent reads

@@ -62,12 +62,14 @@ fn repository(folder: &Path) -> Option<PathBuf> {
 
 /// Where `dir` of the project of `folder` really is, there or to be, where
 /// that is not in the project: what a repository brings may be a link to
-/// anywhere.
+/// anywhere. A worktree's main checkout is the project as well: Moonship
+/// itself links folders of it into a workspace.
 fn outside(dir: &Path, folder: &Path) -> Option<PathBuf> {
     let real = |path: &Path| std::fs::canonicalize(path).ok();
     let top = real(repository(folder).as_deref().unwrap_or(folder))?;
     let there = dir.ancestors().find_map(real)?;
-    (!there.starts_with(top)).then_some(there)
+    let main = top.to_str().map(crate::projects::actions::root_of);
+    (!there.starts_with(&top) && !main.is_some_and(|main| there.starts_with(main))).then_some(there)
 }
 
 /// A path as a person reads it: from the chat's folder, or from home.
