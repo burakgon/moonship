@@ -17,11 +17,14 @@ extension ChatFeed {
     /// A message the conversation can go back to: it began a turn, nothing
     /// runs, nothing is asked.
     func editable(_ item: ChatItem) -> Bool {
+        guard item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !busy,
+            (state?.asks ?? []).isEmpty, !copied(item)
+        else { return false }
+        // In the agent's own Terminal one that was typed there is as good.
+        if goesBackThere { return going == nil }
         // Only a message that went from a client has a key: one the agent's
         // own transcript brought is no place the program goes back to.
-        item.kind == "user" && item.turn == nil && ["sent", "unsure"].contains(item.state ?? "")
-            && item["key"]?.string?.isEmpty == false
-            && state?.can.contains("rewind") == true && !busy && (state?.asks ?? []).isEmpty && !copied(item)
+        return state?.can.contains("rewind") == true && item["key"]?.string?.isEmpty == false
     }
 
     /// The last message that can be gone back to, whose button stands in sight.
@@ -55,13 +58,25 @@ extension ChatFeed {
         if busyHere {
             return String(localized: "Another chat works in this folder now: the files can be taken back once it stops.")
         }
-        guard turn(after: item)?["checkpoint"]?["before"]?.string != nil else {
-            return String(
+        let turn = turn(after: item)
+        return turn?["checkpoint"]?["before"]?.string == nil ? unkept(turn) : nil
+    }
+
+    /// Why no checkpoint of before `turn` was kept: as the turn itself says,
+    /// or the note under it, or the conversation's, or, where its program
+    /// told that the folder is in no Git repository, that. Never a reason
+    /// not known to be the one.
+    private func unkept(_ turn: ChatItem?) -> String {
+        let noted = turn.flatMap { turn in items.first { $0.id == "unrecorded-" + turn.id } }
+        let said = [turn?["checkpoint"]?["why"], noted?["why"]].compactMap { ChatAsk.words($0?.string) }
+        if let why = said.first { return String(localized: "The files cannot be taken back: \(ChatWords.local(why))") }
+        if let off = ChatAsk.words(items.first { $0.id == "checkpoints-off" }?.text) { return ChatWords.sentences(off) }
+        return hello?.git == false
+            ? String(
                 localized:
                     "The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository."
             )
-        }
-        return nil
+            : String(localized: "The files cannot be taken back: no checkpoint of them was kept when it was sent.")
     }
 
     /// Back to before `item`: its words and files return to the field, what
@@ -69,9 +84,12 @@ extension ChatFeed {
     func rewind(_ item: ChatItem, files: Bool) {
         var line: [String: Any] = ["do": "rewind", "id": item.id]
         if files { line["files"] = true }
+        // What was said of an earlier try is over.
+        problemWithSend = nil
         Task {
             do {
                 let answer = try await session.request(line)
+                goOn(by: answer)
                 let back = ChatShared(
                     answer["text"]?.string ?? item.text, ChatDraftExtras(files: answer["files"]?.array ?? []))
                 // Once, where the field holds those very words.
@@ -100,13 +118,12 @@ extension ChatFeed {
     /// The last going back undone: the message is back where it was, and
     /// what it put in the field leaves it.
     func undoRewind(note: String? = nil) {
+        problemWithSend = nil
         Task {
             do {
-                if let note {
-                    try await session.request(["do": "act", "id": note, "action": "undo"])
-                } else {
-                    try await session.request(["do": "undo"])
-                }
+                let answer = try await session.request(
+                    note.map { ["do": "act", "id": $0, "action": "undo"] } ?? ["do": "undo"])
+                goOn(by: answer)
                 if let rewound { takeOut(rewound) }
                 rewound = nil
             } catch ChatFailure.refused(let why) {
@@ -169,17 +186,29 @@ struct ChatRewindQuestion: ViewModifier {
                 ? String(localized: "The message")
                 : "“" + (words.count > 60 ? String(words.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" : words)
                     + "”"
+            let there = feed.goesBackThere
             let files =
                 feed.filesStay(item, others: host.openFeeds)
-                ?? String(
+                ?? (there
+                    ? String(
+                        localized:
+                            "Take the Files Back Too also undoes what the agent changed in the files since then. A file changed after that stays as it is and is named. Files Git ignores stay as they are."
+                    )
+                    : String(
+                        localized:
+                            "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are."
+                    ))
+            let goes =
+                there
+                ? String(
                     localized:
-                        "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are."
+                        "\(message) returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back."
                 )
-            Text(
-                verbatim: String(
+                : String(
                     localized:
                         "\(message) returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."
-                ) + "\n\n" + files)
+                )
+            Text(verbatim: goes + "\n\n" + files)
         }
     }
 }

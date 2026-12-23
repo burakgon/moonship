@@ -121,6 +121,8 @@ public struct ChatHello: Sendable, Equatable {
     /// The chat it began as a copy of (0.29): a fork, a side question or a
     /// continuation by another agent.
     public var from: ChatFrom? = nil
+    /// Whether its folder is in a Git repository, where the program says so.
+    public var git: Bool? = nil
 }
 
 /// Where a chat that began as a copy of another came from (0.29).
@@ -256,6 +258,10 @@ public final class ChatSession {
     public private(set) var connected = false
     /// Older items than the first held may exist.
     public private(set) var more = true
+    /// The last words a request was refused with, where the program names
+    /// what helps there: "terminal", to show the agent's own Terminal, or
+    /// "set-up", what the agent needs of Moonship's first.
+    public private(set) var refusal: (why: String, offer: String)?
     public var onChange: (() -> Void)?
     public var onFailure: ((Error) -> Void)?
 
@@ -413,7 +419,7 @@ public final class ChatSession {
                 chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "",
                 agent: line["agent"]?.string ?? "",
                 name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
-                version: line["version"]?.string ?? "", from: ChatFrom(line["from"]))
+                version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool)
             // Another epoch: another numbering; what was held goes.
             if hello.epoch != epoch {
                 items = []
@@ -442,6 +448,7 @@ public final class ChatSession {
         if let key = line["re"]?.string, let request = requests.removeValue(forKey: key) {
             order.removeAll { $0 == key }
             if let words = line["error"]?.string {
+                if let offer = line["offer"]?.string { refusal = (words, offer) }
                 request.done.resume(throwing: ChatFailure.refused(words))
             } else {
                 request.done.resume(returning: line)

@@ -40,7 +40,7 @@ struct ChatView: View {
         if !host.online { return .net }
         if asked != nil || feed.lingering != nil { return .card }
         if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
-        return working ? .step : nil
+        return working || feed.goingWords != nil ? .step : nil
     }
 
     var body: some View {
@@ -90,6 +90,7 @@ struct ChatView: View {
         .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))
+        .modifier(ChatSetUpQuestion(feed: feed))
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
         }
@@ -195,8 +196,12 @@ struct ChatView: View {
         case .net?: ComputerLine(host: host, id: "chat-connect")
         case .card?: card
         case .step?:
-            ChatStepLine(feed: feed) {
-                feed.sheet = !feed.running.isEmpty ? .running : feed.plan != nil ? .panel(.todos) : .about
+            if let going = feed.goingWords {
+                StepLine(step: Text(going)).accessibilityIdentifier("chat-going")
+            } else {
+                ChatStepLine(feed: feed) {
+                    feed.sheet = !feed.running.isEmpty ? .running : feed.plan != nil ? .panel(.todos) : .about
+                }
             }
         case nil: EmptyView()
         }
@@ -589,7 +594,7 @@ struct ChatBubble: View {
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
                 if feed.editable(item) {
-                    Button("Edit from Here", systemImage: "pencil") { feed.rewinding = item }
+                    Button("Edit from Here", systemImage: "pencil") { feed.askToGoBack(to: item) }
                 }
                 if let repeatThis {
                     Divider()
@@ -600,13 +605,13 @@ struct ChatBubble: View {
             .overlay(alignment: .bottomLeading) { if backed { back.offset(x: -40) } }
             .frame(maxWidth: widest, alignment: .trailing)
             .accessibilityAction(named: Text("Edit from Here")) {
-                if feed.editable(item) { feed.rewinding = item }
+                if feed.editable(item) { feed.askToGoBack(to: item) }
             }
     }
 
     private var back: some View {
         Button {
-            feed.rewinding = item
+            feed.askToGoBack(to: item)
         } label: {
             Label("Edit from Here", systemImage: "pencil").labelStyle(.iconOnly)
                 .chatFont(size: ChatType.line, weight: .medium).foregroundStyle(Ink.secondary)

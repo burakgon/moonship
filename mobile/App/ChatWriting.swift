@@ -280,6 +280,9 @@ extension ChatFeed {
         }
         writing = .of(chat)
         writing.home = home ?? writing.home
+        // By a chat's own word the same program goes on, with the draft it
+        // was told: that is not told again, over what is written elsewhere.
+        if changesThere { writing.agreed = before.agreed }
         takeUpQuestions(chat: chat)
         attached += before.attached
         writing.missing += before.missing
@@ -291,7 +294,7 @@ extension ChatFeed {
         words.removeAll { ChatAsk.words($0) == nil || $0 == draft }
         guard !words.isEmpty else { return }
         draft = ChatWriting.joined([draft] + words)
-        if before.chat != nil { fieldNote = ChatWriting.moved }
+        if before.chat != nil, !changesThere { fieldNote = ChatWriting.moved }
         typed()
     }
 

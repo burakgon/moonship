@@ -19,8 +19,9 @@ import Testing
     private(set) var computer: ScriptedComputer
     /// What the chat was asked, in order.
     private(set) var asked = [[String: Any]]()
-    /// The words it refuses with, by what is asked of it.
-    var refuses = [String: String]()
+    /// The words it refuses with, by what is asked of it, and what it says
+    /// helps there.
+    var refuses = [String: String](), offers = [String: String]()
     /// What it is asked and leaves without an answer.
     var holds = Set<String>()
     /// What more an answer says, by what is asked.
@@ -100,7 +101,7 @@ import Testing
         guard let key = line["key"] as? String, let what = line["do"] as? String else { return [] }
         asked.append(line)
         if holds.contains(what) { return [] }
-        if let why = refuses[what] { return [refusal(key, why)] }
+        if let why = refuses[what] { return [refusal(key, why, offers[what])] }
         // The same key again gives the same answer, and does nothing twice.
         if let answer = taken[key] { return [answer] }
         var more = answers[what].map { "," + $0 } ?? "", told = [String]()
@@ -132,7 +133,9 @@ import Testing
         return told + [answer]
     }
 
-    private func refusal(_ key: String, _ why: String) -> String { line(["re": key, "error": why]) }
+    private func refusal(_ key: String, _ why: String, _ offer: String? = nil) -> String {
+        line(["re": key, "error": why].merging(offer.map { ["offer": $0] } ?? [:]) { $1 })
+    }
 
     // MARK: The conversation
 

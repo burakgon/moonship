@@ -274,9 +274,16 @@ struct ChatComposer<Over: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("chat-missing-files")
         }
-        if let words = feed.problemWithSend {
-            Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        if let words = feed.problemWithSend.map({ ChatWords.sentences($0) }) {
+            if let offer = feed.offer {
+                NetLine(
+                    .failed, text: Text(verbatim: words), textID: "chat-refused", actionTitle: offer.title,
+                    actionID: "chat-offer"
+                ) { feed.take(offer) }
+            } else {
+                Text(verbatim: words).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

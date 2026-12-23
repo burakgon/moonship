@@ -381,7 +381,7 @@
                     // The question before the last message that can be is written anew.
                     guard let feed = host.terminals[id]?.chatFeed(), let item = feed.items.last(where: feed.editable)
                     else { return "no message to write anew" }
-                    feed.rewinding = item
+                    feed.askToGoBack(to: item)
                 default: return "no page \(value)"
                 }
             case "folder", "file", "search":

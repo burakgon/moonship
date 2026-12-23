@@ -67,6 +67,12 @@ final class ChatFeed {
     var sheet: ChatSheet?
     /// A message asked about before going back to it.
     var rewinding: ChatItem?
+    /// The file that the agent in the Terminal gets before it can go back
+    /// there, while that is asked about.
+    var settingUp: String?
+    /// When the Terminal's program last had another conversation to show by
+    /// a chat (`changesThere`).
+    @ObservationIgnored var changed: ContinuousClock.Instant?
     /// Messages written here that the chat hasn't taken yet.
     var outbox: [ChatOutbox.Entry] { writing.outbox }
     /// The last of them on its way: the next goes after it.
@@ -280,6 +286,7 @@ final class ChatFeed {
         items = session.items
         let named = Self.named(items)
         if named != self.named { self.named = named }
+        if going != nil || session.state?["going"]?.string != nil { changed = .now }
         state = session.state
         hello = session.hello
         let met = session.ready && !ready
