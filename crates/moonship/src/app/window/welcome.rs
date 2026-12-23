@@ -419,8 +419,8 @@ impl Viewer {
                 }
             }
             Outcome::InstallCommand => {
-                let said = match (std::env::current_exe(), std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())) {
-                    (Ok(exe), Some(home)) => welcome::command::install(&exe, &home.join(".local").join("bin")).map(|file| file.display().to_string()),
+                let said = match (crate::beside::own(), std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())) {
+                    (Ok(exe), Some(home)) => welcome::command::install(exe, &home.join(".local").join("bin")).map(|file| file.display().to_string()),
                     _ => Err("There is no home folder to install the command in.".to_owned()),
                 };
                 if let Some(card) = &mut self.welcome {

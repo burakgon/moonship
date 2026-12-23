@@ -1097,7 +1097,7 @@ impl Core {
             crate::projects::clear_removed(restore);
         }
         crate::chat::sweep_daily(self.restore_path.clone());
-        crate::tasks::clock::start(self.exe.clone());
+        crate::tasks::clock::start();
         // A limit renewed and a banked reset about to end, told by the Core
         // with the window closed too (0.31).
         crate::usage::alerts::start();

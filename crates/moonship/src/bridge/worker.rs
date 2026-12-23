@@ -362,7 +362,7 @@ impl Destination {
         }
         let mut child = None;
         if !paths.running()? {
-            let mut command = Command::new(std::env::current_exe()?);
+            let mut command = Command::new(crate::beside::own()?);
             command
                 .args(["bridge", "supervise", &host.name])
                 .args(again.then_some("again"))

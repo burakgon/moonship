@@ -117,8 +117,8 @@ fn system_folders() -> Vec<PathBuf> {
 
 fn system_path() -> bool {
     let Some(path) = std::env::var_os("PATH") else { return true };
-    let exe = std::env::current_exe().ok();
-    let dirs = std::env::split_paths(&path).filter(|p| Some(p.as_path()) != exe.as_deref().and_then(Path::parent));
+    let own = crate::beside::own().ok().and_then(Path::parent);
+    let dirs = std::env::split_paths(&path).filter(|p| Some(p.as_path()) != own);
     let mut standard = false;
     for dir in dirs {
         match dir.to_str() {

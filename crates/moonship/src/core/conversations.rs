@@ -18,9 +18,8 @@ impl Core {
         let words = sys::arguments(pid as Pid);
         let words: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
         let started = matches!(words.as_slice(), [] | ["app", ..] | ["--on", _, "app", ..]);
-        let program = sys::program_path(pid as Pid).is_some_and(|path| path.file_name().is_some_and(|name| name == "moonship"));
         let follows = self.followers.keys().any(|&fd| sys::peer_pid(fd) == Some(pid));
-        started && program && follows && self.who(Some(pid)).person()
+        started && crate::chat::moonship_peer(Some(pid)) && follows && self.who(Some(pid)).person()
     }
 
     /// Whether the other end of `client` is this computer's Bridge, which
@@ -30,8 +29,7 @@ impl Core {
     pub(super) fn as_bridge(&self, client: RawFd) -> bool {
         let Some(pid) = sys::peer_pid(client) else { return false };
         let words = sys::arguments(pid as Pid);
-        let program = sys::program_path(pid as Pid).is_some_and(|path| path.file_name().is_some_and(|name| name == "moonship"));
-        program && matches!(words.get(1..3), Some([bridge, serve]) if bridge == "bridge" && serve == "serve") && self.who(Some(pid)).person()
+        crate::chat::moonship_peer(Some(pid)) && matches!(words.get(1..3), Some([bridge, serve]) if bridge == "bridge" && serve == "serve") && self.who(Some(pid)).person()
     }
 
     /// Each Helper whose conversation the one chat shows, while its program

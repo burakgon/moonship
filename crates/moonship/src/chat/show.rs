@@ -181,8 +181,7 @@ impl Show {
 
     fn tell_resume(&self, chat: &str, folder: &str, mark: Option<u64>) -> bool {
         let Ok(token) = std::env::var("OSC7577_TOKEN") else { return false };
-        let Ok(exe) = std::env::current_exe() else { return false };
-        let Some(exe) = exe.to_str() else { return false };
+        let Some(exe) = crate::beside::own().ok().and_then(std::path::Path::to_str) else { return false };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let cwd = Some(folder).filter(|f| f.starts_with('/'));
         let (pid, argv) = (std::process::id() as i32, [exe, "chat", "--open", chat]);

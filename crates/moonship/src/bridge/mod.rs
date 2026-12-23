@@ -318,7 +318,7 @@ pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
     }
     if op == "open" {
         use std::process::{Command, Stdio};
-        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        let mut child = Command::new(crate::beside::own().map_err(|e| e.to_string())?)
             .args(["--on", name, "app"])
             .env_remove("MOONSHIP_TERMINAL")
             .stdin(Stdio::null())

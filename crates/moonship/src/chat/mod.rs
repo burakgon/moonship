@@ -1009,7 +1009,7 @@ pub fn reach(terminal: u32) -> Result<UnixStream, String> {
         return Ok(stream);
     }
     let none = || format!("Terminal {terminal} holds no chat.");
-    let exe = std::env::current_exe().map_err(|_| none())?;
+    let exe = crate::beside::own().map_err(|_| none())?;
     let mut command = Command::new(exe);
     command.args(["chat", "follow", &terminal.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
     let mut child = crate::sys::detached(&mut command).map_err(|_| none())?;

@@ -173,7 +173,7 @@ pub(super) fn begin(core: &mut UnixStream, input: &str, parent: &str, by_owner: 
     if !job.save() {
         return Err("Moonship could not keep the clone’s file on this computer.".into());
     }
-    let exe = std::env::current_exe().map_err(|_| "Moonship could not start the clone.")?;
+    let exe = crate::beside::own().map_err(|_| "Moonship could not start the clone.")?;
     let mut command = Command::new(exe);
     command.args(["projects", "clone-run", &id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).current_dir("/");
     match crate::sys::detached(&mut command) {

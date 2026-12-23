@@ -750,11 +750,11 @@ fn home() -> Option<std::path::PathBuf> {
 /// Reads the command and the skill, beside the window.
 fn read_command() -> CommandRead {
     let command = home().and_then(|home| {
-        let exe = std::env::current_exe().ok()?;
+        let exe = crate::beside::own().ok()?;
         let shell = std::env::var("SHELL").unwrap_or_default();
         let path = crate::agents::environment::login_path();
         let variable = |name: &str| crate::agents::environment::login_variable(name).or_else(|| std::env::var_os(name));
-        Some(command::look(&exe, &home, &shell, path.as_deref(), &variable))
+        Some(command::look(exe, &home, &shell, path.as_deref(), &variable))
     });
     (command, crate::agents::set_up().ok())
 }

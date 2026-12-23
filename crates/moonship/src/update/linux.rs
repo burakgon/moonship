@@ -122,7 +122,7 @@ pub struct Release {
 }
 
 pub fn running_bundle() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::beside::own().ok()?;
     let root = exe.parent()?.parent()?;
     if !exe.ends_with("moonship/bin/moonship") || !root.join("VERSION").is_file() {
         return None;

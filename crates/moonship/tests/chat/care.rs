@@ -61,6 +61,26 @@ fn closing_a_chat_ends_its_agent_and_whatever_carries_its_mark() {
     gone_within(&left, 6);
 }
 
+/// The program goes on as the one of before until it has been quiet for
+/// long: an agent it starts after an update has its guard all the same.
+#[test]
+fn closing_a_chat_ends_whatever_an_agent_started_after_an_update_left() {
+    let ms = stand_in();
+    ms.fetch_update();
+    let (id, mut client) = chat_with(&ms, &[("MOONSHIP_CHAT_QUIET_MS", "700")]);
+    send(&mut client, "hello");
+    quiet(&mut client);
+    // Its agent rests, so that the next message starts another.
+    gone_within(&pids(&log(&ms), "pid ").pop().unwrap(), 5);
+    ms.install_update();
+    send(&mut client, "spawn a server");
+    let left = pids(&logged(&ms, "spawned "), "spawned ").pop().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(alive(&left));
+    ms.ok(&["close", &id]);
+    gone_within(&left, 6);
+}
+
 /// The guard of a run whose program went without a word, as in a crash:
 /// it ends the agent's group, what the agent started as it left, and what
 /// carries the run's own mark though it descends from nothing noted; what

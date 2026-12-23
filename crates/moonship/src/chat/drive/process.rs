@@ -344,7 +344,7 @@ impl Guarded {
 /// Starts the guard of the agent whose group is `group`.
 fn guard(group: sys::Pid, chat: &str, run: &str) -> io::Result<(UnixStream, Child)> {
     let (ours, theirs) = UnixStream::pair()?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(crate::beside::own()?);
     command.args(["chat", "--guard", &group.to_string(), &format!("{chat}/{run}")]).stdin(Stdio::from(OwnedFd::from(theirs))).stdout(Stdio::null()).stderr(Stdio::null());
     let child = sys::detached(&mut command)?;
     Ok((ours, child))

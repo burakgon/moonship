@@ -21,43 +21,65 @@ case $mode in
 esac
 "#;
 
-#[test]
-fn rubbish_from_github_leaves_the_core_answering_and_the_note_as_it_was() {
-    let host = Host::new();
+/// A workspace of `host` on a branch at GitHub, whose pull request was seen
+/// before with the eye open, and a Terminal there: the Core that `program`
+/// starts here looks at it every second. Its id, and the note of what was
+/// seen.
+fn looked_at(host: &Host, program: &std::path::Path) -> (String, PathBuf) {
     let folder = host.repo();
     git(&folder, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
     git(&folder, &["switch", "-c", "topic"]);
     host.install("bin/gh", RUBBISH_GH);
-    // The Core that starts here looks every second.
-    let added = host.command(&["projects", "add", folder.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "1").output().unwrap();
+    let like = host.command(&["projects", "add", folder.to_str().unwrap()]);
+    let mut add = Command::new(program);
+    add.args(like.get_args()).current_dir(&host.0).env_clear().envs(like.get_envs().filter_map(|(name, value)| Some((name, value?))));
+    let added = add.env("MOONSHIP_PULL_WATCH", "1").output().unwrap();
     assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     let id = field(std::str::from_utf8(&added.stdout).unwrap(), "id").to_owned();
-    // What it saw before, with the eye open: a look with an answer would
-    // write it anew.
+    // A look with an answer would write it anew.
     let note = host.0.join(format!("state/restore.projects.{id}.pull"));
     std::fs::create_dir_all(note.parent().unwrap()).unwrap();
-    let before = r#"{"version":1,"repo":"team/Orbit","branch":"topic","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"open","checks":"failing","failed":["CI / test"],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":true,"told":[],"event":3,"what":"failing","news":"","streak":0}"#;
-    std::fs::write(&note, before).unwrap();
+    std::fs::write(&note, SEEN).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     // A workspace is looked at while it has a Terminal.
     host.ok(&["projects", "open", &id]);
+    (id, note)
+}
+
+/// What was seen before.
+const SEEN: &str = r#"{"version":1,"repo":"team/Orbit","branch":"topic","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"open","checks":"failing","failed":["CI / test"],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":true,"told":[],"event":3,"what":"failing","news":"","streak":0}"#;
+
+/// How often `RUBBISH_GH` was asked.
+fn looks(host: &Host) -> u32 {
+    std::fs::read_to_string(host.0.join("looks")).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Waits until it was asked `times` times.
+#[track_caller]
+fn looked(host: &Host, times: u32) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while looks(host) < times {
+        assert!(std::time::Instant::now() < end, "the watcher asked GitHub {} times", looks(host));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn rubbish_from_github_leaves_the_core_answering_and_the_note_as_it_was() {
+    let host = Host::new();
+    let (id, note) = looked_at(&host, std::path::Path::new(env!("CARGO_BIN_EXE_moonship")));
     // The Core that ran then runs after: one its Keeper started anew would
     // answer as well, with every client cut off meanwhile.
     let core = || std::fs::read_to_string(host.0.join("r/core.pid")).unwrap();
     let running = core();
-    let looks = || std::fs::read_to_string(host.0.join("looks")).ok().and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(0);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
-    while looks() < 4 {
-        assert!(std::time::Instant::now() < end, "the watcher asked GitHub {} times", looks());
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    looked(&host, 4);
     let list = host.ok(&["projects", "list"]);
     assert_eq!(core(), running);
     assert!(list.contains(&id), "{list}");
-    assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), SEEN);
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(pulls.contains(r#""number":12"#), "{pulls}");
     // A look of its own against each answer ends with a code, never by a
@@ -82,7 +104,30 @@ fn rubbish_from_github_leaves_the_core_answering_and_the_note_as_it_was() {
         let answered = std::fs::read_to_string(host.0.join("answered")).unwrap();
         assert!(answered.lines().any(|line| line == format!("{pid} {mode}")), "the look {pid} never asked GitHub: {answered}");
     }
-    assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), SEEN);
+}
+
+/// An update on Linux puts another folder where the Core's program lies and
+/// deletes that one: until the Core goes over to the new version, its looks
+/// are that one's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_core_of_before_an_update_goes_on_looking() {
+    let host = Host::new();
+    let (installed, new, old) = (host.0.join("installed"), host.0.join("new"), host.0.join("old"));
+    for folder in [&installed, &new] {
+        std::fs::create_dir(folder).unwrap();
+        let (ours, there) = (env!("CARGO_BIN_EXE_moonship"), folder.join("moonship"));
+        std::fs::hard_link(ours, &there).or_else(|_| std::fs::copy(ours, &there).map(drop)).unwrap();
+    }
+    looked_at(&host, &installed.join("moonship"));
+    looked(&host, 1);
+    std::fs::rename(&installed, &old).unwrap();
+    std::fs::rename(&new, &installed).unwrap();
+    std::fs::remove_dir_all(&old).unwrap();
+    // One may have begun before.
+    let before = looks(&host);
+    looked(&host, before + 3);
 }
 
 /// What GitHub answers for pull request #12: a check that failed, whose log

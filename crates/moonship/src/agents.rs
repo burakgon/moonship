@@ -666,7 +666,7 @@ pub fn search_path() -> std::ffi::OsString {
     let mut path = std::env::var_os("PATH").unwrap_or_default();
     let system = "/usr/bin:/bin:/usr/sbin:/sbin";
     if path.as_encoded_bytes().starts_with(system.as_bytes()) && crate::bundled() {
-        let with_bundle = std::env::current_exe().ok().and_then(|file| {
+        let with_bundle = crate::beside::own().ok().and_then(|file| {
             file.parent().map(|dir| format!("{system}:{}", dir.display()))
         });
         if path == system || with_bundle.is_some_and(|p| path == p.as_str()) {

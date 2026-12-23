@@ -264,7 +264,7 @@ fn download(folder: &Path, id: &str) -> Result<(), String> {
     {
         return Err(format!("{} needs {} and this computer has {} free.", model.name, bytes(need), bytes(free)));
     }
-    let program = crate::tasks::clock::program().or_else(|| std::env::current_exe().ok()).ok_or("Moonship cannot find its own program.")?;
+    let program = crate::beside::own().map_err(|e| e.to_string())?;
     let mut command = Command::new(program);
     command.args(["hear", "fetch", model.id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     crate::sys::detached(&mut command).map(drop).map_err(|e| format!("The download could not start: {e}"))

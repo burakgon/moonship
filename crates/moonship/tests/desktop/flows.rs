@@ -109,6 +109,9 @@ mod telling;
 mod temp;
 #[path = "text_size.rs"]
 mod text_size;
+#[cfg(target_os = "linux")]
+#[path = "updated.rs"]
+mod updated;
 #[path = "upkeep.rs"]
 mod upkeep;
 #[path = "versions.rs"]

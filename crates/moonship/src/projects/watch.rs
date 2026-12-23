@@ -46,7 +46,7 @@ pub(crate) fn start() {
 
 /// One look, in a process of its own that ends by itself or at the limit.
 fn look_apart() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = crate::beside::own() else { return };
     let mut command = std::process::Command::new(exe);
     command
         .args(["projects", "pull-watch", "--once"])
@@ -406,7 +406,7 @@ fn tell(terminal: u32, text: &str) -> Told {
             why => format!("The agent was not told. {why}"),
         })
     };
-    let Ok(exe) = std::env::current_exe() else { return refused("") };
+    let Ok(exe) = crate::beside::own() else { return refused("") };
     let mut command = std::process::Command::new(exe);
     command
         .args(["chat", "give", &terminal.to_string(), "--by", BY, "-"])

@@ -101,9 +101,8 @@ pub const ENDED: &str = "Install ended";
 /// runs installs: this Moonship. A Terminal restored after a quit keeps an
 /// install's name but runs a shell, and installs nothing.
 pub fn runs_installs(program: &str) -> bool {
-    static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let own = OWN.get_or_init(|| std::env::current_exe().ok().and_then(|exe| Some(exe.file_name()?.to_str()?.to_owned())).unwrap_or_else(|| "moonship".to_owned()));
-    program == own
+    let own = crate::beside::own().ok().and_then(|exe| exe.file_name()?.to_str());
+    program == own.unwrap_or("moonship")
 }
 
 /// What stands in for each maker's line in tests: a folder with a program

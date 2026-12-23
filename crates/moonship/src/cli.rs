@@ -277,9 +277,9 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     if crate::login::ended() {
         return Err(io::Error::other("this login has ended: open Moonship again"));
     }
-    let exe = std::env::current_exe()?;
+    let exe = crate::beside::own()?;
     #[cfg(target_os = "macos")]
-    if crate::launchd::start_keeper(runtime, &exe) {
+    if crate::launchd::start_keeper(runtime, exe) {
         return Ok(());
     }
     let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;

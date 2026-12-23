@@ -346,28 +346,13 @@ fn a_window_left_open_over_an_update_has_its_drawings_from_the_new_helper() {
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/settings"), "theme = oled\n").unwrap();
     play(&host, &answers(&[FLOW]));
-    let (installed, new, old) = (host.0.join("installed"), host.0.join("new"), host.0.join("old"));
     // Each ends after an answer, as one ends that has rested for long.
     let once = HELPER.replace('@', &host.0.display().to_string()).replacen("\ndone", "\n  exit\ndone", 1);
-    for folder in [&installed, &new] {
-        std::fs::create_dir(folder).unwrap();
-        let (ours, there) = (env!("CARGO_BIN_EXE_moonship"), folder.join("moonship"));
-        std::fs::hard_link(ours, &there).or_else(|_| std::fs::copy(ours, &there).map(drop)).unwrap();
-        program(&folder.join("moonship-draw"), &once);
-    }
-    let like = host.command(&["app", "--control"]);
-    let mut command = std::process::Command::new(installed.join("moonship"));
-    command.args(like.get_args());
-    for (name, value) in like.get_envs() {
-        if let Some(value) = value { command.env(name, value) } else { command.env_remove(name) };
-    }
-    let mut app = App::launch(command.env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env_remove("MOONSHIP_DRAW"));
-    app.ask("resize 1280 800");
+    let installed = super::updated::Installed::new(&host, |folder| program(&folder.join("moonship-draw"), &once));
+    let mut app = installed.window(&host);
     see(&mut app, " flowchart painted Core");
     assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
-    std::fs::rename(&installed, &old).unwrap();
-    std::fs::rename(&new, &installed).unwrap();
-    std::fs::remove_dir_all(&old).unwrap();
+    installed.update();
     app.ask("theme light");
     until(|| color_of(&mut app, &host, "talk-drawing x0 ") == [0; 3]);
 }

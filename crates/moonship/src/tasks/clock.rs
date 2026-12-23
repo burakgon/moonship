@@ -38,16 +38,6 @@ const COUNTED: usize = 1000;
 /// one.
 static VERDICT: OnceLock<Option<String>> = OnceLock::new();
 
-/// The program a run is started with: the Core's own, as it starts a
-/// chat, by the path it was started from. On Linux the Core's own file
-/// reads "… (deleted)" once an update replaced it; this path then holds the
-/// new version, as a chat started then has it.
-static PROGRAM: OnceLock<std::path::PathBuf> = OnceLock::new();
-
-pub fn program() -> Option<std::path::PathBuf> {
-    PROGRAM.get().cloned()
-}
-
 /// Whether this Core runs the clock, as `tasks-clock` answers.
 pub fn told() -> String {
     let j = crate::chat::js::J::obj();
@@ -62,8 +52,7 @@ pub fn told() -> String {
 /// Starts the clock where `rule` lets it; `MOONSHIP_TASKS_SETTLE` is the
 /// seconds it settles for, as a test wants it shorter. Where it does not,
 /// why is kept for the page and the log.
-pub fn start(program: std::path::PathBuf) {
-    let _ = PROGRAM.set(program);
+pub fn start() {
     // Each by where it is, not by which variables are set: a program that
     // lost them is not the person's Core for it.
     // A home reached through a link is the same home.

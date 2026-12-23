@@ -85,6 +85,33 @@ fn an_update_waits_while_the_form_is_terminal_and_takes_over_once_back() {
     assert_eq!(argv_lines(&ms).len(), starts + 1);
 }
 
+/// What tells the chat of a new conversation there is what an update never
+/// waits for: the program of before asks as it comes back, by a report of
+/// its own that the Core takes from Moonship's program alone.
+#[test]
+fn a_conversation_begun_anew_while_an_update_waits_is_the_chats_once_it_is_back() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    // Claude Code keeps no record of its own that tells it as well.
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/no-record"), "").unwrap();
+    let (id, mut client, epoch) = chat_quiet(&ms, 600_000);
+    send(&mut client, "first in the chat");
+    quiet(&mut client);
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    ms.install_update();
+    ms.ok(&["write", &id, "/clear\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("cleared")));
+    ms.ok(&["write", &id, "said after the clear\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    drop(client);
+    ms.ok(&["chat", "form", &id, "chat"]);
+    renewed(&ms, &id, &epoch, 20);
+    let shown = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
+    assert!(shown.contains("A new conversation began in the Terminal.") && shown.contains("Terminal answer to: said after the clear"), "{shown}");
+}
+
 /// F5: while the form is Terminal a chat offers no compact or clear, and
 /// refuses them in words: no second Claude starts beside the Terminal's.
 #[test]
