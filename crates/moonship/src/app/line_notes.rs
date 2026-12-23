@@ -37,6 +37,9 @@ pub const MOST: usize = 200;
 const RESOLVED: usize = 100;
 const DRAFTS: usize = 50;
 const INTRO: &str = "Please review these notes against the current files. The quoted lines are as they were when I wrote each note.\n";
+/// The same over the notes on a plan, which go with the answer to it: what
+/// every client says, held to by the shared cases.
+const PLAN_INTRO: &str = "My notes on your plan. The quoted lines are the plan's.";
 pub const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
 pub const FULL: &str = "That is as many notes as a project keeps. Send or resolve some first.";
 pub const NEWER: &str = "A newer Moonship keeps the notes of this project. Write them there.";
@@ -76,10 +79,23 @@ pub struct DiffAt {
     pub quote: String,
 }
 
+/// Lines of a plan that an agent asks to start on, in its chat, and their
+/// text. A plan does not change: another is another text of the chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanAt {
+    /// The plan's text and the card that asks about it, by their ids there.
+    pub plan: String,
+    pub ask: String,
+    pub start: usize,
+    pub end: usize,
+    pub lines: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum At {
     File(FileAt),
     Diff(DiffAt),
+    Plan(PlanAt),
 }
 
 impl Default for At {
@@ -130,14 +146,16 @@ impl Note {
         match &self.at {
             At::File(at) => &at.path,
             At::Diff(at) => &at.path,
+            At::Plan(_) => "",
         }
     }
 
-    /// Its first and last line, from 0: of the file, or of the diff.
+    /// Its first and last line, from 0: of the file, the diff or the plan.
     pub fn span(&self) -> (usize, usize) {
         match &self.at {
             At::File(at) => (at.start, at.end),
             At::Diff(at) => (at.start, at.end),
+            At::Plan(at) => (at.start, at.end),
         }
     }
 
@@ -146,6 +164,7 @@ impl Note {
         match &self.at {
             At::File(at) => at.changed,
             At::Diff(at) => at.lost,
+            At::Plan(_) => false,
         }
     }
 
@@ -163,6 +182,7 @@ impl Note {
             At::File(at) => format!("{name}:{}–{}", at.start + 1, at.end + 1),
             // A diff's lines are named by the title it made of them.
             At::Diff(at) => at.title.rsplit('/').next().unwrap_or(&at.title).replace("–#", "–").replace('#', ":"),
+            At::Plan(at) => lines_said(at.start, at.end),
         }
     }
 
@@ -178,6 +198,10 @@ impl Note {
                 format!("{lines}{changed}\n{quoted}{body}\n")
             }
             At::Diff(at) => format!("{}{}\n{}\n{body}\n", at.title, at.within, at.quote),
+            At::Plan(at) => {
+                let quoted: String = at.lines.iter().map(|line| format!("{}\n", format!("> {line}").trim_end())).collect();
+                format!("{}\n{quoted}{body}", lines_said(at.start, at.end))
+            }
         }
     }
 
@@ -193,6 +217,9 @@ impl Note {
                     w.u32((*added).into()).str(text);
                 }
                 w.u32(at.lost.into()).str(&at.title).str(&at.within).str(&at.quote);
+            }
+            At::Plan(at) => {
+                w.u32(2).str(&at.plan).str(&at.ask).u64(at.start as u64).u64(at.end as u64).strs(&at.lines);
             }
         }
         w.str(&self.body).u32(self.resolved.into()).u64(self.sent).u64(self.written).u64(self.id);
@@ -219,12 +246,24 @@ impl Note {
                 let lines = (0..count).map(|_| Some((flag(r)?, r.str()?))).collect::<Option<_>>()?;
                 At::Diff(DiffAt { source, commit, path, staged, digest, start, end, lines, lost: flag(r)?, title: r.str()?, within: r.str()?, quote: r.str()? })
             }
+            2 => {
+                let (plan, ask) = (r.str()?, r.str()?);
+                let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
+                let lines = r.strs()?;
+                lines_fit(start, end, lines.len())?;
+                At::Plan(PlanAt { plan, ask, start, end, lines })
+            }
             _ => return None,
         };
         let (body, resolved, sent, written) = (r.str()?, flag(r)?, r.u64()?, r.u64()?);
         let id = if version >= 2 { r.u64().filter(|id| *id != 0)? } else { fresh() };
         Some(Note { id, at, body, resolved, sent, written })
     }
+}
+
+/// "Line 4" or "Lines 6–7", for lines counted from 0.
+pub fn lines_said(start: usize, end: usize) -> String {
+    if start == end { format!("Line {}", start + 1) } else { format!("Lines {}–{}", start + 1, end + 1) }
 }
 
 fn flag(r: &mut Reader<'_>) -> Option<bool> {
@@ -402,6 +441,16 @@ pub fn place_of_workspace(computer: &str, root: &str, workspace: &str) -> Option
     }
     Some(place)
 }
+
+/// Where the notes on the plans of chat `chat` on a computer are kept: in a
+/// store of its own, so that one of an older Moonship, which knows of no
+/// such notes, still reads every project's.
+pub fn place_of_chat(computer: &str, chat: &str) -> Option<PathBuf> {
+    (!chat.is_empty()).then(|| place(computer, &format!("{PLANS}{chat}")))?
+}
+
+/// How the store of a chat begins, where a project's has its folder.
+const PLANS: &str = "plans of\0";
 
 fn place_of(place: &Path) -> [String; 2] {
     let known = WHERE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -807,13 +856,15 @@ pub fn tidy() {
         let Kept::Notes { notes, drafts } = decode(&bytes) else { continue };
         let Some(at) = at_of(&bytes) else { continue };
         let [computer, root] = &at;
-        if computer != "local" || root.is_empty() {
-            continue;
-        }
         let mut book = Book { notes, drafts, ..Book::default() };
         let before = book.notes.len() + book.drafts.len();
-        book.notes.retain(|note| !kept::gone(root, note.path()));
-        book.drafts.retain(|note| !kept::gone(root, note.path()));
+        if root.starts_with(PLANS) {
+            // What went with an answer is in its conversation.
+            book.notes.retain(Note::open);
+        } else if computer == "local" && !root.is_empty() {
+            book.notes.retain(|note| !kept::gone(root, note.path()));
+            book.drafts.retain(|note| !kept::gone(root, note.path()));
+        }
         if book.notes.len() + book.drafts.len() != before {
             let _ = kept::put(&file, &encode(&book, &at));
         }
@@ -936,6 +987,37 @@ pub fn bundle(notes: &[Note]) -> Result<String, &'static str> {
     Ok(out)
 }
 
+/// What the answer to a plan takes along: its notes, those of `notes` that
+/// wait, by their lines, and then `words`, what else is said with it.
+/// Nothing where there is neither.
+pub fn with_answer<'a>(notes: impl IntoIterator<Item = &'a Note>, words: &str) -> Result<String, &'static str> {
+    let mut notes: Vec<&Note> = notes.into_iter().filter(|note| note.open()).collect();
+    notes.sort_by_key(|note| note.span());
+    let mut out = String::new();
+    for (i, note) in notes.iter().enumerate() {
+        if i == 0 {
+            out.push_str(PLAN_INTRO);
+        }
+        out.push_str(&format!("\n\n{}. {}", i + 1, note.told()));
+        if out.len() > crate::consult::QUESTION - 512 {
+            return Err(TOO_LONG);
+        }
+    }
+    let words = words.trim();
+    if !out.is_empty() && !words.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.push_str(words);
+    Ok(out)
+}
+
+/// Whether `words`, those of an answer to a plan, have `note` among them:
+/// it went with that answer, whichever window or device gave it.
+pub fn went_with(note: &Note, words: &str) -> bool {
+    let told = format!(". {}", note.told());
+    words.match_indices(&told).any(|(at, _)| matches!(&words[at + told.len()..], rest if rest.is_empty() || rest.starts_with("\n\n")))
+}
+
 /// Whether one more note, or `notes` as they would be, still go in one
 /// message.
 pub fn fits(notes: &[Note]) -> Result<(), &'static str> {
@@ -995,6 +1077,62 @@ mod tests {
             }
         }
         w.finish()
+    }
+
+    fn plan_note(lines: &[&str], start: usize, body: &str) -> Note {
+        let at = PlanAt { plan: "planned-1".into(), ask: "ask-1".into(), start, end: start + lines.len() - 1, lines: lines.iter().map(|&line| line.to_owned()).collect() };
+        Note::new(At::Plan(at), body.into())
+    }
+
+    /// Every client says a plan's notes alike: the shared cases hold them to
+    /// it.
+    #[test]
+    fn what_goes_with_the_answer_to_a_plan_is_as_the_shared_cases_have_it() {
+        use crate::chat::js::J;
+        let cases = J::parse(include_str!("../../tests/markdown/cases.json")).unwrap();
+        assert!(cases.arr("notes").len() > 3);
+        for case in cases.arr("notes") {
+            let lines: Vec<&str> = case.str("md").unwrap().split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
+            let number = |note: &J, name: &str| note.num(name).unwrap() as usize - 1;
+            let notes: Vec<Note> = case.arr("notes").iter().map(|note| plan_note(&lines[number(note, "from")..=number(note, "to")], number(note, "from"), note.str("text").unwrap())).collect();
+            let said = with_answer(&notes, case.str("words").unwrap_or_default()).unwrap();
+            assert_eq!(said, case.str("message").unwrap(), "{}", case.str("name").unwrap());
+            assert!(notes.iter().all(|note| went_with(note, &said)));
+        }
+    }
+
+    #[test]
+    fn an_answer_takes_the_notes_that_wait_and_is_known_to_have_taken_them() {
+        let (a, b) = (plan_note(&["- One"], 2, "Why?"), plan_note(&["- One"], 2, "Why? And when?"));
+        let sent = Note { sent: 7, ..plan_note(&["- Two"], 3, "Went") };
+        assert_eq!(with_answer([&a, &sent], " And this ").unwrap(), "My notes on your plan. The quoted lines are the plan's.\n\n1. Line 3\n> - One\nWhy?\n\nAnd this");
+        // Nothing waits: only what else is said.
+        assert_eq!((with_answer([&sent], "Go").unwrap(), with_answer([], " ").unwrap()), ("Go".to_owned(), String::new()));
+        // One that only begins as another did not go with it.
+        let said = with_answer([&b], "").unwrap();
+        assert!(went_with(&b, &said) && !went_with(&a, &said) && !went_with(&b, "") && !went_with(&sent, &said));
+        // As much as a diff's notes, with not one letter more.
+        let room = crate::consult::QUESTION - 512 - with_answer([&plan_note(&["- One"], 2, "")], "").unwrap().len();
+        assert!(with_answer([&plan_note(&["- One"], 2, &"a".repeat(room))], &"b".repeat(99_999)).is_ok());
+        assert_eq!(with_answer([&plan_note(&["- One"], 2, &"a".repeat(room + 1))], ""), Err(TOO_LONG));
+    }
+
+    #[test]
+    fn the_notes_on_a_plan_are_kept_beside_the_projects_and_read_again() {
+        let folder = own("plans");
+        let place = place_of_chat("studio", "c0ffee").unwrap();
+        assert_ne!(place, super::place("studio", "c0ffee").unwrap());
+        assert!(place_of_chat("studio", "").is_none());
+        let note = plan_note(&["- One", "", "- Two ✓"], 2, "Both?\n\nBoth.");
+        with(&place, |book| {
+            book.notes = vec![note.clone()];
+            book.drafts = vec![plan_note(&["- One"], 2, "Half")];
+            book.touch();
+        });
+        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!("not read") };
+        assert_eq!((notes[0].id, &notes[0], drafts.len()), (note.id, &note, 1));
+        forget(&folder);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

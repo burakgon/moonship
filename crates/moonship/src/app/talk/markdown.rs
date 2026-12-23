@@ -89,25 +89,41 @@ pub fn formula(written: &str) -> &str {
 pub const DEPTH: usize = 8;
 
 /// A line of the source, or what is left of one inside a quote or a list,
-/// and where its text starts in the source.
+/// where its text starts in the source, and which line it is, from 0.
 #[derive(Debug, Clone)]
 struct Line {
     text: String,
     at: usize,
+    n: usize,
+}
+
+/// Where a block was written: its first line and its last, from 0, and the
+/// same of what is in it, a quote's blocks or a list's items with theirs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub from: usize,
+    pub to: usize,
+    pub within: Vec<Place>,
 }
 
 /// The blocks of `text`; `open` while it still streams.
 pub fn parse(text: &str, open: bool) -> Vec<Block> {
+    placed(text, open).0
+}
+
+/// The same, and where each was written.
+pub fn placed(text: &str, open: bool) -> (Vec<Block>, Vec<Place>) {
     let mut lines = vec![];
     let mut at = 0;
-    for l in text.split('\n') {
-        lines.push(Line { text: l.strip_suffix('\r').unwrap_or(l).to_owned(), at });
+    for (n, l) in text.split('\n').enumerate() {
+        lines.push(Line { text: l.strip_suffix('\r').unwrap_or(l).to_owned(), at, n });
         at += l.len() + 1;
     }
     if open && lines.last().is_some_and(|l| begun(l.text.trim())) {
         lines.pop();
     }
-    blocks(&lines, open, 0)
+    let mut places = vec![];
+    (blocks(&lines, open, 0, &mut places), places)
 }
 
 /// One or two of a mark that will be a fence, a rule or a list's mark
@@ -142,18 +158,18 @@ fn dedent(line: &Line, n: usize) -> Line {
         let next = match c {
             ' ' => col + 1,
             '\t' => col + 4 - col % 4,
-            _ => return Line { text: line.text[i..].to_owned(), at: line.at + i },
+            _ => return Line { text: line.text[i..].to_owned(), at: line.at + i, n: line.n },
         };
         if next > n {
             // What follows the blanks a tab leaves is where it was written.
-            return Line { text: format!("{}{}", " ".repeat(next - n), &line.text[i + 1..]), at: (line.at + i + 1).saturating_sub(next - n) };
+            return Line { text: format!("{}{}", " ".repeat(next - n), &line.text[i + 1..]), at: (line.at + i + 1).saturating_sub(next - n), n: line.n };
         }
         col = next;
         if col == n {
-            return Line { text: line.text[i + 1..].to_owned(), at: line.at + i + 1 };
+            return Line { text: line.text[i + 1..].to_owned(), at: line.at + i + 1, n: line.n };
         }
     }
-    Line { text: String::new(), at: line.at + line.text.len() }
+    Line { text: String::new(), at: line.at + line.text.len(), n: line.n }
 }
 
 /// `line` without the space at its start, and where it starts then.
@@ -454,7 +470,7 @@ fn formula_at(lines: &[Line], i: usize, none: &mut [usize; 2]) -> Option<(Block,
     Some((Block::Formula { text, written: bare(&written.end(end)) }, last + 1))
 }
 
-fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
+fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> Vec<Block> {
     let mut out = vec![];
     let mut none = [0; 2];
     let mut i = 0;
@@ -464,9 +480,12 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
     while i < n {
         let line = &lines[i];
         let l = line.text.as_str();
+        let mut within = vec![];
         if blank(line) {
             i += 1;
-        } else if let Some(f) = fence(l) {
+            continue;
+        }
+        if let Some(f) = fence(l) {
             let (mut text, mut starts) = (vec![], vec![]);
             i += 1;
             while i < n && !closes(&lines[i].text, &f) {
@@ -497,12 +516,12 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
                 let s = &lines[i].text;
                 let mark = s.len() - s.trim_start().len() + 1;
                 let space = usize::from(s[mark..].starts_with([' ', '\t']));
-                inner.push(Line { text: s[mark + space..].to_owned(), at: lines[i].at + mark + space });
+                inner.push(Line { text: s[mark + space..].to_owned(), at: lines[i].at + mark + space, n: lines[i].n });
                 i += 1;
             }
-            out.push(Block::Quote(blocks(&inner, last(i), depth + 1)));
+            out.push(Block::Quote(blocks(&inner, last(i), depth + 1, &mut within)));
         } else if let Some(m) = marker(l, depth) {
-            i = list(lines, i, m, open, depth, &mut none, &mut out);
+            i = list(lines, i, m, open, depth, &mut none, (&mut out, &mut within));
         } else if let Some((align, dashes)) = table(lines, i, open) {
             let head = cells(line);
             let width = head.len();
@@ -550,25 +569,27 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
             }
             out.push(Block::Paragraph(inline(&text.end(end), last(i), depth)));
         }
+        places.push(Place { from: line.n, to: lines[i.min(n) - 1].n, within });
     }
     out
 }
 
-/// Reads the list that starts at `lines[i]` with `m`; where it ends. `none`
-/// is what `formula_at` knows of these lines.
-fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, none: &mut [usize; 2], out: &mut Vec<Block>) -> usize {
+/// Reads the list that starts at `lines[i]` with `m`, the lines of its items
+/// into `places`; where it ends. `none` is what `formula_at` knows of these
+/// lines.
+fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, none: &mut [usize; 2], (out, places): (&mut Vec<Block>, &mut Vec<Place>)) -> usize {
     let n = lines.len();
     let (ordered, start) = (m.ordered, m.number);
     let mut items = vec![];
     loop {
         let first = &lines[i];
-        let mut rest = Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest };
+        let mut rest = Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest, n: first.n };
         let mut check = None;
         for (mark, ticked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
             if let Some(after) = rest.text.strip_prefix(mark).filter(|a| a.is_empty() || a.starts_with([' ', '\t'])) {
                 check = Some(ticked);
                 let gone = rest.text.len() - after.trim_start().len();
-                rest = Line { text: after.trim_start().to_owned(), at: rest.at + gone };
+                rest = Line { text: after.trim_start().to_owned(), at: rest.at + gone, n: first.n };
             }
         }
         let mut content = vec![rest];
@@ -576,7 +597,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, n
         while i < n {
             let l = &lines[i];
             if blank(l) {
-                content.push(Line { text: String::new(), at: l.at });
+                content.push(Line { text: String::new(), at: l.at, n: l.n });
                 i += 1;
                 continue;
             }
@@ -592,7 +613,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, n
                 content.push(dedent(l, at));
             } else if !after_blank && !interrupts(&l.text, depth) && formula_at(lines, i, none).is_none() {
                 let (s, from) = trimmed(l);
-                content.push(Line { text: s.to_owned(), at: from });
+                content.push(Line { text: s.to_owned(), at: from, n: l.n });
             } else {
                 break;
             }
@@ -603,7 +624,9 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, n
             content.pop();
             i -= 1;
         }
-        items.push(Item { check, blocks: blocks(&content, open && i >= n, depth + 1) });
+        let mut within = vec![];
+        items.push(Item { check, blocks: blocks(&content, open && i >= n, depth + 1, &mut within) });
+        places.push(Place { from: first.n, to: lines[i - 1].n, within });
         let mut next = i;
         while next < n && blank(&lines[next]) {
             next += 1;
@@ -1341,6 +1364,36 @@ mod tests {
         }
         assert!(cases.arr("cases").len() > 90 && cases.arr("drawn").len() > 30);
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// The lines of a block as the shared cases write them, from 1.
+    fn lines(block: &Block, place: &Place) -> J {
+        let all = |blocks: &[Block], places: &[Place]| {
+            assert_eq!(blocks.len(), places.len());
+            J::Arr(blocks.iter().zip(places).map(|(block, place)| lines(block, place)).collect())
+        };
+        let of = |place: &Place| J::obj().with("from", place.from + 1).with("to", place.to + 1);
+        match block {
+            Block::Quote(inner) => of(place).with("blocks", all(inner, &place.within)),
+            Block::List { items, .. } => {
+                assert_eq!(items.len(), place.within.len());
+                let items = items.iter().zip(&place.within).map(|(item, place)| of(place).with("blocks", all(&item.blocks, &place.within)));
+                of(place).with("items", J::Arr(items.collect()))
+            }
+            _ => of(place),
+        }
+    }
+
+    #[test]
+    fn every_shared_case_says_on_which_lines_a_block_was_written() {
+        let cases = cases();
+        assert!(cases.arr("lines").len() > 12);
+        for case in cases.arr("lines") {
+            let (blocks, places) = placed(case.str("md").unwrap(), false);
+            assert_eq!(blocks.len(), places.len());
+            let got = J::Arr(blocks.iter().zip(&places).map(|(block, place)| lines(block, place)).collect());
+            assert_eq!(&got, case.get("lines").unwrap(), "{}", case.str("name").unwrap());
+        }
     }
 
     /// Every span's text is found, in order, in the source from where it

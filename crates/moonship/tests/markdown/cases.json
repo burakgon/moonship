@@ -19,7 +19,9 @@
     "`cases` are read by every client. `drawn` are read by those that draw diagrams and formulas, and hold two members more: a code block that is `open`, its fence not closed while it streams, and formulas.",
     "Formula on lines of its own, {kind: formula, text: what is between its signs, each line trimmed, joined by \\n}: a line that starts with $$ or \\[, and it or a later line that ends with $$ or \\], with the closing sign nowhere before that end and no blank line between. It interrupts a paragraph and ends a list, as a fence does. Not closed, the lines are text.",
     "Formula in a line, {text: as written, its signs with it, formula: what is between them, trimmed}, always a span of its own: \\(...\\); or $...$ or $$...$$ up to the very next such sign of the line, with no space inside the signs, no ` between them, no letter or digit of ASCII before the first, and after the last none either (but th, st, nd, rd and s are words of their own there) and no _ { or (. Nothing in it is read as marks. Code spans go before formulas, and the label of a link has none.",
-    "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet."
+    "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet.",
+    "`lines`: on which lines of the text a block was written, for notes on the lines of a plan. Each case: `md`, whole, gives `lines`, one entry a block in order: {from, to}, its first line and its last, counted from 1 in the whole text, wherever the block is. A quote's has `blocks`, the same for what is in it; a list's `items`: [{from, to, blocks}]. A fence goes from its opening line to its closing one, or to the end; a formula from sign to sign; a table from its head to its last row. A blank line is no block's, and one at an item's end not the item's. A case with `drawn` is for clients that draw formulas.",
+    "`notes`: what goes with the answer to a plan. Each case: the notes on lines `from` to `to` of `md`, in the order they were written, and `words`, what else is said with it, give `message`: \"My notes on your plan. The quoted lines are the plan's.\", then, a blank line before each, the notes by their first line, their last, and when they were written, each its number, \"Line 4\" or \"Lines 6–7\", its lines as \"> \" and the line without the space at its end, a blank one \">\", and its text without the space around it; then the words after a blank line, without the space around them."
   ],
   "cases": [
     {"name": "a paragraph", "md": "Idle frames cost nothing now.", "blocks": [
@@ -500,5 +502,51 @@
     {"name": "streaming: a formula on its own lines being written is text", "md": "$$\nx = 1", "open": true, "blocks": [
       {"kind": "paragraph", "spans": [{"text": "$$\nx = 1"}]}
     ]}
+  ],
+  "lines": [
+    {"name": "paragraphs", "md": "One.\n\n\nTwo\nthree.",
+      "lines": [{"from": 1, "to": 1}, {"from": 4, "to": 5}]},
+    {"name": "no text has no block", "md": "\n\n",
+      "lines": []},
+    {"name": "a heading, rules and carriage returns", "md": "text\r\n# Heading\r\nmore\r\n\r\n---\r\n***",
+      "lines": [{"from": 1, "to": 1}, {"from": 2, "to": 2}, {"from": 3, "to": 3}, {"from": 5, "to": 5}, {"from": 6, "to": 6}]},
+    {"name": "the steps of a plan", "md": "# Retries\n\n1. One\n2. Two\n   goes on\n\n3. Three\n\nDone.",
+      "lines": [{"from": 1, "to": 1}, {"from": 3, "to": 7, "items": [{"from": 3, "to": 3, "blocks": [{"from": 3, "to": 3}]}, {"from": 4, "to": 5, "blocks": [{"from": 4, "to": 5}]}, {"from": 7, "to": 7, "blocks": [{"from": 7, "to": 7}]}]}, {"from": 9, "to": 9}]},
+    {"name": "lists in lists", "md": "- top\n  - inner\n    - deeper\n- next",
+      "lines": [{"from": 1, "to": 4, "items": [{"from": 1, "to": 3, "blocks": [{"from": 1, "to": 1}, {"from": 2, "to": 3, "items": [{"from": 2, "to": 3, "blocks": [{"from": 2, "to": 2}, {"from": 3, "to": 3, "items": [{"from": 3, "to": 3, "blocks": [{"from": 3, "to": 3}]}]}]}]}]}, {"from": 4, "to": 4, "blocks": [{"from": 4, "to": 4}]}]}]},
+    {"name": "an item with paragraphs and code", "md": "1. Build it:\n\n   ```sh\n   cargo build\n   ```\n\n   Then run it.\n2. Done",
+      "lines": [{"from": 1, "to": 8, "items": [{"from": 1, "to": 7, "blocks": [{"from": 1, "to": 1}, {"from": 3, "to": 5}, {"from": 7, "to": 7}]}, {"from": 8, "to": 8, "blocks": [{"from": 8, "to": 8}]}]}]},
+    {"name": "an item that goes on without its indent", "md": "1. Run the tests\nand read the output\n   all of it\n2. Fix",
+      "lines": [{"from": 1, "to": 4, "items": [{"from": 1, "to": 3, "blocks": [{"from": 1, "to": 3}]}, {"from": 4, "to": 4, "blocks": [{"from": 4, "to": 4}]}]}]},
+    {"name": "an empty item, a box, and blank lines at the end", "md": "-\n- [ ] b\n\n\nafter",
+      "lines": [{"from": 1, "to": 2, "items": [{"from": 1, "to": 1, "blocks": []}, {"from": 2, "to": 2, "blocks": [{"from": 2, "to": 2}]}]}, {"from": 5, "to": 5}]},
+    {"name": "tabs before an item", "md": "-\ttop\n\t- inner",
+      "lines": [{"from": 1, "to": 2, "items": [{"from": 1, "to": 2, "blocks": [{"from": 1, "to": 1}, {"from": 2, "to": 2, "items": [{"from": 2, "to": 2, "blocks": [{"from": 2, "to": 2}]}]}]}]}]},
+    {"name": "fences, closed and not", "md": "```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n~~~\nb",
+      "lines": [{"from": 1, "to": 5}, {"from": 7, "to": 8}]},
+    {"name": "a fence between numbers", "md": "1. Build:\n```sh\ncargo build\n```\n2. Run",
+      "lines": [{"from": 1, "to": 1, "items": [{"from": 1, "to": 1, "blocks": [{"from": 1, "to": 1}]}]}, {"from": 2, "to": 4}, {"from": 5, "to": 5, "items": [{"from": 5, "to": 5, "blocks": [{"from": 5, "to": 5}]}]}]},
+    {"name": "a quote with a list in it", "md": "> # Title\n>\n> - one\n> - two\n\nafter",
+      "lines": [{"from": 1, "to": 4, "blocks": [{"from": 1, "to": 1}, {"from": 3, "to": 4, "items": [{"from": 3, "to": 3, "blocks": [{"from": 3, "to": 3}]}, {"from": 4, "to": 4, "blocks": [{"from": 4, "to": 4}]}]}]}, {"from": 6, "to": 6}]},
+    {"name": "a table", "md": "Results:\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\nafter",
+      "lines": [{"from": 1, "to": 1}, {"from": 2, "to": 5}, {"from": 6, "to": 6}]},
+    {"name": "a diagram", "md": "So:\n\n```mermaid\nflowchart LR\n  App --> Core\n```\nthen",
+      "lines": [{"from": 1, "to": 1}, {"from": 3, "to": 6}, {"from": 7, "to": 7}]},
+    {"name": "a formula on lines of its own", "md": "so\n$$\nx = 1\n$$\nand", "drawn": true,
+      "lines": [{"from": 1, "to": 1}, {"from": 2, "to": 4}, {"from": 5, "to": 5}]}
+  ],
+  "notes": [
+    {"name": "one note", "md": "# Retries\n\n- Retry on every error\n- Up to ten tries\n- Log every try\n\nThen:\n\n1. Run the tests  \n2. Done",
+      "notes": [{"from": 3, "to": 3, "text": "Only on 5xx and timeouts."}],
+      "message": "My notes on your plan. The quoted lines are the plan's.\n\n1. Line 3\n> - Retry on every error\nOnly on 5xx and timeouts."},
+    {"name": "three notes by their lines, and what is said besides", "md": "# Retries\n\n- Retry on every error\n- Up to ten tries\n- Log every try\n\nThen:\n\n1. Run the tests  \n2. Done",
+      "notes": [{"from": 9, "to": 9, "text": "Fifty times."}, {"from": 4, "to": 5, "text": "Five at most."}, {"from": 3, "to": 3, "text": "Only on 5xx."}], "words": "And keep the names.",
+      "message": "My notes on your plan. The quoted lines are the plan's.\n\n1. Line 3\n> - Retry on every error\nOnly on 5xx.\n\n2. Lines 4–5\n> - Up to ten tries\n> - Log every try\nFive at most.\n\n3. Line 9\n> 1. Run the tests\nFifty times.\n\nAnd keep the names."},
+    {"name": "two notes on the same line, one that ends later, and one of more lines", "md": "# Retries\n\n- Retry on every error\n- Up to ten tries\n- Log every try\n\nThen:\n\n1. Run the tests  \n2. Done",
+      "notes": [{"from": 3, "to": 7, "text": "All of this?"}, {"from": 3, "to": 3, "text": "  First.\n\n- and this\n"}, {"from": 3, "to": 3, "text": "Second."}],
+      "message": "My notes on your plan. The quoted lines are the plan's.\n\n1. Line 3\n> - Retry on every error\nFirst.\n\n- and this\n\n2. Line 3\n> - Retry on every error\nSecond.\n\n3. Lines 3–7\n> - Retry on every error\n> - Up to ten tries\n> - Log every try\n>\n> Then:\nAll of this?"},
+    {"name": "a carriage return goes with its line's end", "md": "One\r\nTwo\r\n",
+      "notes": [{"from": 1, "to": 2, "text": "Turn them round."}], "words": "  ",
+      "message": "My notes on your plan. The quoted lines are the plan's.\n\n1. Lines 1–2\n> One\n> Two\nTurn them round."}
   ]
 }
