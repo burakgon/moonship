@@ -594,6 +594,18 @@ import Testing
             step("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n-c\n--- d\n+++ e\n") == ["-a", "+b", "-c", "--- d", "+++ e"])
     }
 
+    /// A change that takes away the files it names, whole, asks just that. One
+    /// that does more, or of which not all is here yet, is an edit.
+    @Test func aChangeThatOnlyTakesFilesAwayAsksToDeleteThem() {
+        func gone(_ name: String) -> String { "--- a/\(name)\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-one\n" }
+        func asks(_ diff: String, _ what: String = "n.md, m.md") -> String { ChatApprovalCard.asks(diff, what) }
+        #expect(asks(gone("n.md"), "n.md") == String(localized: "Delete \("n.md")?"))
+        #expect(asks(gone("n.md") + gone("m.md")) == String(localized: "Delete \("n.md, m.md")?"))
+        let edit = String(localized: "Edit \("n.md, m.md")?")
+        #expect(asks(gone("n.md") + "--- a/m.md\n+++ b/m.md\n@@ -1 +1 @@\n-a\n+b\n") == edit)
+        #expect(asks(gone("n.md")) == edit && asks("") == edit)
+    }
+
     /// A mark that joins the letter before it makes no added line one that was
     /// there, nor does the break of Windows make two lines one.
     @Test func aSignOfAChangeIsReadByItself() {

@@ -1156,6 +1156,7 @@
 "What It May Do…" = "Neler Yapabilir…";
 "ask.skip" = "Geç";
 "Edit %@?" = "%@ düzenlensin mi?";
+"Delete %@?" = "%@ silinsin mi?";
 "Plan used up" = "Plan doldu";
 "Renews at %@" = "%@ yenilenir";
 "%@ is offline" = "%@ çevrimdışı";

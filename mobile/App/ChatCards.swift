@@ -367,6 +367,15 @@ struct ChatApprovalCard: View {
         return Self.lines(code, drawn: asked["drawn"]?.bool == true).map { ($0, 0) }
     }
 
+    /// What the card of a change to `what` asks. One that takes just that
+    /// away, whole, is no edit.
+    static func asks(_ diff: String, _ what: String) -> String {
+        let files = ChatChange.lines(diff).filter { $0.kind == .file || $0.kind == .gone }
+        let gone = files.allSatisfy { $0.kind == .gone } && files.map(\.text).joined(separator: ", ") == what
+        let what = ChatVisible.text(what)
+        return gone ? String(localized: "Delete \(what)?") : String(localized: "Edit \(what)?")
+    }
+
     /// A change's lines, the name of each file over its own, but where the
     /// card's title is just that name: the title is the agent's to choose, and
     /// what it calls its change need not say what that is made to.
@@ -490,8 +499,8 @@ struct ChatApprovalCard: View {
             return String(localized: "\(feed.agentName) asks whether it may work in \(folder).")
         }
         // An edit names its file.
-        if asked["diff"] != nil, let what = asked["what"]?.string, !what.isEmpty {
-            return String(localized: "Edit \(ChatVisible.text(what))?")
+        if let diff = asked["diff"], let what = asked["what"]?.string, !what.isEmpty {
+            return Self.asks(diff.string ?? "", what)
         }
         return ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
     }
