@@ -36,10 +36,12 @@ my $daemon = "@ARGV" eq 'app-server daemon start';
 if (!$daemon && grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
 my $socket = "$home/app-server-control/app-server-control.sock";
+# At the other end of the link, as Moonship reaches it: the way to the link may be longer than a socket's path can be.
+sub reached { return IO::Socket::UNIX->new(Peer => readlink($socket) // $socket) }
 my $alone = grep { $_ eq '--no-daemon' } @ARGV;
 # Where the server runs in the background already, its program is one more client of it: it shows, and serves
 # nothing.
-my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && IO::Socket::UNIX->new(Peer => $socket);
+my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && reached();
 # Started with other options it does not tell how to resume what it shows.
 my $mute = grep { /^-/ && $_ ne '--no-daemon' } @ARGV;
 $ENV{PWD} = getcwd();
@@ -445,7 +447,7 @@ sub kept {
 }
 sub serve {
     if (-e "$ENV{HOME}/codex-old") { print STDERR "error: unrecognized subcommand 'daemon'\n\nUsage: codex app-server [OPTIONS]\n"; exit 2 }
-    if (IO::Socket::UNIX->new(Peer => $socket)) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
+    if (reached()) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
     if (-e "$ENV{HOME}/codex-down") { print STDERR "Error: the app server did not become ready\n"; exit 1 }
     # One whose server takes its time to come (codex-slow).
     Time::HiRes::sleep(3) if -e "$ENV{HOME}/codex-slow";
@@ -453,7 +455,7 @@ sub serve {
     my $pid = fork // die "no fork: $!";
     if ($pid) {
         my $until = Time::HiRes::time() + 5;
-        Time::HiRes::sleep(0.01) until IO::Socket::UNIX->new(Peer => $socket) || Time::HiRes::time() > $until;
+        Time::HiRes::sleep(0.01) until reached() || Time::HiRes::time() > $until;
         print $json->encode({ status => 'started', backend => 'pid', pid => $pid, socketPath => $socket }), "\n";
         exit 0;
     }
