@@ -1,7 +1,9 @@
 //! Model discovery is a metadata request on the computer running the
 //! provider. Never run a custom agent or send the user's draft to list models.
 use crate::{
-    agents, directory,
+    agents,
+    chat::js::J,
+    directory,
     json::{self, Kind, Value},
     sys,
 };
@@ -277,7 +279,9 @@ const CODEX: &str = concat!(
 );
 const CLAUDE: &str = "{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\",\"hooks\":{}}}\n";
 
-fn probe(agent: &str) -> Option<Catalog> {
+/// The program of `agent`, as it is asked for its models, and what it is
+/// told then.
+fn asker(agent: &str) -> Option<(std::process::Command, &'static str)> {
     let (args, input): (&[&str], _) = match agent {
         "codex" => (&["app-server", "--listen", "stdio://"], CODEX),
         "claude" => (
@@ -312,6 +316,53 @@ fn probe(agent: &str) -> Option<Catalog> {
         .env_remove("MOONSHIP_EXE")
         .env_remove("MOONSHIP_TERMINAL")
         .env_remove("OSC7577_TOKEN");
+    Some((cmd, input))
+}
+
+/// How long an agent may take to tell its models.
+const ASKED: Duration = Duration::from_secs(10);
+
+/// The models Claude Code lists for the account in `folder`, its
+/// CLAUDE_CONFIG_DIR where it has one, each row as it tells a program of
+/// them; kept for an hour, as every reader of a conversation in a Terminal
+/// asks. Blocks for up to ten seconds.
+pub fn of_claude(folder: Option<&std::path::Path>) -> Vec<J> {
+    use crate::versions;
+    let program = directory::program("claude").and_then(|program| std::fs::canonicalize(program).ok());
+    let asked = format!("{}\n{}", folder.unwrap_or(std::path::Path::new("")).display(), program.as_deref().map(versions::stamp).unwrap_or_default());
+    let file = versions::kept(&crate::runtime::Runtime::locate()).map(|kept| kept.join(format!("m{:016x}", versions::number(&asked))));
+    let young = |read: u64, told: &str| !told.is_empty() && versions::now().saturating_sub(read) < 3600;
+    let (_, told) = versions::keep(file.as_deref(), false, ASKED, young, |_| claude_rows(folder).unwrap_or_default());
+    J::parse(&told).map(|rows| rows.as_arr().to_vec()).unwrap_or_default()
+}
+
+/// Those rows, as text.
+fn claude_rows(folder: Option<&std::path::Path>) -> Option<String> {
+    let (mut cmd, input) = asker("claude")?;
+    // Named, even the usual folder is another account's to Claude Code.
+    match folder {
+        Some(folder) => cmd.env("CLAUDE_CONFIG_DIR", folder),
+        None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
+    };
+    let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let (stdin, output) = (child.stdin.take(), child.stdout.take()?);
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = stdin.map(|mut stdin| stdin.write_all(input.as_bytes()));
+        let rows = |line: String| Some(J::parse_agent(&line)?.get("response")?.get("response")?.get("models")?.clone());
+        let _ = tell.send(BufReader::new(output.take(2 << 20)).lines().map_while(Result::ok).find_map(rows));
+    });
+    let rows = told.recv_timeout(ASKED).ok().flatten();
+    let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
+    let _ = child.wait();
+    // Of what it told of itself nothing else is kept.
+    const SAID: [&str; 6] = ["value", "resolvedModel", "displayName", "description", "supportedEffortLevels", "supportsAutoMode"];
+    let named = |row: &J| Some(SAID.iter().filter_map(|key| Some((*key, row.get(key)?.clone()))).fold(J::obj(), |all, (key, value)| all.with(key, value))).filter(|row| row.str("value").is_some_and(|v| !v.is_empty()) && row.str("displayName").is_some_and(|n| !n.is_empty()));
+    Some(J::Arr(rows?.as_arr().iter().take(LIMIT).filter_map(named).collect()).text())
+}
+
+fn probe(agent: &str) -> Option<Catalog> {
+    let (mut cmd, input) = asker(agent)?;
     let diagnostics = if agent == directory::ANTIGRAVITY { Stdio::piped() } else { Stdio::null() };
     let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(diagnostics).spawn().ok()?;
     // A sign-in prompt is actionable. Raw stderr can contain account
@@ -362,7 +413,7 @@ fn probe(agent: &str) -> Option<Catalog> {
         }
         let _ = tx.send(Catalog { models: list, sign_in });
     });
-    let result = rx.recv_timeout(Duration::from_secs(10)).ok();
+    let result = rx.recv_timeout(ASKED).ok();
     let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
     let _ = child.wait();
     result

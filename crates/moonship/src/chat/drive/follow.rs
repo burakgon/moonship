@@ -4,9 +4,12 @@
 //! Terminal's Status from the Core. Stop is one Esc into the Terminal; a
 //! message is pasted into its prompt, as a person would, once what is typed
 //! there is put aside; an approval is answered with the number of its
-//! answer on the screen. Nothing of it is kept: it ends a minute after its
-//! last client, or once the Terminal, its conversation or its program is
-//! gone, or the Terminal shows another, which has a follower of its own.
+//! answer on the screen. A model, how hard it thinks, a mode and Compact are
+//! chosen there with the keys a person has for them (`chosen`), and another
+//! conversation is opened there the same way (`shows`). Nothing of it is
+//! kept: it ends a minute after its last client, or once the Terminal, its
+//! conversation or its program is gone, or the Terminal shows another, which
+//! has a follower of its own.
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
@@ -19,6 +22,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod asked;
+mod chosen;
+mod shows;
 mod typed;
 
 /// Of a long conversation, how much of its end keeps the steps' outputs
@@ -127,6 +132,18 @@ pub struct Follow {
     /// or asks, else it shows something of its own there.
     drawn: Option<Instant>,
     notes: u32,
+    /// What clients chose, and what there is to choose.
+    chosen: chosen::Chosen,
+    /// The conversation Claude Code is to show, asked for from here; the one
+    /// it was asked for last, until the Core tells of it; and what is read of
+    /// that one, while it is read in silence.
+    going: Option<shows::Going>,
+    opened: Option<shows::Opened>,
+    quiet: Option<super::transcript::Ended>,
+    /// The version of this Claude Code, where it says, and when it began, in
+    /// microseconds since 1970.
+    version: Option<crate::update::Version>,
+    began: u64,
 }
 
 impl Follow {
@@ -135,6 +152,8 @@ impl Follow {
         Follow {
             watch,
             reader: Transcript::new(&told.folder),
+            version: crate::claude::version_of(told.pid),
+            began: crate::sys::process(told.pid).map_or(0, |process| process.started),
             told,
             served: Vec::new(),
             path: None,
@@ -160,6 +179,10 @@ impl Follow {
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
             drawn: None,
             notes: 0,
+            chosen: chosen::Chosen::default(),
+            going: None,
+            opened: None,
+            quiet: None,
         }
     }
 
@@ -181,7 +204,8 @@ impl Follow {
 
     /// What the Core told: a new conversation is read from its start, the
     /// Status asks or no longer does.
-    fn heard(&mut self, told: Told) {
+    fn heard(&mut self, mut told: Told) {
+        told.session = self.read_now(&told);
         // Blocked but for a sign-in: it asks the person something.
         let asks = told.status == "blocked" && told.kind != "auth";
         let anew = counted_anew(&self.told, &told, self.asking);
@@ -200,15 +224,11 @@ impl Follow {
             }
             // Under a note, where another went before it (`host::opening`).
             self.events.push(Event::Session(told.session.clone()));
-            self.served.push(told.session.clone());
-            self.reader = self.reader.anew(&told.folder);
-            self.path = None;
-            self.file = None;
-            self.read = 0;
-            self.partial.clear();
-            self.stopped = None;
+            self.told = told;
+            self.begins();
+        } else {
+            self.told = told;
         }
-        self.told = told;
         if !matches!(self.told.status.as_str(), "working" | "blocked") {
             self.stopped = None;
         }
@@ -233,6 +253,16 @@ impl Follow {
         self.tell_state();
     }
 
+    /// The conversation that is told now is read from its start.
+    fn begins(&mut self) {
+        if !self.served.contains(&self.told.session) {
+            self.served.push(self.told.session.clone());
+        }
+        self.reader = self.reader.anew(&self.told.folder);
+        (self.path, self.file, self.read, self.stopped) = (None, None, 0, None);
+        self.partial.clear();
+    }
+
     /// The open card ends: answered in the Terminal, or gone with the turn
     /// Stop's Esc refused it in.
     fn asked_there(&mut self) {
@@ -253,6 +283,9 @@ impl Follow {
     /// have from the screen already: of questions asked there the cards that
     /// do not know their answer get it.
     fn tell(&mut self) {
+        if let Some(quiet) = &mut self.quiet {
+            return quiet.take(self.reader.take());
+        }
         for event in self.reader.take() {
             let Event::Set(mut item) = event else {
                 self.events.push(event);
@@ -480,6 +513,7 @@ impl Follow {
         match self.watch.hear(now) {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
+                self.beside(now);
                 self.heard(told);
                 self.landed(now);
                 self.look();
@@ -499,6 +533,8 @@ impl Follow {
     /// another: what was not typed yet never is, and its messages say
     /// `why`.
     fn end(&mut self, why: &str, now: Instant) {
+        self.none_changed(why);
+        self.none_shown(why);
         while let Some(out) = self.out.front() {
             if out.step == Step::Lands {
                 self.events.push(Event::Unsure(out.id.clone()));
@@ -561,6 +597,10 @@ impl Follow {
         // Terminal in front is asked as the gate is shut, before the screen
         // is judged, and a message not typed yet waits for it as one refused
         // as it is typed does.
+        if step == Step::Waits && (self.chosen.busy() || self.going.is_some()) {
+            self.out[0].at = now + STEP;
+            return;
+        }
         if step == Step::Waits {
             let pid = self.told.pid;
             match self.watch.shut(|told| told.pid == pid) {
@@ -686,7 +726,7 @@ impl Follow {
 
     fn tell_state(&mut self) {
         // Stop only while Claude Code works there.
-        let mut can: Vec<J> = ["images", "queue", "steer", "fork", "side"].map(J::from).to_vec();
+        let mut can: Vec<J> = ["images", "queue", "steer", "fork", "side", super::open::BACK, "clear", "compact"].map(J::from).to_vec();
         if matches!(self.told.status.as_str(), "working" | "blocked") {
             can.push(J::from("stop"));
         }
@@ -698,15 +738,12 @@ impl Follow {
             _ => "quiet",
         };
         let mut state = J::obj().with("follows", true).with("form", "chat").with("phase", phase).with("can", J::Arr(can));
-        if let Some(model) = &self.reader.model {
-            let option = J::obj()
-                .with("id", "model")
-                .with("name", "Model")
-                .with("value", model.as_str())
-                .with("shown", super::claude::model_name(model))
-                .with("locked", true)
-                .with("choices", J::Arr(Vec::new()));
-            state.set("options", J::Arr(vec![option]));
+        let options = self.options();
+        if !options.is_empty() {
+            state.set("options", J::Arr(options));
+        }
+        if let Some(older) = self.older() {
+            state.set("back", older.json());
         }
         // Only where its size is known: where it was compacted last.
         if let (Some(used), Some(of)) = (self.reader.used, self.reader.room)
@@ -739,9 +776,7 @@ impl Follow {
         let Ok(meta) = file.metadata() else { return };
         let identity = meta.ino() ^ (meta.dev() << 32);
         if self.file.is_some_and(|f| f != identity) || meta.len() < self.read {
-            let model = self.reader.model.take();
-            self.reader = Transcript::new(&self.told.folder);
-            self.reader.model = model;
+            self.reader = self.reader.anew(&self.told.folder);
             self.read = 0;
             self.partial.clear();
         }
@@ -839,6 +874,7 @@ impl Driver for Follow {
 
     fn clients(&mut self, count: usize) {
         self.watch.clients(count);
+        self.looked_at(count > 0);
     }
 
     fn wake(&self) -> Option<Instant> {
@@ -846,14 +882,16 @@ impl Driver for Follow {
             return Some(Instant::now());
         }
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
-        [Some(self.watch.wake()), typing].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake)].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
-        if self.watch.left(now) && self.out.is_empty() {
+        if self.watch.left(now) && self.out.is_empty() && self.going.is_none() {
             self.over = true;
             return;
         }
+        self.showing(now);
+        self.changing(now);
         self.typing(now);
         self.drawn(now);
         if self.watch.due(now, !self.out.is_empty()) {
@@ -940,6 +978,26 @@ impl Driver for Follow {
         self.write(b"\x1b")?;
         self.stopped = Some(turn);
         Ok(())
+    }
+
+    fn opens(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, what: super::open::Open) -> Result<(), super::open::Refusal> {
+        self.show(what)
+    }
+
+    fn takes_a_moment(&self, what: &str) -> bool {
+        matches!(what, "option" | "compact")
+    }
+
+    /// A choice and Compact, answered once Claude Code has them.
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if !self.takes_a_moment(what) {
+            return Err(crate::chat::asked::NOT_HERE.into());
+        }
+        self.change(key, what, request).map(|()| None)
     }
 
     fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {

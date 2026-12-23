@@ -30,7 +30,7 @@ const MISS_KEPT: u64 = 60;
 /// own program (mise, Volta) or a script of its own (asdf).
 const SHIMS: [&str; 3] = ["/mise/shims/", "/.volta/bin/", "/.asdf/shims/"];
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -187,7 +187,7 @@ impl Told {
 
 /// A number for `text`, by which its reading is kept: a variable may be a
 /// key, and a path may be long.
-fn number(text: &str) -> u64 {
+pub(crate) fn number(text: &str) -> u64 {
     let mut number = 0xcbf2_9ce4_8422_2325_u64;
     for byte in text.bytes() {
         number = (number ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
@@ -200,7 +200,7 @@ fn number(text: &str) -> u64 {
 /// time: who comes while another asks waits up to `patience` and is told
 /// what that one tells. `ask` is given what was kept before. With no
 /// folder to keep it in, asked each time.
-fn keep(file: Option<&Path>, fresh: bool, patience: Duration, young: impl Fn(u64, &str) -> bool, ask: impl FnOnce(Option<&str>) -> String) -> (u64, String) {
+pub(crate) fn keep(file: Option<&Path>, fresh: bool, patience: Duration, young: impl Fn(u64, &str) -> bool, ask: impl FnOnce(Option<&str>) -> String) -> (u64, String) {
     let Some(file) = file else { return (now(), ask(None)) };
     let asking = file.with_extension("asking");
     let kept = || {
@@ -285,7 +285,7 @@ pub fn newest_in(folder: Option<&Path>, address: &str, fresh: bool, ask: impl Fn
 
 /// What tells one state of a program's file from another: its real path,
 /// size, time of change and inode, as T3 Code tells them.
-fn stamp(real: &Path) -> String {
+pub(crate) fn stamp(real: &Path) -> String {
     use std::os::unix::fs::MetadataExt;
     let told = std::fs::metadata(real).map(|file| format!("{}:{}:{}.{}:{}", real.display(), file.len(), file.mtime(), file.mtime_nsec(), file.ino())).unwrap_or_default();
     format!("{:016x}", number(&told))
@@ -460,18 +460,24 @@ fn busy(agent: Agent, program: &str) -> usize {
     at_work.into_iter().filter(|id| runs_mine(profiles.iter().find(|(terminal, _)| terminal == id).map_or_else(|| agent.name().to_owned(), |(_, profile)| profile.clone()))).count()
 }
 
+/// The folder what agents' programs told is kept in for a while, this
+/// user's alone: none where it cannot be.
+pub(crate) fn kept(runtime: &crate::runtime::Runtime) -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = runtime.dir.join("versions");
+    runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).ok().map(|()| folder)
+}
+
 /// The version of `profile`'s agent on this computer, as `Reading::json`
 /// writes it. What was read is told again while it holds, unless `fresh`.
 /// Blocks for seconds, as `read`.
 pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
-    use std::os::unix::fs::DirBuilderExt;
     let runs = crate::usage::runs(profile)?;
     let runtime = crate::runtime::Runtime::locate();
-    let folder = runtime.dir.join("versions");
-    let kept = runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_ok();
+    let kept = kept(&runtime);
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
     let stand_in = std::env::var(newest::STAND_IN).ok().filter(|folder| folder.starts_with('/'));
-    let places = Places { kept: kept.then_some(folder.as_path()), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in: stand_in.as_deref() };
+    let places = Places { kept: kept.as_deref(), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in: stand_in.as_deref() };
     let mut reading = read(profile, &runs, &places, fresh);
     reading.busy = busy(runs.agent, &reading.program);
     Ok(reading.json())
@@ -802,14 +808,12 @@ fn here(ids: &[&str], releases: Option<&str>) {
 /// Runs the update of one profile's agent here, and tells how it ended.
 fn update_here(id: &str, title: &str, releases: Option<&str>) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::DirBuilderExt;
     let runs = crate::usage::runs(id)?;
     let runtime = crate::runtime::Runtime::locate();
-    let folder = runtime.dir.join("versions");
-    let kept = runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_ok();
+    let kept = kept(&runtime);
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
     let stand_in = releases.filter(|folder| folder.starts_with('/'));
-    let places = Places { kept: kept.then_some(folder.as_path()), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in };
+    let places = Places { kept: kept.as_deref(), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in };
     let before = read(id, &runs, &places, false);
     let told = J::parse(&before.json()).unwrap_or_else(J::obj);
     let named = |way: &&Way| way.runs && way.words.first().is_some_and(|first| Path::new(first).is_absolute());

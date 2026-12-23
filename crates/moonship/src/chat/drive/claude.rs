@@ -511,52 +511,10 @@ impl Claude {
                 .unwrap_or_else(|| found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned()),
             (Some(_), _) => found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned(),
         };
-        let choices: Vec<J> = self
-            .models
-            .iter()
-            .map(|m| {
-                let mut choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
-                if let Some(about) = m.str("description") {
-                    choice.set("about", about);
-                }
-                choice
-            })
-            .collect();
-        let mut options = vec![J::obj().with("id", "model").with("name", "Model").with("value", model.as_str()).with("shown", shown).with("choices", J::Arr(choices))];
-        let levels = found.map(|m| m.arr("supportedEffortLevels").to_vec()).unwrap_or_default();
-        if !levels.is_empty() {
-            let name = crate::models::effort_label;
-            let value = self.effort.clone().unwrap_or_default();
-            // Nothing while it is the model's own.
-            let shown = if value.is_empty() { String::new() } else { name(&value) };
-            let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
-            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)));
-        }
-        // Moonship's words for every agent, each with what it means for
-        // Claude Code (0.29).
-        use super::{access_choice, plan_choice};
-        let mut choices = vec![
-            access_choice("default", "ask", "Asks before it edits a file or runs a command, except commands Claude Code itself counts as safe"),
-            access_choice("acceptEdits", "edits", "Edits files without asking; asks before commands, except those Claude Code itself counts as safe"),
-        ];
-        if found.is_none_or(|m| m.flag("supportsAutoMode")) {
-            choices.push(access_choice("auto", "auto", "Decides what is safe to do unasked, asks about the rest"));
-        }
-        choices.push(plan_choice("plan", "Plans and changes nothing until you agree"));
-        choices.push(access_choice("bypassPermissions", "full", "Edits and runs anything without asking"));
+        let mut options = vec![model_option(&model, &shown, &self.models)];
+        options.extend(effort_option(found, self.effort.as_deref().unwrap_or_default()));
         let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
-        // The person's settings may start it in a mode Moonship offers no
-        // way into: it is shown as what it is.
-        if mode == "dontAsk" {
-            choices.push(J::obj().with("id", "dontAsk").with("name", "Don’t Ask").with("about", "Does only what your settings allow, and never asks"));
-        }
-        let shown = choices.iter().find(|c| c.str("id") == Some(mode.as_str())).and_then(|c| c.str("name")).unwrap_or(mode.as_str()).to_owned();
-        let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices));
-        // While it plans, what it goes back to once the plan is agreed.
-        if mode == "plan" {
-            option.set("before", self.before_plan.clone().filter(|b| !b.is_empty() && b != "plan").unwrap_or_else(|| "default".into()));
-        }
-        options.push(option);
+        options.push(mode_option(&mode, found, self.before_plan.as_deref(), None));
         // Whether it thinks before it answers (0.29): on, as Claude Code
         // begins, until it is turned off.
         let thinking = if self.parity.thinking == Some(false) { "off" } else { "on" };
@@ -2247,6 +2205,59 @@ pub(super) fn model_name(id: &str) -> String {
     format!("{}{} {}", family[..1].to_uppercase(), &family[1..], version.join("."))
 }
 
+/// The option of its model: `value` of `models` as Claude lists them, by the
+/// name `shown`.
+pub(super) fn model_option(value: &str, shown: &str, models: &[J]) -> J {
+    let choice = |m: &J| {
+        let choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
+        match m.str("description") {
+            Some(about) => choice.with("about", about),
+            None => choice,
+        }
+    };
+    J::obj().with("id", "model").with("name", "Model").with("value", value).with("shown", shown).with("choices", J::Arr(models.iter().map(choice).collect()))
+}
+
+/// The option of how hard the listed `model` thinks: none where it has no
+/// levels, and nothing shown while it is the model's own.
+pub(super) fn effort_option(model: Option<&J>, value: &str) -> Option<J> {
+    let name = crate::models::effort_label;
+    let levels = model.map(|m| m.arr("supportedEffortLevels")).filter(|levels| !levels.is_empty())?;
+    let shown = if value.is_empty() { String::new() } else { name(value) };
+    let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
+    Some(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)))
+}
+
+/// The option of what it may do unasked, in Moonship's words for every
+/// agent, each with what it means for Claude Code (0.29): `before` is what
+/// it goes back to once a plan is agreed, and `not_full` why it cannot be
+/// let do everything.
+pub(super) fn mode_option(mode: &str, model: Option<&J>, before: Option<&str>, not_full: Option<&str>) -> J {
+    use super::{access_choice, plan_choice};
+    let mut choices = vec![
+        access_choice("default", "ask", "Asks before it edits a file or runs a command, except commands Claude Code itself counts as safe"),
+        access_choice("acceptEdits", "edits", "Edits files without asking; asks before commands, except those Claude Code itself counts as safe"),
+    ];
+    if mode == "auto" || model.is_none_or(|m| m.flag("supportsAutoMode")) {
+        choices.push(access_choice("auto", "auto", "Decides what is safe to do unasked, asks about the rest"));
+    }
+    choices.push(plan_choice("plan", "Plans and changes nothing until you agree"));
+    let full = access_choice("bypassPermissions", "full", "Edits and runs anything without asking");
+    choices.push(match not_full {
+        Some(why) => full.with("why", why),
+        None => full,
+    });
+    // The person's settings may start it in a mode Moonship offers no way
+    // into: it is shown as what it is.
+    if mode == "dontAsk" {
+        choices.push(J::obj().with("id", "dontAsk").with("name", "Don’t Ask").with("about", "Does only what your settings allow, and never asks"));
+    }
+    let shown = choices.iter().find(|c| c.str("id") == Some(mode)).and_then(|c| c.str("name")).unwrap_or(mode).to_owned();
+    let option = J::obj().with("id", "mode").with("name", "Mode").with("value", mode).with("shown", shown).with("choices", J::Arr(choices));
+    // While it plans, what it goes back to once the plan is agreed.
+    if mode == "plan" { option.with("before", before.filter(|b| !b.is_empty() && *b != "plan").unwrap_or("default")) } else { option }
+}
+
 /// A UUID for a client's key: the key itself if it is one, else one made
 /// from it, so that the same key always names the same message to Claude.
 pub fn uuid_of(key: &str) -> String {
@@ -2496,7 +2507,7 @@ pub fn transcript_of(pid: i32, session: &str) -> Option<PathBuf> {
 /// A mode as Claude Code tells it, in the names it is given by: 2.1.353
 /// names its asking mode `manual` and still takes `default`, which Moonship
 /// passes and shows as Ask Before Edits.
-fn told_mode(mode: &str) -> String {
+pub(super) fn told_mode(mode: &str) -> String {
     if mode == "manual" { "default".to_owned() } else { mode.to_owned() }
 }
 

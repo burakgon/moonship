@@ -4,7 +4,7 @@
 //! Claude writes each block of its answer as a record of its own once the
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
-use super::claude::{answered_card, describe, filler, iso_ms, output_of, step_end};
+use super::claude::{answered_card, describe, filler, iso_ms, output_of, step_end, told_mode};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use std::collections::HashMap;
@@ -76,9 +76,16 @@ pub struct Transcript {
     plans: Vec<String>,
     /// The tools Claude asked for and has no result of yet.
     asked: Vec<(String, String, J)>,
-    /// The model that answered last, and the context it was given.
+    /// The model that answered last, the name it was asked for by, how hard
+    /// it thought, and the context it was given.
     pub model: Option<String>,
+    pub requested: Option<String>,
+    pub effort: Option<String>,
     pub used: Option<f64>,
+    /// What Claude Code might do unasked as the last message was typed, as it
+    /// names it, and the version that wrote the last message.
+    pub mode: Option<String>,
+    pub version: Option<String>,
     /// How full it was when Claude Code last compacted it by itself: the
     /// transcript tells no other size.
     pub room: Option<f64>,
@@ -198,10 +205,31 @@ impl Transcript {
     }
 
     /// The reader of the conversation that follows this one in the same
-    /// Terminal (/clear, or one opened there): the model, the messages typed
-    /// there that it may write down yet, and the names of its items go on.
+    /// Terminal (/clear, or one opened there): what the same program has, the
+    /// messages typed there that it may write down yet, and the names of its
+    /// items go on.
     pub fn anew(&mut self, folder: &str) -> Transcript {
-        Transcript { folder: folder.to_owned(), model: self.model.take(), ours: std::mem::take(&mut self.ours), names: std::mem::take(&mut self.names), ..Transcript::default() }
+        Transcript {
+            folder: folder.to_owned(),
+            model: self.model.take(),
+            requested: self.requested.take(),
+            effort: self.effort.take(),
+            room: self.room,
+            mode: self.mode.take(),
+            version: self.version.take(),
+            ours: std::mem::take(&mut self.ours),
+            names: std::mem::take(&mut self.names),
+            ..Transcript::default()
+        }
+    }
+
+    /// Another model answers from here on.
+    pub fn takes(&mut self, model: &str) {
+        // Another may have another size.
+        if self.model.as_deref().is_some_and(|was| was != model) {
+            self.room = None;
+        }
+        self.model = Some(model.to_owned());
     }
 
     /// The items it told of, by their ids, but for those taken back.
@@ -240,6 +268,12 @@ impl Transcript {
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
         let when = record.str("timestamp").and_then(iso_ms).unwrap_or(self.last);
         self.last = self.last.max(when);
+        if let Some(version) = record.str("version") {
+            self.version = Some(version.to_owned());
+        }
+        if let Some(mode) = record.str("permissionMode") {
+            self.mode = Some(told_mode(mode));
+        }
         let (before, messages) = (self.events.len(), self.messages);
         match record.str("type") {
             Some("user") => self.user(&record, when),
@@ -520,11 +554,9 @@ impl Transcript {
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         let id = message.str("id").unwrap_or_default().to_owned();
         if let Some(model) = message.str("model").filter(|m| !m.starts_with('<')) {
-            // Another model may have another size.
-            if self.model.as_deref().is_some_and(|was| was != model) {
-                self.room = None;
-            }
-            self.model = Some(model.to_owned());
+            self.takes(model);
+            self.requested = record.str("requestedModel").map(str::to_owned);
+            self.effort = record.str("effort").map(str::to_owned).or(self.effort.take());
         }
         if let Some(used) = message.get("usage").map(super::claude::held).filter(|used| *used > 0.0) {
             self.used = Some(used);

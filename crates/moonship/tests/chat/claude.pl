@@ -72,13 +72,28 @@ unless (grep { $_ eq '-p' } @ARGV) {
     require MIME::Base64;
     # The pictures pasted with what is typed, and how many there were ever.
     my ($marked, @pictures) = (0);
+    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, undef, 0, 0, 0, undef, 0);
+    # Its list of models, the one in force and how hard it thinks; what the
+    # list asks once more; and what it was told to do of itself: `warm` asks
+    # that, `odd` has another key under the list, `stuck` opens no other
+    # conversation, `heavy` opens one after a while.
+    my @models = (
+        ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
+        ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
+        ['Fable 5.2', 'For your toughest challenges', 'claude-fable-5-2'],
+        ['Sonnet 5.5', 'Most efficient for simpler tasks', 'claude-sonnet-5-5'],
+        ['Haiku 5.5', 'Fastest for quick answers', 'claude-haiku-5-5'],
+    );
+    my @efforts = qw(low medium high xhigh max);
+    my ($model, $effort, $sure, %told_to) = (4, 1);
+    my $full = grep { /^--(?:allow-)?dangerously-skip-permissions$/ } @ARGV;
+    $mode = 'bypassPermissions' if grep { $_ eq '--dangerously-skip-permissions' } @ARGV;
     # Its records, each after the one before, as the conversation it opened
     # ends with one.
-    my $made = 0;
+    my ($last, $made) = (undef, 0);
     my $uuid = sub { sprintf('%08x-7777-4777-8777-%012x', $$, ++$made) };
     my $ends = sub { my $leaf; if (open my $rows, '<', $file) { while (<$rows>) { $leaf = $1 if /"uuid":"([^"]+)"/ && !/"isSidechain":true/ } } $leaf };
-    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
-    my @dialog;
+    $last = $ends->();
     my ($rows, $cols) = (24, 80);
     # Sessions in the background, as `←` on an empty prompt moves one there:
     # each has a process, a transcript that begins with a copy, and a file in
@@ -96,12 +111,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
         rename "$home/sessions/.$pid", "$home/sessions/$pid.json";
     };
     # Its own record, as Claude Code 2.1.353 keeps one for each process:
-    # which session it has, since when. Kept in a chat's Terminal form, as
-    # the tests of that form want it, unless told `no-record`; gone as it
-    # ends, by /exit or TERM.
-    my $recorded = ($ENV{MOONSHIP_CHAT} // '') =~ m{/terminal$} && !-e "$ENV{HOME}/no-record";
+    # which session it has, since when. Kept unless told `no-record`; gone as
+    # it ends, by /exit or TERM.
+    my $recorded = !-e "$ENV{HOME}/no-record";
     my $began = int(Time::HiRes::time() * 1000);
-    my $record = sub { $entry->($$, kind => 'interactive', sessionId => $session, startedAt => $began, @_) if $recorded };
+    # `old-version`: which one it says it is.
+    my @version = do { open my $old, '<', "$ENV{HOME}/old-version"; $old ? (version => <$old> =~ s/\s+$//r) : () };
+    my $record = sub { $entry->($$, kind => 'interactive', sessionId => $session, startedAt => $began, @version, @_) if $recorded };
     my $unrecord = sub { unlink "$home/sessions/$$.json" if $recorded };
     $record->();
     my $start = sub {
@@ -210,6 +226,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
         push @rows, ($ask->{cursor} > @o ? "  \e[94m❯\e[0m    " : ' ' x 7) . "\e[1m" . ($n == 1 ? 'Submit' : 'Next') . "\e[0m" if $many;
         (@rows, '', $foot->('  ', $grey, '↑/↓ to navigate · ' . ($n == 1 ? '' : '←/→ to switch · ') . ($many ? 'space to toggle' : 'enter to select') . ' · esc to cancel'))
     };
+    # The list of models, what stands over the prompt and what under it.
+    my $lists_models = sub {
+        my $grey = "\e[2m\e[37m";
+        my $row = sub { my ($k, $name, $about) = ($_[0], @{ $models[$_[0]] }); my $is = $k == $model;
+            '  ' . ($picker->{at} == $k ? "\e[94m❯\e[0m" : ' ') . " $grey" . ($k + 1) . ".  \e[0m" . ($is ? "\e[92m$name ✔\e[0m" : $name) . (' ' x (23 - length($name) - ($is ? 2 : 0))) . "$grey$about\e[0m" };
+        my $level = ucfirst $efforts[$picker->{effort}];
+        ("\e[34m" . ('▔' x $cols) . "\e[0m", "  \e[1mSelect model\e[0m", $foot->('  ', $grey, 'Your pick is the default for new sessions. For other models, use --model.'), '',
+            (map { $row->($_) } 0 .. $#models), "    $grey▸   \e[0mMore models", '', "  \e[91m◐\e[0m$grey $level effort ←/→ to adjust\e[0m", '',
+            $foot->('  ', $grey, '↑/↓ to navigate · ' . ($told_to{odd} ? '' : 's to use this session only · ') . 'enter to save · esc to cancel'))
+    };
+    my $beside = sub { my $says = "◐ $efforts[$effort] · /effort" . ($stash ne '' ? ' · draft stashed' : ''); (' ' x ($cols - 2 - length $says)) . "\e[2m$says\e[0m" };
+    my %named = (default => '⏸ manual mode', acceptEdits => '⏵⏵ accept edits', plan => '⏸ plan mode', auto => '⏵⏵ auto mode', bypassPermissions => '⏵⏵ bypass permissions', dontAsk => "⏵⏵ don't ask");
+    my $under = sub { "  \e[37m$named{$mode} on\e[2m" . ($working ? ' · esc to interrupt' : ' · ? for shortcuts · ← for agents') . "\e[0m" };
     my $draw = sub {
         return unless $box;
         my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
@@ -222,15 +251,17 @@ unless (grep { $_ eq '-p' } @ARGV) {
             ? (map({ "  ✻ $_->{name}" } @jobs), $rule, '❯ ' . ($typed eq '' ? "\e[2mdescribe a task for a new session\e[0m" : $shown_words), $rule, "  \e[2menter to open · ? for shortcuts\e[0m")
             : $ask
             ? ($asks->(), $name eq '' ? () : $upper)
+            : $sure
+            ? ('  Switch model?', "  \e[2mYour next message is read whole again.\e[0m", "  \e[94m❯\e[0m 1. Yes", '    2. No')
             : $picker
-            ? ('  Select model', "  \e[34m❯\e[0m 1. Default (recommended)", '    2. Haiku 5.5', '', '  esc to cancel')
+            ? $lists_models->()
             : $menu eq 'file'
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '  1 y', $dashes, ' Do you want to create b.txt?', @answers)
             : $menu eq 'dialog'
             ? (map({ $_ eq '─' ? "\e[34m" . ('─' x $cols) . "\e[0m" : $_ eq '╌' ? $dashes : $_ } @dialog[0 .. $#dialog - 1]), @answers[0 .. $#answers - 1], "\e[2m$dialog[-1]\e[0m")
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
-            : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $upper, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, "  \e[2m? for shortcuts\e[0m");
+            : ($beside->(), $upper, ($working ? "\e[2m❯ \e[0m" : '❯ ') . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, $under->());
         # Of a dialog higher than the screen it shows the end, and its keys
         # whole, over as many rows as they need.
         if (@rows > $rows) {
@@ -259,6 +290,25 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print "\e]7501;state=clear\e\\"; $title->('claude agents'); $draw->();
     };
     my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
+    # What was put aside comes back once a message or a command went.
+    my $back = sub { ($typed, $stash) = ($stash, '') if $stash ne '' };
+    my $chose = sub { my $words = "❯ /model\n  ⎿  $_[0] $models[$model][0]"; utf8::encode($words); $back->(); $draw->(); $say->($words) };
+    my $kept = sub { $chose->('Kept model as') };
+    my $takes = sub {
+        ($model, $effort) = @$picker{qw(at effort)};
+        logged('took', $models[$model][0], $efforts[$effort], $picker->{good} ? 'for good' : 'for now');
+        $picker = undef; $chose->('Set model to');
+    };
+    # Goes on in the conversation `$to`, told as each is: its own record, and
+    # the hook a moment later.
+    my $goes_on = sub {
+        my ($to) = @_;
+        ($session, $file) = ($to, "$home/projects/stand-in/$to.jsonl");
+        $last = $ends->();
+        logged("session $session");
+        $record->(sessionSince => int(Time::HiRes::time() * 1000));
+        if ($slow) { ($slow, $late) = (0, 1) } else { $report->() }
+    };
     # A question answered, the next is shown, and at last it is told.
     my $over = sub {
         my ($told, $refused) = @_;
@@ -377,7 +427,21 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 if ($lines > 1) { $pasted = $paste; $pastes++; $typed .= "[Pasted text #$pastes +" . ($lines + 1) . " lines]" } else { $typed .= $paste }
                 logged('pasted', length $paste); $draw->(); next
             }
-            if ($picker) { $picker = 0; $draw->(); next }
+            if ($sure) { ($sure, $picker) = (0, undef); $kept->(); next }
+            if ($picker) {
+                my %by = ('[A' => [at => -1, $#models], '[B' => [at => 1, $#models], '[C' => [effort => 1, $#efforts], '[D' => [effort => -1, $#efforts]);
+                if (my $step = $by{$more}) { my ($what, $by, $most) = @$step; my $to = $picker->{$what} + $by; $picker->{$what} = $to if $to >= 0 && $to <= $most; $draw->() }
+                elsif ($more eq '') { $picker = undef; $kept->() }
+                next
+            }
+            # Asked for leave, the same key gives it for the whole session.
+            if ($more eq '[Z') {
+                if ($menu ne '') { logged('allowed for the session'); $menu = ''; $draw->(); next }
+                my @round = ('default', 'acceptEdits', 'plan', ($full ? 'bypassPermissions' : ()), 'auto');
+                my ($at) = grep { $round[$_] eq $mode } 0 .. $#round;
+                $mode = $round[(($at // -1) + 1) % @round];
+                logged("mode $mode"); $draw->(); next
+            }
             if ($list) { $opens->($parked) if $more eq ''; next }
             if ($ask) { $asked->({ '' => 'esc', '[A' => 'up', '[B' => 'down', '[C' => 'right' }->{$more} // ''); next }
             logged('esc');
@@ -392,7 +456,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $asked->($key); next
         }
         if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
-        next if $picker;
+        # Return, too, chooses in the list, and for good.
+        if ($sure) { if ($key =~ /[\r\n1]/) { $sure = 0; $takes->() } next }
+        if ($picker) {
+            next unless $key eq 's' && !$told_to{odd} || $key =~ /[\r\n]/;
+            $picker->{good} = $key ne 's';
+            if ($told_to{warm} && $picker->{at} != $model) { $sure = 1; $draw->() } else { $takes->() }
+            next;
+        }
         # A number opens the session in that place of the list; what is
         # written there begins one.
         if ($list) {
@@ -485,7 +556,27 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
-        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); $record->(sessionSince => int(Time::HiRes::time() * 1000)); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        if ($line eq '/clear') { $goes_on->(sprintf('%08x-2222-4222-8222-%012x', $$, int(Time::HiRes::time() * 1000))); $back->(); $draw->(); $say->('cleared'); next }
+        # Another conversation of this folder, opened in place of the one it
+        # shows; that one stays as it is.
+        if ($line =~ m{^/resume (\S+)$}) {
+            my $to = $1;
+            logged("resume $to");
+            if ($told_to{stuck} || !-e "$home/projects/stand-in/$to.jsonl") { $back->(); $draw->(); $say->("No conversation found with session ID: $to"); next }
+            select undef, undef, undef, 2.5 if delete $told_to{heavy};
+            $goes_on->($to); $back->(); $draw->(); $say->('resumed'); next;
+        }
+        if ($line =~ m{^/compact(?: (.+))?$}) {
+            my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
+            print "\e]7501;state=working:app=claude-code\e\\"; $working = 1; $back->(); $draw->();
+            select undef, undef, undef, 0.4;
+            my ($cut, $sum) = ($uuid->(), $uuid->());
+            $write->($json->encode({ type => 'system', subtype => 'compact_boundary', uuid => $cut, parentUuid => undef, logicalParentUuid => $last, isSidechain => JSON::PP::false, timestamp => '2026-12-16T15:00:03.000Z', compactMetadata => { trigger => 'manual', preTokens => 21000, postTokens => 900 } }) . "\n"
+                . $json->encode({ type => 'user', uuid => $sum, parentUuid => $cut, isSidechain => JSON::PP::false, isCompactSummary => JSON::PP::true, timestamp => '2026-12-16T15:00:03.500Z', message => { role => 'user', content => 'This session is being continued from a previous conversation.' } }) . "\n");
+            $last = $sum;
+            print "\e]7501;state=idle:app=claude-code\e\\"; $working = 0; $draw->(); $say->('compacted'); next;
+        }
+        if ($line =~ /^(warm|odd|stuck|heavy)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {
@@ -540,7 +631,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             print "\e]7501;state=blocked:app=claude-code:kind=permission:msg=" . MIME::Base64::encode_base64('approve plan', '') . "\e\\";
             $working = 1; $draw->(); next
         }
-        if ($line eq '/model') { $picker = 1; $draw->(); next }
+        if ($line eq '/model') { $picker = { at => $model, effort => $effort }; $draw->(); next }
         if ($line eq 'swallow') { $swallow = 1; $say->('swallowing'); next }
         if ($line eq 'deaf') { $deaf = 1; $say->('deaf'); next }
         # What its hooks tell Moonship: `status working` and the like.
@@ -548,7 +639,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # Records the test wrote, as Claude Code writes them while it works.
         if ($line =~ /^append (\w+)$/) {
             open my $records, '<', "$ENV{HOME}/records/$1.jsonl" or die "no records $1";
-            $write->(join '', <$records>);
+            $write->(my $all = join '', <$records>);
+            $last = $1 while $all =~ /"uuid":"([^"]+)"/g;
             $say->('appended'); next
         }
         # A turn that writes a file of its folder, at the times it does; while
@@ -570,8 +662,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->("wrote $words"); next;
         }
         logged('message', length $line);
-        # What was put aside comes back once a message went.
-        ($typed, $stash) = ($stash, '') if $stash ne '';
+        $back->();
         if ($swallow) { $swallow = 0; $draw->(); next }
         # Drawn as Claude Code draws, it keeps what comes while it works.
         if ($working && $box) {
@@ -579,11 +670,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->('queued'); $draw->(); next
         }
         $n++;
-        my ($last, $asked, $answered) = ($ends->(), $uuid->(), $uuid->());
-        open my $t, '>>', $file;
-        print $t $json->encode({ type => 'user', uuid => $asked, parentUuid => $last, timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }), "\n";
-        print $t $json->encode({ type => 'assistant', uuid => $answered, parentUuid => $asked, timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
-        close $t;
+        my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
+        my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357');
+        $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }) . "\n"
+            . $json->encode({ %row, type => 'assistant', uuid => $answered, parentUuid => $asked, effort => $efforts[$effort], requestedModel => $id, timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", model => $id, role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }) . "\n");
+        $last = $answered;
         if ($late) { $late = 0; $report->() }
         $say->('answered'); $draw->();
     }

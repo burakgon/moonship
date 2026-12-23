@@ -134,6 +134,24 @@ pub fn session(pid: sys::Pid) -> Option<Session> {
     written(&home_of(pid)?.join("sessions").join(format!("{pid}.json")))
 }
 
+/// The version of the Claude Code in process `pid`, as it wrote it down, or
+/// as the folder its program was installed in is called: none where neither
+/// says.
+pub fn version_of(pid: sys::Pid) -> Option<crate::update::Version> {
+    let wrote = || {
+        let file = home_of(pid)?.join("sessions").join(format!("{pid}.json"));
+        crate::update::Version::parse(json::parse(&sys::small_text(&file, SESSION_MAX)?)?.get("version")?.as_str()?)
+    };
+    wrote().or_else(|| version_in(&sys::program_path(pid)?.to_string_lossy()))
+}
+
+/// The version in the path of an installed Claude Code: its own installer
+/// has a folder of versions, Homebrew one for each.
+fn version_in(program: &str) -> Option<crate::update::Version> {
+    let (_, rest) = ["/claude/versions/", "/claude-code/"].iter().find_map(|at| program.split_once(at))?;
+    rest.split('/').take(2).find_map(crate::versions::scan).and_then(crate::update::Version::parse)
+}
+
 /// The sessions called `name` that run in the background of the Claude
 /// Code in process `beside`, each by its process: none without a name.
 /// They are written down where that one keeps its own.

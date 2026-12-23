@@ -7,6 +7,7 @@ mod acp;
 mod agy;
 mod behind;
 mod care;
+mod chosen;
 mod claude;
 mod copies;
 mod doors;

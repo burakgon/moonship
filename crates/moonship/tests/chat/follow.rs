@@ -100,7 +100,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     let first = first.join("\n");
     assert!(first.contains(r#""text":"begun in the terminal","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"Terminal answer to: begun in the terminal""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""can":["images","queue","steer","fork","side","move","draft","fork-check","status","memory","agents","rules"]"#) && first.contains(r#""follows":true"#), "{first}");
+    assert!(first.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","move","draft","fork-check","status","memory","agents","rules"]"#) && first.contains(r#""follows":true"#), "{first}");
     let folder = field(first.lines().next().unwrap(), "folder").unwrap();
     // What is said there comes as it is written.
     let typed = Instant::now();
@@ -114,8 +114,8 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     say(&ms, &id, "append step", "appended", 1);
     let working = client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30")).join("\n");
     assert!(working.contains(r#""verb":"run","title":"Running","what":"sleep 30 && echo late","state":"doing""#), "{working}");
-    assert!(working.contains(r#""can":["images","queue","steer","fork","side","stop","move","draft","fork-check","status","memory","agents","rules"]"#), "{working}");
-    assert!(working.contains(r#""shown":"Haiku 5.5""#) && working.contains(r#""locked":true"#), "{working}");
+    assert!(working.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","stop","move","draft","fork-check","status","memory","agents","rules"]"#), "{working}");
+    assert!(working.contains(r#""shown":"Haiku 5.5""#), "{working}");
     // The transcript doesn't say how much its model takes: nothing is told
     // of it before Claude has compacted by itself.
     assert!(!working.contains(r#""context""#), "{working}");
@@ -126,11 +126,8 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     assert!(stopped.contains(r#""verb":"run","title":"Running","what":"sleep 30 && echo late","state":"stopped""#), "{stopped}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(log(&ms).lines().filter(|l| *l == "esc").count(), 1, "{}", log(&ms));
-    // The model is chosen in the Terminal.
     assert!(client.ask(r#"{"do":"stop","hard":true}"#).contains(r#""ok":true"#));
-    assert!(client.ask(r#"{"do":"option","id":"model","value":"opus"}"#).contains("Choose it in the Terminal."));
-    // It asks, and its screen shows no dialog yet: the card says no more
-    // than that, whatever tool is written down, and sends to the Terminal.
+    // It asks: the card shows the change, and sends to the Terminal.
     let input = format!(r#"{{"file_path":"{folder}/notes.txt","content":"hello\n"}}"#);
     records(&ms, "ask", &[user("u-write", "Write it", "02:00"), tool("a-write", "toolu_write", "Write", &input, "02:01")]);
     say(&ms, &id, "status working", "told", 2);
@@ -363,7 +360,7 @@ pub(super) fn boxed(ms: &Moonship, id: &str) {
     say(ms, id, "box", "boxed", 1);
 }
 
-fn shows(ms: &Moonship, id: &str, wanted: &str) {
+pub(super) fn shows(ms: &Moonship, id: &str, wanted: &str) {
     ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.trim_end() == wanted));
 }
 
@@ -414,7 +411,7 @@ fn a_message_from_a_client_is_pasted_into_the_terminal_once_what_was_typed_there
     ms.ok(&["write", &id, "older"]);
     shows(&ms, &id, "❯ older");
     ms.ok(&["write", &id, "\x13"]);
-    shows(&ms, &id, "draft stashed");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("draft stashed")));
     ms.ok(&["write", &id, "newer"]);
     shows(&ms, &id, "❯ newer");
     let pastes = log(&ms).matches("pasted").count();
@@ -1201,7 +1198,7 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     assert!(lines.contains(r#""choices":[]"#) && ids(&lines).is_empty(), "{lines}");
 }
 
-fn logged_once(ms: &Moonship, line: &str) {
+pub(super) fn logged_once(ms: &Moonship, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !log(ms).lines().any(|l| l == line) {
         assert!(Instant::now() < deadline, "never {line}: {}", log(ms));

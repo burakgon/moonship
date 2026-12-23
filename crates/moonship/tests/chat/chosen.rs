@@ -1,0 +1,220 @@
+//! What a chat chooses in a conversation of Claude Code's that goes on in
+//! its Terminal: its own program there takes each as from a person's keys,
+//! for that conversation alone.
+use super::claude::log;
+use super::follow::{boxed, claude_terminal, logged_once, say, shows};
+use super::*;
+
+const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
+
+/// The chat of a Terminal whose Claude Code draws as the real one, once it
+/// told what there is to choose; the Terminal's id with it.
+fn opened(ms: &Moonship) -> (String, Client) {
+    let id = claude_terminal(ms);
+    boxed(ms, &id);
+    let (mut client, first) = Client::reach(ms, &id);
+    if !first.iter().any(|l| choices(l)) {
+        client.until(choices);
+    }
+    (id, client)
+}
+
+/// Whether a state tells the models.
+fn choices(line: &str) -> bool {
+    line.contains(r#""id":"model""#) && line.contains(r#""name":"Haiku 5.5","about""#)
+}
+
+/// Asks for `value` of option `id`: every line through the answer.
+fn choose(client: &mut Client, id: &str, value: &str) -> Vec<String> {
+    client.ask_lines(&format!(r#"{{"do":"option","id":"{id}","value":"{value}"}}"#))
+}
+
+/// What the last state of `lines` says option `id` is, and how it is shown.
+fn holds(lines: &[String], id: &str) -> Option<(String, String)> {
+    let state = lines.iter().rev().find(|l| l.contains(r#""options":["#))?;
+    let option = &state[state.find(&format!(r#"{{"id":"{id}","name":""#))?..];
+    Some((field(option, "value")?, field(option, "shown")?))
+}
+
+fn took(lines: &[String]) -> bool {
+    lines.last().is_some_and(|l| l.contains(r#""ok":true"#))
+}
+
+fn is(value: &str, shown: &str) -> Option<(String, String)> {
+    Some((value.to_owned(), shown.to_owned()))
+}
+
+#[test]
+fn a_model_a_level_and_a_mode_chosen_in_the_chat_hold_in_the_terminal_and_for_that_conversation_alone() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    ms.ok(&["write", &id, "half a thought"]);
+    shows(&ms, &id, "❯ half a thought");
+    // The answer comes once Claude Code has it, and what holds before it.
+    let lines = choose(&mut client, "model", "default");
+    assert!(took(&lines), "{lines:#?}");
+    assert_eq!(holds(&lines, "model"), is("default", "Opus 5.5"), "{lines:#?}");
+    let lines = choose(&mut client, "effort", "xhigh");
+    assert!(took(&lines), "{lines:#?}");
+    assert_eq!(holds(&lines, "effort"), is("xhigh", "XHigh"));
+    let logged = log(&ms);
+    assert!(logged.contains("took Default (recommended) medium for now\n") && logged.contains("took Default (recommended) xhigh for now\n"), "{logged}");
+    // The words that stood there stand there again.
+    shows(&ms, &id, "❯ half a thought");
+    // Each mode is a key further, and words stay where they are.
+    for (mode, shown) in [("acceptEdits", "Accept Edits"), ("plan", "Plan First"), ("default", "Ask Before Edits"), ("auto", "Auto")] {
+        let lines = choose(&mut client, "mode", mode);
+        assert!(took(&lines), "{mode}: {lines:#?}");
+        assert_eq!(holds(&lines, "mode"), is(mode, shown), "{lines:#?}");
+        assert_eq!(lines.iter().any(|l| l.contains(r#""before":"acceptEdits""#)), mode == "plan", "{lines:#?}");
+    }
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("⏵⏵ auto mode on")) && rows.contains(&"❯ half a thought"));
+    // What holds already is not asked for again.
+    let before = log(&ms);
+    assert!(took(&choose(&mut client, "model", "default")) && took(&choose(&mut client, "mode", "auto")));
+    assert_eq!(log(&ms), before);
+    // The next answer comes from it.
+    ms.ok(&["write", &id, "\x15"]);
+    client.ask(r#"{"do":"send","text":"who answers?"}"#);
+    client.until(|l| l.contains("Terminal answer to: who answers?"));
+    let transcript = ms.dir.join("home/.claude/projects/stand-in");
+    let rows: String = std::fs::read_dir(transcript).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap()).collect();
+    assert!(rows.contains(r#""effort":"xhigh""#) && rows.contains(r#""model":"claude-opus-5-5""#) && rows.contains(r#""permissionMode":"auto""#), "{rows}");
+    assert!(!log(&ms).contains("for good"), "a choice became the person's default: {}", log(&ms));
+}
+
+/// Chosen in the Terminal by its person, the chat shows it.
+#[test]
+fn what_a_person_chooses_in_the_terminal_the_chat_shows() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    ms.ok(&["write", &id, "\x1b[Z"]);
+    client.until(|l| l.contains(r#""value":"acceptEdits","shown":"Accept Edits""#));
+    ms.ok(&["write", &id, "/model\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"  Select model"));
+    ms.ok(&["write", &id, "\x1b[C"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("High effort")));
+    ms.ok(&["write", &id, "s"]);
+    client.until(|l| l.contains(r#""value":"high","shown":"High""#));
+}
+
+#[test]
+fn full_access_is_offered_only_where_claude_code_was_started_with_it() {
+    let ms = agents();
+    let (_, mut client) = opened(&ms);
+    let refused = choose(&mut client, "mode", "bypassPermissions").pop().unwrap();
+    assert!(refused.contains(r#""error":"Only where Claude Code was started with it.""#), "{refused}");
+    assert!(!log(&ms).contains("mode "), "{}", log(&ms));
+    // Started so that it may: one more in the round.
+    let id = ms.open(&["claude", "--allow-dangerously-skip-permissions"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun with it", "answered", 1);
+    boxed(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    assert!(!first.join("\n").contains("Only where Claude Code"), "{first:#?}");
+    let lines = choose(&mut client, "mode", "bypassPermissions");
+    assert!(took(&lines), "{lines:#?}");
+    assert_eq!(holds(&lines, "mode"), is("bypassPermissions", "Full Access"));
+    assert!(log(&ms).contains("mode bypassPermissions\n"), "{}", log(&ms));
+}
+
+#[test]
+fn nothing_is_chosen_while_claude_code_works_or_asks_and_its_question_is_never_answered_with_a_key() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    say(&ms, &id, "status working", "told", 1);
+    client.until(|l| l.contains(r#""phase":"working""#));
+    for (option, value) in [("model", "default"), ("effort", "high"), ("mode", "plan")] {
+        let refused = choose(&mut client, option, value).pop().unwrap();
+        assert!(refused.contains(r#""error":"It works now: stop it first.""#), "{refused}");
+    }
+    assert!(client.ask(r#"{"do":"compact"}"#).contains("It works now: stop it first."));
+    say(&ms, &id, "status idle", "told", 2);
+    client.until(|l| l.contains(r#""phase":"quiet""#));
+    // It asks, and its Status does not say so yet: Shift+Tab there allows
+    // what it asks for, for the rest of the conversation.
+    ms.ok(&["write", &id, "menu\r"]);
+    shows(&ms, &id, "   3. No");
+    for (option, value) in [("mode", "plan"), ("model", "default")] {
+        let refused = choose(&mut client, option, value).pop().unwrap();
+        assert!(refused.contains(r#""error":"Answer what it asks first.""#), "{refused}");
+    }
+    shows(&ms, &id, "   3. No");
+    let logged = log(&ms);
+    assert!(!logged.contains("allowed") && !logged.contains("mode ") && !logged.contains("esc") && !logged.contains("took"), "{logged}");
+}
+
+#[test]
+fn a_list_that_is_not_as_moonship_knows_it_is_left_and_a_second_question_is_answered() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    // Claude Code asks once more before another model.
+    ms.ok(&["write", &id, "warm\r"]);
+    logged_once(&ms, "told to warm");
+    let lines = choose(&mut client, "model", "default");
+    assert!(took(&lines) && log(&ms).contains("took Default (recommended) medium for now\n"), "{lines:#?} {}", log(&ms));
+    // No key there that takes it for this conversation alone.
+    ms.ok(&["write", &id, "odd\r"]);
+    logged_once(&ms, "told to odd");
+    let refused = choose(&mut client, "effort", "high").pop().unwrap();
+    assert!(refused.contains(r#""error":"Choose it in the Terminal.","offer":"terminal""#), "{refused}");
+    shows(&ms, &id, PROMPT);
+    assert_eq!(log(&ms).matches("took").count(), 1, "{}", log(&ms));
+    // What was chosen before still holds, and a message goes as ever.
+    client.ask(r#"{"do":"send","text":"and on"}"#);
+    client.until(|l| l.contains("Terminal answer to: and on"));
+}
+
+#[test]
+fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    ms.ok(&["write", &id, "half a thought"]);
+    shows(&ms, &id, "❯ half a thought");
+    let answer = client.ask("{\"do\":\"compact\",\"about\":\"the plan,\\nand the names\"}");
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    client.until(|l| l.contains("The conversation was compacted."));
+    assert!(log(&ms).contains("compact the plan, and the names\n"), "{}", log(&ms));
+    shows(&ms, &id, "❯ half a thought");
+    // Older words are put aside already: they would be lost under others.
+    ms.ok(&["write", &id, "\x13"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("draft stashed")));
+    ms.ok(&["write", &id, "another"]);
+    shows(&ms, &id, "❯ another");
+    let refused = client.ask(r#"{"do":"compact"}"#);
+    assert!(refused.contains(r#""error":"There is unsent text in the Terminal's own prompt.","offer":"terminal""#), "{refused}");
+    assert_eq!(log(&ms).matches("compact ").count(), 1, "{}", log(&ms));
+}
+
+/// A message sent as a choice goes in waits for it, and the other way round.
+#[test]
+fn a_choice_and_a_message_go_into_the_terminal_one_after_the_other() {
+    let ms = agents();
+    let (_, mut client) = opened(&ms);
+    client.say(r#"{"key":"k-1","do":"option","id":"effort","value":"low"}"#);
+    client.say(r#"{"key":"k-2","do":"send","text":"after the choice"}"#);
+    client.say(r#"{"key":"k-3","do":"send","text":"and one more"}"#);
+    let lines = client.until(|l| l.contains("Terminal answer to: and one more")).join("\n");
+    assert!(lines.contains(r#"{"re":"k-1","ok":true}"#) && !lines.contains(r#""state":"failed""#), "{lines}");
+    let logged = log(&ms);
+    let at = |what: &str| logged.find(what).unwrap_or_else(|| panic!("never {what}: {logged}"));
+    assert!(at("took Haiku 5.5 low for now") < at("message 16") && at("message 16") < at("message 12"), "{logged}");
+}
+
+/// One of before the first that can go back says so before anything is
+/// pressed, and chooses all the same.
+#[test]
+fn a_claude_code_too_old_to_go_back_says_so() {
+    let ms = agents();
+    std::fs::write(ms.dir.join("home/old-version"), "2.1.335\n").unwrap();
+    let id = claude_terminal(&ms);
+    let (_client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains(r#""back":{"why":"Going back here needs Claude Code 2.1.336 or newer.","offer":"terminal"}"#), "{first}");
+    std::fs::write(ms.dir.join("home/old-version"), "2.1.336\n").unwrap();
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    let (_client, first) = Client::reach(&ms, &id);
+    assert!(!first.join("\n").contains(r#""back":{"#), "{first:#?}");
+}
