@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="open_folder_here">Open folder…</string>
     <string name="space_working">Working</string>
     <string name="space_done">Done</string>
@@ -25,6 +25,35 @@
     <string name="delete_shared">The folder stays: another workspace uses it.</string>
     <string name="delete_kept">The folder and everything in it stay where they are.</string>
     <string name="delete_space">Delete…</string>
+    <!-- Taking a whole project out of Moonship. -->
+    <string name="remove_project">Remove from Moonship…</string>
+    <string name="remove_project_title">Remove “%1$s” from Moonship?</string>
+    <string name="remove_looking">Looking at what goes…</string>
+    <string name="remove_changed">This project changed. Look again at what would go.</string>
+    <plurals name="remove_tabs">
+        <item quantity="one">Its tab closes: %2$s.</item>
+        <item quantity="other">%1$d tabs close: %2$s.</item>
+    </plurals>
+    <plurals name="remove_rows">
+        <item quantity="one">Its row leaves the list.</item>
+        <item quantity="other">%1$d rows leave the list: %2$s.</item>
+    </plurals>
+    <string name="remove_settings">Its settings here go.</string>
+    <string name="remove_settings_of">Its settings here go: %1$s.</string>
+    <string name="remove_copied">Copied Files</string>
+    <plurals name="remove_variables">
+        <item quantity="one">%1$d variable</item>
+        <item quantity="other">%1$d variables</item>
+    </plurals>
+    <string name="remove_cleanup">Cleanup</string>
+    <string name="remove_name_mark">Name and Mark</string>
+    <string name="remove_and_on">%1$s, %2$s</string>
+    <string name="remove_and_more" tools:ignore="PluralsCandidate">%1$s and %2$d more</string>
+    <string name="remove_folders_stay">Its folders and everything in them stay where they are.</string>
+    <plurals name="remove_close_first">
+        <item quantity="one">Close its tab first, or update Moonship on %2$s.</item>
+        <item quantity="other">Close its %1$d tabs first, or update Moonship on %2$s.</item>
+    </plurals>
     <plurals name="delete_stash">
         <item quantity="one">1 uncommitted file is kept in Git’s stash.</item>
         <item quantity="other">%1$d uncommitted files are kept in Git’s stash.</item>

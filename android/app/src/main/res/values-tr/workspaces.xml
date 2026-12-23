@@ -25,6 +25,34 @@
     <string name="delete_shared">Klasör kalır: başka bir çalışma alanı onu kullanıyor.</string>
     <string name="delete_kept">Klasör ve içindeki her şey yerinde kalır.</string>
     <string name="delete_space">Sil…</string>
+    <string name="remove_project">Moonship’ten Kaldır…</string>
+    <string name="remove_project_title">“%1$s” Moonship’ten kaldırılsın mı?</string>
+    <string name="remove_looking">Neyin gideceğine bakılıyor…</string>
+    <string name="remove_changed">Bu proje değişti. Neyin gideceğine yeniden bakın.</string>
+    <plurals name="remove_tabs">
+        <item quantity="one">Sekmesi kapanır: %2$s.</item>
+        <item quantity="other">%1$d sekme kapanır: %2$s.</item>
+    </plurals>
+    <plurals name="remove_rows">
+        <item quantity="one">Satırı listeden kalkar.</item>
+        <item quantity="other">%1$d satır listeden kalkar: %2$s.</item>
+    </plurals>
+    <string name="remove_settings">Buradaki ayarları silinir.</string>
+    <string name="remove_settings_of">Buradaki ayarları silinir: %1$s.</string>
+    <string name="remove_copied">Kopyalanan Dosyalar</string>
+    <plurals name="remove_variables">
+        <item quantity="one">%1$d değişken</item>
+        <item quantity="other">%1$d değişken</item>
+    </plurals>
+    <string name="remove_cleanup">Temizlik</string>
+    <string name="remove_name_mark">Ad ve İşaret</string>
+    <string name="remove_and_on">%1$s, %2$s</string>
+    <string name="remove_and_more">%1$s ve %2$d tane daha</string>
+    <string name="remove_folders_stay">Klasörleri ve içlerindeki her şey yerinde kalır.</string>
+    <plurals name="remove_close_first">
+        <item quantity="one">Önce sekmesini kapatın ya da %2$s bilgisayarındaki Moonship’i güncelleyin.</item>
+        <item quantity="other">Önce %1$d sekmesini kapatın ya da %2$s bilgisayarındaki Moonship’i güncelleyin.</item>
+    </plurals>
     <plurals name="delete_stash">
         <item quantity="one">Commit edilmemiş 1 dosya Git\'in stash\'inde saklanır.</item>
         <item quantity="other">Commit edilmemiş %1$d dosya Git\'in stash\'inde saklanır.</item>

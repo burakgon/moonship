@@ -80,10 +80,11 @@ private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo
     host.board.pull(ws.id)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull") { fleet.open(PullPage(host, ws)) } }
 }
 
-/** Taking a workspace away, which is asked first: a folder Moonship made goes, any other stays. */
-private fun MenuRows.leaveRows(page: ListPage, host: Computer, ws: WorkspaceInfo) = group {
-    if (host.changes(ws)) item(t(if (ws.deletable) R.string.delete_space else R.string.home_remove), G.Trash, "row-delete", danger = true) {
-        page.fleet.open(DeleteWorkspace(host, ws))
+/** Taking a workspace away, which is asked first: a folder Moonship made goes, any other stays. A project's own row takes the project with it. */
+private fun MenuRows.leaveRows(page: ListPage, host: Computer, ws: WorkspaceInfo, heads: Boolean = false) = group {
+    val project = heads && host.removesProject(ws)
+    if (host.changes(ws)) item(t(if (project) R.string.remove_project else if (ws.deletable) R.string.delete_space else R.string.home_remove), G.Trash, "row-delete", danger = true) {
+        page.fleet.open(if (project) RemoveProject(host, ws.root, ws.project) else DeleteWorkspace(host, ws))
     }
 }
 
@@ -112,7 +113,7 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
         if (fold != null) group {
             item(t(if (row.sum != null) R.string.home_unfold else R.string.home_fold), if (row.sum != null) G.ChevronDown else G.ChevronRight, "row-fold", onClick = fold)
         }
-        if (row.entry.own) leaveRows(page, host, ws)
+        if (row.entry.own) leaveRows(page, host, ws, heads = true)
     }
 }
 

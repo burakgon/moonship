@@ -135,6 +135,39 @@ class ProjectDirectoryTest {
         assertFalse(old.workspace(9)!!.git)
     }
 
+    /** A project is looked at first, and what goes is asked for by the key of that answer; an older computer knows no look, and is asked for the folder alone. */
+    @Test fun aProjectIsTakenOutByTheKeyOfWhatWasLookedAt() = runBlocking {
+        val key = "9f".repeat(32)
+        val asked = mutableListOf<List<String>>()
+        fun words(request: Request) = with(Reader(request.frame)) {
+            int()
+            assertEquals(56, byte())
+            List(int()) { string() }
+        }
+        var newer = true
+        val client = ProjectDirectory {
+            asked += words(it)
+            when {
+                !newer && asked.last().last() == "--look" -> throw LinkException(Failure.Remote, "Unknown Projects command.")
+                asked.last().last() == "--look" ->
+                    Reply.Text("""{"version":1,"key":"$key","root":"/orbit","workspaces":["o","f"],"terminals":[3,5,8],"settings":["variables"],"variables":3}""")
+                else -> Reply.Text("""{"version":1,"removed":2,"closed":3}""")
+            }
+        }
+        val listing = ProjectListing(listOf(WorkspaceInfo("o", "orbit", "/orbit", "main", "/orbit", "main", emptyList())))
+        val told = client.removal("/orbit", listing)
+        assertEquals(listOf(listOf("o", "f"), listOf(3, 5, 8), listOf("variables"), 3, false), listOf(told.rows, told.tabs, told.settings, told.variables, told.waits))
+        client.remove(told)
+        newer = false
+        client.remove(client.removal("/orbit", listing).also { assertEquals(listOf("o"), it.rows) })
+        assertEquals(listOf(listOf("remove", "/orbit", "--look"), listOf("remove", "/orbit", key), listOf("remove", "/orbit", "--look"), listOf("remove", "/orbit")), asked)
+        // Its tabs are to be closed before it.
+        val open = client.removal("/orbit", ProjectListing(listOf(WorkspaceInfo("o", "orbit", "/orbit", "main", "/orbit", "main", listOf(3)))))
+        assertTrue(open.waits)
+        assertThrows(LinkException::class.java) { runBlocking { client.remove(open) } }
+        assertEquals(155_000L, Request.projects(arrayOf("remove", "/orbit", key)).timeout)
+    }
+
     /** Who asks for a new branch is told what of the project's folder stays there: the computer counts it with the branches, one of before does not. */
     @Test fun withTheBranchesComesHowMuchIsNotCommitted() = runBlocking {
         val rows = """"bases":[{"key":"${"a".repeat(64)}","name":"main","detail":"Current branch","short":"1234567"}]"""

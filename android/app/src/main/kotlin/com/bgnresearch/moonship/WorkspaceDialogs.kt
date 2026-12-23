@@ -46,9 +46,13 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
     val current get() = host.connectionId == token && host.interactive && host.projects.listing.same(row)?.folder == row.folder
 
     init {
-        run({ error = it.explanation() }) {
-            if (current) preview = api.deletion(row.id) else problem = R.string.space_updated
-        }
+        run(::refused) { if (current) preview = api.deletion(row.id) else problem = R.string.space_updated }
+    }
+
+    private fun refused(why: Exception) {
+        error = why.explanation()
+        // The computer said nothing: it was not reached.
+        if (error == null) problem = why.failure().message()
     }
 
     fun confirm(fleet: Fleet, seen: Deletion) {
@@ -56,7 +60,7 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
         run({
             // It is never tried again by itself. What is there now has to be looked at first.
             preview = null
-            error = it.explanation()
+            refused(it)
             host.scope.launch { host.projects.refresh(true) }
         }) {
             val kept = api.delete(seen)
@@ -75,13 +79,22 @@ internal fun Kept.words(): String? = listOf(stash, branch).filter { it.isNotEmpt
 
 internal fun Exception.explanation() = (this as? LinkException)?.detail?.takeIf { it.isNotBlank() }?.take(512)?.let(::visibleText)
 
-/** The question before a workspace goes, as the window asks it: what is lost for good, what still works there, then what goes and what stays. It comes once that is
- * known, so that nothing in it moves under the finger. */
+/** The question before a workspace goes, as the window asks it: what is lost for good, what still works there, then what goes and what stays. */
 @Composable
 internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     val row = page.row
     val seen = page.preview
-    val problem = page.error ?: page.problem?.let { t(it) } ?: if (seen != null && !page.current) t(R.string.space_updated) else null
+    val problem = page.error?.let { said(it) } ?: page.problem?.let { t(it) } ?: if (seen != null && !page.current) t(R.string.space_updated) else null
+    LossQuestion(t(if (row.deletable) R.string.delete_title else R.string.remove_title, visibleText(row.displayName)), t(R.string.delete_looking), seen,
+        if (seen == null) emptyList() else lines(page.host, row, seen), problem, t(if (row.deletable) R.string.home_delete else R.string.remove),
+        ready = page.current && !page.busy, goes = seen != null && page.busy, fleet::back) { page.confirm(fleet, it) }
+}
+
+/** A question before something goes: a line for each thing the person should know of. It comes once that is known ([seen]), so that nothing in it moves
+ * under the finger; where the computer takes its time it says so by what [looks] says. [act] does it, where it can be done now. */
+@Composable
+internal fun <T : Any> LossQuestion(title: String, looks: String, seen: T?, lines: List<Pair<String, Color>>, problem: String?, act: String?, ready: Boolean, goes: Boolean,
+    leave: () -> Unit, confirm: (T) -> Unit) {
     var looking by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(QUIET)
@@ -90,25 +103,22 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     // It comes, or its answer does, whenever the computer has looked, and that can be under the second of two taps: a press on what was not there yet is not meant.
     val since = remember(seen) { SystemClock.uptimeMillis() }
     if (seen == null && problem == null && !looking) return
-    val goes = seen != null && page.busy
-    val title = t(if (row.deletable) R.string.delete_title else R.string.remove_title, visibleText(row.displayName))
-    AlertDialog({ if (!goes) fleet.back() }, title = { NameText(title, style = Type.title) },
+    AlertDialog({ if (!goes) leave() }, title = { NameText(title, style = Type.title) },
         text = {
             Column(Modifier.testTag("delete-question").verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (seen == null && problem == null) NameText(t(R.string.delete_looking), color = ink.muted)
-                if (seen != null) for ((words, tint) in lines(page.host, row, seen)) NameText(words, color = tint)
+                if (seen == null && problem == null) NameText(looks, color = ink.muted)
+                if (seen != null) for ((words, tint) in lines) NameText(words, color = tint)
                 if (problem != null) NameText(problem, color = ink.danger)
             }
         },
         confirmButton = {
             if (goes) Box(Modifier.heightIn(min = Measure.target).widthIn(min = 64.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 TurningRing(tint = ink.danger)
-            } else DialogAnswer(t(if (row.deletable) R.string.home_delete else R.string.remove), "delete-confirm", ink.danger,
-                enabled = seen != null && page.current && !page.busy) {
-                if (seen != null && SystemClock.uptimeMillis() - since >= 350) page.confirm(fleet, seen)
+            } else if (act != null) DialogAnswer(act, "delete-confirm", ink.danger, enabled = seen != null && ready) {
+                if (seen != null && SystemClock.uptimeMillis() - since >= 350) confirm(seen)
             }
         },
-        dismissButton = { DialogAnswer(t(R.string.cancel), "delete-cancel", enabled = !goes) { fleet.back() } })
+        dismissButton = { DialogAnswer(t(R.string.cancel), "delete-cancel", enabled = !goes, onClick = leave) })
 }
 
 /** What a deletion takes away and what it leaves, in the order of what matters most, each line in its colour. */

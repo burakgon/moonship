@@ -334,7 +334,7 @@ class Request private constructor(
             // A Git step the window lets run 200 seconds (a merge, a rebase, a switch of a large tree, the hooks); its preview
             // takes less.
             "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches", "refused" -> 205_000L
-            "create", "share", "delete", "push", "commit" -> 155_000L
+            "create", "share", "delete", "remove", "push", "commit" -> 155_000L
             else -> 20_000L
         }
         else -> 20_000L

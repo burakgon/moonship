@@ -49,6 +49,7 @@ internal fun SheetScreen(fleet: Fleet, sheet: Panel) {
     when (sheet) {
         is TaskForm -> TaskSheet(fleet, sheet)
         is DeleteWorkspace -> DeleteSheet(fleet, sheet)
+        is RemoveProject -> RemoveSheet(fleet, sheet)
         is ResumeSheet -> ResumeSheetScreen(fleet, sheet)
         is NewTab -> NewTabSheet(fleet, sheet)
         is BranchSheet -> BranchSheetScreen(fleet, sheet)
@@ -110,5 +111,6 @@ internal val Panel.computer: Computer? get() = when (this) {
     is TaskForm -> host
     is ResumeSheet -> host
     is DeleteWorkspace -> host
+    is RemoveProject -> host
     is Overlay -> null
 }

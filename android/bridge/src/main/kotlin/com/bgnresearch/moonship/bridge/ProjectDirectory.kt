@@ -89,10 +89,12 @@ class ProjectListing(
     val profiles: List<AgentProfile>? = null,
     /** The profile last started on the computer at all (0.27); none from a computer that does not note starts. */
     val lastStart: LastStart? = null,
+    /** It keeps what is said of a project as a whole, its actions and settings, and takes one out of its list as a whole too. */
+    val actions: Boolean = false,
 ) {
     /** The same list with other rows or profiles: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
-        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart)
+        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -194,6 +196,25 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         Kept(text("stash"), text("branch"))
     }
 
+    /** What goes as the project in the folder [root] is taken out of Moonship; nothing changes by it. An older computer takes one out only while
+     * nothing is open in it, and tells nothing of it before: what goes is told from its [listing] then. */
+    suspend fun removal(root: String, listing: ProjectListing): Removal = try {
+        call("remove", root, "--look") {
+            Removal(root, receipt(), words("workspaces"), numbers("terminals"), words("settings"), if (has("variables")) count("variables") else 0)
+        }
+    } catch (error: LinkException) {
+        if (error.failure != Failure.Remote || error.detail != Removal.UNKNOWN) throw error
+        val rows = listing.projects[root].orEmpty()
+        Removal(root, null, rows.map { it.id }, rows.flatMap { it.terminals }, emptyList(), 0)
+    }
+
+    /** Takes it out: the tabs of [removal] close, its rows leave the list and what was set for it is forgotten. Its folders stay as they are. Where
+     * something changed there since, nothing is done ([Removal.CHANGED]). */
+    suspend fun remove(removal: Removal) {
+        verify(!removal.waits)
+        call(*listOfNotNull("remove", removal.root, removal.key).toTypedArray()) { count("removed") }
+    }
+
     /** The conversations the computer's agents keep, newest first. Only read. */
     suspend fun conversations(): List<Conversation> = call("conversations") { conversations() }
 
@@ -269,7 +290,7 @@ private fun JSONObject.rows(): ProjectListing {
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
-        LastStart.of(opt("lastStart")))
+        LastStart.of(opt("lastStart")), enabled("actions"))
 }
 
 private fun JSONObject.programs(field: String): List<String> {
@@ -279,6 +300,14 @@ private fun JSONObject.programs(field: String): List<String> {
         val value = values.get(i) as? String ?: throw LinkException(Failure.Invalid)
         value.also { verify(agentName.matches(it)) }
     }.distinct()
+}
+
+private fun JSONObject.words(field: String): List<String> = getJSONArray(field).let { all ->
+    List(all.length()) { all.get(it) as? String ?: throw LinkException(Failure.Invalid) }
+}
+
+private fun JSONObject.numbers(field: String): List<Int> = getJSONArray(field).let { all ->
+    List(all.length()) { (all.get(it) as? Int ?: throw LinkException(Failure.Invalid)).also { one -> verify(one > 0) } }
 }
 
 private fun JSONObject.enabled(field: String): Boolean =
@@ -307,3 +336,27 @@ class Deletion internal constructor(
     val branch: String, val commits: Int, val lost: List<String>, val more: Int,
 )
 class Kept(val stash: String, val branch: String)
+
+/** What taking the project in the folder [root] out of Moonship closes and lets go. */
+class Removal(
+    val root: String,
+    /** Does exactly what was told. None from an older computer. */
+    internal val key: String?,
+    /** The rows that leave the list, the project's own first. */
+    val rows: List<String>,
+    /** The tabs that close, helpers too. */
+    val tabs: List<Int>,
+    /** What a person set for it there, by the pages of its settings, and how many variables are among it. */
+    val settings: List<String>, val variables: Int,
+) {
+    /** An older computer does not tell what was set for the project, but forgets it all the same. */
+    val older get() = key == null
+    /** It cannot go before its tabs are closed. */
+    val waits get() = older && tabs.isNotEmpty()
+
+    companion object {
+        /** Refused, as something there changed since it was looked at. */
+        const val CHANGED = "This project changed. Look again at what would go."
+        const val UNKNOWN = "Unknown Projects command."
+    }
+}
