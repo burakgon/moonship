@@ -544,6 +544,9 @@ pub struct Run {
     /// How many files the run changed in a workspace of its own, where
     /// that was counted (0.31).
     pub files: Option<u32>,
+    /// What its start said of its account's plan, which was used up, and
+    /// of the fallback: its why says it too, at the end.
+    pub fell: String,
     /// The commit its workspace began at, while it runs: never kept.
     pub base: String,
 }
@@ -574,6 +577,7 @@ impl Run {
             message: String::new(),
             answer: String::new(),
             files: None,
+            fell: String::new(),
             base: String::new(),
         }
     }
@@ -606,10 +610,11 @@ impl Run {
             .with("message", self.message.as_str());
         // Since 0.31, at the end: an older reader passes them by.
         let run = if self.answer.is_empty() { run } else { run.with("answer", self.answer.as_str()) };
-        match self.files {
+        let run = match self.files {
             Some(files) => run.with("files", u64::from(files)),
             None => run,
-        }
+        };
+        if self.fell.is_empty() { run } else { run.with("fell", self.fell.as_str()) }
     }
 
     pub fn read(j: &J) -> Option<Run> {
@@ -636,6 +641,7 @@ impl Run {
             message: j.str("message").filter(|m| m.len() <= 64 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).unwrap_or_default().to_owned(),
             answer: j.str("answer").unwrap_or_default().chars().take(ANSWER).collect(),
             files: j.num("files").filter(|n| (0.0..=f64::from(u32::MAX)).contains(n)).map(|n| n as u32),
+            fell: j.str("fell").unwrap_or_default().chars().take(400).collect(),
             base: String::new(),
         })
     }

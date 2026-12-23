@@ -1994,8 +1994,9 @@ fn files_words(run: &J) -> String {
 }
 
 /// What a run says: the first line of the agent's last answer; where it
-/// did not end well, why first and then that answer. `whole` gives all of
-/// it, for a run opened.
+/// did not end well, why first and then that answer. That it went to its
+/// account's fallback is said before either. `whole` gives all of it, for
+/// a run opened.
 fn run_answer(run: &J, whole: bool) -> String {
     let end = run.str("end").unwrap_or_default();
     let answer = run.str("answer").unwrap_or_default().trim();
@@ -2012,9 +2013,12 @@ fn run_answer(run: &J, whole: bool) -> String {
         return "It asks you something: Open its conversation to answer.".into();
     }
     let met = run.str("met").filter(|m| !m.is_empty() && whole).map_or_else(String::new, |m| format!("Ran with {m}. "));
+    // Its why says it too, which a run that ended well shows only where
+    // the agent said nothing.
+    let fell = run.str("fell").unwrap_or_default();
     match (matches!(end, "done" | "quiet"), answer.is_empty()) {
-        (true, false) if whole => format!("{met}{answer}"),
-        (true, false) => first.to_owned(),
+        (true, false) if whole => format!("{fell}\n{met}{answer}").trim_start().to_owned(),
+        (true, false) => format!("{fell} {first}").trim_start().to_owned(),
         (true, true) if why.is_empty() => "It said nothing.".into(),
         (_, false) if whole => format!("{met}{why}\nIts last answer:\n“{answer}”").trim_start().to_owned(),
         (_, false) => format!("{why} Its last answer: “{first}”").trim_start().to_owned(),
@@ -3798,6 +3802,20 @@ mod tests {
         let (switch, more) = (laid.spots.rect(page::Part::Ahead).unwrap(), laid.spots.rect(page::Part::More).unwrap());
         assert!(!laid.folded.is_empty() && more.y + more.height <= switch.y, "{switch} {more} {:?}", laid.folded);
         assert_eq!(page.at(&layout, center(more).0, center(more).1), Some(Spot::Actions));
+    }
+
+    #[test]
+    fn a_run_that_went_to_its_accounts_fallback_says_so_before_what_it_answered() {
+        let fell = "Work's plan is used up until 22:00: started with Personal.";
+        let run = |end: &str, why: &str, answer: &str| J::obj().with("end", end).with("why", why).with("answer", answer).with("fell", fell);
+        let done = run("done", &format!("{fell} It changed nothing, so its workspace was deleted."), "All green.\nNothing to do.");
+        assert_eq!(run_answer(&done, false), format!("{fell} All green."));
+        assert_eq!(run_answer(&done, true), format!("{fell}\nAll green.\nNothing to do."));
+        // Where its why is shown, that says it, and it is said once.
+        assert_eq!(run_answer(&run("quiet", fell, ""), false), fell);
+        assert_eq!(run_answer(&run("stopped", &format!("Stopped by you. {fell}"), "Looking."), false), format!("Stopped by you. {fell} Its last answer: “Looking.”"));
+        // One that kept its account says its answer alone.
+        assert_eq!(run_answer(&J::obj().with("end", "done").with("answer", "All green."), false), "All green.");
     }
 
     #[test]

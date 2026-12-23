@@ -185,12 +185,23 @@ pub fn go(task_id: &str, token: &str) -> Result<(), String> {
     run.pid = std::process::id();
     let _ = store::note(&task.id, &run);
     let (end, mut why) = work(&task, &mut run).unwrap_or_else(|why| (End::Failed, why));
+    also(&mut why, &run.fell);
     if matches!(task.place, Place::New { .. }) && run.terminal != 0 {
         run.files = changed_files(&run);
         wind_up(&mut run, &mut why);
     }
     finish(&task, &mut run, end, &why);
     Ok(())
+}
+
+/// Says one thing more at the end of a run's why: how it begins is what
+/// it came to, which is read by its first words.
+fn also(why: &mut String, said: &str) {
+    if !why.trim().is_empty() && !said.is_empty() {
+        why.truncate(why.trim_end().len());
+        why.push(' ');
+    }
+    why.push_str(said);
 }
 
 /// What a run that made its own workspace leaves: its agent and Terminal
@@ -210,8 +221,7 @@ fn wind_up(run: &mut Run, why: &mut String) {
     match plan.as_ref().map(|plan| (plan.str("folder").unwrap_or_default(), nothing(plan), plan.str("key").unwrap_or_default())) {
         // A worktree of its own that holds nothing: as Delete deletes it.
         Some(("deleted", true, key)) if ask(&["delete", &run.workspace, key]).is_some() => {
-            let said = "It changed nothing, so its workspace was deleted.";
-            *why = if why.is_empty() { said.to_owned() } else { format!("{} {said}", why.trim_end()) };
+            also(why, "It changed nothing, so its workspace was deleted.");
         }
         // In the folder itself: its card goes, every file stays, where
         // nothing else is at work there.
@@ -245,7 +255,7 @@ fn finish(task: &Task, run: &mut Run, end: End, why: &str) {
         End::Paused => super::tell::notify(&format!("{name} switched itself off"), why, 0, &run.id),
         End::Failed => super::tell::notify(&format!("{name} failed"), why, run.terminal, &run.id),
         // A plan's stop has the bell's entry of its own, for its Terminal.
-        End::Stopped if !why.starts_with("Stopped by you.") && why != "Stopped in its conversation." && !by_plan(why) => super::tell::notify(&format!("{name} was stopped"), why, run.terminal, &run.id),
+        End::Stopped if !why.starts_with("Stopped by you.") && !why.starts_with("Stopped in its conversation.") && !by_plan(why) => super::tell::notify(&format!("{name} was stopped"), why, run.terminal, &run.id),
         _ => {}
     }
 }
@@ -256,7 +266,7 @@ const PLAN_STOPPED: &str = "Its agent's plan stopped it, which is no failure.";
 
 /// Whether a run's why is that its agent's plan stopped it.
 fn by_plan(why: &str) -> bool {
-    why == PLAN_STOPPED || why.strip_prefix(PLAN_REACHED).is_some_and(|rest| rest.contains(", which is no failure: "))
+    why.starts_with(PLAN_STOPPED) || why.strip_prefix(PLAN_REACHED).is_some_and(|rest| rest.contains(", which is no failure: "))
 }
 
 /// Switches the task off, with a line in its history that says why, and
@@ -341,6 +351,46 @@ fn trusted(agent: crate::agents::Agent, folder: &str, variables: &[(String, Stri
     trust::trusted(asked, Path::new(folder), record.as_deref())
 }
 
+/// What the person has to do before the agent starts in this folder, with
+/// the variables of its profile: none where they trusted it.
+fn untrusted(agent: crate::agents::Agent, folder: &str, variables: &[(String, String)]) -> Option<String> {
+    (!trusted(agent, folder, variables)).then(|| format!("Trust this folder for {} first: open a chat of it in {folder} and answer its card.", agent.title()))
+}
+
+/// The task as a run starts it while the plan of its account is used up:
+/// with the fallback that one names, as a start in the window goes to it,
+/// and the task's model and effort where both are of one agent. What the
+/// run says of it goes into `said`. None where its own account starts: its
+/// plan has some left, no fallback of it can work, or the one that could
+/// may not start here, which is said too.
+fn fallen(task: &Task, said: &mut String) -> Option<Task> {
+    use crate::app::new_tab;
+    let Place::New { folder, .. } = &task.place else { return None };
+    let (agent, profile) = agent_of(task);
+    let known = crate::profiles::read();
+    // Reading a plan asks its agent: only where the answer decides.
+    known.known(&profile).filter(|own| !own.fallback.is_empty())?;
+    let listed = new_tab::profiles(&crate::json::parse(&known.json(&crate::profiles::installed()))?)?;
+    new_tab::learn_offset();
+    let now = new_tab::now();
+    let fall = new_tab::fallen(&listed, &profile, |id| crate::usage::of(id, false).ok().as_deref().and_then(new_tab::told), now)?;
+    // It is held to all the task's own account is.
+    let to = known.known(&fall.to)?;
+    let chats = crate::chat::agents().contains(&to.agent.name());
+    let refused = if chats { untrusted(to.agent, folder, &to.variables()).or_else(|| super::barred(&fall.to, task.may)) } else { Some(super::no_chat(&fall.to)) };
+    if let Some(why) = refused {
+        *said = fall.stayed(&listed, now, &why);
+        return None;
+    }
+    *said = fall.words(&listed, now);
+    let mut task = task.clone();
+    if Some(to.agent) != agent {
+        (task.model, task.effort) = (String::new(), String::new());
+    }
+    task.profile = fall.to;
+    Some(task)
+}
+
 /// The run's steps; what it came to and why.
 fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     let folder = match &task.place {
@@ -351,14 +401,14 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     if !task.by.is_empty() && matches!(task.place, Place::Conversation { .. }) {
         return Err(super::PROGRAMS_OWN.into());
     }
-    let (agent, profile) = agent_of(task);
+    let (agent, mut profile) = agent_of(task);
     if let Some(agent) = agent {
         // Its record is where the agent keeps it as the profile starts it.
         let Some(known) = crate::profiles::read().known(&profile) else {
             return Err(format!("There is no profile called {profile} on this computer."));
         };
-        if !trusted(agent, &folder, &known.variables()) {
-            return Err(format!("Trust this folder for {} first: open a chat of it in {folder} and answer its card.", agent.title()));
+        if let Some(why) = untrusted(agent, &folder, &known.variables()) {
+            return Err(why);
         }
     }
     if run.how != "now"
@@ -376,6 +426,10 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
                 switch_off(task);
                 return Ok((End::Paused, why));
             }
+            let fallen = fallen(task, &mut run.fell);
+            let task = fallen.as_ref().unwrap_or(task);
+            let agent;
+            (agent, profile) = agent_of(task);
             // What the agent may do is read of its profile last: after the
             // check, as its workspace is made with it.
             if let Some(why) = super::barred(&profile, task.may) {

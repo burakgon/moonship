@@ -320,6 +320,19 @@ impl Fall {
     /// What the start says once, where the work begins: "Work's plan is
     /// used up until 22:00: started with Personal."
     pub fn words(&self, profiles: &[Profile], now: u64) -> String {
+        let [used_up, to] = self.said(profiles, now);
+        format!("{used_up}: started with {to}.")
+    }
+
+    /// What a start says that stays with the used-up one, as `why`, a
+    /// sentence, keeps its fallback from starting there.
+    pub fn stayed(&self, profiles: &[Profile], now: u64, why: &str) -> String {
+        let [used_up, to] = self.said(profiles, now);
+        format!("{used_up}, and {to} could not start in its place: {why}")
+    }
+
+    /// Whose plan is used up and until when, and the fallback's name.
+    fn said(&self, profiles: &[Profile], now: u64) -> [String; 2] {
         let of = |id: &str| profiles.iter().find(|profile| profile.id == id);
         let (from, to) = (of(&self.from), of(&self.to));
         // Of one agent each is called by its own name; of two, in whole.
@@ -330,7 +343,7 @@ impl Fall {
             None => id.to_owned(),
         };
         let until = self.until.map(|at| format!(" until {}", crate::usage::when(at, now, offset()))).unwrap_or_default();
-        format!("{}'s plan is used up{until}: started with {}.", name(from, &self.from), name(to, &self.to))
+        [format!("{}'s plan is used up{until}", name(from, &self.from)), name(to, &self.to)]
     }
 }
 
@@ -348,15 +361,15 @@ pub fn fallen(profiles: &[Profile], id: &str, reading: impl Fn(&str) -> Option<T
 /// one's own where it cannot, a few steps at most and never back; none
 /// where none can.
 pub fn fallback_for(profiles: &[Profile], id: &str, reading: impl Fn(&str) -> Option<Told>, now: u64) -> Option<String> {
-    let used = |id: &str| reading(id).as_ref().and_then(|told| used_up(told, now));
     let mut seen = vec![id.to_owned()];
     let mut at = profiles.iter().find(|profile| profile.id == id)?;
     for _ in 0..4 {
         let next = profiles.iter().find(|profile| profile.id == at.fallback && !seen.contains(&profile.id))?;
         // As T3 Code's fallback model: never one signed out, never one
         // whose own plan is used up (`packages/shared/src/usageLimits.ts`).
-        let signed_out = matches!(reading(&next.id), Some(Told::Problem(crate::usage::Problem::SignedOut)));
-        if used(&next.id).is_none() && !signed_out {
+        let told = reading(&next.id);
+        let signed_out = matches!(told, Some(Told::Problem(crate::usage::Problem::SignedOut)));
+        if told.is_none_or(|told| used_up(&told, now).is_none()) && !signed_out {
             return Some(next.id.clone());
         }
         seen.push(next.id.clone());

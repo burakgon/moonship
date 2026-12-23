@@ -543,6 +543,102 @@ fn a_run_starts_from_the_projects_usual_branch_and_leaves_the_persons_profile_an
     assert_eq!(starts(), before);
 }
 
+/// Claude Code as the stand-in is, which besides tells of its plan's week
+/// that `USED` percent of it is used, as its profile's environment says.
+const PLAN: &str = r#"#!/bin/sh
+case " $* " in *' --no-session-persistence '*) ;; *) exec "$0.pl" "$@" ;; esac
+# Two days on, as the date program of a Mac and as that of Linux are asked.
+resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00' 2>/dev/null || /bin/date -u -d '+2 days' '+%Y-%m-%dT06:00:00+00:00')
+while IFS= read -r line; do
+  case $line in
+    *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}}}}' ;;
+    *'"get_usage"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":'"${USED-0}"',"resets_at":"'"$resets"'","scope":null,"is_active":true}]}}}}' ;;
+  esac
+done
+"#;
+
+/// A task in the stand-in's folder with Claude Code's account Work, whose
+/// plan is used up and whose fallback is `fallback`, and the agent's usual
+/// one, called Personal, which has most of its plan left: the Moonship and
+/// the task, whose words are `words`.
+fn used_up_task(fallback: &str, more: &str, words: &str) -> (Moonship, String) {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), PLAN.as_bytes());
+    write_program(&ms.dir.join("bin/claude.pl"), STAND_IN.as_bytes());
+    let work = ms.dir.join("homes/work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::copy(ms.dir.join("home/.claude.json"), work.join(".claude.json")).unwrap();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    let set_up = format!("[claude]\nname = Personal\nenvironment = USED=20\n\n[claude@work]\nname = Work\nhome = {}\nenvironment = USED=100\nfallback = {fallback}\n{more}", work.display());
+    std::fs::write(ms.dir.join("config/profiles"), set_up).unwrap();
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let made = ms.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", words, "--project", folder.to_str().unwrap(), "--profile", "claude@work", "--model", "haiku", "--effort", "low"]);
+    let task = field(&made, "id").unwrap();
+    (ms, task)
+}
+
+#[test]
+fn a_run_whose_accounts_plan_is_used_up_goes_to_its_fallback_with_the_tasks_model_and_says_so() {
+    let (ms, task) = used_up_task("claude", "", "Fix it");
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"done""#), "{run}\n{}", log(&ms));
+    // As the window says it of a start: whose plan, until when, and who
+    // began in its place.
+    let why = field(&run, "why").unwrap();
+    assert!(why.starts_with("Work's plan is used up until ") && why.ends_with(": started with Personal."), "{run}");
+    assert_eq!(field(&run, "fell"), Some(why));
+    // The conversation is that account's, in its own folder.
+    assert!(ms.dir.join("home/.claude/projects/stand-in").is_dir() && !ms.dir.join("homes/work/projects").exists(), "{}", log(&ms));
+    assert!(log(&ms).contains("--model haiku --effort low"), "{}", log(&ms));
+    // With some left again it starts as itself, and says nothing.
+    ms.ok(&["profiles", "set", "claude@work", "environment", "USED=30"]);
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"done""#) && run.contains(r#""why":"""#) && !run.contains("fell"), "{run}");
+    assert!(ms.dir.join("homes/work/projects/stand-in").is_dir());
+}
+
+#[test]
+fn a_run_whose_fallback_is_another_agents_starts_that_one_as_it_is_set_up() {
+    let (ms, task) = used_up_task("codex", "", "go on");
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+    let run = run_now(&ms, &task);
+    let said = std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default();
+    // Two agents are each named in whole.
+    let why = field(&run, "why").unwrap_or_default();
+    assert!(why.starts_with("Claude Code · Work's plan is used up until ") && why.ends_with(": started with Codex."), "{run}\n{said}");
+    assert!(said.contains("turn/start ") && !said.contains("haiku"), "{said}");
+    assert!(!log(&ms).contains("turn "), "{}", log(&ms));
+}
+
+#[test]
+fn a_run_whose_fallback_may_not_start_there_keeps_its_account_and_says_what_stands_in_the_way() {
+    // Another account of Claude Code's, in whose own folder nobody trusted
+    // the project's.
+    let home = "[claude@other]\nname = Other\nhome = ~/other\nenvironment = USED=20\n";
+    let (ms, task) = used_up_task("claude@other", &format!("\n{home}"), "limit");
+    std::fs::create_dir_all(ms.dir.join("home/other")).unwrap();
+    let run = run_now(&ms, &task);
+    // Its own plan then stops it, which is no failure and no news of the
+    // task's: the plan has an entry of its own.
+    let why = field(&run, "why").unwrap();
+    assert!(run.contains(r#""end":"stopped""#) && why.starts_with("Its agent reached its 5-hour limit, which is no failure: "), "{run}");
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let stays = format!(", and Other could not start in its place: Trust this folder for Claude Code first: open a chat of it in {} and answer its card.", folder.display());
+    assert!(why.contains(" Work's plan is used up until ") && why.ends_with(&stays), "{run}");
+    assert!(ms.dir.join("homes/work/projects/stand-in").is_dir() && !ms.dir.join("home/other/projects").exists());
+    std::thread::sleep(Duration::from_secs(1));
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert!(!told.contains(r#""kind":"tasks""#) && !told.contains("was stopped"), "{told}");
+    // One whose arguments let its agent do more than the task may is not
+    // started either.
+    std::fs::copy(ms.dir.join("home/.claude.json"), ms.dir.join("home/other/.claude.json")).unwrap();
+    ms.ok(&["profiles", "set", "claude@other", "arguments", "--tools Bash"]);
+    let run = run_now(&ms, &task);
+    assert!(field(&run, "why").unwrap().contains(", and Other could not start in its place: This profile starts its agent with --tools"), "{run}");
+    assert!(!ms.dir.join("home/other/projects").exists());
+}
+
 #[test]
 fn a_form_s_change_to_a_task_changed_since_it_was_shown_is_refused() {
     let ms = agents();

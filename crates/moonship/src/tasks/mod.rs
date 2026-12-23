@@ -453,13 +453,18 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
     if !task.profile.is_empty() {
         let agent = task.profile.split('@').next().unwrap_or_default();
         if !crate::chat::agents().contains(&agent) {
-            return Err(format!("{} cannot run as a chat on this computer, so a task cannot say what it may do.", task.profile));
+            return Err(no_chat(&task.profile));
         }
     }
     if files.len() + task.files.len() > crate::uploads::MOST {
         return Err(format!("At most {} files go with the words.", crate::uploads::MOST));
     }
     Ok(files)
+}
+
+/// Why a task cannot run with a profile whose agent has no chat here.
+fn no_chat(profile: &str) -> String {
+    format!("{profile} cannot run as a chat on this computer, so a task cannot say what it may do.")
 }
 
 /// Why a task that may do `may` cannot run with the profile as it is now,
