@@ -260,6 +260,62 @@ fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_
     assert!(!offers(&mut app) && loose.is_dir());
 }
 
+/// What the question promises, held against what is there after the press.
+#[test]
+fn what_is_said_to_come_back_is_there_again_and_what_is_said_not_to_is_not() {
+    const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+    let home = Home::new();
+    let folder = home.client.0.join("Orbit");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("notes.txt"), "Original").unwrap();
+    crate::made_up::agent(&home.client.0, "codex");
+    let codex = home.client.0.join(".local/bin/codex");
+    let opened = |words: &[&str], name: &str, shows: &str| {
+        let out = home.command(BEFORE, &[&["open", "--tab", "--"], words].concat()).current_dir(&folder).output().unwrap();
+        assert!(out.status.success());
+        let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+        home.ok(BEFORE, &["rename", &id, name]);
+        until_written(&home.client, &id, shows);
+    };
+    opened(&[codex.to_str().unwrap(), "resume", CONVERSATION], "Fix login", "resumed codex");
+    // An agent that told no way back to its conversation.
+    opened(&["sh", "-c", r"printf '\033]7501;state=idle:app=claude-code\033\\all done'; read line"], "Rebase", "all done");
+    let mut app = home.window();
+    app.ask("resize 1280 800");
+    see(&mut app, "\nagain card ");
+    let rebase = "Plain The conversation in “Rebase” does not come back by itself.";
+    assert_eq!(said(&mut app), [WHERE, rebase, "Plain Your tabs and your other agents’ conversations come back. The text in the Terminals does not."]);
+    app.click("again later");
+    // A tab of the window's own.
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfile-tab notes.txt");
+    app.click("button notice");
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [
+        WHERE,
+        rebase,
+        "Plain Tabs with files or changes do not come back.",
+        "Plain Your other tabs and your other agents’ conversations come back. The text in the Terminals does not.",
+    ]);
+    app.click("again again");
+    let words = given(&mut app);
+    let window = app.child.id();
+    drop(app);
+    assert!(home.helper(window, &words).wait().unwrap().success());
+    let mut app = home.window();
+    let tabs = || -> Vec<String> { home.ok(NOW, &["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(|id| id.split(' ').next().unwrap().to_owned()).collect() };
+    let resumed = |id: &String| rows_of(&home.client, id).contains(&format!("resumedcodex{CONVERSATION}"));
+    until(|| tabs().len() == 2 && tabs().iter().filter(|id| resumed(id)).count() == 1);
+    // The other is a shell in its folder, under its name.
+    let shell = tabs().into_iter().find(|id| !resumed(id)).unwrap();
+    home.ok(NOW, &["write", &shell, "pwd\r"]);
+    until_written(&home.client, &shell, &folder.display().to_string());
+    assert!(!rows_of(&home.client, &shell).contains("alldone"));
+    until(|| app.scene().contains("Fix login") && app.scene().contains("Rebase"));
+    assert!(!app.scene().contains("\nfile-tab ") && !offers(&mut app), "{}", app.scene());
+}
+
 /// Codex and Pi in a Terminal, as far as this window can tell, each with
 /// words in its prompt: Codex tells how its conversation is resumed in the
 /// folder it is given, Pi does not.
