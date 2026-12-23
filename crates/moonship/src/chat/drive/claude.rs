@@ -772,7 +772,7 @@ impl Claude {
         if name == "Bash"
             && item.get("exit").is_none()
             && let Some(Said::Summary(said)) = said
-            && let Some(code) = said.split("exit code ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit() && c != '-').next()).and_then(|c| c.parse::<f64>().ok())
+            && let Some(code) = exit_said(said)
         {
             item.set("exit", code);
         }
@@ -1990,9 +1990,13 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
                 _ => content.clone(),
             };
             item.set("out", out);
+            // Claude calls an end other than 0 no error where it means
+            // something else, as a search that finds nothing, and tells
+            // that instead of the number.
+            let meant = result.str("returnCodeInterpretation").is_some_and(|why| !why.trim().is_empty());
             if let Some(code) = content.strip_prefix("Exit code ").and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<f64>().ok()) {
                 item.set("exit", code);
-            } else if !failed {
+            } else if !failed && !meant {
                 item.set("exit", 0.0);
             }
         }
@@ -2070,6 +2074,12 @@ fn ended_as(status: Option<&str>) -> Option<&'static str> {
         "killed" | "stopped" => Some("stopped"),
         _ => None,
     }
+}
+
+/// The exit code in what Claude says of a command that ended in the
+/// background: "… failed with exit code 3".
+pub(super) fn exit_said(said: &str) -> Option<f64> {
+    said.split("exit code ").nth(1)?.split(|c: char| !c.is_ascii_digit() && c != '-').next()?.parse().ok()
 }
 
 /// A command's output as Claude keeps it in its file on this computer: the

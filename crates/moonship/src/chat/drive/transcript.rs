@@ -750,6 +750,13 @@ impl Transcript {
                 _ => {}
             }
         }
+        // Its file may be gone, or not say it.
+        if open.name == "Bash"
+            && item.get("exit").is_none()
+            && let Some(exit) = tag(words, "summary").and_then(super::claude::exit_said)
+        {
+            item.set("exit", exit);
+        }
         self.set(item);
     }
 
@@ -1086,6 +1093,25 @@ mod tests {
         assert_eq!(now(&[asks("u2", "plan"), answer("a2", "")]), ["claude-opus-5-5", "", "high", "plan", "2.1.357"]);
         let mut copy = reader.anew("/tmp/orbit");
         assert_eq!((copy.model.take(), copy.effort.take(), copy.mode.take()), (Some("claude-opus-5-5".into()), Some("high".into()), Some("plan".into())));
+    }
+
+    #[test]
+    fn the_exit_of_a_command_is_never_said_to_be_0_where_claude_does_not_say_so() {
+        let ran = |id: &str, result: &str| {
+            let items = read(&[
+                r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.000Z","message":{"role":"user","content":"Run it"}}"#,
+                &format!(r#"{{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:13.000Z","message":{{"id":"m1","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"make"}}}}],"stop_reason":"tool_use"}}}}"#),
+                &format!(r#"{{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:13:21.000Z","message":{{"role":"user","content":[{{"tool_use_id":"{id}","type":"tool_result","content":"Runs."}}]}},"toolUseResult":{result}}}"#),
+                &format!(r#"{{"type":"user","uuid":"n1","timestamp":"2026-12-16T23:14:47.000Z","origin":{{"kind":"task-notification"}},"message":{{"role":"user","content":"<task-notification>\n<tool-use-id>{id}</tool-use-id>\n<output-file>/tmp/orbit-none/b1.output</output-file>\n<status>failed</status>\n<summary>Background command \"make\" failed with exit code 3</summary>\n</task-notification>"}}}}"#),
+            ]);
+            let step = items.iter().find(|item| item.str("id") == Some(id)).unwrap();
+            (step.str("state").unwrap().to_owned(), step.num("exit"))
+        };
+        assert_eq!(ran("t1", r#"{"stdout":"","stderr":"","interrupted":false}"#), ("done".into(), Some(0.0)));
+        // An end other than 0 that Claude calls no error.
+        assert_eq!(ran("t2", r#"{"stdout":"","stderr":"","interrupted":false,"returnCodeInterpretation":"No matches found"}"#), ("done".into(), None));
+        // The file of one in the background is gone: its notice says it too.
+        assert_eq!(ran("t4", r#"{"stdout":"","backgroundTaskId":"b1"}"#), ("failed".into(), Some(3.0)));
     }
 
     /// As Claude Code 2.1.354 wrote it: neither the turn's last words nor

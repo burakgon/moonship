@@ -17,6 +17,7 @@
 //! sub-agents it names (`helpers`).
 
 mod helpers;
+mod took;
 mod voice;
 
 use super::process::Process;
@@ -1007,6 +1008,7 @@ impl Driver for Acp {
             return Ok(false);
         }
         let choice = answer.str("choice").unwrap_or_default();
+        self.allowed(ask.str("step").unwrap_or_default());
         self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "selected").with("optionId", choice)));
         Ok(false)
     }
@@ -1141,6 +1143,20 @@ mod tests {
         // Its model from its newer options, in groups.
         let options = a.options();
         assert_eq!(options.as_arr().first().and_then(|o| o.str("value")), Some("a"));
+    }
+
+    #[test]
+    fn a_command_says_how_long_it_took() {
+        let mut a = acp("opencode");
+        let mut told = |update: &str| {
+            a.line(&format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{update}}}}}"#));
+            a.events().into_iter().find_map(|e| if let Event::Set(item) = e { Some(item) } else { None }).unwrap()
+        };
+        assert_eq!(told(r#"{"sessionUpdate":"tool_call","toolCallId":"c1","kind":"execute","status":"pending","title":"bash","rawInput":{}}"#).num("ms"), None);
+        assert_eq!(told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"in_progress","rawInput":{"command":"npm test"}}"#).num("ms"), None);
+        std::thread::sleep(Duration::from_millis(30));
+        let step = told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"output":"ok","metadata":{"exit":0}}}"#);
+        assert!(step.num("ms").is_some_and(|ms| (30.0..20_000.0).contains(&ms)), "{}", step.text());
     }
 
     #[test]

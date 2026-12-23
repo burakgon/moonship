@@ -485,7 +485,13 @@ pub fn ended(mut item: J, tool: &str, content: Option<&J>, details: Option<&J>, 
     item.set("state", if error { "failed" } else { "done" });
     // What it read is the file: its words are not the step's output.
     if tool != "read" || error {
-        output(&mut item, &words(content));
+        let said = words(content);
+        output(&mut item, &said);
+        if tool == "bash"
+            && let Some(exit) = exit_of(&said, error)
+        {
+            item.set("exit", exit);
+        }
     }
     // Pi's edit tells its change as a unified patch: that one, rather than
     // the one worked out before it ran (as Orca's pi/rpc/rpc-messages.ts
@@ -498,6 +504,16 @@ pub fn ended(mut item: J, tool: &str, content: Option<&J>, details: Option<&J>, 
         counted(&mut item, &diff);
     }
     item
+}
+
+/// The exit code of a command, in what Pi gives of it: at the end one that is
+/// not 0, and nothing of one that is. None where the command was stopped,
+/// took too long or never began.
+fn exit_of(said: &str, error: bool) -> Option<f64> {
+    match said.trim_end().lines().next_back().and_then(|last| last.strip_prefix("Command exited with code ")) {
+        Some(code) => code.trim_end_matches('.').parse().ok(),
+        None => (!error).then_some(0.0),
+    }
 }
 
 /// A patch whose two first lines name the file as the chat's diffs do.
@@ -904,6 +920,25 @@ mod tests {
         }
         assert_eq!(failed(r#"Template {x} failed: 400 {"message":"bad"}"#, None), "bad");
         assert_eq!(failed(r#"Provider failed: {"code":7}"#, None), "Provider failed");
+    }
+
+    /// As Pi 1.11.0's own `bash` ends what it gives.
+    #[test]
+    fn the_exit_code_of_a_command_is_read_from_the_end_of_what_pi_gives() {
+        let step = |out: &str, error: bool| {
+            let content = J::Arr(vec![J::obj().with("type", "text").with("text", out)]);
+            let item = ended(step("c1", "bash", &J::obj().with("command", "cargo test"), "/tmp/orbit"), "bash", Some(&content), None, error, "/tmp/orbit");
+            (item.str("state").unwrap().to_owned(), item.num("exit"))
+        };
+        assert_eq!(step("1 passed", false), ("done".into(), Some(0.0)));
+        assert_eq!(step("test result: FAILED.\n\nCommand exited with code 101", true), ("failed".into(), Some(101.0)));
+        assert_eq!(step(&format!("{}\n\n[Showing lines 1-9 of 12. Full output: /tmp/x]\n\nCommand exited with code 1", "a\n".repeat(4000)), true).1, Some(1.0));
+        // None of these says one.
+        for out in ["Command aborted", "half\n\nCommand timed out after 5 seconds", "Command terminated without an exit code", "Working directory does not exist: /x"] {
+            assert_eq!(step(out, true), ("failed".into(), None), "{out}");
+        }
+        // Another tool has none.
+        assert_eq!(ended(super::step("c2", "grep", &J::obj(), "/"), "grep", Some(&J::from("a")), None, false, "/").num("exit"), None);
     }
 
     /// What it changed is theirs, whatever the agent did right before.

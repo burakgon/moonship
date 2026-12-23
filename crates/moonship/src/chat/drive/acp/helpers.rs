@@ -339,7 +339,17 @@ impl Acp {
             *parts += 1;
             format!("{of}-{nonce}-{parts}")
         };
-        self.events.extend(voice.takes(update, self.who.name(), &self.folder, &mut made));
+        let now = (!self.loading).then(Instant::now);
+        self.events.extend(voice.takes(update, self.who.name(), &self.folder, now, &mut made));
+    }
+
+    /// A person allowed the step `step`, whosever it is.
+    pub(super) fn allowed(&mut self, step: &str) {
+        let now = Instant::now();
+        self.voice.allowed(step, now);
+        for helper in self.helpers.kin.values_mut() {
+            helper.voice.allowed(step, now);
+        }
     }
 
     /// The card `item` of a request for `session`: one a sub-agent asks is

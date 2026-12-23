@@ -3,17 +3,20 @@
 //! voice, and so has each sub-agent the agent tells of.
 
 use super::super::{Event, dialect, short};
+use super::took::Took;
 use super::{command_of, diff};
 use crate::chat::js::J;
 use std::collections::HashMap;
+use std::time::Instant;
 
 #[derive(Debug, Default)]
 pub struct Voice {
     /// The words that stream now, and the thought: id and what came.
     text: Option<(String, String)>,
     thought: Option<(String, String)>,
-    /// Its steps, by the ids the agent gave its calls.
+    /// Its steps, by the ids the agent gave its calls, and how long they take.
     steps: HashMap<String, J>,
+    took: Took,
     /// The step of the sub-agent whose voice it is, if it is one's.
     inside: Option<String>,
     /// It said something.
@@ -34,12 +37,13 @@ impl Voice {
     }
 
     /// Takes in what `agent`, by its program, tells of its words, a thought
-    /// or a step: what changes in the chat, whose folder is `folder`.
-    /// `made` gives an id no other item has.
-    pub fn takes(&mut self, update: &J, agent: &str, folder: &str, made: &mut dyn FnMut(&str) -> String) -> Vec<Event> {
+    /// or a step: what changes in the chat, whose folder is `folder`. There
+    /// is no `now` where a conversation is told all over again. `made` gives
+    /// an id no other item has.
+    pub fn takes(&mut self, update: &J, agent: &str, folder: &str, now: Option<Instant>, made: &mut dyn FnMut(&str) -> String) -> Vec<Event> {
         match update.str("sessionUpdate") {
             Some(kind @ ("agent_message_chunk" | "agent_thought_chunk")) => self.streams(kind == "agent_thought_chunk", update, made),
-            Some("tool_call" | "tool_call_update") => self.steps(update, agent, folder, made),
+            Some("tool_call" | "tool_call_update") => self.steps(update, agent, folder, now, made),
             _ => Vec::new(),
         }
     }
@@ -65,7 +69,7 @@ impl Voice {
         events
     }
 
-    fn steps(&mut self, update: &J, agent: &str, folder: &str, made: &mut dyn FnMut(&str) -> String) -> Vec<Event> {
+    fn steps(&mut self, update: &J, agent: &str, folder: &str, now: Option<Instant>, made: &mut dyn FnMut(&str) -> String) -> Vec<Event> {
         let mut events = self.close();
         let id = update.str("toolCallId").unwrap_or_default().to_owned();
         if id.is_empty() {
@@ -147,6 +151,9 @@ impl Voice {
             _ => {}
         }
         step.set("title", if step.str("state") == Some("doing") { doing } else { done });
+        if let Some(ms) = now.and_then(|now| self.took.told(&id, update.str("status"), now)) {
+            step.set("ms", ms);
+        }
         self.steps.insert(id, step.clone());
         let mut shown = step;
         shown.remove("tool");
@@ -189,8 +196,16 @@ impl Voice {
         self.steps.get(call)?.str("id")
     }
 
+    /// A person allowed the step `step` of the chat: it runs from now on.
+    pub fn allowed(&mut self, step: &str, now: Instant) {
+        if let Some((call, _)) = self.steps.iter().find(|(_, own)| own.str("id") == Some(step)) {
+            self.took.allowed(call, now);
+        }
+    }
+
     /// Lets go of its steps: the turn they are in is over.
     pub fn forget(&mut self) {
         self.steps.clear();
+        self.took.forget();
     }
 }
