@@ -225,7 +225,7 @@ enum ChatSpans {
             let words = attributed(spans, theme: theme, size: size, weight: weight)
             return Words(text: Text(words), said: String(words.characters), links: links(words))
         }
-        var parts = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: spans.count)
+        var parts = [Text]()
         var said = ""
         var links = [(words: String, url: URL)]()
         for span in spans {
@@ -233,17 +233,28 @@ enum ChatSpans {
                 case let by = min(size / Drawing.points, room / drawn.size.width),
                 let picture = one.picture(by: by, scale: scale)
             {
-                parts.appendInterpolation(
-                    Text(Image(uiImage: picture)).baselineOffset((drawn.base - drawn.size.height) * by))
+                parts.append(Text(Image(uiImage: picture)).baselineOffset((drawn.base - drawn.size.height) * by))
                 said += formula
             } else {
                 let words = attributed([span], theme: theme, size: size, weight: weight)
-                parts.appendInterpolation(Text(words))
+                parts.append(Text(words))
                 said += String(words.characters)
                 links += self.links(words)
             }
         }
-        return Words(text: Text(LocalizedStringKey(stringInterpolation: parts)), said: said, links: links)
+        return Words(text: joined(parts), said: said, links: links)
+    }
+
+    /// Texts one after another, as one. One made of very many at once shows
+    /// none of them: they go into it in groups.
+    private static func joined(_ parts: [Text]) -> Text {
+        let most = 30
+        guard parts.count <= most else {
+            let groups = stride(from: 0, to: parts.count, by: most).map { parts[$0..<min($0 + most, parts.count)] }
+            return joined(groups.map { joined(Array($0)) })
+        }
+        let none = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: parts.count)
+        return Text(LocalizedStringKey(stringInterpolation: parts.reduce(into: none) { $0.appendInterpolation($1) }))
     }
 
     /// The links among the words, in order.

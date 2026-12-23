@@ -161,6 +161,24 @@ import UIKit
         }
     }
 
+    /// A paragraph of very many formulas shows all of itself.
+    @Test func aParagraphIsAsLongAsItsWordsHoweverManyFormulasItHas() async throws {
+        let one = try await drawn(.line, "x")
+        func height(_ count: Int) throws -> CGFloat {
+            let text = (0..<count).map { "word\($0) \\(x\\)" }.joined(separator: " ")
+            guard case .paragraph(let spans)? = ChatMarkdown.blocks(text).first else { return 0 }
+            let line = ChatSpans.words(spans, theme: .light, size: 17, formulas: ["x": one], room: 300, scale: 3)
+            #expect(line.said == text.replacing("\\(", with: "").replacing("\\)", with: ""))
+            return UIHostingController(rootView: line.text.font(.system(size: 17)).frame(width: 300))
+                .sizeThatFits(in: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height
+        }
+        let few = try height(12)
+        for count in [120, 1200] {
+            let many = try height(count)
+            #expect(many > few * CGFloat(count) / 12 * 0.8, "\(count): \(many), and 12: \(few)")
+        }
+    }
+
     /// The last pixels of a picture on its ground, whose size is no whole number of them.
     @Test func aPictureHasItsGroundToItsEdges() async throws {
         let list = try #require(try await drawn(.diagram, Self.flow).drawn)
