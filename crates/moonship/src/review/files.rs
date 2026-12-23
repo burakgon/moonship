@@ -241,12 +241,15 @@ fn project(folder: &Path) -> Result<(String, Key, bool)> {
             .0
             .to_vec();
         // Normal commits don't invalidate open files. Changing checkout does.
+        // A rebase goes from commit to commit with no branch checked out: it
+        // is on the branch it moves all through.
         let branch = super::git(
             path,
             &["symbolic-ref", "--quiet", "HEAD"],
             None,
             super::FAILED,
         )
+        .or_else(|_| super::ship::rebasing(&root).map(|branch| format!("{branch}\n").into_bytes()).ok_or(super::FAILED))
         .or_else(|_| {
             super::git(
                 path,

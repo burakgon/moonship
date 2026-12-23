@@ -105,6 +105,55 @@ fn cannot_write_over_an_external_edit_another_checkout_or_an_identical_replaceme
     assert_eq!(save.perform(&repo.0), Err(Issue::Conflict));
     assert_eq!(fs::read_to_string(repo.0.join(p)).unwrap(), "someone else");
 }
+
+/// A rebase has no branch out and goes from commit to commit: all through
+/// it, the files opened before it and at each of its stops are those of the
+/// branch it moves. With no branch out and no rebase, each commit is
+/// another checkout.
+#[test]
+fn a_rebase_stands_for_the_branch_it_moves_at_each_of_its_stops() {
+    let repo = Repo::new();
+    let commit = |text: &str| {
+        repo.save("a", text);
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", text.trim()]);
+    };
+    // Each stop is a conflict: Git ends with a failure.
+    let rebase = |args: &[&str]| {
+        let run = std::process::Command::new("/usr/bin/git").current_dir(&repo.0).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_EDITOR", "true").output().unwrap();
+        assert!(!run.status.success(), "{args:?}");
+    };
+    commit("base\n");
+    repo.git(&["branch", "main"]);
+    commit("first\n");
+    commit("second\n");
+    repo.git(&["switch", "-q", "main"]);
+    commit("main\n");
+    repo.git(&["switch", "-q", "topic"]);
+    let (before, _) = open(&repo, "a");
+    let topic = catalog(&repo.0).unwrap().project;
+    rebase(&["rebase", "-q", "main"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    assert_eq!(catalog(&repo.0).unwrap().project, topic);
+    let Ok(Answer::File(stopped)) = before.perform(&repo.0) else { panic!() };
+    assert!(stopped.text.contains("main\n") && stopped.text.contains("first\n"), "{}", stopped.text);
+    let Ok(Answer::File(_)) = before.clone().save(stopped.revision, "both\n".into()).perform(&repo.0) else { panic!() };
+    repo.git(&["add", "a"]);
+    rebase(&["rebase", "--continue"]);
+    assert_ne!(repo.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(catalog(&repo.0).unwrap().project, topic);
+    let Ok(Answer::File(again)) = before.perform(&repo.0) else { panic!() };
+    assert!(again.text.contains("both\n") && again.text.contains("second\n"), "{}", again.text);
+    // What was written at the first stop goes over no other text.
+    assert_eq!(before.clone().save(stopped.revision, "late\n".into()).perform(&repo.0), Err(Issue::Conflict));
+    repo.git(&["rebase", "--abort"]);
+    assert_eq!(catalog(&repo.0).unwrap().project, topic);
+    repo.git(&["checkout", "-q", "--detach", "topic"]);
+    let here = catalog(&repo.0).unwrap().project;
+    repo.git(&["checkout", "-q", "--detach", "main"]);
+    let there = catalog(&repo.0).unwrap().project;
+    assert!(here != there && here != topic && there != topic);
+}
 #[test]
 fn locked_files_and_non_text_inputs_are_untouched() {
     let repo = Repo::new();

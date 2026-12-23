@@ -166,6 +166,17 @@ fn small(path: &Path) -> Option<String> {
     (!text.is_empty() && safe(&text)).then_some(text)
 }
 
+/// Git's own folder of a rebase it is in the middle of.
+fn rebase_of(git: &Path) -> Option<PathBuf> {
+    ["rebase-merge", "rebase-apply"].into_iter().map(|name| git.join(name)).find(|path| path.is_dir())
+}
+
+/// The branch a rebase moves, by its whole name: until the rebase is at its
+/// end, no branch is checked out.
+pub(crate) fn rebasing(root: &str) -> Option<String> {
+    small(&rebase_of(&dir(root)?)?.join("head-name"))
+}
+
 /// The name a commit has among the branches, or its short form. A remote's
 /// own HEAD, which Git's short name calls by the remote alone, is none.
 fn named(root: &str, commit: &str) -> String {
@@ -197,8 +208,7 @@ fn merged(message: &str) -> Option<String> {
 pub(crate) fn paused(root: &str) -> Paused {
     let Some(git) = dir(root) else { return Paused::default() };
     let mut paused = Paused::default();
-    let rebase = ["rebase-merge", "rebase-apply"].into_iter().map(|name| git.join(name)).find(|path| path.is_dir());
-    if let Some(folder) = rebase {
+    if let Some(folder) = rebase_of(&git) {
         paused.operation = Some(Operation::Rebase);
         paused.onto = small(&folder.join("onto")).map(|onto| named(root, &onto)).unwrap_or_default();
         paused.branch = small(&folder.join("head-name")).and_then(|head| head.strip_prefix("refs/heads/").map(str::to_owned)).unwrap_or_default();

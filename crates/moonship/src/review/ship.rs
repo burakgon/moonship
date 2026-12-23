@@ -11,7 +11,7 @@ pub(crate) use chosen::{amend, amend_preview, choice, commit_files};
 mod discard;
 pub(crate) use discard::{discard, discard_preview, kept, not_put_back, restore};
 mod paused;
-pub(crate) use paused::{Operation, Paused, Resume, Settle, abort, commit_first, paused, proceed, resume_preview, runs_commands, settle, shown};
+pub(crate) use paused::{Operation, Paused, Resume, Settle, abort, commit_first, paused, proceed, rebasing, resume_preview, runs_commands, settle, shown};
 mod progress;
 pub(crate) use progress::{Progress, progress};
 pub(crate) mod programs;

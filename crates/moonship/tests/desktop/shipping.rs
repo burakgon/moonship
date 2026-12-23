@@ -1644,6 +1644,23 @@ fn in_every_conflict(host: &Client, folder: &Path) {
     in_conflict(host, folder);
 }
 
+/// A rebase onto main of two commits, that stops at each: README.md is in
+/// conflict both times, draw.rs at the second.
+fn in_a_rebase(host: &Client, folder: &Path) {
+    let commit = |readme: &str, draw: &str, message: &str| {
+        std::fs::write(folder.join("README.md"), readme).unwrap();
+        std::fs::write(folder.join("src/draw.rs"), draw).unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", message]);
+    };
+    commit("first\n", "one\ntwo\n", "First");
+    commit("second\n", "one\nsecond\n", "Second");
+    git_in(folder, &host.0, &["switch", "-q", "main"]);
+    commit("main\n", "one\nmain\n", "Main");
+    git_in(folder, &host.0, &["switch", "-q", "topic"]);
+    let rebased = Command::new("/usr/bin/git").current_dir(folder).env_clear().env("HOME", &host.0).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").args(["rebase", "-q", "main"]).output().unwrap();
+    assert!(!rebased.status.success(), "a conflict");
+}
+
 /// The seam of a file's row in the panel, once it is listed there: what
 /// Git waits in can be read a moment before its files are.
 #[track_caller]
@@ -1748,6 +1765,67 @@ fn a_file_open_since_before_a_merge_is_shown_at_its_conflict() {
     open_on_name(&mut ship, "src/orbit.rs");
     send_key(&mut ship.app, 0x7e, 0);
     until(|| open_files(&mut ship.app).1 == "21 of 35");
+}
+
+/// A rebase stops at one commit after the other, with no branch out: what a
+/// row opens at its second stop is that stop's, the file of the first stop
+/// again and another beside it, and it is saved there.
+#[test]
+fn a_file_in_conflict_opens_at_every_stop_of_a_rebase() {
+    let mut ship = Ship::with(in_a_rebase);
+    let resolve = |ship: &mut Ship, path: &str, lines: &str, left: &str| {
+        open_on_name(ship, path);
+        until(|| {
+            let (tabs, at) = open_files(&mut ship.app);
+            tabs.contains(&format!("*{path}")) && at == lines
+        });
+        ship.app.ask("select-all");
+        type_keys(&mut ship.app, "both");
+        ship.app.ask("key down 1 100000 73 73 53");
+        until(|| ship.panel().iter().any(|line| line == left));
+    };
+    ship.see(" Rebasing onto main (1 of 2)\n");
+    resolve(&mut ship, "README.md", "1 of 6", "continue Continue Rebase");
+    ship.app.click("ship continue");
+    ship.see(" Rebasing onto main (2 of 2)\n");
+    resolve(&mut ship, "src/draw.rs", "2 of 7", "conflicts 1 file is in conflict");
+    resolve(&mut ship, "README.md", "1 of 6", "continue Continue Rebase");
+    ship.app.click("ship continue");
+    until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Second |")));
+    assert!(!ship.app.scene().contains("\nship paused "), "{}", ship.app.scene());
+    assert_eq!(ship.git(&["show", "topic:README.md", "topic:src/draw.rs"]), "bothboth");
+}
+
+/// Another branch is checked out under a file that is only read: it goes on
+/// as that branch has it, and the next file opens beside it. What was typed
+/// in one is of the branch it was typed on: it stays, and is not taken along.
+#[test]
+fn an_open_file_follows_the_branch_and_what_was_typed_does_not() {
+    let mut ship = Ship::new();
+    let open = |ship: &mut Ship, path: &str| {
+        menu_on(ship, path);
+        ship.app.choose("Open File");
+    };
+    ship.app.search("README.md");
+    ship.app.pick("README.md");
+    until(|| open_files(&mut ship.app) == (vec!["*README.md".to_owned()], "1 of 2".to_owned()));
+    ship.git(&["switch", "-qc", "next"]);
+    ship.write("README.md", "one\ntwo\nthree\n");
+    ship.write("src/draw.rs", "one\n");
+    ship.write("src/pane.rs", "two\n");
+    ship.stir();
+    ship.see(" M src/pane.rs ");
+    open(&mut ship, "src/draw.rs");
+    until(|| open_files(&mut ship.app).0 == ["README.md", "*src/draw.rs"]);
+    ship.app.click("file-tab README.md");
+    until(|| open_files(&mut ship.app).1 == "1 of 4");
+    // Typed on this branch, and another one is checked out.
+    type_keys(&mut ship.app, "x");
+    ship.git(&["switch", "-qc", "last"]);
+    open(&mut ship, "src/pane.rs");
+    ship.see("\nfiles-error Changed");
+    assert_eq!(open_files(&mut ship.app).0, ["*README.md", "src/draw.rs"]);
+    assert_eq!(std::fs::read_to_string(ship.folder.join("README.md")).unwrap(), "one\ntwo\nthree\n");
 }
 
 /// A file whose markers were taken out by hand is resolved as soon as it is

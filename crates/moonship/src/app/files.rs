@@ -240,6 +240,8 @@ pub struct Files {
     quiet_check: bool,
     /// The next look at the disk goes to the conflict it finds.
     seeks_conflict: bool,
+    /// Its project's list was asked for again, and no file came since.
+    relisted: bool,
     notice: Option<(&'static str, Instant)>,
     opening: Option<Box<Opening>>,
     editor: Option<Editor>,
@@ -351,6 +353,7 @@ impl Files {
             check_before_save: false,
             quiet_check: false,
             seeks_conflict: false,
+            relisted: false,
             notice: None,
             opening: None,
             editor: None,
@@ -474,8 +477,9 @@ impl Files {
     pub fn come_to(&mut self, line: usize) {
         match line {
             conflicts::FIRST => {
+                self.show_conflict();
                 // Open since before Git wrote into it: once that is read.
-                self.seeks_conflict = !self.show_conflict();
+                self.seeks_conflict = !self.dirty();
             }
             1 => {}
             line => self.goto(line),
@@ -506,6 +510,7 @@ impl Files {
             self.give_up();
         }
         self.stop_checking();
+        self.relisted = false;
         self.terminal_focus=false;
         self.hover = None;
         self.pressed = None;
@@ -556,7 +561,7 @@ impl Files {
         }
     }
     /// Another file in its place. A refreshed directory can introduce new
-    /// paths, but never rebind the active editor to a different project.
+    /// paths, but never rebind what was typed to a different project.
     pub fn select(&mut self, view: View, tree: Arc<Catalog>, path: &str, line: usize) {
         self.stop_checking();
         // The last file asked for is the one that opens.
@@ -574,7 +579,7 @@ impl Files {
         }
         if self.path() == Some(path) {
             self.come_to(line);
-            if self.seeks_conflict && !self.dirty() {
+            if self.seeks_conflict {
                 self.quiet_check = true;
                 self.recheck(view);
             }
@@ -585,6 +590,7 @@ impl Files {
     pub fn open_path(&mut self, view: View, path: String, line: usize) {
         self.opening = Some(Opening::new(view, path, line));
         self.terminal_focus = false;
+        self.relisted = false;
         self.read_path(view);
     }
     fn read_path(&mut self, view: View) {
@@ -826,11 +832,29 @@ impl Files {
             self.editor.as_mut()
         }
     }
+    /// Whether what it holds goes on in the project of `c`, another one in
+    /// the same folder once another branch is checked out there: a file that
+    /// is only read does. What was typed is of the branch it was typed on,
+    /// and under another root a path is of another file.
+    fn goes_on_in(&self, c: &Catalog) -> bool {
+        let holds = self.editor.is_some() || self.opening.is_some();
+        !holds || self.catalog.as_ref().is_none_or(|old| old.project == c.project || old.root == c.root && self.only_read())
+    }
+    fn only_read(&self) -> bool {
+        !self.unsaved() && self.outside.is_none()
+    }
+    /// The project it had is not in its folder any more: the list of the
+    /// one that is there now is asked for, once. Whether it is.
+    fn list_again(&mut self, view: View, job: Job) -> bool {
+        let again = matches!(job, Job::Read(..) | Job::Check) && self.only_read() && !self.relisted;
+        if again {
+            self.relisted = true;
+            self.request(view, Job::Catalog);
+        }
+        again
+    }
     fn catalog_ready(&mut self, view: View, c: Arc<Catalog>) {
-        if let Some(old) = &self.catalog
-            && old.project != c.project
-            && (self.editor.is_some() || self.opening.is_some())
-        {
+        if !self.goes_on_in(&c) {
             self.issue = Some(Issue::Changed);
             return;
         }
@@ -1033,8 +1057,14 @@ impl Files {
                 view.request_frame();
                 match reply {
                     Ok(Answer::List(c)) if job == Job::Catalog => {
-                        self.catalog_ready(view, Arc::new(c))
+                        self.catalog_ready(view, Arc::new(c));
+                        // The file in front as the branch there has it.
+                        if self.opening.is_none() && self.issue.is_none() {
+                            self.quiet_check = true;
+                            self.recheck(view);
+                        }
                     }
+                    Err(Issue::Changed) if self.list_again(view, job) => {}
                     // A PDF written in text alone is still seen as a PDF.
                     Ok(Answer::File(d))
                         if matches!(job, Job::Read(..))
@@ -1047,6 +1077,7 @@ impl Files {
                         self.seeing = Some((loading, false));
                     }
                     Ok(Answer::File(d)) => {
+                        self.relisted = false;
                         let action = self.received(job, d, recent);
                         if !matches!(action, Outcome::Stay) {
                             return action;
@@ -1064,6 +1095,7 @@ impl Files {
                         }
                     Err(err) => {
                         self.issue = Some(err);
+                        self.seeks_conflict = false;
                         if matches!(job, Job::Save(_)) {
                             self.check_before_save =
                                 matches!(err, Issue::Unknown | Issue::Conflict);
