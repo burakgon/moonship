@@ -300,7 +300,6 @@ impl Talk {
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
             over: if self.line_shown() { super::panels::line::ROOM } else { 0. },
-            place: None,
         };
         let mut heading = None;
         if fresh {
@@ -317,7 +316,7 @@ impl Talk {
             heading = Some((line, lead, name, px(a), px(b)));
         }
         let foot = frame.dock.y + frame.dock.height - frame.px(18.);
-        let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
+        let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
         self.dock = dock;
         self.dock_hits = hits;
         // The line of what goes on, right over the field; the notices over
@@ -421,8 +420,6 @@ impl Talk {
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
-                // The New Work page's alone (0.31).
-                Press::Unlink | Press::Linked => "linked".to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
@@ -1885,8 +1882,6 @@ impl Talk {
                 }
             }
             Press::Parked => self.show_parked(),
-            // The New Work page's alone (0.31).
-            Press::Unlink | Press::Linked => {}
             // Over a question, words of the field's own wait their turn, as
             // Return sends them there.
             Press::Send if self.question_shown() => self.send_over_question(),

@@ -5,7 +5,7 @@ use super::*;
 use super::handing::Words;
 use crate::app::changes;
 use crate::app::computers::Choice;
-use crate::app::new_workspace::{Change, Line, Part};
+use crate::app::new_workspace::Change;
 use crate::app::shipping::Step;
 use crate::app::sidebar::{Action, Tab, documents::Action as Document};
 use crate::app::talk::Hit;
@@ -247,6 +247,14 @@ impl Menu {
     pub(super) fn icon(&mut self, icon: crate::app::icons::Icon) {
         if let Some(look) = self.last_look() {
             look.icon = Some(icon);
+        }
+    }
+
+    /// The last item stands for a project: its tile, in the column before
+    /// the words. What holds has its tick at the end then.
+    pub(super) fn tile(&mut self, tile: (String, usize)) {
+        if let Some(look) = self.last_look() {
+            look.tile = Some(tile);
         }
     }
 
@@ -516,25 +524,24 @@ impl Viewer {
         self.offer_at(view, menu, Some(row));
     }
 
-    /// What a chip of the card for a new workspace offers.
-    pub(super) fn card_menu(&mut self, view: View, part: Part, chip: Rect) {
+    /// The projects under the heading of the page new work starts on: those
+    /// of its computer, the others' after them, and what opens a folder or
+    /// adds a project.
+    pub(super) fn card_menu(&mut self, view: View, heading: Rect) {
         let mut menu = Menu::new();
         let (Some(card), Some(bar)) = (self.starting.card(), &self.bar) else { return };
-        // The other computers' projects follow this one's, before what
-        // opens or adds one.
-        let mut others = part == Part::Project;
-        for line in card.menu(part, bar) {
-            match line {
-                Line::Choice(title, holds, change) => menu.choose(title, holds, Offer::Card(change)),
-                Line::Rule => {
-                    if std::mem::take(&mut others) {
-                        self.projects_elsewhere(&mut menu);
-                    }
-                    menu.rule();
-                }
-            }
+        for (title, holds, source) in card.projects(bar) {
+            let tile = bar.tile(&source.root, &source.project);
+            menu.choose(title, holds, Offer::Card(Change::Project(source)));
+            menu.tile(tile);
         }
-        self.offer_at(view, menu, Some(chip));
+        self.projects_elsewhere(&mut menu);
+        menu.rule();
+        menu.add("Open Folder…", Offer::Card(Change::Folder));
+        menu.icon(crate::app::icons::Icon::Folder);
+        menu.add("Add Project…", Offer::Card(Change::AddProject));
+        menu.icon(crate::app::icons::Icon::Plus);
+        self.offer_at(view, menu, Some(heading));
     }
 
     /// The projects of the other computers, each under its computer's name.
@@ -546,6 +553,7 @@ impl Viewer {
             }
             for ws in projects {
                 menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.root.clone()));
+                menu.tile(bar.tile(&ws.root, &ws.project));
             }
         }
     }

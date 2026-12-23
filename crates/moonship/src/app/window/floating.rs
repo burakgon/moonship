@@ -70,6 +70,8 @@ impl Shown {
 #[derive(Default)]
 pub(super) struct Look {
     pub(super) icon: Option<Icon>,
+    /// The tile of the project it stands for: its letters and its hue.
+    pub(super) tile: Option<(String, usize)>,
     pub(super) key: Option<String>,
     /// The command of the menu bar whose key that is.
     pub(super) command: Option<isize>,
@@ -124,6 +126,7 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
         // something that has one of its own, as a tab hidden from the strip.
         lines.push(Line::Row(Row {
             icon: look.and_then(|look| look.icon),
+            tile: look.and_then(|look| look.tile.clone()),
             tint: None,
             key: look.and_then(|look| look.key.clone()).unwrap_or(key),
             command: look.and_then(|look| look.command),

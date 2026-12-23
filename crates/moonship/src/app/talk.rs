@@ -41,8 +41,10 @@ pub(crate) mod panels;
 pub(super) use sending::{key_named, key_signed, send_held, send_key, send_sign, sends, set_send_held};
 #[cfg(test)]
 pub(super) use sending::ByCommandReturn;
+#[cfg(test)]
+pub(super) use size::TextOf;
 pub(super) use size::{grown, set_text_size, zoom};
-pub(super) use view::set_widest;
+pub(super) use view::{composer_face, set_widest};
 
 use crate::app::{
     card::Paint,
@@ -679,7 +681,6 @@ impl Talks {
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
                             (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),
-                            (Some(composer::Press::Unlink), _) => Some("Take the link away".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());

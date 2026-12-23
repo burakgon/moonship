@@ -35,11 +35,6 @@ pub fn covers(here: bool) -> bool {
     here && look.offered && (look.listening || look.finishing)
 }
 
-/// Whether talking says a word above the field it listens into.
-pub fn noted(here: bool) -> bool {
-    here && look().note.is_some()
-}
-
 /// `m:ss`.
 fn clock(d: Duration) -> String {
     let s = d.as_secs();

@@ -44,6 +44,10 @@ pub struct Row {
     pub root: String,
     pub project: String,
     pub name: String,
+    /// The folder it goes into, where that is there already, and who is
+    /// started: both empty where there is none.
+    pub folder: String,
+    pub agent: String,
     /// Why it was not made.
     pub failed: Option<String>,
 }
@@ -144,6 +148,8 @@ impl Start {
             root: self.order.source.root.clone(),
             project: self.order.source.project.clone(),
             name: self.name(),
+            folder: self.order.folder().to_owned(),
+            agent: new_workspace::agent_title(self.order.agent.trim_start_matches("chat:")).unwrap_or_default().to_owned(),
             failed: self.failed().map(str::to_owned),
         }
     }
@@ -170,7 +176,7 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
 /// `latest` commit, nor is a workspace `named` there.
 fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
     let key = match order.place {
-        Place::Folder | Place::Commit(..) => None,
+        Place::Folder | Place::Work(_) | Place::Commit(..) => None,
         _ => {
             let project = new_workspace::branches(connection, &order.source.id, &order.source.folder, named).map_err(|issue| issue.message().to_owned())?;
             let Some(base) = order.place.find(&project) else {
@@ -213,10 +219,12 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
             (Some(key), _) => vec!["create", &order.source.id, &name, if latest { "--latest" } else { "--base" }, key],
             // From a commit by its hash (0.31).
             (None, Place::Commit(hash, _)) => vec!["create", &order.source.id, &name, "--commit", hash],
+            // In the folder of a piece of work, on the branch it has.
+            (None, Place::Work(work)) => vec!["share", &work.id, &name],
             (None, _) => vec!["share", &order.source.id, &name],
         };
-        // The branch's whole name, as written or as an issue's (0.31).
-        if let Some(branch) = order.branch.as_deref().filter(|_| order.place != Place::Folder) {
+        // The branch's whole name, as written (0.31).
+        if let Some(branch) = order.branch.as_deref().filter(|_| order.place.branches()) {
             args.extend(["--branch", branch]);
         }
         if !order.agent.is_empty() {

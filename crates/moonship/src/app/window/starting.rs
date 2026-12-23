@@ -141,7 +141,7 @@ impl Starting {
         // What is linked goes with them, as the page reads it back (0.31).
         let words = match &self.aside {
             Some((aside, ..)) => aside.clone(),
-            None => self.card.as_ref().map_or_else(|| self.draft.clone(), |card| card.draft_words()),
+            None => self.card.as_ref().map_or_else(|| self.draft.clone(), |card| card.composer.text().to_owned()),
         };
         if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
             self.written = words;
@@ -246,9 +246,8 @@ impl Viewer {
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
         let (chosen, form) = (self.starting.chosen.take(), self.starting.form.take());
-        let kept = self.starting.aside.is_some().then_some(KEPT_ASIDE);
-        let mut card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_form_chosen(form).with_chosen(chosen).with_kept_note(kept);
-        card.composer.warning = self.starting.unread_words();
+        let kept = self.starting.unread_words().map(|why| (why, true)).or_else(|| self.starting.aside.is_some().then(|| (KEPT_ASIDE.to_owned(), false)));
+        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_form_chosen(form).with_chosen(chosen).with_kept_note(kept);
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;
@@ -265,8 +264,7 @@ impl Viewer {
         }
         if let Some(card) = self.starting.card.take() {
             self.starting.files = card.paths();
-            // What is linked goes with the words, and is a chip again.
-            self.starting.draft = card.draft_words();
+            self.starting.draft = card.composer.text().to_owned();
             self.starting.chosen = card.chosen_by_hand();
             self.starting.form = card.form_chosen();
             // An issue's card left: what was written before it is back.
@@ -452,12 +450,12 @@ impl Viewer {
                         (None, Some(card)) => card.select_all(),
                         (None, None) => {}
                     },
-                    // ⌘E opens the card of where the work goes at the
-                    // project's setup.
+                    // ⌘E chooses a new branch and opens the card of its
+                    // details.
                     Some(Command::UseSelectionForFind) => {
                         let room = self.page_room();
                         if let (None, Some(card), Some(bar), Some(room)) = (&self.starting.folders, &mut self.starting.card, &self.bar, room) {
-                            card.edit_setup(bar, room);
+                            card.turn_details(bar, room);
                         }
                     }
                     // With nothing behind it, the page stays.
@@ -512,11 +510,12 @@ impl Viewer {
         };
         if !page {
             if let Event::Mouse(mouse) = event {
-                // A press beside the page puts its menu of the place away.
+                // A press beside the page puts the card of a branch's
+                // details away.
                 if mouse.kind == MouseKind::Down
                     && let Some(card) = &mut self.starting.card
                 {
-                    card.put_places_away();
+                    card.close_options();
                 }
                 let room = self.page_room();
                 if mouse.kind == MouseKind::Moved
@@ -544,21 +543,16 @@ impl Viewer {
         {
             view.tool_tip(card.tip(mouse.x, mouse.y, bar, room).as_deref());
         }
-        let (unplaced, adding) = (card.source.is_none(), card.adding());
         let route = card.connection.clone();
         match outcome {
             new_workspace::Outcome::Stay => {}
             // With nothing behind it, the page stays.
             new_workspace::Outcome::Close if nothing_behind => {}
             new_workspace::Outcome::Close => self.put_card_away(view),
-            // Without a project, its chip asks for the folder.
-            new_workspace::Outcome::Menu(Part::Project, _) if unplaced => {
-                if !adding {
-                    self.want_folder(view, Wanted::Card);
-                }
-            }
+            new_workspace::Outcome::Folder => self.want_folder(view, Wanted::Card),
+            new_workspace::Outcome::Form(chat) => self.new_work_form(view, chat),
             new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
-            new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
+            new_workspace::Outcome::Menu(_, rect) => self.card_menu(view, rect),
             new_workspace::Outcome::Start => self.start_card(view),
             // The project's page in Settings, where its setup is changed;
             // the page stays behind it (0.31).
@@ -569,7 +563,6 @@ impl Viewer {
                     self.show_project_tab("setup");
                 }
             }
-            new_workspace::Outcome::Open(url) => self.open(&url),
             // "Make This the Default for orbit": its computer keeps where
             // the project's work goes from now.
             new_workspace::Outcome::Always(folder) => {
@@ -788,7 +781,7 @@ impl Viewer {
         if self.starting.aside.is_none() && (!self.starting.draft.trim().is_empty() || !self.starting.files.is_empty()) {
             self.starting.aside = Some((std::mem::take(&mut self.starting.draft), std::mem::take(&mut self.starting.files), self.starting.chosen.take()));
         }
-        let kept = self.starting.aside.is_some().then_some(KEPT_ASIDE);
+        let kept = self.starting.aside.is_some().then(|| (KEPT_ASIDE.to_owned(), false));
         self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says).with_kept_note(kept));
         view.request_frame();
     }

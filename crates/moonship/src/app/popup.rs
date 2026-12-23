@@ -39,6 +39,8 @@ pub struct Row {
     pub icon: Option<Icon>,
     /// The icon's own colour, as an agent's mark has.
     pub tint: Option<Rgb>,
+    /// The tile of the project it stands for: its letters and its hue.
+    pub tile: Option<(String, usize)>,
     pub title: String,
     /// What it does, under the name, for a choice that needs saying.
     pub line: String,
@@ -151,6 +153,8 @@ const CAPTION_MOST: f64 = 272.;
 const PAD_X: f64 = 8.;
 const TICK: f64 = 14.;
 const TICK_GAP: f64 = 9.;
+/// The tile of a project, over that column.
+const TILE: f64 = 18.;
 
 fn words_x(lead: bool) -> f64 {
     if lead { PAD_X + TICK + TICK_GAP } else { PAD_X }
@@ -224,6 +228,7 @@ fn wide(lines: &[Line], lead: bool, two_lines: bool, sub: bool, scale_: f64) -> 
                 let line = if row.line.is_empty() { 0 } else { text(under_style(row), &row.line).min(px(if two_lines { LINE_MOST } else { 420. }, scale_)) };
                 let value = if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(22., scale_) };
                 let end = value + if row.sub.is_empty() { 0 } else { px(22. + 12., scale_) };
+                let end = end + if row.tile.is_some() && row.tick { px(22. + TICK, scale_) } else { 0 };
                 let end = end + row.aside.as_ref().map_or(0, |(words, _)| text(Style::Message, words) + px(24., scale_));
                 title.max(line) + end + air + px(words_x(lead) + PAD_X, scale_) + 2 * px(scale::MENU_PAD, scale_)
             }
@@ -246,7 +251,7 @@ impl Popup {
     pub fn lay_out(&self, size: (usize, usize), scale_: f64) -> Layout {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(8., scale_);
-        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tick));
+        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tile.is_some() || row.tick));
         let sub = matches!(self.anchor, Anchor::Beside(_) | Anchor::BesideStart(_));
         let width = wide(&self.lines, lead, self.two_lines, sub, scale_).min(w - 2 * margin).max(0);
         let pad = px(scale::MENU_PAD, scale_);
@@ -725,6 +730,14 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     // The tick is quieter than the words it stands before: what holds is
     // told by its being there, not by a colour.
     match (row.icon, row.tick) {
+        // A project by its tile, as it stands in the list.
+        _ if let Some((letters, hue)) = &row.tile => {
+            let (ink, under) = theme.hue(*hue);
+            let side = p.px(TILE);
+            let tile = Rect { x: lead_at.x + (lead_at.width - side) / 2, y: top.y + (top.height - side) / 2, width: side, height: side };
+            p.fill(tile, 5., under);
+            p.text(tile, letters, Style::Tile, Align::Center, ink);
+        }
         (Some(icon), _) => {
             let icon_ink = if row.off { c.tertiary } else if row.danger { ink } else { row.tint.unwrap_or(c.secondary) };
             p.sized(lead_at, icon, 15., icon_ink);
@@ -734,6 +747,10 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     }
     let x = r.x + p.px(words_x(lead));
     let mut end = r.x + r.width - p.px(PAD_X);
+    if row.tile.is_some() && row.tick {
+        p.sized(Rect { x: end - p.px(TICK), width: p.px(TICK), ..top }, Icon::Check, 13., look::link_ink(theme));
+        end -= p.px(TICK + 10.);
+    }
     if let Some((words, _)) = &row.aside {
         let at = aside_at(r, words, p.scale);
         p.text(Rect { y: top.y, height: top.height, ..at }, words, Style::Message, Align::Center, look::link_ink(theme));

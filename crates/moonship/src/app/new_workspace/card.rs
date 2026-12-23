@@ -1,0 +1,582 @@
+//! The card new work is asked on, whole: what is to be done, in a field
+//! that writes, shows its files and listens as a chat's does; who does it,
+//! on the line under it, how that opens, and Start; and under a hairline
+//! where it goes, as `place` tells its halves. Where it is narrow the model
+//! goes from the line first, then Start's arrow, then what the plan has
+//! left; a half says its sentence on more lines. Narrower still, the agent
+//! has a line of its own and the halves stand one under the other. Nothing
+//! is cut but, at its end, the name of an agent or of a branch.
+use super::*;
+use super::place::{Half, NAMED, Says};
+use crate::app::{
+    look::{self as the, State},
+    new_tab,
+    talk::{self, composer_face},
+    theme::scale as size,
+    voice,
+};
+
+/// How round it is, in points; and the part with the words: its least
+/// height, what is kept over them and beside them, and under them for the
+/// line with Start.
+const ROUND: f64 = 18.;
+const UPPER: f64 = 126.;
+const OVER: f64 = 17.;
+const BESIDE: f64 = 18.;
+const UNDER: f64 = 58.;
+/// A row of the words, as a chat's field has it, and the most in sight:
+/// more scroll. The second line of an empty field, under its first.
+pub(super) const ROW: f64 = 21.;
+const ROWS: f64 = 8.;
+const SECOND: f64 = 20.;
+/// The line with Start: what is kept round it, how high Start is and how
+/// high what stands before it.
+const EDGE: f64 = 10.;
+const START: f64 = 32.;
+const CHIP: f64 = 28.;
+/// "+", what parts it from the agent, and the agent from Chat | Terminal.
+const PLUS: f64 = 31.;
+const PLUS_GAP: f64 = 4.;
+const FORM_GAP: f64 = 9.;
+/// The least room of the agent's name, cut: with less left beside Chat |
+/// Terminal, "+" and the agent go to a line of their own over it.
+const NAME: f64 = 44.;
+const OWN_LINE: f64 = 36.;
+/// The halves: what is kept round them and between them; the least height
+/// of one, how round it is, where its words begin, what is kept after them
+/// for the tick, and less of it after a branch's name; the height of its
+/// title's line and of a line of its sentence.
+const PAD: f64 = 5.;
+const GAP: f64 = 4.;
+const HALF: f64 = 54.;
+const HALF_ROUND: f64 = 13.;
+const LEAD: f64 = 39.;
+const TAIL: f64 = 34.;
+const TAIL_NAME: f64 = 12.;
+const TITLE: f64 = 18.;
+const LINE: f64 = 17.;
+/// The least a half is wide beside the other, for its title: narrower, one
+/// stands under the other, each as wide as the card.
+const SIDE_BY_SIDE: f64 = 170.;
+/// The dot before who is at work in a folder, with the room after it.
+const DOT: f64 = 7.;
+const DOT_ROOM: f64 = 14.;
+
+/// How high it is with nothing written and a line in each half, in points.
+pub(super) const EMPTY: f64 = UPPER + 1. + 2. * PAD + HALF;
+
+/// Words in lines no wider than `room` pixels, broken between words.
+pub(super) fn wrapped(style: Style, words: &str, room: i32, scale: f64) -> Vec<String> {
+    let lines = crate::app::multiline::wrap(words, f64::from(room.max(1)), |text| style.wide(text) * scale);
+    lines.into_iter().map(|line| words[line].trim_end().to_owned()).collect()
+}
+
+/// What the agent's chip says: who starts, the model it starts with, and
+/// in the colour of what waits for you what its plan has left where that is
+/// little, or what stands in the way.
+pub(super) struct Chip {
+    agent: Option<Agent>,
+    pub name: String,
+    pub model: Option<String>,
+    pub left: Option<String>,
+}
+
+impl Chip {
+    fn wide(&self) -> f64 {
+        let part = |words: &Option<String>| words.as_ref().map_or(0., |words| 7. + Style::Quiet.wide(words));
+        // A point to spare for each word's rounding to pixels.
+        9. + 16. + 7. + Style::Quiet.wide(&self.name) + part(&self.model) + part(&self.left) + 7. + 10. + 9.
+    }
+
+    /// What of it is shown, as one line.
+    pub(super) fn says(&self) -> String {
+        [Some(&self.name), self.model.as_ref(), self.left.as_ref()].into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" | ")
+    }
+}
+
+/// A run of a half's sentence as it is drawn, and whether it is a name.
+struct Run {
+    rect: Rect,
+    words: String,
+    name: bool,
+}
+
+/// A half as it lies, in pixels.
+pub(super) struct Laid {
+    pub half: Half,
+    pub rect: Rect,
+    title: Rect,
+    runs: Vec<Run>,
+    /// The arrow after a branch's name and where it starts, and the two
+    /// with it: a press there opens the branch's details.
+    arrow: Option<Rect>,
+    pub details: Option<Rect>,
+    /// The × of the folder of a piece of work that is there already.
+    pub clear: Option<Rect>,
+}
+
+/// Where the parts of the card are, in pixels.
+pub(super) struct Card {
+    pub rect: Rect,
+    upper: Rect,
+    pub words: Rect,
+    /// How many rows are written, as far as they are in sight.
+    pub rows: f64,
+    pub files: Vec<Rect>,
+    pub unfile: Vec<Rect>,
+    pub plus: Rect,
+    pub agent: Rect,
+    pub chip: Chip,
+    /// Chat | Terminal: the whole and each, where the agent can be both and
+    /// the line has room for it.
+    pub forms: Option<(Rect, [Rect; 2])>,
+    pub start: Rect,
+    arrow: bool,
+    pub halves: Vec<Laid>,
+}
+
+#[cfg(test)]
+impl Laid {
+    /// Whether what it says stays in it, each part beside the last.
+    pub(super) fn inside(&self) -> bool {
+        let (left, right, foot) = (self.rect.x, self.rect.x + self.rect.width, self.rect.y + self.rect.height);
+        let there = self.runs.iter().map(|run| run.rect).chain([self.title]).chain(self.arrow).chain(self.details);
+        there.into_iter().all(|r| r.width > 0 && r.x >= left && r.x + r.width <= right && r.y >= self.rect.y && r.y + r.height <= foot)
+    }
+}
+
+impl Card {
+    /// Whether more is written than is in sight: then the words scroll, and
+    /// not the page.
+    pub fn long(&self) -> bool {
+        self.rows >= ROWS
+    }
+}
+
+/// The two ways an agent opens.
+pub(super) const FORMS: [&str; 2] = ["Chat", "Terminal"];
+
+fn start_wide(arrow: bool) -> f64 {
+    13. + Style::Heading.wide("Start") + if arrow { 7. + 14. } else { 0. } + 12.
+}
+
+/// How wide each form's segment is with `air` on both its sides, and all.
+fn forms_wide(air: f64) -> ([f64; 2], f64) {
+    let each = FORMS.map(|word| Style::Quiet.wide(word).ceil() + 2. * air);
+    (each, each[0] + each[1] + 6.)
+}
+
+/// How wide "from main" is with its arrow, and as much of the name of where
+/// a branch starts as `most` leaves, in pixels.
+fn from_wide(from: &str, most: i32, scale: f64) -> (String, i32, i32, i32) {
+    let px = |n: f64| (n * scale).round() as i32;
+    let word = px(Style::Entry.wide("from")) + px(4.);
+    let base = crate::app::page::cut(Style::Tab, from, (most - word - px(14.)).max(px(24.)), scale);
+    let base_wide = px(Style::Tab.wide(&base)) + 1;
+    (base, word, base_wide, word + base_wide + px(14.))
+}
+
+impl NewWorkspace {
+    /// The chip of the agent, whole.
+    pub(super) fn chip(&self) -> Chip {
+        let profile = self.chosen_profile();
+        let agent = profile.map(|profile| profile.agent).or_else(|| Agent::offered(&self.agent));
+        let name = profile.map_or_else(|| shell_or(&self.agent).to_owned(), |profile| visible(&profile.title));
+        if self.signed_out().is_some() {
+            return Chip { agent, name, model: None, left: Some("Sign in".into()) };
+        }
+        if let Some(until) = self.used_up() {
+            return Chip { agent, name, model: None, left: Some(format!("used up{}", until_says(until))) };
+        }
+        Chip { agent, name, model: self.model_says(), left: self.low() }
+    }
+
+    /// Whether the plan of the profile chosen is used up, and until when.
+    pub(super) fn used_up(&self) -> Option<Option<u64>> {
+        let told = self.connection.reading(&self.chosen_profile()?.id)?;
+        new_tab::used_up(&told, new_tab::now())
+    }
+
+    /// What its plan has left, where that is little.
+    fn low(&self) -> Option<String> {
+        let told = self.connection.reading(&self.chosen_profile()?.id)?;
+        let (left, tone) = new_tab::left_of(new_tab::shown_window(&told)?);
+        (left > 0. && composer::low(Some((left, tone)))).then(|| format!("{left}% left"))
+    }
+
+    /// Lays the card out from `y` down, as wide as `column`.
+    pub(super) fn lay_card(&self, bar: &Bar, column: Rect, y: i32, scale: f64) -> Card {
+        let px = |n: f64| (n * scale).round() as i32;
+        // What stands on the line: "+", the agent, Chat | Terminal, and
+        // Start at its end.
+        let wide = f64::from(column.width) / scale - 2. * EDGE;
+        let (mut arrow, mut air) = (true, 10.);
+        let end = |arrow: bool| 8. + voice::room() + start_wide(arrow);
+        let left = |chip: &Chip, arrow: bool, forms: f64| wide - PLUS - PLUS_GAP - chip.wide() - forms - end(arrow);
+        let forms = |air: f64| if self.form_shown().is_some() { FORM_GAP + forms_wide(air).1 } else { 0. };
+        let mut chip = self.chip();
+        let says_left = self.signed_out().is_none() && self.used_up().is_none();
+        if left(&chip, arrow, forms(air)) < 0. {
+            chip.model = None;
+        }
+        if left(&chip, arrow, forms(air)) < 0. {
+            arrow = false;
+        }
+        if left(&chip, arrow, forms(air)) < 0. && says_left {
+            chip.left = None;
+        }
+        if left(&chip, arrow, forms(air)) < 0. {
+            air = 7.;
+        }
+        let name = Style::Quiet.wide(&chip.name);
+        // Not even a few letters of its name would stand beside Chat |
+        // Terminal: the two part, as long as that stands beside Start.
+        let short = |forms: f64| left(&chip, arrow, forms) + name < NAME.min(name);
+        let parted = forms(air) > 0. && short(forms(air));
+        let forms_there = forms(air) > 0. && (!parted || forms_wide(air).1 + end(arrow) <= wide);
+        let own_line = parted && forms_there;
+        let taken = if own_line {
+            // Alone on its line, it says all that has room there.
+            chip = self.chip();
+            let room = wide - PLUS - PLUS_GAP;
+            if chip.wide() > room {
+                chip.model = None;
+            }
+            if chip.wide() > room && says_left {
+                chip.left = None;
+            }
+            room
+        } else {
+            wide - PLUS - PLUS_GAP - end(arrow) - if forms_there { forms(air) } else { 0. }
+        };
+
+        let inner = Rect { x: column.x + px(BESIDE), width: (column.width - px(2. * BESIDE)).max(1), y, height: 0 };
+        // The files over the words, and the words, as large as a chat's.
+        let (rows, row, files, files_high) = {
+            let (scale, _size) = talk::grown(scale);
+            let px = |n: f64| (n * scale).round() as i32;
+            let rows = (self.composer.editor.rows(inner.width, scale) as f64).clamp(1., ROWS);
+            let files = attached::tiles(&self.composer.files, inner.x, y + (OVER * scale).round() as i32, inner.width, scale);
+            let high = if files.is_empty() { 0 } else { px(attached::height(&self.composer.files, f64::from(inner.width) / scale) + 9.) };
+            (rows, ROW * scale, files, high)
+        };
+        let unfile = files.iter().map(|tile| attached::unfile(*tile, talk::grown(scale).0)).collect();
+        let empty = self.composer.editor.field.value.is_empty() && self.second().is_some();
+        let words_high = (rows * row).round() as i32;
+        let least = if empty { words_high + px(SECOND + 1.) } else { words_high };
+        let under = px(UNDER) + if own_line { px(OWN_LINE) } else { 0 };
+        let upper_high = (px(OVER) + files_high + least + under).max(px(UPPER));
+        let upper = Rect { y, height: upper_high, ..column };
+        // The field takes the room there is: a press under the words is one
+        // on them.
+        let words = Rect { y: y + px(OVER) + files_high, height: (upper_high - px(OVER) - files_high - under).max(words_high), ..inner };
+        let words = if rows >= ROWS { Rect { height: words_high, ..words } } else { words };
+
+        let low = Rect { x: column.x + px(EDGE), y: upper.y + upper.height - px(EDGE + START), width: column.width - px(2. * EDGE), height: px(START) };
+        let small = Rect { y: low.y + (low.height - px(CHIP)) / 2, height: px(CHIP), ..low };
+        let own = Rect { y: small.y - if own_line { px(OWN_LINE) } else { 0 }, ..small };
+        let plus = Rect { width: px(PLUS), ..own };
+        // With no room for a letter of its name, its tile stands alone.
+        let agent_wide = if taken < chip.wide() - name + 12. { 9. + 16. + 9. } else { chip.wide().min(taken) };
+        let agent = Rect { x: plus.x + plus.width + px(PLUS_GAP), width: px(agent_wide), ..own };
+        let forms = forms_there.then(|| {
+            let (each, all) = forms_wide(air);
+            let x = if own_line { low.x } else { agent.x + agent.width + px(FORM_GAP) };
+            let whole = Rect { x, width: px(all), ..small };
+            let first = Rect { x: whole.x + px(3.), y: whole.y + px(3.), width: px(each[0]), height: whole.height - 2 * px(3.) };
+            let second = Rect { x: first.x + first.width, width: whole.x + whole.width - px(3.) - first.x - first.width, ..first };
+            (whole, [first, second])
+        });
+        let start = Rect { x: low.x + low.width - px(start_wide(arrow)), width: px(start_wide(arrow)), ..low };
+
+        // The halves under the hairline.
+        let line = px(1.).max(1);
+        let top = upper.y + upper.height + line + px(PAD);
+        let halves = self.halves(bar);
+        let count = halves.len().max(1) as i32;
+        let all = column.width - 2 * px(PAD);
+        let beside = (all - (count - 1) * px(GAP)) / count;
+        let beside = (beside >= px(SIDE_BY_SIDE)).then_some(beside);
+        let first = Rect { x: column.x + px(PAD), y: top, width: beside.unwrap_or(all), height: 0 };
+        // Each as many lines as its sentence needs; the two as high as the
+        // higher.
+        let lines = halves.iter().map(|half| says_lines(half, first, scale)).max().unwrap_or(1);
+        let high = px(9. + TITLE + LINE * lines as f64 + 10.).max(px(HALF));
+        let place = |n: i32| match beside {
+            Some(width) => Rect { x: first.x + n * (width + px(GAP)), height: high, ..first },
+            None => Rect { y: top + n * (high + px(GAP)), height: high, ..first },
+        };
+        let foot = if beside.is_some() { top + high } else { top + count * high + (count - 1) * px(GAP) };
+        let halves = halves.into_iter().zip(0..).map(|(half, n)| lay_half(half, place(n), lines, scale)).collect();
+        let rect = Rect { y, height: foot + px(PAD) - y, ..column };
+        Card { rect, upper, words, rows, files, unfile, plus, agent, chip, forms, start, arrow, halves }
+    }
+
+    /// Draws it, and tells where the caret is.
+    pub(super) fn draw_card(&self, p: &mut Paint<'_, '_>, theme: &Theme, card: &Card, keys: bool) -> Option<Rect> {
+        let c = &theme.chrome;
+        let (scale, dark) = (p.scale, theme.is_dark());
+        let face = composer_face(theme);
+        // Its shadow, as under a chat's composer; its lower part on the
+        // window's plane, the upper on a field's.
+        let r = card.rect;
+        p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(6.), width: r.width as u16, height: r.height as u16, radius: p.px(ROUND) as u16, soft: p.px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
+        p.fill(r, ROUND, tint(theme.plane(1), 0xff));
+        p.fill(card.upper, ROUND, tint(face, 0xff));
+        let square = p.px(ROUND).min(card.upper.height);
+        p.fill(Rect { y: card.upper.y + card.upper.height - square, height: square, ..card.upper }, 0., tint(face, 0xff));
+        p.fill(Rect { y: card.upper.y + card.upper.height, height: p.px(1.).max(1), ..card.upper }, 0., c.rule);
+        the::edge(p, r, ROUND, theme.edge());
+
+        // The files and the words.
+        let writing = self.focus == Part::Words && keys;
+        let caret = {
+            let (scale, _size) = talk::grown(scale);
+            let mut p = Paint { marks: p.marks, scale };
+            let p = &mut p;
+            if let Some(first) = card.files.first() {
+                attached::paint(p, theme, &self.composer.files, &self.thumbs(scale), first.x, first.y, card.words.width);
+            }
+            let field = Rect { height: (card.rows * ROW * scale).round() as i32, ..card.words };
+            let caret = self.composer.editor.draw_focused(p, field, theme, "", writing);
+            let editor = &self.composer.editor;
+            if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
+                let first = Rect { height: p.px(ROW), ..field };
+                p.text(first, &self.asks(), Style::Body, Align::Start, c.tertiary);
+                if let Some(second) = self.second() {
+                    let ink = std::array::from_fn(|i| ((u16::from(c.tertiary[i]) * 4 + u16::from(face[i])) / 5) as u8);
+                    p.text(Rect { y: first.y + first.height + p.px(1.), height: p.px(SECOND), ..field }, &second, Style::Quiet, Align::Start, ink);
+                }
+            }
+            caret
+        };
+
+        // The line: lit under the pointer, and while the menu it opened is.
+        let over = the::lit(card.plus, self.hover == Some(Part::Plus));
+        if over {
+            p.fill(card.plus, size::CONTROL, theme.over());
+        }
+        p.sized(card.plus, Icon::Plus, 15., if over { c.label } else { c.secondary });
+        self.draw_chip(p, theme, card);
+        if let Some((whole, each)) = &card.forms {
+            let hover = [Part::Form(true), Part::Form(false)].iter().position(|part| self.hover == Some(*part));
+            let focused = keys && matches!(self.focus, Part::Form(_));
+            the::segmented(p, *whole, each, &FORMS, Some(usize::from(!self.chat)), hover, State::REST.focused(focused), theme);
+        }
+        let ready = self.ready();
+        let accent = theme.blue();
+        let ground = match (ready, self.hover == Some(Part::Start)) {
+            (false, _) => c.tile,
+            (true, true) => tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff),
+            (true, false) => tint(accent, 0xff),
+        };
+        p.fill(card.start, size::CONTROL, ground);
+        let ink = if ready { [0xff; 3] } else { c.tertiary };
+        let words = p.px(Style::Heading.wide("Start")) + 1;
+        p.text(Rect { x: card.start.x + p.px(13.), width: words, ..card.start }, "Start", Style::Heading, Align::Start, ink);
+        if card.arrow {
+            p.sized(Rect { x: card.start.x + card.start.width - p.px(12. + 14.), width: p.px(14.), ..card.start }, Icon::Send, 14., ink);
+        }
+        for (part, r) in [(Part::Agent, card.agent), (Part::Start, card.start), (Part::Plus, card.plus)] {
+            if keys && self.focus == part {
+                the::ring(p, r, size::CONTROL, theme);
+            }
+        }
+        for laid in &card.halves {
+            self.draw_half(p, theme, laid, keys);
+        }
+        // The microphone left of Start, and while it listens here its strip
+        // over the rest of the line.
+        let here = self.composer.editor.heard.is_some();
+        voice::dock(p, theme, r, r.y - p.px(6.), card.start, here, tint(face, 0xff));
+        writing.then_some(caret)
+    }
+
+    fn draw_chip(&self, p: &mut Paint<'_, '_>, theme: &Theme, card: &Card) {
+        let c = &theme.chrome;
+        let r = card.agent;
+        p.fill(r, 8., if the::lit(r, self.hover == Some(Part::Agent)) { tint(c.label, 0x1c) } else { c.tile });
+        let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+        crate::app::marks::tile(p, tile, card.chip.agent, theme);
+        if r.width <= p.px(9. + 16. + 9.) {
+            return;
+        }
+        let arrow = Rect { x: r.x + r.width - p.px(9. + 10.), width: p.px(10.), ..r };
+        let mut x = tile.x + tile.width + p.px(7.);
+        let end = arrow.x - p.px(7.) + 1;
+        let warns = theme.status_label("blocked");
+        for (words, ink) in [(Some(&card.chip.name), c.label), (card.chip.model.as_ref(), c.secondary), (card.chip.left.as_ref(), warns)] {
+            let Some(words) = words else { continue };
+            let wide = (p.px(Style::Quiet.wide(words)) + 1).min(end - x);
+            p.text(Rect { x, width: wide, ..r }, words, Style::Quiet, Align::Start, ink);
+            x += wide - 1 + p.px(7.);
+        }
+        p.sized(arrow, Icon::Down, 10., c.tertiary);
+    }
+
+    fn draw_half(&self, p: &mut Paint<'_, '_>, theme: &Theme, laid: &Laid, keys: bool) {
+        let c = &theme.chrome;
+        let (half, r) = (&laid.half, laid.rect);
+        if half.chosen {
+            p.fill(r, HALF_ROUND, if theme.is_dark() { c.tile } else { tint(c.chosen, 0xff) });
+        } else if self.hover == Some(half.part) || self.held == Some(half.part) {
+            p.fill(r, HALF_ROUND, theme.over());
+        }
+        if keys && self.focus == half.part {
+            the::ring(p, r, HALF_ROUND, theme);
+        }
+        let ink = if half.chosen { c.label } else { c.secondary };
+        p.sized(Rect { x: r.x + p.px(13.), y: r.y + p.px(11.), width: p.px(16.), height: p.px(16.) }, half.icon, 16., ink);
+        p.text(laid.title, &half.title, Style::Heading, Align::Start, ink);
+        let warns = theme.status_label("blocked");
+        let busy = matches!(half.says, Says::Busy(_));
+        if let (true, Some(first)) = (busy, laid.runs.first()) {
+            let side = p.px(DOT);
+            p.fill(Rect { x: r.x + p.px(LEAD), y: first.rect.y + (first.rect.height - side) / 2, width: side, height: side }, DOT / 2., tint(warns, 0xff));
+        }
+        let lit = self.hover == Some(Part::Details);
+        for run in &laid.runs {
+            let (style, ink) = match (run.name, busy) {
+                (true, _) => (Style::Tab, c.label),
+                (false, true) => (Style::Entry, warns),
+                (false, false) => (Style::Entry, c.secondary),
+            };
+            p.text(run.rect, &run.words, style, Align::Start, ink);
+        }
+        if let Some(arrow) = laid.arrow {
+            p.sized(arrow, Icon::Down, 10., if lit || self.options { c.label } else { c.secondary });
+        }
+        if let (true, Some(details)) = (keys && self.focus == Part::Details, laid.details) {
+            the::ring(p, details, size::HIGHLIGHT, theme);
+        }
+        match laid.clear {
+            Some(clear) => {
+                let lit = self.hover == Some(Part::Clear);
+                if lit {
+                    p.fill(clear, size::HIGHLIGHT, theme.over());
+                }
+                if keys && self.focus == Part::Clear {
+                    the::ring(p, clear, size::HIGHLIGHT, theme);
+                }
+                p.sized(clear, Icon::Close, 13., if lit { c.label } else { c.secondary });
+            }
+            None if half.chosen && !half.alone => {
+                p.sized(Rect { x: r.x + r.width - p.px(13. + 14.), y: r.y + p.px(12.), width: p.px(14.), height: p.px(14.) }, Icon::Check, 14., the::link_ink(theme));
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn describe_card(&self, out: &mut String, card: &Card, keys: bool) {
+        let words = self.composer.text();
+        let _ = writeln!(out, "new-words field {}{} text {}", card.words, self.composer.editor.field.describe(), visible(&words.replace('\n', "⏎")));
+        let _ = writeln!(out, "new-hint field {} {}{}", card.words, self.asks(), self.second().map(|second| format!(" | {second}")).unwrap_or_default());
+        let _ = writeln!(out, "new-composer page {}", card.rect);
+        // Its caret, where it has the keys, as a chat's says.
+        if self.focus == Part::Words && keys {
+            let _ = writeln!(out, "new-caret page 0 0 0 0");
+        }
+        for (n, ((file, tile), unfile)) in self.composer.files.iter().zip(&card.files).zip(&card.unfile).enumerate() {
+            let _ = writeln!(out, "new-file {n} {tile} {} | {}", file.name, file.says());
+            let _ = writeln!(out, "new-unfile {n} {unfile}");
+        }
+        let focus = |part: Part| if self.focus == part { " focus" } else { "" };
+        let _ = writeln!(out, "new-dock plus {}", card.plus);
+        let _ = writeln!(out, "button attach {} Attach", card.plus);
+        let _ = writeln!(out, "chip agent {}{} {}", card.agent, focus(Part::Agent), card.chip.says());
+        if let Some((_, each)) = &card.forms {
+            for (n, (r, word)) in each.iter().zip(FORMS).enumerate() {
+                let _ = writeln!(out, "new-form {} {r}{}{} {word}", ["chat", "terminal"][n], if self.chat == (n == 0) { " on" } else { "" }, focus(Part::Form(n == 0)));
+            }
+        }
+        let _ = writeln!(out, "button start {}{}{}", card.start, focus(Part::Start), if self.ready() { "" } else { " off" });
+        for laid in &card.halves {
+            let half = &laid.half;
+            let busy = if matches!(half.says, Says::Busy(_)) { " busy" } else { "" };
+            let _ = writeln!(out, "new-place {} {}{}{busy}{} {} | {}", half.word, laid.rect, if half.chosen { " holds" } else { "" }, focus(half.part), half.title, half.says.words());
+            if let Some(r) = laid.details {
+                let _ = writeln!(out, "button new-options {r} {}{} {}", if self.options { "open" } else { "closed" }, focus(Part::Details), half.says.words());
+            }
+            if let Some(r) = laid.clear {
+                let _ = writeln!(out, "button new-clear {r}{} Choose Another Place", focus(Part::Clear));
+            }
+        }
+    }
+}
+
+/// When a plan starts anew, after what is said of it: ` until 18:40`.
+pub(super) fn until_says(until: Option<u64>) -> String {
+    until.map(|at| format!(" until {}", crate::usage::when(at, new_tab::now(), new_tab::offset()))).unwrap_or_default()
+}
+
+/// Where the words of a half end: a branch's go on under the tick.
+fn says_room(r: Rect, name: bool, scale: f64) -> i32 {
+    let px = |n: f64| (n * scale).round() as i32;
+    (r.width - px(LEAD) - px(if name { TAIL_NAME } else { TAIL })).max(px(40.))
+}
+
+/// How many lines a half's sentence takes. A branch's takes one, or two
+/// where what it says while nothing names it has no room on one: so it
+/// keeps its height as its name is written.
+fn says_lines(half: &Half, r: Rect, scale: f64) -> usize {
+    let px = |n: f64| (n * scale).round() as i32;
+    match &half.says {
+        Says::Words(words) => wrapped(Style::Entry, words, says_room(r, false, scale), scale).len(),
+        Says::Busy(words) => wrapped(Style::Entry, words, says_room(r, false, scale) - px(DOT_ROOM), scale).len(),
+        Says::Branch(_, from) => {
+            let room = says_room(r, true, scale);
+            let (_, _, _, wide) = from_wide(from, room, scale);
+            if px(Style::Entry.wide(NAMED) + 7.) + wide <= room { 1 } else { 2 }
+        }
+    }
+}
+
+/// Lays a half out in `r`, its sentence in up to `lines` lines.
+fn lay_half(half: Half, r: Rect, lines: usize, scale: f64) -> Laid {
+    let px = |n: f64| (n * scale).round() as i32;
+    let x = r.x + px(LEAD);
+    let title = Rect { x, y: r.y + px(9.), width: (r.width - px(LEAD + TAIL)).max(0), height: px(TITLE) };
+    let line = |n: usize| Rect { x, y: title.y + title.height + px(LINE * n as f64), width: 0, height: px(LINE) };
+    let (mut runs, mut arrow, mut details) = (Vec::new(), None, None);
+    match &half.says {
+        Says::Words(words) | Says::Busy(words) => {
+            let by = if matches!(half.says, Says::Busy(_)) { px(DOT_ROOM) } else { 0 };
+            let room = says_room(r, false, scale) - by;
+            for (n, words) in wrapped(Style::Entry, words, room, scale).into_iter().enumerate() {
+                runs.push(Run { rect: Rect { x: x + by, width: room + 1, ..line(n) }, words, name: false });
+            }
+        }
+        Says::Branch(name, from) => {
+            let room = says_room(r, true, scale);
+            let two = lines > 1;
+            // Where it starts stays whole as long as half the line holds
+            // it; the name before it is cut at its end.
+            let known = !from.is_empty();
+            let (base, word, base_wide, after) = from_wide(from, if two { room } else { room / 2 }, scale);
+            let after = if known { after } else { px(14.) };
+            let (words, style) = match name {
+                Some(name) => (name.clone(), Style::Tab),
+                None => (if known { format!("{NAMED},") } else { NAMED.to_owned() }, Style::Entry),
+            };
+            let first = line(0);
+            let most = if two && known { room } else { room - after - px(4.) };
+            let words = crate::app::page::cut(style, &words, most, scale);
+            let wide = px(style.wide(&words)) + 1;
+            runs.push(Run { rect: Rect { width: wide, ..first }, words, name: name.is_some() });
+            let mut at = if two && known { line(1) } else { Rect { x: x + wide + px(3.), ..first } };
+            if known {
+                runs.push(Run { rect: Rect { width: word, ..at }, words: "from".into(), name: false });
+                at.x += word;
+                runs.push(Run { rect: Rect { width: base_wide, ..at }, words: base, name: true });
+                at.x += base_wide;
+            }
+            let sign = Rect { x: at.x + px(4.), width: px(10.), ..at };
+            arrow = Some(sign);
+            // All of it opens the details.
+            let end = (first.x + wide).max(sign.x + sign.width);
+            details = Some(Rect { x: x - px(4.), y: first.y, width: end + px(4.) - x + px(4.), height: at.y + at.height - first.y });
+        }
+    }
+    let clear = (half.word == "work").then(|| Rect { x: r.x + r.width - px(9. + 22.), y: r.y + px(8.), width: px(22.), height: px(22.) });
+    Laid { half, rect: r, title, runs, arrow, details, clear }
+}

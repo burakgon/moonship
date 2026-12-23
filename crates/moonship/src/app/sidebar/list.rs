@@ -2057,6 +2057,22 @@ impl Bar {
         all.filter(|&id| matches!(self.state(id), State::Working | State::Waiting)).map(|id| self.worker(id)).collect()
     }
 
+    /// The agents at work in a folder, each by its name and whether it waits
+    /// for you: those of every workspace that works in it with who helps
+    /// them, and those that are on their way there.
+    pub fn at_work_in(&self, folder: &str) -> Vec<(String, bool)> {
+        let mut seen = HashSet::new();
+        let open = self.projects.workspaces.iter().filter(|ws| ws.folder == folder).flat_map(|ws| &ws.terminals);
+        let all = open.flat_map(|&id| std::iter::once(id).chain(self.helpers_of(id))).filter(|id| seen.insert(*id));
+        let at_work = all.filter_map(|id| match self.state(id) {
+            State::Working => Some((self.worker(id), false)),
+            State::Waiting => Some((self.worker(id), true)),
+            _ => None,
+        });
+        let coming = self.starting.iter().filter(|row| row.failed.is_none() && row.folder == folder && !row.agent.is_empty());
+        at_work.chain(coming.map(|row| (row.agent.clone(), false))).collect()
+    }
+
     /// The agent in a Terminal by its own name, not by its tab's.
     fn worker(&self, id: u32) -> String {
         self.agent_named(id).map_or_else(|| self.name(id).into_owned(), str::to_owned)
@@ -2376,7 +2392,7 @@ mod tests {
     fn the_folder_a_shell_starts_in_is_home_with_its_tile_wherever_its_project_is_named() {
         let mut bar = listing(&[("someone", "", "someone", "", &[1]), ("someone", "/code/someone/notes", "Notes for later", "", &[2])]);
         bar.home = "/code/someone".into();
-        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), failed: None });
+        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), failed: None });
         let entries = bar.entries();
         let of = |name: &str| entries.iter().find(|entry| entry.name == name).map(|entry| (entry.letters.as_str(), entry.aside.as_str()));
         assert_eq!(of("Home"), Some(("~", "")));
@@ -2629,7 +2645,7 @@ mod tests {
         assert_eq!(press(&bar, "project-sign local.orbit"), goes_to(2));
         // So is new work that was not made. While it is made, it asks
         // nothing, whoever has an answer beside it.
-        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), failed: failed.map(str::to_owned) };
+        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), failed: failed.map(str::to_owned) };
         bar.starting = vec![start(None)];
         shown(&mut bar);
         assert_eq!(press(&bar, "project-sign local.orbit"), None);
