@@ -345,10 +345,11 @@ extension Computer {
     }
 }
 
-/// What a form opens with where nothing was chosen in it (0.27): what the
-/// project was last started with, where that profile is still there; else
-/// what the computer last started at all; nil, as before, where the
-/// computer does not say.
+/// What a form opens with where nothing was chosen in it: the default agent
+/// of the project, else of the computer, else the first that is offered. A
+/// computer of before tells no default: what the project was last started
+/// with, where that profile is still there, else what the computer last
+/// started at all; nil where it does not say that either.
 struct LastStarted: Equatable {
     /// A profile's id; "" for a Terminal only.
     var profile: String?
@@ -363,14 +364,16 @@ struct LastStarted: Equatable {
     /// `root` is the project's folder.
     init(_ catalog: ProjectCatalog?, root: String?, profiles: [AgentProfile]?) {
         guard let catalog, let profiles else { return }
-        let there = { (id: String) in id.isEmpty || profiles.contains { $0.id == id } }
         let own = root.flatMap { root in
             catalog.workspaces.first { $0.folder.utf8.elementsEqual(root.utf8) && $0.lastStart != nil }?.lastStart
         }
-        if let id = own?.profile, there(id) {
-            profile = id
-        } else if let id = catalog.lastStart?.profile, there(id) {
-            profile = id
+        if let always = catalog.lastStart?.always {
+            let offered = profiles.filter { !$0.hidden }
+            let named = [own?.always, always].compactMap { $0 }
+            profile = named.first { id in id.isEmpty || offered.contains { $0.id == id } } ?? offered.first?.id
+        } else {
+            let there = { (id: String) in id.isEmpty || profiles.contains { $0.id == id } }
+            profile = [own?.profile, catalog.lastStart?.profile].compactMap { $0 }.first(where: there)
         }
         place = own?.place.map { $0 == .folder ? StartPlace.folder : .main }
     }
@@ -378,7 +381,7 @@ struct LastStarted: Equatable {
 
 extension Computer {
     /// What a start in `folder`'s project opens with, by what the computer
-    /// noted of its starts.
+    /// tells of its defaults and its starts.
     func lastStarted(in folder: String?) -> LastStarted {
         let catalog = projects.catalog
         let root = folder.map { folder in

@@ -11,7 +11,7 @@ struct NewTabMenu: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
     /// How agents open from here, remembered on this phone; the sheet sets it.
-    @AppStorage("new-tab-chat") private var chat = true
+    @AppStorage(StartForm.key) private var chat = true
 
     var body: some View {
         Group {
@@ -90,7 +90,7 @@ struct NewTabMenu: View {
             : ProfileWords.usedUp(host, profile) ?? PlanWords.row(plan)?.words
         let detail = [profile.account, left ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         return Button {
-            host.openAgent(words: AgentStarts.press(profile, chat: chat, canChat: host.canChat(profile.agent)))
+            fleet.openTab(profile, on: host)
         } label: {
             Label {
                 Text(verbatim: profile.agentTitle)
@@ -146,13 +146,35 @@ extension Computer {
     }
 }
 
+/// Whether agents start as a chat or in a Terminal from this phone: one
+/// choice, for "+" and for new work, on every computer.
+enum StartForm {
+    static let key = "new-tab-chat"
+
+    static var chats: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    /// New work kept a choice of its own before, for each computer. A
+    /// Terminal chosen there goes on where "+" was never asked.
+    static func settle() {
+        let kept = UserDefaults.standard
+        let old = kept.dictionaryRepresentation().keys.filter { $0.hasPrefix("workspace-chat-") }
+        if kept.object(forKey: key) == nil, old.contains(where: { kept.object(forKey: $0) as? Bool == false }) {
+            chats = false
+        }
+        for key in old { kept.removeObject(forKey: key) }
+    }
+}
+
 /// What is chosen in "Open with Options…". It is the window's, so that it
 /// stays over the app lock, and each sheet that is opened has one of its own:
 /// by it an answer that comes late knows the sheet that asked.
 @MainActor @Observable
 final class TabChoice {
     /// The agent, a profile's id where the computer has them; nil until one
-    /// is chosen: the project's last, else the first.
+    /// is chosen: the default of the project or of the computer.
     var agent: String?
     var model: ModelSelection?
     var chat: Bool?
@@ -163,6 +185,18 @@ final class TabChoice {
 }
 
 extension Fleet {
+    /// Starts an account in a new tab of the workspace in front: the one
+    /// that was pressed, or the one its row names in its place while its
+    /// plan is used up, which the tab says once.
+    func openTab(_ profile: AgentProfile, on host: Computer) {
+        let other = host.standIn(for: profile)
+        let starts = other?.profile ?? profile
+        let words = AgentStarts.press(starts, chat: StartForm.chats, canChat: host.canChat(starts.agent))
+        host.openAgent(words: words) { [weak self] terminal in
+            if let other { self?.say(other.words, in: terminal) }
+        }
+    }
+
     /// The sheet with this choice stands, or waits behind the app lock.
     func stands(_ choice: TabChoice, on host: Computer) -> Bool {
         choice === forms.tab && stands(.options(host.id))
@@ -179,13 +213,14 @@ extension Fleet {
 
 /// "Open with Options…": one new tab, with who works in it, on which model
 /// and at what effort, as a chat or in a Terminal, and what the plan of the
-/// account has left. It opens as the project was last started; what is
-/// chosen is this tab's own, and the profile stays as it is.
+/// account has left. It opens on the default of the project, else of the
+/// computer; what is chosen is this tab's own, and the profile stays as it
+/// is.
 struct OptionsSheet: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
     /// How agents open from here, remembered on this phone.
-    @AppStorage("new-tab-chat") private var chats = true
+    @AppStorage(StartForm.key) private var chats = true
     private var choice: TabChoice { fleet.forms.tab }
 
     private var profiles: [AgentProfile] {
@@ -336,9 +371,7 @@ struct OptionsSheet: View {
                 }
             } footer: {
                 // Used up, and another account goes on in its place.
-                if ProfileWords.usedUp(host, profile) != nil, let id = host.fallback(for: profile.id),
-                    let other = host.agentProfiles?.first(where: { $0.id == id })
-                {
+                if let other = host.standIn(for: profile)?.profile {
                     Text("\(other.title) starts instead while the plan is used up.").foregroundStyle(Ink.secondary)
                 }
             }
@@ -354,16 +387,24 @@ struct OptionsSheet: View {
         return PlanWords.left(window, now: Date(timeIntervalSince1970: TimeInterval(now)), zone: zone, bundle: bundle)
     }
 
+    /// What the computer is asked to open. `other`: the account that stands
+    /// in for a used-up one. What was chosen goes along where it is of the
+    /// same agent, and it is a chat where its own can be one.
+    private func words(_ other: AgentProfile?) -> [String] {
+        guard let profile else { return AgentStarts.earlier(agent, chat: asChat, canChat: host.canChat(agent)) }
+        let starts = other ?? profile
+        let models = ProfileChoices(profile: starts, list: host.models(of: starts.agent)).hasModels
+        let chosen = starts.agent == profile.agent ? choice.model : nil
+        return AgentStarts.options(
+            starts, chat: host.canChat(starts.agent) && (choice.chat ?? chats),
+            chosen: chosen ?? AgentStarts.own(starts, models: models), models: models)
+    }
+
     private func open() {
         let choice = self.choice
         guard !choice.sending, host.canInteract, !agent.isEmpty else { return }
-        let words =
-            profile.map { profile in
-                let models = ProfileChoices(profile: profile, list: host.models(of: profile.agent)).hasModels
-                return AgentStarts.options(
-                    profile, chat: asChat, chosen: choice.model ?? AgentStarts.own(profile, models: models),
-                    models: models)
-            } ?? AgentStarts.earlier(agent, chat: asChat, canChat: host.canChat(agent))
+        let other = profile.flatMap { host.standIn(for: $0) }
+        let words = words(other?.profile)
         if let chat = choice.chat, host.canChat(program) { chats = chat }
         let folder = host.selectedTerminal?.workspaceFolder ?? ""
         choice.sending = true
@@ -374,6 +415,9 @@ struct OptionsSheet: View {
                 host.projects.refresh(on: host)
                 await host.awaitOpened(reply, of: words)
                 fleet.opened(reply, by: choice, on: host)
+                if let other, case .opened(let id) = reply, let terminal = host.terminals[id] {
+                    fleet.say(other.words, in: terminal)
+                }
             } catch {
                 let said = ChatWords.local((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
                 choice.refusal = said

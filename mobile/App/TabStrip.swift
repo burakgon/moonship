@@ -30,9 +30,9 @@ extension Computer {
     func openAgent(_ program: String) { openAgent(words: [program]) }
 
     /// Opens an agent by the words of `open`: `agent:claude@work --model …`.
-    func openAgent(words: [String]) {
+    func openAgent(words: [String], opened: ((Terminal) -> Void)? = nil) {
         let folder = selectedTerminal?.workspaceFolder ?? ""
-        open(.open(words, folder))
+        open(.open(words, folder), opened: opened)
     }
 }
 

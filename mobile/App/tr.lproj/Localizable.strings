@@ -1935,3 +1935,6 @@
 "“%@” was not closed." = "“%@” kapatılmadı.";
 /* a file in conflict, opened to be settled by hand */
 "Opens the file" = "Dosyayı açar";
+/* a start that went to another account */
+"%@’s plan is used up until %@: started with %@." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir. %3$@ ile başladı.";
+"%@’s plan is used up: started with %@." = "%1$@ hesabının planı doldu. %2$@ ile başladı.";

@@ -195,8 +195,8 @@ final class Fleet {
     var formQuestion: FormQuestion?
     /// The link that was tapped, while it is asked where it opens.
     var link: WebInvitation?
-    /// What became of one that was sent to its computer, for a moment.
-    var linkNotice: LinkNotice?
+    /// What a session says of itself for a moment.
+    var said: SessionNotice?
     /// What a compact window shows of a place that holds the work: its list
     /// or the work. The split views' preferred compact column (0.32).
     var compactColumn: NavigationSplitViewColumn = .sidebar {
@@ -312,6 +312,7 @@ final class Fleet {
     func start() {
         guard !locked, !started, !finished else { return }
         loadFailure = nil
+        StartForm.settle()
         do {
             #if DEBUG && targetEnvironment(simulator)
                 if try openFixtureIfRequested() { return }

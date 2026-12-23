@@ -172,12 +172,26 @@ import XCTest
         return find(window)
     }
 
-    /// What the page in front of the sheet is called.
-    var title: String? {
+    /// The page in front of the sheet.
+    private var page: UIViewController? {
         func find(_ page: UIViewController) -> UINavigationController? {
-            page as? UINavigationController ?? page.children.lazy.compactMap(find).first
+            if let page = page as? UINavigationController { return page }
+            for below in page.children { if let page = find(below) { return page } }
+            return nil
         }
-        return over.flatMap(find)?.topViewController?.navigationItem.title
+        return over.flatMap(find)?.topViewController
+    }
+
+    /// What it is called.
+    var title: String? { page?.navigationItem.title }
+
+    /// Presses the last sign of its bar: Open, Save.
+    func confirm(line: UInt = #line) async throws {
+        var sign: UIBarButtonItem? { page?.navigationItem.trailingItemGroups.last?.barButtonItems.last }
+        try await sheet(line: line)
+        try await until("Its bar has nothing to press", line: line) { sign?.isEnabled == true }
+        let pressed = try XCTUnwrap(sign)
+        _ = pressed.target?.perform(try XCTUnwrap(pressed.action), with: pressed)
     }
 
     /// The field of the system's question that asks for a name.

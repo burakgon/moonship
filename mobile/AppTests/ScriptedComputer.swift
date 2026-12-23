@@ -39,6 +39,9 @@ import Testing
     var programs = [TerminalID: String]()
     /// The Terminals it was asked to close, each with those named beside it.
     private(set) var closed = [[TerminalID]]()
+    /// The programs it was asked to open, each by its words. A new Terminal
+    /// is made for it, numbered from 100.
+    private(set) var opened = [[String]]()
     /// It says nothing as a Terminal is to be closed.
     var keepsStill = false
     /// A line not whole yet, by its stream.
@@ -102,6 +105,14 @@ import Testing
         pipe.closes = { [weak self] terminals in
             self?.closed.append(terminals)
             return self?.keepsStill == false
+        }
+        pipe.opens = { [weak self] words in
+            guard let self else { return 0 }
+            opened.append(words)
+            let id = TerminalID(99 + opened.count)
+            host.terminals[id] = Terminal(id: id, host: host)
+            host.layout.rows.append(.terminal(id))
+            return id
         }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
@@ -220,6 +231,7 @@ import Testing
         var text: (@MainActor (String) -> String?)?
         var unmerged: (@MainActor () -> [String]?)?
         var runs: (@MainActor (TerminalID) -> String?)?
+        var opens: (@MainActor ([String]) -> TerminalID)?
         /// Whether it is answered.
         var closes: (@MainActor ([TerminalID]) -> Bool)?
         private var bytes = Data()
@@ -273,6 +285,11 @@ import Testing
                 let text = String(decoding: all.dropFirst(13), as: UTF8.self)
                 return MainActor.assumeIsolated { typed?(id, text) }
             }
+            // 1 opens a program: how many words, each with its length, and the folder.
+            if all.count > 9, all[4] == 1 {
+                let words = words(after: all.dropFirst(9), Int(number(all.dropFirst(5))))
+                return send(id, Data([1]) + little(Int(MainActor.assumeIsolated { opens?(words) ?? 0 })))
+            }
             // 22 asks what runs in a Terminal.
             if all.count == 9, all[4] == 22 {
                 let program = MainActor.assumeIsolated { runs?(number(all.dropFirst(5))) }
@@ -316,14 +333,18 @@ import Testing
             }
             // 56 is a Projects question: its words, each with its length.
             guard all.count >= 9, all[4] == 56 else { return reply(id, "malformed request") }
-            var rest = all.dropFirst(9)
-            var words = [String]()
-            for _ in 0..<number(all.dropFirst(5)) {
-                let size = Int(number(rest))
-                words.append(String(decoding: rest.dropFirst(4).prefix(size), as: UTF8.self))
-                rest = rest.dropFirst(4 + size)
-            }
+            let words = words(after: all.dropFirst(9), Int(number(all.dropFirst(5))))
             MainActor.assumeIsolated { receive?(id, words) }
+        }
+
+        /// `count` words, each behind its length.
+        private func words(after bytes: Data, _ count: Int) -> [String] {
+            var rest = bytes
+            return (0..<count).map { _ in
+                let size = Int(number(rest))
+                defer { rest = rest.dropFirst(4 + size) }
+                return String(decoding: rest.dropFirst(4).prefix(size), as: UTF8.self)
+            }
         }
 
         func say(_ line: String, on id: UInt32) {

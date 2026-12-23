@@ -195,6 +195,7 @@ struct ChatContinueSheet: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
 
@@ -235,13 +236,19 @@ struct ChatContinueSheet: View {
             dismiss()
             return
         }
-        guard let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: "continue", profile: profile)
+        // Another goes on with it while that one's plan is used up, as its row says.
+        let other = host.standIn(for: profile).flatMap { host.canChat($0.profile.agent) ? $0 : nil }
+        guard
+            let words = feed.goOnWords(
+                host: host, terminal: terminal, at: at, way: "continue", profile: other?.profile ?? profile)
         else {
             feed.problemWithSend = String(localized: "This chat’s computer runs an older Moonship: update it first.")
             dismiss()
             return
         }
-        host.openAgent(words: words)
+        host.openAgent(words: words) { [fleet] terminal in
+            if let other { fleet.say(other.words, in: terminal) }
+        }
         dismiss()
     }
 }
@@ -285,7 +292,38 @@ enum ProfileInk {
     }
 }
 
+/// A start that goes to another profile, as the plan of the one that was
+/// chosen is used up.
+struct StandIn {
+    let profile: AgentProfile
+    /// Said once, where the work begins: "Work’s plan is used up until
+    /// 22:00: started with Personal."
+    let words: String
+}
+
+extension Computer {
+    /// The profile that starts in the place of `profile`, its fallback; nil
+    /// where that one starts itself.
+    func standIn(for profile: AgentProfile) -> StandIn? {
+        let now = clockNow
+        guard let until = plans[profile.id]?.usedUp(now: now), let id = fallback(for: profile.id),
+            let other = agentProfiles?.first(where: { $0.id == id })
+        else { return nil }
+        let (from, to) = (ProfileWords.name(profile, beside: other), ProfileWords.name(other, beside: profile))
+        let words =
+            until.map {
+                String(localized: "\(from)’s plan is used up until \(ProfileWords.when($0, now: now)): started with \(to).")
+            } ?? String(localized: "\(from)’s plan is used up: started with \(to).")
+        return StandIn(profile: other, words: words)
+    }
+}
+
 @MainActor enum ProfileWords {
+    /// Of one agent each is called by its own name; of two, in whole.
+    static func name(_ profile: AgentProfile, beside other: AgentProfile) -> String {
+        profile.agent == other.agent ? profile.name.nilIfEmpty ?? profile.title : profile.title
+    }
+
     /// "Used up until 14:30 → Personal", where its plan is used up now: as
     /// the window's picker says it.
     static func usedUp(_ host: Computer, _ profile: AgentProfile) -> String? {
@@ -294,7 +332,7 @@ enum ProfileInk {
         var words =
             until.map { String(localized: "Used up until \(when($0, now: now))") } ?? String(localized: "Used up")
         if let to = host.fallback(for: profile.id), let other = host.agentProfiles?.first(where: { $0.id == to }) {
-            words += " → " + (other.agent == profile.agent ? other.name.nilIfEmpty ?? other.title : other.title)
+            words += " → " + name(other, beside: profile)
         }
         return words
     }

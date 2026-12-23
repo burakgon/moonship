@@ -107,14 +107,14 @@ import XCTest
         defer { stage.close() }
         stage.fleet.compactColumn = .detail
         let terminal = try XCTUnwrap(stage.host.terminals[1])
-        stage.fleet.linkNotice = LinkNotice(text: "Opened on Office", terminal: ObjectIdentifier(terminal))
+        stage.fleet.said = SessionNotice(text: "Opened on Office", terminal: ObjectIdentifier(terminal))
         try await stage.until("It is not told") { stage.says("Opened on Office") }
         for open in [true, false] {
             try await stage.fold(open: open)
             try await stage.until("It is not told after a fold") { stage.says("Opened on Office") }
         }
         let other = Terminal(id: 2, host: stage.host)
-        stage.fleet.linkNotice = LinkNotice(text: "Opened on Office", terminal: ObjectIdentifier(other))
+        stage.fleet.said = SessionNotice(text: "Opened on Office", terminal: ObjectIdentifier(other))
         try await stage.until("It is told of another Terminal's link") { !stage.says("Opened on Office") }
     }
 }

@@ -722,7 +722,7 @@ struct PaneView: View {
     }
 
     private var grid: some View {
-        let notice = fleet.linkNotice(in: terminal)
+        let notice = fleet.said(in: terminal)
         return ZStack(alignment: .bottom) {
             TerminalCanvas(
                 terminal: terminal, active: active, type: preferences.type,

@@ -85,20 +85,35 @@ struct WebInvitation: Identifiable {
     }
 }
 
-/// What became of a link sent to the computer: "Opened on Studio", or why
-/// it may not have opened. It stands for a moment where the link was, and
-/// goes.
-struct LinkNotice: Equatable, Identifiable {
+/// What a session says of itself for a moment and then no more: what became
+/// of a link sent to the computer ("Opened on Studio"), or that another
+/// account started it.
+struct SessionNotice: Equatable, Identifiable {
     let id = UUID()
     let text: String
-    /// The Terminal the link was in.
-    let terminal: ObjectIdentifier?
+    /// The Terminal it is of.
+    let terminal: ObjectIdentifier
+}
+
+extension Fleet {
+    /// Says it in the session of `terminal`.
+    func say(_ words: String, in terminal: Terminal) {
+        let notice = SessionNotice(text: words, terminal: ObjectIdentifier(terminal))
+        said = notice
+        Task {
+            try? await Task.sleep(for: NoticeLine.shown)
+            if said == notice { said = nil }
+        }
+    }
+
+    /// What the session of this Terminal says now.
+    func said(in terminal: Terminal) -> SessionNotice? { said?.terminal == ObjectIdentifier(terminal) ? said : nil }
 }
 
 /// Where a tapped link opens: the system's question, titled with the
 /// address, offers this phone, the computer it came from, and a copy.
-/// `Fleet.link` holds what is asked and `Fleet.linkNotice` what became of it,
-/// and the window asks: a Duo that is folded or opened makes the page with
+/// `Fleet.link` holds what is asked, the session says what became of it, and
+/// the window asks: a Duo that is folded or opened makes the page with
 /// the link anew, and a question of that page would go with it.
 struct LinkQuestion: ViewModifier {
     /// Nothing else is shown over the window.
@@ -159,11 +174,7 @@ struct LinkQuestion: ViewModifier {
                     ? String(localized: "To open links on the Mac, enable web links in Moonship Direct.")
                     : String(localized: "Opening was not confirmed. Check the computer before trying again.")
             }
-            guard !Task.isCancelled else { return }
-            let notice = LinkNotice(text: words, terminal: item.terminal.map(ObjectIdentifier.init))
-            fleet.linkNotice = notice
-            try? await Task.sleep(for: NoticeLine.shown)
-            if fleet.linkNotice == notice { fleet.linkNotice = nil }
+            if !Task.isCancelled, let terminal = item.terminal { fleet.say(words, in: terminal) }
         }
     }
 }
@@ -172,10 +183,5 @@ extension Fleet {
     /// The computer a link came from and the Terminal it was in are there.
     fileprivate func has(_ link: WebInvitation) -> Bool {
         computers.contains { $0 === link.host } && link.there
-    }
-
-    /// What is told of a link of this Terminal.
-    func linkNotice(in terminal: Terminal) -> LinkNotice? {
-        linkNotice?.terminal == ObjectIdentifier(terminal) ? linkNotice : nil
     }
 }

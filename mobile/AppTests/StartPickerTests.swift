@@ -158,6 +158,29 @@ private final class StartPickerMarker {}
         let gone = try list([row("/a")], computer: #","lastStart":{"profile":"pi"}"#)
         #expect(LastStarted(gone, root: "/a", profiles: profiles) == LastStarted())
     }
+
+    /// A computer that tells its default: the project's own, else the computer's, else the first
+    /// that is offered, and never what was only used last.
+    @Test func theDefaultLeadsWhateverWasUsedLast() throws {
+        let hidden = AgentProfile(id: "claude", agent: "claude", hidden: true)
+        let told = try list(
+            [
+                row("/a", #","lastStart":{"profile":"codex","always":"claude@work","place":"folder"}"#),
+                row("/b", #","lastStart":{"profile":"codex","place":"branch"}"#),
+                row("/c", #","lastStart":{"profile":"codex","always":"claude@gone"}"#),
+                row("/d", #","lastStart":{"profile":"codex","always":""}"#),
+            ], computer: #","lastStart":{"profile":"codex","always":"claude"}"#)
+        #expect(LastStarted(told, root: "/a", profiles: profiles) == LastStarted(profile: "claude@work", place: .folder))
+        #expect(LastStarted(told, root: "/b", profiles: profiles) == LastStarted(profile: "claude", place: .main))
+        // One that went, or that no picker offers: the next.
+        #expect(LastStarted(told, root: "/c", profiles: profiles).profile == "claude")
+        #expect(LastStarted(told, root: "/c", profiles: [hidden] + profiles.dropFirst()).profile == "claude@work")
+        // A Terminal only.
+        #expect(LastStarted(told, root: "/d", profiles: profiles).profile == "")
+        #expect(LastStarted(told, root: nil, profiles: profiles) == LastStarted(profile: "claude"))
+        let terminal = try list([row("/a")], computer: #","lastStart":{"profile":"codex","always":""}"#)
+        #expect(LastStarted(terminal, root: "/a", profiles: profiles) == LastStarted(profile: ""))
+    }
 }
 
 /// What Usage shows of a computer's accounts (0.27).

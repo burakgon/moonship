@@ -83,7 +83,7 @@ struct ConversationTab: View {
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     private var talk: AskedTalk { terminal.talk }
-    private var notice: LinkNotice? { fleet.linkNotice(in: terminal) }
+    private var notice: SessionNotice? { fleet.said(in: terminal) }
     private var draft: AgentDraft { terminal.agent }
     private var turns: [Turn] { talk.exchanges.map(\.turn) }
     private var waiting: Turn? { turns.last { $0.state == .needsInput } }

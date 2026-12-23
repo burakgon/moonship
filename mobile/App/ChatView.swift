@@ -22,8 +22,9 @@ struct ChatView: View {
     @FocusState private var composing: Bool
     /// This view of the chat, among those a fold makes of it.
     @State private var own = UUID()
-    /// What became of a link sent to the computer, over the field a moment.
-    private var notice: LinkNotice? { fleet.linkNotice(in: terminal) }
+    /// What became of a link sent to the computer, or who started it, over
+    /// the field a moment.
+    private var notice: SessionNotice? { fleet.said(in: terminal) }
     /// Someone is writing: a card that comes now waits before it takes a press.
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure

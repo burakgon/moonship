@@ -79,18 +79,24 @@ public struct LastStart: Sendable, Equatable, Decodable {
 
     public let profile: String?
     public let place: Place?
+    /// The profile a start opens on, whatever was used last: of a project,
+    /// the one a person set for it; of the computer, the one for every
+    /// project that has none, which a computer of before does not tell.
+    public let always: String?
 
-    public init(profile: String? = nil, place: Place? = nil) {
+    public init(profile: String? = nil, place: Place? = nil, always: String? = nil) {
         self.profile = profile
         self.place = place
+        self.always = always
     }
 
-    private enum Key: String, CodingKey { case profile, place }
+    private enum Key: String, CodingKey { case profile, place, always }
 
     /// A word it does not know is left unread, not the list.
     public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: Key.self)
         profile = (try? keys.decodeIfPresent(String.self, forKey: .profile)) ?? nil
+        always = (try? keys.decodeIfPresent(String.self, forKey: .always)) ?? nil
         place = ((try? keys.decodeIfPresent(String.self, forKey: .place)) ?? nil).flatMap(Place.init(rawValue:))
     }
 }

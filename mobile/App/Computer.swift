@@ -1478,7 +1478,8 @@ final class Computer: Identifiable {
         return result
     }
 
-    func perform(_ command: Request, opening: TerminalOpening? = nil) {
+    /// `opened`: called with what was opened, once it is in front.
+    func perform(_ command: Request, opening: TerminalOpening? = nil, opened: ((Terminal) -> Void)? = nil) {
         if profile.mode != .moonship {
             changeShell(command)
             return
@@ -1492,15 +1493,16 @@ final class Computer: Identifiable {
                 if case .open(let words, _) = command { await awaitOpened(reply, of: words) }
                 if token == generation, opening?.shouldSelect == true, case .opened(let id) = reply {
                     selectOpened(id)
+                    if let terminal = terminals[id] { opened?(terminal) }
                 }
             } catch { if token == generation && online { notice = error.localizedDescription } }
         }
     }
 
-    func open(_ command: Request) {
+    func open(_ command: Request, opened: ((Terminal) -> Void)? = nil) {
         guard profile.mode == .moonship else { return changeShell(command) }
         guard let opening = TerminalOpening(on: self, from: selectedTerminal) else { return }
-        perform(command, opening: opening)
+        perform(command, opening: opening, opened: opened)
     }
 
     // The reply and the Sidebar are different streams. Either can win: what

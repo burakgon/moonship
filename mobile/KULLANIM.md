@@ -79,9 +79,11 @@ bir sekmedir.
 
 Sekmeler üstte dizilir. **+**, o bilgisayardaki ajanların bütün profillerini,
 her birinin planında kalanla birlikte, sonra Terminal’i ve Tarayıcı’yı
-gösterir. Bir profile dokununca ajan ayarlandığı gibi başlar. **Seçeneklerle
-Aç…** önce tek bir sayfada sorar: ajan, bu başlatma için modeli ve çabayı,
-telefonun hatırladığı **Sohbet** ya da **Terminal** seçimi ve planının bütün
+gösterir. Bir profile dokununca ajan ayarlandığı gibi başlar. Planı dolmuşsa
+yerine, satırında adı geçen başlar ve yeni sekme bunu söyler. **Seçeneklerle
+Aç…** önce, projenin yoksa bilgisayarın varsayılan ajanıyla açılan tek bir
+sayfada sorar: ajan, bu başlatma için modeli ve çabayı, telefonun yeni iş için
+de hatırladığı **Sohbet** ya da **Terminal** seçimi ve planının bütün
 sınırları. Profiller bir bilgisayarda, **Agents**’ta eklenir ve değiştirilir.
 **Konuşmayı Sürdür…** o bilgisayardaki ajanların sakladığı konuşmaları, önce
 bu projeninkileri, üstünde bir aramayla listeler: dokununca konuşma, ajanı

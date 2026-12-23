@@ -73,13 +73,15 @@ answer like any other.
 
 The tabs run along the top. **+** lists every profile of the agents on that
 computer, each with what its plan has left, then Terminal and Browser. A tap
-starts a profile as it is set up. **Open with Options…** asks first, in one
-sheet: the agent, its model and effort for this start, **Chat** or
-**Terminal**, which the phone remembers, and every limit of its plan. A
-profile is made and changed in **Agents**, on a computer. **Resume a
-Conversation…** lists what the agents on that computer keep, this project's
-first, with a search over it: a tap goes on with one, as a chat where its
-agent can be one, and a long press opens it in a terminal.
+starts a profile as it is set up. Where its plan is used up, the one its row
+names starts in its place, and the new tab says so. **Open with Options…**
+asks first, in one sheet that opens on the project's default agent, else the
+computer's: the agent, its model and effort for this start, **Chat** or
+**Terminal**, which the phone remembers for new work too, and every limit of
+its plan. A profile is made and changed in **Agents**, on a computer.
+**Resume a Conversation…** lists what the agents on that computer keep, this
+project's first, with a search over it: a tap goes on with one, as a chat
+where its agent can be one, and a long press opens it in a terminal.
 
 **…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
 Screens and Full Screen, or a chat's Actions and About, then Rename Tab… and
@@ -104,10 +106,10 @@ phone show the same conversation, and the first answer counts.
 
 A new workspace starts its agent as a chat; choose **Terminal** in the
 agent's menu there if you want that, and the phone remembers it. Behind the
-tabs' **+** the choice is in **Open with Options…**. The round button beside
-the field or the keys, on a foldable **Chat** and **Terminal** at its side,
-goes on with the same conversation in its other form, also for one typed in a
-shell. It asks first while the agent works.
+tabs' **+** the same choice is in **Open with Options…**. The round button
+beside the field or the keys, on a foldable **Chat** and **Terminal** at its
+side, goes on with the same conversation in its other form, also for one typed
+in a shell. It asks first while the agent works.
 
 ## Start something
 
