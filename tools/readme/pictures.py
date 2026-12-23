@@ -15,6 +15,7 @@ import base64, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 binary, images = (os.path.abspath(path) for path in sys.argv[1:3])
+os.makedirs(images, exist_ok=True)
 ESC = "\033"
 INKS = {"g": "32", "r": "31", "d": "2", "b": "1", "a": "33", "0": "0"}
 TALK = """{d}>{0} Skip the frames nothing changed in
@@ -163,6 +164,16 @@ class Moonship:
             time.sleep(0.02)
         raise SystemExit(f"no {start!r} in\n{self.ask('describe')}")
 
+    def still(self):
+        """Waits until nothing moves any more: the files of a diff come in one after the other."""
+        before = None
+        for _ in range(40):
+            time.sleep(0.25)
+            now = self.ask("describe")
+            if now == before:
+                return
+            before = now
+
     def click(self, start, has=""):
         x, y, width, height = map(int, re.search(r" (-?\d+) (-?\d+) (\d+) (\d+)(?= \D|$)", self.find(start, has)).groups())
         self.ask(f"click {x + width // 2} {y + height // 2}")
@@ -252,16 +263,17 @@ try:
         here.picture("start", look)
         here.key(0x35, "1b")
         here.click("ship-file", "render.rs")
+        here.still()
         here.click("change-line", "take_dirty")
         here.key(0x24, "0d")
         here.ask(f"commit {NOTE}")
-        here.key(0x24, "0d")
+        here.click("change save")
         here.find("change-note 0 ")
         here.picture("changes", look)
         here.close()
         # What was written would be there again for the next look: the
         # note on a change, and the words on the card of a new workspace.
-        for kept in ("notes", "drafts"):
+        for kept in ("line-notes", "drafts"):
             shutil.rmtree(f"{here.home}/config/{kept}", ignore_errors=True)
         for tab in (second, first):
             here.run("close", tab)
