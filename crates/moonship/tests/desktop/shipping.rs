@@ -616,7 +616,8 @@ fn the_first_commit_of_a_workspace_goes_by_its_name_and_only_what_is_staged_is_c
     ship.host.ok(&["projects", "create", &id, "Draw faster"]);
     ship.host.ok(&["focus", "2"]);
     until(|| ship.app.row("local.Draw_faster").is_some_and(|row| row.front));
-    ship.see(" ms/draw-faster from topic\n");
+    // From the project's default branch, whatever is checked out there.
+    ship.see(" ms/draw-faster from main\n");
     let list = ship.host.ok(&["projects", "list"]);
     let folder = list.split("\"folder\":\"").find(|part| part.contains("draw-faster")).unwrap().split('"').next().unwrap().to_owned();
     let folder = PathBuf::from(folder);
