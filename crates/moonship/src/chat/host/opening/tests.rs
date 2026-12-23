@@ -26,7 +26,7 @@ struct Program {
 }
 
 #[derive(Debug, Clone, Default)]
-struct There(Rc<RefCell<Program>>);
+pub(crate) struct There(Rc<RefCell<Program>>);
 
 impl Driver for There {
     fn follows(&self) -> bool {
@@ -76,10 +76,11 @@ impl Driver for There {
     }
 }
 
-/// The program that reads a conversation in Terminal 7, with nobody at it.
-struct Read {
-    host: Host,
-    there: There,
+/// The program of a conversation, with nobody at it: here the one that reads
+/// that in Terminal 7.
+pub(crate) struct Read<Agent = There> {
+    pub(crate) host: Host,
+    pub(crate) there: Agent,
     keys: u32,
     /// What was answered at once, by its key.
     said: HashMap<String, J>,
@@ -103,25 +104,30 @@ fn read(session: &str, folder: &str, said: &[&str]) -> Read {
     let dir = std::env::temp_dir().join(format!("ms-there-{}-{}", std::process::id(), LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("7.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    listener.set_nonblocking(true).unwrap();
     let head = J::obj().with("agent", "codex").with("name", "Codex").with("folder", folder).with("session", session);
-    let talk = Talk::fleeting("0123456789abcdef0123456789abcdef", head, &dir.join("follow.jsonl")).unwrap();
     let there = There(Rc::new(RefCell::new(Program { session: session.to_owned(), ..Program::default() })));
     there.0.borrow_mut().events.extend(said.iter().map(|item| Event::Set(J::parse(item).unwrap())));
+    begun(head, there, &dir.join("7.sock"))
+}
+
+/// The program of a conversation of `head` with the agent `there`, whose
+/// socket is `path`.
+pub(crate) fn begun<Agent: Driver + Clone + 'static>(head: J, there: Agent, path: &Path) -> Read<Agent> {
+    let listener = UnixListener::bind(path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let talk = Talk::fleeting("0123456789abcdef0123456789abcdef", head, &path.with_extension("jsonl")).unwrap();
     let mut show = Show::new("codex", false);
     show.pause(true);
-    let mut host = Host::new(talk, Box::new(there.clone()), show, listener, path, None).unwrap();
+    let mut host = Host::new(talk, Box::new(there.clone()), show, listener, path.to_owned(), None).unwrap();
     host.settle();
     host.look_there();
     host.settle();
     Read { host, there, keys: 0, said: HashMap::new() }
 }
 
-impl Read {
+impl<Agent> Read<Agent> {
     /// A request of a person's: its key, for its answer.
-    fn ask(&mut self, request: J) -> String {
+    pub(crate) fn ask(&mut self, request: J) -> String {
         self.keys += 1;
         let key = format!("k-{}", self.keys);
         self.ask_as(&key, request);
@@ -141,10 +147,47 @@ impl Read {
         self.host.settle();
     }
 
-    fn answer(&self, key: &str) -> Option<J> {
+    pub(crate) fn answer(&self, key: &str) -> Option<J> {
         self.said.get(key).cloned().or_else(|| self.host.answer_of(key))
     }
 
+    /// How far the message sent with `key` is, and why it did not go.
+    pub(crate) fn state_of(&self, key: &str) -> (String, Option<String>) {
+        let message = self.host.talk.recent(50).into_iter().find(|item| item.str("key") == Some(key)).unwrap();
+        (message.str("state").unwrap().to_owned(), message.str("why").map(str::to_owned))
+    }
+
+    /// Whether the note of a going back stands there with its Undo.
+    pub(crate) fn undoes(&self) -> bool {
+        self.host.talk.recent(50).iter().any(|item| item.str("kind") == Some("note") && item.get("action").is_some_and(|a| a.str("id") == Some("undo")))
+    }
+
+    /// Why what waits is held.
+    pub(crate) fn held(&self) -> Option<String> {
+        self.host.talk.state().str("held").map(str::to_owned)
+    }
+
+    /// The last item, as it stands under everything.
+    fn last(&self) -> J {
+        self.host.talk.recent(1).pop().unwrap()
+    }
+
+    fn going(&self) -> Option<String> {
+        self.host.talk.state().str("going").map(str::to_owned)
+    }
+
+    /// Until nothing is under way with the files.
+    pub(crate) fn files_done(&mut self) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while self.host.taking.owed() {
+            assert!(Instant::now() < until, "the files are never done");
+            std::thread::sleep(Duration::from_millis(5));
+            self.host.settle();
+        }
+    }
+}
+
+impl Read {
     /// The program in the Terminal tells `events`.
     fn tells(&mut self, events: Vec<Event>) {
         self.there.0.borrow_mut().events.extend(events);
@@ -168,52 +211,17 @@ impl Read {
     fn ids(&self) -> Vec<String> {
         SAID.iter().map(|item| J::parse(item).unwrap().str("id").unwrap().to_owned()).filter(|id| self.host.talk.item(id).is_some()).collect()
     }
-
-    /// How far the message sent with `key` is, and why it did not go.
-    fn state_of(&self, key: &str) -> (String, Option<String>) {
-        let message = self.host.talk.recent(50).into_iter().find(|item| item.str("key") == Some(key)).unwrap();
-        (message.str("state").unwrap().to_owned(), message.str("why").map(str::to_owned))
-    }
-
-    /// Whether the note of a going back stands there with its Undo.
-    fn undoes(&self) -> bool {
-        self.host.talk.recent(50).iter().any(|item| item.str("kind") == Some("note") && item.get("action").is_some_and(|a| a.str("id") == Some("undo")))
-    }
-
-    /// Why what waits is held.
-    fn held(&self) -> Option<String> {
-        self.host.talk.state().str("held").map(str::to_owned)
-    }
-
-    /// The last item, as it stands under everything.
-    fn last(&self) -> J {
-        self.host.talk.recent(1).pop().unwrap()
-    }
-
-    fn going(&self) -> Option<String> {
-        self.host.talk.state().str("going").map(str::to_owned)
-    }
-
-    /// Until nothing is under way with the files.
-    fn files_done(&mut self) {
-        let until = Instant::now() + Duration::from_secs(30);
-        while self.host.taking.owed() {
-            assert!(Instant::now() < until, "the files are never done");
-            std::thread::sleep(Duration::from_millis(5));
-            self.host.settle();
-        }
-    }
 }
 
-fn rewind(message: &str) -> J {
+pub(crate) fn rewind(message: &str) -> J {
     J::obj().with("do", "rewind").with("id", message)
 }
 
-fn undo() -> J {
+pub(crate) fn undo() -> J {
     J::obj().with("do", "undo")
 }
 
-fn send(text: &str) -> J {
+pub(crate) fn send(text: &str) -> J {
     J::obj().with("do", "send").with("text", text)
 }
 

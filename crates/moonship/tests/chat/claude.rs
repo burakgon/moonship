@@ -274,6 +274,35 @@ fn a_message_sent_into_a_turn_is_read_at_its_next_step_and_a_stop_ends_the_turn_
     assert!(log(&ms).contains("request interrupt"));
 }
 
+/// A message that waited as the conversation went back goes in the one it
+/// went back in, and makes that final: Undo would have Claude Code go on in
+/// the one before, which knows of neither the message nor its answer.
+#[test]
+fn a_message_that_waited_as_it_went_back_leaves_nothing_to_undo_once_it_goes() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "one");
+    quiet(&mut client);
+    let wait = send(&mut client, "wait for me");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    let waits = client.ask(r#"{"do":"send","text":"and on","when":"after"}"#);
+    client.ask(r#"{"do":"stop"}"#);
+    quiet(&mut client);
+    let back = client.ask_lines(&format!(r#"{{"do":"rewind","id":"{wait}"}}"#)).join("\n");
+    assert!(back.contains(r#""ok":true"#) && back.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{back}");
+    let resumed = client.ask_lines(r#"{"do":"go"}"#).join("\n") + &quiet(&mut client);
+    assert!(resumed.contains("You said: and on"), "{waits}: {resumed}");
+    let undone = client.ask(r#"{"do":"undo"}"#);
+    // The next one goes on after it, whatever Undo said.
+    let argv = |log: &str| log.lines().filter(|line| line.starts_with("argv ")).map(str::to_owned).collect::<Vec<_>>();
+    let before = argv(&log(&ms));
+    let session = before.last().and_then(|line| line.split("--session-id ").nth(1)).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    send(&mut client, "and more");
+    quiet(&mut client);
+    let since = argv(&log(&ms)).split_off(before.len());
+    assert!(since.iter().all(|line| line.contains(&session)), "it goes on in another conversation than {session}: {since:?}");
+    assert!(undone.contains("There is nothing to undo: a message went since."), "{undone}");
+}
+
 /// The real lab of 0.29 (F): Claude Code 2.1.353 cut the answer that
 /// streamed for a message sent now, ended what it cut as a success, and
 /// took the message up as a turn of its own.

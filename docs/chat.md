@@ -886,7 +886,8 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      does what changed in one whose files are not all
                                                                      known
     {"key","do":"undo"}                                              the last going back, while no message was sent
-                                                                     since (also the note's `undo`); its files only
+                                                                     since, nor one that waited went (also the note's
+                                                                     `undo`); its files only
                                                                      where each is still as the going back left it: a
                                                                      file changed or made since stays, and a note
                                                                      `undone-…` names those it left as they are

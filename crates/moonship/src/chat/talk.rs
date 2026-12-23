@@ -1198,6 +1198,11 @@ impl Talk {
     /// and gives it to the agent.
     fn dispatch(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
         self.sent_count += 1;
+        // One that waited as the conversation went back makes that final as
+        // it goes, as one sent since does (`send`).
+        if self.changing.is_none() {
+            self.settle_back();
+        }
         item.set("state", "sending");
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);

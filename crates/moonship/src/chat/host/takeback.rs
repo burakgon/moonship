@@ -633,8 +633,12 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folder: &str, 
 
 #[cfg(test)]
 mod tests {
+    use super::super::opening::tests::{Read, begun, rewind, send, undo};
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
+    use crate::chat::drive::{Event, Message};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     /// The next thing the checkpoints' thread did, within half a minute,
     /// but for the files kept ahead of a message.
@@ -739,5 +743,142 @@ mod tests {
         assert!(UNSURE.ends_with("Try again in a moment."));
         assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
         assert!(lab.dir.join("src/new.rs").exists());
+    }
+
+    /// An agent with a program of the chat's own: a turn begins with each
+    /// message, and ends once the test says so.
+    #[derive(Debug, Default)]
+    struct Agent {
+        /// What it was given and asked, in its order.
+        had: Vec<String>,
+        events: Vec<Event>,
+        works: bool,
+        /// It knows nothing of the message it is to go back to.
+        lost: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct Own(Rc<RefCell<Agent>>);
+
+    impl Own {
+        fn goes(&self, to: String) -> Result<(), String> {
+            let mut agent = self.0.borrow_mut();
+            if agent.works || agent.lost {
+                return Err(if agent.works { "It works: stop it first." } else { "It has no record of that message." }.into());
+            }
+            agent.had.push(to);
+            Ok(())
+        }
+    }
+
+    impl Driver for Own {
+        fn busy(&self) -> bool {
+            self.0.borrow().works
+        }
+        fn can_go_back(&self) -> bool {
+            true
+        }
+        fn go_back(&mut self, back: &Back) -> Result<(), String> {
+            self.goes(format!("back to before {}", back.message.str("text").unwrap()))
+        }
+        fn undo_back(&mut self, _was: &J) -> Result<(), String> {
+            self.goes("undone".into())
+        }
+        fn events(&mut self) -> Vec<Event> {
+            std::mem::take(&mut self.0.borrow_mut().events)
+        }
+        fn send(&mut self, message: &Message) -> Result<bool, String> {
+            let mut agent = self.0.borrow_mut();
+            agent.had.push(message.text.to_owned());
+            agent.events.push(Event::Sent(message.id.to_owned()));
+            agent.works = true;
+            Ok(true)
+        }
+        fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn stop(&mut self, _hard: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {
+            Ok(())
+        }
+        fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    const TURNED: &str = "fn a() { by the turn }\n";
+    const WENT: &str = "back to before Change it";
+
+    impl Read<Own> {
+        fn had(&self) -> Vec<String> {
+            self.there.0.borrow().had.clone()
+        }
+
+        /// The turn that runs ends.
+        fn ends(&mut self, how: &'static str) {
+            let mut agent = self.there.0.borrow_mut();
+            agent.works = false;
+            agent.events.push(Event::Ended(how));
+            drop(agent);
+            self.host.settle();
+        }
+    }
+
+    /// A chat in `lab` whose one turn changed a file and ended `how`, by
+    /// itself or as the person stopped it, while a message waited for it:
+    /// the message it began with, and the key of the one that waits.
+    fn turned(lab: &Lab, how: &'static str) -> (Read<Own>, String, String) {
+        let head = J::obj().with("agent", "claude").with("name", "Claude Code").with("folder", lab.dir.to_str().unwrap()).with("session", "one");
+        let mut chat = begun(head, Own::default(), &lab.dir.with_extension("sock"));
+        let key = chat.ask(send("Change it"));
+        chat.files_done();
+        lab.write("src/a.rs", TURNED);
+        let first = chat.answer(&key).unwrap().str("id").unwrap().to_owned();
+        let waits = chat.ask(send("and the docs").with("when", "after"));
+        if how == "stopped" {
+            chat.ask(J::obj().with("do", "stop"));
+        }
+        chat.ends(how);
+        assert_eq!((chat.had(), chat.state_of(&waits).0.as_str()), (vec!["Change it".to_owned()], "waiting"));
+        (chat, first, waits)
+    }
+
+    /// Resume; Send Now on the message sent with `key`, and its removal.
+    fn goes_on(chat: &Read<Own>, how: &str, key: &str) -> J {
+        let id = chat.answer(key).unwrap().str("id").unwrap().to_owned();
+        match how {
+            "Resume" => J::obj().with("do", "go"),
+            "Send Now" => J::obj().with("do", "now").with("id", id),
+            _ => J::obj().with("do", "drop").with("id", id),
+        }
+    }
+
+    /// What waited as the conversation went back makes that final as it
+    /// goes, as one sent then does. The agent has it in the conversation it
+    /// went back in: Undo would have the one before go on, which knows of
+    /// neither the message nor what came of it.
+    #[test]
+    fn a_message_that_waited_makes_the_going_back_final_as_it_goes() {
+        for (how, files) in [("Resume", false), ("Send Now", false), ("Resume", true), ("Send Now", true)] {
+            let lab = Lab::new(&format!("own-final-{}-{files}", &how[..4]));
+            let (mut chat, first, waits) = turned(&lab, "stopped");
+            chat.ask(rewind(&first).with("files", files));
+            chat.files_done();
+            assert!(chat.undoes() && chat.state_of(&waits).0 == "waiting", "{how}, files: {files}");
+            let goes = goes_on(&chat, how, &waits);
+            chat.ask(goes);
+            chat.files_done();
+            assert_eq!(chat.had(), ["Change it", WENT, "and the docs"], "{how}, files: {files}");
+            chat.ends("done");
+            assert!(!chat.undoes(), "{how}, files: {files}: Undo though a message went");
+            let key = chat.ask(undo());
+            chat.files_done();
+            assert_eq!((chat.answer(&key).unwrap().str("error"), chat.had().len()), (Some(open::TOO_LATE), 3), "{how}, files: {files}");
+        }
     }
 }
