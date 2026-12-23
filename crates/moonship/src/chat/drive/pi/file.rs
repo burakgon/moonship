@@ -3,10 +3,14 @@
 //! conversation taken up as a chat, from a point on for what was said in a
 //! Terminal, and as it grows for one followed there. A line that cannot be
 //! read is left; nothing in it is trusted to be there.
+//!
+//! The file is a tree: each row names the one it follows, and the last is
+//! where the conversation ends. Gone back in, it grows another branch, and
+//! only what is on the way to its end is said in it.
 
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -48,6 +52,9 @@ pub struct Said {
     /// The last time a line told, and the last time the turn that runs did.
     pub last: f64,
     worked: f64,
+    /// It was gone back in, by a row of Moonship's extension
+    /// (`extensions/pi-v1.js`), and nothing was said since.
+    pub back: bool,
 }
 
 impl Said {
@@ -110,8 +117,15 @@ impl Said {
     }
 
     /// One line of the file.
+    #[cfg(test)]
     pub fn line(&mut self, line: &[u8]) {
-        let Some(entry) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
+        if let Some(entry) = row(line) {
+            self.row(&entry);
+        }
+    }
+
+    /// One row of the file.
+    fn row(&mut self, entry: &J) {
         let id = entry.str("id").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect::<String>();
         let when = entry.str("timestamp").and_then(super::super::claude::iso_ms).unwrap_or(self.last);
         if when > self.last {
@@ -119,9 +133,15 @@ impl Said {
         }
         match entry.str("type").unwrap_or_default() {
             "message" if !id.is_empty() => {
+                self.back = false;
                 let message = entry.get("message").cloned().unwrap_or_default();
                 self.message(&id, &message, when);
             }
+            "custom" if entry.str("customType") == Some("moonship") => match entry.get("data").and_then(|data| data.str("did")) {
+                Some("back") => self.back = true,
+                Some("undo") => self.back = false,
+                _ => {}
+            },
             "model_change" => {
                 if let (Some(provider), Some(model)) = (entry.str("provider"), entry.str("modelId")) {
                     self.model = Some(format!("{provider}/{model}"));
@@ -600,6 +620,49 @@ pub fn file_of(session: &str, folder: &str) -> Option<PathBuf> {
     std::fs::read_dir(all).ok()?.flatten().take(2000).filter_map(|d| std::fs::read_dir(d.path()).ok()).find_map(|files| files.flatten().take(20_000).map(|d| d.path()).find(|p| named(p)))
 }
 
+/// A line of the file, as what it says.
+fn row(line: &[u8]) -> Option<J> {
+    std::str::from_utf8(line).ok().and_then(J::parse_agent)
+}
+
+/// The rows of a file as the tree they are.
+#[derive(Debug, Default)]
+struct Rows {
+    /// Each row by its id: the one it follows, and where its line begins.
+    all: HashMap<String, (Option<String>, u64)>,
+    /// Where the conversation ends.
+    end: Option<String>,
+}
+
+impl Rows {
+    /// Takes in the row `entry` that begins at `at`: the conversation ends
+    /// with it now. Whether it goes on from where it ended before.
+    fn add(&mut self, entry: &J, at: u64) -> bool {
+        let Some(id) = entry.str("id").filter(|id| !id.is_empty() && entry.str("type") != Some("session")) else { return true };
+        // A row that does not say what it follows, as in a file of long ago,
+        // follows the one before.
+        let follows = entry.get("parentId").map_or_else(|| self.end.clone(), |parent| parent.as_str().map(str::to_owned));
+        // The first read from a point on goes on from what was before that.
+        let goes_on = follows == self.end || self.all.is_empty();
+        self.all.insert(id.to_owned(), (follows, at));
+        self.end = Some(id.to_owned());
+        goes_on
+    }
+
+    /// Where the lines begin that are on the way to the end.
+    fn way(&self) -> HashSet<u64> {
+        let (mut way, mut next) = (HashSet::new(), self.end.as_ref());
+        while let Some((follows, at)) = next.and_then(|id| self.all.get(id)) {
+            // A row that follows itself, however far round, ends the way.
+            if !way.insert(*at) {
+                break;
+            }
+            next = follows.as_ref();
+        }
+        way
+    }
+}
+
 /// Reads a file as it grows, a line at a time.
 #[derive(Debug, Default)]
 pub struct Grow {
@@ -607,6 +670,7 @@ pub struct Grow {
     file: Option<u64>,
     pub read: u64,
     partial: Vec<u8>,
+    rows: Rows,
 }
 
 impl Grow {
@@ -616,7 +680,9 @@ impl Grow {
     }
 
     /// Reads what the file has that was not read: anew if another file took
-    /// its place or it is shorter. Whether it was read anew.
+    /// its place or it is shorter, or if the conversation goes on from
+    /// another point of it. Whether it was read anew: `said` has all of it
+    /// then.
     pub fn grow(&mut self, said: &mut Said, folder: &str) -> bool {
         use std::os::unix::fs::MetadataExt;
         let Some(path) = self.path.clone() else { return false };
@@ -628,39 +694,104 @@ impl Grow {
             *said = Said::new(folder);
             self.read = 0;
             self.partial.clear();
+            self.rows = Rows::default();
             anew = true;
         }
         self.file = Some(identity);
         if meta.len() == self.read || file.seek(SeekFrom::Start(self.read)).is_err() {
             return anew;
         }
-        let size = meta.len();
+        let begins = self.read - self.partial.len() as u64;
         let book = Book::new(&path, &meta);
-        let mut buffer = vec![0u8; CHUNK];
-        while self.read < size {
-            let Ok(n) = file.read(&mut buffer) else { break };
-            if n == 0 {
-                break;
+        let mut elsewhere = false;
+        let (rows, partial) = (&mut self.rows, &mut self.partial);
+        self.read += lines(&mut file, begins, partial, |at, line| {
+            let Some(entry) = row(line) else { return };
+            elsewhere |= !rows.add(&entry, at);
+            if !elsewhere {
+                said.lean = at + line.len() as u64 + KEPT < meta.len();
+                said.here = Some((book.clone(), at, line.len()));
+                said.row(&entry);
+            } else if entry.str("type") == Some("session_info") {
+                // Its name is that of the whole file.
+                said.row(&entry);
             }
-            let mut start = 0;
-            for end in buffer[..n].iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(at, _)| at) {
-                said.lean = self.read + (end as u64) + KEPT < size;
-                let before = self.partial.len();
-                said.here = Some((book.clone(), (self.read + start as u64).saturating_sub(before as u64), before + end - start));
-                if before == 0 {
-                    said.line(&buffer[start..end]);
-                } else {
-                    self.partial.extend_from_slice(&buffer[start..end]);
-                    let line = std::mem::take(&mut self.partial);
-                    said.line(&line);
-                }
-                start = end + 1;
-            }
-            // A line not yet whole waits for its end.
-            self.partial.extend_from_slice(&buffer[start..n]);
-            self.read += n as u64;
+        });
+        if elsewhere {
+            self.along(said, folder, &book, &mut file, meta.len());
         }
-        anew
+        anew || elsewhere
+    }
+
+    /// The conversation ends at row `end` of the file now, or before its
+    /// first with none: Pi itself says so, which writes it down with the next
+    /// row only. Whether that is news, and `said` was read anew.
+    pub fn ends(&mut self, end: Option<&str>, said: &mut Said, folder: &str) -> bool {
+        if self.rows.end.as_deref() == end || end.is_some_and(|end| !self.rows.all.contains_key(end)) {
+            return false;
+        }
+        let Some(path) = self.path.clone() else { return false };
+        let Ok(mut file) = std::fs::File::open(&path) else { return false };
+        let Ok(meta) = file.metadata() else { return false };
+        self.rows.end = end.map(str::to_owned);
+        self.along(said, folder, &Book::new(&path, &meta), &mut file, meta.len());
+        true
+    }
+
+    /// How many rows were read.
+    pub fn rows(&self) -> usize {
+        self.rows.all.len()
+    }
+
+    /// Reads anew what is on the way to where the conversation ends.
+    fn along(&self, said: &mut Said, folder: &str, book: &Book, file: &mut std::fs::File, size: u64) {
+        let title = said.title.take();
+        *said = Said { title, ..Said::new(folder) };
+        let way = self.rows.way();
+        // From a point on, as far as it was read from there.
+        let from = way.iter().min().copied().unwrap_or(self.read);
+        if file.seek(SeekFrom::Start(from)).is_err() {
+            return;
+        }
+        let mut file = file.take(self.read - from);
+        lines(&mut file, from, &mut Vec::new(), |at, line| {
+            if way.contains(&at)
+                && let Some(entry) = row(line)
+            {
+                said.lean = at + line.len() as u64 + KEPT < size;
+                said.here = Some((book.clone(), at, line.len()));
+                said.row(&entry);
+            }
+        });
+    }
+}
+
+/// Gives `each` every line of `file` that is whole, with where it begins:
+/// the first at `begins`, whose beginning `partial` has already. What is
+/// left of the last waits in `partial`. How much was read.
+fn lines(file: &mut impl Read, begins: u64, partial: &mut Vec<u8>, mut each: impl FnMut(u64, &[u8])) -> u64 {
+    let (mut at, mut all) = (begins, 0);
+    let mut buffer = vec![0u8; CHUNK];
+    loop {
+        let Ok(n) = file.read(&mut buffer) else { return all };
+        if n == 0 {
+            return all;
+        }
+        all += n as u64;
+        let mut start = 0;
+        for end in buffer[..n].iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(at, _)| at) {
+            let line = if partial.is_empty() {
+                &buffer[start..end]
+            } else {
+                partial.extend_from_slice(&buffer[start..end]);
+                partial.as_slice()
+            };
+            each(at, line);
+            at += line.len() as u64 + 1;
+            partial.clear();
+            start = end + 1;
+        }
+        partial.extend_from_slice(&buffer[start..n]);
     }
 }
 
@@ -773,6 +904,73 @@ mod tests {
         assert!(items[9].str("text").is_some_and(|t| t.contains("Sign in with pi")));
         assert_eq!(items[10].str("end"), Some("failed"));
         assert_eq!((said.model.as_deref(), said.title.as_deref()), (Some("anthropic/claude-sonnet-4"), Some("List fix")));
+    }
+
+    /// Gone back in, Pi's file grows another branch: what is said is what is
+    /// on the way to its end, however it came to be there.
+    #[test]
+    fn a_file_that_was_gone_back_in_says_only_what_is_on_the_way_to_its_end() {
+        let dir = std::env::temp_dir().join(format!("moonship-pi-tree-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tree.jsonl");
+        let row = |id: &str, parent: &str, rest: &str| {
+            let parent = if parent.is_empty() { "null".to_owned() } else { format!("\"{parent}\"") };
+            format!("{{\"id\":\"{id}\",\"parentId\":{parent},\"timestamp\":\"2026-12-19T10:00:00.000Z\",{rest}}}\n")
+        };
+        let user = |id: &str, parent: &str, text: &str| row(id, parent, &format!(r#""type":"message","message":{{"role":"user","content":"{text}"}}"#));
+        let answer = |id: &str, parent: &str, text: &str| row(id, parent, &format!(r#""type":"message","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}],"stopReason":"stop"}}"#));
+        let moved = |id: &str, parent: &str, did: &str| row(id, parent, &format!(r#""type":"custom","customType":"moonship","data":{{"did":"{did}"}}"#));
+        let words = |items: &[J]| -> Vec<String> { items.iter().filter_map(|item| item.str("text").map(str::to_owned)).collect() };
+        let write = |all: &[String]| std::fs::write(&path, all.concat()).unwrap();
+        let head = "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"cwd\":\"/tmp/orbit\"}\n".to_owned();
+        let mut all = vec![head, user("a1", "", "one"), answer("a2", "a1", "first"), user("a3", "a2", "two"), answer("a4", "a3", "second")];
+        write(&all);
+        let (mut said, mut grow) = (Said::new("/tmp/orbit"), Grow::at(Some(path.clone()), 0));
+        assert!(!grow.grow(&mut said, "/tmp/orbit"));
+        assert_eq!(words(&said.take()), ["one", "first", "two", "second"]);
+        assert!(!said.back && grow.rows() == 4);
+        // Before the second message: the row that says so follows the first
+        // answer.
+        all.push(moved("a5", "a2", "back"));
+        write(&all);
+        assert!(grow.grow(&mut said, "/tmp/orbit"));
+        assert_eq!(words(&said.take()), ["one", "first"]);
+        assert!(said.back);
+        // What is said now goes on from there, in one line.
+        all.extend([user("a6", "a5", "three"), answer("a7", "a6", "third")]);
+        write(&all);
+        assert!(!grow.grow(&mut said, "/tmp/orbit"));
+        assert_eq!(words(&said.take()), ["three", "third"]);
+        assert!(!said.back);
+        // The person goes to the other branch: Pi says where it ends, and
+        // writes it down with the next row.
+        assert!(!grow.ends(Some("a7"), &mut said, "/tmp/orbit") && !grow.ends(Some("nowhere"), &mut said, "/tmp/orbit"));
+        assert!(grow.ends(Some("a4"), &mut said, "/tmp/orbit"));
+        assert_eq!(words(&said.take()), ["one", "first", "two", "second"]);
+        all.push(user("a8", "a4", "four"));
+        write(&all);
+        assert!(!grow.grow(&mut said, "/tmp/orbit"));
+        assert_eq!(words(&said.take()), ["four"]);
+        // Before the first message there is nothing.
+        assert!(grow.ends(None, &mut said, "/tmp/orbit"));
+        assert!(words(&said.take()).is_empty());
+        // Read whole, as a chat takes it up, and from a point on.
+        assert_eq!(words(&said_from(&path, 0, "/tmp/orbit")), ["one", "first", "two", "second", "four"]);
+        let at = |rows: usize| all[..rows].iter().map(String::len).sum::<usize>() as u64;
+        assert_eq!(words(&said_from(&path, at(8), "/tmp/orbit")), ["four"]);
+        assert_eq!(words(&said_from(&path, at(6), "/tmp/orbit")), ["four"]);
+        assert_eq!(words(&said_from(&path, at(3), "/tmp/orbit")), ["two", "second", "four"]);
+        // Undone: the row that says so follows what was left.
+        all.extend([moved("b1", "a2", "back"), moved("b2", "a8", "undo")]);
+        write(&all);
+        let mut said = Said::new("/tmp/orbit");
+        Grow::at(Some(path.clone()), 0).grow(&mut said, "/tmp/orbit");
+        assert_eq!(words(&said.take()), ["one", "first", "two", "second", "four"]);
+        assert!(!said.back);
+        // Rows that follow each other in a ring end somewhere.
+        write(&[user("c1", "c2", "x"), user("c2", "c1", "y"), user("c1", "c2", "z")]);
+        assert!(words(&said_from(&path, 0, "/tmp/orbit")).len() <= 3);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
