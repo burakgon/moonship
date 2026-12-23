@@ -385,6 +385,10 @@ mod tests {
         command.next(&words);
         waits(&mut command, &words, LOOKS - 1);
         assert_eq!(command.next(&words), Next::Never(open::unsent()));
+        // Nor does a key, where they may be typed or Claude Code's own.
+        let mut unsure = there("\x1b[34mhalf a thought", "  ⏸ manual mode on");
+        unsure.feed(b"\x1b[23;3H");
+        assert_eq!(Command::clear().next(&unsure), Next::Never(open::unsent()));
         // Others are put aside already: they would be lost.
         let two = screen(&["\x1b[2m◐ medium · /effort · draft stashed", RULE, "❯ half a thought", RULE]);
         assert_eq!(Command::clear().next(&two), Next::Never(open::unsent()));

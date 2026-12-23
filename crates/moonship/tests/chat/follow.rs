@@ -402,13 +402,29 @@ fn a_message_from_a_client_is_pasted_into_the_terminal_once_what_was_typed_there
     let bang = field(&bang, "id").unwrap();
     let lines = client.until(|l| l.contains("Terminal answer to:  !echo hi")).join("\n");
     assert!(lines.contains(&format!(r#""id":"{bang}","kind":"user","at""#)) && log(&ms).contains("pasted 9\n"), "{lines}");
-    // While it works, a message goes into Claude Code's own queue.
+    // While it works, a message goes into Claude Code's own queue, and
+    // another behind it: what its prompt says of those that wait is nothing
+    // the person typed, whatever color their theme gives it.
+    say(&ms, &id, "light", "minded", 1);
     say(&ms, &id, "status working", "told", 1);
-    let steer = client.ask(r#"{"do":"send","text":"and also this"}"#);
-    let steer = field(&steer, "id").unwrap();
-    let queued = client.until(|l| l.contains(&format!(r#""id":"{steer}""#)) && l.contains(r#""state":"sent""#)).join("\n");
-    assert!(!queued.contains(r#""id":"q-"#), "{queued}");
+    for words in ["and also this", "and this"] {
+        let steer = client.ask(&format!(r#"{{"do":"send","text":"{words}"}}"#));
+        let steer = field(&steer, "id").unwrap();
+        let queued = client.until(|l| l.contains(&format!(r#""id":"{steer}""#)) && (l.contains(r#""state":"sent""#) || l.contains(r#""state":"failed""#))).join("\n");
+        assert!(queued.contains(r#""state":"sent""#) && !queued.contains(r#""id":"q-"#), "{queued}");
+        shows(&ms, &id, "❯ Press up to edit queued messages");
+    }
     say(&ms, &id, "status done", "told", 2);
+    // A word with a color of its own: with the cursor before it nobody can
+    // tell that it was typed, and no key goes in, not even Ctrl+S.
+    ms.ok(&["write", &id, "ultracode\x01"]);
+    shows(&ms, &id, "❯ ultracode");
+    let logged = log(&ms);
+    client.ask(r#"{"do":"send","text":"not before it"}"#);
+    let failed = client.until(|l| l.contains(r#""state":"failed""#)).pop().unwrap();
+    assert!(failed.contains("There is unsent text in the Terminal's own prompt."), "{failed}");
+    assert_eq!(log(&ms), logged);
+    ms.ok(&["write", &id, "\x15"]);
     // What was put aside already is never put aside over.
     ms.ok(&["write", &id, "older"]);
     shows(&ms, &id, "❯ older");
@@ -742,7 +758,7 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
     let second = field(&client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap(), "id").unwrap();
     ms.ok(&["write", &id, "3"]);
     logged_once(&ms, "chose 3");
-    shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
+    shows(&ms, &id, "❯ Press up to edit queued messages");
     let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{second}","choice":"1"}}"#));
     assert!(refused.contains("The Terminal asks something else now."), "{refused}");
     assert_eq!(log(&ms).matches("chose").count(), 2);

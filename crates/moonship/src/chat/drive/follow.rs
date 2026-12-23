@@ -38,6 +38,10 @@ const KEPT: u64 = 16 << 20;
 const CHUNK: usize = 4 << 20;
 /// How often the screen is looked at while a message is typed.
 const STEP: Duration = Duration::from_millis(50);
+/// How often a screen that is half drawn is looked at again, and how far
+/// apart: a frame is whole within a thousandth of a second or two.
+const DRAWS: u32 = 4;
+const DRAW: Duration = Duration::from_millis(5);
 /// How long Claude Code may take to put what is typed aside, and to show a
 /// paste.
 const SHOWS: Duration = Duration::from_secs(2);
@@ -501,7 +505,7 @@ impl Follow {
 
     /// The Terminal's screen as it is now.
     fn screen(&self) -> Result<vt::Screen, String> {
-        crate::screen_of(&self.watch.terminal.to_string())
+        whole(|| crate::screen_of(&self.watch.terminal.to_string()))
     }
 
     /// Writes into the Terminal, as keys typed there, while it shows this
@@ -663,7 +667,7 @@ impl Follow {
         let words = out.words.clone();
         let result = match step {
             Step::Looks if !shown.draft.is_empty() => {
-                if shown.stashed {
+                if shown.stashed || !shown.sure {
                     return self.fail("There is unsent text in the Terminal's own prompt.", now);
                 }
                 self.write(b"\x13").map(|()| (Step::Stashes, now + SHOWS))
@@ -1063,6 +1067,20 @@ impl Driver for Follow {
     }
 }
 
+/// The screen `look` finds, once it is whole: one that is half drawn shows
+/// neither what was there nor what comes, and its cursor is on its way.
+fn whole(mut look: impl FnMut() -> Result<vt::Screen, String>) -> Result<vt::Screen, String> {
+    let mut screen = look()?;
+    for _ in 0..DRAWS {
+        if !screen.modes().synchronized {
+            break;
+        }
+        std::thread::sleep(DRAW);
+        screen = look()?;
+    }
+    Ok(screen)
+}
+
 /// Words as a paste keeps them: no control character but tabs and line ends.
 fn pasted(words: &str) -> String {
     words.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect()
@@ -1128,7 +1146,29 @@ pub(crate) fn counted_anew(was: &Told, now: &Told, asking: Option<u64>) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use super::{offered, shows};
+    use super::{DRAWS, offered, shows, whole};
+
+    #[test]
+    fn a_screen_that_is_half_drawn_is_looked_at_again_and_not_for_ever() {
+        let drawn = |bytes: &str| {
+            let mut screen = vt::Screen::new(20, 4);
+            screen.feed(bytes.as_bytes());
+            screen
+        };
+        // `halves` looks find it half drawn.
+        let looks = |halves: u32| {
+            let mut looked = 0;
+            let screen = whole(|| {
+                looked += 1;
+                Ok(drawn(if looked > halves { "\x1b[?2026hhalf a thought\x1b[?2026l" } else { "\x1b[?2026hhalf" }))
+            });
+            (looked, screen.unwrap().rows()[0].trim_end().to_owned())
+        };
+        assert_eq!(looks(0), (1, "half a thought".into()));
+        assert_eq!(looks(2), (3, "half a thought".into()));
+        assert_eq!(looks(u32::MAX), (DRAWS + 1, "half".into()));
+        assert!(whole(|| Err("gone".into())).is_err());
+    }
 
     #[test]
     fn a_question_is_told_from_its_answers_also_where_one_has_parentheses() {

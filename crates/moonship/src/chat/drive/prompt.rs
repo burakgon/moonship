@@ -1,8 +1,8 @@
 //! What Claude Code's own program shows in a Terminal, read off its screen
-//! as Claude Code 2.1.350 draws it: the line a message is typed on, between
+//! as Claude Code 2.1.357 draws it: the line a message is typed on, between
 //! two rules, what stands beside it, and the numbered answers of what it asks.
 use super::alone::Stands;
-use vt::{Attrs, Screen};
+use vt::{Attrs, Cell, Color, ColorKind, Screen};
 
 pub mod models;
 
@@ -14,13 +14,16 @@ const SIGNS: [char; 3] = ['❯', '>', '!'];
 /// The line a message is typed on.
 #[derive(Debug, PartialEq)]
 pub struct Prompt {
-    /// What is typed there; empty when it shows only its dim suggestion. A
-    /// line for the shell has its `!`, also with nothing behind it: whatever
-    /// came in there would be run.
+    /// What is typed there; empty when it shows only words of Claude Code's
+    /// own. A line for the shell has its `!`, also with nothing behind it:
+    /// whatever came in there would be run.
     pub draft: String,
+    /// Whether that was typed. Where it may as well be Claude Code's own, no
+    /// key goes in: not one that would send it, nor one that puts it aside.
+    pub sure: bool,
     /// Words typed earlier are put aside already (Ctrl+S).
     pub stashed: bool,
-    /// An answer runs: the sign before the line is dim then.
+    /// An answer runs: the sign before the line has a color then, or is dim.
     pub works: bool,
 }
 
@@ -28,11 +31,11 @@ impl Prompt {
     /// Whether what is typed there has to stay where it is as a command goes
     /// in: Claude Code keeps one line that was put aside, whose place it
     /// would take, and brings a command or a line for the shell back only
-    /// once it is asked to.
+    /// once it is asked to. So has what may not have been typed.
     pub fn stays(&self) -> bool {
         let first = self.draft.split_whitespace().next().unwrap_or_default();
         let command = first.starts_with('!') || first.strip_prefix('/').is_some_and(|name| !name.contains('/'));
-        command || self.stashed && !first.is_empty()
+        command || !first.is_empty() && (self.stashed || !self.sure)
     }
 }
 
@@ -194,16 +197,88 @@ fn rules(screen: &Screen) -> Option<(usize, usize)> {
     (above + 1 < below && row(screen, above + 1, 0).0.starts_with(SIGNS)).then_some((above, below))
 }
 
+/// How a letter is drawn: its color, and whether it is dim.
+type Ink = (Color, bool);
+
+/// How the words a person types are drawn, whatever the theme.
+const PLAIN: Ink = (Color::DEFAULT, false);
+
+/// How what Claude Code says under the line begins, and how it ends what it
+/// says over it: all of it in one ink, that of the theme.
+const UNDER: [&str; 4] = ["esc to", "? for", "← for", "(shift+tab"];
+const OVER: &str = "· /effort";
+
+fn ink(cell: &Cell) -> Ink {
+    (cell.style.fg, cell.style.attrs.contains(Attrs::DIM))
+}
+
+/// The ink in which `words` stand in a row.
+fn said(screen: &Screen, at: usize, words: &str) -> Option<Ink> {
+    let (mut text, mut inks) = (String::new(), Vec::new());
+    for cell in screen.line(at).iter().filter(|cell| cell.width() > 0) {
+        inks.push((text.len(), ink(cell)));
+        text.push_str(screen.text(cell));
+    }
+    let from = text.find(words)?;
+    inks.into_iter().find(|(at, _)| *at == from).map(|(_, ink)| ink)
+}
+
+/// The ink of what Claude Code says beside the line, where it says anything.
+/// The row over it may be the conversation's own.
+fn says(screen: &Screen, above: usize, below: usize) -> Option<Ink> {
+    let under = (below + 1..screen.size().1 as usize).flat_map(|at| UNDER.iter().filter_map(move |words| said(screen, at, words)));
+    let over = above.checked_sub(1).and_then(|at| said(screen, at, OVER));
+    under.chain(over).find(|ink| *ink != PLAIN)
+}
+
+/// Whether the sign before the line is drawn as while nothing runs, whatever
+/// the theme and whatever color the session has: older ones had it white.
+fn rests(sign: &Cell) -> bool {
+    !ink(sign).1 && matches!(sign.style.fg.kind(), ColorKind::Default | ColorKind::Indexed(7))
+}
+
 /// The line a message is typed on, if the screen shows it: `❯` between two
 /// rules, at the bottom. A picker, a pager or a question has none.
+///
+/// Where nothing is typed, Claude Code may write there itself: a suggestion,
+/// or that messages wait. No color tells that from a person's words, since
+/// each theme has its own and a person makes themes. What stands before the
+/// cursor was typed, however it is drawn. Behind it, what is dim or in the
+/// ink of what else Claude Code says there is its own, and what is plain was
+/// typed; of anything else nobody can be sure.
 pub fn prompt(screen: &Screen) -> Option<Prompt> {
     let (above, below) = rules(screen)?;
-    let first = row(screen, above + 1, 0);
-    let words = (above + 1..below).map(|at| row(screen, at, 2).1.trim().to_owned()).filter(|t| !t.is_empty());
-    let draft: Vec<String> = first.0.starts_with('!').then(|| "!".to_owned()).into_iter().chain(words).collect();
+    let (says, cursor) = (says(screen, above, below), screen.cursor());
+    let own = |cell: &Cell| ink(cell).1 || says == Some(ink(cell));
+    let shows = |cell: &Cell| !screen.text(cell).trim().is_empty();
+    let sign = screen.line(above + 1).first()?;
+    let shell = screen.text(sign) == "!";
+    let mut draft: Vec<String> = shell.then(|| "!".to_owned()).into_iter().collect();
+    let (mut any, mut theirs) = (false, false);
+    for at in above + 1..below {
+        let cells: Vec<(usize, &Cell)> = screen.line(at).iter().enumerate().skip(2).filter(|(_, cell)| cell.width() > 0).collect();
+        let mut words = String::new();
+        for (k, &(column, cell)) in cells.iter().enumerate() {
+            let typed = (above + 1..below).contains(&cursor.row) && (at, column) < (cursor.row, cursor.col);
+            // Claude Code draws a cursor of its own: the letter under it is
+            // of the words that come after.
+            let next = || cells[k + 1..].iter().map(|(_, cell)| *cell).find(|cell| shows(cell));
+            let judged = Some(cell).filter(|cell| !cell.style.attrs.contains(Attrs::INVERSE)).or_else(next).unwrap_or(cell);
+            if !typed && own(judged) {
+                words.push(' ');
+                continue;
+            }
+            words.push_str(screen.text(cell));
+            any |= shows(cell);
+            theirs |= shows(cell) && (typed || ink(judged) == PLAIN);
+        }
+        draft.extend(Some(words.trim().to_owned()).filter(|words| !words.is_empty()));
+    }
     let stashed = above > 0 && row(screen, above - 1, 0).0.contains("draft stashed");
-    let works = !first.1.starts_with(SIGNS) || under(screen, below).contains("esc to interrupt");
-    Some(Prompt { draft: draft.join("\n"), stashed, works })
+    // The sign of a line for the shell has a color of its own at rest.
+    let works = if shell { own(sign) } else { !rests(sign) };
+    let works = works || under(screen, below).contains("esc to interrupt");
+    Some(Prompt { draft: draft.join("\n"), sure: theirs || !any, stashed, works })
 }
 
 /// What stands under the line, broken over rows in a narrow Terminal.
@@ -385,18 +460,30 @@ mod tests {
     fn the_prompt_is_found_between_its_rules_its_dim_suggestion_is_no_draft() {
         let rule = format!("\x1b[37m{RULE}");
         let empty = screen(&["\x1b[2m◐ medium · /effort", &rule, "❯ \x1b[2mTry \"refactor <filepath>\"", &rule, "  ⏸ manual mode on"]);
-        assert_eq!(prompt(&empty), Some(Prompt { draft: String::new(), stashed: false, works: false }));
+        assert_eq!(prompt(&empty), Some(Prompt { draft: String::new(), sure: true, stashed: false, works: false }));
         let draft = screen(&["\x1b[2m◐ medium · /effort", &rule, "❯ half a thought", &rule, "  ⏸ manual mode on"]);
-        assert_eq!(prompt(&draft), Some(Prompt { draft: "half a thought".into(), stashed: false, works: false }));
+        assert_eq!(prompt(&draft), Some(Prompt { draft: "half a thought".into(), sure: true, stashed: false, works: false }));
         let stashed = screen(&["\x1b[2m◐ medium · /effort · draft stashed", &rule, "❯ said again", &rule, "  ⏸ manual mode on"]);
-        assert_eq!(prompt(&stashed), Some(Prompt { draft: "said again".into(), stashed: true, works: false }));
+        assert_eq!(prompt(&stashed), Some(Prompt { draft: "said again".into(), sure: true, stashed: true, works: false }));
         // While it works the sign is dim; what is typed is not.
         let working = screen(&[&rule, "\x1b[2m❯\u{a0}\x1b[0m[Pasted text #1 +60 lines]", &rule]);
-        assert_eq!(prompt(&working), Some(Prompt { draft: "[Pasted text #1 +60 lines]".into(), stashed: false, works: true }));
+        assert_eq!(prompt(&working), Some(Prompt { draft: "[Pasted text #1 +60 lines]".into(), sure: true, stashed: false, works: true }));
+        // In most themes it has a color of its own then, and nothing under it
+        // tells of it once something is typed; a notice may stand over it.
+        for color in ["38;2;168;168;168", "38;2;95;95;95", "90", "38;5;248", "38;2;98;114;164", "38;2;204;51;0"] {
+            for (sign, over) in [('❯', "◐ medium · /effort"), ('❯', "You've used 81% of your weekly limit"), ('!', "◐ medium · /effort")] {
+                let typed = screen(&[&format!("\x1b[{color}m{over}"), &rule, &format!("\x1b[{color}m{sign}\u{a0}\x1b[0mand then"), &rule, "  ⏸ manual mode on"]);
+                assert_eq!(prompt(&typed).map(|prompt| prompt.works), Some(true), "{sign} {color}");
+            }
+        }
+        for sign in ["❯", "\x1b[37m❯"] {
+            let typed = screen(&["\x1b[38;2;168;168;168m◐ medium · /effort", &rule, &format!("{sign}\u{a0}\x1b[0mand then"), &rule, "  ⏸ manual mode on"]);
+            assert_eq!(prompt(&typed).map(|prompt| prompt.works), Some(false), "{sign:?}");
+        }
         // A line for the shell, the sign another, and one with nothing in it.
         let shell = |line: &str| prompt(&screen(&["\x1b[2m◐ medium · /effort", &rule, line, &rule, "  \x1b[95m! for shell mode"]));
-        assert_eq!(shell("\x1b[95m!\u{a0}\x1b[0mls -la"), Some(Prompt { draft: "!\nls -la".into(), stashed: false, works: false }));
-        assert_eq!(shell("\x1b[95m!"), Some(Prompt { draft: "!".into(), stashed: false, works: false }));
+        assert_eq!(shell("\x1b[95m!\u{a0}\x1b[0mls -la"), Some(Prompt { draft: "!\nls -la".into(), sure: true, stashed: false, works: false }));
+        assert_eq!(shell("\x1b[95m!"), Some(Prompt { draft: "!".into(), sure: true, stashed: false, works: false }));
         // What Claude Code would not bring back stays there; a path does.
         for (line, stashed, stays) in [("❯ half a thought", false, false), ("❯ half a thought", true, true), ("❯ ", true, false), ("❯ /hel", false, true), ("❯ /model haiku", false, true), ("❯  /x", false, true), ("❯ /usr/bin is a path", false, false), ("\x1b[95m!\u{a0}\x1b[0mls", false, true), ("\x1b[95m!", false, true)] {
             let over = if stashed { "\x1b[2m◐ medium · /effort · draft stashed" } else { "\x1b[2m◐ medium · /effort" };
@@ -405,6 +492,58 @@ mod tests {
         // A picker has none.
         let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
         assert_eq!(prompt(&picker), None);
+    }
+
+    /// Its suggestion and that messages wait, as it draws them with the focus
+    /// and without, dim or in the ink of what else it says there: a theme's
+    /// own, here a dark one's, a light one's and one a person made. Its cursor
+    /// is on the first cell then.
+    #[test]
+    fn what_claude_code_writes_in_its_prompt_is_told_from_what_was_typed_there_in_every_theme() {
+        let rule = format!("\x1b[37m{RULE}");
+        let read = |ink: &str, line: &str, column: usize| {
+            let mut screen = screen(&[&format!("\x1b[{ink}m◐ medium · /effort"), &rule, line, &rule, &format!("  ⏸ manual mode on\x1b[{ink}m · ? for shortcuts")]);
+            if column > 0 {
+                screen.feed(format!("\x1b[22;{column}H").as_bytes());
+            }
+            prompt(&screen).unwrap()
+        };
+        let nothing = Prompt { draft: String::new(), sure: true, stashed: false, works: false };
+        for ink in ["2", "38;2;168;168;168", "38;2;95;95;95", "38;2;98;114;164", "90"] {
+            for words in ["Try \"refactor <filepath>\"", "Press up to edit queued messages", "A test for it"] {
+                let (first, rest) = words.split_at(1);
+                let unfocused = format!("❯ \x1b[{ink}m{words}");
+                // It jumps over the blanks between its words.
+                let rest: Vec<String> = rest.split(' ').map(|word| format!("\x1b[{ink}m{word}\x1b[22;39m")).collect();
+                let focused = format!("❯ \x1b[7m{first}\x1b[27m{}", rest.join(" "));
+                for (line, column) in [(&unfocused, 3), (&focused, 3), (&unfocused, 0), (&focused, 0)] {
+                    assert_eq!(read(ink, line, column), nothing, "{line:?}");
+                }
+            }
+            // The same look before the cursor: typed, or said and not sure yet.
+            let said = read(ink, &format!("❯ \x1b[{ink}mhalf a thought"), 17);
+            assert_eq!((said.draft.as_str(), said.sure), ("half a thought", true), "{ink}");
+        }
+        // What was typed has no color of its own, wherever the cursor is.
+        for (line, column) in [("❯ half a thought", 3), ("❯ \x1b[7mh\x1b[27malf a thought", 3), ("❯ half a though\x1b[7mt", 16), ("❯ half a thought", 0)] {
+            let typed = read("2", line, column);
+            assert_eq!((typed.draft.as_str(), typed.sure), ("half a thought", true), "{line:?}");
+        }
+        assert_eq!(read("2", "❯ \x1b[7mx", 3).draft, "x");
+        // A word Claude Code knows, in a color of its own: typed before the
+        // cursor. With the cursor at its start nobody can be sure, and it
+        // stays where it is.
+        let word = "❯ \x1b[38;2;175;135;255multracode";
+        let (behind, before) = (read("2", word, 12), read("2", word, 3));
+        assert_eq!((behind.draft.as_str(), behind.sure, before.draft.as_str(), before.sure), ("ultracode", true, "ultracode", false));
+        let other = read("38;2;95;95;95", "❯ \x1b[38;2;168;168;168mhalf a thought", 3);
+        assert_eq!((other.draft.as_str(), other.sure, other.stays()), ("half a thought", false, true));
+        // Its list of commands stands under the line then, in inks of its own.
+        let listed = screen(&[&rule, "❯ /a", &rule, "  \x1b[34m/agents\x1b[0;2m   Manage the agents", "  \x1b[2m/add-dir  Add a folder · ? for more"]);
+        assert_eq!(prompt(&listed), Some(Prompt { draft: "/a".into(), sure: true, stashed: false, works: false }));
+        // What the conversation says over the line is none of its hints.
+        let spoken = screen(&["\x1b[34mPress esc to stop", &rule, "❯ \x1b[34mhalf a thought", &rule, "  ⏸ manual mode on"]);
+        assert_eq!(prompt(&spoken).map(|prompt| (prompt.draft, prompt.sure)), Some(("half a thought".into(), false)));
     }
 
     /// As Claude Code 2.1.350 and 2.1.357 draw it: idle, at work with and
@@ -466,10 +605,10 @@ mod tests {
         let long = format!(" \x1b[36m{}…\x1b[37m ─", "n".repeat(76));
         for upper in [named("Alpha", 5), named("Ay planı (Branch)", 17), named("日本語", 6), long] {
             let read = prompt(&screen(&[&upper, "❯ half a thought", "  and its rest", &below, "  ⏸ manual mode on"]));
-            assert_eq!(read, Some(Prompt { draft: "half a thought\nand its rest".into(), stashed: false, works: false }), "{upper}");
+            assert_eq!(read, Some(Prompt { draft: "half a thought\nand its rest".into(), sure: true, stashed: false, works: false }), "{upper}");
         }
         let stashed = screen(&["\x1b[2m◐ medium · /effort · draft stashed", &named("Alpha", 5), "❯ ", &below]);
-        assert_eq!(prompt(&stashed), Some(Prompt { draft: String::new(), stashed: true, works: false }));
+        assert_eq!(prompt(&stashed), Some(Prompt { draft: String::new(), sure: true, stashed: true, works: false }));
         // A row of an answer that only ends in such a sign is none of it.
         assert_eq!(prompt(&screen(&["── a note ─", "❯ quoted", &below])), None);
         let asks = [&below, " Bash command", "", " touch a.txt", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " \x1b[2mesc to cancel", &named("Alpha", 5)];

@@ -92,6 +92,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
     );
     my @efforts = qw(low medium high xhigh max);
     my ($model, $effort, $sure, %told_to) = (4, 1);
+    # The ink of what it says beside its line, which the sign before that has
+    # while it works, and of what it writes in the line itself: a dark theme's.
+    # Told `light`, both are one, as in a light theme, and a color a person
+    # chose. How many messages wait.
+    my ($quiet, $hint, $waiting) = ("\e[38;2;168;168;168m", "\e[2m", 0);
+    # Whether its cursor was put before what is typed (Ctrl+A).
+    my $before = 0;
     my $full = grep { /^--(?:allow-)?dangerously-skip-permissions$/ } @ARGV;
     $mode = 'bypassPermissions' if grep { $_ eq '--dangerously-skip-permissions' } @ARGV;
     # Its records, each after the one before, as the conversation it opened
@@ -253,15 +260,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
             (map { $row->($_) } 0 .. $#models), "    $grey▸   \e[0mMore models", '', "  \e[91m◐\e[0m$grey $level effort ←/→ to adjust\e[0m", '',
             $foot->('  ', $grey, '↑/↓ to navigate · ' . ($told_to{odd} ? '' : 's to use this session only · ') . 'enter to save · esc to cancel'))
     };
-    my $beside = sub { my $says = "◐ $efforts[$effort] · /effort" . ($stash ne '' ? ' · draft stashed' : ''); (' ' x ($cols - 2 - length $says)) . "\e[2m$says\e[0m" };
+    my $beside = sub { my $says = "◐ $efforts[$effort] · /effort" . ($stash ne '' ? ' · draft stashed' : ''); (' ' x ($cols - 2 - length $says)) . "$quiet$says\e[0m" };
     my %named = (default => '⏸ manual mode', acceptEdits => '⏵⏵ accept edits', plan => '⏸ plan mode', auto => '⏵⏵ auto mode', bypassPermissions => '⏵⏵ bypass permissions', dontAsk => "⏵⏵ don't ask");
-    my $under = sub { $shell ? "  \e[95m! for shell mode\e[0m" : "  \e[37m$named{$mode} on\e[2m" . ($working ? ' · esc to interrupt' : ' · ? for shortcuts · ← for agents') . "\e[0m" };
+    my $under = sub { $shell ? "  \e[95m! for shell mode\e[0m" : "  \e[37m$named{$mode} on$quiet" . ($typed ne '' ? '' : $working ? ' · esc to interrupt' : ' · ? for shortcuts · ← for agents') . "\e[0m" };
     my $draw = sub {
         return unless $box;
         my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
         my $upper = $name eq '' ? $rule : "\e[37m" . ('─' x ($cols - 3 - length $name)) . " $name ─\e[0m";
         my $dashes = "\e[2m" . ('╌' x $cols) . "\e[0m";
         my $shown_words = $typed; utf8::decode($shown_words);
+        # A word it knows has a color of its own, a command only with the
+        # cursor behind it.
+        my $typed_words = $shown_words eq 'ultracode' || $shown_words =~ m{^/\w+$} && !$before ? "\e[38;2;175;135;255m$shown_words\e[0m" : $shown_words;
+        my $own = $waiting ? 'Press up to edit queued messages' : 'Try "refactor <filepath>"';
         my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
         my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", $fold->("   2. $more", $cols - 1, ' ' x 6), "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
         my @rows = $list
@@ -278,7 +289,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             ? (map({ $_ eq '─' ? "\e[34m" . ('─' x $cols) . "\e[0m" : $_ eq '╌' ? $dashes : $_ } @dialog[0 .. $#dialog - 1]), @answers[0 .. $#answers - 1], "\e[2m$dialog[-1]\e[0m")
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
-            : ($beside->(), $upper, ($shell ? "\e[95m! \e[0m" : $working ? "\e[2m❯ \e[0m" : '❯ ') . ($typed eq '' && !$shell ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, $under->());
+            : ($beside->(), $upper, ($shell ? "\e[95m! \e[0m" : $working ? "$quiet❯ \e[0m" : '❯ ') . ($typed eq '' && !$shell ? "\e[7m" . substr($own, 0, 1) . "\e[27m$hint" . substr($own, 1) . "\e[0m" : $typed_words), $rule, $under->());
         # Of a dialog higher than the screen it shows the end, and its keys
         # whole, over as many rows as they need: right over them, in its own,
         # how much is above.
@@ -298,8 +309,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
         unshift @rows, '' while @rows < $high || @rows < 12;
         $high = $now;
         utf8::encode($_) for @rows;
+        # The cursor goes to where the next letter comes, whether it shows or
+        # not; with a dialog in the line's place, back to where it was.
+        my $at = 3 + ($before ? 0 : length $shown_words);
+        my $stays = $ask || $sure || $picker || $menu ne '' ? "\e8" : "\e[" . ($rows - 2) . ';' . ($at > $cols ? $cols : $at) . 'H';
         # A whole frame at once, as Claude Code draws.
-        print "\e[?2026h\e7" . join('', map { "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" } 0 .. $#rows) . "\e8\e[?2026l";
+        print "\e[?2026h\e7" . join('', map { "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" } 0 .. $#rows) . "$stays\e[?2026l";
     };
     # What the Terminal is told as one is opened, or left for the list.
     my $opens = sub {
@@ -438,6 +453,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # while it was stopped, as a program of the whole screen sets them. One
     # that stopped itself gave its screen back: it draws all anew.
     my $gone = 0;
+    # Stopped by its Terminal, the shell goes on over its frame.
+    local $SIG{TSTP} = sub { local ($!, $?); print "\e[H" if $box && !$gone; kill STOP => $$ };
     local $SIG{CONT} = sub {
         local ($!, $?);
         return unless $box;
@@ -553,7 +570,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 if ($marks ne '') { $paste = join "\n", @kept; $typed .= $marks; select undef, undef, undef, 0.1 }
                 my $lines = () = $paste =~ /\n/g;
                 if ($lines > 1) { $pasted = $paste; $pastes++; $typed .= "[Pasted text #$pastes +" . ($lines + 1) . " lines]" } else { $typed .= $paste }
-                logged('pasted', length $paste); $draw->(); next
+                $before = 0; logged('pasted', length $paste); $draw->(); next
             }
             if ($sure) { ($sure, $picker) = (0, undef); $kept->(); next }
             if ($picker) {
@@ -609,6 +626,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($key eq '!' && $typed eq '' && !$shell) { $shell = 1; $draw->(); next }
         if ($key eq "\x7f") { if ($typed ne '') { chop $typed } else { $shell = 0 } $draw->(); next }
         if ($shell && $key =~ /[\r\n]/) { logged('shell', $typed); ($typed, $shell) = ('', 0); $draw->(); next }
+        if ($key eq "\x01") { $before = 1; $draw->(); next }
+        $before = 0;
         if ($key eq "\x15") { $typed = ''; $draw->(); next }
         if ($key !~ /[\r\n]/) { $typed .= $key; $draw->(); next }
         # Told `deaf`, one Return does nothing: the words stay.
@@ -736,6 +755,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->('another'); next;
         }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
+        if ($line eq 'light') { $quiet = $hint = "\e[38;2;98;114;164m"; $draw->(); $say->('minded'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         # Asks with a dialog the test wrote row by row as Claude Code draws it,
         # a rule and a dashed row by one of their signs, its keys last. Its
@@ -781,7 +801,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($line eq 'swallow') { $swallow = 1; $say->('swallowing'); next }
         if ($line eq 'deaf') { $deaf = 1; $say->('deaf'); next }
         # What its hooks tell Moonship: `status working` and the like.
-        if (my ($state, $more) = $line =~ /^status (\w+)(?: (.+))?$/) { $working = $state =~ /^(working|blocked)$/; print "\e]7501;state=$state:app=claude-code" . ($more ? ":$more" : '') . "\e\\"; $say->('told'); $draw->(); next }
+        if (my ($state, $more) = $line =~ /^status (\w+)(?: (.+))?$/) { $working = $state =~ /^(working|blocked)$/; $waiting = 0 unless $working; print "\e]7501;state=$state:app=claude-code" . ($more ? ":$more" : '') . "\e\\"; $say->('told'); $draw->(); next }
         # Records the test wrote, as Claude Code writes them while it works.
         if ($line =~ /^append (\w+)$/) {
             open my $records, '<', "$ENV{HOME}/records/$1.jsonl" or die "no records $1";
@@ -816,7 +836,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # Drawn as Claude Code draws, it keeps what comes while it works.
         if ($working && $box) {
             $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => '2026-12-16T15:00:05.000Z', sessionId => $session, content => $line }) . "\n");
-            $say->('queued'); $draw->(); next
+            $waiting++; $say->('queued'); $draw->(); next
         }
         $keeps->() if $tells;
         $n++;
