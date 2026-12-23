@@ -2075,17 +2075,19 @@ struct EngineTests {
         #expect(t.pages.link(.init(row: 0, col: 0), in: first, live: screen).isEmpty)
     }
 
-    @MainActor private struct WheelSession {
+    @MainActor struct WheelSession {
         let fleet = Fleet(windows: ProfileWindows())
         let terminal: Terminal
         let pipe = CapturePipe()
-        let screen = Screen(24, 6)
+        let screen: Screen
         let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
-        let area = CGRect(x: 8, y: 4, width: 280, height: 132)
+        let area: CGRect
         let canvas = UIView()
         let surface = ScrollSurface()
 
-        init() throws {
+        init(columns: UInt16 = 24, rows: UInt16 = 6, height: CGFloat = 132) throws {
+            screen = Screen(columns, rows)
+            area = CGRect(x: 8, y: 4, width: 280, height: height)
             fleet.started = true
             fleet.locked = false
             let host = fleet.add(
@@ -2427,7 +2429,8 @@ struct EngineTests {
         let b: [Substring] = ["Title", "", "First", "", "Second", "", "Third", "", "Status", "Input"]
         #expect(RowTranslation.measure(a, b, direction: 1) == .init(rows: 1..<8, distance: 1))
         #expect(RowTranslation.measure(b, a, direction: -1) == .init(rows: 1..<8, distance: -1))
-        #expect(RowTranslation.measure(b, a, direction: 1) == nil)
+        // The answer to a notch from before the finger turned round.
+        #expect(RowTranslation.measure(b, a, direction: 1) == .init(rows: 1..<8, distance: -1))
         #expect(RowTranslation.measure(a, a, direction: -1) == nil)
         var menu = a
         menu[3] = "selected"
