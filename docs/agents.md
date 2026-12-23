@@ -207,7 +207,7 @@ Claude Code loads **Moonship’s mod** as well, in Moonship’s terminals alone 
 
 Pi loads **Moonship’s extension** as well, one file in Pi’s own `extensions` folder, once you said yes. With it the chat of a Pi in a terminal goes back and undoes that, stays with Pi as a new conversation begins there, sends pictures as pictures, and shows how full the conversation is and what it cost. Outside Moonship’s terminals it does nothing. A Pi that ran before takes it once you type `/reload` in it; **Set Up…** in its chat does both. Without it the chat types what Pi has a command for, and going back is Pi’s own `/tree`.
 
-Moonship refreshes its skill and its extension when the app is updated. It leaves one alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
+Moonship refreshes its skill and its extension when the app is updated. It leaves one alone that you changed or took away. The mod is a folder of Moonship’s own and is always the one that came with the app. An agent that keeps skills in memory may need a new conversation.
 
 **Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way.
 
