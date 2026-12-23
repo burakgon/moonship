@@ -7,11 +7,13 @@ use super::{
     projects::{self, Projects},
 };
 use crate::{
+    models::Choice,
     projects::{NAME_USED, first_line},
     review::workspaces::Issue,
+    wire::{self, Reply, Request},
 };
 use desktop::window::View;
-use std::{collections::HashSet, sync::mpsc};
+use std::{collections::HashSet, sync::mpsc, time::Duration};
 
 /// What the computer answered: the first Terminal, and what it wants the
 /// user to know.
@@ -238,6 +240,16 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         true if chat || files.is_empty() => Some(order.words.clone()),
         true => Some(behind(&order.words, files)),
     };
+    let first_message = |made: &mut Made| {
+        if by_line && let Err(why) = super::first_message::send(connection, made.terminal, &order.words, &order.files) {
+            made.warning = Some(format!("The first message did not reach the chat: {why}"));
+        }
+    };
+    if order.source.temp {
+        let mut made = Made { terminal: tab(connection, order, task)?, warning: None };
+        first_message(&mut made);
+        return Ok(made);
+    }
     // A name written under Options is the name, never another (0.31).
     let names: Vec<_> = if !order.name.trim().is_empty() {
         vec![order.name.trim().to_owned()]
@@ -278,9 +290,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         match projects::request(connection, &args) {
             Ok(body) => {
                 let mut made = read(&body).ok_or_else(|| Issue::Check.message().to_owned())?;
-                if by_line && let Err(why) = super::first_message::send(connection, made.terminal, &order.words, &order.files) {
-                    made.warning = Some(format!("The first message did not reach the chat: {why}"));
-                }
+                first_message(&mut made);
                 return Ok(made);
             }
             Err(why) if why == NAME_USED || why == Issue::Conflict.message() => reason = why,
@@ -288,6 +298,45 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         }
     }
     Err(reason)
+}
+
+/// Work in a temp project is a tab of it: nothing shares its folder before
+/// it is kept, so there is no row to make for it. Words that nobody is told
+/// name the tab.
+fn tab(connection: &Connection, order: &Order, task: Option<String>) -> Result<u32, String> {
+    let (_, folder, _) = order.source.own();
+    let (shell, _, env) = connection.shell(&crate::settings::current());
+    let argv = if order.agent.is_empty() { shell } else { told(order, task) };
+    let mut core = connection.stream(false).map_err(|_| connection.unreachable())?;
+    core.set_read_timeout(Some(OPENING)).map_err(|_| connection.unreachable())?;
+    let mut ask = |request: Request| {
+        wire::send(&mut core, &request.encode()).ok()?;
+        Reply::decode(&wire::receive(&mut core, wire::MAX_FRAME).ok()?)
+    };
+    match ask(Request::WorkspaceProgram { workspace: order.source.id.clone(), argv, cwd: folder.to_owned(), env }) {
+        Some(Reply::Opened { id }) => {
+            if !order.task && !order.words.trim().is_empty() {
+                let _ = ask(Request::Rename { id, name: first_line(&order.words) });
+            }
+            Ok(id)
+        }
+        Some(Reply::Failed { reason }) => Err(reason),
+        _ => Err(Issue::Check.message().to_owned()),
+    }
+}
+
+/// How long the Core may take to open a Terminal.
+const OPENING: Duration = Duration::from_secs(30);
+
+/// The words that open an agent with what it is to do: the profile's or the
+/// chat's own, the model and effort chosen for this start, and the first
+/// message.
+fn told(order: &Order, task: Option<String>) -> Vec<String> {
+    let none = order.default && order.choice.model.is_empty();
+    let mut argv = vec![order.agent.clone()];
+    argv.extend(crate::chat::told(&Choice { none, ..order.choice.clone() }));
+    argv.extend(task.into_iter().flat_map(|task| ["--first".to_owned(), task]));
+    argv
 }
 
 /// The words, and behind them the files' paths as a drop into a Terminal
