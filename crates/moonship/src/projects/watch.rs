@@ -394,14 +394,15 @@ const BY: &str = "Pull requests";
 /// watcher's own, `moonship chat give TERMINAL --by "Pull requests"`:
 /// through its chat or the one that follows its conversation now, as it
 /// finds them at this moment, after what goes on there and never into a
-/// turn under way. Nothing is ever typed into a Terminal: where there is
-/// no chat to give them to, it is not told. The program is started as a
+/// turn under way. The watcher itself types into no Terminal: where Claude
+/// Code or Pi goes on in one, the chat that follows it does. Where there
+/// is no chat to give them to, it is not told. The program is started as a
 /// part starts one, outside every Terminal, so that the name is its to say.
 fn tell(terminal: u32, text: &str) -> Told {
     // Why, as `give` said it where it did, in a sentence of its own.
     let refused = |why: &str| {
         Told::No(match why.trim() {
-            "" => format!("The agent was not told: Terminal {terminal} holds no chat Moonship can give words to, and nothing is typed into a Terminal by itself."),
+            "" => format!("The agent was not told: Terminal {terminal} holds no conversation Moonship can follow."),
             why => format!("The agent was not told. {why}"),
         })
     };

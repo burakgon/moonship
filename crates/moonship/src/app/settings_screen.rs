@@ -693,7 +693,7 @@ impl Row {
             Row::Folder => "The folder of a Terminal that belongs to no workspace.".into(),
             Row::Option => option_line(settings.option),
             Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
-            Row::Awake => format!("{} does not sleep while an agent works; with Always, also while a window or a phone is open on it.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
+            Row::Awake => awake_line(settings.awake),
             Row::AwakeScreen => "Off, the screen stays on too while it is kept awake.".into(),
             Row::Sidebar(at) if settings.sidebar_rows.get(usize::from(at)) == Some(&false) => "Hidden until you turn it on here.".into(),
             Row::Sidebar(at) => match NamedPage::ALL.get(usize::from(at))? {
@@ -716,7 +716,7 @@ impl Row {
             Row::Volume => "How loud a sound plays, Moonship's or your own.".into(),
             Row::Quiet if cfg!(target_os = "linux") => "From and to, such as 22:00-08:00: nothing sounds or comes up, and it is still counted. Empty for none.".into(),
             Row::Quiet => "From and to, such as 22:00-08:00: nothing sounds or comes up, and the Dock still counts. Empty for none.".into(),
-            Row::Merged => "Unless an agent there works, asks or failed. Nothing is ever archived or deleted by itself.".into(),
+            Row::Merged => "Unless an agent there works, asks or failed. This archives and deletes nothing.".into(),
             Row::After => after_line(settings.rings.done_after),
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
@@ -725,7 +725,7 @@ impl Row {
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
-            Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Skill => "Tells your agents how to use Moonship. The hook is for Claude Code and Codex.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
             Row::File => match settings::path() {
                 Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),
@@ -925,6 +925,18 @@ fn option_line(option: OptionKey) -> String {
         OptionKey::RightAlt => "The right Option is Alt; the left one types its characters.",
     };
     if cfg!(target_os = "linux") { line.replace("Option is Alt", "The Alt key is Alt").replace("Option types", "The Alt key types").replace("Option", "Alt") } else { line.to_owned() }
+}
+
+/// What a choice of Keep awake does, in a sentence. A closed lid sleeps
+/// whatever is chosen: only the sleep that comes by itself is held off.
+fn awake_line(awake: crate::settings::Awake) -> String {
+    use crate::settings::Awake;
+    let this = if cfg!(target_os = "linux") { "This computer" } else { "This Mac" };
+    match awake {
+        Awake::Agents => format!("{this} does not go to sleep by itself while an agent works, and for a minute after."),
+        Awake::Always => format!("{this} does not go to sleep by itself while an agent works, or a window or a phone is open on it, and for a minute after."),
+        Awake::Off => format!("{this} goes to sleep as it is set to, also while an agent works."),
+    }
 }
 
 /// What a choice of updates does, in a sentence.
@@ -3555,11 +3567,12 @@ impl Work {
 /// the setting's word (0.31).
 const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures Only"), ("everything", "Everything")];
 
-/// What each choice of "Tell the Agent" covers, in words; an agent typed in
-/// a Terminal is never typed to.
+/// What each choice of "Tell the Agent" covers, in words, and where it is
+/// said to an agent in its own program, which hears it too.
 fn pull_tell_about(level: &str) -> String {
     let covers = pull_tell_covers(level);
-    format!("{covers} Each pull request may choose otherwise, in its page's “…”. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
+    let own = " An agent in its own program hears it too, once it is free: Moonship types it there for Claude Code and Pi. One it cannot follow, such as OpenCode, shows “Hand to” instead.";
+    format!("{covers} Each pull request may choose otherwise, in its page's “…”.{}", if level == "off" { "" } else { own })
 }
 
 /// What a choice of "Tell the Agent" covers, in a sentence.

@@ -94,7 +94,7 @@ Press **+** beside the tabs. One card has a terminal, your conversations to resu
 
 Every agent has a row in the list, under its project and the computer it is on: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. What rests steps back. Fold a project, and its line still tells how many agents it has and whether one needs you. **⌘J** goes to the next one that waits, on whichever computer that is.
 
-Agents tell Moonship what they do themselves. It is never guessed from what a screen shows.
+Agents tell Moonship what they do themselves. One question is read from the screen: whether you trust a new folder, which an agent asks before it can tell anything.
 
 Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the head of the list keeps every notification of the computer, the same in every window. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
 
@@ -169,18 +169,20 @@ Chromium is part of Moonship. Click a link to `localhost`, or open a development
 
 ## Fast and small
 
-These measurements compare Moonship 0.1.5, before Chromium was included, with Ghostty and Terminal.app on the same Mac.<sup>[1](#measured)</sup>
+### Moonship 0.1.5, without the browser
+
+Measured beside Ghostty and Terminal.app on the same Mac, before Chromium was part of the app. Its size and memory are of that version alone: today’s app takes about 330 MiB on disk.<sup>[1](#measured)</sup>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
   <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.40 s, Ghostty 1.12, Terminal.app 2.63. Memory with one terminal: 56 MB, Ghostty 264, Terminal.app 59. With twenty: 58 MB, Ghostty 441, Terminal.app 345. At rest with twenty terminals: 0.002% of a core, Ghostty 0.31%, Terminal.app 0.003%. Size: 3.5 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
 </picture>
 
-And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own, [kind by kind below](#its-own-terminal-engine).
+And the engine underneath, by itself, was 1.3× to 2.5× as fast as Ghostty's own in 0.1.5, [kind by kind below](#its-own-terminal-engine).
 
 ### Its own terminal engine
 
-`vt` turns bytes into a screen: some 9,300 lines of Rust, written for Moonship, that forbid `unsafe` code. Given the same bytes as libghostty-vt, which is Ghostty's own engine released as a library, it is the faster on each of the nine kinds of output measured:<sup>[2](#engine)</sup>
+`vt` turns bytes into a screen: some 9,600 lines of Rust, written for Moonship, that forbid `unsafe` code. Given the same bytes as libghostty-vt, which is Ghostty's own engine released as a library, it was the faster on each of the nine kinds of output measured in 0.1.5:<sup>[2](#engine)</sup>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/engine-dark.png">
@@ -203,7 +205,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 - **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
 - **Your look.** Light, dark, slate and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it, and Settings finds any setting by the words you would use for it.
-- **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 300 MiB on disk.
+- **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 330 MiB on disk in all.
 
 ## Build it yourself
 

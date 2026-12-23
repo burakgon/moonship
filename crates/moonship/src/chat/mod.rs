@@ -1315,7 +1315,7 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
     if words.trim().is_empty() {
         return Given::Refused("There are no words to give.".into());
     }
-    let none = || Given::Refused(format!("Terminal {terminal} holds no chat Moonship can give words to. Open its agent as a chat to give it words: Claude Code, Codex, Antigravity and Pi can be given them in their own program too. Nothing is typed into a Terminal by itself."));
+    let none = || Given::Refused(format!("Terminal {terminal} holds no chat Moonship can give words to. Open its agent as a chat to give it words: Claude Code, Codex, Antigravity and Pi can be given them in their own program too."));
     let Ok(stream) = reach(terminal) else { return none() };
     let by: String = by.chars().filter(|c| !c.is_control()).take(80).collect();
     // A program's words, not the person's: they carry its name, and lift

@@ -582,7 +582,7 @@ impl Steps {
     pub fn about(self) -> &'static str {
         match self {
             Steps::Everything => "Every step the agent takes, folded as it goes.",
-            Steps::HideWorked => "Only steps that failed and what needs you.",
+            Steps::HideWorked => "Steps that went well fold into one line. What failed, runs or asks stays.",
             Steps::Messages => "Only what was asked and the answers.",
         }
     }

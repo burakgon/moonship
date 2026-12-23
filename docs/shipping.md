@@ -493,7 +493,9 @@ free. After five tells of comments alone in a row it stops by itself.
 What it tells by itself goes only through `moonship chat give`, under
 the name "Pull requests", to a Terminal that holds a chat, or an agent
 whose conversation Moonship follows, at that moment: after what goes on
-there, never into a turn under way. Nothing is typed into a Terminal.
+there, never into a turn under way. Where Claude Code or Pi goes on in a
+Terminal, it is typed at the prompt while the agent is in front, free, and
+nothing of yours stands there.
 The words begin with what changed, "Pull request #128: 1 check failed.",
 and the chat draws them as Moonship's, never as yours: under "Moonship ·
 Pull requests", folded to their first lines with **Show All**.
