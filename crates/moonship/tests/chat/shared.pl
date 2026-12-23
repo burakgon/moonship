@@ -7,10 +7,6 @@
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
 # or one that takes no settings for one conversation (codex-no-config).
-# Troubles of a server that was started again: codex-restores: it has open what it had; codex-unread: a conversation
-# that is no sub-agent's cannot be read; codex-reads-late, codex-turns-late: the seconds until it says what one is, or
-# which turns a sub-agent's has. codex-start-late: the seconds until a conversation is begun; codex-mute: how a
-# sub-agent's turn ended is told to nobody.
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
 # is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
@@ -20,6 +16,7 @@ use strict;
 use warnings;
 use Cwd;
 use Digest::SHA;
+use Fcntl 'LOCK_EX';
 use IO::Select;
 use IO::Socket::UNIX;
 use JSON::PP;
@@ -69,7 +66,11 @@ sub ms { int(Time::HiRes::time() * 1000) }
 # agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
 sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
-# At once, or, where a file in HOME says so, after that many seconds.
+# Troubles of a server that was started again, as files in HOME too: codex-restores: it has open what it had;
+# codex-unread: a conversation that is no sub-agent's cannot be read; codex-reads-late, codex-turns-late: the seconds
+# until it says what one is, or which turns a sub-agent's has. codex-start-late: the seconds until a conversation is
+# begun; codex-mute: how a sub-agent's turn ended is told to nobody.
+# At once, or after the seconds that such a file says.
 sub late { my ($name, $does) = @_; my $late = told($name, 0); return $late ? after($late, $does) : $does->() }
 # An id says when it was made.
 sub uuid { my $at = ms(); sprintf '%08x-%04x-71e3-adb7-%06x%06x', $at >> 16, $at & 0xffff, $$ % 0x1000000, ++$count }
@@ -236,8 +237,8 @@ sub acts {
         my ($turn, $item, $n, $more) = ($t->{turn}, started($t, { type => 'agentMessage', text => '' }), 0);
         $more = sub {
             return if ($t->{turn} // 0) != $turn || !$t->{open}{ $item->{id} };
-            # Told to end by the test, it ends by itself, done.
-            if (unlink "$home/stand-in-end") { done($t, $item); return ended($t, 'completed') }
+            # Told to end by the test, it ends by itself, done, and not before it said a word.
+            if ($n && unlink "$home/stand-in-end") { done($t, $item); return ended($t, 'completed') }
             grows($t, $item, 'word' . $n++ . ' '); after(0.02, $more);
         };
         return $more->();
@@ -469,6 +470,9 @@ sub kept {
 }
 sub serve {
     if (-e "$ENV{HOME}/codex-old") { print STDERR "error: unrecognized subcommand 'daemon'\n\nUsage: codex app-server [OPTIONS]\n"; exit 2 }
+    # One start at a time, as Codex's: of two chats that see their server gone, the second finds it there again.
+    open my $lock, '>', "$ENV{HOME}/codex-server.lock" or die "no lock: $!";
+    flock $lock, LOCK_EX;
     if (reached()) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
     if (-e "$ENV{HOME}/codex-down") { print STDERR "Error: the app server did not become ready\n"; exit 1 }
     # One whose server takes its time to come (codex-slow).
@@ -482,6 +486,7 @@ sub serve {
         exit 0;
     }
     POSIX::setsid();
+    close $lock;
     open STDIN, '<', '/dev/null';
     open STDOUT, '>', '/dev/null';
     open STDERR, '>', '/dev/null';

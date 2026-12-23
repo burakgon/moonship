@@ -115,7 +115,8 @@ fn a_sub_agent_over_acp_is_stopped_alone_where_the_agent_lets_it() {
 /// of `client`: its step, and all that was told until then.
 fn helped(client: &mut Client) -> (String, String) {
     send(client, "spawn slow words");
-    let begun = client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""background":1"#)).join("\n");
+    // Codex may say that it rests a moment before it says how the turn ended.
+    let begun = client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""background":1"#) && !l.contains(r#""turn":{"#)).join("\n");
     let step = begun.lines().rfind(|l| l.contains(r#""title":"Asking a sub-agent""#)).unwrap_or_else(|| panic!("no sub-agent: {begun}"));
     assert!(step.contains(r#""verb":"agent","title":"Asking a sub-agent","what":"slow words","state":"doing""#), "{step}");
     assert!(step.contains(r#""background":true"#) && step.contains(r#""stop":true"#), "{step}");
@@ -134,6 +135,16 @@ fn waits_until(there: impl Fn() -> bool) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Codex's server is cut off, once it wrote down what it told: the stand-in
+/// does so a moment later, and one started again has nothing else.
+fn server_dies(ms: &Moonship) {
+    let kept = ms.dir.join("home/.codex/stand-in-threads.json");
+    let written = || std::fs::metadata(&kept).and_then(|file| file.modified()).ok();
+    let told = written();
+    waits_until(|| written() != told);
+    Command::new("kill").args(["-9", &server(ms)]).status().unwrap();
 }
 
 /// What the sub-agents of the stand-in say, they stop saying.
@@ -282,7 +293,7 @@ fn a_chat_opened_again_shows_the_sub_agent_that_works_and_says_when_its_server_w
         if left {
             assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
         }
-        Command::new("kill").args(["-9", &server(&ms)]).status().unwrap();
+        server_dies(&ms);
         let ended = ends(&mut client, &step, "failed");
         assert!(item(&ended, &step).unwrap().contains(r#""out":"Codex’s server stopped in the middle of this turn.""#), "{ended}");
         client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
@@ -304,7 +315,7 @@ fn a_sub_agent_whose_server_went_is_over_whatever_that_does_not_answer_as_it_is_
     for (trouble, how) in [("codex-unread", ""), ("codex-reads-late", "3"), ("codex-turns-late", "3")] {
         let (step, _) = helped(&mut client);
         doors::told(&ms, trouble, how);
-        Command::new("kill").args(["-9", &server(&ms)]).status().unwrap();
+        server_dies(&ms);
         let ended = ends(&mut client, &step, "failed");
         assert!(item(&ended, &step).unwrap().contains(r#""out":"Codex’s server stopped in the middle of this turn.""#), "{trouble}: {ended}");
         client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
