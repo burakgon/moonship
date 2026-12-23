@@ -1346,6 +1346,18 @@ pub(super) mod tests {
         talk.allow("no");
         let (again, _, words) = gave(talk).unwrap();
         assert!(again != key && words == format!("{READ}\n\nAnd be quick."));
+        // Given again, nothing says any more that it was not taken, but
+        // something else that is said stays.
+        for (said, stays) in [(None, ""), (Some("photo.jpg could not be read."), "photo.jpg could not be read.")] {
+            let (key, ..) = gave(talk).unwrap();
+            hears(talk, &[refused(&key, "The Terminal did not take the answer.")]);
+            talk.composer.set("");
+            if let Some(said) = said {
+                talk.composer.warning = Some(said.to_owned());
+            }
+            talk.allow("no");
+            assert_eq!(holds(talk), (vec![("Twice.", "waits")], "", stays));
+        }
     }
 
     /// The connection goes as the answer does: nothing is decided until it is
@@ -1519,6 +1531,21 @@ pub(super) mod tests {
         talk.note_written(true);
         talk.allow("no");
         assert!(gave(talk).unwrap().2.ends_with("Not this."));
+
+        // One each in two windows may be too much together: that is said over
+        // the field, and no more once an answer goes without one of them.
+        let _folder = Folder::new("long-both");
+        let (talk, other) = (&mut chat(), &mut chat());
+        types(talk, 3, &long);
+        types(other, 4, &long);
+        assert!(talk.keep_note() && other.keep_note());
+        talk.allow("no");
+        assert!(gave(talk).is_none());
+        assert_eq!(talk.composer.warning.as_deref(), Some(line_notes::TOO_LONG));
+        let id = talk.plans.notes[0].id;
+        talk.note_press(&Spot::Card(id, Press::Remove));
+        talk.allow("no");
+        assert!(gave(talk).is_some() && talk.composer.warning.is_none());
     }
 
     /// Left with Escape, what was typed is there again for the same lines;

@@ -251,6 +251,8 @@ pub struct Talk {
     pub(super) asking: Option<super::asking::Asking>,
     /// When a card was last answered here.
     pub(super) answer_sent: Option<Instant>,
+    /// Why the answer before did not go, as it is said over the field.
+    pub(super) not_taken: Option<String>,
     pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
     pub(super) card_hover: Option<super::asking::Pick>,
     pub(super) card_pressed: Option<(Option<String>, super::asking::Pick)>,
@@ -458,6 +460,7 @@ impl Talk {
             typed: None,
             asking: None,
             answer_sent: None,
+            not_taken: None,
             card_hits: vec![],
             card_hover: None,
             card_pressed: None,

@@ -365,6 +365,7 @@ impl Talk {
         if request.get("answers").is_some() {
             return self.not_answered(ask, why);
         }
+        self.not_taken = Some(why.clone());
         self.composer.warning = Some(why);
         // Never dropped: after what stands in the field, if anything. Notes
         // whose plan the chat left since come with them, all as it went.
@@ -488,6 +489,7 @@ impl Talk {
         let with_notes = match self.answer_words(&plan, &words) {
             Ok(words) => words,
             Err(why) => {
+                self.not_taken = Some(why.to_owned());
                 self.composer.warning = Some(why.to_owned());
                 return;
             }
@@ -497,6 +499,9 @@ impl Talk {
             request.set("words", with_notes);
         }
         self.answer_sent = Some(Instant::now());
+        // Why the one before did not go is over.
+        let why = self.not_taken.take();
+        self.composer.warning.take_if(|said| why.as_ref() == Some(said));
         let key = self.ask(request);
         if !words.is_empty() {
             self.keep_sent(key, J::obj().with("text", words));
