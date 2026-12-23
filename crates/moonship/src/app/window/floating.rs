@@ -233,7 +233,10 @@ impl Viewer {
     }
 
     /// Says for a moment that something could not be done, and why.
+    /// The same said again stands once, from now.
     pub(super) fn toast_failed(&mut self, view: View, words: impl Into<String>) {
+        let words = words.into();
+        self.floating.toasts.retain(|shown| !shown.failed || shown.words != words);
         self.toast(view, Some(Icon::Problem), words, None);
         if let Some(shown) = self.floating.toasts.last_mut() {
             shown.failed = true;

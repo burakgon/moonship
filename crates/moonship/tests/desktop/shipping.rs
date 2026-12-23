@@ -1576,6 +1576,28 @@ fn atlas(host: &Client) -> String {
     shell_in(host, &folder)
 }
 
+/// A command of a file's alone says so with a diff in front, which has
+/// nothing for it; one the diff has does not.
+#[test]
+fn a_files_command_with_a_diff_in_front_says_to_open_a_file() {
+    let mut ship = Ship::with(|_, folder| std::fs::write(folder.join("README.md"), "orbit\n").unwrap());
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, " M README.md +1 −1\n");
+    // The words of the newest notice.
+    let said = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("toast ")).last().map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned());
+    ship.app.ask("command 327");
+    ship.app.still();
+    assert_eq!(said(&mut ship.app), None, "{}", ship.app.scene());
+    for command in [322, 323, 326, 329, 330] {
+        // Another notice first, so that each command is seen to say its own.
+        ship.app.ask("command 24");
+        until(|| said(&mut ship.app).as_deref() == Some("No agent waits."));
+        ship.app.ask(&format!("command {command}"));
+        until(|| said(&mut ship.app).as_deref() == Some("Open a file first."));
+        assert!(ship.app.scene().contains(" M README.md +1 −1\n"), "{command}: {}", ship.app.scene());
+    }
+}
+
 /// A diff page is its workspace's: with another workspace in front, its
 /// files are never shown under that one's name, and come back with their
 /// own workspace (0.31).

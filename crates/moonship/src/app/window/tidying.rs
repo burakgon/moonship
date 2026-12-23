@@ -82,6 +82,10 @@ fn web_link(link: &str) -> bool {
     matches!(scheme.as_deref(), Some("http" | "https")) && !link.contains(char::is_whitespace)
 }
 
+/// Why Archive leaves an agent in a project's own folder where it is: its
+/// row is no workspace's.
+const NOT_ARCHIVED: &str = "Only a workspace on a branch can be archived.";
+
 /// What is said of the rows that stayed because their agent asks: why, for
 /// one pressed alone; how many, of several.
 fn stayed_words(stayed: usize, of: usize) -> String {
@@ -227,8 +231,9 @@ impl Viewer {
         let mut asks = Vec::new();
         let mut undo = Vec::new();
         let mut named = Vec::new();
-        // Rows whose agent asks are not put out of sight: they stay.
-        let mut stayed = 0;
+        // Rows whose agent asks are not put out of sight: they stay. An
+        // agent in a project's own folder is no workspace to archive.
+        let (mut stayed, mut unfit) = (0, false);
         for (computer, row) in &rows {
             let Some(route) = self.route_of(computer) else { continue };
             if matches!(how, How::Done | How::Archive) && bar.asks(computer, row) {
@@ -246,7 +251,10 @@ impl Viewer {
                     let word = muted_row.word();
                     (vec!["mute".into(), word.clone(), if on { "on" } else { "off" }.into()], vec!["mute".into(), word, if on { "off" } else { "on" }.into()])
                 }
-                How::Archive if !matches!(row, Row::Workspace(_)) => continue,
+                How::Archive if !matches!(row, Row::Workspace(_)) => {
+                    unfit = true;
+                    continue;
+                }
                 _ => {
                     let to = match how {
                         How::Done => vec!["done".into(), word.clone(), "person".into()],
@@ -272,6 +280,8 @@ impl Viewer {
         if asks.is_empty() {
             if stayed > 0 {
                 self.toast_failed(view, stayed_words(stayed, rows.len()));
+            } else if unfit {
+                self.toast_failed(view, NOT_ARCHIVED);
             }
             return;
         }
@@ -289,7 +299,8 @@ impl Viewer {
             How::Mute(false) => format!("Unmuted {who}"),
             How::SnoozeMenu | How::SnoozeUntil => String::new(),
         };
-        let words = if stayed > 0 { format!("{words}. {}", stayed_words(stayed, rows.len())) } else { words };
+        let stayed = (stayed > 0).then(|| stayed_words(stayed, rows.len()));
+        let words = stayed.into_iter().chain(unfit.then(|| NOT_ARCHIVED.to_owned())).fold(words, |words, more| format!("{}. {more}", words.trim_end_matches('.')));
         self.tidying.sending.push(tidy::send(asks, view.waker()));
         if let Some(bar) = &mut self.bar {
             bar.let_go();

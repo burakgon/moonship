@@ -25,8 +25,9 @@ impl Viewer {
             let id = bar.selection()?;
             Some((id, self.talks.forms(&self.connection, bar, id)?))
         });
-        if let Some((id, chat)) = shown {
-            self.show_form(view, id, !chat);
+        match shown {
+            Some((id, chat)) => self.show_form(view, id, !chat),
+            None => self.does_not_fit(view, Command::SwitchForm),
         }
     }
 

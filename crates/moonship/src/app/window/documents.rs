@@ -608,7 +608,10 @@ impl Viewer {
         // history is never emptied out of sight.
         let covered = bar.file_replaces_terminal()
             || command == Some(Command::ClearScrollback) && self.tool_in_front();
-        if covered && command.is_some_and(|c| c.reach() == Reach::Behind) {
+        if covered && let Some(behind) = command.filter(|c| c.reach() == Reach::Behind) {
+            if matches!(behind, Command::PreviousMessage | Command::NextMessage) {
+                self.does_not_fit(view, behind);
+            }
             return true;
         }
         if self.blocking_dialog() {
@@ -628,7 +631,11 @@ impl Viewer {
                 _ => command.reach(),
             };
             if reach == Reach::Document {
-                return false;
+                let unfit = self.changes.is_some() && Self::only_of_a_file(command);
+                if unfit {
+                    self.does_not_fit(view, command);
+                }
+                return unfit;
             }
             if matches!(event, Event::Key(_)) {
                 self.handle(view, Event::Command(command as isize));

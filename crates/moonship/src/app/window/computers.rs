@@ -932,8 +932,9 @@ impl Viewer {
                 let p = self.fleet.others.get(name).filter(|p| p.ready())?;
                 next(&p.connection, &p.bar)
             });
-        if let Some((_, route, id)) = current.into_iter().chain(others).min_by_key(|e| e.0) {
-            self.visit_terminal(view, &route, id);
+        match current.into_iter().chain(others).min_by_key(|e| e.0) {
+            Some((_, route, id)) => self.visit_terminal(view, &route, id),
+            None => self.does_not_fit(view, Command::ShowWaitingAgent),
         }
     }
 

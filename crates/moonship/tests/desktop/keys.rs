@@ -32,6 +32,33 @@ fn window(host: &Client) -> App {
     app
 }
 
+/// A command that nothing in front is for says in one sentence what it
+/// needs. It did nothing, and said nothing.
+#[test]
+fn a_command_that_nothing_in_front_is_for_says_what_it_needs() {
+    let host = Client::new();
+    let mut app = window(&host);
+    let file = [322, 323, 326, 327, 328, 329, 330, 331].map(|command| (command, "Open a file first."));
+    let chat = [180, 181, 182].map(|command| (command, "Show a chat first."));
+    let others = [(82, "This Terminal has no chat to show."), (24, "No agent waits."), (45, "There is nothing to go back to."), (46, "There is nothing to go forward to.")];
+    let said = |app: &mut App| -> Vec<String> {
+        let scene = app.scene();
+        scene.lines().filter(|line| line.starts_with("toast ")).map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned()).collect()
+    };
+    for (command, says) in file.into_iter().chain(chat).chain(others) {
+        // Another notice first, so that each command is seen to say its own.
+        app.ask("command 302");
+        until(|| said(&mut app).last().is_some_and(|last| last.starts_with("Choose a workspace ")));
+        app.ask(&format!("command {command}"));
+        // The same said again stands once.
+        until(|| said(&mut app).last().is_some_and(|last| last == says));
+        assert_eq!(said(&mut app).iter().filter(|words| *words == says).count(), 1, "{command}: {}", app.scene());
+        // It is a sentence and no more: what was in front keeps the keys.
+        app.ask(&format!("commit {command}-"));
+        until(|| host.ok(&["read", "1"]).contains(&format!("{command}-")));
+    }
+}
+
 #[test]
 fn a_search_on_the_shortcuts_page_finds_a_places_keys_and_opens_its_fold() {
     let host = Client::new();

@@ -572,6 +572,21 @@ fn a_row_says_what_a_shell_was_named_and_else_where_it_is() {
     }
 }
 
+/// Archive is a workspace's: on an agent in the project's own folder, whose
+/// row stays, it says so. It did nothing without a word.
+#[test]
+fn archive_on_an_agent_in_the_projects_own_folder_says_what_can_be_archived() {
+    let host = Client::new();
+    github_fixture(&host);
+    let agent = agent_in(&host, "Orbit", &[("idle", "Ready", "Second look")]);
+    host.ok(&["focus", &agent]);
+    let mut app = window(&host, "1280 800");
+    agent_reads(&mut app, &format!("local.{agent}"), "quiet front now Second look | Ready");
+    app.ask("command 302");
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains(" Only a workspace on a branch can be archived.")));
+    assert!(rows(&mut app).contains(&"Orbit".to_owned()), "{}", app.scene());
+}
+
 /// A project's row has one considered menu (0.31): no line twice, Pin and
 /// Archive together as its page's "…" has them, Remove from Moonship…; an
 /// archived project, shown again, offers Unarchive.

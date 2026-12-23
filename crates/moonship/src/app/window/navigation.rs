@@ -49,8 +49,9 @@ impl Viewer {
             if let Some(key) = spot.document {
                 self.show_document(view,key);
             }
-            break;
+            return;
         }
+        self.does_not_fit(view, if by < 0 { Command::NavigateBack } else { Command::NavigateForward });
     }
 
     pub(super) fn main_workspace(&self) -> Rect {

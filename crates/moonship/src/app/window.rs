@@ -70,6 +70,7 @@ mod sent_notes;
 mod forward;
 mod phones;
 mod temp;
+mod unfit;
 mod page_split;
 mod project_flags;
 mod row_menu;
@@ -2211,8 +2212,6 @@ impl Viewer {
                         Command::NewTabCard => self.open_agent_picker(view),
                         Command::ScheduledTasks => self.open_tasks_page(view, None),
                         Command::NewScheduledTask => self.open_tasks_page(view, Some(Default::default())),
-                        // A chat's own: nothing where none is in front.
-                        Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
                         Command::Shortcuts => self.open_shortcuts(view, false),
                         Command::MarkDone
@@ -2227,15 +2226,19 @@ impl Viewer {
                         Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders => {
                             self.tree_command(view, command);
                         }
-                        // Of a file in front, which has them before: none is.
+                        // Of a file or a chat in front, which has them before:
+                        // none is.
                         Command::GoToLine
                         | Command::FindAndReplace
                         | Command::BlameLine
                         | Command::NextChange
                         | Command::PreviousChange
-                        | Command::GoToSymbol => {}
-                        Command::AddNote => {}
-                        Command::WordWrap => {}
+                        | Command::GoToSymbol
+                        | Command::AddNote
+                        | Command::WordWrap
+                        | Command::PreviousMessage
+                        | Command::NextMessage
+                        | Command::AboutConversation => self.does_not_fit(view, command),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),

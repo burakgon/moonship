@@ -251,7 +251,10 @@ impl Viewer {
                     // page stays, with what is written in it, and nothing
                     // goes to the Terminal behind it.
                     Some(command) if command.reach() == Reach::Document => {
-                        let _ = page.files_command(view, event, room, self.glyphs.scale, &self.theme);
+                        let took = page.files_command(view, event, room, self.glyphs.scale, &self.theme);
+                        if !took || Self::only_of_a_file(command) {
+                            self.does_not_fit(view, command);
+                        }
                     }
                     // What changes the window (the sidebar, a split's size)
                     // leaves the page where it is.

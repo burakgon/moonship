@@ -1,0 +1,46 @@
+//! A command of the menu bar, of a key or of Search that finds nothing in
+//! front it could be for: one short sentence says what it needs, and
+//! nothing else happens. What is in front stays there, with its keys.
+use super::*;
+
+impl Viewer {
+    pub(super) fn does_not_fit(&mut self, view: View, command: Command) {
+        // A chat in front answers its own commands, once it has opened.
+        let opening = self.bar.as_ref().is_some_and(|bar| !bar.file_replaces_terminal() && self.talks.typing(&self.connection, bar));
+        let why = match command {
+            Command::PreviousMessage | Command::NextMessage | Command::AboutConversation if opening => "This chat is still opening.",
+            Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => "Show a chat first.",
+            Command::GoToLine
+            | Command::FindAndReplace
+            | Command::BlameLine
+            | Command::NextChange
+            | Command::PreviousChange
+            | Command::GoToSymbol
+            | Command::AddNote
+            | Command::WordWrap => "Open a file first.",
+            Command::ShowWaitingAgent => "No agent waits.",
+            Command::NavigateBack => "There is nothing to go back to.",
+            Command::NavigateForward => "There is nothing to go forward to.",
+            Command::SwitchForm => self.one_form(),
+            _ => return,
+        };
+        self.toast_failed(view, why);
+    }
+
+    /// Why what is in front shows in one form alone.
+    fn one_form(&self) -> &'static str {
+        let Some(bar) = &self.bar else { return "Show a chat first." };
+        match bar.selection() {
+            None => "Show a chat first.",
+            Some(id) if bar.chat_of(id).is_none() => "This Terminal has no chat to show.",
+            Some(id) if self.talks.state(&self.connection, id).is_none_or(|(agent, _)| agent.is_empty()) => "This chat is still opening.",
+            Some(_) => "This agent works only as a chat.",
+        }
+    }
+
+    /// Whether a command is a file's alone: a review and a pull request's
+    /// page, which take the others of a document, have nothing for it.
+    pub(super) fn only_of_a_file(command: Command) -> bool {
+        matches!(command, Command::GoToLine | Command::FindAndReplace | Command::BlameLine | Command::GoToSymbol | Command::AddNote)
+    }
+}
