@@ -124,6 +124,8 @@ final class StartDraft {
     private(set) var asked = 0
     /// The branches of the project, as last read.
     var branches: Branches?
+    /// Whose commands go without the project's variables, as last read.
+    var withheld: Withheld?
     /// What the choices over the field last said.
     var choices: StartChoices?
     /// What the project starts with where nothing is chosen, as the page
@@ -148,6 +150,15 @@ final class StartDraft {
         /// names a new branch; nil until the computer has told.
         var changed: Int?
         var naming: BranchNaming?
+    }
+
+    /// The accounts whose agent's commands go without a project's variables
+    /// in its Terminal, as the computer told: none where the project has no
+    /// variables, or its computer says nothing of them.
+    struct Withheld {
+        let computer: UUID
+        let root: String
+        let from: [String]
     }
 
     /// What a project starts with where nothing is chosen: its defaults and
@@ -1009,6 +1020,13 @@ struct StartNow {
     /// until one is chosen for it.
     var choice: ModelSelection { (draft.agent == agent ? draft.model : nil) ?? own }
     var own: ModelSelection { profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection() }
+    /// The commands of its agent go without the project's variables as it
+    /// starts here, and would have them in a chat. A Codex told an effort
+    /// runs them by itself, and has them.
+    var withheld: Bool {
+        guard canChat, !chat, choice.effort.isEmpty, let profile, let told = draft.withheld else { return false }
+        return told.computer == computer?.id && told.root == source?.root && told.from.contains(profile.id)
+    }
     /// Someone is at work in the project's own folder.
     var busy: Bool {
         guard let computer, let source else { return false }

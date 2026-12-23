@@ -84,6 +84,8 @@ struct NetLine: View {
         case limited
         /// Something did not get through.
         case failed
+        /// Nothing is wrong: it is to be known of what runs in a Terminal.
+        case terminal
     }
 
     let state: State
@@ -171,6 +173,9 @@ struct NetLine: View {
             StatusGlyph(state: .limit, size: 18 * grown).accessibilityHidden(true)
         case .failed:
             StatusGlyph(state: .failed, size: 18 * grown).accessibilityHidden(true)
+        case .terminal:
+            Image(systemName: "apple.terminal").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         }
     }
 }

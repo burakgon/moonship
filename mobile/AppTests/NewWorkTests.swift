@@ -7,17 +7,20 @@ import Testing
 
 /// New work: what is written for it is never lost, and what it opens with.
 @MainActor @Suite(.serialized) struct NewWorkRules {
-    func list(_ rows: [String], more: String = "", named: Bool = true) throws -> ProjectCatalog {
+    func list(
+        _ rows: [String], more: String = "", named: Bool = true, chats: [String] = ["claude"]
+    ) throws -> ProjectCatalog {
         let profiles = [
             #"{"id":"claude","agent":"claude","title":"Claude Code"}"#,
             #"{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","fallback":"claude"}"#,
             #"{"id":"codex","agent":"codex","title":"Codex"}"#,
         ]
+        let chats = chats.map { #""\#($0)""# }.joined(separator: ",")
         return try ProjectCatalog(
             reading: Data(
                 #"""
                 {"version":1,"workspaces":[\#(rows.joined(separator: ","))],"agents":["claude","codex"],
-                "workspaceTasks":true,"taskAgents":["claude","codex"],"chatAgents":["claude"],"sharedWorkspaces":\#(named),
+                "workspaceTasks":true,"taskAgents":["claude","codex"],"chatAgents":[\#(chats)],"sharedWorkspaces":\#(named),
                 "profiles":[\#(profiles.joined(separator: ","))]\#(more)}
                 """#.utf8))
     }
@@ -42,13 +45,13 @@ import Testing
         return (fleet, host)
     }
 
-    func rows(more: String = "") throws -> ProjectCatalog {
+    func rows(more: String = "", chats: [String] = ["claude"]) throws -> ProjectCatalog {
         try list(
             [
                 row("orbit", root: "/w/orbit", branch: "main"),
                 row("retry", root: "/w/orbit", folder: "/w/trees/retry", branch: "topic"),
                 row("notes", root: "/w/notes", git: false),
-            ], more: more)
+            ], more: more, chats: chats)
     }
 
     func item(_ id: String, on host: Computer) throws -> ProjectWorkspace {
@@ -2130,6 +2133,40 @@ import Testing
         #expect(StartNow(fleet).claim(slow: false) == .sent)
         host.state = .stopped("No route.")
         #expect(StartNow(fleet).claim(slow: false) == .net)
+    }
+
+    /// Codex's commands go without the project's variables in a Terminal:
+    /// the plane says it of the accounts and the project its computer told,
+    /// where a chat could be chosen, after a plan that is used up.
+    @Test func thePlaneSaysThatCodexGoesWithoutTheVariablesInATerminal() throws {
+        let (fleet, host) = try window()
+        let draft = fleet.startDraft
+        fleet.startWork(on: host, in: try item("orbit", on: host))
+        draft.choose(agent: "codex")
+        draft.chat = false
+        draft.withheld = .init(computer: host.id, root: "/w/orbit", from: ["codex"])
+        // Its Codex can be no chat: nothing is said of one.
+        #expect(StartNow(fleet).claim(slow: false) == nil)
+        host.projects.take(try rows(chats: ["claude", "codex"]), on: host)
+        #expect(StartNow(fleet).claim(slow: false) == .withheld)
+        draft.chat = true
+        #expect(StartNow(fleet).claim(slow: false) == nil)
+        draft.chat = false
+        // Told an effort, it runs them by itself.
+        draft.model = ModelSelection(id: "gpt-6", effort: "high")
+        #expect(StartNow(fleet).claim(slow: false) == nil)
+        draft.model = ModelSelection(id: "gpt-6")
+        #expect(StartNow(fleet).claim(slow: false) == .withheld)
+        host.plans["codex"] = PlanReading(
+            json: #"{"read":1,"windows":[{"kind":"five_hours","scope":"","used":100,"resets":\#(host.clockNow + 3600)}],"show":0}"#)
+        guard case .spent? = StartNow(fleet).claim(slow: false) else { return #expect(Bool(false), "used up") }
+        host.plans["codex"] = nil
+        draft.choose(agent: "claude")
+        #expect(!StartNow(fleet).chat && StartNow(fleet).claim(slow: false) == nil)
+        draft.choose(agent: "codex")
+        #expect(StartNow(fleet).claim(slow: false) == .withheld)
+        draft.choose(try item("notes", on: host), on: host.id)
+        #expect(StartNow(fleet).agent == "codex" && StartNow(fleet).claim(slow: false) == nil)
     }
 
     // MARK: The page

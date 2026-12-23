@@ -358,8 +358,9 @@ extension NewWorkRules {
         #expect(only.left == nil && only.chat == nil && only.agent == String(localized: "Terminal Only"))
     }
 
-    /// The page asks how a branch is named and how many files are changed,
-    /// and counts again once nobody is at work there any more.
+    /// The page asks how a branch is named, whose commands go without the
+    /// project's variables and how many files are changed, and counts again
+    /// once nobody is at work there any more.
     @Test func thePageCountsTheFilesAndAgainOnceNobodyIsAtWork() async throws {
         var changed = 3
         let orbit = row("orbit", root: "/w/orbit", branch: "main", terminals: [1])
@@ -370,7 +371,9 @@ extension NewWorkRules {
                 "taskAgents":["claude","codex"],"sharedWorkspaces":true,"lastStart":{"profile":"claude","place":"folder"}}
                 """#
             },
-            "settings": { _ in #"{"version":1,"branch":"work/{name}","user":"ada","variables":{"KEY":"secret"}}"# },
+            "settings": { _ in
+                #"{"version":1,"branch":"work/{name}","user":"ada","variables":{"KEY":"secret"},"withheldFrom":["codex"]}"#
+            },
             "bases": { _ in #"{"version":1,"changed":\#(changed)}"# },
         ])
         let host = computer.host
@@ -383,6 +386,8 @@ extension NewWorkRules {
         try await computer.until { StartNow(fleet).branches?.changed == 3 && StartNow(fleet).branches?.naming != nil }
         #expect(computer.asked("bases") == [["bases", "orbit"]] && computer.asked("settings") == [["settings", "/w/orbit"]])
         #expect(StartNow(fleet).branch(for: "Fix it") == "work/fix-it")
+        let withheld = try #require(fleet.startDraft.withheld)
+        #expect(withheld.computer == host.id && withheld.root == "/w/orbit" && withheld.from == ["codex"])
         #expect(StartNow(fleet).halves.first?.says == .words(PlaceWords.folder(.branch("main"), changed: 3)))
         agent(1, on: host)
         try await computer.until { StartNow(fleet).busy }

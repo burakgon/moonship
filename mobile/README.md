@@ -148,8 +148,10 @@ another branch. Beside the agent, whose menu holds its profiles, the model
 and the effort, stand **Chat** and **Terminal**. The page opens with the
 project's default agent and place, else the computer's, else in the folder;
 the computer has them in Settings › Projects. Where a plan is used up, the
-page says which account starts instead, and that one does. With Terminal
-Only you need no words: a tab opens in the folder.
+page says which account starts instead, and that one does. Where Codex would
+open in its Terminal and its commands go without the project's variables, it
+says that too. With Terminal Only you need no words: a tab opens in the
+folder.
 
 What you sent stays in sight until the work is ready, then the app goes into
 it; leave the page, and its row in the list says Starting… A start that

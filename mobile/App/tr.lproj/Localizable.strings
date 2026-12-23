@@ -1939,6 +1939,7 @@
 "Name it, or just start" = "Ad verin ya da hemen başlatın";
 "%@’s plan is used up until %@. %@ starts instead." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir. Yerine %3$@ başlar.";
 "%@’s plan is used up. %@ starts instead." = "%1$@ hesabının planı doldu. Yerine %2$@ başlar.";
+"Codex’s commands in a Terminal go without this project’s variables. In a chat they have them." = "Codex’in Terminal’de çalıştırdığı komutlar bu projenin değişkenlerini almaz. Sohbette alır.";
 "%@’s plan is used up until %@." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir.";
 "%@’s plan is used up." = "%@ hesabının planı doldu.";
 /* A sentence, and an arrow that stays with its last word */

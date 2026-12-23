@@ -225,7 +225,7 @@ private struct StartReads: ViewModifier {
                 if !Task.isCancelled { slow = true }
             }
             .task(id: Asking(now, of: now.source?.id.key)) { await readBranches() }
-            .task(id: Asking(now, of: started)) { await readNaming() }
+            .task(id: Asking(now, of: now.git ? started : now.source?.id.key)) { await readSettings() }
             .task(id: Counting(asking: Asking(now, of: started), busy: now.busy)) { await countChanges() }
             .task(id: Asking(now)) {
                 guard now.known, let computer = now.computer else { return }
@@ -260,15 +260,23 @@ private struct StartReads: ViewModifier {
             naming: before?.naming)
     }
 
-    /// How the computer names a new branch after what is written.
-    private func readNaming() async {
-        guard started != nil, let computer = now.computer, computer.canInteract, let source = now.source else { return }
+    /// How the computer names a new branch after what is written, and whose
+    /// commands go without the project's variables.
+    private func readSettings() async {
+        let branches = started != nil
+        guard branches || !now.git, let computer = now.computer, computer.canInteract, let source = now.source else {
+            return
+        }
         let answer = await computer.projectAnswer(["settings", source.root])
         guard !Task.isCancelled else { return }
+        let draft = fleet.startDraft
         switch answer {
-        case .success(let settings): fleet.startDraft.branches?.naming = BranchNaming(settings: settings)
+        case .success(let settings):
+            if branches { draft.branches?.naming = BranchNaming(settings: settings) }
+            draft.withheld = .init(
+                computer: computer.id, root: source.root, from: settings["withheldFrom"]?.strings ?? [])
         // A computer of before these settings names every branch alike.
-        case .failure(let refusal): if !refusal.unanswered { fleet.startDraft.branches?.naming = .usual }
+        case .failure(let refusal): if branches, !refusal.unanswered { draft.branches?.naming = .usual }
         }
     }
 
@@ -594,6 +602,8 @@ enum StartClaim: Equatable {
     case missing(String)
     /// The agent's plan is used up.
     case spent(String)
+    /// The agent's commands go without the project's variables.
+    case withheld
     /// The agent is signed out there.
     case out(String)
 
@@ -619,12 +629,15 @@ extension StartNow {
         if let problem = draft.problem { return .failed(problem) }
         if let stays { return .stays(stays) }
         if !draft.missing.isEmpty { return .missing(KeptFile.gone(draft.missing)) }
-        guard let profile, let plan = computer.plans[profile.id] else { return nil }
-        // In a Terminal the agent asks for the sign-in itself.
-        if plan.problem == .signedOut {
-            return chat ? PlanProblem.sentence(plan, agent: profile.agent).map { .out($0) } : nil
+        if let profile, let plan = computer.plans[profile.id] {
+            if plan.problem == .signedOut {
+                // In a Terminal the agent asks for the sign-in itself.
+                if chat { return PlanProblem.sentence(plan, agent: profile.agent).map { .out($0) } }
+            } else if let words = spent(profile, plan, on: computer) {
+                return .spent(words)
+            }
         }
-        return spent(profile, plan, on: computer).map { .spent($0) }
+        return withheld ? .withheld : nil
     }
 
     /// "Claude Code’s plan is used up until 14:30", and who starts in its place.
@@ -712,6 +725,11 @@ private struct StartPlane: View {
             NetLine(.failed, text: Text(verbatim: why)).accessibilityIdentifier("new-workspace-problem")
         case .stays(let why), .missing(let why), .out(let why): NetLine(.needsYou, text: Text(verbatim: why))
         case .spent(let why): NetLine(.limited, text: Text(verbatim: why))
+        case .withheld:
+            NetLine(
+                .terminal,
+                text: Text(
+                    "Codex’s commands in a Terminal go without this project’s variables. In a chat they have them."))
         }
     }
 
