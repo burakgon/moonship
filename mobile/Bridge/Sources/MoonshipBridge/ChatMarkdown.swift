@@ -422,6 +422,10 @@ private struct Blocks {
 
     // MARK: Tables
 
+    /// The cells that rows shorter than their table's head are given, all
+    /// together: rows past that are text.
+    private static let mostGiven = 10_000
+
     private func cells(_ line: String) -> [Cell] {
         var row = line.trimmingCharacters(in: .whitespaces)
         if row.hasPrefix("|") { row.removeFirst() }
@@ -474,13 +478,14 @@ private struct Blocks {
         let end = open && at + 2 >= lines.count
         if let head = tableHead(at) {
             var rows = [[Cell]]()
+            var given = 0
             var next = at + 2
             while next < lines.count, !isBlank(lines[next]), lines[next].contains("|") {
-                var row = cells(lines[next])
-                row =
-                    Array(row.prefix(head.head.count))
-                    + Array(repeating: Cell(), count: max(0, head.head.count - row.count))
-                rows.append(row)
+                let row = cells(lines[next])
+                let missing = max(0, head.head.count - row.count)
+                given += missing
+                guard given <= Self.mostGiven else { break }
+                rows.append(row.prefix(head.head.count) + Array(repeating: Cell(), count: missing))
                 next += 1
             }
             return (
@@ -502,6 +507,81 @@ private struct Blocks {
             )
         }
         return nil
+    }
+}
+
+/// Where what begins at each letter of a part of a text ends, the part's own
+/// end where it does not: found once for all of them, from the last to the
+/// first, so that a text of many marks that close nothing is read in a time
+/// in step with its length.
+private struct Reach {
+    private let c: [Character]
+
+    init(_ c: [Character]) { self.c = c }
+
+    /// At a backtick: the code that it and those after it begin, or these
+    /// alone where no run of as many follows.
+    private(set) lazy var code: [Int] = {
+        var ends = Array(repeating: c.count, count: c.count)
+        // The next run of each length.
+        var next = [Int: Int]()
+        var at = c.count
+        while let last = c[..<at].lastIndex(of: "`") {
+            at = last
+            while at > 0, c[at - 1] == "`" { at -= 1 }
+            // A backslash takes the first of a run: the others begin one.
+            for start in at...last {
+                let size = last + 1 - start
+                ends[start] = next[size].map { $0 + size } ?? last + 1
+            }
+            next[last + 1 - at] = at
+        }
+        return ends
+    }()
+
+    /// In a link's label: the `]` that closes it, past brackets in it, code
+    /// and what a backslash takes.
+    private(set) lazy var label: [Int] = {
+        var ends = Array(repeating: c.count, count: c.count + 2)
+        for at in c.indices.reversed() {
+            switch c[at] {
+            case "]": ends[at] = at
+            case "[": ends[at] = ends[ends[at + 1] + 1]
+            case "\\": ends[at] = ends[at + 2]
+            case "`": ends[at] = ends[code[at]]
+            default: ends[at] = ends[at + 1]
+            }
+        }
+        return ends
+    }()
+
+    /// In a link's target written bare: the space after it, or the `)` it
+    /// did not open.
+    private(set) lazy var target: [Int] = {
+        var ends = Array(repeating: c.count, count: c.count + 1)
+        for at in c.indices.reversed() {
+            if c[at] == ")" || c[at].isWhitespace {
+                ends[at] = at
+            } else if c[at] == "(", case let close = ends[at + 1], close < c.count, c[close] == ")" {
+                ends[at] = ends[close + 1]
+            } else {
+                ends[at] = ends[at + 1]
+            }
+        }
+        return ends
+    }()
+
+    /// The next of these at or after each letter.
+    private(set) lazy var angle = next { $0 == ">" }
+    private(set) lazy var quote = next { $0 == "'" }
+    private(set) lazy var quotes = next { $0 == "\"" }
+    private(set) lazy var space = next(\.isWhitespace)
+    private(set) lazy var written = next { $0 != " " }
+
+    private func next(_ wanted: (Character) -> Bool) -> [Int] {
+        var ends = Array(repeating: c.count, count: c.count + 1)
+        for at in c.indices.reversed() { ends[at] = wanted(c[at]) ? at : ends[at + 1] }
+        return ends
     }
 }
 
@@ -532,6 +612,7 @@ private struct Spans {
         let c = text
         guard c.contains("$") || c.indices.contains(where: { bracket(c, $0, "(") }) else { return [] }
         var ends = Array(repeating: 0, count: c.count)
+        var reach = Reach(c)
         // Up to where no `\)`, and no `$`, comes any more on the line.
         var noBracket = 0
         var noSign = 0
@@ -540,21 +621,18 @@ private struct Spans {
             let end: Int?
             switch c[at] {
             case "`":
-                let size = run(c, at, "`")
-                at = codeClose(c, from: at + size, size).map { $0 + size } ?? at + size
+                at = reach.code[at]
                 continue
-            case "\\" where bracket(c, at, "("): end = bracketed(c, at, &noBracket)
+            case "\\" where bracket(c, at, "("): end = bracketed(c, at, pipes, &noBracket)
             case "\\":
                 at += 2
                 continue
-            case "$": end = signed(c, at, &noSign)
+            case "$": end = signed(c, at, pipes, &noSign)
             default:
                 at += 1
                 continue
             }
-            // One that was not written as it reads, as a | in a table is, is
-            // no formula.
-            if let end, (at..<end).allSatisfy({ !pipes.contains($0) }) {
+            if let end {
                 ends[at] = end
                 at = end
             } else {
@@ -569,11 +647,12 @@ private struct Spans {
         c[at] == "\\" && at + 1 < c.count && c[at + 1] == bracket
     }
 
-    /// Where the formula that `\(` at `at` begins ends.
-    private func bracketed(_ c: [Character], _ at: Int, _ none: inout Int) -> Int? {
+    /// Where the formula that `\(` at `at` begins ends: before one of `pipes`,
+    /// for what was not written as it reads is no formula.
+    private func bracketed(_ c: [Character], _ at: Int, _ pipes: Set<Int>, _ none: inout Int) -> Int? {
         guard at >= none else { return nil }
         var scan = at + 2
-        while scan < c.count, c[scan] != "\n" {
+        while scan < c.count, c[scan] != "\n", !pipes.contains(scan) {
             if bracket(c, scan, ")") { return c[(at + 2)..<scan].allSatisfy(\.isWhitespace) ? nil : scan + 2 }
             scan += escape(c, scan)
         }
@@ -582,15 +661,17 @@ private struct Spans {
     }
 
     /// Where the formula that the one or two `$` at `at` begin ends: at the
-    /// very next of these signs, or it is none.
-    private func signed(_ c: [Character], _ at: Int, _ none: inout Int) -> Int? {
+    /// very next of these signs, or it is none; before one of `pipes` too.
+    private func signed(_ c: [Character], _ at: Int, _ pipes: Set<Int>, _ none: inout Int) -> Int? {
         func plain(_ at: Int) -> Bool { c[at].isASCII && (c[at].isLetter || c[at].isNumber) }
         let size = run(c, at, "$")
         guard at >= none, size <= 2, at == 0 || !plain(at - 1), at + size < c.count, !c[at + size].isWhitespace else {
             return nil
         }
         var scan = at + size
-        while scan < c.count, c[scan] != "$", c[scan] != "`", c[scan] != "\n" { scan += escape(c, scan) }
+        while scan < c.count, c[scan] != "$", c[scan] != "`", c[scan] != "\n", !pipes.contains(scan) {
+            scan += escape(c, scan)
+        }
         guard scan < c.count, c[scan] == "$" else {
             none = scan
             return nil
@@ -647,21 +728,6 @@ private struct Spans {
         return end - at
     }
 
-    /// The next run of exactly `size` backticks from `from`.
-    private func codeClose(_ c: [Character], from: Int, _ size: Int) -> Int? {
-        var at = from
-        while at < c.count {
-            if c[at] == "`" {
-                let length = run(c, at, "`")
-                if length == size { return at }
-                at += length
-            } else {
-                at += 1
-            }
-        }
-        return nil
-    }
-
     private func code(_ c: ArraySlice<Character>, _ style: MarkdownSpan) -> MarkdownSpan {
         var text = String(c).replacingOccurrences(of: "\n", with: " ")
         if text.count >= 2, text.first == " ", text.last == " ", !text.allSatisfy({ $0 == " " }) {
@@ -676,11 +742,12 @@ private struct Spans {
     private static let trailing: Set<Character> = [".", ",", ":", ";", "!", "?", "'", "\"", "*", "_", "~"]
 
     /// Where an emphasis of `size` marks closes that begins before `first`:
-    /// its marks' start and end.
+    /// the start and the end of as many marks, or, where none do, of the last
+    /// of more. `more`: it is known that none do.
     private func closer(
-        _ c: [Character], from: Int, first: Int, _ mark: Character, _ size: Int
-    ) -> (start: Int, end: Int)? {
-        var longer: (start: Int, end: Int)?
+        _ c: [Character], from: Int, first: Int, _ mark: Character, _ size: Int, more: Bool, _ reach: inout Reach
+    ) -> (start: Int, end: Int, more: Bool)? {
+        var longer: (start: Int, end: Int, more: Bool)?
         var at = first
         while at < c.count {
             let character = c[at]
@@ -693,12 +760,7 @@ private struct Spans {
                 continue
             }
             if character == "`" {
-                let length = run(c, at, "`")
-                if let close = codeClose(c, from: at + length, length) {
-                    at = close + length
-                } else {
-                    at += length
-                }
+                at = reach.code[at]
                 continue
             }
             guard character == mark else {
@@ -710,8 +772,9 @@ private struct Spans {
             let follows = at > first && !c[at - 1].isWhitespace
             let free = mark != "_" || !(after.map { $0.isLetter || $0.isNumber } ?? false)
             if follows && free {
-                if length == size { return (at, at + length) }
-                if length > size && longer == nil { longer = (at + length - size, at + length) }
+                if length == size { return (at, at + length, false) }
+                if length > size && longer == nil { longer = (at + length - size, at + length, true) }
+                if more && longer != nil { return longer }
             }
             at += length
         }
@@ -743,8 +806,11 @@ private struct Spans {
             out.append(span)
             plain = ""
         }
-        // Marks that nothing closed: none of what follows does either.
+        var reach = Reach(c)
+        // Marks that nothing closed, and those that only more of them did:
+        // so it is for what follows too.
         var unclosed = Set<ArraySlice<Character>>()
+        var more = Set<ArraySlice<Character>>()
         var at = 0
         while at < c.count {
             let character = c[at]
@@ -767,10 +833,11 @@ private struct Spans {
                 }
             case "`":
                 let size = run(c, at, "`")
-                if let close = codeClose(c, from: at + size, size) {
+                let past = reach.code[at]
+                if past > at + size {
                     flush()
-                    out.append(code(c[(at + size)..<close], style))
-                    at = close + size
+                    out.append(code(c[(at + size)..<(past - size)], style))
+                    at = past
                 } else if end {
                     // Unclosed at the open end: code to the end, marks at the very end not drawn.
                     flush()
@@ -790,8 +857,10 @@ private struct Spans {
                 let marks = c[at..<(at + size)]
                 let close =
                     opens && !unclosed.contains(marks)
-                    ? closer(c, from: from, first: at + size, character, size) : nil
+                    ? closer(c, from: from, first: at + size, character, size, more: more.contains(marks), &reach)
+                    : nil
                 if opens && close == nil { unclosed.insert(marks) }
+                if close?.more == true { more.insert(marks) }
                 if let close {
                     flush()
                     out += parse(
@@ -812,7 +881,7 @@ private struct Spans {
                     at += size
                 }
             case "!" where links && at + 1 < c.count && c[at + 1] == "[" && depth < ChatMarkdown.deepest:
-                if let link = link(c, from: from, at + 1, style, depth: depth, image: true, end: end) {
+                if let link = link(c, from: from, at + 1, style, depth: depth, image: true, end: end, &reach) {
                     flush()
                     out += link.spans
                     at = link.next
@@ -821,7 +890,7 @@ private struct Spans {
                     at += 1
                 }
             case "[" where links && depth < ChatMarkdown.deepest:
-                if let link = link(c, from: from, at, style, depth: depth, image: false, end: end) {
+                if let link = link(c, from: from, at, style, depth: depth, image: false, end: end, &reach) {
                     flush()
                     out += link.spans
                     at = link.next
@@ -830,7 +899,7 @@ private struct Spans {
                     at += 1
                 }
             case "<" where links:
-                if let close = c[(at + 1)...].firstIndex(of: ">"), autolink(c[(at + 1)..<close]) {
+                if case let close = reach.angle[at + 1], close < reach.space[at + 1], autolink(c[(at + 1)..<close]) {
                     flush()
                     var span = style
                     span.text = String(c[(at + 1)..<close])
@@ -862,11 +931,10 @@ private struct Spans {
         return out
     }
 
+    /// Whether what stands between `<` and `>` begins with a scheme.
     private func autolink(_ c: ArraySlice<Character>) -> Bool {
-        guard let colon = c.firstIndex(of: ":"), colon > c.startIndex, !c.contains(where: \.isWhitespace),
-            c[c.startIndex].isLetter
-        else { return false }
-        return c[c.startIndex..<colon].allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }
+        let scheme = c.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }
+        return scheme.first?.isLetter == true && c.dropFirst(scheme.count).first == ":"
     }
 
     /// A bare http:// or https:// address not inside a word.
@@ -875,24 +943,24 @@ private struct Spans {
         let rest = String(c[at..<min(c.count, at + 8)])
         guard rest.hasPrefix("http://") || rest.hasPrefix("https://") else { return nil }
         var stop = at
-        while stop < c.count, !c[stop].isWhitespace, c[stop] != "<" { stop += 1 }
-        var address = Array(c[at..<stop])
-        while let last = address.last {
-            if Self.trailing.contains(last) {
-                address.removeLast()
-            } else if last == ")", address.filter({ $0 == ")" }).count > address.filter({ $0 == "(" }).count {
-                address.removeLast()
-            } else {
-                break
-            }
+        // The `)` in it that it did not open.
+        var closed = 0
+        while stop < c.count, !c[stop].isWhitespace, c[stop] != "<" {
+            closed += c[stop] == ")" ? 1 : c[stop] == "(" ? -1 : 0
+            stop += 1
         }
-        let text = String(address)
+        while case let last = c[stop - 1], Self.trailing.contains(last) || last == ")" && closed > 0 {
+            if last == ")" { closed -= 1 }
+            stop -= 1
+        }
+        let text = String(c[at..<stop])
         return text.count > (text.hasPrefix("https://") ? 8 : 7) ? text : nil
     }
 
     /// [label](target), or ![alt](source) with `image`.
     private func link(
-        _ c: [Character], from: Int, _ at: Int, _ style: MarkdownSpan, depth: Int, image: Bool, end: Bool
+        _ c: [Character], from: Int, _ at: Int, _ style: MarkdownSpan, depth: Int, image: Bool, end: Bool,
+        _ reach: inout Reach
     ) -> (spans: [MarkdownSpan], next: Int)? {
         /// Its label up to `close`, read again with no links inside.
         func label(_ close: Int, link: String) -> [MarkdownSpan] {
@@ -901,34 +969,10 @@ private struct Spans {
             return parse(
                 Array(c[(at + 1)..<close]), from: from + at + 1, style, depth: depth + 1, links: false, end: false)
         }
-        // The label's end, past nested brackets, code and escapes.
-        var close: Int?
-        var nesting = 0
-        var scan = at + 1
-        while scan < c.count {
-            let character = c[scan]
-            if character == "\\" {
-                scan += 2
-                continue
-            }
-            if character == "`" {
-                let size = run(c, scan, "`")
-                scan = codeClose(c, from: scan + size, size).map { $0 + size } ?? scan + size
-                continue
-            }
-            if character == "[" { nesting += 1 }
-            if character == "]" {
-                if nesting == 0 {
-                    close = scan
-                    break
-                }
-                nesting -= 1
-            }
-            scan += 1
-        }
+        let close = reach.label[at + 1]
         let start = image ? at - 1 : at
         let word = start > 0 && (c[start - 1].isLetter || c[start - 1].isNumber)
-        guard let close else {
+        guard close < c.count else {
             // Being written at the open end: a link of "" with its label so far.
             guard end, !word, !image else { return nil }
             return (label(c.count, link: ""), c.count)
@@ -939,42 +983,20 @@ private struct Spans {
             }
             return nil
         }
-        var target = ""
-        var cursor = close + 2
-        if cursor < c.count, c[cursor] == "<" {
-            guard let angle = c[(cursor + 1)...].firstIndex(of: ">") else {
-                return end && !word ? (label(close, link: ""), c.count) : nil
-            }
-            target = String(c[(cursor + 1)..<angle])
-            cursor = angle + 1
-        } else {
-            var parens = 0
-            while cursor < c.count {
-                let character = c[cursor]
-                if character.isWhitespace { break }
-                if character == "(" { parens += 1 }
-                if character == ")" {
-                    if parens == 0 { break }
-                    parens -= 1
-                }
-                target.append(character)
-                cursor += 1
-            }
-        }
+        let angled = close + 2 < c.count && c[close + 2] == "<"
+        let first = angled ? close + 3 : close + 2
+        let last = angled ? reach.angle[first] : reach.target[first]
         // A title in quotes after the target goes.
-        while cursor < c.count, c[cursor] == " " { cursor += 1 }
+        var cursor = reach.written[angled ? min(last + 1, c.count) : last]
         if cursor < c.count, c[cursor] == "\"" || c[cursor] == "'" {
-            let quote = c[cursor]
-            guard let ending = c[(cursor + 1)...].firstIndex(of: quote) else {
-                return end && !word ? (label(close, link: ""), c.count) : nil
-            }
-            cursor = ending + 1
-            while cursor < c.count, c[cursor] == " " { cursor += 1 }
+            let title = c[cursor] == "'" ? reach.quote[cursor + 1] : reach.quotes[cursor + 1]
+            cursor = reach.written[min(title + 1, c.count)]
         }
         guard cursor < c.count, c[cursor] == ")" else {
             // The target is still being written.
             return end && !word ? (label(close, link: ""), c.count) : nil
         }
+        let target = String(c[first..<last])
         if image {
             var span = style
             let alt = String(c[(at + 1)..<close])

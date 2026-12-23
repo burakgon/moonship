@@ -143,6 +143,11 @@ private struct Made: Sendable, CustomTestStringConvertible {
         Made("fences", "```\n"),
         Made("fences in fences", "~~~a\n```b\n"),
         Made("fences in a list", "- ```\n"),
+        Made("a table of short rows") { size in
+            let wide = size / 8
+            return String(repeating: "|a", count: wide) + "\n" + String(repeating: "|-", count: wide) + "\n"
+                + String(repeating: "|\n", count: size / 4)
+        },
         Made("a table's line without its table", "|a", before: "\n|-"),
         Made("quotes in quotes", ">"),
         Made("lists in lists", "- "),
@@ -158,12 +163,37 @@ private struct Made: Sendable, CustomTestStringConvertible {
         Made("backticks", "`"),
         Made("$", "$"),
         Made("* and _", "*_"),
+        Made("emphasis that only more marks close", "*a** "),
+        Made("emphasis that only more marks close, in words", "_a__ "),
         Made("emphasis that nothing closes", "~~a **b *c "),
+        Made("code after a backtick that is a letter", "\\``"),
+        Made("code that is not closed") { size in
+            // Every run of backticks is of a length of its own.
+            let runs = (1..<Int((2 * Double(size)).squareRoot())).map { String(repeating: "`", count: $0) }
+            return runs.joined(separator: "a")
+        },
+        Made("[", "["),
+        Made("![", "!["),
+        Made("[ with one end", "[a", before: "]"),
+        Made("brackets in brackets") { size in
+            String(repeating: "[", count: size / 2) + String(repeating: "]", count: size / 2)
+        },
+        Made("links in targets", "[a]("),
+        Made("links in targets of <", "[a](<"),
+        Made("links before one title") { size in
+            String(repeating: "[a](", count: size / 8) + String(repeating: " ", count: size / 4) + "\""
+                + String(repeating: "a", count: size / 4)
+        },
         Made("the same link", "[a](b)"),
+        Made("<", "<a"),
+        Made("< with one end", "<a", before: ">"),
+        Made("< of a scheme", "<ab:"),
+        Made("an address and )", ")", after: "https://x"),
         Made("an address and (", "(", after: "https://x"),
         Made("addresses", "http://"),
         Made("prices", "$5 "),
         Made("formulas in a line without an end", "\\(a "),
+        Made("formulas in a cell that a | ends", "\\(", after: "|a|\n|-|\n|", before: "\\|\\)|"),
         Made("$ in a cell that a | ends", "$a\\|", after: "|a|\n|-|\n|"),
     ]
 }
@@ -192,5 +222,17 @@ private struct Made: Sendable, CustomTestStringConvertible {
             if let before { try #require(work < 7 * before, "\(size) letters: \(work) after \(before)") }
             before = work
         }
+    }
+
+    /// Rows are as long as their table's head: those that would be given more cells than any table needs are text.
+    @Test func rowsMuchTooShortForTheirTableAreText() throws {
+        let head = String(repeating: "|a", count: 1000) + "\n" + String(repeating: "|-", count: 1000) + "\n"
+        let blocks = ChatMarkdown.blocks(head + String(repeating: "|x|\n", count: 5000))
+        guard case .table(_, let names, let rows)? = blocks.first, case .paragraph(let spans)? = blocks.last else {
+            Issue.record("\(blocks.count) blocks")
+            return
+        }
+        #expect(blocks.count == 2 && names.count == 1000 && rows.count == 10 && rows.allSatisfy { $0.count == 1000 })
+        #expect(spans.map(\.text).joined() == Array(repeating: "|x|", count: 4990).joined(separator: "\n"))
     }
 }
