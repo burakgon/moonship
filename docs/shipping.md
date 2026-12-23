@@ -51,7 +51,9 @@ place, `conflicts`, `unresolved` (those still needing a word), `kinds`
 `deleted-by-them`) and `settled`, the files settled since Git stopped,
 each with `path`, `took` (`ours`, `theirs`, `deleted` or `edited`),
 `kind`, and `undo`: whether it can be put back without losing what
-someone wrote. `kept` is the stash a switch of branch left on this branch, with
+someone wrote. `marked`, its last, lists those of `unresolved` that hold
+Git's markers. A file of `conflicts` that is not in `unresolved` is a text
+whose markers are gone: `continue` takes it as it is. `kept` is the stash a switch of branch left on this branch, with
 `stash` and `to`, or `null`. `recent` lists the newest commits of a branch
 with none of its own. `remoteless`, after it, is `true` only where the
 repository has no remote at all: no step then pushes or counts commits to
@@ -81,10 +83,15 @@ GitHub…** says first which such files its commits hold.
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and
 **Hide Whitespace**, **Find in All Files** and **Copy Patch**. A picture
-shows before and after. A conflict is settled block by block, **Take
-Ours**, **Take Theirs**, **Take Both** or, by hand, **Mark Resolved**, each
-with Undo, then **Continue Merge**; **Ask Claude Code to Resolve the
-Conflicts** hands them over.
+shows before and after.
+
+A file in conflict is settled whole on its row, **Take topic** or **Take
+main**, or **Keep the File** and **Delete It** where one side deleted it. A
+press on the row opens the file itself at the first of Git's markers, with
+each side's lines in their own colour: once the markers are gone and it is
+saved, it is resolved. Each row then says what was done, with **Undo**, and
+with nothing left in conflict **Continue Merge** goes on. **Ask Claude Code
+to Resolve the Conflicts** hands them over.
 
 A note on lines opens in the gap under them, "⌘⏎ adds it", and stands as a
 card with Edit, Delete and Resolve. **Notes 3** in the head lists them, and
@@ -189,7 +196,9 @@ it is in the folder) or `delete`. `undo` puts a settled file back in
 conflict with the text it had just before, hand edits included, at any
 size and a link as a link, until the operation goes on. It refuses a file
 written to since it was settled, and one settled by hand elsewhere; where
-the text cannot be given back whole, nothing changes. `continue` stages the files whose markers are gone and
+the text cannot be given back whole, nothing changes. Of a text still in
+conflict whose markers were taken out, `undo` puts Git's markers back, and
+what was written in it is lost: the window asks before. `continue` stages the files whose markers are gone and
 lets Git finish; a rebase can stop again at its next commit. `refused`
 gives what a hook printed when it refused a commit.
 

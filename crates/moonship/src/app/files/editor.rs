@@ -1,5 +1,6 @@
 //! A source position is a UTF-8 byte offset. Rows are only a projection
 //! for this window. Reflow cannot change a copy, edit or line reference.
+use super::conflicts::{self, Conflict};
 use crate::{
     app::{
         search::search_line,
@@ -213,6 +214,8 @@ pub(super) struct Editor {
     pub left: i32,
     pub widest: usize,
     pub across: bool,
+    /// The conflicts Git wrote into its text, in their order.
+    pub conflicts: Vec<Conflict>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     run: Run,
@@ -223,6 +226,7 @@ impl Editor {
         let text = doc.text.clone();
         let (rows, lines, widest) = rows(&text, 96);
         let mut this = Self {
+            conflicts: conflicts::of(&text, &lines),
             doc,
             field: TextField::new(text, false),
             rows,
@@ -245,6 +249,9 @@ impl Editor {
             across: true,
         };
         this.goto(line);
+        if line == conflicts::FIRST {
+            this.show_conflict();
+        }
         this
     }
     /// What changes whenever its text does: its length and its steps.
@@ -435,6 +442,7 @@ impl Editor {
     fn edited(&mut self) {
         self.field.clear_composing();
         (self.rows, self.lines, self.widest) = rows(&self.field.value, self.columns);
+        self.conflicts = conflicts::of(&self.field.value, &self.lines);
         self.reveal = true;
         self.preferred = None;
         self.reindex(false)

@@ -241,6 +241,182 @@ fn each_file_of_a_conflict_is_settled_by_one_side_as_it_is_or_by_its_deletion() 
     });
 }
 
+/// Every way two sides can meet on one file, as Git tells it: what the
+/// panel's row says of its lines is nothing exactly where its diff is empty,
+/// which files hold Git's markers is told, and each is settled by a way of
+/// its own, the picture both sides changed and the file renamed two ways too.
+#[test]
+fn every_kind_of_conflict_is_told_with_its_markers_and_its_diff_and_can_be_settled() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let text = |name: &str| (1..=20).map(|n| format!("{name} line {n}\n")).collect::<String>();
+        for name in ["changed", "gone-there", "gone-here", "moved", "moved-gone", "two-ways"] {
+            repo.save(name, text(name));
+        }
+        repo.save("logo.png", b"\0base");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        // Both sides change line 5 of a file, each its own way.
+        let line = |name: &str, side: &str| text(name).replace(&format!("{name} line 5\n"), &format!("{side}\n"));
+        repo.save("changed", line("changed", "mine"));
+        repo.save("added", "mine\n");
+        repo.save("logo.png", b"\0mine");
+        repo.save("gone-there", line("gone-there", "mine"));
+        repo.git(&["rm", "-q", "gone-here"]);
+        repo.git(&["mv", "moved", "moved-to"]);
+        repo.save("moved-to", line("moved", "mine"));
+        repo.git(&["mv", "moved-gone", "moved-gone-to"]);
+        repo.git(&["mv", "two-ways", "two-ways-mine"]);
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-qm", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("changed", line("changed", "theirs"));
+        repo.save("added", "theirs\n");
+        repo.save("logo.png", b"\0theirs");
+        repo.git(&["rm", "-q", "gone-there"]);
+        repo.save("gone-here", line("gone-here", "theirs"));
+        repo.save("moved", line("moved", "theirs"));
+        repo.git(&["rm", "-q", "moved-gone"]);
+        repo.git(&["mv", "two-ways", "two-ways-theirs"]);
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-qm", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+
+        let held = paused(root);
+        let head = repo.git(&["rev-parse", "HEAD"]);
+        let changes = super::super::changed::changes(root, head.trim()).unwrap();
+        // Of each: its kind, whether it has markers, and whether a diff.
+        let told: Vec<(String, &str, bool, bool)> = held.conflicts.iter().zip(&held.kinds).map(|(path, kind)| {
+            let change = changes.files.iter().find(|change| change.file.path == *path).unwrap();
+            assert_eq!(change.file.status, 'U');
+            let diff = super::super::changed::patch(root, &change.file, 0).is_ok_and(|patch| !patch.text.is_empty()) || change.lines.is_none();
+            assert_eq!(diff, change.lines != Some((0, 0)), "{path}: {:?}", change.lines);
+            (path.clone(), kind.word(), held.marked.contains(path), diff)
+        }).collect();
+        let told: Vec<_> = told.iter().map(|(path, kind, marked, diff)| (path.as_str(), *kind, *marked, *diff)).collect();
+        assert_eq!(told, [
+            ("added", "both-added", true, true),
+            ("changed", "both-changed", true, true),
+            ("gone-here", "deleted-by-us", false, true),
+            ("gone-there", "deleted-by-them", false, false),
+            ("logo.png", "both-changed", false, false),
+            ("moved-gone-to", "deleted-by-them", false, false),
+            ("moved-to", "both-changed", true, true),
+            ("two-ways", "both-deleted", false, false),
+            ("two-ways-mine", "added-by-us", false, false),
+            ("two-ways-theirs", "added-by-them", false, true),
+        ]);
+        assert_eq!(held.unresolved, held.conflicts);
+
+        let end = |path: &str, how: Settle| settle(resume_preview(root).unwrap(), path, how).unwrap();
+        end("added", Settle::Theirs);
+        end("changed", Settle::Ours);
+        end("gone-here", Settle::Keep);
+        end("gone-there", Settle::Delete);
+        end("logo.png", Settle::Theirs);
+        end("moved-gone-to", Settle::Keep);
+        end("moved-to", Settle::Theirs);
+        end("two-ways", Settle::Delete);
+        end("two-ways-mine", Settle::Keep);
+        end("two-ways-theirs", Settle::Delete);
+        let held = paused(root);
+        assert!(held.conflicts.is_empty() && held.unresolved.is_empty(), "{held:?}");
+        proceed(resume_preview(root).unwrap()).unwrap();
+        assert_eq!(repo.git(&["ls-tree", "--name-only", "HEAD"]), "added\nchanged\ngone-here\nlogo.png\nmoved-gone-to\nmoved-to\ntwo-ways-mine\n");
+        assert_eq!(repo.git(&["show", "HEAD:added"]), "theirs\n");
+        assert_eq!(repo.git(&["show", "HEAD:logo.png"]), "\0theirs");
+        assert!(repo.git(&["show", "HEAD:moved-to"]).contains("theirs\n") && repo.git(&["show", "HEAD:changed"]).contains("mine\n"));
+    });
+}
+
+/// A text whose markers were taken out by hand counts as resolved, and Undo
+/// puts Git's markers back into it: the person was asked before. One still
+/// marked has nothing to undo, and a file someone settled is as before.
+#[test]
+fn a_file_resolved_by_hand_goes_back_in_conflict_with_git_s_markers() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.save("run.sh", "base\n");
+        repo.git(&["add", "."]);
+        repo.git(&["update-index", "--chmod=+x", "run.sh"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["checkout", "-q", "--", "."]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        for (branch, side) in [("topic", "mine\n"), ("main", "theirs\n")] {
+            repo.git(&["checkout", "-q", branch]);
+            repo.save("a", side);
+            repo.save("run.sh", side);
+            repo.git(&["commit", "-qam", side.trim()]);
+        }
+        repo.git(&["checkout", "-q", "topic"]);
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        let marked = fs::read_to_string(repo.0.join("a")).unwrap();
+        assert!(marked.contains("<<<<<<< ") && marked.contains(">>>>>>> "), "{marked}");
+        assert_eq!(paused(root).marked, ["a", "run.sh"]);
+        // Still marked: there is nothing to put back.
+        assert!(settle(resume_preview(root).unwrap(), "a", Settle::Undo).is_err());
+
+        repo.save("a", "both, by hand\n");
+        repo.save("run.sh", "both, by hand\n");
+        let held = paused(root);
+        assert_eq!((held.conflicts.len(), held.unresolved.len(), held.marked.len()), (2, 0, 0));
+        // Written to after the question was asked: the yes was to another text.
+        let old = resume_preview(root).unwrap();
+        repo.save("a", "both, by hand, and more\n");
+        assert_eq!(settle(old, "a", Settle::Undo), Err(STALE));
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "both, by hand, and more\n");
+        assert_eq!(settle(resume_preview(root).unwrap(), "a", Settle::Undo).unwrap(), "Put a back in conflict.");
+        settle(resume_preview(root).unwrap(), "run.sh", Settle::Undo).unwrap();
+        let held = paused(root);
+        assert_eq!((held.marked.as_slice(), held.unresolved.as_slice()), (&["a".to_owned(), "run.sh".to_owned()][..], &["a".to_owned(), "run.sh".to_owned()][..]));
+        let again = fs::read_to_string(repo.0.join("a")).unwrap();
+        assert!(again.contains("mine\n") && again.contains("theirs\n") && !again.contains("by hand"), "{again}");
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(fs::metadata(repo.0.join("run.sh")).unwrap().permissions().mode() & 0o111, 0, "it still runs");
+        // Resolved again, it goes in with Continue as it is in the folder.
+        repo.save("a", "both, at last\n");
+        settle(resume_preview(root).unwrap(), "run.sh", Settle::Theirs).unwrap();
+        proceed(resume_preview(root).unwrap()).unwrap();
+        assert_eq!((repo.git(&["show", "HEAD:a"]).as_str(), repo.git(&["show", "HEAD:run.sh"]).as_str()), ("both, at last\n", "theirs\n"));
+    });
+}
+
+/// Git's markers are as long as the repository's attributes ask for: a file
+/// that holds longer ones is not resolved, or Continue would commit them.
+#[test]
+fn a_file_with_longer_markers_is_still_in_conflict() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save(".gitattributes", "*.adoc conflict-marker-size=9\n");
+        repo.save("a.adoc", "base\n");
+        repo.save("b", "base\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        for (branch, side) in [("topic", "mine\n"), ("main", "theirs\n")] {
+            repo.git(&["checkout", "-q", branch]);
+            repo.save("a.adoc", side);
+            repo.save("b", side);
+            repo.git(&["commit", "-qam", side.trim()]);
+        }
+        repo.git(&["checkout", "-q", "topic"]);
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        assert!(fs::read_to_string(repo.0.join("a.adoc")).unwrap().starts_with("<<<<<<<<< "));
+        let held = paused(root);
+        assert_eq!((held.unresolved.as_slice(), held.marked.as_slice()), (&["a.adoc".to_owned(), "b".to_owned()][..], &["a.adoc".to_owned(), "b".to_owned()][..]));
+        // A line of seven is a text's own there, as nine are elsewhere.
+        repo.save("a.adoc", "Title\n=======\n>>>>>>>\n");
+        repo.save("b", "<<<<<<<<<\n");
+        assert!(paused(root).unresolved.is_empty());
+    });
+}
+
 #[test]
 fn a_large_file_settled_by_one_side_comes_back_whole_with_undo() {
     isolated(|repo, root| {

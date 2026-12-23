@@ -373,7 +373,7 @@ fn a_proposal_never_takes_the_place_of_what_was_typed() {
 fn shown(work: Work, width: i32, theme: &Theme) -> (Scene, Rect) {
     let shipping = Shipping { works: vec![work], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: width * 2, height: 1000 };
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)), writer: None, conflicts: None, agent: None };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), file: None, older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)), writer: None, conflicts: None, agent: None };
     (shipping.scene(&look, theme), area)
 }
 
@@ -732,6 +732,102 @@ fn paused(done: bool) -> State {
     state(&[("next", next), ("branch", "\"ms/retry-backoff\""), ("changes", &files), ("paused", &held)])
 }
 
+/// A row of a file in conflict with its lines, as a computer tells them.
+fn torn(path: &str, lines: &str) -> String {
+    format!(r#"{{"path":"{path}","from":"","status":"U","staged":false,"unstaged":true,{lines}}}"#)
+}
+
+/// A merge that stopped at a file of every kind: a text both changed, a
+/// picture both changed, one main deleted, one the branch deleted, one both
+/// renamed; `b.rs` resolved by hand, `done.rs` taken as the branch had it.
+/// `marked` is what a computer of before does not tell.
+fn every_conflict(marked: Option<&str>) -> State {
+    let none = r#""added":0,"removed":0"#;
+    let files = files_of(&[
+        torn("a.rs", r#""added":5,"removed":1"#), torn("b.rs", r#""added":2,"removed":0"#), torn("gone-here", r#""added":3,"removed":0"#),
+        torn("gone-there", none), torn("logo.png", none), torn("renamed", none), torn("renamed-to", none), file("z.rs", 'M', true, false),
+    ]);
+    let kinds = r#"["both-changed","both-changed","deleted-by-us","deleted-by-them","both-changed","both-deleted","added-by-us"]"#;
+    let all = r#"["a.rs","b.rs","gone-here","gone-there","logo.png","renamed","renamed-to"]"#;
+    let open = all.replace(r#""b.rs","#, "");
+    let settled = r#"[{"path":"done.rs","took":"ours","kind":"both-changed","undo":true},{"path":"left","took":"deleted","kind":"deleted-by-us","undo":true}]"#;
+    let marked = marked.map(|marked| format!(r#","marked":{marked}"#)).unwrap_or_default();
+    let held = format!(r#"{{"operation":"merge","onto":"main","branch":"topic","conflicts":{all},"unresolved":{open},"kinds":{kinds},"settled":{settled}{marked}}}"#);
+    state(&[("next", "\"none\""), ("branch", "\"topic\""), ("changes", &files), ("paused", &held)])
+}
+
+#[test]
+fn a_file_in_conflict_opens_itself_and_a_diff_is_offered_only_where_git_has_one() {
+    let state = every_conflict(Some(r#"["a.rs"]"#));
+    let told: Vec<_> = state.files.iter().map(|row| (row.path.as_str(), state.opens(row), state.differs(row))).collect();
+    // One settled as the branch had it changes nothing: it stays where it
+    // was, by its name.
+    assert_eq!(told, [
+        ("a.rs", Opens::File, true), ("b.rs", Opens::File, true), ("done.rs", Opens::File, false), ("gone-here", Opens::File, true),
+        ("gone-there", Opens::File, false), ("left", Opens::Nothing, false), ("logo.png", Opens::File, false), ("renamed", Opens::Nothing, false),
+        ("renamed-to", Opens::File, false), ("z.rs", Opens::Diff, true),
+    ]);
+    // Settled by its deletion: the diff that says so, where the branch had
+    // it. In conflict with nothing paused, as after a stash: the file.
+    let held = r#"{"operation":"merge","onto":"main","branch":"topic","conflicts":[],"unresolved":[],"kinds":[],"settled":[{"path":"a","took":"deleted","kind":"deleted-by-them"},{"path":"b","took":"theirs","kind":"both-changed"}]}"#;
+    let state = super::tests::state(&[("changes", &files_of(&[file("a", 'D', true, false), file("b", 'M', true, false)])), ("paused", held)]);
+    assert_eq!(state.files.iter().map(|row| state.opens(row)).collect::<Vec<_>>(), [Opens::Diff, Opens::File]);
+    let state = super::tests::state(&[("changes", &files_of(&[torn("a", r#""added":4,"removed":0"#)]))]);
+    assert_eq!((state.opens(&state.files[0]), state.differs(&state.files[0])), (Opens::File, true));
+}
+
+#[test]
+fn a_conflict_resolved_by_hand_says_so_with_undo_where_its_computer_can_undo_it() {
+    let (scene, _) = shown(work(every_conflict(Some(r#"["a.rs"]"#)), None), 316, &OLED);
+    let words = &scene.words;
+    assert_eq!((seam(words, "ship-file 1"), seam(words, "ship-unsettle 1")), (Some("U b.rs Resolved"), Some("Undo")), "{words}");
+    assert!(!words.contains("ship-take 1 ") && words.contains("ship-take 0 "), "{words}");
+    assert_eq!(seam(words, "ship conflicts"), Some("6 files are in conflict"), "{words}");
+    // An older computer has no way back for it: the row says it alone.
+    let older = every_conflict(None);
+    let paused = older.paused.as_ref().unwrap();
+    assert!(paused.settled("b.rs").is_some_and(|settled| !settled.undo) && paused.settled("a.rs").is_none());
+    let (scene, _) = shown(work(older, None), 316, &OLED);
+    let words = &scene.words;
+    assert_eq!((seam(words, "ship-file 1"), seam(words, "ship-unsettle 1")), (Some("U b.rs Resolved"), None), "{words}");
+}
+
+#[test]
+fn a_row_in_conflict_is_lit_while_its_file_is_in_front() {
+    let shipping = Shipping { works: vec![work(every_conflict(Some("[]")), None)], front: true, ..Shipping::default() };
+    let look = Seeing { area: Rect { x: 0, y: 0, width: 632, height: 1400 }, scale: 2., step: 3, now: 400, front: None, file: Some("a.rs".into()), older: None, writer: None, conflicts: None, agent: None };
+    let words = shipping.scene(&look, &OLED).words;
+    let lit: Vec<_> = words.lines().filter(|line| line.starts_with("ship-file ") && line.ends_with(" front")).collect();
+    assert!(lit.len() == 1 && lit[0].contains(" U a.rs "), "{words}");
+    // A row that opens what changed is not: it is the diff's.
+    let words = shipping.scene(&Seeing { file: Some("z.rs".into()), ..look }, &OLED).words;
+    assert!(!words.contains(" front"), "{words}");
+}
+
+#[test]
+fn what_is_asked_before_a_file_of_a_conflict_is_settled_is_true_of_it() {
+    let asked = |state: &State, path: &str, how: &str| asked_first(state, state.paused.as_ref().unwrap(), path, how).map(|(title, line, accept)| (title, line.1, accept));
+    let markers = |name: &str| Some((format!("“{name}” still has Git’s markers. Mark it as resolved?"), "The markers are committed as they are.".to_owned(), "Mark Resolved"));
+    let whole = |name: &str| Some((format!("Mark “{name}” as resolved?"), "It goes in as it is in the folder.".to_owned(), "Mark Resolved"));
+    let now = every_conflict(Some(r#"["a.rs"]"#));
+    assert_eq!(asked(&now, "a.rs", "keep"), markers("a.rs"));
+    assert_eq!(asked(&now, "logo.png", "keep"), whole("logo.png"));
+    // Only one side has these, and Undo brings all of it back.
+    for path in ["gone-here", "gone-there", "renamed-to"] {
+        assert_eq!(asked(&now, path, "keep"), None, "{path}");
+    }
+    for how in ["ours", "theirs", "delete"] {
+        assert_eq!(asked(&now, "a.rs", how), None, "{how}");
+    }
+    // Undo loses what was written by hand, and nothing of one taken whole.
+    assert_eq!(asked(&now, "b.rs", "undo"), Some(("Undo the resolution of “b.rs”?".into(), "Git’s markers come back, and what was written in it to resolve the conflict is lost.".into(), "Undo Resolution")));
+    assert_eq!(asked(&now, "done.rs", "undo"), None);
+    // An older computer does not tell the markers: the lines do.
+    let older = every_conflict(None);
+    assert_eq!((asked(&older, "a.rs", "keep"), asked(&older, "logo.png", "keep")), (markers("a.rs"), whole("logo.png")));
+    assert_eq!((asked(&older, "gone-there", "keep"), asked(&older, "renamed-to", "keep")), (None, whole("renamed-to")));
+}
+
 #[test]
 fn a_paused_merge_says_how_much_is_left_and_hands_it_to_the_agent_in_blue() {
     let (scene, _) = shown(work(paused(false), None), 316, &OLED);
@@ -752,7 +848,7 @@ fn a_paused_merge_says_how_much_is_left_and_hands_it_to_the_agent_in_blue() {
     let shipping = Shipping { works: vec![work(paused(false), None)], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: 632, height: 1000 };
     let counted = vec![("README.md".to_owned(), 1, 1), ("src/render/draw.rs".to_owned(), 4, 5)];
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: None, older: None, writer: None, conflicts: Some(counted), agent: Some("Claude Code".into()) };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: None, file: None, older: None, writer: None, conflicts: Some(counted), agent: Some("Claude Code".into()) };
     let words = shipping.scene(&look, &OLED).words;
     assert_eq!(seam(&words, "ship conflicts"), Some("5 conflicts left in 2 files"), "{words}");
     assert_eq!(seam(&words, "ship hand"), Some("Ask Claude Code to Resolve the Conflicts"), "{words}");
@@ -771,7 +867,7 @@ fn once_nothing_is_in_conflict_continue_is_the_blue_and_return() {
 fn commit_waits_for_a_frame_of_the_new_workspace() {
     let mut shipping = Shipping { works: vec![work(state(&[]), None)], front: true, ..Shipping::default() };
     let look = Seeing { area: Rect { x: 0, y: 0, width: 600, height: 900 }, scale: 2., step: 3, now: 400,
-        front: None, older: None, writer: None, conflicts: None, agent: None };
+        front: None, file: None, older: None, writer: None, conflicts: None, agent: None };
     shipping.draw(&look, &LIGHT, &mut Vec::new());
     assert!(shipping.shown_front());
     shipping.works[0].id = "another".into();

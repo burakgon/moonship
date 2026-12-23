@@ -1,6 +1,7 @@
 //! Project only the viewport into the existing native renderer. Selection,
 //! mouse and composition use the same font metrics and display escapes.
 use super::{
+    conflicts::{self, Side},
     editor::{Editor, cells},
     layout::{Bounds, Canvas, px, rect, right},
     syntax,
@@ -172,6 +173,14 @@ impl Editor {
                 b.code.x - r.x - c.px(if b.narrow { 5. } else { 12. }),
                 r.height,
             );
+            // A file in conflict: our side's lines and theirs, each on its
+            // colour, and Git's own in red.
+            let (side, marker) = conflicts::at(&self.conflicts, row.line).unwrap_or((Side::Neither, false));
+            match side {
+                Side::Ours => c.p.fill(r, 0., tint(c.theme.accent(), 0x1a)),
+                Side::Theirs => c.p.fill(r, 0., tint(ch.status[3], 0x17)),
+                Side::Neither => {}
+            }
             if sel.is_none() && current {
                 c.p.fill(r, 0., tint(c.ink, 19))
             }
@@ -233,6 +242,9 @@ impl Editor {
                     c.ink,
                 );
                 colored(c, b, r, x + width, &line[at..], lang)
+            } else if marker {
+                let ink = c.theme.status_label("error");
+                c.p.text(Rect { x: x0, width: right(b.body) - x0, ..r }, &visible(line), Style::Diff, Align::Start, ink);
             } else if self.wrap || line.len() <= 512 {
                 // Coloured as its line is, read from its start where that
                 // is near: a comment or a string goes on into the next row.

@@ -612,7 +612,9 @@ impl Viewer {
     pub(super) fn change_menu(&mut self, view: View, path: String, gone: bool) {
         let mut menu = Menu::new();
         menu.caption(path.rsplit('/').next().unwrap_or(&path));
-        menu.add("Open Diff", Offer::Diff(path.clone()));
+        if self.shipping.row_of(&path).is_none_or(|(_, differs)| differs) {
+            menu.add("Open Diff", Offer::Diff(path.clone()));
+        }
         if !gone {
             menu.add("Open File", Offer::Changed(path.clone()));
         }

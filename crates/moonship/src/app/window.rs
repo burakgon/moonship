@@ -1982,6 +1982,7 @@ impl Viewer {
         // behind where nothing is typed any more. A Terminal shows it where
         // the keys are.
         let elsewhere = matches!(&event, Event::Command(_)) || matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down);
+        self.shipping.follow(&event);
         if elsewhere && std::mem::take(&mut self.half_made) && self.marked.0.is_empty() {
             self.handle(view, Event::Marked { text: String::new(), selected: 0 });
         }

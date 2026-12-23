@@ -83,13 +83,17 @@ pub struct Paused {
     pub at: usize,
     pub of: usize,
     pub conflicts: Vec<String>,
-    /// Those of them that still have Git's markers in them.
+    /// Those of them that still need a word: Git's markers are in them, one
+    /// side deleted them, or they are no text.
     pub unresolved: Vec<String>,
+    /// The ones that hold Git's markers, where its computer tells them.
+    pub marked: Option<Vec<String>>,
     /// Of each file in conflict, in the order of `conflicts`, what the two
     /// sides did to it. An older computer tells none: then both changed it.
     pub kinds: Vec<Conflict>,
-    /// The files settled since Git stopped, which can still be put back.
-    /// A computer before 0.29 tells none.
+    /// The files settled since Git stopped, which can still be put back,
+    /// and with them the texts in conflict whose markers are gone: Continue
+    /// takes those as they are. A computer before 0.29 tells none.
     pub settled: Vec<Settled>,
 }
 
@@ -189,7 +193,7 @@ impl Paused {
 impl Paused {
     fn read(body: &str, value: &Value) -> Option<Self> {
         let list = |key: &str| array(value, key)?.iter().map(|path| Some(path.as_str()?.to_owned())).collect::<Option<Vec<_>>>();
-        Some(Self {
+        let mut paused = Self {
             operation: match text(value, "operation")?.as_str() {
                 "merge" => Operation::Merge,
                 "rebase" => Operation::Rebase,
@@ -203,9 +207,16 @@ impl Paused {
             of: count(body, value, "of").unwrap_or(0),
             conflicts: list("conflicts")?,
             unresolved: list("unresolved")?,
+            marked: list("marked"),
             kinds: array(value, "kinds").map(|kinds| kinds.iter().map(|kind| Conflict::read(kind.as_str().unwrap_or_default())).collect()).unwrap_or_default(),
             settled: array(value, "settled").map(|settled| settled.iter().filter_map(|one| Settled::read(body, one)).collect()).unwrap_or_default(),
-        })
+        };
+        // A computer that tells the marked ones puts Git's markers back into
+        // one resolved by hand; an older one does not.
+        let undo = paused.marked.is_some();
+        let by_hand: Vec<Settled> = paused.conflicts.iter().filter(|path| !paused.unresolved.contains(path)).map(|path| Settled { path: path.clone(), took: Took::Edited, kind: paused.kind(path), undo }).collect();
+        paused.settled.extend(by_hand);
+        Some(paused)
     }
 
     /// What it is doing, as the panel says it.
@@ -508,10 +519,12 @@ impl State {
         let paused = root.get("paused").filter(|value| !matches!(value.kind, Kind::Null)).and_then(|value| Paused::read(body, value));
         let mut files: Vec<Row> = array(&root, "changes")?.iter().map(file).collect::<Option<_>>()?;
         // A file settled as the last commit has it changes nothing, and is
-        // still listed: its row says how it was settled, with a way back.
+        // still listed, where it was: its row says how it was settled, with
+        // a way back.
         for settled in paused.iter().flat_map(|paused| &paused.settled) {
             if !files.iter().any(|row| row.path == settled.path) {
-                files.push(Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)) });
+                let at = files.partition_point(|row| row.path < settled.path);
+                files.insert(at, Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)) });
             }
         }
         Some(Self {
@@ -794,6 +807,42 @@ impl State {
     fn has_commits(&self) -> bool {
         self.commits.as_ref().is_some_and(|commits| !commits.list.is_empty())
     }
+
+    /// What a press on a file's row opens. One that is or was in conflict
+    /// opens itself, which is where it is resolved by hand.
+    pub fn opens(&self, row: &Row) -> Opens {
+        let paused = self.paused.as_ref();
+        let gone = match paused.and_then(|paused| paused.settled(&row.path)) {
+            Some(settled) => settled.took == Took::Deleted,
+            None if row.status == 'U' => paused.is_some_and(|paused| paused.kind(&row.path) == Conflict::BothDeleted),
+            None => return Opens::Diff,
+        };
+        match row.status {
+            _ if !gone => Opens::File,
+            'D' => Opens::Diff,
+            _ => Opens::Nothing,
+        }
+    }
+
+    /// Whether Git has a diff of a file against the last commit. Of one in
+    /// conflict it has none where the folder has our side's file as it was:
+    /// theirs is deleted, or it is a picture.
+    pub fn differs(&self, row: &Row) -> bool {
+        match row.status {
+            '=' => false,
+            'U' => row.lines != Some((0, 0)),
+            _ => true,
+        }
+    }
+}
+
+/// What a press on a file's row opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Diff,
+    File,
+    /// Both sides deleted it, or it went and the last commit had none.
+    Nothing,
 }
 
 pub fn files(count: usize) -> String {
@@ -819,7 +868,7 @@ pub fn titled(word: &str) -> String {
 
 /// The name of the step that ends a paused operation, of its word as Git
 /// calls it ("merge", "cherry-pick"): "Continue Merge". The panel's button
-/// and menu, the conflict view's head and the question before it say it so.
+/// and menu and the question before it say it so.
 pub fn continues(word: &str) -> String {
     format!("Continue {}", titled(word))
 }

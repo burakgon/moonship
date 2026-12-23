@@ -1,6 +1,6 @@
 //! Where everything in the panel's Changes goes. One pass draws it, tells
 //! where a press lands and says it in words, so that the three never differ.
-use super::state::{Checks, Conflict, Operation, Paused, Programs, Settled, Standing, State, Step, Took, age, files};
+use super::state::{Checks, Conflict, Opens, Operation, Paused, Programs, Row, Settled, Standing, State, Step, Took, age, files};
 use super::{Doing, Shipping, Work};
 use crate::app::{
     card::{Paint, tint},
@@ -97,6 +97,8 @@ pub struct Look {
     pub now: u64,
     /// What of it the card shows, for its row to be marked.
     pub front: Option<Shown>,
+    /// The file the editor in front shows: a row in conflict opens that.
+    pub file: Option<String>,
     /// Its computer and the Moonship there, where that is before this one.
     pub older: Option<(String, Version)>,
     /// Who writes the message for the person, where an agent can.
@@ -409,9 +411,9 @@ impl Shipping {
                 let rect = Rect { y: y + at as i32 * row, height: row, ..area };
                 if seen(rect.y, row) {
                     if paused {
-                        file(&mut d, rect, work, state, at, look.front.as_ref());
+                        file(&mut d, rect, work, state, at, look);
                     } else {
-                        listed(&mut d, rect, state, at, look.front.as_ref());
+                        listed(&mut d, rect, state, at, look);
                     }
                 }
             }
@@ -777,6 +779,9 @@ pub fn taking(state: &State, paused: &Paused, path: &str, how: &str) -> String {
             format!("Takes {}’s whole file; {}’s changes to it are dropped", side(state, paused, theirs), side(state, paused, !theirs))
         }
         "delete" if kind == Conflict::BothDeleted => "Both sides deleted the file: it stays deleted".into(),
+        // Renamed two ways: each side has a file of its own.
+        "delete" if !kind.deleted() => format!("Deletes the file, which only {} has", side(state, paused, keeper)),
+        _ if !kind.deleted() => format!("Keeps the file, which only {} has", side(state, paused, keeper)),
         "delete" => format!("The file stays deleted; {}’s changes to it are dropped", side(state, paused, keeper)),
         _ => format!("Keeps the file as {} has it; {}’s deletion is dropped", side(state, paused, keeper), side(state, paused, !keeper)),
     }
@@ -832,37 +837,38 @@ pub fn field(area: Rect, form: &super::Form, scale: f64) -> Rect {
     Rect { x: area.x + px(8.), y: area.y, width, height: form.text.height(width, scale).clamp(px(FIELD), most) }
 }
 
-fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, front: Option<&Shown>) {
+/// Whether what a file's row opens is in front: its diff, or the file.
+fn in_front(state: &State, file: &Row, look: &Look) -> bool {
+    matches!(&look.front, Some(Shown::File(path)) if *path == file.path) || state.opens(file) == Opens::File && look.file.as_ref() == Some(&file.path)
+}
+
+fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, look: &Look) {
     let c = d.theme.chrome;
     let file = &state.files[at];
-    let shown = matches!(front, Some(Shown::File(path)) if *path == file.path);
-    let over = d.over(Action::File(at));
+    let shown = in_front(state, file, look);
+    // A row that opens nothing is not lit as one that does.
+    let over = state.opens(file) != Opens::Nothing && d.over(Action::File(at));
     if shown || over {
         d.p.fill(Rect { x: row.x + d.px(4.), width: row.width - d.px(8.), ..row }, 6., if shown { c.focus } else { c.hover });
     }
     // Where a listed row has its tick and its letter.
     let mut x = row.x + d.px(SIDE + 2.);
-    // A file in conflict whose markers are gone is resolved: it goes in
-    // with Continue.
-    let resolved = file.status == 'U' && state.paused.as_ref().is_some_and(|paused| !paused.unresolved.contains(&file.path));
     let ink = match file.status {
         'A' => c.status[3],
-        'U' if resolved => c.status[3],
         'D' | 'U' => c.status[4],
         'R' => c.secondary,
         _ => c.status[2],
     };
     let letter = file.status.to_string();
-    let resolved_here = state.paused.as_ref().is_some_and(|paused| paused.settled(&file.path).is_some()) && work.form.is_none();
-    if resolved_here {
+    let paused = state.paused.as_ref().filter(|_| work.form.is_none());
+    let settled = paused.and_then(|paused| paused.settled(&file.path));
+    let sided = file.status == 'U' && paused.is_some() && settled.is_none();
+    if settled.is_some() {
         d.p.sized(Rect { x: x - d.px(1.), width: d.px(13.), ..row }, Icon::Check, 12., c.status[3]);
     } else {
         d.p.text(Rect { x, width: d.px(12.), ..row }, &letter, Style::Letter, Align::Start, ink);
     }
     x += d.px(20.);
-    let paused = state.paused.as_ref().filter(|_| work.form.is_none());
-    let sided = file.status == 'U' && paused.is_some();
-    let settled = paused.and_then(|paused| paused.settled(&file.path));
     // A file in conflict shows the ways to settle it where others show
     // their counts; a settled one how it was settled, and the way back.
     let (mut end, mut counts) = if sided || settled.is_some() { (row.x + row.width - d.px(SIDE + 2.), String::new()) } else { d.lines(row, Style::Count, file.lines) };
@@ -906,9 +912,6 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
             chips.push((action, chip));
             said.push(words);
             right = chip.x - gap;
-        }
-        if resolved {
-            said.push("resolved".into());
         }
         said.reverse();
         (end, counts) = (right - d.px(2.), said.join(" | "));
@@ -1091,13 +1094,13 @@ impl Tick {
 /// A press on the tick stages the file whole, or where all of it is staged
 /// takes it out; a press on the row opens its diff, and its menu holds the
 /// rest (Open File, Discard Changes…).
-fn listed(d: &mut Draft<'_>, row: Rect, state: &State, at: usize, front: Option<&Shown>) {
+fn listed(d: &mut Draft<'_>, row: Rect, state: &State, at: usize, look: &Look) {
     let c = d.theme.chrome;
     let file = &state.files[at];
     let tick = Tick::of(file);
     let turn = if tick == Tick::On { Action::Unstage(at) } else { Action::Stage(at) };
     let over = d.over(Action::File(at)) || d.over(turn);
-    let shown = matches!(front, Some(Shown::File(path)) if *path == file.path);
+    let shown = in_front(state, file, look);
     if shown || over {
         d.p.fill(Rect { x: row.x + d.px(4.), width: row.width - d.px(8.), ..row }, 6., if shown { c.focus } else { c.hover });
     }
@@ -1425,7 +1428,12 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         Action::Next if state.next == Some(Step::Pull) => format!("from {}/{}", state.remote, state.target),
         Action::Take(at, how) => taking(state, state.paused.as_ref()?, &state.files.get(at)?.path, how),
         Action::Resolve(_) => "Choose which side’s file to keep".into(),
-        Action::Unsettle(_) => "Put the file back in conflict, as it was before".into(),
+        Action::Unsettle(at) => {
+            let path = &state.files.get(at)?.path;
+            // One resolved by hand is still in conflict for Git.
+            let by_hand = state.paused.as_ref()?.conflicts.contains(path);
+            if by_hand { "Put Git’s markers back into the file" } else { "Put the file back in conflict, as it was before" }.into()
+        }
         Action::Hand => "The agent of this workspace gets it as a message: you send it".into(),
         Action::Undo => "Bring the discarded files back from Git’s stash".into(),
         Action::Restore => "Bring back the changes kept when you switched branches".into(),

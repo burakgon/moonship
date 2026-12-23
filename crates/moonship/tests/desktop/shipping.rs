@@ -1614,18 +1614,236 @@ fn in_conflict(host: &Client, folder: &Path) {
     assert!(!merged.status.success(), "a conflict");
 }
 
-/// Presses a file in conflict on its name, which opens the conflict view:
-/// the ways to settle it stand at the row's right.
-fn open_on_name(ship: &mut Ship, row: &str) {
+/// The same with every kind of file: texts and a picture both sides
+/// changed, one that main deleted, and one each side renamed its own way.
+fn in_every_conflict(host: &Client, folder: &Path) {
+    // Line 20 of a longer text, as `end` has it.
+    let orbit = |end: &str| (1..=30).map(|n| if n == 20 { format!("orbit {end}\n") } else { format!("line {n}\n") }).collect::<String>();
+    let git = |args: &[&str]| git_in(folder, &host.0, args);
+    let photo = |end: &str| [include_bytes!("photo.jpg").as_slice(), end.as_bytes()].concat();
+    git(&["switch", "-q", "main"]);
+    std::fs::write(folder.join("photo.jpg"), photo("0")).unwrap();
+    std::fs::write(folder.join("notes.txt"), (1..9).map(|n| format!("note {n}\n")).collect::<String>()).unwrap();
+    std::fs::write(folder.join("src/orbit.rs"), orbit("one")).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "A photo and notes"]);
+    git(&["switch", "-q", "topic"]);
+    git(&["merge", "-q", "--ff-only", "main"]);
+    std::fs::write(folder.join("photo.jpg"), photo("")).unwrap();
+    std::fs::write(folder.join("src/pane.rs"), "one\ntopic\n").unwrap();
+    std::fs::write(folder.join("src/orbit.rs"), orbit("topic")).unwrap();
+    git(&["mv", "notes.txt", "notes-topic.txt"]);
+    git(&["commit", "-qam", "Topic's own"]);
+    git(&["switch", "-q", "main"]);
+    std::fs::write(folder.join("photo.jpg"), photo("1")).unwrap();
+    std::fs::write(folder.join("src/orbit.rs"), orbit("main")).unwrap();
+    git(&["rm", "-q", "src/pane.rs"]);
+    git(&["mv", "notes.txt", "notes-main.txt"]);
+    git(&["commit", "-qam", "Main's own"]);
+    git(&["switch", "-q", "topic"]);
+    in_conflict(host, folder);
+}
+
+/// The seam of a file's row in the panel, once it is listed there: what
+/// Git waits in can be read a moment before its files are.
+#[track_caller]
+fn row_of(ship: &mut Ship, path: &str) -> String {
+    let mut row = None;
+    until(|| {
+        row = ship.app.scene().lines().find(|line| line.starts_with("ship-file ") && line.split(' ').nth(7) == Some(path)).map(str::to_owned);
+        row.is_some()
+    });
+    format!("ship-file {}", row.unwrap().split(' ').nth(1).unwrap())
+}
+
+/// Presses a file's row on its name: the ways to settle it stand at the
+/// row's right.
+#[track_caller]
+fn open_on_name(ship: &mut Ship, path: &str) {
+    let row = row_of(ship, path);
     let [x, y, _, height] = rect_of(&ship.app.scene(), &format!("{row} "));
     ship.app.ask(&format!("click {} {}", x + height * 3 / 2, y + height / 2));
 }
 
+/// What the right press on a file's row offers.
+#[track_caller]
+fn menu_on(ship: &mut Ship, path: &str) -> Vec<String> {
+    let row = row_of(ship, path);
+    let menu = ship.app.menu_of(&row);
+    assert!(!menu.is_empty(), "no menu of {path}");
+    // It is put away by no key, as one goes on to the page in front.
+    ship.app.ask("focus out");
+    ship.app.ask("focus in");
+    menu
+}
+
+/// A press on a file in conflict opens the file as it is in the folder,
+/// where it is resolved: never a diff, which Git has none of for a picture
+/// or for a file the other side deleted. The right press offers a diff only
+/// where there is one, and a file no side has any more opens nothing.
+#[test]
+fn a_press_on_a_file_in_conflict_opens_the_file_itself_and_never_an_empty_diff() {
+    let mut ship = Ship::with(in_every_conflict);
+    ship.see(" U src/pane.rs ");
+    open_on_name(&mut ship, "README.md");
+    until(|| open_files(&mut ship.app).0 == ["*README.md"]);
+    until(|| ship.panel().iter().any(|line| line.starts_with("file ") && line.contains(" U README.md ") && line.ends_with(" front")));
+    let menu = menu_on(&mut ship, "README.md");
+    assert_eq!(menu[..2], ["Open Diff", "Open File"], "{menu:?}");
+    // It opens at the first of Git's markers.
+    open_on_name(&mut ship, "src/orbit.rs");
+    until(|| {
+        let (tabs, lines) = open_files(&mut ship.app);
+        tabs.contains(&"*src/orbit.rs".to_owned()) && lines == "20 of 35"
+    });
+    // The picture shows as the folder has it.
+    open_on_name(&mut ship, "photo.jpg");
+    see(&mut ship.app, "\nfiles seen picture ");
+    let menu = menu_on(&mut ship, "photo.jpg");
+    assert!(menu[0] == "Open File" && !menu.iter().any(|row| row == "Open Diff"), "{menu:?}");
+    // Main deleted it: what the branch has of it.
+    open_on_name(&mut ship, "src/pane.rs");
+    until(|| open_files(&mut ship.app).0.contains(&"*src/pane.rs".to_owned()));
+    let menu = menu_on(&mut ship, "src/pane.rs");
+    assert!(menu[0] == "Open File" && !menu.iter().any(|row| row == "Open Diff"), "{menu:?}");
+    // Each side renamed it: the old name is nowhere, the new ones are.
+    let before = open_files(&mut ship.app);
+    let menu = menu_on(&mut ship, "notes.txt");
+    assert!(!menu.iter().any(|row| row == "Open Diff" || row == "Open File") && menu.iter().any(|row| row == "Delete It"), "{menu:?}");
+    open_on_name(&mut ship, "notes.txt");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = ship.app.scene();
+    assert_eq!(open_files(&mut ship.app), before, "{scene}");
+    assert!(!scene.contains("\nchanges ") && !scene.contains("\nmerge ") && !scene.contains("\nreview-tab "), "{scene}");
+    open_on_name(&mut ship, "notes-main.txt");
+    until(|| open_files(&mut ship.app).0.contains(&"*notes-main.txt".to_owned()));
+}
+
+/// A file open since before the merge goes to its conflict once what Git
+/// wrote into it is read, and a press on its row leaves the caret in the
+/// conflict it is in.
+#[test]
+fn a_file_open_since_before_a_merge_is_shown_at_its_conflict() {
+    let mut ship = Ship::with(|host, folder| {
+        in_every_conflict(host, folder);
+        git_in(folder, &host.0, &["merge", "--abort"]);
+    });
+    ship.app.search("orbit.rs");
+    ship.app.pick("orbit.rs | src");
+    until(|| open_files(&mut ship.app) == (vec!["*src/orbit.rs".to_owned()], "1 of 31".to_owned()));
+    assert!(!Command::new("/usr/bin/git").current_dir(&ship.folder).env_clear().env("HOME", &ship.host.0).args(["merge", "-q", "main"]).status().unwrap().success());
+    ship.stir();
+    ship.see("\nship paused ");
+    open_on_name(&mut ship, "src/orbit.rs");
+    until(|| open_files(&mut ship.app).1 == "20 of 35");
+    // Two lines down, still in it: the row leaves it there.
+    send_key(&mut ship.app, 0x7d, 0);
+    send_key(&mut ship.app, 0x7d, 0);
+    until(|| open_files(&mut ship.app).1 == "22 of 35");
+    open_on_name(&mut ship, "src/orbit.rs");
+    send_key(&mut ship.app, 0x7e, 0);
+    until(|| open_files(&mut ship.app).1 == "21 of 35");
+}
+
+/// A file whose markers were taken out by hand is resolved as soon as it is
+/// saved, and Continue takes it. Undo asks first, as what was written goes,
+/// and puts Git's markers back.
+#[test]
+fn a_file_resolved_by_hand_says_so_once_saved_and_undo_asks_before_the_markers_come_back() {
+    let mut ship = Ship::with(in_conflict);
+    ship.see("\nship paused ");
+    open_on_name(&mut ship, "README.md");
+    until(|| open_files(&mut ship.app).0 == ["*README.md"]);
+    ship.app.ask("select-all");
+    type_keys(&mut ship.app, "both");
+    let has = |panel: &[String], line: &str| panel.iter().any(|said| said == line);
+    assert!(has(&ship.panel(), "conflicts 1 file is in conflict"), "it is not saved yet");
+    ship.app.ask("key down 1 100000 73 73 53");
+    until(|| has(&ship.panel(), "continue Continue Merge"));
+    let panel = ship.panel();
+    assert!(panel.iter().any(|line| line.starts_with("file ") && line.contains(" U README.md Resolved")) && has(&panel, "conflicts Nothing is in conflict"), "{panel:?}");
+    assert!(panel.iter().any(|line| line.starts_with("unsettle ") && line.ends_with(" Undo")) && !panel.iter().any(|line| line.starts_with("take ")), "{panel:?}");
+    let undo = |ship: &mut Ship| {
+        let row = row_of(ship, "README.md").replace("ship-file", "ship-unsettle");
+        ship.app.click(&row);
+        ship.see("Undo the resolution of “README.md”?");
+    };
+    undo(&mut ship);
+    ship.see("Git’s markers come back, and what was written in it to resolve the conflict is lost.");
+    ship.app.click("ship cancel");
+    assert_eq!(std::fs::read_to_string(ship.folder.join("README.md")).unwrap(), "both");
+    until(|| has(&ship.panel(), "continue Continue Merge"));
+    undo(&mut ship);
+    ship.app.click("ship confirm");
+    until(|| has(&ship.panel(), "conflicts 1 file is in conflict"));
+    let text = std::fs::read_to_string(ship.folder.join("README.md")).unwrap();
+    assert!(text.contains("<<<<<<< ") && text.contains("topic\n") && text.contains("main\n"), "{text}");
+}
+
+/// Mark Resolved says what goes in: Git's markers where a text holds them,
+/// else the file as it is in the folder.
+#[test]
+fn mark_resolved_asks_about_the_markers_only_where_there_are_any() {
+    let mut ship = Ship::with(in_every_conflict);
+    ship.see(" U src/pane.rs ");
+    for (path, title, line) in [
+        ("README.md", "“README.md” still has Git’s markers. Mark it as resolved?", "The markers are committed as they are."),
+        ("photo.jpg", "Mark “photo.jpg” as resolved?", "It goes in as it is in the folder."),
+    ] {
+        let menu = menu_on(&mut ship, path);
+        assert!(menu.iter().any(|row| row == "Mark Resolved"), "{menu:?}");
+        ship.app.choose("Mark Resolved");
+        ship.see(title);
+        ship.see(line);
+        ship.app.click("ship confirm");
+        until(|| !ship.panel().iter().any(|line| line.starts_with("file ") && line.contains(&format!(" U {path} "))));
+    }
+    // A file only one side has asks nothing: Undo brings all of it back.
+    let row = row_of(&mut ship, "notes-topic.txt").replace("ship-file ", "ship-take ");
+    let chips = ship.panel();
+    let keep = format!("{row} keep");
+    if chips.iter().any(|line| line.starts_with(&keep["ship-".len()..])) {
+        ship.app.click(&keep);
+    } else {
+        ship.app.click(&format!("{row} resolve"));
+        ship.app.choose("Keep the File");
+    }
+    until(|| ship.panel().iter().any(|line| line.starts_with("file ") && line.contains(" notes-topic.txt Kept the file")));
+    assert!(!ship.app.scene().contains("\nship question "), "{}", ship.app.scene());
+}
+
+/// Return is Continue's right after what was done in the panel, and the
+/// Terminal's after a press or a key there.
+#[test]
+fn return_goes_on_with_a_merge_only_right_after_what_was_done_in_the_panel() {
+    let plain = RETURN.replace(" 100000 ", " 0 ");
+    let mut ship = Ship::with(in_conflict);
+    ship.see("\nship paused ");
+    let merged = |ship: &Ship| !ship.folder.join(".git/MERGE_HEAD").exists();
+    // Something is still in conflict: nothing goes on.
+    ship.app.click("ship paused");
+    ship.app.ask(&plain);
+    ship.app.click("ship-take 0 ours");
+    until(|| ship.panel().iter().any(|line| line == "continue Continue Merge"));
+    // The Terminal is pressed: Return is for it.
+    let [x, y, width, height] = rect_of(&ship.app.scene(), "ship paused ");
+    ship.app.ask(&format!("click {} {}", x - width, y + height * 6));
+    ship.app.ask(&plain);
+    // A key for it ends it as well, after a press in the panel.
+    ship.app.click("ship paused");
+    type_keys(&mut ship.app, "x");
+    ship.app.ask(&plain);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!merged(&ship), "{}", ship.app.scene());
+    ship.app.click("ship paused");
+    ship.app.ask(&plain);
+    until(|| merged(&ship));
+    until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Merge branch 'main' into topic |")));
+}
+
 /// A merge that stopped at a conflict: the panel says what is left and
-/// hands it to an agent in blue, Continue dim beside Abort; the conflict
-/// view's head says how many are left, and its "…" goes from one to the
-/// next. Once the last is taken, Continue Merge is the blue in both, and it
-/// goes on.
+/// hands it to an agent in blue, Continue dim beside Abort. Once the last
+/// file is taken, Continue Merge is the blue, and it goes on.
 #[test]
 fn a_paused_merge_says_what_is_left_and_continue_is_the_blue_once_nothing_is() {
     let mut ship = Ship::with(in_conflict);
@@ -1635,49 +1853,22 @@ fn a_paused_merge_says_what_is_left_and_continue_is_the_blue_once_nothing_is() {
     assert!(has(&panel, "paused Merging main") && has(&panel, "conflicts 1 file is in conflict"), "{panel:?}");
     assert!(panel.iter().any(|line| line.starts_with("hand Ask ") && line.ends_with(" to Resolve the Conflicts")), "{panel:?}");
     assert!(has(&panel, "continue Continue Merge off") && has(&panel, "abort Abort Merge"), "{panel:?}");
-    // The conflict view: its head says what is merged and how much is left;
-    // the panel counts its blocks.
-    open_on_name(&mut ship, "ship-file 0");
-    see(&mut ship.app, "\nmerge ours 0 0 ");
-    let said = |scene: &str, what: &str| scene.lines().find_map(|line| Some(line.strip_prefix(what)?.strip_prefix(' ')?.splitn(5, ' ').nth(4)?.to_owned()));
-    let scene = ship.app.scene();
-    assert_eq!((said(&scene, "merge doing").as_deref(), said(&scene, "merge left").as_deref()), (Some("Merging main"), Some("1 of 1 left")), "{scene}");
-    assert!(said(&scene, "merge ask").is_some_and(|ask| ask.ends_with(" to Resolve the Conflicts")) && said(&scene, "merge continue").is_none(), "{scene}");
-    until(|| has(&ship.panel(), "conflicts 1 conflict left in 1 file"));
-    // "…" holds the way from one conflict to the next.
-    let menu = ship.app.menu_from("merge more");
-    assert!(menu.iter().any(|row| row.contains("Next Conflict")) && menu.iter().any(|row| row.contains("Previous Conflict")), "{menu:?}");
-    ship.app.choose("Next Conflict");
-    // The last block taken: Continue Merge is the one blue, here and there.
-    ship.app.click("merge ours 0 0");
-    until(|| said(&ship.app.scene(), "merge continue").as_deref() == Some("Continue Merge"));
-    let scene = ship.app.scene();
-    assert!(said(&scene, "merge left").as_deref() == Some("All 1 resolved") && said(&scene, "merge ask").is_none(), "{scene}");
+    // The branch's whole file: the row says so, with the way back.
+    ship.app.click("ship-take 0 ours");
     until(|| has(&ship.panel(), "continue Continue Merge"));
     let panel = ship.panel();
     assert!(has(&panel, "conflicts Nothing is in conflict") && !panel.iter().any(|line| line.starts_with("hand ")), "{panel:?}");
+    assert!(panel.iter().any(|line| line.starts_with("file ") && line.contains(" README.md Took topic")), "{panel:?}");
+    // In conflict again with both sides, then the other's.
+    ship.app.click("ship-unsettle 0");
+    until(|| has(&ship.panel(), "conflicts 1 file is in conflict"));
+    ship.app.click("ship-take 0 theirs");
+    until(|| has(&ship.panel(), "continue Continue Merge"));
     // It goes on: the merge is committed with Git's own message.
-    ship.app.click("merge continue");
+    ship.app.click("ship continue");
     until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Merge branch 'main' into topic |")));
     assert!(!ship.app.scene().contains("\nship paused "), "{}", ship.app.scene());
-    assert_eq!(ship.git(&["show", "HEAD:README.md"]), "topic");
-}
-
-/// The lines written for a conflict are selected and copied, by their keys
-/// and by the Edit menu, as in every other field.
-#[test]
-fn the_lines_written_for_a_conflict_are_selected_and_copied() {
-    let mut ship = Ship::with(in_conflict);
-    ship.see("\nship-file 0 ");
-    open_on_name(&mut ship, "ship-file 0");
-    see(&mut ship.app, "\nmerge ours 0 0 ");
-    ship.app.click("merge side 0 0 ours");
-    type_keys(&mut ship.app, " and more");
-    see(&mut ship.app, " topic and more\n");
-    ship.app.ask("select-all");
-    assert_eq!(ship.app.ask("copy"), "ok topic and more\n");
-    type_keys(&mut ship.app, "Ours");
-    see(&mut ship.app, " Ours\n");
+    assert_eq!(ship.git(&["show", "HEAD:README.md"]), "main");
 }
 
 /// A list longer than the panel ends at its edges: nothing of it is drawn
@@ -1713,32 +1904,34 @@ fn a_long_list_of_changes_stays_between_commit_and_the_foot_as_it_is_gone_throug
     }
 }
 
-/// Settings takes the window's middle whole while a diff page or the
-/// conflict view stands: nothing of the page is in sight or takes a key
-/// under it, and it is there again as it was once Settings goes (0.31).
+/// Settings takes the window's middle whole while a diff page or a file in
+/// conflict stands: nothing of it is in sight or takes a key under it, and
+/// it is there again as it was once Settings goes (0.31).
 #[test]
-fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
+fn settings_over_a_diff_or_a_file_in_conflict_draws_whole_and_gives_them_back() {
     let mut ship = Ship::with(in_conflict);
-    // The conflict view, with lines typed in a block.
+    // The file in conflict, with words typed in it.
     ship.see("\nship-file 0 ");
-    open_on_name(&mut ship, "ship-file 0");
-    see(&mut ship.app, "\nmerge ours 0 0 ");
-    ship.app.click("merge side 0 0 ours");
-    ship.app.ask("commit  and more");
-    see(&mut ship.app, " topic and more\n");
+    open_on_name(&mut ship, "README.md");
+    until(|| open_files(&mut ship.app).0 == ["*README.md"]);
+    ship.app.ask("select-all");
+    ship.app.ask("commit topic and more");
+    see(&mut ship.app, "\nfiles-lines 1 1 1 true\n");
     // Settings opened at a section, as a project's menu and the seam open
     // it: no command, so the page is not set aside first.
     for section in ["projects", "general"] {
         ship.app.ask(&format!("settings {section}"));
         see(&mut ship.app, "\nsetting card ");
         let scene = ship.app.scene();
-        assert!(!scene.contains("\nmerge ") && !scene.contains("\nchanges ") && !scene.contains("\nchange-"), "{scene}");
+        assert!(!scene.contains("\nfiles") && !scene.contains("\nchanges ") && !scene.contains("\nchange-"), "{scene}");
         // A key under Settings is not the page's.
         ship.app.ask("commit typed into settings");
         ship.app.ask(ESCAPE);
-        see(&mut ship.app, " topic and more\n");
-        assert!(!ship.app.scene().contains("typed into settings"), "{}", ship.app.scene());
+        see(&mut ship.app, "\nfiles-lines 1 1 1 true\n");
     }
+    ship.app.ask("key down 1 100000 73 73 53");
+    see(&mut ship.app, "\nfiles-lines 1 1 1 false\n");
+    assert_eq!(std::fs::read_to_string(ship.folder.join("README.md")).unwrap(), "topic and more");
     // The diff page of a file the merge brought, the same.
     ship.app.ask(ESCAPE);
     ship.app.ask("review-changes");

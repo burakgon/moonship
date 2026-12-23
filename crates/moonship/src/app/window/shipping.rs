@@ -5,8 +5,9 @@ use crate::app::changes::{MergeStep, Shown, SourceGroup, SourceItem, Staging};
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::computers::Choice;
+use crate::app::files::conflicts::FIRST;
 use crate::app::question::{Question, Tone, Words as Asked};
-use crate::app::shipping::{Asked as ShipAsked, Asking, Front, Outcome as Pressed, Pick, Seeing, Step};
+use crate::app::shipping::{Asked as ShipAsked, Asking, Front, Opens, Outcome as Pressed, Pick, Seeing, Step};
 
 impl Viewer {
     /// Where the panel shows Changes, if it does.
@@ -121,6 +122,14 @@ impl Viewer {
         .shown()
     }
 
+    /// The file the editor in front shows, by its name in the repository of
+    /// the workspace in front.
+    fn file_in_front(&self) -> Option<String> {
+        let ws = self.bar.as_ref()?.workspace_in_front()?;
+        let here = |file: &&crate::app::files::Files| file.connection.same(&self.connection) && file.is_within(Some(&crate::app::files::Within(ws.folder.clone())));
+        self.files.as_deref().filter(here)?.path().map(str::to_owned)
+    }
+
     pub(super) fn seeing(&self, area: Rect) -> Seeing {
         Seeing {
             area,
@@ -128,6 +137,7 @@ impl Viewer {
             step: self.bar.as_ref().map_or(0, Bar::step),
             now: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs()),
             front: self.shown_change(),
+            file: self.file_in_front(),
             older: self.fleet.older(self.connection.name()).map(|version| (self.connection.name().to_owned(), version)),
             writer: self.commit_writer(),
             // The conflict view's count and the agent, for the panel beside it.
@@ -212,6 +222,7 @@ impl Viewer {
         match pressed {
             Pressed::Stay => {}
             Pressed::Show(what, name) => self.open_change(view, what, &name),
+            Pressed::File(path) => self.open_changed_file(view, path),
             Pressed::Page(number, url) => self.open_pull_page(view, number, url),
             Pressed::Write => self.write_commit(view),
             Pressed::Open => self.open_pull_request(view),
@@ -536,6 +547,16 @@ impl Viewer {
     }
 
     pub(super) fn open_change(&mut self, view: View, what: Shown, name: &str) {
+        // Where Git has no diff of a file, the file itself opens, if there
+        // is one.
+        if let Shown::File(path) = &what
+            && let Some((opens, false)) = self.shipping.row_of(path)
+        {
+            if opens == Opens::File {
+                self.open_changed_file(view, path.clone());
+            }
+            return;
+        }
         self.unveil();
         // A file in conflict opens the conflict view.
         if let Shown::File(path) = &what
@@ -587,11 +608,13 @@ impl Viewer {
         self.open_review(view, what, name);
     }
 
-    /// The file itself, as it is on disk.
+    /// The file itself, as it is on disk; one in conflict at the first of
+    /// Git's markers.
     pub(super) fn open_changed_file(&mut self, view: View, path: String) {
         let front = self.bar.as_ref().and_then(|bar| Some((bar.focus()?, bar.workspace_in_front()?.id.clone())));
         if let Some((id, workspace)) = front {
-            self.open_file_of(view, &workspace, id, path, 1);
+            let torn = matches!(self.shipping.row_of(&path), Some((Opens::File, _)));
+            self.open_file_of(view, &workspace, id, path, if torn { FIRST } else { 1 });
         }
     }
 

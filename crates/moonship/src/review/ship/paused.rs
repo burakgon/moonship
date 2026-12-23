@@ -42,6 +42,8 @@ pub(crate) struct Paused {
     /// deleted them, or no text to mark.
     pub conflicts: Vec<String>,
     pub unresolved: Vec<String>,
+    /// Of `unresolved`, the texts that hold Git's markers.
+    pub marked: Vec<String>,
     /// Of each file in conflict, what the two sides did to it, in the order
     /// of `conflicts`.
     pub kinds: Vec<Kind>,
@@ -211,7 +213,7 @@ pub(crate) fn paused(root: &str) -> Paused {
         paused.onto = subject(root, &head);
     }
     if paused.operation.is_some() {
-        (paused.conflicts, paused.unresolved, paused.kinds) = conflicts(root).unwrap_or_default();
+        let _ = conflicts(root, &mut paused);
         (paused.settled, paused.undoable) = settled(root, &paused.conflicts).into_iter().unzip();
         if paused.branch.is_empty() {
             let head = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
@@ -224,21 +226,44 @@ pub(crate) fn paused(root: &str) -> Paused {
 /// The files in conflict, and those of them that are not resolved yet.
 /// Only a text both sides changed is resolved by what is in it: once its
 /// markers are gone, staging it is all that is left.
-fn conflicts(root: &str) -> Result<(Vec<String>, Vec<String>, Vec<Kind>)> {
+fn conflicts(root: &str, paused: &mut Paused) -> Result<()> {
     let data = super::super::git(Path::new(root), super::super::STATUS, None, READ)?;
-    let (_, rows) = super::super::rows(&data)?;
-    let mut all = Vec::new();
-    let mut open = Vec::new();
-    let mut kinds = Vec::new();
-    for row in rows.into_iter().filter(super::super::Row::conflict) {
+    let (_, mut rows) = super::super::rows(&data)?;
+    rows.retain(super::super::Row::conflict);
+    let mut lengths = marker_lengths(root, rows.iter().map(|row| row.path.as_str())).into_iter();
+    for row in rows {
         let both = matches!((row.index, row.disk), (b'U', b'U') | (b'A', b'A'));
-        if !both || marked(&Path::new(root).join(&row.path)) {
-            open.push(row.path.clone());
+        let holds = Holds::of(&Path::new(root).join(&row.path), lengths.next().unwrap_or(MARKER));
+        if !both || holds != Holds::Text {
+            paused.unresolved.push(row.path.clone());
         }
-        kinds.push(Kind::of(row.index, row.disk));
-        all.push(row.path);
+        if holds == Holds::Markers {
+            paused.marked.push(row.path.clone());
+        }
+        paused.kinds.push(Kind::of(row.index, row.disk));
+        paused.conflicts.push(row.path);
     }
-    Ok((all, open, kinds))
+    Ok(())
+}
+
+/// How many letters each of Git's markers has.
+const MARKER: usize = 7;
+
+/// The same for each of these files: a repository's attributes can ask for
+/// longer ones.
+fn marker_lengths<'a>(root: &str, paths: impl Iterator<Item = &'a str>) -> Vec<usize> {
+    let mut input = Vec::new();
+    for path in paths {
+        input.extend_from_slice(path.as_bytes());
+        input.push(0);
+    }
+    if input.is_empty() {
+        return Vec::new();
+    }
+    let told = super::super::git(Path::new(root), &["check-attr", "-z", "--stdin", "conflict-marker-size"], Some(&input), READ).unwrap_or_default();
+    // Of each: its path, the attribute's name, and what it is set to.
+    let set = told.split(|&b| b == 0).skip(2).step_by(3);
+    set.map(|length| std::str::from_utf8(length).ok().and_then(|length| length.parse().ok()).filter(|&length| length > 0).unwrap_or(MARKER)).collect()
 }
 
 /// The stages of each file in Git's index from a listing of `ls-files
@@ -547,6 +572,15 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
     Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path)))
 }
 
+/// Puts Git's markers back into a file that is in conflict and whose
+/// markers were taken out of it. What was written in it goes: the person
+/// is asked before.
+fn reopen(root: &str, path: &str) -> Result<String> {
+    let name = format!(":(literal){path}");
+    update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "checkout", "-m", "--", &name]), None, 30, ON_FAILED)?;
+    Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path)))
+}
+
 /// The note goes with the operation it was for.
 fn forget(root: &str) {
     if let Some(place) = note(root) {
@@ -575,23 +609,31 @@ fn cut(root: &str) {
     }
 }
 
-/// Whether a file still holds Git's markers, or cannot be read as text.
-fn marked(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else { return true };
-    if !meta.is_file() || meta.len() > 16 << 20 {
-        return true;
+/// What a file in conflict holds in the folder.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    /// A text with Git's markers in it, and one without.
+    Markers,
+    Text,
+    /// Nothing they could be in: a picture, a link, a file too large to
+    /// look through, or no file.
+    Other,
+}
+
+impl Holds {
+    fn of(path: &Path, length: usize) -> Self {
+        let Ok(meta) = fs::symlink_metadata(path) else { return Self::Other };
+        if !meta.is_file() || meta.len() > 16 << 20 {
+            return Self::Other;
+        }
+        let Ok(bytes) = fs::read(path) else { return Self::Other };
+        if bytes[..bytes.len().min(8000)].contains(&0) {
+            return Self::Other;
+        }
+        let marker = |line: &[u8], mark: u8| line.iter().take_while(|&&b| b == mark).count() == length && line.get(length).is_none_or(|c| matches!(c, b' ' | b'\r'));
+        let marked = bytes.split(|&b| b == b'\n').any(|line| marker(line, b'<') || marker(line, b'>'));
+        if marked { Self::Markers } else { Self::Text }
     }
-    let Ok(bytes) = fs::read(path) else { return true };
-    if bytes[..bytes.len().min(8000)].contains(&0) {
-        return true;
-    }
-    let starts = |line: &[u8], mark: &[u8]| line.starts_with(mark) && line.get(mark.len()).is_none_or(|c| matches!(c, b' ' | b'\r'));
-    let (mut ours, mut theirs) = (false, false);
-    for line in bytes.split(|&b| b == b'\n') {
-        ours |= starts(line, b"<<<<<<<");
-        theirs |= starts(line, b">>>>>>>");
-    }
-    ours || theirs
 }
 
 /// What going on, or going back, would be done to.
@@ -1087,7 +1129,8 @@ pub(crate) enum Settle {
     Keep,
     /// The file goes, as one side wanted.
     Delete,
-    /// A file settled before is in conflict again, as it was.
+    /// A file settled before is in conflict again, as it was; one resolved
+    /// by hand, with Git's markers.
     Undo,
 }
 
@@ -1115,7 +1158,7 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
     }
     sweep(&root, preview.settled.iter().map(|(file, _, _)| file.as_str()).chain(preview.kinds.iter().map(|(file, _)| file.as_str())).chain([path]));
     if how == Settle::Undo {
-        return unsettle(&preview, path);
+        return if preview.resolved.iter().any(|file| file == path) { reopen(&root, path) } else { unsettle(&preview, path) };
     }
     let kind = preview.kinds.iter().find(|(file, _)| file == path).map(|(_, kind)| *kind).ok_or("That file is not in conflict any more.")?;
     let there = fs::symlink_metadata(Path::new(&root).join(path)).is_ok();

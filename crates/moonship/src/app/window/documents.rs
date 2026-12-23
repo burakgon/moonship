@@ -374,9 +374,7 @@ impl Viewer {
         }) {
             let mut next = self.editors.parked.remove(index).unwrap();
             next.attached = self.file_attached(&next);
-            if line > 1 {
-                next.goto(line);
-            }
+            next.come_to(line);
             if next.attached {
                 next.recheck(view);
             }
@@ -403,11 +401,8 @@ impl Viewer {
             self.files = None;
         }
         self.show_document(view, key);
-        if line > 1
-            && let Some(f) = &mut self.files
-            && f.tab == key
-        {
-            f.goto(line);
+        if let Some(f) = self.files.as_deref_mut().filter(|f| f.tab == key) {
+            f.come_to(line);
         }
         true
     }

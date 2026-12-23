@@ -1,6 +1,7 @@
 //! The file editor. All I/O is off the event loop, bound to the
 //! originating terminal. Only a deliberate Save can modify a document.
 mod code;
+pub mod conflicts;
 mod editor;
 mod input;
 mod layout;
@@ -237,6 +238,8 @@ pub struct Files {
     check_before_save: bool,
     /// The next look at the disk says nothing when it finds the same.
     quiet_check: bool,
+    /// The next look at the disk goes to the conflict it finds.
+    seeks_conflict: bool,
     notice: Option<(&'static str, Instant)>,
     opening: Option<Box<Opening>>,
     editor: Option<Editor>,
@@ -347,6 +350,7 @@ impl Files {
             issue: None,
             check_before_save: false,
             quiet_check: false,
+            seeks_conflict: false,
             notice: None,
             opening: None,
             editor: None,
@@ -465,6 +469,30 @@ impl Files {
         if let Some(editor)=self.current_mut() {editor.goto(line);}
     }
 
+    /// An open file is asked for at a line, from 1: at its first it stays
+    /// where it is.
+    pub fn come_to(&mut self, line: usize) {
+        match line {
+            conflicts::FIRST => {
+                // Open since before Git wrote into it: once that is read.
+                self.seeks_conflict = !self.show_conflict();
+            }
+            1 => {}
+            line => self.goto(line),
+        }
+    }
+
+    /// Its text at its first conflict, where it has one.
+    fn show_conflict(&mut self) -> bool {
+        let Some(editor) = self.current_mut() else { return false };
+        if !editor.show_conflict() {
+            return false;
+        }
+        editor.find = None;
+        (self.preview, self.table) = (None, None);
+        true
+    }
+
     pub fn recheck(&mut self,view:View) {
         if self.opening.is_none() && self.outside.is_none() && self.can_switch() && !self.dirty() {
             self.request(view,Job::Check);
@@ -545,7 +573,11 @@ impl Files {
             }
         }
         if self.path() == Some(path) {
-            if line>1 {self.goto(line);}
+            self.come_to(line);
+            if self.seeks_conflict && !self.dirty() {
+                self.quiet_check = true;
+                self.recheck(view);
+            }
             return;
         }
         self.open_path(view, path.to_owned(), line);
@@ -841,9 +873,10 @@ impl Files {
                 self.on_disk = false;
                 self.outside = None;
                 // A table is seen as one first, an SVG as its picture
-                // unless a line of it was asked for.
+                // unless a line of it was asked for, and neither while it is
+                // in conflict: what Git wrote into it is to be seen.
                 self.table = None;
-                if came {
+                if came && !(line == conflicts::FIRST && self.show_conflict()) {
                     self.show_table();
                     if line <= 1 && self.svg() {
                         // One AppKit is never given opens as its source,
@@ -890,6 +923,7 @@ impl Files {
             }
             Job::Check => {
                 self.check_before_save = false;
+                let seeks = std::mem::take(&mut self.seeks_conflict);
                 let Some(e) = &mut self.editor else {
                     return Outcome::Stay;
                 };
@@ -902,6 +936,9 @@ impl Files {
                 } else if !e.dirty() {
                     // As one edit, so that ⌘Z gives back what the tab had.
                     e.reload(d);
+                    if seeks {
+                        self.show_conflict();
+                    }
                     self.say("Updated from disk");
                 } else {
                     // What was written stays in front, with the other a

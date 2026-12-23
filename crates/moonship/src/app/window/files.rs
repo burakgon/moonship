@@ -130,6 +130,11 @@ impl Viewer {
         };
         if std::mem::take(&mut f.saved) {
             self.explorer.refresh_changes(view, &f.connection, &f.folder);
+            // The panel is read again with it: the last of Git's markers may
+            // have gone.
+            if let Some(ws) = self.bar.as_ref().and_then(|bar| bar.workspace_of(f.id)) {
+                self.shipping.files_changed(&f.connection, &ws.id);
+            }
         }
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
             reply_text(&view.pasteboard_text().unwrap_or_default())

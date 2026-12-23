@@ -20,7 +20,7 @@ use form::Form;
 use scene::{Action, Scene, capital};
 use crate::app::projects::{array as projects_array, read as projects_read};
 pub use scene::Look as Seeing;
-pub use state::{Commit, Pull, Step, age};
+pub use state::{Commit, Opens, Pull, Step, age};
 pub use onward::Stash;
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
 use onward::{Branches, Fetched};
@@ -969,6 +969,41 @@ impl Work {
 
 const UPDATE: &str = "Update Moonship on this computer to see its changes.";
 
+/// Return alone, as it presses a button.
+fn returns(key: &Key) -> bool {
+    let held = modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND;
+    matches!(key.code, 0x24 | 0x4c) && key.modifiers & held == 0 && !key.composing
+}
+
+/// What is asked before one file of a conflict is settled: the question, a
+/// line and whether it tells of something lost, and what the yes is called.
+/// Nothing where Undo brings all of it back.
+fn asked_first(state: &State, paused: &state::Paused, path: &str, how: &str) -> Option<(String, (bool, String), &'static str)> {
+    let file = visible(path.rsplit('/').next().unwrap_or(path));
+    match how {
+        "undo" if paused.conflicts.iter().any(|open| open == path) => Some((
+            format!("Undo the resolution of “{file}”?"),
+            (true, "Git’s markers come back, and what was written in it to resolve the conflict is lost.".into()),
+            "Undo Resolution",
+        )),
+        "keep" => {
+            let kind = paused.kind(path);
+            let both = kind.has(false) && kind.has(true);
+            let told = paused.marked.as_ref().map(|marked| marked.iter().any(|file| file == path));
+            // A computer that does not tell the markers tells the lines: a
+            // file it has none of is as our side had it, or is no text.
+            let lines = state.files.iter().find(|row| row.path == path).and_then(|row| row.lines).is_some_and(|lines| lines != (0, 0));
+            if told.unwrap_or(both && lines) {
+                Some((format!("“{file}” still has Git’s markers. Mark it as resolved?"), (true, "The markers are committed as they are.".into()), "Mark Resolved"))
+            } else {
+                let asks = both || told.is_none() && !kind.deleted();
+                asks.then(|| (format!("Mark “{file}” as resolved?"), (false, "It goes in as it is in the folder.".into()), "Mark Resolved"))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The repository's own programs in plain words, each with when Git runs
 /// it, and Git's own keys in the block under them: the question of
 /// Details… on the banner, whose yes allows them.
@@ -1109,6 +1144,8 @@ pub enum Outcome {
     /// The diff of a changed file, of a commit or of all of the branch, with
     /// what that is called.
     Show(Shown, String),
+    /// A file itself, in the editor: one that is or was in conflict.
+    File(String),
     /// The card for a pull request.
     Open,
     Delete,
@@ -1174,7 +1211,7 @@ pub enum Asked {
     Replace { lease: String },
     /// To a branch: one there is, or a new one.
     Switch { to: String, new: bool },
-    /// One file of a conflict: `ours`, `theirs`, `keep` or `delete`.
+    /// One file of a conflict: `keep`, or `undo` of one resolved by hand.
     Settle { path: String, how: &'static str },
     /// Since 0.31. A commit runs the repository's own programs, allowed by
     /// their fingerprint at the press: and pushed, and the pull request's
@@ -1233,6 +1270,11 @@ pub struct Shipping {
     front: bool,
     /// Whether keys go to the message.
     keys: bool,
+    /// What was done last was done in the panel: Return goes on with a
+    /// paused operation then.
+    pressed: bool,
+    /// The Return that is held down was the panel's.
+    took_return: bool,
     hover: Option<Action>,
     held: Option<Action>,
     /// When the next wake was asked for.
@@ -1316,7 +1358,7 @@ impl Shipping {
             };
             self.works.insert(0, work);
             self.works.truncate(KEPT);
-            (self.front, self.keys, self.hover, self.held) = (true, false, None, None);
+            (self.front, self.keys, self.pressed, self.hover, self.held) = (true, false, false, None, None);
             changed = true;
             view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         }
@@ -1873,16 +1915,20 @@ impl Shipping {
         let Some(work) = self.work().filter(|work| !work.offline() && work.doing().is_none()) else { return Vec::new() };
         let Some(state) = work.state.as_ref().filter(|state| state.onward) else { return Vec::new() };
         let Some(paused) = &state.paused else { return Vec::new() };
-        if let Some(settled) = paused.settled(path) {
-            return if settled.undo { vec![("Undo Resolution".into(), "undo")] } else { Vec::new() };
+        if paused.settled(path).is_some_and(|settled| settled.undo) {
+            return vec![("Undo Resolution".into(), "undo")];
         }
+        // One resolved by hand is still in conflict for Git: where its
+        // computer cannot undo that, a side can still be taken.
         if !paused.conflicts.iter().any(|file| file == path) {
             return Vec::new();
         }
         let kind = paused.kind(path);
         let mut offers = scene::takes(state, paused, path);
         if kind.has(false) && kind.has(true) {
-            offers.push(("Mark Resolved".into(), "keep"));
+            if paused.unresolved.iter().any(|file| file == path) {
+                offers.push(("Mark Resolved".into(), "keep"));
+            }
             for (name, theirs) in scene::sides(state, paused) {
                 offers.push((format!("Show What {name} Changed"), if theirs { "see-theirs" } else { "see-ours" }));
             }
@@ -1896,8 +1942,18 @@ impl Shipping {
         state.paused.as_ref().filter(|paused| paused.conflicts.iter().any(|file| file == path)).map(|paused| scene::takes(state, paused, path)).unwrap_or_default()
     }
 
+    /// What a press on a file's row opens, and whether Git has a diff of it;
+    /// nothing of a file the panel does not list.
+    pub fn row_of(&self, path: &str) -> Option<(Opens, bool)> {
+        let state = self.work()?.state.as_ref()?;
+        let row = state.files.iter().find(|row| row.path == path)?;
+        Some((state.opens(row), state.differs(row)))
+    }
+
     /// Settles one file of a conflict at once: Undo puts it back as it was,
-    /// hand edits too. Only markers that would be committed are asked about.
+    /// hand edits too. Asked before are markers that would be committed, a
+    /// picture that would go in as it is, and what Undo would lose of a file
+    /// resolved by hand.
     pub fn settle(&mut self, view: View, path: String, how: &'static str) -> Outcome {
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref() else { return Outcome::Stay };
@@ -1910,28 +1966,19 @@ impl Shipping {
             let name = scene::sides(state, paused).into_iter().find(|(_, side)| *side == theirs).map(|(name, _)| name).unwrap_or_default();
             return Outcome::Show(Shown::Side(path, theirs), format!("What {name} changed"));
         }
-        if how == "undo" {
-            if !paused.settled(&path).is_some_and(|settled| settled.undo) {
-                return Outcome::Stay;
-            }
-            work.run(view, Some(Doing::Unsettle), move |connection, id| onward::resolve(connection, id, "undo", &path));
+        let undo = how == "undo";
+        if undo && !paused.settled(&path).is_some_and(|settled| settled.undo) || !undo && !paused.conflicts.contains(&path) {
             return Outcome::Stay;
         }
-        if !paused.conflicts.contains(&path) {
+        let question = asked_first(state, paused, &path, how);
+        // A row's menu lies over the window: what it settled was done here.
+        self.pressed = true;
+        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        let Some((title, line, accept)) = question else {
+            work.run(view, Some(if undo { Doing::Unsettle } else { Doing::Settle }), move |connection, id| onward::resolve(connection, id, how, &path));
             return Outcome::Stay;
-        }
-        let file = visible(path.rsplit('/').next().unwrap_or(&path));
-        let marked = paused.unresolved.contains(&path) && how == "keep" && !paused.kind(&path).deleted();
-        if !marked {
-            work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, how, &path));
-            return Outcome::Stay;
-        }
-        let (title, lines, accept) = (
-            format!("“{file}” still has Git’s markers. Mark it as resolved?"),
-            vec![(true, "The markers are committed as they are.".to_owned())],
-            "Mark Resolved".to_owned(),
-        );
-        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, block: Vec::new(), accept, check: None, key: String::new() };
+        };
+        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines: vec![line], block: Vec::new(), accept: accept.into(), check: None, key: String::new() };
         work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "resolve", asking, |asking, _| Ok(asking)));
         Outcome::Stay
     }
@@ -2040,7 +2087,11 @@ impl Shipping {
                 work.run(view, Some(Doing::Replace), move |connection, id| onward::confirm(connection, id, "push", &key, &["replace", &lease]));
             }
             Asked::Switch { to, new } => work.run(view, Some(Doing::Switch), move |connection, id| onward::switch(connection, id, &key, &to, new, checked)),
-            Asked::Settle { path, how } => work.run(view, Some(Doing::Settle), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path])),
+            Asked::Settle { path, how } => {
+                let doing = if how == "undo" { Doing::Unsettle } else { Doing::Settle };
+                work.run(view, Some(doing), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path]));
+                self.pressed = true;
+            }
             Asked::AllowCommit { hash, push, open } => {
                 work.allowing = Some(hash);
                 // With no message, the agent writes it first.
@@ -2378,7 +2429,14 @@ impl Shipping {
                     work.run(view, Some(Doing::Push), |connection, id| push(connection, id, Some(plan.key)));
                 }
             }
-            Action::File(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
+            Action::File(at) => {
+                let Some(row) = state.files.get(at) else { return Outcome::Stay };
+                return match state.opens(row) {
+                    Opens::Diff => Outcome::Show(Shown::File(row.path.clone()), String::new()),
+                    Opens::File => Outcome::File(row.path.clone()),
+                    Opens::Nothing => Outcome::Stay,
+                };
+            }
             Action::Take(at, how) => {
                 let Some(row) = state.files.get(at) else { return Outcome::Stay };
                 let path = row.path.clone();
@@ -2469,6 +2527,13 @@ impl Shipping {
             (self.hover, self.held) = (None, None);
             view.request_frame();
         }
+        if let Event::Key(key) = event
+            && key.kind == Some(KeyKind::Down)
+            && returns(key)
+            && let Some(outcome) = self.returned(view, key, look, theme)
+        {
+            return Some(outcome);
+        }
         if !self.typing() {
             return None;
         }
@@ -2490,6 +2555,46 @@ impl Shipping {
         }
         view.request_frame();
         Some(Outcome::Stay)
+    }
+
+    /// Return goes on with a paused operation once nothing is in conflict,
+    /// after a press in the panel or a file settled from it. One that comes
+    /// while that file is still on its way does nothing, and so does one held
+    /// down: neither is for what is in front.
+    fn returned(&mut self, view: View, key: &Key, look: &Seeing, theme: &Theme) -> Option<Outcome> {
+        if key.repeat {
+            return self.took_return.then_some(Outcome::Stay);
+        }
+        let work = self.work().filter(|work| self.pressed && work.state.as_ref().is_some_and(|state| state.paused.is_some()))?;
+        let doing = work.doing().is_some();
+        if !doing {
+            self.scene(look, theme).place(Action::Continue)?;
+        }
+        self.took_return = true;
+        Some(if doing { Outcome::Stay } else { self.take(view, Step::Continue) })
+    }
+
+    /// Return is the panel's only right after what was done in it: any other
+    /// press, key or command, wherever it goes, ends that.
+    pub fn follow(&mut self, event: &Event) {
+        let ends = match event {
+            Event::Mouse(mouse) => mouse.kind == MouseKind::Down,
+            Event::Key(key) => key.kind == Some(KeyKind::Down) && !returns(key),
+            Event::Command(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Focus(false) => true,
+            _ => false,
+        };
+        self.pressed &= !ends;
+        self.took_return &= !ends && !matches!(event, Event::Key(key) if !key.repeat);
+    }
+
+    /// The row at this place of the list.
+    fn row(&self, at: usize) -> Option<&state::Row> {
+        self.work()?.state.as_ref()?.files.get(at)
+    }
+
+    /// What a press on a row opens.
+    fn opens(&self, row: &state::Row) -> Opens {
+        self.work().and_then(|work| work.state.as_ref()).map_or(Opens::Nothing, |state| state.opens(row))
     }
 
     fn write(&mut self, view: View, event: &Event, field: Rect, scale: f64) -> Outcome {
@@ -2578,6 +2683,7 @@ impl Shipping {
                 }
                 window::set_pointer(match over {
                     Some(Action::Message) => Pointer::Text,
+                    Some(Action::File(at)) if self.row(at).is_some_and(|row| self.opens(row) == Opens::Nothing) => Pointer::Arrow,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
                 });
@@ -2605,10 +2711,12 @@ impl Shipping {
                     ) => self.work()?.state.as_ref()?.files.get(at),
                     _ => None,
                 };
-                Some(row.map_or(Outcome::Stay, |row| Outcome::About(row.path.clone(), row.status == 'D')))
+                // One that is gone is nowhere to be opened.
+                let gone = |row: &state::Row| row.status == 'D' || self.opens(row) == Opens::Nothing;
+                Some(row.map_or(Outcome::Stay, |row| Outcome::About(row.path.clone(), gone(row))))
             }
             MouseKind::Down if mouse.button == 0 => {
-                self.held = at;
+                (self.held, self.pressed) = (at, true);
                 view.request_frame();
                 // A menu opens on the press, as everywhere.
                 if let Some(action @ (Action::More | Action::Resolve(_) | Action::CommitMenu(_))) = at {
@@ -2623,7 +2731,10 @@ impl Shipping {
                 // The second click of a double click does nothing more but
                 // to turn a tick back.
                 let counts = mouse.clicks <= 1 || matches!(held, Action::Stage(_) | Action::Unstage(_));
-                Some(if at == Some(held) && counts { self.press(view, held, &scene) } else { Outcome::Stay })
+                let outcome = if at == Some(held) && counts { self.press(view, held, &scene) } else { Outcome::Stay };
+                // What opened in the middle has the keys.
+                self.pressed &= matches!(outcome, Outcome::Stay | Outcome::Ask(_));
+                Some(outcome)
             }
             _ => inside.then_some(Outcome::Stay),
         }

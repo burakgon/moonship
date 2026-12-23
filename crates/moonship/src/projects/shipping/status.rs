@@ -222,16 +222,19 @@ fn kept(folder: &str, git: bool, branch: &str) -> String {
     }
 }
 
-/// A paused operation, or null.
+/// A paused operation, or null. Which files hold Git's markers is told
+/// last: a computer that tells it also puts them back into a file resolved
+/// by hand (`resolve ID KEY undo PATH`), which an older one refuses.
 fn held(paused: &ship::Paused) -> String {
     let Some(operation) = paused.operation else { return "null".into() };
     let list = |paths: &[String]| paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
     let (at, of) = paused.step.unwrap_or_default();
     format!(
-        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}],"settled":[{}]}}"#,
+        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}],"settled":[{}],"marked":[{}]}}"#,
         operation.word(), quoted(&paused.onto), quoted(&paused.branch), list(&paused.conflicts), list(&paused.unresolved),
         paused.kinds.iter().map(|kind| format!("\"{}\"", kind.word())).collect::<Vec<_>>().join(","),
         paused.settled.iter().zip(paused.undoable.iter().chain(std::iter::repeat(&false))).map(|((path, took, kind), undo)| format!(r#"{{"path":{},"took":"{}","kind":"{}","undo":{undo}}}"#, quoted(path), took.word(), kind.word())).collect::<Vec<_>>().join(","),
+        list(&paused.marked),
     )
 }
 
