@@ -162,7 +162,7 @@ impl NewWorkspace {
     /// What a new branch comes to: where it starts, and once it is chosen
     /// its name, which follows the words.
     pub(super) fn branch_says(&self) -> Says {
-        let from = visible(&self.from_says());
+        let from = visible(&self.base_says());
         if !self.place.branches() {
             return Says::Words(if from.is_empty() { "In a folder of its own".into() } else { format!("From {from}, in a folder of its own") });
         }

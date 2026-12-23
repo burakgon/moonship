@@ -258,7 +258,7 @@ impl NewWorkspace {
 
     /// Where a new branch would start, by name, and as short as a commit's
     /// hash is said; empty while that is not known.
-    pub(super) fn from_says(&self) -> String {
+    pub(super) fn base_says(&self) -> String {
         match (&self.place, self.base()) {
             (Place::Commit(hash, _), _) => hash.get(..7).unwrap_or(hash).to_owned(),
             (Place::From(name, _), _) => name.clone(),
@@ -285,8 +285,8 @@ impl NewWorkspace {
             (_, Some(base)) if base.detail == "Remote branch" => (base.name.clone(), "remote branch".into()),
             (_, Some(base)) if base.detail == "Current branch" => (said(base).to_owned(), "checked out".into()),
             _ if matches!(self.known, Known::Reading(_)) => ("…".into(), String::new()),
-            _ if self.from_says().is_empty() => ("the default branch".into(), String::new()),
-            _ => (self.from_says(), String::new()),
+            _ if self.base_says().is_empty() => ("the default branch".into(), String::new()),
+            _ => (self.base_says(), String::new()),
         }
     }
 

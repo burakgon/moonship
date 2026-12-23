@@ -87,7 +87,7 @@ impl Source {
             started: last.and_then(|last| last.opens_on(&ws.root, &offered(bar).unwrap_or_default())),
             // One that keeps a single row for a folder cannot tell two
             // pieces of work in it apart: a branch, unless a person said.
-            in_folder: in_folder.or(Some(false).filter(|_| !bar.projects.named_workspaces)),
+            in_folder: in_folder.or((!bar.projects.named_workspaces).then_some(false)),
             always: last.and_then(|last| last.always_in_folder(&ws.root)),
         }
     }
@@ -2386,18 +2386,18 @@ mod tests {
     fn it_goes_on_from_the_branch_its_computer_told_not_from_what_the_list_still_says() {
         let mut card = card(true, true);
         (card.source.as_mut().unwrap().branch, card.place) = ("fix/scroll".into(), Place::Here);
-        assert_eq!(card.from_says(), "fix/scroll");
+        assert_eq!(card.base_says(), "fix/scroll");
         // Back on main since the list last heard.
         card.known = told(vec![base("main", "Current branch", 1), base("fix/scroll", "Local branch", 2)]);
-        assert_eq!((card.from_says().as_str(), card.base().unwrap().key), ("main", [1; 32]));
+        assert_eq!((card.base_says().as_str(), card.base().unwrap().key), ("main", [1; 32]));
         // On no branch, the commit is said.
         card.known = told(vec![base("HEAD", "Current branch", 3), base("origin/main", DEFAULT, 1)]);
-        assert_eq!(card.from_says(), "1f13b37c0");
+        assert_eq!(card.base_says(), "1f13b37c0");
         card.place = Place::Folder;
         assert_eq!(halves(&card, &bar())[0].3, "On commit 1f13b37c0, in your own files");
         // Nothing committed yet: no branch can start.
         card.known = told(vec![]);
-        assert!(!card.branching() && card.from_says().is_empty());
+        assert!(!card.branching() && card.base_says().is_empty());
     }
 
     #[test]

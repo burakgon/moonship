@@ -429,7 +429,10 @@ impl NewWorkspace {
             self.describe_options(&mut out, opts);
         }
         if let (Some((r, _)), Some(note)) = (&form.note, self.note(bar)) {
-            let _ = writeln!(out, "new-note {} {r} {}", if note.wrong { "wrong" } else { "plain" }, note.says);
+            let _ = match note.says == shell_says() {
+                true => writeln!(out, "new-shell page {r} {}", note.says),
+                false => writeln!(out, "new-note {} {r} {}", if note.wrong { "wrong" } else { "plain" }, note.says),
+            };
         }
         if let Some(recent) = &form.recent {
             let _ = writeln!(out, "new-recent-heading page {} Recent", recent.heading);

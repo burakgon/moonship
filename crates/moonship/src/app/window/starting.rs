@@ -484,6 +484,10 @@ impl Viewer {
         // opens; and what the list and the panel over a narrow window have
         // of Esc comes before the page's.
         if !over && (self.pull_request.is_some() || self.shipping.switching() || self.for_panel(event)) {
+            // What is pressed there is let go of there.
+            if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) {
+                self.middle_pressed = false;
+            }
             return false;
         }
         if let Event::Key(key) = event
