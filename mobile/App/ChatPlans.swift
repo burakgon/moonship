@@ -103,11 +103,7 @@ extension ChatFeed {
                 looked.over[ask] = nil
                 continue
             }
-            let card = held ?? looked.cards[ask].flatMap(\.self)
-            let said = items.filter { $0.kind == "user" }.map(\.text)
-            for words in [card?["answer"]?["words"]?.string].compactMap(\.self) + said {
-                writing.plans.went(with: words, for: ask)
-            }
+            let card = markSaid(ask)
             // The same plan, asked about by another card: it is written on there.
             if let anew = asking(plan: plan) {
                 writing.plans.follow(ask, asked: anew.id)
@@ -144,6 +140,18 @@ extension ChatFeed {
         }
     }
 
+    /// Those of a question that were said are sent: its answer took them
+    /// along, or a message has them. Its card, where that is known.
+    @discardableResult
+    private func markSaid(_ ask: String) -> ChatItem? {
+        let card = items.first { $0.id == ask } ?? looked.cards[ask].flatMap(\.self)
+        let said = items.filter { $0.kind == "user" }.map(\.text)
+        for words in [card?["answer"]?["words"]?.string].compactMap(\.self) + said {
+            writing.plans.went(with: words, for: ask)
+        }
+        return card
+    }
+
     /// A card older than what is held here, as the chat has it.
     private func look(for ask: String) {
         guard looked.asked.insert(ask).inserted else { return }
@@ -174,10 +182,13 @@ extension ChatFeed {
     /// takes along now.
     func leavePlans() -> String {
         closeNote()
+        let asks = Set(writing.plans.asked.map(\.ask)).subtracting(answering)
+        for ask in asks {
+            markSaid(ask)
+            writing.plans.end(ask)
+        }
         looked.again?.cancel()
         looked = PlansLooked()
-        let asks = Set(writing.plans.asked.map(\.ask)).subtracting(answering)
-        for ask in asks { writing.plans.end(ask) }
         return writing.plans.giveUp(asks)
     }
 }

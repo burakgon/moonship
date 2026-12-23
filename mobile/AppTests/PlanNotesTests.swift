@@ -422,6 +422,32 @@ import UIKit
         #expect(before.plans.notes.allSatisfy { $0.fate == .moved } && before.plans.notes.count == 2)
     }
 
+    /// Said with an answer while a waiting message was being changed, and then
+    /// another conversation stands there: they are not said in that one again.
+    @Test func notesThatWereSaidStayOutOfTheNextConversation() async throws {
+        let talk = try await asked(follows: true)
+        defer { talk.end() }
+        try note(5...5, "Only on 5xx.", in: talk)
+        let words = PlanNote.message(talk.feed.writing.plans.notes, with: "")
+        try note(6...6, "Five at most.", in: talk)
+        let waiting = try await talk.wait("Then the docs")
+        talk.feed.change(waiting)
+        try await talk.until { talk.feed.editing != nil }
+        talk.withdraw("a1", as: "answered", ["by": "iPhone", "choice": "yes", "words": try #require(words)])
+        try await talk.until { talk.feed.asked == nil }
+        #expect(fates(talk) == ["waits", "waits"])
+        let before = talk.feed.writing
+        let other = UUID().uuidString
+        defer {
+            for name in ["chat-draft-", "chat-untold-"] { UserDefaults.standard.removeObject(forKey: name + other) }
+        }
+        talk.feed.goOn(with: other)
+        #expect(!talk.feed.draft.contains("Only on 5xx.") && talk.feed.draft.contains("Five at most."))
+        guard case .sent? = before.plans.notes.first?.fate, before.plans.notes.last?.fate == .moved else {
+            return #expect(Bool(false), "\(before.plans.notes.map(\.fate))")
+        }
+    }
+
     /// Deleted, and its question went before that was taken back: its words
     /// are not lost, they are in the field.
     @Test func aNoteIsBroughtBackWhereItsQuestionWent() async throws {
