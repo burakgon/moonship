@@ -1,18 +1,19 @@
 #!/bin/bash
 # github.sh DIR: three of a lab's projects on GitHub, for the pictures of
-# the Pull Requests and Issues pages (0.32). orbit, atlas and lumen get a
-# remote `upstream` at git@github.com:team/<Name>.git, which the Core reads
-# as their repository (origin stays the bare one beside them); harbor stays
+# the Pull Requests page (0.32). orbit, atlas and lumen get a remote
+# `upstream` at git@github.com:team/<Name>.git, which the Core reads as
+# their repository (origin stays the bare one beside them); harbor stays
 # off GitHub. The lab's gh becomes a stand-in that prints canned pull
-# requests and issues, their times counted back from when it is asked, and
-# reaches nothing: it answers `auth status`, `api graphql` by what it reads
-# on stdin, and any other `api` with {}. What would be written to GitHub is
-# kept in the lab's home/github/writes and changes nothing it prints.
+# requests, their times counted back from when it is asked, and the issues
+# they can close, and reaches nothing: it answers `auth status`,
+# `api graphql` by what it reads on stdin, and any other `api` with {}.
+# What would be written to GitHub is kept in the lab's home/github/writes
+# and changes nothing it prints.
 #
-# Run it after `lab.sh up BIN DIR`, then open the pages (`lab.sh ask DIR
-# command 121` for Pull Requests, `command 402` for Issues). `lab.sh down
-# DIR` ends it with the rest. Never press Open on GitHub or Sign In to
-# GitHub in a lab: they reach this Mac's browser and Terminal.
+# Run it after `lab.sh up BIN DIR`, then open the page (`lab.sh ask DIR
+# command 121`). `lab.sh down DIR` ends it with the rest. Never press Open
+# on GitHub or Sign In to GitHub in a lab: they reach this Mac's browser
+# and Terminal.
 #
 # The tab of one pull request has team/Orbit#128 whole: its page, checks,
 # log, review, thread, labels, reactions, commits, files and diff. Write a
@@ -214,45 +215,15 @@ def pull(p):
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": p["checks"]}}}]},
     }
 
-# Issues: number, title, author, days since, comments, labels, state.
-I = lambda n, t, by, d, c=0, lab=(), state="OPEN", body="": dict(n=n, t=t, by=by, d=d, c=c, lab=lab, state=state, body=body)
+# What the form of a pull request offers: who may review, a repository's
+# labels, and its open issues, the last changed first.
+PEOPLE = ["dev", "sam", "lin", "omar", "kai"]
+LABELS = {"team/Orbit": ["bug", "performance"], "team/Atlas": ["bug", "docs", "search"], "team/Lumen": ["bug", "feature"]}
 ISSUES = {
-    "team/Orbit": [
-        I(41, "Idle panes redraw every frame", "lin", 2, 2, ("performance",), body="A pane that did not change draws all its rows again on each frame. On a laptop the fan comes on with three idle panes open."),
-        I(40, "Scroll jumps after a resize", "omar", 3, 0, ("bug",), body="After the window is made narrower, the list scrolls back to its top."),
-        I(39, "Copy keeps the trailing spaces", "sam", 4, 1, body="Copying a line from a Terminal keeps the spaces after its last word."),
-    ] + [I(39 - k, f"Older report {k} about the renderer", ("lin", "omar", "sam")[k % 3], 9 + k, k % 4, body="An older report, kept for the list's length.") for k in range(1, 11)] + [
-        I(27, "Crash when the font is missing", "sam", 20, 1, ("bug",), state="CLOSED", body="It starts with the system's font now."),
-    ],
-    "team/Atlas": [
-        I(101, "Search ignores accents", "omar", 5, 0, ("search",), body="Looking for “Zurich” does not find “Zürich”."),
-        I(35, "Tiles load slowly when zoomed out", "omar", 8, 1, ("bug",), body="Zoomed out past 20%, each tile takes a second to show."),
-        I(33, "Export keeps hidden layers", "lin", 9, body="A layer hidden in the editor is in the exported file."),
-        I(30, "Document the tile cache", "kai", 25, 0, ("docs",), state="CLOSED", body="Written in docs/cache.md."),
-    ],
-    "team/Lumen": [
-        I(38, "Show the delivery date before payment", "sam", 5.2, 0, ("feature",), body="People ask when their order arrives. Show the date on the cart page, before they pay."),
-    ],
+    "team/Orbit": [(41, "Idle panes redraw every frame"), (40, "Scroll jumps after a resize"), (39, "Copy keeps the trailing spaces")],
+    "team/Atlas": [(101, "Search ignores accents"), (35, "Tiles load slowly when zoomed out"), (33, "Export keeps hidden layers")],
+    "team/Lumen": [(38, "Show the delivery date before payment")],
 }
-MILESTONES = {"team/Orbit": ["January release"], "team/Atlas": [], "team/Lumen": []}
-PEOPLE = [("dev", "Dev"), ("sam", "Sam"), ("lin", "Lin"), ("omar", "Omar"), ("kai", "Kai")]
-
-def issue(i, whole=False):
-    node = {
-        "id": f"I_{i['n']}", "number": i["n"], "title": i["t"], "state": i["state"], "url": f"https://github.com/{repo}/issues/{i['n']}",
-        "createdAt": at(i["d"] * 24), "updatedAt": at(i["d"] * 24 - 1), "author": {"login": i["by"]},
-        "labels": labels(i["lab"]), "assignees": {"nodes": []}, "milestone": None, "comments": {"totalCount": i["c"]},
-    }
-    if whole:
-        who = ("omar", "sam", "lin", "kai")
-        node.update({
-            "stateReason": "COMPLETED" if i["state"] == "CLOSED" else None, "body": i["body"], "bodyHTML": f"<p>{i['body']}</p>",
-            "comments": {"totalCount": i["c"], "nodes": [{"author": {"login": who[k % 4]}, "createdAt": at(i["d"] * 24 - 2 - k), "body": "I see it too.", "bodyHTML": "<p>I see it too.</p>"} for k in range(i["c"])]},
-        })
-    return node
-
-def repository_labels():
-    return labels(sorted({n for i in ISSUES.get(repo, []) for n in i["lab"]} | {"bug"}))
 
 if "mutation" in query:
     keep(json.dumps(asked))
@@ -264,8 +235,6 @@ if "mutation" in query:
         say({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_9"}}}})
     elif "addPullRequestReview(" in query or "submitPullRequestReview" in query:
         set_pending(None)
-    if "createIssue" in query:
-        say({"data": {"createIssue": {"issue": {"number": 142, "url": f"https://github.com/{repo}/issues/142"}}}})
     say({"data": {}})
 if "pullRequests(states:" in query:
     if repo not in PULLS:
@@ -273,41 +242,10 @@ if "pullRequests(states:" in query:
     states = var.get("states") or ["OPEN"]
     rows = [pull(p) for p in PULLS[repo] if p["state"] in states]
     say({"data": {"viewer": {"login": VIEWER}, "repository": {"nameWithOwner": repo, "pullRequests": {"totalCount": len(rows), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": rows}}}})
-if "search(type:ISSUE" in query:
-    if repo not in ISSUES:
-        refuse(f"Could not resolve to a Repository with the name '{repo}'.")
-    q = var.get("q", "")
-    rows = list(ISSUES[repo])
-    if "is:open" in q: rows = [i for i in rows if i["state"] == "OPEN"]
-    if "is:closed" in q: rows = [i for i in rows if i["state"] == "CLOSED"]
-    if "author:@me" in q: rows = [i for i in rows if i["by"] == VIEWER]
-    if "assignee:" in q: rows = []
-    if "milestone:" in q: rows = []
-    words = []
-    for part in q.split():
-        if part.startswith("label:"):
-            rows = [i for i in rows if part[6:].strip('"') in i["lab"]]
-        elif ":" not in part:
-            words.append(part.lower())
-    rows = [i for i in rows if all(w in i["t"].lower() for w in words)]
-    if "sort:created-asc" in q: rows.sort(key=lambda i: -i["d"])
-    elif "sort:comments-desc" in q: rows.sort(key=lambda i: -i["c"])
-    else: rows.sort(key=lambda i: i["d"])
-    say({"data": {"viewer": {"login": VIEWER}, "repository": {"labels": repository_labels(), "milestones": {"nodes": [{"title": m} for m in MILESTONES.get(repo, [])]}},
-                  "search": {"issueCount": len(rows), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [issue(i) for i in rows[:var.get("n", 50)]]}}})
-if "issue(number:$n)" in query:
-    found = [i for i in ISSUES.get(repo, []) if i["n"] == var.get("n")]
-    say({"data": {"viewer": {"login": VIEWER, "id": "U_dev"}, "repository": {"id": f"R_{repo}", "issue": issue(found[0], True) if found else None, "labels": repository_labels()}}})
-if "assignableUsers" in query and "viewerDefaultMergeMethod" not in query:
-    words = (var.get("q") or "").lower()
-    say({"data": {"repository": {"assignableUsers": {"nodes": [{"login": l, "name": n} for l, n in PEOPLE if words in l or words in n.lower()]}}}})
-if "user(login:$l)" in query:
-    login = var.get("l", "")
-    say({"data": {"user": {"id": f"U_{login}"} if login in dict(PEOPLE) else None}})
-if "milestones(first:100" in query:
-    say({"data": {"repository": {"milestones": {"nodes": [{"id": f"M_{k}", "title": m} for k, m in enumerate(MILESTONES.get(repo, []))]}}}})
-if "repository(owner:$owner,name:$name){id" in query:
-    say({"data": {"repository": {"id": f"R_{repo}", "labels": repository_labels()}}})
+if "issues(states:OPEN" in query:
+    say({"data": {"viewer": {"login": VIEWER}, "repository": {
+        "assignableUsers": {"nodes": [{"login": login} for login in PEOPLE]}, "labels": labels(LABELS.get(repo, [])),
+        "issues": {"nodes": [{"number": n, "title": t, "url": f"https://github.com/{repo}/issues/{n}"} for n, t in ISSUES.get(repo, [])]}}}})
 
 # The tab of one pull request (0.31): its page, found by number or by its
 # branch, and what it shows beyond the page. team/Orbit#128 is whole, in
@@ -367,7 +305,7 @@ def page(n):
     pr = {
         "id": f"PR_{n}", "number": n, "title": p["t"], "url": f"https://github.com/{repo}/pull/{n}",
         "state": {"merged": "MERGED", "closed": "CLOSED"}.get(st, "OPEN"), "isDraft": st == "draft", "updatedAt": at(p["h"]),
-        "body": "Panes that did not change keep their last frame. A resize still draws every row once." if n == 128 else "",
+        "body": "Panes that did not change keep their last frame. A resize still draws every row once.\n\nCloses #41" if n == 128 else "",
         "isCrossRepository": bool(p["fork"]), "headRef": {"id": f"REF_{n}"}, "viewerCanDeleteHeadRef": True, "viewerCanUpdateBranch": st == "behind",
         "isMergeQueueEnabled": st == "queue", "mergeQueueEntry": {"position": 1} if st == "queue" else None, "suggestedReviewers": [],
         "author": {"login": p["by"]}, "headRefName": p["head"], "headRefOid": HEAD, "baseRefName": p["base"],
@@ -383,7 +321,7 @@ def page(n):
     return {"data": {"viewer": {"login": VIEWER}, "repository": {
         "nameWithOwner": repo, "viewerPermission": "READ" if st == "nowrite" else "WRITE", "mergeCommitAllowed": True, "squashMergeAllowed": True,
         "rebaseMergeAllowed": True, "autoMergeAllowed": st in ("running", "auto"), "viewerDefaultMergeMethod": "SQUASH",
-        "assignableUsers": {"nodes": [{"login": login} for login, _ in PEOPLE]}, "pullRequest": pr}}}
+        "assignableUsers": {"nodes": [{"login": login} for login in PEOPLE]}, "pullRequest": pr}}}
 if "viewerDefaultMergeMethod" in query:
     found = page(var.get("number"))
     say(found if found else {"data": {"viewer": {"login": VIEWER}, "repository": None}})
@@ -397,7 +335,7 @@ if "viewerViewedState" in query:
     groups = lambda ups, rockets: [{"content": "THUMBS_UP", "viewerHasReacted": False, "reactors": {"totalCount": ups}}, {"content": "ROCKET", "viewerHasReacted": True, "reactors": {"totalCount": rockets}}]
     commits = [("1e2d3c4b5a69788766554433221100ffeeddccbb", "Keep the last frame of a pane that did not change", 9), ("2f3e4d5c6b7a8998877665544332211000ffeedd", "Mark every row once on a resize", 8), (HEAD, "Test that an idle pane draws nothing", 6)]
     files = [("src/pane.rs", 4, 2, "MODIFIED", "DISMISSED"), ("src/frame.rs", 3, 0, "MODIFIED", "UNVIEWED"), ("tests/idle.rs", 5, 0, "ADDED", "VIEWED"), ("CHANGELOG.md", 2, 0, "MODIFIED", "UNVIEWED")]
-    say({"data": {"viewer": {"login": VIEWER}, "repository": {"labels": repository_labels(), "pullRequest": {
+    say({"data": {"viewer": {"login": VIEWER}, "repository": {"labels": labels(LABELS.get(repo, [])), "pullRequest": {
         "id": f"PR_{n}", "labels": labels(p["lab"]), "reactionGroups": groups(2, 1) if whole else [],
         "comments": {"nodes": []},
         "reviewThreads": {"nodes": [{"id": "PRRT_1", "comments": {"nodes": [{"id": "C_1", "viewerDidAuthor": False, "viewerCanUpdate": False, "viewerCanDelete": False, "reactionGroups": []}]}}]} if whole else {"nodes": []},

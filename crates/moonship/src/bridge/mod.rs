@@ -138,7 +138,6 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "profiles"
             | "usage"
             | "tasks"
-            | "issues"
             | "join"
             | "divide"
             | "tab"

@@ -52,7 +52,6 @@ mod runtime;
 mod settings;
 mod sys;
 mod tasks;
-mod issues;
 mod uploads;
 mod usage;
 mod versions;
@@ -82,6 +81,11 @@ fn main() -> ExitCode {
         if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
             sys::prepare_desktop();
         }
+    }
+    // Said also where another computer is named, which is not reached first.
+    if matches!(args.as_slice(), ["issues", ..] | ["--on", _, "issues", ..]) {
+        eprintln!("moonship: moonship issues left Moonship in 0.37. Use gh issue list, gh issue view or gh issue create.");
+        return ExitCode::FAILURE;
     }
     let args = match args.as_slice() {
         ["--on", name, rest @ ..] => {
@@ -141,7 +145,6 @@ fn main() -> ExitCode {
         ["mcp", args @ ..] => mcp::run(args),
         ["projects", args @ ..] => projects::command(args),
         ["tasks", args @ ..] => tasks::command(args),
-        ["issues", args @ ..] => issues::command(args),
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
@@ -283,7 +286,7 @@ fn bundled()->bool{update::running_bundle().is_some()}
 /// lines there, and for `assign` those of `ask`, whose options it takes. None
 /// for what is no command, or answers for itself.
 fn help_of(words: &[&str]) -> Option<String> {
-    const OWN: [&str; 10] = ["agent", "bridge", "browser", "hear", "help", "issues", "mcp", "projects", "review", "tasks"];
+    const OWN: [&str; 9] = ["agent", "bridge", "browser", "hear", "help", "mcp", "projects", "review", "tasks"];
     if !matches!(words.len(), 1 | 2) || OWN.contains(&words[0]) {
         return None;
     }
@@ -340,8 +343,6 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship projects help            create, share and delete workspaces
        moonship tasks list               scheduled tasks on this computer as JSON
        moonship tasks help               schedule words for an agent, run and pause them
-       moonship issues list              the GitHub issues of this folder's project as JSON
-       moonship issues help              read, file and comment on a project's issues
        moonship review [changes|patch|revisions|worktrees] [--json]
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]

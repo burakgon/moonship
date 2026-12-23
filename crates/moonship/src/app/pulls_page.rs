@@ -485,7 +485,7 @@ impl PullList {
                     if let Some(cursor) = &next {
                         args.extend(["--after", cursor.as_str()]);
                     }
-                    let told = super::projects::request(&connection, &args).map_err(|why| if why == crate::projects::UNKNOWN || why == crate::projects::ISSUES_OLDER { OLDER.to_owned() } else { why });
+                    let told = super::projects::request(&connection, &args).map_err(|why| if why == crate::projects::UNKNOWN { OLDER.to_owned() } else { why });
                     match told.and_then(|text| J::parse(&text).ok_or_else(|| "The computer's answer could not be read.".to_owned())) {
                         Ok(page) => {
                             next = page.str("next").filter(|c| !c.is_empty()).map(str::to_owned);

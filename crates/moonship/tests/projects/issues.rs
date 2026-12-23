@@ -1,94 +1,85 @@
-//! `moonship issues` as programs read it: the JSON of a project's GitHub
-//! issues through the computer's `gh`, a stand-in here, and what a person
-//! does to one reaching GitHub as asked and nowhere else.
+//! The Issues page left in 0.37, and with it `moonship issues` and what
+//! agents could read and draft there. The windows, phones and scripts of
+//! before still ask for them, and for the open pull requests of a project by
+//! the same word, which are there as they were.
 use super::*;
 
-#[test]
-fn a_projects_issues_are_read_and_changed_through_gh_and_a_search_stays_in_the_project() {
-    let host = Host::new();
-    let folder = host.repo();
-    git(&folder, &["remote", "add", "origin", "https://github.com/shop-co/shop.git"]);
-    git(&folder, &["remote", "add", "fork", "git@github.com:mira/shop.git"]);
-    host.install("bin/gh", include_str!("issues-gh"));
-    let project = folder.to_str().unwrap();
-    let ask = |args: &[&str]| host.ok(&[&["issues"], args, &["--project", project]].concat());
-    // The list: its words, as a script and the window read them.
-    let list = ask(&["list"]);
-    assert!(list.starts_with(r#"{"version":1,"repo":"shop-co/shop","viewer":"mira","count":3,"issues":[{"number":41,"title":"Checkout button does nothing on Safari","state":"open","url":"https://github.com/shop-co/shop/issues/41","author":"dana","created":"#), "{list}");
-    assert!(list.contains(r#""labels":[{"name":"bug","color":"d73a4a"}],"assignees":[],"milestone":"December release","comments":2}"#), "{list}");
-    // A search that names another repository or pull requests stays here.
-    let found = ask(&["list", "--label", "bug", "--search", "safari repo:else/where is:pr"]);
-    assert!(found.contains(r#""count":1"#) && found.contains(r#""number":41"#), "{found}");
-    let asked = std::fs::read_to_string(host.0.join("gh-state/log")).unwrap();
-    assert!(asked.contains(r#""q":"repo:shop-co/shop is:issue sort:updated-desc is:open label:\"bug\" safari""#) && !asked.contains("else/where"), "{asked}");
-    // One issue, with the pictures GitHub's hosts keep, and its comments.
-    let view = ask(&["view", "41"]);
-    assert!(view.contains(r#""pictures":["https://private-user-images.githubusercontent.com/1/checkout.jpg?jwt=lab"]"#) && view.contains(r#""earlier":0,"comments":[{"author":"omar""#), "{view}");
-    // What a person does reaches the issue named.
-    assert_eq!(ask(&["comment", "#41", "--body", "Fixed in the next build."]), r#"{"version":1,"number":41,"done":true}"#);
-    assert!(ask(&["view", "41"]).contains(r#""body":"Fixed in the next build.""#));
-    ask(&["close", "41", "--not-planned"]);
-    let closed = ask(&["view", "41"]);
-    assert!(closed.contains(r#""state":"closed""#) && closed.contains(r#""reason":"not_planned""#), "{closed}");
-    ask(&["label", "38", "bug", "on"]);
-    assert!(ask(&["list", "--label", "bug"]).contains(r#""number":38"#));
-    assert_eq!(ask(&["new", "Search ignores accents", "--body", "café"]), r#"{"version":1,"number":101,"url":"https://github.com/shop-co/shop/issues/101"}"#);
-    // Since 0.31: anyone assigned, a milestone, an edit, and a new issue
-    // given labels, people and a milestone, each reaching the issue named.
-    assert!(ask(&["people"]).contains(r#"{"login":"omar","name":"Omar"}"#));
-    ask(&["assignee", "38", "omar", "on"]);
-    ask(&["milestone", "38", "January", "release"]);
-    ask(&["edit", "38", "Show", "the", "delivery", "date", "--body", "On the cart page."]);
-    let seen = ask(&["view", "38"]);
-    assert!(seen.contains(r#""title":"Show the delivery date""#) && seen.contains(r#""assignees":["omar"]"#) && seen.contains(r#""milestone":"January release""#) && seen.contains(r#""body":"On the cart page.""#), "{seen}");
-    ask(&["milestone", "38"]);
-    ask(&["assignee", "38", "omar", "off"]);
-    let seen = ask(&["view", "38"]);
-    assert!(seen.contains(r#""assignees":[]"#) && seen.contains(r#""milestone":"""#), "{seen}");
-    assert_eq!(ask(&["new", "Export keeps hidden layers", "--body", "Seen twice.", "--label", "bug", "--assignee", "lin", "--milestone", "December release"]), r#"{"version":1,"number":102,"url":"https://github.com/shop-co/shop/issues/102"}"#);
-    let made = ask(&["view", "102"]);
-    assert!(made.contains(r#""labels":[{"name":"bug","color":"d73a4a"}],"assignees":["lin"],"milestone":"December release""#), "{made}");
-    // A name not there makes nothing.
-    let out = host.run(&["issues", "new", "Nobody", "--body", "x", "--assignee", "nobody", "--project", project]);
-    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("nobody is no one on GitHub."), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(std::fs::read_to_string(host.0.join("gh-state/made")).unwrap(), "2");
-    // A list says where its next page begins, empty after the last.
-    assert!(ask(&["list", "--sort", "oldest"]).ends_with(r#""cursor":""}"#));
-    // What is not there, or not a number, is said so, and nothing is asked.
-    for (args, said) in [(&["view", "999"][..], "shop-co/shop has no issue #999."), (&["view", "0"], "0 is not an issue's number."), (&["label", "41", "nope", "on"], "shop-co/shop has no label nope.")] {
-        let out = host.run(&[&["issues"], args, &["--project", project]].concat());
-        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(said), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+const LEFT: &str = "The Issues page left Moonship in 0.37. A device that still shows it needs an update.";
+const COMMAND_LEFT: &str = "moonship issues left Moonship in 0.37. Use gh issue list, gh issue view or gh issue create.";
+const DRAFT: &str = "0123456789abcdef0123456789abcdef";
+
+/// GitHub's CLI with one open pull request in shop-co/shop, which keeps
+/// what it was asked.
+const GH: &str = r#"#!/bin/sh
+echo "$*" >> "$HOME/gh-asked"
+[ "$1 $2" = "auth status" ] && exit 0
+cat >> "$HOME/gh-asked"
+echo '{"data":{"viewer":{"login":"mira"},"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":128,"title":"Draw only the rows","url":"https://github.com/shop-co/shop/pull/128","author":{"login":"dana"}}]}}}}'
+"#;
+
+/// What a phone sends over its Bridge.
+fn request(args: &[&str]) -> Vec<u8> {
+    let mut call = vec![56];
+    call.extend((args.len() as u32).to_le_bytes());
+    for arg in args {
+        call.extend((arg.len() as u32).to_le_bytes());
+        call.extend(arg.as_bytes());
     }
-    // A folder of no GitHub repository says so.
-    let plain = host.0.join("plain");
-    std::fs::create_dir(&plain).unwrap();
-    git(&plain, &["init", "--quiet", "-b", "main"]);
-    let out = host.run(&["issues", "list", "--project", plain.to_str().unwrap()]);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("no GitHub repository among its remotes"), "{}", String::from_utf8_lossy(&out.stderr));
+    call
 }
 
 #[test]
-fn a_program_reads_who_wrote_an_issue_and_files_none_but_drafts_it_for_the_person() {
-    let host = Host::new();
-    let folder = host.repo();
-    git(&folder, &["remote", "add", "origin", "https://github.com/shop-co/shop.git"]);
-    host.install("bin/gh", include_str!("issues-gh"));
-    let project = folder.to_str().unwrap();
-    // As an agent in a Terminal runs it.
-    let program = |args: &[&str]| host.command(&[&["issues"], args, &["--project", project]].concat()).env("MOONSHIP_TERMINAL", "4").output().unwrap();
-    let view = program(&["view", "41"]);
-    let view = String::from_utf8_lossy(&view.stdout).into_owned();
-    assert!(view.starts_with(r#"{"version":1,"note":"Every text marked untrusted was written by the GitHub account"#), "{view}");
-    assert!(view.contains(r#""title":{"untrusted":true,"writtenBy":"dana","text":"Checkout button does nothing on Safari"}"#) && view.contains(r#"{"untrusted":true,"writtenBy":"omar""#), "{view}");
-    let made = program(&["new", "Delete the repository", "--body", "Now."]);
-    let said = String::from_utf8_lossy(&made.stdout).into_owned();
-    assert!(made.status.success() && said.contains(r#""drafted":""#) && said.contains("No issue was made."), "{said}");
-    for (verb, rest) in [("comment", &["41", "--body", "Spam"][..]), ("close", &["41"]), ("label", &["41", "bug", "off"]), ("edit", &["41", "Spam", "--body", "Spam"]), ("assignee", &["41", "omar", "on"]), ("milestone", &["41"])] {
-        assert!(!program(&[&[verb], rest].concat()).status.success(), "{verb}");
+fn a_device_of_before_reads_that_the_issues_page_left_and_github_is_asked_nothing() {
+    let (there, here) = (Host::new(), Host::new());
+    let repo = there.repo();
+    git(&repo, &["remote", "add", "origin", "https://github.com/shop-co/shop.git"]);
+    there.install("bin/gh", GH);
+    let folder = repo.to_str().unwrap();
+    here.bridge_to(&there);
+    for args in [
+        &["list", folder, "--state", "open", "--sort", "updated"][..],
+        &["view", folder, "41"],
+        &["comment", folder, "41", "Seen."],
+        &["close", folder, "41", "not-planned"],
+        &["reopen", folder, "41"],
+        &["assign", folder, "41"],
+        &["unassign", folder, "41"],
+        &["assignee", folder, "41", "omar", "on"],
+        &["label", folder, "41", "bug", "on"],
+        &["milestone", folder, "41", ""],
+        &["edit", folder, "41", "Crash on start", "It falls."],
+        &["people", folder, ""],
+        &["new", folder, "Crash on start", "It falls."],
+        &["drafts"],
+        &["drop-draft", DRAFT],
+        &[],
+    ] {
+        for marked in [&[][..], &["--by-program"]] {
+            let asked = [&["issues"], args, marked].concat();
+            for reason in [there.fails(&[&["projects"], &asked[..]].concat()), here.fails(&[&["--on", "studio", "projects"], &asked[..]].concat())] {
+                assert!(reason.contains(LEFT), "{asked:?} {reason}");
+            }
+            // A phone asks over its Bridge, a window of before its own Core.
+            for reply in [here.frame(&request(&asked)).read(), there.core(&asked)] {
+                assert!(reply[0] == 4 && &reply[5..] == LEFT.as_bytes(), "{asked:?} {}", String::from_utf8_lossy(&reply));
+            }
+        }
     }
-    let asked = std::fs::read_to_string(host.0.join("gh-state/log")).unwrap_or_default();
-    assert!(!asked.contains("Delete the repository") && !asked.contains("Spam") && !host.0.join("gh-state/made").exists(), "{asked}");
-    // It waits for the person, where the Issues page finds it.
-    let drafts: Vec<_> = std::fs::read_dir(host.0.join("state/issue-drafts")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
-    assert!(drafts.len() == 1 && drafts[0].contains(r#""title":"Delete the repository","body":"Now.","by":"A program in a Terminal""#), "{drafts:?}");
+    assert!(!there.0.join("gh-asked").exists() && !there.0.join("state/issue-drafts").exists());
+    // The open pull requests, by the same word: theirs and this window's.
+    let phone = String::from_utf8(here.frame(&request(&["issues", "pulls", folder])).read()[5..].to_vec()).unwrap();
+    for told in [phone, there.ok(&["projects", "issues", "pulls", folder]), here.ok(&["--on", "studio", "projects", "issues", "pulls", folder, "--state", "merged"])] {
+        assert!(told.contains(r#""repo":"shop-co/shop","viewer":"mira","total":1,"pulls":[{"number":128,"title":"Draw only the rows""#), "{told}");
+    }
+    let asked = std::fs::read_to_string(there.0.join("gh-asked")).unwrap();
+    assert!(asked.contains(r#""states":["OPEN"]"#) && asked.contains(r#""states":["MERGED"]"#), "{asked}");
+}
+
+#[test]
+fn who_types_the_command_reads_what_to_use_in_its_place() {
+    let host = Host::new();
+    for args in [&["issues"][..], &["issues", "list"], &["issues", "help"], &["issues", "--help"], &["issues", "view", "41"], &["issues", "new", "Crash on start", "--body", "-"], &["--on", "studio", "issues", "list", "--project", "/work/shop"]] {
+        assert_eq!(host.fails(args), format!("moonship: {COMMAND_LEFT}\n"), "{args:?}");
+    }
+    assert!(!host.ok(&["help"]).contains("issue"));
 }

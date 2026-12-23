@@ -333,9 +333,10 @@ pub const TABLE: &[Line] = &[
     // asks, and is answered to anyone.
     line(Request::PROJECTS_TAG, &["tasks-take"], 1, Need::Person("take a scheduled task's turn")),
     Line { tag: Request::PROJECTS_TAG, words: &["tasks", "*"], least: 2, only: Some(tasks_changed), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
-    // issues. What shows on GitHub, or throws a draft away, goes on from a
-    // program marked as a program's; the computer the project is on makes a
-    // draft of it, or refuses. Reading is anyone's.
+    // issues. An earlier Moonship on another computer still files and changes
+    // them: what shows on GitHub, or throws a draft away, goes on to it from
+    // a program marked as a program's, and it makes a draft of it, or
+    // refuses. Reading is anyone's.
     Line { tag: Request::PROJECTS_TAG, words: &["issues", "*"], least: 2, only: Some(issues_public), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
     // pulls. What speaks for the person on GitHub, or cannot be taken back,
     // is a person's: a review, a merge of any kind, closing, deleting,

@@ -106,6 +106,8 @@ fn the_same_call_starts_one_visible_tab_and_only_its_opener_can_collect_the_resu
     ] {
         assert!(rows[0].contains(tool), "{tool}");
     }
+    // An agent reads and makes issues with GitHub's own command.
+    assert!(!rows[0].contains("issue"), "{}", rows[0]);
     for row in &rows[1..] {
         assert!(row.contains(r#""isError":false"#), "{row}");
     }
