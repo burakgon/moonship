@@ -458,6 +458,36 @@ fn the_list_and_the_panel_give_way_to_the_work_as_the_window_narrows() {
     until(|| host.ok(&["read", "1"]).contains("still-typing"));
 }
 
+/// Over a project's page as over a Terminal: what a press on a project
+/// opens leaves the way to the next one.
+#[test]
+fn in_a_narrow_window_the_list_lies_over_a_projects_page_too() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Editor");
+    terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "460 560");
+    see(&mut app, "\npane 1 ");
+    let over_the_terminal = list_heading(&host, &mut app);
+    for project in ["Orbit", "Atlas"] {
+        app.click(&format!("workspace local.{project}"));
+        until(|| page_of(&mut app).as_deref() == Some(project));
+        assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
+        assert!(list_heading(&host, &mut app) == over_the_terminal, "the page of {project} lies over the list");
+    }
+    // A press beside it puts the list away and does nothing else, also on
+    // what starts the work that is written.
+    app.click("button sidebar");
+    app.ask("commit Draw the maps");
+    app.click("button sidebar");
+    see(&mut app, "\nworkspace local.Atlas ");
+    app.click("button start");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("\nworkspace ") && scene.contains("\nnew-workspace page ") && scene.contains(" Draw the maps\n"), "{scene}");
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+}
+
 #[test]
 fn the_panels_edge_is_dragged_and_a_double_click_puts_it_back() {
     let host = Client::new();

@@ -182,6 +182,29 @@ impl Viewer {
         }
     }
 
+    /// Beside the list, or the panel, that lies over a narrow window, a
+    /// press puts it away and does nothing else.
+    fn puts_away(&mut self, view: View, x: f64) -> bool {
+        let Some(bar) = &mut self.bar else { return false };
+        if bar.peeking() && !bar.owns(x) {
+            bar.peek(false);
+        } else if bar.panel_over().is_some() && !bar.panel_covers(x) {
+            bar.peek_panel(false);
+            self.place();
+        } else {
+            return false;
+        }
+        view.request_frame();
+        true
+    }
+
+    /// The same over the page new work is written on, which is given a press
+    /// before the window is: one meant for the list's way back is no press
+    /// on Start.
+    pub(super) fn over_page_input(&mut self, view: View, event: &Event) -> bool {
+        matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && self.starting.writing() && !self.card_in_front() && self.puts_away(view, m.x))
+    }
+
     /// The list, the strip's buttons and the choice between the panel's
     /// sides: before anything the card shows gets the event.
     pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
@@ -215,19 +238,10 @@ impl Viewer {
             }
             MouseKind::Down => {
                 self.held = None;
-                // Beside the list that lies over a narrow window, a press
-                // puts it away and does nothing else.
-                if bar.peeking() && !bar.owns(m.x) {
-                    bar.peek(false);
-                    view.request_frame();
+                if self.puts_away(view, m.x) {
                     return true;
                 }
-                if bar.panel_over().is_some() && !bar.panel_covers(m.x) {
-                    bar.peek_panel(false);
-                    self.place();
-                    view.request_frame();
-                    return true;
-                }
+                let Some(bar) = &mut self.bar else { return false };
                 // A right or a middle press on the strip's empty room does
                 // what the desktop says for a title bar (Linux).
                 #[cfg(target_os = "linux")]

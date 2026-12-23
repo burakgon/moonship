@@ -453,6 +453,39 @@ fn a_press_on_the_panel_over_a_pull_request_is_the_panels() {
     see(&mut app, "\nfile-tab README.md ");
 }
 
+/// In a narrow window the list lies over a pull request, a file and a diff
+/// as it lies over a Terminal, and the button at its top puts it away.
+#[test]
+fn in_a_narrow_window_the_list_lies_over_a_pull_request_a_file_and_a_diff() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[]);
+    std::fs::write(host.0.join("Orbit/draw.rs"), "three\n").unwrap();
+    let narrow = |app: &mut App, front: &str| {
+        app.ask("resize 460 560");
+        until(|| !app.scene().contains("\nworkspace ") && app.scene().contains(front));
+        let heading = list_heading(&host, app);
+        app.ask("toggle-sidebar");
+        assert!(!app.scene().contains("\nworkspace ") && app.scene().contains(front), "{}", app.scene());
+        app.ask("resize 1280 800");
+        heading
+    };
+    let pull = narrow(&mut app, "\npr page ");
+    app.show_files("file draw.rs");
+    app.click("explorer-file draw.rs");
+    let file = narrow(&mut app, "\nfiles-lines ");
+    app.click("button changes");
+    app.click("ship-file 0");
+    let diff = narrow(&mut app, "\nchange-line ");
+    app.click("tab 1");
+    let terminal = narrow(&mut app, "\npane 1 ");
+    let behind: Vec<_> = [("a pull request", pull), ("a file", file), ("a diff", diff)].into_iter().filter(|(_, heading)| *heading != terminal).map(|(what, _)| what).collect();
+    assert!(behind.is_empty(), "the list is behind {behind:?}");
+    app.ask("resize 460 560");
+    list_heading(&host, &mut app);
+    app.click("button sidebar");
+    assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
+}
+
 /// A picture pasted while a pull request's page has the keys goes to no
 /// Terminal: its path was typed into the one behind the page.
 #[test]

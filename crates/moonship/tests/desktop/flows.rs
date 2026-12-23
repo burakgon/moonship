@@ -147,6 +147,19 @@ fn page_words(app: &mut App) -> String {
     field.split_once(" text ").unwrap().1.to_owned()
 }
 
+/// Takes out the list of a narrow window: its computer's name and "+", as
+/// they are drawn then.
+#[track_caller]
+fn list_heading(host: &Client, app: &mut App) -> Vec<u8> {
+    let frame = host.0.join("list.png");
+    app.click("button sidebar");
+    see(app, "\ncomputer local ");
+    let [x, y, width, height] = rect_of(&app.scene(), "computer local ").map(|side| side as usize);
+    app.ask(&format!("frame {}", frame.display()));
+    let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
+    (y..y + height).flat_map(|y| rgba[(y * wide + x) * 4..][..width * 4].to_vec()).collect()
+}
+
 fn terminal_in(host: &Client, folder: &str, title: &str) -> String {
     let path = host.0.join(folder);
     std::fs::create_dir_all(&path).unwrap();

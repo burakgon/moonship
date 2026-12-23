@@ -2527,16 +2527,7 @@ impl Bar {
         {
             self.button_mark(Button::Close(shown.id), r, 13., theme, &mut marks);
         }
-        if self.narrow() && self.peeking {
-            let rect = Rect { x: 0, y: 0, width: self.side(), height: self.above() };
-            let soft = self.px(24.) as u16;
-            let behind = Rect { x: rect.width, width: self.size.0 as i32 - rect.width, ..rect };
-            marks.push(filled(behind, 0., self.scale, tint(c.window, c.dim)));
-            marks.push(Mark::Shadow { x: 0, y: 0, width: rect.width as u16, height: rect.height as u16, radius: 0, soft, color: [0, 0, 0, 0x60] });
-            marks.push(filled(rect, 0., self.scale, tint(c.window, 255)));
-            self.list_marks(theme, &mut marks);
-            marks.push(filled(Rect { x: rect.width - self.px(1.).max(1), width: self.px(1.).max(1), ..rect }, 0., self.scale, c.edge));
-        }
+        self.list_over(theme, &mut marks);
         // The window's own buttons over all: also over the list that lies
         // over a narrow window, and over the panel's.
         self.frame_marks(theme, &mut marks);
@@ -2555,6 +2546,23 @@ impl Bar {
             self.tab_face(&if drag.whole { self.split_of(drag.id) } else { vec![drag.id] }, rect, c.label, theme, &mut marks);
         }
         marks
+    }
+
+    /// The list where it lies over a narrow window: over its Terminals, and
+    /// over a page, a file or a diff that is drawn after them.
+    pub fn list_over(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        if !(self.narrow() && self.peeking) {
+            return;
+        }
+        let c = &theme.chrome;
+        let rect = Rect { x: 0, y: 0, width: self.side(), height: self.above() };
+        let soft = self.px(24.) as u16;
+        let behind = Rect { x: rect.width, width: self.size.0 as i32 - rect.width, ..rect };
+        marks.push(filled(behind, 0., self.scale, tint(c.window, c.dim)));
+        marks.push(Mark::Shadow { x: 0, y: 0, width: rect.width as u16, height: rect.height as u16, radius: 0, soft, color: [0, 0, 0, 0x60] });
+        marks.push(filled(rect, 0., self.scale, tint(c.window, 255)));
+        self.list_marks(theme, marks);
+        marks.push(filled(Rect { x: rect.width - self.px(1.).max(1), width: self.px(1.).max(1), ..rect }, 0., self.scale, c.edge));
     }
 
     /// A button, under the pointer or not.

@@ -1092,8 +1092,9 @@ impl Viewer {
         }
         self.fleet.after = None;
         let stays = matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::TempMenu(_) | Action::CloseTemp(_));
-        // Over a narrow window, the list goes once something is chosen.
-        if !stays && let Some(bar) = &mut self.bar {
+        // Over a narrow window, the list goes once something is chosen; its
+        // own button puts it away below, and would only bring it back.
+        if !stays && action != Action::Hide && let Some(bar) = &mut self.bar {
             bar.peek(false);
         }
         if !stays && !matches!(action, Action::Hide | Action::Notice) {
