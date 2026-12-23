@@ -33,16 +33,13 @@ fn hex(bytes: &[u8]) -> String {
 /// A program in a Terminal of one Moonship names another runtime folder:
 /// an empty one, where it starts a Keeper and Core of its own, and one
 /// where another Moonship's Core runs. Each time it is a program to every
-/// request only a person makes, by command, by a raw request to that Core,
-/// and through a Bridge it serves there: a locked variable is neither
-/// unlocked nor told, and speech, its keys and the models of hearing are
-/// refused.
+/// request only a person makes, by command and through a Bridge it serves
+/// there: a profile is not changed, and speech, its keys and the models of
+/// hearing are refused.
 #[test]
 fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let ms = Moonship::new();
-    // A profile with a variable, made by the person. 0.30.0 locks none
-    // (`profiles::LOCKING`): what a program may not change of it is judged
-    // here all the same.
+    // A profile with a variable, made by the person.
     assert_eq!(ms.ok(&["profiles", "add", "claude", "Work"]), "claude@work\n");
     ms.ok(&["profiles", "set", "claude@work", "variable", "API_KEY=hidden-value"]);
     let profiles = || std::fs::read_dir(ms.dir.join("config")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("profiles")).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
@@ -52,8 +49,6 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     other.ok(&["layout"]);
     let out = ms.dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
-    std::fs::write(out.join("ask.pl"), "use IO::Socket::UNIX; my ($path, $hex) = @ARGV; my $s = IO::Socket::UNIX->new(Peer => $path) or die \"connect: $!\"; binmode $s; print $s pack('H*', $hex); read($s, my $n, 4) or die 'no answer'; read($s, my $body, unpack('V', $n)); print $body;\n").unwrap();
-    let runs = frame(&[&[63][..], &field(b"claude@work")].concat());
     let link = [
         packet(1, 1, &[]),
         packet(2, 1, &frame(&[&[75][..], &words(&["key", "remove", "openai"]), &field(b"")].concat())),
@@ -73,9 +68,7 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
              run {name}.fetch '{exe}' hear fetch tiny\n\
              run {name}.rename '{exe}' profiles set claude@work name Taken\n\
              '{exe}' layout > /dev/null 2>&1\n\
-             run {name}.runs perl ask.pl '{run}/core.sock' {runs}\n\
              perl -e 'binmode STDOUT; $|=1; print pack(\"H*\", shift); sleep 5' {link} | '{exe}' bridge serve > {name}.bridge 2>/dev/null\n",
-            runs = hex(&runs),
             link = hex(&link),
         );
     }
@@ -95,10 +88,6 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
             eprintln!("{name}, {asked}: {}", said.trim());
             assert!(said.contains(REFUSED) && !said.contains("exit 0"), "{name} {asked}: {said}");
         }
-        // Runs keeps back a locked value alone; 0.30.0 locks none, and a
-        // plain one is the profiles file's as it was in 0.29.
-        let told = read(&format!("{name}.runs"));
-        eprintln!("{name}, Runs: {:?}", told.trim());
         let bridge = read(&format!("{name}.bridge"));
         eprintln!("{name}, speech and hearing through a Bridge: refused {} times of 3", bridge.matches(REFUSED).count());
         assert_eq!(bridge.matches(REFUSED).count(), 3, "{name}: {bridge}");

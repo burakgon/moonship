@@ -249,6 +249,8 @@ fn pull_prompt(folder: &str) -> Result<String, String> {
 /// The agent's own program, as the profile runs it, told to write and to
 /// do nothing else.
 fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Result<Command, String> {
+    // It signs in as the profile does, or not at all.
+    profile.whole()?;
     let agent = profile.agent;
     let program = profile.runs().or_else(|| agent.program()).ok_or_else(|| format!("{} is not on this computer.", agent.title()))?;
     let mut command = crate::agents::command(&program);
@@ -259,8 +261,6 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
         command.env_remove(name);
     }
     command.envs(profile.variables());
-    // Its locked values too: it signs in as the profile does.
-    command.envs(profile.secret_values()?);
     match agent {
         // Haiku writes this well and soon, in every plan.
         Agent::Claude => {
@@ -481,5 +481,14 @@ mod tests {
         assert!(mine.load(Ordering::Relaxed) && !other.load(Ordering::Relaxed));
         RUNNING.lock().unwrap().retain(|(of, _)| of != "w1" && of != "w2");
         assert_eq!(stop("w1"), r#"{"version":1,"stopped":false}"#);
+    }
+
+    #[test]
+    fn an_agent_whose_profile_misses_a_key_writes_nothing_as_another_account() {
+        let asked = |text: &str| command(crate::profiles::Profiles::parse(text).of("claude@work").unwrap(), "/", Path::new("/last"));
+        let work = "[claude@work]\nname = Work\nprogram = /bin/sh\nenvironment = NOTE=x\n";
+        assert!(asked(work).unwrap().get_envs().any(|(name, value)| name == "NOTE" && value == Some("x".as_ref())));
+        let refused = asked(&format!("{work}secret = ANTHROPIC_API_KEY\n")).map(|_| ()).unwrap_err();
+        assert!(refused.starts_with("Claude Code · Work did not start: ANTHROPIC_API_KEY has no value on this computer, "), "{refused}");
     }
 }

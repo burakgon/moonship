@@ -52,8 +52,6 @@ pub struct Section {
     pub setup: bool,
     /// It keeps what carries a profile on: since 0.29.
     pub carries: bool,
-    /// It locks a variable, its value kept apart: since 0.30.
-    pub locks: bool,
     /// The window had not read the computer's list when the page opened:
     /// the page takes its profiles from it once it has, and asks then. One
     /// read without them is of before 0.25, and is asked nothing.
@@ -68,7 +66,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, locks: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -78,7 +76,6 @@ impl Section {
         self.versions = flag(body, &root, crate::profiles::VERSIONS);
         self.setup = flag(body, &root, crate::profiles::SETUP);
         self.carries = flag(body, &root, crate::profiles::CARRY);
-        self.locks = flag(body, &root, crate::profiles::SECRETS);
         self.problems = problems(body, &root);
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();
@@ -584,8 +581,6 @@ pub struct Adding {
     pub like: Option<String>,
     pub copied: Vec<String>,
     pub added: Vec<(String, String)>,
-    /// Of `added`, those locked: their values kept apart once it is made.
-    pub locked: Vec<String>,
     /// What it opened with, to tell whether anything was typed since; and
     /// whether Esc asked once.
     pub opened: String,
@@ -608,7 +603,6 @@ impl Adding {
             like: None,
             copied: Vec::new(),
             added: Vec::new(),
-            locked: Vec::new(),
             opened: String::new(),
             asked: false,
         };
@@ -672,7 +666,7 @@ impl Adding {
             }
         }
         for (name, value) in &self.added {
-            say(if self.locked.contains(name) { "secret" } else { "variable" }, &format!("{name}={value}"));
+            say("variable", &format!("{name}={value}"));
         }
         words
     }

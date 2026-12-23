@@ -47,7 +47,6 @@ mod restore;
 mod resume;
 mod review;
 mod rows;
-mod secrets;
 mod runtime;
 mod settings;
 mod sys;

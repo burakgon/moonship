@@ -14,10 +14,8 @@ use std::time::{Duration, Instant};
 
 /// What stands in a field whose value is not shown.
 pub const DOTS: &str = "••••••••••••";
-/// What is said under the rows: of a computer that locks a variable, and
-/// of one before 0.30, which keeps every value in the profiles file.
-pub const NOTE: &str = "API keys, base URLs and other settings for every start of this profile. A locked value is kept out of the profiles file and never shown: type a new one to replace it.";
-pub const NOTE_BEFORE: &str = "API keys, base URLs and other settings for every start of this profile. They are kept in its profiles file.";
+/// What is said under the rows.
+pub const NOTE: &str = "API keys, base URLs and other settings for every start of this profile. They are kept in its profiles file.";
 const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
 /// The most lines of a paste made rows at once.
 pub const MOST_PASTED: usize = 200;
@@ -54,10 +52,6 @@ pub struct Row {
     /// What its value's field was last filled with: the field is changed
     /// only where it says something else since.
     pub filled: String,
-    /// A row being typed is locked where its lock is pressed: its value is
-    /// kept apart once it is set, where its computer locks one. The person
-    /// ticks which are secret: none is by its name.
-    pub locked: bool,
 }
 
 impl Row {
@@ -97,10 +91,8 @@ pub struct Values {
     pub earlier: bool,
     /// The names whose eye is pressed.
     pub shown: Vec<String>,
-    /// Since 0.30: where its computer keeps locked values, in its words;
-    /// and the names held in plain text that look like keys, offered to be
-    /// locked.
-    pub kept_in: Option<String>,
+    /// The names that look like keys, whose values its computer keeps in
+    /// plain text: said under the rows.
     pub looks: Vec<String>,
     /// Those a test build locked, with no value here: to be given again.
     pub unkept: Vec<String>,
@@ -131,7 +123,7 @@ impl Values {
     /// Values told of the profile `id` of the section `section`, as its
     /// computer's answer gives them.
     pub(super) fn told(section: usize, id: &str, told: Vec<(String, Option<String>)>) -> Self {
-        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, answered: true, one: Vec::new(), earlier: false, shown: Vec::new(), kept_in: None, looks: Vec::new(), unkept: Vec::new(), again: None }
+        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, answered: true, one: Vec::new(), earlier: false, shown: Vec::new(), looks: Vec::new(), unkept: Vec::new(), again: None }
     }
 }
 
@@ -197,27 +189,11 @@ pub fn pasted(words: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// The values an answer to `values` tells, by name: none where hidden and
-/// not told. Since 0.30 one that looks like a key is told with its value
-/// and marked hidden, and one locked is told by its name alone.
+/// not told.
 fn told_values(body: &str) -> Option<Vec<(String, Option<String>)>> {
-    Some(told_all(body)?.into_iter().map(|(name, value, _)| (name, value)).collect())
-}
-
-/// The same, with whether each is marked hidden.
-fn told_all(body: &str) -> Option<Vec<(String, Option<String>, bool)>> {
     let root = crate::json::parse(body)?;
     let listed = array(&root, "values")?;
-    Some(
-        listed
-            .iter()
-            .filter_map(|v| {
-                let name = text(v, "name").filter(|name| !name.is_empty())?;
-                let hidden = flag(body, v, "hidden");
-                let value = if flag(body, v, "secret") { None } else { text(v, "value") };
-                Some((name, value, hidden))
-            })
-            .collect(),
-    )
+    Some(listed.iter().filter_map(|v| Some((text(v, "name").filter(|name| !name.is_empty())?, text(v, "value")))).collect())
 }
 
 impl Agents {
@@ -273,11 +249,6 @@ impl Agents {
     /// like a key's, its value as it is known begins as an issued key's, or
     /// its computer told it as hidden.
     pub(super) fn secret(&self, name: &str) -> bool {
-        // A locked one is a key for certain; one in plain text that looks
-        // like one is dotted behind its eye as before, and offered a lock.
-        if self.can_lock() && self.held_locked(name) {
-            return true;
-        }
         let told_hidden = self.adding.is_none() && self.values_of_chosen().is_some_and(|values| !values.earlier && values.told.iter().any(|(known, value)| known == name && value.is_none()));
         looks_secret(name) || told_hidden || self.known_value(name).is_some_and(|value| hidden(name, &value))
     }
@@ -289,13 +260,6 @@ impl Agents {
         let Some(row) = self.env.get(at) else { return false };
         if self.focus == Some(Spot::Field(Control::EnvValue(field_at(at)))) {
             return false;
-        }
-        // Where its computer locks: a locked value typed is dotted once
-        // left, one kept is never told; a plain one is shown as it is.
-        // A locked value typed is dotted once left; one kept is never told,
-        // and where it is kept stands in its empty field.
-        if self.is_locked(at) {
-            return !row.value.value.is_empty();
         }
         // Typed, or refused: what may be a key, by its name or how its
         // value begins, as soon as its field has not the keys.
@@ -311,10 +275,6 @@ impl Agents {
     /// Whether the row `at` has an eye: its name looks like a key's, and its
     /// value can be told. With it, whether it is pressed.
     pub(super) fn eye(&self, at: usize) -> Option<bool> {
-        // A locked value is never told: nothing to show.
-        if self.is_locked(at) {
-            return None;
-        }
         let name = self.env.get(at)?.held.as_ref()?;
         let can = self.secret(name) && self.tells_values() && (self.adding.is_none() || self.known_value(name).is_some());
         can.then(|| self.eye_open(name))
@@ -332,77 +292,14 @@ impl Agents {
         }
     }
 
-    /// Whether the computer of what is shown locks a variable, its value
-    /// kept apart: one of 0.30 and after.
-    pub(super) fn can_lock(&self) -> bool {
-        self.section().is_some_and(|section| section.locks && (self.adding.is_some() || section.setup))
-    }
-
-    /// Whether the variable `name` held is locked: in the form as it was
-    /// typed, else as its computer tells it.
-    pub(super) fn held_locked(&self, name: &str) -> bool {
-        match &self.adding {
-            Some(adding) => adding.locked.iter().any(|known| known == name),
-            None => self.chosen_profile().is_some_and(|profile| profile.secret.iter().any(|known| known == name)),
-        }
-    }
-
-    /// Whether the row `at` is locked, where its computer locks one.
-    pub(super) fn is_locked(&self, at: usize) -> bool {
-        let Some(row) = self.env.get(at) else { return false };
-        self.can_lock()
-            && match &row.held {
-                Some(name) => self.held_locked(name),
-                None => row.locked,
-            }
-    }
-
-    /// What stands in the empty value of a locked variable held.
-    pub(super) fn kept_words(&self) -> String {
-        self.values_of_chosen().and_then(|values| values.kept_in.clone()).unwrap_or_else(|| "Locked".to_owned())
-    }
-
     /// The variables held in plain text that look like keys, as its
-    /// computer told: offered to be locked at once.
+    /// computer told.
     pub(super) fn plain_keys(&self) -> Vec<String> {
         if self.adding.is_some() {
             return Vec::new();
         }
         let Some(values) = self.values_of_chosen() else { return Vec::new() };
-        values.looks.iter().filter(|name| !self.held_locked(name) && self.env.iter().any(|row| row.held.as_deref() == Some(name.as_str()))).cloned().collect()
-    }
-
-    /// The lock of the row `at`: a row typed, or the form's, is locked or
-    /// not as it is pressed; a variable held has its value moved by its
-    /// computer, into the place kept apart or back into the file.
-    pub(super) fn press_lock(&mut self, at: usize, waker: &Waker) {
-        let locked = self.is_locked(at);
-        let Some(row) = self.env.get_mut(at) else { return };
-        let Some(name) = row.held.clone() else {
-            row.locked = !row.locked;
-            return;
-        };
-        if let Some(adding) = &mut self.adding {
-            adding.locked.retain(|known| *known != name);
-            if !locked {
-                adding.locked.push(name);
-            }
-            adding.asked = false;
-            self.refill_env();
-            return;
-        }
-        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
-        let words = vec![vec!["set".to_owned(), id.clone(), if locked { "unlock" } else { "lock" }.to_owned(), name.clone()]];
-        self.queue(&id, Control::Variable, words, false, name, waker);
-    }
-
-    /// Locks every variable of `plain_keys` at once.
-    pub(super) fn lock_plain_keys(&mut self, waker: &Waker) {
-        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
-        for name in self.plain_keys() {
-            let words = vec![vec!["set".to_owned(), id.clone(), "lock".to_owned(), name.clone()]];
-            self.queue(&id, Control::Variable, words, false, name, waker);
-        }
+        values.looks.iter().filter(|name| self.env.iter().any(|row| row.held.as_deref() == Some(name.as_str()))).cloned().collect()
     }
 
     /// The variables of the profile shown that a test build locked, with
@@ -511,7 +408,7 @@ impl Agents {
             return;
         }
         let asking = Some(ask(connection, vec!["values".to_owned(), profile.id.clone()], waker));
-        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, answered: false, one: Vec::new(), earlier: false, shown: Vec::new(), kept_in: None, looks: Vec::new(), unkept: Vec::new(), again: None });
+        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, answered: false, one: Vec::new(), earlier: false, shown: Vec::new(), looks: Vec::new(), unkept: Vec::new(), again: None });
     }
 
     /// Takes what came of the values asked; whether anything did.
@@ -525,12 +422,10 @@ impl Agents {
             let failed = answer.is_err() && !unknown;
             let body = answer.ok();
             if let Some(body) = &body {
-                values.kept_in = crate::json::parse(body).and_then(|root| text(&root, "keptIn")).filter(|said| !said.is_empty());
                 let root = crate::json::parse(body);
                 let listed = root.as_ref().and_then(|root| array(root, "values")).unwrap_or_default();
-                let secret = |name: &str| listed.iter().any(|v| text(v, "name").as_deref() == Some(name) && flag(body, v, "secret"));
-                values.looks = told_all(body).unwrap_or_default().into_iter().filter(|(name, _, hidden)| *hidden && !secret(name)).map(|(name, ..)| name).collect();
-                values.unkept = listed.iter().filter(|v| flag(body, v, "unkept")).filter_map(|v| text(v, "name")).collect();
+                let marked = |word: &str| listed.iter().filter(|v| flag(body, v, word)).filter_map(|v| text(v, "name")).filter(|name| !name.is_empty()).collect();
+                (values.looks, values.unkept) = (marked("hidden"), marked("unkept"));
             }
             match body.as_deref().and_then(told_values) {
                 // It did not answer: asked again after a while, as one that
@@ -818,11 +713,6 @@ impl Agents {
                 }
                 return false;
             }
-            let locks = self.sections.get(self.tab).is_some_and(|section| section.locks);
-            let row_locked = self.env.get(at).is_some_and(|row| row.held.is_none() && row.locked);
-            if locks && row_locked && !adding.locked.contains(&name) {
-                adding.locked.push(name.clone());
-            }
             match adding.added.iter_mut().find(|(known, _)| *known == name) {
                 Some(added) => added.1 = value,
                 None => adding.added.push((name.clone(), value)),
@@ -837,8 +727,7 @@ impl Agents {
             return true;
         }
         let Some(id) = self.chosen_id().map(str::to_owned) else { return true };
-        let key = if self.is_locked(at) { "secret" } else { "variable" };
-        let words = vec![vec!["set".to_owned(), id.clone(), key.to_owned(), format!("{name}={value}")]];
+        let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), format!("{name}={value}")]];
         if let Some(row) = self.env.get_mut(at) {
             row.refused = None;
         }
@@ -950,8 +839,8 @@ impl Agents {
         true
     }
 
-    /// What Paste .env… found, added once the person said so: a row each,
-    /// locked, a name said twice taking the value said last.
+    /// What Paste .env… found, added once the person said so: a row each, a
+    /// name said twice taking the value said last.
     pub(super) fn add_pasted(&mut self, found: Vec<(String, String)>, left: usize, waker: &Waker) {
         self.env_left_out = left;
         let mut once: Vec<(String, String)> = Vec::new();
@@ -978,8 +867,6 @@ impl Agents {
     pub(super) fn row_tip(&self, spot: &Spot) -> Option<String> {
         let name = |at: usize| self.env.get(at).map(|row| row.held.clone().unwrap_or_else(|| row.name.value.trim().to_owned())).filter(|name| !name.is_empty());
         match spot {
-            Spot::Lock(at) if self.is_locked(*at) => Some("Locked: kept apart from the profiles file and never shown. Press to keep it in plain text".to_owned()),
-            Spot::Lock(_) => Some("Plain text in the profiles file, which agents can read. Press to lock it".to_owned()),
             Spot::Unset(at) => Some(name(*at).map_or_else(|| "Remove this row".to_owned(), |name| format!("Remove {name}"))),
             Spot::Eye(at) => Some(if self.eye(*at) == Some(true) { "Hide its value" } else { "Show its value" }.to_owned()),
             _ => None,
@@ -1050,19 +937,6 @@ impl Agents {
     pub(super) fn answered_env(&mut self, control: Control, name: &str, words: &[Vec<String>], refused: Option<&str>, waker: &Waker) {
         let Some(why) = refused else {
             match (control, words.first().map(Vec::as_slice)) {
-                (Control::EnvValue(_), Some([_, _, key, _])) if key == "secret" => {
-                    self.env.retain(|row| !(row.held.is_none() && row.refused.is_none() && row.name.value.trim() == name));
-                    if let Some(row) = self.env.iter_mut().find(|row| row.held.as_deref() == Some(name)) {
-                        row.value = TextField::default();
-                        row.filled = String::new();
-                    }
-                    if let Some(values) = self.values.as_mut().filter(|values| !values.earlier) {
-                        values.changed(&[name]);
-                        values.told.retain(|(known, _)| known != name);
-                        values.shown.retain(|known| known != name);
-                    }
-                    self.saved = Some((Kept::Variable(name.to_owned(), Half::Value), Instant::now()));
-                }
                 (Control::EnvValue(_), Some([_, _, _, said])) => {
                     // A row typed with its name was set: its name is held now.
                     self.env.retain(|row| !(row.held.is_none() && row.refused.is_none() && row.name.value.trim() == name));

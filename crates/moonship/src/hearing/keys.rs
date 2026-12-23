@@ -62,7 +62,7 @@ pub fn kept_where() -> &'static str {
 
 /// What the keychain answers, on a thread of its own, waited for two
 /// seconds at most: where macOS asks someone at this Mac to allow it or to
-/// unlock the keychain, nothing waits on them (as `secrets.rs` does).
+/// unlock the keychain, nothing waits on them.
 #[cfg(target_os = "macos")]
 fn within<T: Send + 'static>(ask: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let (tell, told) = std::sync::mpsc::channel();
