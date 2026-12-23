@@ -17,7 +17,7 @@ impl Told {
     /// With files beside the lab's own: `docs/old.md`, `docs/plan.md` and
     /// `src/b.rs`.
     fn new(name: &str) -> Told {
-        let lab = Lab::new(name);
+        let lab = Lab::new(&format!("over-{name}"));
         for path in ["docs/old.md", "docs/plan.md", "src/b.rs"] {
             lab.write(path, &format!("{path} at first\n"));
         }

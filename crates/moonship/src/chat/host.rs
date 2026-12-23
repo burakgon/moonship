@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod takeback;
+mod files;
 mod opening;
 mod held;
 mod front;

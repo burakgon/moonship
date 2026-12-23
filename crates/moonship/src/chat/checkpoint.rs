@@ -1171,17 +1171,9 @@ impl Repo {
     /// a file left out of either, or one Git ignores now or once taken back,
     /// stays as the person has it. HEAD, the index and every branch stay as
     /// they are.
-    #[cfg(test)]
     pub fn restore(&self, conversation: &str, to: &str, what: &str) -> Result<Restored, String> {
-        self.restore_kept(conversation, to, what, |_| Ok(()))
-    }
-
-    /// As told above; `kept` is told the checkpoint of the files as they
-    /// are before one is written, and none is where it refuses.
-    pub fn restore_kept(&self, conversation: &str, to: &str, what: &str, kept: impl FnOnce(&str) -> Result<(), String>) -> Result<Restored, String> {
         let record = self.record(conversation, to).filter(|_| self.has(to)).ok_or(LOST)?;
         let before = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was taken back ({why})."))?;
-        kept(&before.tree).map_err(|why| format!("The way back could not be kept, so nothing was taken back ({why})."))?;
         self.lay(to, &record, before, None, true)
     }
 

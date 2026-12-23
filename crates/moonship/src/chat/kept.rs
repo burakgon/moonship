@@ -17,8 +17,8 @@
 
 pub mod beside;
 
-use super::checkpoint::Work;
-use super::js::J;
+use super::checkpoint::{Repo, Work};
+use super::js::{J, now_ms};
 use super::turns::{CHANGED, NOT_YET};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -30,6 +30,8 @@ const MOST: usize = 200;
 /// How long they are kept after the last, as checkpoints are.
 const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+const NO_NAME: &str = "this conversation has no name to keep its files by";
+
 const OTHERS: &str = "another agent worked in this folder at the same time.";
 const COMMAND: &str = "you ran a command while it worked.";
 const ELSEWHERE: &str = "it worked in another folder.";
@@ -40,6 +42,8 @@ const NO_END: &str = "its files were not kept when it ended.";
 const APART: f64 = 3_000.0;
 /// How far a turn too short for any stretch may be from one.
 const NEAR: f64 = 2_000.0;
+/// How long after a turn its files may still be on their way to be kept.
+const LATE: f64 = 10_000.0;
 
 /// An agent at work in a Terminal, from where it began to where it rested:
 /// times in milliseconds since 1970, checkpoints by their trees.
@@ -201,7 +205,7 @@ pub fn read(agent: &str, session: &str) -> Record {
 
 /// Changes what is kept of `session` of `agent`, one program at a time.
 fn change(agent: &str, session: &str, change: impl FnOnce(&mut Record)) -> Result<(), String> {
-    let path = path(agent, session).ok_or("this conversation has no name to keep its files by")?;
+    let path = path(agent, session).ok_or(NO_NAME)?;
     let _alone = alone(&path)?;
     let mut record = std::fs::read_to_string(&path).map(|text| Record::parse(&text)).unwrap_or_default();
     change(&mut record);
@@ -210,6 +214,12 @@ fn change(agent: &str, session: &str, change: impl FnOnce(&mut Record)) -> Resul
         return Ok(());
     }
     super::unsent::place_whole(&path, &record.text())
+}
+
+/// What is kept of `session` of `agent` is `stretches`.
+#[cfg(test)]
+pub fn put(agent: &str, session: &str, stretches: Vec<Stretch>) {
+    change(agent, session, |record| record.stretches = stretches).unwrap();
 }
 
 /// Lets go of what is kept of conversations no agent worked in for thirty
@@ -231,7 +241,7 @@ fn sweep() {
         if let Some(name) = name.strip_suffix(".json") {
             let stretches = std::fs::read_to_string(&path).map(|text| Record::parse(&text)).unwrap_or_default().stretches;
             let folders: std::collections::BTreeSet<String> = stretches.into_iter().map(|stretch| stretch.folder).collect();
-            for repo in folders.iter().filter_map(|folder| super::checkpoint::Repo::of(std::path::Path::new(folder))) {
+            for repo in folders.iter().filter_map(|folder| Repo::of(std::path::Path::new(folder))) {
                 let _ = repo.forget(name);
             }
         }
@@ -280,6 +290,25 @@ pub struct Told {
 pub struct Files {
     pub checkpoint: J,
     pub counts: Option<(u64, u64, u64)>,
+}
+
+/// Whether all that is known of `told` is kept by now: not while the last
+/// stretch goes on or is being kept, nor where the last turn ended a moment
+/// ago and there is none of it yet.
+pub fn whole(told: &Told, stretches: &[Stretch]) -> bool {
+    let unseen = |last: &Turn| last.ended.is_some_and(|ended| ended + LATE > now_ms()) && Matched::new(told, stretches, "").of(told.turns.len() - 1).is_empty();
+    stretches.last().is_none_or(|last| last.to.is_some()) && !told.turns.last().is_some_and(unseen)
+}
+
+/// The files as they are, kept for the message that is about to go to
+/// `session` of `agent`: the turn it begins has them as those before it.
+pub fn hold(repo: &Repo, agent: &str, session: &str) -> Result<(), String> {
+    let name = name(agent, session).ok_or(NO_NAME)?;
+    let from = now_ms();
+    let taken = repo.snapshot()?;
+    let to = now_ms();
+    repo.keep(&name, &taken, "before a message")?;
+    change(agent, session, |record| record.held = Some(Held { tree: taken.tree, head: taken.head, from, to }))
 }
 
 /// The stretches of a conversation with the turns they had.

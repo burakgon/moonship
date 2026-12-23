@@ -69,18 +69,6 @@ impl std::fmt::Debug for Check {
     }
 }
 
-/// Told the checkpoint of the files as they are, before any of them is
-/// written: none is where it refuses.
-pub struct Kept(pub Box<Keeper>);
-
-type Keeper = dyn FnOnce(&str) -> Result<(), String> + Send;
-
-impl std::fmt::Debug for Kept {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Kept")
-    }
-}
-
 /// What the thread is asked.
 #[derive(Debug)]
 enum Job {
@@ -93,7 +81,7 @@ enum Job {
     Began { turn: String, start: Start, seen: std::time::SystemTime },
     Ended { turn: String, checkpoint: J, began: f64 },
     /// Files back to tree `to`, for the request `key`.
-    Restore { key: String, to: String, what: String, check: Option<Check>, kept: Option<Kept> },
+    Restore { key: String, to: String, what: String, check: Option<Check> },
     /// A going back from tree `back` to tree `to` undone, for the request
     /// `key`: only what it changed, where it is still as it left it.
     Undo { key: String, back: String, to: String, what: String, check: Option<Check> },
@@ -110,7 +98,7 @@ pub enum Done {
     /// The checkpoint of turn `turn`'s beginning, or of its `end`, could
     /// not be made, for `why`.
     Unrecorded { turn: String, why: String, end: bool },
-    Restored { key: String, result: Result<Restored, String> },
+    Restored { key: String, result: Result<Box<Restored>, String> },
     /// The files are kept ahead of a turn; whether that took long.
     Ahead { slow: bool },
     /// Nothing to tell: no Git here, or Git could not keep the files.
@@ -288,19 +276,19 @@ impl Turns {
                         }
                         Some(Done::Turn { turn, checkpoint: told_now, counts, unkept: newly })
                     }
-                    Job::Restore { key, to, what, check, kept } => {
+                    Job::Restore { key, to, what, check } => {
                         let result = match &repo {
-                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore_kept(&conversation, &to, &what, |before| kept.map_or(Ok(()), |kept| (kept.0)(before)))),
-                            None => Err(none(&found, unread.as_deref())),
+                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore(&conversation, &to, &what)),
+                            None => Err(none(found.get(), unread.as_deref())),
                         };
-                        Some(Done::Restored { key, result })
+                        Some(Done::Restored { key, result: result.map(Box::new) })
                     }
                     Job::Undo { key, back, to, what, check } => {
                         let result = match &repo {
                             Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.undo(&conversation, &back, &to, &what)),
-                            None => Err(none(&found, unread.as_deref())),
+                            None => Err(none(found.get(), unread.as_deref())),
                         };
-                        Some(Done::Restored { key, result })
+                        Some(Done::Restored { key, result: result.map(Box::new) })
                     }
                 })();
                 if too_many.get() {
@@ -366,13 +354,7 @@ impl Turns {
     /// Takes the files back to tree `to`, once `check` holds; told as
     /// `Done::Restored` with `key`.
     pub fn restore(&mut self, key: &str, to: &str, what: &str, check: Option<Check>) {
-        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check, kept: None });
-    }
-
-    /// As `restore`, once `kept` was told which checkpoint has the files as
-    /// they are.
-    pub fn restore_kept(&mut self, key: &str, to: &str, what: &str, check: Option<Check>, kept: Kept) {
-        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check, kept: Some(kept) });
+        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
     }
 
     /// Undoes a going back that took the files from tree `back` to tree
@@ -417,8 +399,8 @@ impl Turns {
 
 /// Why files cannot be taken back where there are no checkpoints: also
 /// where the repository's settings cannot be read now.
-fn none(off: &OnceLock<String>, unread: Option<&str>) -> String {
-    match (off.get(), unread) {
+pub fn none(off: Option<&String>, unread: Option<&str>) -> String {
+    match (off, unread) {
         (Some(why), _) => format!("This conversation keeps no checkpoints of its files. {why}"),
         (None, Some(why)) => format!("This conversation keeps no checkpoints of its files for now. {why}"),
         (None, None) => "This folder is not in a Git repository, so it has no checkpoints.".into(),

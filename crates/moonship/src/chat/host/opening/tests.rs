@@ -1,9 +1,10 @@
 use super::*;
+use crate::chat::checkpoint::Repo;
 use crate::chat::checkpoint::tests::Lab;
 use crate::chat::drive::Message;
+use crate::chat::kept::{self, Stretch};
 use crate::chat::show::Show;
 use crate::chat::talk::Talk;
-use crate::chat::turns::{Done, Turns};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -428,26 +429,27 @@ fn a_copy_up_to_an_answer_is_told_in_parts() {
     assert!(read.host.talk.copy_part("r9", 0).is_err());
 }
 
-/// A repository whose second turn changed a file, and the program that
-/// reads the conversation with the checkpoints of its turns.
+/// A repository whose first turn made a file and whose second changed one,
+/// and the program that reads the conversation with what was kept of them
+/// beside the Core.
 fn with_files(lab: &Lab, session: &str) -> Read {
-    let folder = lab.dir.to_str().unwrap().to_owned();
-    let mut turns = Turns::new(session, &folder);
-    turns.began_as_kept("t-2");
-    let until = Instant::now() + Duration::from_secs(30);
-    let before = loop {
-        assert!(Instant::now() < until);
-        if let Some(Done::Turn { checkpoint, .. }) = turns.take().into_iter().find(|done| matches!(done, Done::Turn { .. })) {
-            break checkpoint.str("before").unwrap().to_owned();
-        }
-        std::thread::sleep(Duration::from_millis(5));
+    let (repo, name) = (Repo::of(&lab.dir).unwrap(), kept::name("codex", session).unwrap());
+    let folder = std::fs::canonicalize(&lab.dir).unwrap().to_str().unwrap().to_owned();
+    let worked = |at: f64, files: &[(&str, &str)]| {
+        let before = repo.take(&name, "before").unwrap();
+        files.iter().for_each(|(path, text)| lab.write(path, text));
+        let after = repo.take(&name, "after").unwrap();
+        let counts = Some((files.len() as u64, 1, 0));
+        Stretch { terminal: 7, folder: folder.clone(), from: at, to: Some(at), before: Some(before.tree), head: before.head, after: Some(after.tree), then: after.head, counts, ..Stretch::default() }
     };
-    lab.write("src/a.rs", "fn a() { by the turn }\n");
-    let mut read = read(session, &folder, &SAID);
-    read.host.taking.keep(turns);
-    read.host.talk.checkpointed("t-2", J::obj().with("before", before), None);
-    read.host.settle();
-    read
+    let stretches = vec![worked(1.0, &[("src/first.rs", "fn first() {}\n")]), worked(2.0, &[("src/a.rs", "fn a() { by the turn }\n")]), worked(3.0, &[])];
+    kept::put("codex", session, stretches);
+    read(session, lab.dir.to_str().unwrap(), &SAID)
+}
+
+/// What the turn's card says it changed.
+fn card(read: &Read, turn: &str) -> Option<f64> {
+    read.host.talk.item(turn)?.num("files").filter(|files| *files > 0.0)
 }
 
 /// The files go back before the conversation is asked for, are put back
@@ -489,6 +491,29 @@ fn the_files_go_back_first_and_are_put_back_where_the_conversation_does_not_foll
     assert_eq!((read.answer(&key).unwrap().str("session"), lab.read("src/a.rs").as_deref()), (Some(old.as_str()), Some(turned)));
 }
 
+/// The copy a going back opens keeps what is known of the files of the
+/// turns it has, for whoever reads it next, and goes back in them too.
+#[test]
+fn the_copy_keeps_the_files_of_the_turns_it_has() {
+    let lab = Lab::new("there-copy");
+    let (old, new) = (name("copy-old"), name("copy-new"));
+    let mut first = with_files(&lab, &old);
+    assert_eq!((card(&first, "t-1"), card(&first, "t-2"), card(&first, "t-3")), (Some(1.0), Some(1.0), None));
+    first.ask(rewind("u-2"));
+    first.shows(&new);
+    // Told all the while.
+    assert_eq!(card(&first, "t-1"), Some(1.0));
+    first.files_done();
+    assert_eq!((card(&first, "t-1"), kept::read("codex", &new).stretches.len()), (Some(1.0), 1));
+    // And gone back to with its files once the old one is forgotten.
+    Repo::of(&lab.dir).unwrap().forget(&kept::name("codex", &old).unwrap()).unwrap();
+    let mut next = read(&new, lab.dir.to_str().unwrap(), &SAID[..3]);
+    assert_eq!(card(&next, "t-1"), Some(1.0));
+    next.ask(rewind("i1").with("files", true));
+    next.files_done();
+    assert_eq!((lab.read("src/first.rs"), lab.read("src/a.rs").as_deref()), (None, Some("fn a() { by the turn }\n")), "the files stayed as they were with the first going back");
+}
+
 /// Stopped once the files had gone back: the next reader puts them back.
 #[test]
 fn files_gone_back_with_no_conversation_after_them_are_put_back_by_the_next_reader() {
@@ -499,11 +524,7 @@ fn files_gone_back_with_no_conversation_after_them_are_put_back_by_the_next_read
     first.files_done();
     assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
     drop(first);
-    let folder = lab.dir.to_str().unwrap().to_owned();
-    let mut next = read("another", &folder, &SAID);
-    next.host.taking.keep(Turns::new(&old, &folder));
-    old.clone_into(&mut next.there.0.borrow_mut().session);
-    next.host.look_there();
+    let mut next = read(&old, lab.dir.to_str().unwrap(), &SAID);
     // A message meanwhile waits for the files.
     next.ask(send("go on"));
     assert_eq!(next.there.0.borrow().sent.len(), 0);

@@ -3,8 +3,10 @@
 //! next message goes. Files are taken back on the checkpoints' thread: the
 //! answer comes once they are, after what it changed.
 
+use super::files::There;
 use super::opening::What;
 use super::*;
+use crate::chat::checkpoint::Restored;
 use crate::chat::drive::open::{self, Refusal};
 use crate::chat::talk::{Back, Files, Mark};
 use crate::chat::went::Went;
@@ -16,8 +18,9 @@ const ANSWERS: usize = 64;
 
 #[derive(Debug)]
 pub(super) enum Pending {
-    /// With the checkpoint the files go back to.
-    Back(Back, String),
+    /// With the checkpoint the files go back to, where there is one: what
+    /// turns in a Terminal changed goes back file by file.
+    Back(Back, Option<String>),
     Undo,
     /// The files are put back as they were, as the conversation did not
     /// follow a going back or its undo (`by`) for `why`: the answer to
@@ -38,9 +41,11 @@ pub(super) struct Later {
 /// What the program keeps of taking back.
 #[derive(Debug, Default)]
 pub(super) struct Taking {
-    /// None where the conversation is followed in its Terminal, or played:
-    /// the Core keeps a Terminal's checkpoints.
+    /// None where the conversation is followed in its Terminal, or played.
     turns: Option<Turns>,
+    /// Those of a conversation followed in its Terminal, kept beside the
+    /// Core.
+    pub(super) there: Option<There>,
     pub(super) later: Option<Later>,
     /// Answers to send once what they changed was told.
     pub(super) due: Vec<(RawFd, String)>,
@@ -70,11 +75,19 @@ const SLOW_REST: Duration = Duration::from_secs(5 * 60);
 
 impl Taking {
     pub(super) fn new(talk: &mut Talk, driver: &dyn Driver) -> Taking {
-        let keeps = !driver.follows() && !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
+        let keeps = !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
         let folder = talk.head.str("folder").unwrap_or_default().to_owned();
         // As the checkpoints' thread tells a folder in Git, without Git.
         talk.outside_git = !folder.is_empty() && !std::path::Path::new(&folder).ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
         let folder = folder.as_str();
+        if driver.follows() {
+            // A Helper's are of the turn it is asked in.
+            let there = (keeps && !talk.outside_git && !driver.helper()).then(|| There::new(talk.head.str("agent")?, folder)).flatten();
+            if there.is_some() {
+                talk.keep_times();
+            }
+            return Taking { there, ..Taking::default() };
+        }
         // The files as they are first, to tell whether they changed before
         // a turn whose files are kept only once it began.
         let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder));
@@ -91,7 +104,7 @@ impl Taking {
 
     /// Whether the program should look again soon.
     pub(super) fn owed(&self) -> bool {
-        self.turns.as_ref().is_some_and(Turns::owed)
+        self.turns.as_ref().is_some_and(Turns::owed) || self.there.as_ref().is_some_and(There::owed)
     }
 
     /// Whether files are being taken back now: nothing else is sent meanwhile.
@@ -101,16 +114,7 @@ impl Taking {
 
     /// Whether the files of its turns are kept here.
     pub(super) fn keeps(&self) -> bool {
-        self.turns.is_some()
-    }
-
-    pub(super) fn turns(&mut self) -> Option<&mut Turns> {
-        self.turns.as_mut()
-    }
-
-    #[cfg(test)]
-    pub(super) fn keep(&mut self, turns: Turns) {
-        self.turns = Some(turns);
+        self.turns.is_some() || self.there.is_some()
     }
 
     /// Whether what goes on was asked with `key`: whoever asks with it now is
@@ -147,12 +151,15 @@ impl Taking {
     }
 
     fn keep_ahead(&mut self, talk: &mut Talk) -> bool {
-        if self.turns.is_none() || talk.gate {
+        if talk.gate {
             return false;
         }
         let resting = self.resting();
-        let Some(turns) = self.turns.as_mut() else { return false };
-        turns.ahead();
+        match (&mut self.turns, &mut self.there) {
+            (Some(turns), _) => turns.ahead(),
+            (None, Some(there)) => there.ahead(talk.head.str("session").unwrap_or_default()),
+            (None, None) => return false,
+        }
         self.aheads += 1;
         self.kept_first = Some(false);
         if !resting {
@@ -281,7 +288,7 @@ impl Host {
             let check = self.no_other_agent();
             let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
             turns.restore(key, &to, &format!("files as they were before going back to {id}"), check);
-            self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, to) });
+            self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, Some(to)) });
             return Ok(None);
         }
         Ok(self.talk.go_back(back, None, self.driver.as_mut()).map(Some)?)
@@ -341,6 +348,17 @@ impl Host {
     /// comes into the turns' items, or answers the request that waited.
     pub(super) fn checkpoints(&mut self) {
         let marks = self.talk.take_marks();
+        self.files_there();
+        self.marked(marks);
+        // A message that waited long enough goes without them: its turn
+        // has no checkpoint of before it, and says so.
+        if self.taking.gate.is_some_and(|until| Instant::now() >= until) {
+            self.taking.gate = None;
+            self.talk.open_gate(self.driver.as_mut());
+        }
+    }
+
+    fn marked(&mut self, marks: Vec<Mark>) {
         let resting = self.taking.resting();
         let Some(turns) = self.taking.turns.as_mut() else { return };
         if !self.taking.off_told
@@ -380,29 +398,29 @@ impl Host {
                     }
                 }
                 Done::Unrecorded { turn, why, end } => self.talk.unrecorded(&turn, &why, end),
-                Done::Restored { key, result } => {
-                    if let Some(later) = self.taking.later.take_if(|later| later.key == key) {
-                        self.finish(later, result);
-                    }
-                }
-                Done::Ahead { slow } => {
-                    self.taking.slow = if slow { (self.taking.slow.0.saturating_add(1), Some(Instant::now())) } else { (0, None) };
-                    self.taking.aheads = self.taking.aheads.saturating_sub(1);
-                    // The files are kept for the message that waits: it goes,
-                    // and its turn has them as they were before it.
-                    if self.taking.aheads == 0 && self.taking.gate.take().is_some() {
-                        self.taking.kept_first = Some(true);
-                        self.talk.open_gate(self.driver.as_mut());
-                    }
-                }
+                Done::Restored { key, result } => self.restored(&key, result.map(|restored| *restored)),
+                Done::Ahead { slow } => self.kept_ahead(slow),
                 Done::Nothing => {}
             }
         }
-        // A message that waited long enough goes without them: its turn
-        // has no checkpoint of before it, and says so.
-        if self.taking.gate.is_some_and(|until| Instant::now() >= until) {
-            self.taking.gate = None;
+    }
+
+    /// The files are kept ahead of a message, which took long or not (`slow`).
+    pub(super) fn kept_ahead(&mut self, slow: bool) {
+        self.taking.slow = if slow { (self.taking.slow.0.saturating_add(1), Some(Instant::now())) } else { (0, None) };
+        self.taking.aheads = self.taking.aheads.saturating_sub(1);
+        // The files are kept for the message that waits: it goes, and its
+        // turn has them as they were before it.
+        if self.taking.aheads == 0 && self.taking.gate.take().is_some() {
+            self.taking.kept_first = Some(true);
             self.talk.open_gate(self.driver.as_mut());
+        }
+    }
+
+    /// The files are taken back, or not, for the request `key`.
+    pub(super) fn restored(&mut self, key: &str, result: Result<Restored, String>) {
+        if let Some(later) = self.taking.later.take_if(|later| later.key == key) {
+            self.finish(later, result);
         }
     }
 
@@ -428,7 +446,7 @@ impl Host {
 
     /// Files were taken back for a request that waited: the conversation
     /// follows, and the answer goes once what it changed was told.
-    fn finish(&mut self, later: Later, result: Result<crate::chat::checkpoint::Restored, String>) {
+    fn finish(&mut self, later: Later, result: Result<Restored, String>) {
         let there = self.driver.follows();
         let answer = match (later.what, result) {
             // The conversation did not follow and the files are put back:
@@ -449,6 +467,7 @@ impl Host {
             }
             (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
+                let to = restored.to.or(to).unwrap_or_default();
                 let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left, left_out: restored.left_out, unnamed: restored.unnamed, gone: restored.gone };
                 if there {
                     return self.open_there(later.fd, &later.key, What::Back(back, Some(files)));
@@ -490,7 +509,7 @@ impl Host {
 /// `why` the conversation did not follow the files, with how putting them
 /// back went after it. In a Terminal (`there`) nothing is said of files that
 /// are all as they were: nothing changed.
-fn mended(why: Refusal, by: &str, result: Result<crate::chat::checkpoint::Restored, String>, there: bool) -> Refusal {
+fn mended(why: Refusal, by: &str, result: Result<Restored, String>, there: bool) -> Refusal {
     let mut stayed = Vec::new();
     let said = match result {
         Ok(restored) => {
@@ -681,7 +700,7 @@ mod tests {
         let check = other_agent_check(Some(folder), Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
         turns.restore("k1", &before, "back", Some(check));
         let Done::Restored { result, .. } = next(&mut turns) else { panic!("not answered") };
-        (lab, result)
+        (lab, result.map(|restored| *restored))
     }
 
     fn facts(id: u32, status: &str, app: &str, folder: &str, name: &str) -> crate::wire::Facts {

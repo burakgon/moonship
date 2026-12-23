@@ -102,6 +102,9 @@ impl Talk {
         }
         self.settle_back();
         self.since = self.next_at;
+        if let Some(times) = self.times.as_mut() {
+            times.gone(&[]);
+        }
     }
 
     /// Whether a message went after the note of the going back that waits,

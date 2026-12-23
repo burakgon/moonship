@@ -17,6 +17,7 @@ pub use back::{BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
 pub(crate) use back::copied;
 mod going_on;
 mod there;
+mod times;
 
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
@@ -253,6 +254,9 @@ pub struct Talk {
     /// The place from which on the conversation is the one the Terminal
     /// shows: what stands before was said in another.
     since: f64,
+    /// When its turns ran, where the files of them are kept beside the
+    /// Core.
+    times: Option<times::Times>,
     /// What a new chat that goes on from an answer of it is told in parts,
     /// until the last: the item it asked for, and the copy up to there.
     copying: Option<(String, Copied)>,
@@ -414,6 +418,7 @@ impl Talk {
             gated: None,
             changing: false,
             since: f64::NEG_INFINITY,
+            times: None,
             copying: None,
             keeps_first: false,
             going: going_on::GoingOn::default(),
@@ -888,6 +893,9 @@ impl Talk {
     /// What follows an item: a turn that begins, or ends. A new turn lets
     /// memory go of what came before it.
     fn after_put(&mut self, item: &J, new: bool) {
+        if let Some(times) = self.times.as_mut() {
+            times.note(item);
+        }
         // A message of the person's that this chat sent after the draft
         // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
@@ -1369,6 +1377,9 @@ impl Talk {
         }
         self.reindex();
         self.running.take_if(|turn| is(turn));
+        if let Some(times) = self.times.as_mut() {
+            times.gone(&gone.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>());
+        }
         for entry in &gone {
             let _ = self.journal.append(&J::obj().with("id", entry.id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
         }

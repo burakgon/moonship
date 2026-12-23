@@ -9,13 +9,13 @@
 //! conversation says where it stopped. The answer goes to whoever asked, if
 //! it is still there; a phone that left finds the note.
 
+use super::files::{Kept, Over};
 use super::takeback::{Later, Pending};
 use super::*;
 use crate::chat::checkpoint::Restored;
 use crate::chat::drive::Event;
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::talk::{Back, Files};
-use crate::chat::turns::Kept;
 use crate::chat::went::{self, Found, Went};
 
 /// How much longer it is waited for than the driver's own limit: that says
@@ -88,30 +88,30 @@ impl Host {
     /// Back to before message `id`, the files too where `files`.
     pub(super) fn back_there(&mut self, fd: RawFd, key: &str, id: &str, files: bool) -> Result<(), Refusal> {
         let back = self.talk.back_to(id, self.driver.as_ref())?;
-        let to = files.then(|| back.before.clone().ok_or("This turn has no checkpoint of its files.")).transpose()?;
-        if to.is_some() && !self.taking.keeps() {
-            return Err("This conversation keeps no checkpoints.".into());
-        }
+        // The turn it began, the first of those that go.
+        let told = self.talk.times_there();
+        let first = told.turns.iter().position(|turn| back.gone.contains(&turn.id)).filter(|_| back.before.is_some());
+        let first = files.then(|| first.ok_or("This turn has no checkpoint of its files.")).transpose()?;
         self.driver.may_open(&before(&back))?;
         let from = self.driver.conversation().ok_or(crate::chat::drive::ELSEWHERE)?;
-        let went = Went { from, to: None, message: back.message.clone(), previous: back.previous.clone(), files: None };
+        let went = Went { from: from.clone(), to: None, message: back.message.clone(), previous: back.previous.clone(), files: None };
         let agent = self.agent().0;
         went.begins(&agent).map_err(|why| format!("The way back could not be kept, so nothing was changed ({why})."))?;
         self.opens.first = Some(self.opens.went.replace(went.clone()));
         self.changes("back");
-        let Some(to) = to else {
+        let Some(first) = first else {
             self.open_there(fd, key, What::Back(back, None));
             return Ok(());
         };
-        // Which checkpoint has the files as they are is kept before one of
-        // them changes: whoever finds this cut short puts them back.
-        let tree = to.clone();
-        let kept = Kept(Box::new(move |before| Went { files: Some((before.to_owned(), tree)), ..went }.begins(&agent)));
+        // Which checkpoints have the files as they are and as they will be
+        // is kept before one of them changes: whoever finds this cut short
+        // puts them back.
+        let kept = Kept(Box::new(move |before, to| Went { files: Some((before.to_owned(), to.to_owned())), ..went }.begins(&agent)));
         let check = self.no_other_agent();
-        if let Some(turns) = self.taking.turns() {
-            turns.restore_kept(key, &to, &format!("files as they were before going back to {id}"), check, kept);
+        if let Some(there) = self.taking.there.as_mut() {
+            there.over(Over { key: key.to_owned(), session: from, told, first, what: format!("files as they were before going back to {id}"), check, kept });
         }
-        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, to) });
+        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, None) });
         Ok(())
     }
 
@@ -129,8 +129,8 @@ impl Host {
             return Ok(());
         };
         let check = self.no_other_agent();
-        if let Some(turns) = self.taking.turns() {
-            turns.undo(key, &before, &to, "files as they were before an undo", check);
+        if let Some(there) = self.taking.there.as_mut() {
+            there.undo(key, &went.from, (&before, &to), "files as they were before an undo", check);
         }
         self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
         Ok(())
@@ -202,7 +202,11 @@ impl Host {
                     went.files = files.as_ref().map(|files| (files.before.clone(), files.to.clone()));
                     let _ = went.there(&agent);
                 }
-                self.talk.went_there(&back, files.as_ref(), &session)
+                let answer = self.talk.went_there(&back, files.as_ref(), &session);
+                if let Some(from) = self.opens.went.as_ref().map(|went| went.from.clone()) {
+                    self.files_go_on(&from);
+                }
+                answer
             }
             What::Undo(files) => {
                 if let Some(went) = self.opens.went.take() {
@@ -226,16 +230,18 @@ impl Host {
     /// first where they had changed, each where it still is as that left it,
     /// then it is said.
     fn stays(&mut self, asked: Asked, refusal: Refusal) {
+        let went = self.opens.went.as_ref();
         let changed = match &asked.what {
             What::Back(_, Some(files)) => Some((files.before.clone(), files.to.clone(), "going back")),
-            What::Undo(Some(restored)) => self.opens.went.as_ref().and_then(|went| went.files.clone()).map(|(before, _)| (restored.before.tree.clone(), before, "undo")),
+            What::Undo(Some(restored)) => went.and_then(|went| went.files.clone()).map(|(before, _)| (restored.before.tree.clone(), before, "undo")),
             _ => None,
         };
         if let Some((back, to, by)) = changed
-            && let Some(turns) = self.taking.turns()
+            && let Some(from) = went.map(|went| went.from.clone())
+            && let Some(there) = self.taking.there.as_mut()
         {
             let mend = format!("{}-mend", asked.key);
-            turns.undo(&mend, &back, &to, "files put back as the conversation stayed as it was", None);
+            there.undo(&mend, &from, (&back, &to), "files put back as the conversation stayed as it was", None);
             self.taking.later = Some(Later { fd: asked.fd, key: mend, what: Pending::Mend { key: asked.key, why: refusal, by } });
             return;
         }
@@ -336,6 +342,7 @@ impl Host {
                 self.talk.note_of_back(&went.message, files.as_ref());
                 // The one it went back in is not one cut short.
                 let _ = went.there(&agent);
+                self.files_go_on(&went.from);
                 self.opens.went = Some(went);
             }
             Some(Found::Cut(went)) => {
@@ -344,13 +351,13 @@ impl Host {
                     went.over(&agent);
                     return self.talk.cut_short(None);
                 };
-                let Some(turns) = self.taking.turns() else {
+                let Some(there) = self.taking.there.as_mut() else {
                     went.over(&agent);
                     return self.talk.cut_short(Some(Err("their checkpoints are not kept here.")));
                 };
                 // Each where it is still as the going back left it.
                 let key = format!("cut-{session}");
-                turns.undo(&key, &before, &to, "files as a going back cut short left them", check);
+                there.undo(&key, &went.from, (&before, &to), "files as a going back cut short left them", check);
                 self.taking.later = Some(Later { fd: -1, key, what: Pending::Cut(went) });
                 self.talk.changes();
             }

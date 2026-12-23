@@ -85,7 +85,7 @@ fn a_turn_whose_changes_may_be_somebody_elses_says_whose_and_shows_them_all_the_
     assert_eq!(said(&ran, std::slice::from_ref(&kept)), ["!you ran a command while it worked. a b 2"]);
     // Its end was not seen, and files changed since.
     let unseen = Stretch { to: Some(90_000.0), last: 80_000.0, ..kept.clone() };
-    assert_eq!(said(&one, &[unseen.clone()]), ["!its files were not kept when it ended. a b 2"]);
+    assert_eq!(said(&one, std::slice::from_ref(&unseen)), ["!its files were not kept when it ended. a b 2"]);
     assert_eq!(said(&one, &[Stretch { last: 20_500.0, ..unseen.clone() }]), ["a - b 2"]);
     let two = told(&[(10.0, 20.0), (80.0, 90.0)]);
     assert_eq!(said(&two, &[unseen]), ["!its files were not kept when it ended. a - 0", "!its files were not yet kept when it began. - b 0"]);
