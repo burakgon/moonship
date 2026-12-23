@@ -3,7 +3,6 @@
 //! turn of a chat) or given to it (a pull request's files). The files are
 //! listed at its left; each has its head and its fold; find goes through
 //! all of them. Here lines are read, chosen, noted and given to an Agent.
-mod conflicts;
 mod diff;
 mod find;
 pub mod gaps;
@@ -21,7 +20,6 @@ mod sources;
 mod tests;
 use super::{connection::Connection, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
 use crate::review::{self, Call, File, List};
-pub use conflicts::{Kind as ConflictKind, Merge, Step as MergeStep, Told as MergeTold, ToldFile};
 pub use sources::{Group as SourceGroup, SourceItem};
 use desktop::window::View;
 use diff::{Kind, visible};
@@ -205,8 +203,6 @@ pub enum Outcome {
     Viewed { path: String, viewed: bool },
     /// Another source of the workspace is to be shown.
     Show(Option<Shown>, String),
-    /// A step of a paused merge, rebase or cherry-pick (the conflict view).
-    Merge(conflicts::Step),
     /// A press on the head's notes: their list, Send, or Send's chevron
     /// (0.31, `line_notes::head`).
     Notes(crate::app::line_notes::head::Press),
@@ -257,11 +253,6 @@ pub enum Offer {
     /// Every file open, or folded to its head.
     ExpandAll,
     CollapseAll,
-    /// The conflict view's: the agent asked to resolve what is left, and
-    /// the next conflict left, or the one before.
-    AskAgent,
-    NextConflict,
-    PreviousConflict,
     /// Of a right press's menu, by its place there (`menu`).
     Pressed(usize),
 }
@@ -278,8 +269,6 @@ pub struct Offered {
     /// A rule goes above it.
     pub rule: bool,
     pub heading: Option<&'static str>,
-    /// Shown, not to be chosen now.
-    pub off: bool,
 }
 
 /// The workspace a review is of, and how its computer is asked: 0.17 knows
@@ -442,9 +431,6 @@ pub struct Changes {
     halving: Option<std::sync::mpsc::Receiver<(String, Option<halves::Halves>)>>,
     /// Something happened in the workspace since that was asked.
     halved_before: bool,
-    /// The view of a paused merge, rebase or cherry-pick, in place of the
-    /// diff while it is open.
-    merge: Option<conflicts::Merge>,
     /// What each press reached in what was last drawn or told, with the
     /// identity of what it was about (`input::identity`).
     shown: std::cell::RefCell<Vec<(Action, Rect, u64)>>,
@@ -508,7 +494,6 @@ impl Changes {
             halves: Default::default(),
             halving: None,
             halved_before: true,
-            merge: None,
             shown: Default::default(),
         }
     }
@@ -622,7 +607,6 @@ impl Changes {
     }
 
     pub fn show(&mut self, view: View, what: Option<Shown>, name: &str) {
-        self.merge = None;
         let side = match &what {
             Some(Shown::Side(_, theirs)) => Some((*theirs, name.to_owned())),
             _ => None,
@@ -741,10 +725,6 @@ impl Changes {
     /// Reads what is in view again: nothing moves where it is the same.
     pub fn renew(&mut self, view: View) {
         self.shelved = false;
-        if let Some(merge) = &mut self.merge {
-            merge.renew(view, &self.connection, &self.home);
-            return;
-        }
         if self.given.is_some() {
             return;
         }
@@ -803,9 +783,6 @@ impl Changes {
 
     pub fn wake(&mut self, view: View) {
         self.picker_wake(view);
-        if let Some(merge) = &mut self.merge {
-            merge.wake(view, &self.connection, &self.home);
-        }
         self.find_wake(view);
         self.halves_wake();
         if self.notice.as_ref().is_some_and(|(_, since)| since.elapsed() >= NOTICE) {
@@ -1135,13 +1112,9 @@ impl Changes {
     /// apply, the notes deleted all at once or brought back. The notes
     /// themselves are in the head's Notes.
     pub fn offers(&self) -> Vec<Offered> {
-        // The conflict view has its own.
-        if let Some(merge) = &self.merge {
-            return merge.offers();
-        }
         let mut offers = Vec::new();
         let mut add = |title: &str, offer: Offer, ticked: Option<bool>, key: Option<(&'static str, usize)>, rule: bool| {
-            offers.push(Offered { title: title.into(), offer, ticked, key, rule, heading: None, off: false });
+            offers.push(Offered { title: title.into(), offer, ticked, key, rule, heading: None });
         };
         let shape = SHAPE.load(Relaxed);
         let shaped = !self.plain && self.home.call.clone().shaped(review::HIDE_SPACE).shape() != 0 && self.given.is_none();
@@ -1177,12 +1150,6 @@ impl Changes {
     pub fn take_offer(&mut self, view: View, offer: Offer) -> Outcome {
         match offer {
             Offer::Pressed(at) => return self.take_pick(view, at),
-            Offer::AskAgent => return self.merge.as_ref().map_or(Outcome::Stay, |merge| Outcome::Ask(merge.asked(), false)),
-            Offer::NextConflict | Offer::PreviousConflict => {
-                if let Some(merge) = &mut self.merge {
-                    merge.go_to(offer == Offer::PreviousConflict);
-                }
-            }
             Offer::Copy => return self.activate(view, Action::Copy),
             Offer::CopyPath => {
                 let path = self.front_file().map(|file| format!("{}/{}", self.home.folder.trim_end_matches('/'), file.path));
@@ -1444,7 +1411,7 @@ impl Changes {
 
     /// Whether the page is of what is not committed, by the whole of it.
     fn uncommitted(&self) -> bool {
-        self.source.is_none() && self.given.is_none() && self.side.is_none() && self.merge.is_none()
+        self.source.is_none() && self.given.is_none() && self.side.is_none()
     }
 
     /// What the head of a change does with it: into the index, or, where
@@ -1510,9 +1477,6 @@ impl Changes {
 
     /// What the tab is called: what its page is of.
     pub fn title(&self) -> String {
-        if let Some(merge) = &self.merge {
-            return merge.title();
-        }
         if let Some(given) = &self.given {
             return given.title.clone();
         }
@@ -1571,39 +1535,6 @@ impl Changes {
             Load::Waiting => None,
             _ => Some((plus, minus)),
         })
-    }
-
-    /// Opens a paused merge, rebase or cherry-pick in its conflict view.
-    pub fn open_merge(&mut self, view: View, merge: conflicts::Merge, path: Option<String>) {
-        self.find.close();
-        self.picker = None;
-        let mut merge = merge;
-        merge.start(view, &self.connection, &self.home, path);
-        self.merge = Some(merge);
-        view.request_frame();
-    }
-
-    /// The conflict view's facts as the panel tells them now.
-    pub fn merge_told(&mut self, view: View, told: conflicts::Told) {
-        if let Some(merge) = &mut self.merge {
-            merge.told(view, told, &self.connection, &self.home);
-        }
-    }
-
-    pub fn merging(&self) -> bool {
-        self.merge.is_some()
-    }
-
-    /// A step the conflict view wants the window to take now, as a file
-    /// whose last block was resolved being marked so.
-    pub fn merge_step(&mut self) -> Option<conflicts::Step> {
-        self.merge.as_mut()?.pending()
-    }
-
-    /// Each file in conflict's blocks left, and how many it had, as the
-    /// conflict view counted them; for the panel's rows.
-    pub fn conflicts_left(&self) -> Vec<(String, usize, usize)> {
-        self.merge.as_ref().map(conflicts::Merge::counts).unwrap_or_default()
     }
 }
 

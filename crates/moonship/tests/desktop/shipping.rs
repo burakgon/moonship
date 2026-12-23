@@ -1714,9 +1714,14 @@ fn a_press_on_a_file_in_conflict_opens_the_file_itself_and_never_an_empty_diff()
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = ship.app.scene();
     assert_eq!(open_files(&mut ship.app), before, "{scene}");
-    assert!(!scene.contains("\nchanges ") && !scene.contains("\nmerge ") && !scene.contains("\nreview-tab "), "{scene}");
+    assert!(!scene.contains("\nchanges ") && !scene.contains("\nreview-tab "), "{scene}");
     open_on_name(&mut ship, "notes-main.txt");
     until(|| open_files(&mut ship.app).0.contains(&"*notes-main.txt".to_owned()));
+    // The diff Git has of one stands on the page of every other file's.
+    let row = row_of(&mut ship, "README.md");
+    ship.app.menu_of(&row);
+    ship.app.ask("context-choose Open Diff");
+    until(|| ship.app.scene().lines().any(|line| line.starts_with("change head ") && line.contains(" U README.md +")));
 }
 
 /// A file open since before the merge goes to its conflict once what Git

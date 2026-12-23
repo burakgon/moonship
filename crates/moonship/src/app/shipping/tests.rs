@@ -373,7 +373,7 @@ fn a_proposal_never_takes_the_place_of_what_was_typed() {
 fn shown(work: Work, width: i32, theme: &Theme) -> (Scene, Rect) {
     let shipping = Shipping { works: vec![work], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: width * 2, height: 1000 };
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), file: None, older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)), writer: None, conflicts: None, agent: None };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), file: None, older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)), writer: None, agent: None };
     (shipping.scene(&look, theme), area)
 }
 
@@ -795,7 +795,7 @@ fn a_conflict_resolved_by_hand_says_so_with_undo_where_its_computer_can_undo_it(
 #[test]
 fn a_row_in_conflict_is_lit_while_its_file_is_in_front() {
     let shipping = Shipping { works: vec![work(every_conflict(Some("[]")), None)], front: true, ..Shipping::default() };
-    let look = Seeing { area: Rect { x: 0, y: 0, width: 632, height: 1400 }, scale: 2., step: 3, now: 400, front: None, file: Some("a.rs".into()), older: None, writer: None, conflicts: None, agent: None };
+    let look = Seeing { area: Rect { x: 0, y: 0, width: 632, height: 1400 }, scale: 2., step: 3, now: 400, front: None, file: Some("a.rs".into()), older: None, writer: None, agent: None };
     let words = shipping.scene(&look, &OLED).words;
     let lit: Vec<_> = words.lines().filter(|line| line.starts_with("ship-file ") && line.ends_with(" front")).collect();
     assert!(lit.len() == 1 && lit[0].contains(" U a.rs "), "{words}");
@@ -844,13 +844,12 @@ fn a_paused_merge_says_how_much_is_left_and_hands_it_to_the_agent_in_blue() {
     assert_eq!(seam(words, "ship-unsettle 1"), Some("Undo"), "{words}");
     // Where the sides' names leave the name no room, one menu holds them.
     assert_eq!(seam(words, "ship-take 2 resolve"), Some("Resolve"), "{words}");
-    // Beside the conflict view, its count of blocks.
+    // The agent of the workspace is asked by name.
     let shipping = Shipping { works: vec![work(paused(false), None)], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: 632, height: 1000 };
-    let counted = vec![("README.md".to_owned(), 1, 1), ("src/render/draw.rs".to_owned(), 4, 5)];
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: None, file: None, older: None, writer: None, conflicts: Some(counted), agent: Some("Claude Code".into()) };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: None, file: None, older: None, writer: None, agent: Some("Claude Code".into()) };
     let words = shipping.scene(&look, &OLED).words;
-    assert_eq!(seam(&words, "ship conflicts"), Some("5 conflicts left in 2 files"), "{words}");
+    assert_eq!(seam(&words, "ship conflicts"), Some("2 files are in conflict"), "{words}");
     assert_eq!(seam(&words, "ship hand"), Some("Ask Claude Code to Resolve the Conflicts"), "{words}");
 }
 
@@ -867,7 +866,7 @@ fn once_nothing_is_in_conflict_continue_is_the_blue_and_return() {
 fn commit_waits_for_a_frame_of_the_new_workspace() {
     let mut shipping = Shipping { works: vec![work(state(&[]), None)], front: true, ..Shipping::default() };
     let look = Seeing { area: Rect { x: 0, y: 0, width: 600, height: 900 }, scale: 2., step: 3, now: 400,
-        front: None, file: None, older: None, writer: None, conflicts: None, agent: None };
+        front: None, file: None, older: None, writer: None, agent: None };
     shipping.draw(&look, &LIGHT, &mut Vec::new());
     assert!(shipping.shown_front());
     shipping.works[0].id = "another".into();

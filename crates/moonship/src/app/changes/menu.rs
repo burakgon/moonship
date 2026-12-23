@@ -29,7 +29,7 @@ struct Rows {
 impl Rows {
     fn add(&mut self, title: impl Into<String>, pick: Pick) {
         let rule = std::mem::take(&mut self.rule) && !self.offers.is_empty();
-        self.offers.push(Offered { title: title.into(), offer: Offer::Pressed(self.picks.len()), ticked: None, key: None, rule, heading: None, off: false });
+        self.offers.push(Offered { title: title.into(), offer: Offer::Pressed(self.picks.len()), ticked: None, key: None, rule, heading: None });
         self.picks.push(pick);
     }
 

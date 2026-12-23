@@ -103,10 +103,7 @@ pub struct Look {
     pub older: Option<(String, Version)>,
     /// Who writes the message for the person, where an agent can.
     pub writer: Option<crate::app::writer::Button>,
-    /// While the conflict view is open beside it (0.31): each file's blocks
-    /// left and how many it had, as the view counts them, and the agent of
-    /// the workspace in front, by name.
-    pub conflicts: Option<Vec<(String, usize, usize)>>,
+    /// The agent of the workspace in front, by name.
     pub agent: Option<String>,
 }
 
@@ -215,7 +212,6 @@ struct Draft<'a> {
     /// What scrolls is cut off at its edges.
     clip: Option<Rect>,
     writer: Option<&'a crate::app::writer::Button>,
-    conflicts: Option<&'a [(String, usize, usize)]>,
     agent: Option<&'a str>,
 }
 
@@ -299,7 +295,6 @@ impl Shipping {
             held: self.held,
             clip: None,
             writer: look.writer.as_ref(),
-            conflicts: look.conflicts.as_deref(),
             agent: look.agent.as_deref(),
         };
         let area = look.area;
@@ -651,21 +646,11 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     // files not committed, or where commands still run between its
     // commits: why, and Continue is off.
     let stopped = open == 0 && state.next != Some(Step::Continue) && !state.why.is_empty();
-    // Beside the conflict view, its count of blocks left; else the files.
-    let blocks = d.conflicts.filter(|_| open > 0).map(|files| {
-        let files: Vec<_> = files.iter().filter(|(_, left, _)| *left > 0).collect();
-        (files.iter().map(|(_, left, _)| left).sum::<usize>(), files.len())
-    });
-    let words = match (open, paused.conflicts.len()) {
-        (0, _) if stopped => state.why.clone(),
-        (_, _) if let Some((left, files)) = blocks.filter(|(left, _)| *left > 0) => format!(
-            "{left} {} left in {files} {}",
-            if left == 1 { "conflict" } else { "conflicts" },
-            if files == 1 { "file" } else { "files" },
-        ),
-        (0, _) => "Nothing is in conflict".into(),
-        (1, _) => "1 file is in conflict".into(),
-        (open, _) => format!("{open} files are in conflict"),
+    let words = match open {
+        0 if stopped => state.why.clone(),
+        0 => "Nothing is in conflict".into(),
+        1 => "1 file is in conflict".into(),
+        open => format!("{open} files are in conflict"),
     };
     let top = y;
     y = d.sentence(area, y - d.px(4.), &words, c.secondary);

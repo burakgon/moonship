@@ -22,11 +22,9 @@ pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Ask, Call, HIDE_SPACE, OURS, THEIRS, Text, Trees, WHOLE, binary, in_words, older, run, serve};
+pub use transport::{Answer, Ask, Call, HIDE_SPACE, OURS, THEIRS, Trees, WHOLE, binary, in_words, older, run, serve};
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) use {tests::Repo, transport::perform};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const LIMIT: usize = 2 << 20;

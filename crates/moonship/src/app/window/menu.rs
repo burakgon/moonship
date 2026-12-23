@@ -355,11 +355,6 @@ impl Menu {
                 (_, Some((key, held))) => self.key(&crate::app::popup::key_text(key, held)),
                 _ => {}
             }
-            // Only the ways between conflicts are ever off, once none is left.
-            if offered.off {
-                self.off();
-                self.line("Every conflict is resolved");
-            }
         }
     }
 

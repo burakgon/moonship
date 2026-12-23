@@ -1,7 +1,7 @@
 //! The panel's Changes in the window: which workspace it is about, who gets
 //! a press on it, and what that opens.
 use super::*;
-use crate::app::changes::{MergeStep, Shown, SourceGroup, SourceItem, Staging};
+use crate::app::changes::{Shown, SourceGroup, SourceItem, Staging};
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::computers::Choice;
@@ -81,17 +81,10 @@ impl Viewer {
         // The diff goes along with what the panel reads, and so do the
         // letters in the tree.
         let told = self.shipping.told();
-        let (staging, merge) = (self.shipping.staging(), self.shipping.merge_told(self.agent_here()));
+        let staging = self.shipping.staging();
         if let Some(changes) = self.changes.as_mut().filter(|changes| Some(&changes.home.workspace) == workspace.as_ref()) {
             changes.follow(view, &told);
             changes.set_staging(view, staging);
-            // The conflict view goes along with the operation, and ends
-            // with it.
-            match merge {
-                Some(merge) if changes.merging() => changes.merge_told(view, merge),
-                None if changes.merging() => changes.show(view, None, ""),
-                _ => {}
-            }
         }
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some()) {
             let folder = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default();
@@ -140,8 +133,6 @@ impl Viewer {
             file: self.file_in_front(),
             older: self.fleet.older(self.connection.name()).map(|version| (self.connection.name().to_owned(), version)),
             writer: self.commit_writer(),
-            // The conflict view's count and the agent, for the panel beside it.
-            conflicts: self.changes.as_ref().filter(|changes| changes.merging()).map(|changes| changes.conflicts_left()),
             agent: self.agent_here(),
         }
     }
@@ -471,18 +462,6 @@ impl Viewer {
         self.shipped_press(view, pressed);
     }
 
-    /// A step of the conflict view.
-    pub(super) fn merge_step(&mut self, view: View, step: MergeStep) {
-        match step {
-            MergeStep::Settle { path, how } => self.settle_conflict(view, path, how),
-            MergeStep::Resolved(path) => {
-                let pressed = self.shipping.settle_resolved(view, path);
-                self.shipped_press(view, pressed);
-            }
-            MergeStep::Continue => self.take_step(view, Some(Step::Continue)),
-        }
-    }
-
     /// Whether the list of branches to switch to took an event.
     pub(super) fn switch_input(&mut self, view: View, event: &Event) -> bool {
         if !self.shipping.switching() {
@@ -558,17 +537,6 @@ impl Viewer {
             return;
         }
         self.unveil();
-        // A file in conflict opens the conflict view.
-        if let Shown::File(path) = &what
-            && let Some(told) = self.shipping.merge_told(self.agent_here()).filter(|told| told.files.iter().any(|file| file.path == *path))
-        {
-            let path = path.clone();
-            self.open_review(view, None, "");
-            if let Some(changes) = &mut self.changes {
-                changes.open_merge(view, crate::app::changes::Merge::new(told), Some(path));
-            }
-            return;
-        }
         self.open_review(view, Some(what), name);
     }
 

@@ -122,20 +122,10 @@ pub(in crate::app) fn lex(lang: Language, s: &str) -> Vec<(Range<usize>, Tone)> 
 }
 
 /// The editor and the review use the same monospaced runs. Only
-/// visible source rows are lexed, including escaped control characters.
-pub(in crate::app) fn draw(
-    p:&mut crate::app::card::Paint<'_, '_>,
-    theme:&Theme,
-    room:crate::app::sidebar::Rect,
-    text:&str,
-    lang:Language,
-) {
-    draw_row(p, theme, room, text, 0, lang)
-}
-
-/// As `draw`, for what of `text` is from its byte `from`: `text` is the
-/// line up to the end of a row that starts there, so that a row a comment
-/// or a string goes on into has its colour.
+/// visible source rows are lexed, including escaped control characters:
+/// what of `text` is from its byte `from` is drawn, `text` being the line
+/// up to the end of a row that starts there, so that a row a comment or a
+/// string goes on into has its colour.
 pub(in crate::app) fn draw_row(
     p:&mut crate::app::card::Paint<'_, '_>,
     theme:&Theme,

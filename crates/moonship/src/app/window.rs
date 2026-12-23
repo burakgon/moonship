@@ -1775,10 +1775,6 @@ impl Viewer {
             }
             Event::Wake => {
                 changes.wake(view);
-                // A file whose last block was resolved is marked so.
-                if let Some(step) = changes.merge_step() {
-                    self.merge_step(view, step);
-                }
                 return false;
             }
             Event::Mouse(_) | Event::Key(_) | Event::Scroll(_) | Event::Drop { .. } | Event::Paste(_) | Event::Text(_)
@@ -1797,7 +1793,7 @@ impl Viewer {
         // What acts in a workspace acts only from that workspace's page,
         // with that workspace in front: never on another's files.
         let front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
-        let acts = matches!(outcome, Outcome::Stage(_) | Outcome::Discard(_) | Outcome::Ask(..) | Outcome::Merge(_) | Outcome::Show(..));
+        let acts = matches!(outcome, Outcome::Stage(_) | Outcome::Discard(_) | Outcome::Ask(..) | Outcome::Show(..));
         if acts && !self.review_in_front(changes, front.as_deref()) {
             view.request_frame();
             return;
@@ -1841,7 +1837,6 @@ impl Viewer {
             Outcome::Discard(files) => self.discard_changes(view, files),
             Outcome::Stage(staging) => self.stage_change(view, staging),
             Outcome::Show(shown, name) => self.open_change_source(view, shown, &name),
-            Outcome::Merge(step) => self.merge_step(view, step),
             Outcome::Notes(press) => {
                 let place = changes.notes_store();
                 self.notes_press(view, id, place, press);

@@ -11,10 +11,6 @@ impl Changes {
     /// is, for a page that what is drawn after it would tell otherwise.
     pub fn draw(&mut self, view: View, area: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         self.room = Some((area, scale));
-        if let Some(merge) = &mut self.merge {
-            merge.draw(view, area, scale, theme, keys, marks);
-            return None;
-        }
         let g = self.geometry(area, scale);
         self.fit(&g);
         let scene = self.scene(&g, theme, keys, false);
@@ -28,9 +24,6 @@ impl Changes {
     }
 
     pub fn describe(&self, area: Rect, scale: f64, theme: &Theme) -> String {
-        if let Some(merge) = &self.merge {
-            return merge.describe(area, scale, theme);
-        }
         let scene = self.scene(&self.geometry(area, scale), theme, true, true);
         self.remember(&scene.hits);
         scene.words.unwrap_or_default()
@@ -91,9 +84,6 @@ impl Changes {
 
     /// Whether text of it has the keyboard.
     pub fn typing(&self) -> bool {
-        if let Some(merge) = &self.merge {
-            return merge.typing();
-        }
         self.find.typing
             || self.filtering
             || self.picker.is_some()
@@ -109,20 +99,6 @@ impl Changes {
     }
 
     pub fn input(&mut self, view: View, event: &Event, area: Rect, scale: f64, theme: &Theme) -> Outcome {
-        if let Some(merge) = &mut self.merge {
-            let outcome = merge.input(view, event, area, scale, theme, &self.connection, &self.home);
-            return match outcome {
-                super::conflicts::Done::Stay => Outcome::Stay,
-                super::conflicts::Done::Close => {
-                    self.merge = None;
-                    Outcome::Close
-                }
-                super::conflicts::Done::Step(step) => Outcome::Merge(step),
-                super::conflicts::Done::Ask(words) => Outcome::Ask(words, false),
-                super::conflicts::Done::File(path) => Outcome::File(path, 1),
-                super::conflicts::Done::Menu(under) => Outcome::Menu(under),
-            };
-        }
         let g = self.laid(area, scale);
         if self.picker.is_some() {
             return self.picker_input(view, event, &g);
