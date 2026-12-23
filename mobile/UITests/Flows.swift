@@ -5042,7 +5042,8 @@ final class Flows: XCTestCase {
         try startProjectFixture(list: true)
         let field = newWork()
         chooseWorkspaceAgent("Claude Code")
-        // A chat, until the person chooses the Terminal.
+        // As last chosen on this phone: a chat, or its Terminal.
+        workspaceForm("Chat").tap()
         XCTAssertTrue(workspaceForm("Chat").isSelected && !workspaceForm("Terminal").isSelected, app.debugDescription)
         onANewBranch()
         startWork("Hello from the phone", in: field, picture: "New chat")
@@ -7020,7 +7021,10 @@ final class Flows: XCTestCase {
     /// those instead: a press opens it as a chat (MS_TEST_CONVERSATIONS=1).
     func testNewWorkGoesOnWithOneOfTheProjectsLastConversations() throws {
         try startConversations(list: true)
-        newWork()
+        // By its name, with the keyboard down: over one that is up the last
+        // conversations are the first to go.
+        button("workspace-row-Projects").tap()
+        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 5), app.debugDescription)
         // The title chooses the project, and its conversations stand under it:
         // here one a folder is opened for, then the one that was there.
         let title = app.navigationBars.buttons

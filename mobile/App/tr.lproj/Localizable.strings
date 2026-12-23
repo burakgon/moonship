@@ -1914,7 +1914,7 @@
 "%lld agents are at work there now" = "Şu an orada %lld ajan çalışıyor";
 "%lld agents wait for you there" = "%lld ajan orada sizi bekliyor";
 "Shows the branches it can start from" = "Başlayabileceği dalları gösterir";
-"Choose Another Place" = "Başka bir yer seç";
+"Choose Another Place" = "Başka Bir Yer Seç";
 "Goes to this Terminal" = "Bu Terminal’e gider";
 "What should %@ do?" = "%@ ne yapsın?";
 "Name it, or just start" = "Ad verin ya da hemen başlatın";
