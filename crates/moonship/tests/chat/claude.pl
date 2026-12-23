@@ -70,6 +70,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # The pictures pasted with what is typed, and how many there were ever.
     my ($marked, @pictures) = (0);
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
+    my @dialog;
     my ($rows, $cols) = (24, 80);
     # Sessions in the background, as `←` on an empty prompt moves one there:
     # each has a process, a transcript that begins with a copy, and a file in
@@ -216,7 +217,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
             : $picker
             ? ('  Select model', "  \e[34m❯\e[0m 1. Default (recommended)", '    2. Haiku 5.5', '', '  esc to cancel')
             : $menu eq 'file'
-            ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '    1 y', $dashes, ' Do you want to create b.txt?', @answers)
+            ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '  1 y', $dashes, ' Do you want to create b.txt?', @answers)
+            : $menu eq 'dialog'
+            ? (map({ $_ eq '─' ? "\e[34m" . ('─' x $cols) . "\e[0m" : $_ eq '╌' ? $dashes : $_ } @dialog[0 .. $#dialog - 1]), @answers[0 .. $#answers - 1], "\e[2m$dialog[-1]\e[0m")
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
             : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $upper, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, "  \e[2m? for shortcuts\e[0m");
@@ -491,6 +494,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
+        # Asks with a dialog the test wrote row by row as Claude Code draws it,
+        # a rule and a dashed row by one of their signs, its keys last. Its
+        # Status, the first row, comes before the dialog does.
+        if ($line =~ /^dialog (\w+)$/) {
+            require MIME::Base64;
+            open my $rows, '<', "$ENV{HOME}/records/$1.jsonl" or die "no dialog $1";
+            chomp(my $told = <$rows>);
+            print "\e]7501;state=blocked:app=claude-code:kind=permission:msg=" . MIME::Base64::encode_base64($told, '') . "\e\\";
+            select undef, undef, undef, 0.2;
+            chomp(@dialog = <$rows>);
+            utf8::decode($_) for @dialog;
+            $menu = 'dialog'; $draw->(); next;
+        }
         # Asks what the test wrote, as the tool AskUserQuestion is given it.
         if ($line =~ /^ask (\w+)$/) {
             require MIME::Base64;

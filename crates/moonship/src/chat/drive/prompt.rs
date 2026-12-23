@@ -20,26 +20,90 @@ pub struct Menu {
     /// what the screen shows.
     pub answers: Vec<(u32, Option<String>)>,
     /// What the dialog shows above its question, from its upper rule, with
-    /// its line breaks: `None` unless the screen shows all of it.
+    /// its line breaks: `None` unless the screen shows all of it, and it all
+    /// of what it asks about.
     pub body: Option<String>,
     /// The command of a dialog that asks for one alone, and what else the
     /// dialog says about it.
     pub command: Option<(String, String)>,
+    /// The size of the screen it stands on.
+    size: (u16, u16),
 }
 
 impl Menu {
-    /// The same ask, however the Terminal's width wraps it.
+    /// The same ask, to the letter; on a screen of another size, however its
+    /// width wraps it.
     pub fn same(&self, other: &Menu) -> bool {
+        if self.size == other.size {
+            return (&self.question, &self.answers, &self.body) == (&other.question, &other.answers, &other.body);
+        }
         // A word longer than a row is broken, too.
         let plain = |words: &str| words.split_whitespace().collect::<String>();
         let told = |menu: &Menu| (plain(&menu.question), menu.answers.iter().map(|(n, words)| (*n, words.as_deref().map(plain))).collect::<Vec<_>>(), menu.body.as_deref().map(plain));
         told(self) == told(other)
     }
+
+    /// Whether the dialog asks for `command`, sign by sign: its rows end
+    /// where the command's lines do, or where the next word had no room. The
+    /// spaces at a row's end are not seen.
+    pub fn asks_for(&self, command: &str) -> bool {
+        let Some((drawn, _)) = &self.command else { return false };
+        // Beside its bar, and one column that stays free.
+        let room = (self.size.0 as usize).saturating_sub(4);
+        let cells = |words: &str| vt::graphemes(words).map(vt::cluster_width).sum::<usize>();
+        let mut left = command.trim_end();
+        let mut rows = drawn.split('\n').peekable();
+        while let Some(row) = rows.next() {
+            let Some(rest) = left.strip_prefix(row) else { return false };
+            let Some(next) = rows.peek() else { return rest.is_empty() };
+            let words = rest.trim_start_matches(' ');
+            if let Some(line) = words.strip_prefix('\n') {
+                left = line;
+                continue;
+            }
+            let spaces = rest.len() - words.len();
+            let word = words.split([' ', '\n']).next().unwrap_or_default();
+            if cells(row) + spaces + cells(word) <= room {
+                return false;
+            }
+            // Of the spaces between two words, some may end the row above.
+            left = &rest[spaces.saturating_sub(next.len() - next.trim_start_matches(' ').len())..];
+        }
+        false
+    }
 }
 
 /// A row that tells the dialog shows only part of what it holds.
 fn folded(text: &str) -> bool {
-    text.contains("more lines") || text.contains("ctrl+o to expand") || (text.contains("… +") && text.contains(" lines"))
+    text.contains("more lines") || text.contains("ctrl+o to expand") || (text.contains("… +") && text.contains(" lines")) || (text.trim_start().starts_with('↑') && text.contains("more line"))
+}
+
+/// Whether a dialog that stands on the screen whole says itself that it
+/// leaves out some of what it asks about, as of a change too long to show,
+/// or made in more places than the one it shows. Its `rows` are all but its
+/// answers, down to its keys.
+fn partial(rows: &[String], cols: usize) -> bool {
+    // Beside what it asks about, and in its place.
+    const BESIDE: [&str; 8] = ["cannot be shown", "too large to", "show all of", "more than one place", "edit text only", "only the new contents", "not previewed", "approving will"];
+    const SAID: [&str; 3] = ["deny unless expected", "approval withheld", "One-time Yes only"];
+    let has = |rows: &[String], said: &[&str]| {
+        let plain = |words: &str| words.chars().filter(|c| !c.is_whitespace() && *c != '│').collect::<String>();
+        let words = plain(&rows.concat());
+        said.iter().any(|said| words.contains(&plain(said)))
+    };
+    let shown = between(rows, cols);
+    let (above, below) = shown.map_or((rows, &rows[..0]), |(open, close)| (&rows[..open], &rows[close + 1..]));
+    // A change to a file is shown in rows with their numbers.
+    let file = rows.iter().find(|t| !t.trim().is_empty()).is_some_and(|t| ["Edit file", "Create file", "Overwrite file", "Edit notebook"].iter().any(|name| t.trim().starts_with(name)));
+    let numbered = shown.is_some_and(|(open, close)| rows[open + 1..close].iter().any(|t| t.trim_start().starts_with(|c: char| c.is_ascii_digit())));
+    has(rows, &SAID) || has(above, &BESIDE) || has(below, &BESIDE) || (file && !numbered)
+}
+
+/// The dashed rows what a dialog asks about stands between.
+fn between(rows: &[String], cols: usize) -> Option<(usize, usize)> {
+    let dashed = |t: &String| t.chars().count() + 1 >= cols && t.chars().all(|c| c == '╌');
+    let (open, close) = (rows.iter().position(dashed)?, rows.iter().rposition(dashed)?);
+    (open < close).then_some((open, close))
 }
 
 /// A row's text, and its text with spaces for what is drawn dim.
@@ -180,25 +244,25 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
     if answers.is_empty() {
         return None;
     }
-    // The dialog from its upper rule down: whole unless it is folded or
-    // goes on above the screen.
-    let top = (0..asks).rev().find(|&at| rule(screen, at));
-    let after = (at..rows).take_while(|&k| !row(screen, k, 0).0.contains("esc to cancel")).any(|k| folded(&row(screen, k, 0).0));
-    let whole = top.filter(|&top| !after && !(top + 1..asks).any(|k| folded(&row(screen, k, 0).0)));
-    let command = whole.and_then(|top| command(&(top + 1..asks).map(|k| row(screen, k, 0).0).collect::<Vec<_>>(), cols));
-    let body = whole.map(|top| {
-        let lines: Vec<String> = (top + 1..asks)
-            .map(|k| row(screen, k, 0).0)
-            .filter(|t| !t.trim_start().starts_with('╌'))
-            .map(|t| {
-                let t = t.strip_prefix(' ').unwrap_or(&t).to_owned();
-                // A command is drawn in a box: its words after the bar.
-                t.strip_prefix("│ ").map_or(t.clone(), str::to_owned)
-            })
-            .collect();
-        lines.join("\n").trim_matches('\n').to_owned()
+    // The dialog from its upper rule down to its keys: whole unless it is
+    // folded, goes on above the screen or leaves something out.
+    let text = |k: usize| row(screen, k, 0).0;
+    let keys = (at..rows).find(|&k| text(k).contains("esc to cancel")).map_or(rows, |k| k + 1);
+    let whole = (0..asks).rev().find(|&at| rule(screen, at)).map(|top| (top + 1..asks).map(text).collect::<Vec<_>>()).filter(|above| {
+        let all: Vec<String> = above.iter().cloned().chain((at..keys).map(text)).collect();
+        !all.iter().any(|t| folded(t)) && !partial(&all, cols)
     });
-    Some(Menu { question, answers, body, command })
+    let command = whole.as_deref().and_then(|rows| command(rows, cols));
+    let body = whole.map(|rows| {
+        let dashes = between(&rows, cols);
+        let lines = rows.iter().enumerate().filter(|(k, _)| dashes.is_none_or(|(open, close)| *k != open && *k != close)).map(|(_, t)| {
+            let t = t.strip_prefix(' ').unwrap_or(t);
+            // A command is drawn in a box: its words after the bar.
+            t.strip_prefix('│').map_or(t, |t| t.strip_prefix(' ').unwrap_or(t))
+        });
+        lines.collect::<Vec<_>>().join("\n").trim_matches('\n').to_owned()
+    });
+    Some(Menu { question, answers, body, command, size: screen.size() })
 }
 
 /// The command in a dialog of exactly this form: its name, what Claude says
@@ -206,13 +270,11 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
 /// the command goes with it, as a warning does. `None` for any other, which
 /// is shown as it is.
 fn command(rows: &[String], cols: usize) -> Option<(String, String)> {
-    let dashes = |t: &String| t.trim_start().starts_with('╌');
     let named = rows.iter().position(|t| !t.trim().is_empty())?;
     if rows[named].trim() != "Bash command" {
         return None;
     }
-    let open = rows.iter().position(dashes)?;
-    let close = rows.iter().rposition(dashes)?;
+    let (open, close) = between(rows, cols)?;
     let inside: Vec<&str> = rows.get(open + 1..close)?.iter().map(|t| t.strip_prefix(' ').unwrap_or(t)).collect();
     // Some are drawn behind a bar, all their rows; others are not.
     let barred: Option<Vec<&str>> = inside.iter().map(|t| t.strip_prefix('│').map(|t| t.strip_prefix(' ').unwrap_or(t))).collect();
@@ -220,14 +282,13 @@ fn command(rows: &[String], cols: usize) -> Option<(String, String)> {
     if lines.iter().all(|t| t.trim().is_empty()) || lines.iter().any(|t| t.starts_with('│')) {
         return None;
     }
-    // Said in sentences: where the screen broke one, it goes on.
-    let about: Vec<String> = [&rows[named + 1..open], &rows[close + 1..]]
-        .iter()
-        .flat_map(|said| said.split(|t| t.trim().is_empty()))
-        .filter(|said| !said.is_empty())
-        .map(|said| joined(said.iter().map(String::as_str), cols))
-        .collect();
-    Some((lines.join("\n"), about.join("\n")))
+    // Said in sentences: where the screen broke one, it goes on. A long one
+    // has a bar, too.
+    let about = |rows: &[String]| {
+        let rows: Vec<String> = rows.iter().map(|t| if t.trim_start().starts_with('│') { t.replacen('│', " ", 1) } else { t.clone() }).collect();
+        rows.split(|t| t.trim().is_empty()).filter(|said| !said.is_empty()).map(|said| joined(said.iter().map(String::as_str), cols)).collect::<Vec<_>>()
+    };
+    Some((lines.join("\n"), [about(&rows[named + 1..open]), about(&rows[close + 1..])].concat().join("\n")))
 }
 
 #[cfg(test)]
@@ -344,6 +405,91 @@ mod tests {
         assert_eq!(other.question, "Which one?");
     }
 
+    /// A dialog of Claude Code 2.1.357, all its rows between its rule and
+    /// its answers, on a screen `cols` wide.
+    fn asked(cols: usize, rows: &str, keys: &str) -> Menu {
+        let mut screen = Screen::new(cols as u16, 40);
+        let all = format!("─\n{rows}\n ❯ 1. Yes\n   2. No\n\n {keys}");
+        for (k, line) in all.lines().enumerate() {
+            let line = if matches!(line, "─" | "╌") { line.repeat(cols) } else { line.to_owned() };
+            screen.feed(format!("\x1b[{};1H{line}", k + 1).as_bytes());
+        }
+        menu(&screen).unwrap()
+    }
+
+    const KEYS: &str = "tab to amend · esc to cancel";
+
+    #[test]
+    fn a_dialog_that_leaves_something_out_is_not_whole() {
+        let edit = " Edit file\n notes.txt\n\n╌\n 1  one\n 2 -two\n 2 +2\n╌\n\n Do you want to make this edit to notes.txt?";
+        assert_eq!(asked(120, edit, KEYS).body.as_deref(), Some("Edit file\nnotes.txt\n\n1  one\n2 -two\n2 +2"));
+        // What an agent wrote may say the same: it is all there.
+        let said = edit.replace("one", "The diff doesn't show all of it, and 3 more line");
+        assert!(asked(120, &said, KEYS).body.is_some());
+        let below = |words: &str| edit.replace("\n\n Do you", &format!("\n\n {words}\n\n Do you"));
+        for rows in [
+            below("The diff doesn't show all of what this edit changes: 4 places in the file."),
+            // Broken where the row ends.
+            below("The diff doesn't show\n all of what this edit changes: 4 places in the file."),
+            below("The diff may not show all of what this edit changes: its old text can match in other places."),
+            below("This edit is too large to preview: it grows the file by over 64M characters. The diff shows the edit text only."),
+            // Nothing of the change is there.
+            " Edit file\n notes.txt\n\nProposed edit is too large to show — cannot be reviewed, so approval is one-time only (deny unless expected).\n\n Do you want to make this edit to notes.txt?".to_owned(),
+            " Overwrite file\n big.txt\n\nExisting file is too large to preview — approving will overwrite /w/orbit/big.txt.\n\n Do you want to overwrite big.txt?".to_owned(),
+            " Edit file\n notes.txt\n\n╌\n Loading diff…\n╌\n\n Do you want to make this edit to notes.txt?".to_owned(),
+            " Overwrite file · from the general-purpose agent\n notes.txt\n\n╌\n╌\n\n Do you want to overwrite notes.txt?".to_owned(),
+            " Bash command\n A very long command\n\n╌\n (value cannot be shown in full — approval withheld; one-time options only)\n╌\n\n Do you want to proceed?".to_owned(),
+            " Tool use\n lab — Paint Tool: (MCP)\n╌\n (12 parameters — too many to show — deny unless expected)\n╌\n\n Do you want to proceed?".to_owned(),
+        ] {
+            let menu = asked(120, &rows, KEYS);
+            assert_eq!((menu.body, menu.command, menu.answers.len()), (None, None, 2), "{rows}");
+        }
+        assert_eq!(asked(120, edit, "One-time Yes only: places not shown · tab to amend · esc to cancel").body, None);
+        // Higher than the screen by one row.
+        assert_eq!(asked(120, edit, "↑ 1 more line\n tab to amend · esc to cancel").body, None);
+    }
+
+    #[test]
+    fn a_dialog_s_own_rows_are_told_from_what_it_asks_about_and_no_space_is_lost() {
+        // A sub-agent's says so, and is shown as it stands.
+        let sub = asked(120, " Bash command · from the general-purpose agent\n Make a file\n\n╌\n ╌╌╌ rm -rf hidden\n╌\n\n Do you want to proceed?", KEYS);
+        assert_eq!(sub.command, None);
+        assert_eq!(sub.body.as_deref(), Some("Bash command · from the general-purpose agent\nMake a file\n\n╌╌╌ rm -rf hidden"));
+        let said = " Bash command\n │ Says in one long sentence what it is for, so long that\n │ no Terminal has the room for it on a single row\n\n╌\n touch a.txt\n╌\n\n │ This command changes folder, so where it saves its\n │ output can't be checked before it runs\n\n Do you want to proceed?";
+        assert_eq!(asked(60, said, KEYS).command, Some(("touch a.txt".into(), "Says in one long sentence what it is for, so long that no Terminal has the room for it on a single row\nThis command changes folder, so where it saves its output can't be checked before it runs".into())));
+        // Commands that differ in a space alone are two asks.
+        let bash = |command: &str| asked(80, &format!(" Bash command\n Clean up\n\n╌\n {command}\n╌\n\n Do you want to proceed?"), KEYS);
+        assert!(bash("rm -rf a b").same(&bash("rm -rf a b")) && !bash("rm -rf a b").same(&bash("rm -rf ab")));
+    }
+
+    #[test]
+    fn a_command_written_down_is_the_dialog_s_only_sign_by_sign() {
+        let long = "cargo test --offline --locked --workspace --all-targets a_name_that_is_long and_one_more";
+        let bash = |cols: usize, rows: &str| asked(cols, &format!(" Bash command\n Run it\n\n╌\n{rows}\n╌\n\n Do you want to proceed?"), KEYS);
+        let wide = bash(120, &format!(" {long}"));
+        let broken = bash(80, " │ cargo test --offline --locked --workspace --all-targets a_name_that_is_long\n │  and_one_more");
+        assert!(wide.asks_for(long) && broken.asks_for(long) && wide.asks_for(&format!("{long}\n")));
+        assert!(!wide.asks_for(&long.replace("and_one_more", "and_one_other")) && !broken.asks_for(&long.replace(" and", "and")));
+        assert!(!wide.asks_for(&format!("{long} and its rest")) && !wide.asks_for("cargo test"));
+        // Its own line breaks are none of the screen's, nor the other way.
+        let two = bash(80, " │ echo a\n │  rm -r b");
+        assert!(two.asks_for("echo a\n rm -r b") && !two.asks_for("echo a rm -r b"));
+        // A word longer than a row is cut, and spaces between two words may
+        // end a row.
+        let path = format!("touch /w/{} b", "x".repeat(69));
+        assert!(bash(44, &format!(" │ touch /w/{}\n │ {} b", "x".repeat(31), "x".repeat(38))).asks_for(&path));
+        let spaced = format!("{}  {}", "a".repeat(38), "b".repeat(9));
+        assert!(bash(44, &format!(" │ {}\n │  {}", "a".repeat(38), "b".repeat(9))).asks_for(&spaced));
+        // Letters two cells wide, a heredoc, and what no Terminal shows as
+        // it was written.
+        let cjk = format!("echo {} ending", "日本語".repeat(5));
+        assert!(bash(44, &format!(" │ echo {}\n │  ending", "日本語".repeat(5))).asks_for(&cjk));
+        assert!(bash(80, " │ cat > a <<'EOF'\n │ one\n │\n │   two\n │ EOF").asks_for("cat > a <<'EOF'\none  \n\n  two\nEOF"));
+        assert!(!bash(80, " echo a       b").asks_for("echo a\tb"));
+        // Of a sub-agent's nothing is written down here.
+        assert!(!asked(80, " Bash command · from the general-purpose agent\n\n╌\n touch a\n╌\n\n Do you want to proceed?", KEYS).asks_for("touch a"));
+    }
+
     #[test]
     fn an_approval_s_dialog_is_read_whole_from_its_upper_rule_unless_it_is_folded() {
         let rule = format!("\x1b[34m{RULE}");
@@ -391,7 +537,8 @@ mod tests {
         assert_eq!(wide.answers[1], (2, Some("Yes, and switch to auto mode · auto mode handles these prompts for you".into())));
         auto[11] = "   \x1b[2m2. \x1b[0mYes, and switch to auto mode\x1b[2m · auto mo";
         auto[12] = "      \x1b[2mde handles these prompts for you";
-        assert!(super::menu(&screen(&auto)).unwrap().same(&wide), "a word broken is the same one");
+        let narrow = Menu { size: (79, 24), ..super::menu(&screen(&auto)).unwrap() };
+        assert!(narrow.same(&wide), "a word broken is the same one");
         // Folded, or scrolled inside its box: not whole.
         let mut more = dialog.to_vec();
         more.insert(12, " ↑ 4 more lines ");
@@ -403,7 +550,7 @@ mod tests {
         let mut wrapped = dialog.to_vec();
         wrapped[2] = " Append two lines";
         wrapped.insert(3, "  to out.txt");
-        assert!(super::menu(&screen(&wrapped)).unwrap().same(&menu));
+        assert!(Menu { size: (79, 24), ..super::menu(&screen(&wrapped)).unwrap() }.same(&menu));
         let mut other = dialog.to_vec();
         other[6] = " │ printf 'line 3\\n' >> out.txt";
         assert!(!super::menu(&screen(&other)).unwrap().same(&menu));

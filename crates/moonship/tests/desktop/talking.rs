@@ -2849,7 +2849,7 @@ fn an_approval_the_terminal_shows_is_answered_from_the_chat() {
     see(&mut app, "\ntalk-card choice-1 ");
     press(&mut app, 0x24, COMMAND, ["\r"; 3]);
     until(|| std::fs::read_to_string(host.0.join("claude.log")).is_ok_and(|log| log.lines().any(|l| l == "chose 1")));
-    until(|| answer_of(&host, &id, "ask-toolu_1").is_some_and(|a| a.contains(r#""choice":"1""#)));
+    until(|| host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"answered""#) && l.contains(r#""choice":"1""#)));
 }
 
 /// Claude Code's own questions come one after another, each on its card: a

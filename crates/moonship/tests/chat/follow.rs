@@ -129,22 +129,20 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     // The model is chosen in the Terminal.
     assert!(client.ask(r#"{"do":"stop","hard":true}"#).contains(r#""ok":true"#));
     assert!(client.ask(r#"{"do":"option","id":"model","value":"opus"}"#).contains("Choose it in the Terminal."));
-    // It asks: the card shows the change, and sends to the Terminal.
+    // It asks, and its screen shows no dialog yet: the card says no more
+    // than that, whatever tool is written down, and sends to the Terminal.
     let input = format!(r#"{{"file_path":"{folder}/notes.txt","content":"hello\n"}}"#);
     records(&ms, "ask", &[user("u-write", "Write it", "02:00"), tool("a-write", "toolu_write", "Write", &input, "02:01")]);
     say(&ms, &id, "status working", "told", 2);
     say(&ms, &id, "append ask", "appended", 2);
-    // Its dialog names the file, as Claude Code's does.
-    ms.ok(&["write", &id, "notes.txt"]);
-    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("notes.txt")));
-    ms.ok(&["write", &id, "\x15"]);
     say(&ms, &id, "status blocked kind=permission", "told", 3);
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
-    assert!(card.contains(r#""of":"allow","title":"Write this file?""#) && card.contains(r#""diff":"--- /dev/null\n+++ b/notes.txt"#), "{card}");
-    assert!(card.contains(r#""choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#) && card.contains(r#""step":"toolu_write""#), "{card}");
+    assert!(card.contains(r#""of":"allow","title":"Claude Code asks something in the Terminal.""#) && !card.contains("notes.txt"), "{card}");
+    assert!(card.contains(r#""choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#), "{card}");
+    let ask = field(&card, "id").unwrap();
     let asking = client.until(|l| l.contains(r#""state":{"#)).pop().unwrap();
-    assert!(asking.contains(r#""phase":"asking""#) && asking.contains(r#""asks":["ask-toolu_write"]"#), "{asking}");
-    let answer = client.ask(r#"{"do":"answer","ask":"ask-toolu_write","choice":"allow"}"#);
+    assert!(asking.contains(r#""phase":"asking""#) && asking.contains(&format!(r#""asks":["{ask}"]"#)), "{asking}");
+    let answer = client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     assert!(answer.contains("Answer it in the Terminal."), "{answer}");
     // Answered there, the card closes, and the step ends.
     let done = format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_write","type":"tool_result","content":"File created","is_error":false}}]}},"toolUseResult":{{"type":"create","filePath":"{folder}/notes.txt","content":"hello\n","structuredPatch":[]}},"uuid":"r-write","timestamp":"2026-12-16T15:02:03.000Z"}}"#);
@@ -721,14 +719,17 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
         shows(&ms, &id, "   3. No");
     };
     ask(1);
-    let card = client.until(|l| l.contains(r#""id":"ask-toolu_1""#) && l.contains(r#""main":true"#)).pop().unwrap();
+    let card = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap();
     assert!(card.contains(r#""choices":[{"id":"1","name":"Allow","main":true},{"id":"2","name":"Yes, allow all edits during this session","standing":true},{"id":"3","name":"Don’t Allow","no":true}]"#), "{card}");
+    // Its words are the dialog's own.
+    assert!(card.contains(r#""title":"Do you want to create b.txt?""#) && card.contains(r#""code":"Create file\nb.txt\n 1 y""#), "{card}");
+    let first = field(&card, "id").unwrap();
     // A message waits while it asks.
     let waiting = client.ask(r#"{"do":"send","text":"after the answer"}"#);
     let waiting = field(&waiting, "id").unwrap();
     std::thread::sleep(Duration::from_millis(600));
     assert!(!log(&ms).contains("pasted"), "{}", log(&ms));
-    let answer = client.ask_lines(r#"{"do":"answer","ask":"ask-toolu_1","choice":"1"}"#).join("\n");
+    let answer = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#)).join("\n");
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     assert!(answer.contains(r#""state":"answered""#) && answer.contains(r#""by":"test""#), "{answer}");
     logged_once(&ms, "chose 1");
@@ -739,13 +740,125 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
     assert!(!lines.contains(r#""by":"Terminal"}"#), "{lines}");
     // The screen asks no more: the number is not pressed.
     ask(2);
-    client.until(|l| l.contains(r#""id":"ask-toolu_2""#) && l.contains(r#""main":true"#));
+    let second = field(&client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap(), "id").unwrap();
     ms.ok(&["write", &id, "3"]);
     logged_once(&ms, "chose 3");
     shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
-    let refused = client.ask(r#"{"do":"answer","ask":"ask-toolu_2","choice":"1"}"#);
+    let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{second}","choice":"1"}}"#));
     assert!(refused.contains("The Terminal asks something else now."), "{refused}");
     assert_eq!(log(&ms).matches("chose").count(), 2);
+}
+
+/// Claude Code asks with a dialog drawn as `rows`, for what its Status says.
+fn dialog(ms: &Moonship, id: &str, says: &str, rows: &str) {
+    records(ms, "dialog", &[says.to_owned(), rows.to_owned()]);
+    ms.ok(&["write", id, "dialog dialog\r"]);
+}
+
+/// Under what a dialog asks about: its question, before the answers, and its
+/// keys.
+const PROCEED: &str = "╌\n\n Do you want to proceed?\n tab to amend · esc to cancel";
+
+/// A command that Claude was let run goes on, written down and in sight over
+/// the dialog, while a sub-agent asks for one of its own, which is written
+/// down elsewhere.
+#[test]
+fn a_card_shows_what_its_dialog_asks_for_whatever_runs_meanwhile_and_no_answer_goes_to_the_next() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    records(&ms, "runs", &[user("u-run", "Run it", "03:00"), tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 18; echo mine"}"#, "03:01")]);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append runs", "appended", 1);
+    let above = "● Bash(sleep 18; echo mine)\n  ⎿  Running…\n\n─";
+    let asked = |client: &mut Client| client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#) && l.contains(r#""main":true"#)).pop().unwrap();
+    dialog(&ms, &id, "approve Bash: touch unread.txt", &format!("{above}\n Bash command · from the general-purpose agent\n Make a file\n\n╌\n touch unread.txt\n{PROCEED}"));
+    let card = asked(&mut client);
+    assert!(card.contains(r#""code":"Bash command · from the general-purpose agent\nMake a file\n\ntouch unread.txt""#) && !card.contains("mine"), "{card}");
+    let first = field(&card, "id").unwrap();
+    // Answered there, it asks for the next: the first card's answer is none
+    // to that, however late it comes.
+    ms.ok(&["write", &id, "3"]);
+    logged_once(&ms, "chose 3");
+    dialog(&ms, &id, "approve Bash: rm -r build", &format!("{above}\n Bash command · from the general-purpose agent\n Clean up\n\n╌\n rm -r build\n{PROCEED}"));
+    let card = asked(&mut client);
+    assert!(card.contains("rm -r build") && !card.contains("mine"), "{card}");
+    let late = client.ask(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#));
+    assert!(late.contains("Terminal answered it already."), "{late}");
+    assert!(!log(&ms).contains("chose 1"), "{}", log(&ms));
+    let answer = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(&card, "id").unwrap()));
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    logged_once(&ms, "chose 1");
+    // A file of the same name elsewhere, while Claude writes its own.
+    let ended = |id: &str| format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"{id}","type":"tool_result","content":"Done","is_error":false}}]}},"uuid":"r-{id}","timestamp":"2026-12-16T15:03:02.000Z"}}"#);
+    records(&ms, "writes", &[ended("toolu_run"), tool("a-write", "toolu_write", "Write", r#"{"file_path":"/w/orbit/notes.txt","content":"mine\n"}"#, "03:03")]);
+    ms.ok(&["write", &id, "append writes\r"]);
+    client.until(|l| l.contains(r#""id":"toolu_write""#));
+    dialog(&ms, &id, "approve Write: /w/orbit/other/notes.txt", "● Write(notes.txt)\n\n─\n Create file · from the general-purpose agent\n other/notes.txt\n\n╌\n  1 theirs\n╌\n\n Do you want to create notes.txt?\n tab to amend · esc to cancel");
+    let card = asked(&mut client);
+    assert!(card.contains(r#""title":"Do you want to create notes.txt?""#) && card.contains("other/notes.txt") && card.contains("theirs") && !card.contains("mine"), "{card}");
+    ms.ok(&["write", &id, "1"]);
+    // Nor is a question of Claude's own that waits behind it.
+    records(&ms, "question", &[ended("toolu_write"), tool("a-ask", "toolu_ask", "AskUserQuestion", r#"{"questions":[{"question":"Tea or coffee?","options":[{"label":"Tea"},{"label":"Coffee"}]}]}"#, "03:04")]);
+    ms.ok(&["write", &id, "append question\r"]);
+    client.until(|l| l.contains(r#""id":"toolu_write""#) && l.contains(r#""state":"done""#));
+    dialog(&ms, &id, "approve Bash: rm -r out", &format!("─\n Bash command · from the general-purpose agent\n Clean up\n\n╌\n rm -r out\n{PROCEED}"));
+    let card = asked(&mut client);
+    assert!(card.contains("rm -r out") && !card.contains("Tea"), "{card}");
+    ms.ok(&["write", &id, "1"]);
+    // Its own command, broken by the screen: as Claude wrote it down.
+    let long = "cargo test --offline --locked --workspace --all-targets a_name_that_is_long and_one_more_of_them";
+    records(&ms, "long", &[ended("toolu_ask"), tool("a-long", "toolu_long", "Bash", &format!(r#"{{"command":"{long}"}}"#), "03:05")]);
+    ms.ok(&["write", &id, "append long\r"]);
+    client.until(|l| l.contains(r#""id":"toolu_long""#));
+    let (one, two) = long.split_at(long.find(" and_one").unwrap());
+    dialog(&ms, &id, &format!("approve Bash: {long}"), &format!("─\n Bash command\n Run the tests\n\n╌\n │ {one}\n │ {two}\n{PROCEED}"));
+    let card = asked(&mut client);
+    assert!(card.contains(&format!(r#""code":"{long}""#)) && card.contains(r#""step":"toolu_long""#) && card.contains(r#""why":"Run the tests""#) && !card.contains("drawn"), "{card}");
+}
+
+/// Where the dialog is cut, or says itself that it leaves something out, no
+/// chat allows it, though the very tool is written down.
+#[test]
+fn what_a_dialog_does_not_show_whole_is_allowed_in_the_terminal_alone() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let many: String = (1..40).map(|n| format!("echo {n}\\n")).collect();
+    let drawn: String = (1..40).map(|n| format!(" │ echo {n}\n")).collect();
+    let write = r#"{"file_path":"/w/orbit/notes.txt","content":"all of it\n"}"#;
+    let cases = [
+        // Higher than the screen.
+        ("Bash", format!(r#"{{"command":"{many}"}}"#), "approve Bash: echo 1 echo 2", format!("─\n Bash command\n Count\n\n╌\n{drawn}{PROCEED}")),
+        // One place of the four it changes.
+        ("Edit", write.to_owned(), "approve Update: /w/orbit/notes.txt", "─\n Edit file\n notes.txt\n\n╌\n 1 -one\n 1 +two\n╌\n\n The diff doesn't show all of what this edit changes: 4 places in the file.\n\n Do you want to make this edit to notes.txt?\n One-time Yes only: places not shown · tab to amend · esc to cancel".to_owned()),
+        // Nothing of it.
+        ("Write", write.to_owned(), "approve Write: /w/orbit/notes.txt", "─\n Create file\n notes.txt\n\nProposed content is too large to show — cannot be reviewed, so approval is one-time only\n(deny unless expected).\n\n Do you want to create notes.txt?\n tab to amend · esc to cancel".to_owned()),
+    ];
+    for (n, (name, input, says, rows)) in cases.iter().enumerate() {
+        let call = tool(&format!("a-{n}"), &format!("toolu_{n}"), name, input, "03:01");
+        records(&ms, "ask", &[user(&format!("u-{n}"), "Go on", "03:00"), call]);
+        ms.ok(&["write", &id, "append ask\r"]);
+        client.until(|l| l.contains(&format!(r#""id":"toolu_{n}""#)));
+        dialog(&ms, &id, says, rows);
+        shows(&ms, &id, "   3. No");
+        std::thread::sleep(Duration::from_millis(600));
+        let read = ms.ok(&["chat", "read", &id, "--json"]);
+        let card = read.lines().rfind(|l| l.contains(r#""kind":"ask""#)).unwrap();
+        assert!(card.contains(r#""state":"open""#) && card.contains(r#""title":"Claude Code asks something in the Terminal.""#) && card.contains(&format!(r#""what":"{}""#, &says[8..])), "{card}");
+        assert!(card.contains(r#""choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#), "{card}");
+        let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(card, "id").unwrap()));
+        assert!(refused.contains("Answer it in the Terminal."), "{refused}");
+        ms.ok(&["write", &id, "3"]);
+        let done = format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{n}","type":"tool_result","content":"Done","is_error":false}}]}},"uuid":"r-{n}","timestamp":"2026-12-16T15:03:02.000Z"}}"#);
+        records(&ms, "over", &[done]);
+        ms.ok(&["write", &id, "status working\r"]);
+        ms.ok(&["write", &id, "append over\r"]);
+        client.until(|l| l.contains(&format!(r#""id":"toolu_{n}""#)) && l.contains(r#""state":"done""#));
+    }
+    assert!(!log(&ms).contains("chose 1"), "{}", log(&ms));
 }
 
 #[test]

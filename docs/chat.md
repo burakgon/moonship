@@ -438,12 +438,14 @@ has no `turn`; a message sent into a running turn has it.
             {"id":"terminal","name":"Show Terminal"} shows that Terminal; a card without choices is answered only
             there, its title what is asked and `why` the answers ("Tea · Coffee").
             Of Claude Code in a Terminal:
-            - An approval has the answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those
-              that allow more whole as `standing`). Where Claude Code has not written its tool down, the card is its
-              dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog says in
-              `why`), and has answers only when the screen shows all of it. `"drawn":true`: the line breaks of `code`
-              are the screen's, and no sign says that they belong to it. Words with an answer are a message of their
-              own, sent once the prompt is back.
+            - An approval is its dialog as the screen shows it (`code`, for a command the command alone, with what else
+              the dialog says in `why`), with the answers it has there (their ids its numbers; "Allow", "Don’t Allow",
+              and those that allow more whole as `standing`). It is never what Claude Code wrote down: that may be
+              another command, one that still runs while a sub-agent asks for its own. Until the dialog is on the
+              screen, and where the screen or the dialog itself does not show all of what is asked, the card has the
+              words of the Status in `what`, and no answers. `"drawn":true`: the line breaks of `code` are the screen's,
+              and no sign says that they belong to it; a command that Claude Code wrote down with the same signs has its
+              own. Words with an answer are a message of their own, sent once the prompt is back.
             - Claude Code's own questions (0.19.1) are a `choose` card each, one after another as its dialog shows
               them: `number` of `count` ("2 of 3"), one question `q1`, `own` always. The ids of its choices
               ("choice-2") are no words one would write: a "2" is an answer of one's own. No answer passes it over, so

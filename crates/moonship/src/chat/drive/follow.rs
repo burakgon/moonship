@@ -280,21 +280,23 @@ impl Follow {
         }
     }
 
-    /// The card of what the Terminal asks: from the tool Claude asked for,
-    /// as a chat's card shows it, else in the Status's words. An approval
-    /// has the answers its screen shows, once they are read whole; anything
-    /// else is answered in the Terminal.
+    /// The card of what the Terminal asks, in the Status's words until its
+    /// screen shows them: an approval has the words and the answers of its
+    /// dialog, once they are read whole; anything else is answered in the
+    /// Terminal.
     fn ask_card(&mut self) {
         self.asked += 1;
         let mut card = J::obj().with("kind", "ask").with("state", "open");
-        // Claude Code writes the tool it asks for down once it is answered:
-        // the screen and the Status tell what it is until then.
-        let approval = self.told.kind == "permission" || (self.told.kind.is_empty() && !self.reader.asked().is_some_and(|(_, name, _)| matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode")));
-        // The tool written down is the one asked about only if the screen
-        // shows it; else the card is what the screen shows.
-        let screen = self.screen().ok();
-        let tool = self.reader.asked().filter(|(_, name, input)| matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode") || screen.as_ref().is_some_and(|s| shows_tool(s, name, input)));
-        match tool.cloned() {
+        // The tool written down without a result may be another than the one
+        // asked about: one that still runs, while a sub-agent asks for its
+        // own. A question or a plan is it where the Status says so.
+        let own = self.reader.asked().filter(|(_, name, _)| match name.as_str() {
+            "AskUserQuestion" => self.told.kind != "permission",
+            "ExitPlanMode" => self.told.kind.is_empty() || self.told.message == "approve plan",
+            _ => false,
+        });
+        let approval = own.is_none() && matches!(self.told.kind.as_str(), "permission" | "");
+        match own.cloned() {
             Some((step, name, input)) if name == "AskUserQuestion" => {
                 let question = input.arr("questions").first().cloned().unwrap_or_default();
                 let choices: Vec<&str> = question.arr("options").iter().filter_map(|o| o.str("label")).collect();
@@ -305,14 +307,6 @@ impl Follow {
             }
             Some((step, name, input)) => {
                 card = super::claude::allow_card(card.with("id", format!("ask-{step}")), &name, &input, None, None, &self.told.folder);
-                if name != "ExitPlanMode" {
-                    card.set("step", step.as_str());
-                }
-                if matches!(name.as_str(), "Edit" | "MultiEdit" | "Write")
-                    && let Some(code) = card.str("code").map(str::to_owned)
-                {
-                    card.set("diff", code);
-                }
             }
             None => {
                 card = card.with("id", format!("ask-{}-{}", self.told.reports, self.asked)).with("of", "allow");
@@ -352,10 +346,10 @@ impl Follow {
     }
 
     /// What the screen asks: a question other than the one read before is a
-    /// new ask, with no Status report between. An approval's card gets the
-    /// answers it shows: plain yes and no, and those that allow more, whole;
-    /// a card without Claude's own tool shows all the dialog shows, and has
-    /// answers only when the screen shows the dialog whole.
+    /// new ask, with no Status report between. An approval's card gets its
+    /// words and its answers from the dialog alone, both at once: all it
+    /// shows, plain yes and no, and the answers that allow more, whole. One
+    /// the screen does not show whole is answered in the Terminal.
     fn look(&mut self) {
         if self.asking.is_none() {
             return;
@@ -387,14 +381,16 @@ impl Follow {
             return self.ask_card();
         }
         let (Some(card), Some(until)) = (self.card.as_ref(), self.looking) else {
-            self.menu.get_or_insert(menu);
+            self.menu = Some(menu);
             return;
         };
         if Instant::now() > until {
             self.looking = None;
-            self.menu.get_or_insert(menu);
+            self.menu = Some(menu);
             return;
         }
+        // Not drawn whole yet, or not to be seen whole.
+        let Some(body) = menu.body.clone() else { return };
         let mut choices = Vec::new();
         for (number, words) in &menu.answers {
             let id = number.to_string();
@@ -407,34 +403,35 @@ impl Follow {
         }
         self.looking = None;
         let mut card = card.clone();
-        // Its own words, where the card has none of the tool's.
-        if card.get("step").is_none() && card.str("title") == Some("Claude Code asks something in the Terminal.") {
-            let Some(body) = menu.body.clone() else {
-                self.menu = Some(menu);
-                return;
-            };
-            match menu.command.clone() {
-                Some((command, about)) => {
-                    card.set("title", "Run this command?");
-                    card.set("code", command);
-                    if !about.is_empty() {
-                        card.set("why", about);
+        match menu.command.clone() {
+            Some((command, about)) => {
+                card.set("title", "Run this command?");
+                // The very command, as Claude wrote it down: its line breaks
+                // are its own then, and not the screen's.
+                match self.reader.asked().filter(|(_, name, input)| name == "Bash" && input.str("command").is_some_and(|command| menu.asks_for(command))) {
+                    Some((step, _, input)) => {
+                        card.set("code", input.str("command").unwrap_or_default());
+                        card.set("step", step.as_str());
+                    }
+                    None => {
+                        card.set("code", command);
+                        card.set("drawn", true);
                     }
                 }
-                None => {
-                    card.set("title", menu.question.as_str());
-                    card.set("code", body);
+                if !about.is_empty() {
+                    card.set("why", about);
                 }
             }
-            // Its line breaks are the screen's, not the command's own.
-            card.set("drawn", true);
-            card.remove("what");
+            None => {
+                card.set("title", menu.question.as_str());
+                card.set("code", body);
+                card.set("drawn", true);
+            }
         }
-        if !choices.iter().any(|c| c.flag("main")) {
-            self.menu = Some(menu);
-            return;
+        card.remove("what");
+        if choices.iter().any(|c| c.flag("main")) {
+            card.set("choices", J::Arr(choices));
         }
-        card.set("choices", J::Arr(choices));
         self.events.push(Event::Set(card.clone()));
         self.card = Some(card);
         self.menu = Some(menu);
@@ -971,23 +968,6 @@ fn offered(words: &str) -> (&str, &str) {
     match begins {
         Some((at, _)) if words[..at].ends_with(' ') && words[at..].contains(" · ") => (words[..at].trim_end(), &words[at + 1..words.len() - 1]),
         _ => (words, ""),
-    }
-}
-
-/// Whether the screen shows the tool Claude wrote down: a line of its
-/// command, or the name of the file it writes.
-fn shows_tool(screen: &vt::Screen, name: &str, input: &J) -> bool {
-    let rows: Vec<String> = (0..screen.size().1 as usize)
-        .map(|at| screen.line(at).iter().map(|cell| Some(screen.text(cell)).filter(|t| !t.is_empty()).unwrap_or(" ")).collect())
-        .collect();
-    let on = |words: &str| !words.is_empty() && rows.iter().any(|row| row.contains(words));
-    match name {
-        "Bash" => input.str("command").unwrap_or_default().lines().map(|l| l.trim().chars().take(24).collect::<String>()).any(|l| on(&l)),
-        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
-            let path = input.str("file_path").or_else(|| input.str("notebook_path")).unwrap_or_default();
-            on(path.rsplit('/').next().unwrap_or_default())
-        }
-        _ => false,
     }
 }
 
