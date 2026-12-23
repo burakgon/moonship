@@ -625,8 +625,10 @@ pub static PLACES: [Place; 36] = [
         name: "New Work",
         source: Source::Copied("app/new_workspace.rs (key)"),
         rows: &[
-            row(&[RET], "Start"),
-            row(&[k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line"),
+            row(&[RET], "Start").return_sends(),
+            row(&[k(RETURN, COMMAND)], "Start").ctrl().command_return_sends(),
+            row(&[k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line").return_sends(),
+            row(&[RET, k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line").command_return_sends(),
             row(&[k(TAB, 0)], "Go on from the words"),
             row(&ARROWS, "Go through the menu of @").when("with the menu of @ open"),
             row(&[RET, k(TAB, 0)], "Take the choice").when("with the menu of @ open"),
