@@ -966,3 +966,46 @@ fn files_gone_back_with_no_conversation_after_them_are_put_back_by_the_next_read
     next.files_done();
     assert_eq!(next.there.0.borrow().sent, ["go on"]);
 }
+
+/// Stopped between the files and the conversation, going back or in its
+/// Undo: whichever conversation the agent's program shows, the next reader
+/// says of the files what is so, and Undo has all of it back.
+#[test]
+fn wherever_it_stopped_the_next_reader_knows_whether_the_files_went() {
+    let lab = Lab::new("there-stopped");
+    let folder = lab.dir.to_str().unwrap();
+    let (turned, gone) = ("fn a() { by the turn }\n", "fn a() {}\n");
+    let (old, new) = (name("stopped-old"), name("stopped-new"));
+    let mut first = with_files(&lab, &old);
+    first.ask(rewind("u-2").with("files", true));
+    first.files_done();
+    first.tells(vec![Event::Copied(new.clone())]);
+    drop(first);
+    // The program had opened the copy by then.
+    let mut next = read(&new, folder, &SAID[..3]);
+    assert_eq!((next.last().str("text"), lab.read("src/a.rs").as_deref()), (Some("Went back to before “fix the tests”. The files were taken back too."), Some(gone)));
+    next.ask(undo());
+    next.files_done();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some(turned));
+    drop(next);
+    // It had not opened the old one yet, with its files there again.
+    let mut next = read(&new, folder, &SAID[..3]);
+    assert_eq!(next.last().str("text"), Some(WENT));
+    next.ask(undo());
+    next.shows(&old);
+    assert_eq!((next.undoes(), lab.read("src/a.rs").as_deref()), (false, Some(turned)));
+    drop(next);
+    // It opened a copy only once the files of it were put back.
+    let late = name("stopped-late");
+    let mut first = read(&old, folder, &SAID);
+    first.ask(rewind("u-2").with("files", true));
+    first.files_done();
+    first.tells(vec![Event::Copied(late.clone())]);
+    drop(first);
+    let mut next = read(&old, folder, &SAID);
+    next.files_done();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some(turned));
+    drop(next);
+    let next = read(&late, folder, &SAID[..3]);
+    assert_eq!((next.last().str("text"), next.undoes()), (Some(WENT), true));
+}

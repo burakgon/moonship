@@ -186,6 +186,13 @@ impl Host {
         if self.elsewhere() {
             return self.stays(asked, ELSEWHERE.into());
         }
+        if let What::Undo(Some(_)) = &asked.what
+            && let Some(went) = &self.opens.went
+        {
+            // The files are there again by now, for whoever reads the copy
+            // next.
+            let _ = Went { files: None, ..went.clone() }.there(&self.agent().0);
+        }
         self.opens.asked = Some(asked);
         if let Err(refusal) = self.driver.open(open) {
             return self.opened(Err(refusal));
@@ -201,13 +208,14 @@ impl Host {
     /// agent's program is asked to open it.
     fn copied_there(&mut self, session: String) {
         let agent = self.agent().0;
-        if matches!(self.opens.asked, Some(Asked { what: What::Back(..), .. }))
+        if let Some(Asked { what: What::Back(_, files), .. }) = &self.opens.asked
             && let Some(went) = self.opens.went.as_mut()
         {
             went.to = Some(session);
+            went.files = files.as_ref().map(|files| (files.before.clone(), files.to.clone()));
             // Not kept: a reader of the copy would not know of it, and this
             // one does.
-            let _ = went.copied(&agent);
+            let _ = went.begins(&agent).and_then(|()| went.copied(&agent));
         }
     }
 
@@ -287,9 +295,9 @@ impl Host {
                 went.late(&agent);
                 self.opens.late = Some(Went { files: None, ..went });
             }
-            if let Some(went) = &self.opens.went {
-                let _ = went.there(&agent);
-            }
+        }
+        if let Some(went) = &self.opens.went {
+            let _ = went.there(&self.agent().0);
         }
         if std::mem::take(&mut self.opens.elsewhere) {
             self.opens.went = None;

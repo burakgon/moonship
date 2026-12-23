@@ -109,9 +109,9 @@ impl Went {
     }
 
     /// It was cut short: what is kept is the way back of the one before it
-    /// again, if there was one.
+    /// again, if there was one, and that of the copy, should it open yet.
     pub fn cut(&self, agent: &str) {
-        self.over(agent);
+        self.late(agent);
         if let Some(first) = &self.first {
             let _ = first.there(agent);
         }
