@@ -385,7 +385,8 @@ if ($before31) { @asks = (); @tells = () }
 # answer tells not that they are known, nor whose sign-in or reading each
 # profile shares. Nor does it note what each project was last started with.
 my $before27 = $version eq "0.24" || $version eq "0.25" || $version eq "0.26";
-push @tells, qw(profileSetup signIn usageOf lastStart) if $before27;
+push @tells, qw(profileSetup signIn usageOf) if $before27;
+push @tells, "lastStart" if $version lt "0.27";
 # Before 0.28 a window is told no value of a profile's variables, and no
 # variable is called anew: those words are refused.
 my $before28 = $before27 || $version eq "0.27";

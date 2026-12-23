@@ -519,16 +519,17 @@ fn task_written(app: &mut App) -> String {
 #[test]
 fn new_work_half_written_waits_with_its_computer_and_the_heading_takes_it_to_another() {
     let pair = Pair::new();
-    // One path that is a project on both computers.
+    // One path that is a project on both computers, called apart there.
     let folder = pair.here.0.join("Both");
     std::fs::create_dir_all(&folder).unwrap();
     for host in [&pair.here, &pair.there] {
         let out = host.command(&["open", "--", "cat"]).current_dir(&folder).output().unwrap();
         assert!(out.status.success(), "{out:?}");
     }
+    pair.there.ok(&["projects", "settings", folder.to_str().unwrap(), "name", "Both there"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.row("local.Both").is_some_and(|row| row.front) && app.row("studio.Both").is_some());
+    until(|| app.row("local.Both").is_some_and(|row| row.front) && app.row("studio.Both_there").is_some());
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     app.ask("commit Fix the paste");
@@ -547,9 +548,9 @@ fn new_work_half_written_waits_with_its_computer_and_the_heading_takes_it_to_ano
     // The same project of the other computer, chosen in the heading: the
     // words go along, and start there.
     app.click("chip project");
-    let there = app.menu().into_iter().find(|item| item.contains("studio")).unwrap_or_else(|| panic!("{:?}", app.menu()));
-    app.choose(&there);
-    until(|| app.scene().lines().any(|line| line.starts_with("new-lead page ") && line.ends_with(" Both on studio")));
+    until(|| app.menu().iter().any(|item| item == "Both there"));
+    app.choose("Both there");
+    until(|| app.scene().lines().any(|line| line.starts_with("new-lead page ") && line.ends_with(" Both there on studio")));
     assert_eq!(task_written(&mut app), "Fix the paste");
     until(|| !app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off")));
     send_key(&mut app, 0x24, 0);

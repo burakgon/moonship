@@ -42,9 +42,13 @@ fn an_earlier_computer_puts_work_on_a_branch_with_the_name_it_was_given() {
         let pair = Pair::earlier(version);
         let mut app = window(&pair);
         app.click("button new-workspace");
-        until(|| app.scene().contains(" New Branch | From main, in a folder of its own\n"));
-        app.click("new-place branch");
-        until(|| app.scene().lines().any(|line| line.starts_with("new-place branch ") && line.contains(" holds ")));
+        // One that keeps no two rows of a folder apart puts work on a branch
+        // unless told; the other in the folder, as every computer does.
+        if version != "0.15" {
+            until(|| app.scene().contains(" New Branch | From main, in a folder of its own\n"));
+            app.click("new-place branch");
+        }
+        until(|| app.scene().lines().any(|line| line.starts_with("new-place branch ") && line.ends_with(" holds New Branch | Named after your task, from main")));
         // It could not tell an agent what to do: the words are a name.
         assert!(app.scene().lines().any(|line| line.starts_with("new-hint field ") && line.contains(" Name it, or just start")), "{version}: {}", app.scene());
         app.ask("commit Better search");

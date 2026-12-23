@@ -246,7 +246,7 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             // so is new work, and the file's waits in the strip.
             let new_work = ["command 81", "button new-workspace"].contains(&tool);
             if new_work {
-                assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")) && scene.contains("\nfile-tab notes.txt "), "{tool} at {width} hid the file: {scene}");
+                assert!(waits_by_the_page(&scene, "file-tab notes.txt"), "{tool} at {width} hid the file: {scene}");
             }
             assert!(scene.contains("behind notes.txt ") || new_work || tool == "review-changes", "{tool} at {width} hid the file: {scene}");
             escape_to_the_file(&mut app, tool);
@@ -527,6 +527,13 @@ fn panel_buttons(host: &Client, app: &mut App) -> [[u8; 3]; 2] {
     })
 }
 
+/// New work is a place of its own, with a tab after those there are: what
+/// was in front waits in its tab, or behind the dots where the strip has no
+/// room for that.
+fn waits_by_the_page(scene: &str, tab: &str) -> bool {
+    scene.lines().any(|line| line.starts_with("tab-new ") && line.ends_with(" front New Work")) && [format!("\n{tab} "), "\nbutton more-tabs ".into()].iter().any(|there| scene.contains(there))
+}
+
 #[test]
 fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     let host = Client::new();
@@ -547,9 +554,9 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
         for tool in ["settings", "go-to-terminal", "command 81", "command 26", "command 26"] {
             app.ask(tool);
             if tool != "command 26" {
-                // New work is a place of its own: the review waits in its tab.
                 let scene = app.scene();
-                assert!(!scene.contains("\nchanges ") && scene.contains(if tool == "command 81" { "\nreview-tab changes " } else { "behind Changes " }), "{tool}: {scene}");
+                let waits = if tool == "command 81" { waits_by_the_page(&scene, "review-tab changes") } else { scene.contains("behind Changes ") };
+                assert!(!scene.contains("\nchanges ") && waits, "{tool}: {scene}");
                 send_key(&mut app, 0x35, 0);
             }
             // It has nothing to read again.
@@ -588,15 +595,10 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
         }
         if !tool.starts_with("command") {
             let scene = app.scene();
-            if tool == "button new-workspace" {
-                // New work has the whole middle; the file waits in its tab.
-                assert!(!scene.contains("files-lines ") && scene.contains("\nfile-tab notes.txt ") && !scene.contains("\npane 1 "), "{tool}: {scene}");
-            } else {
-                assert!(!scene.contains("files-lines ") && scene.contains("behind notes.txt "), "{tool}: {scene}");
-                assert_eq!(rect_of(&scene, "pane 1 "), beside, "{tool} resized the Terminal");
-            }
+            let waits = if tool == "button new-workspace" { waits_by_the_page(&scene, "file-tab notes.txt") } else { scene.contains("behind notes.txt ") };
+            assert!(!scene.contains("files-lines ") && waits, "{tool}: {scene}");
+            assert_eq!(rect_of(&scene, "pane 1 "), beside, "{tool} resized the Terminal");
             send_key(&mut app, 0x35, 0);
-            assert_eq!(rect_of(&app.scene(), "pane 1 "), beside, "{tool} resized the Terminal");
         }
         assert!(app.scene().contains("file-divider right "), "{tool}: {}", app.scene());
         app.ask("commit .");

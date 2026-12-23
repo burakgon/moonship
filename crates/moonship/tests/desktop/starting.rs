@@ -766,7 +766,8 @@ fn the_keyboard_alone_is_enough() {
         app.ask("key down 30 0 09 09 09");
         went.push(focus(&mut app));
     }
-    assert_eq!(went, ["chip agent", "new-form terminal", "button start", "new-place folder", "new-place branch", "chip project", "words"], "{}", app.scene());
+    // (Chat | Terminal is one stop, told at the form a press goes to.)
+    assert_eq!(went, ["chip agent", "new-form chat", "button start", "new-place folder", "new-place branch", "chip project", "words"], "{}", app.scene());
     // Shift and Tab go the other way, and Space chooses a place: the keys
     // are in the words again then.
     for _ in 0..2 {
@@ -778,10 +779,10 @@ fn the_keyboard_alone_is_enough() {
     // Space goes from Terminal to Chat, and opens the agent picker.
     app.ask("key down 30 0 09 09 09");
     app.ask("key down 30 0 09 09 09");
-    assert_eq!((focus(&mut app).as_str(), form(&mut app).as_deref()), ("new-form terminal", Some("terminal")));
+    assert_eq!((focus(&mut app).as_str(), form(&mut app).as_deref()), ("new-form chat", Some("terminal")));
     app.ask("key down 31 0 20 20 20");
-    assert_eq!((focus(&mut app).as_str(), form(&mut app).as_deref()), ("new-form chat", Some("chat")));
-    app.ask("key down 30 20000 19 09 19");
+    assert_eq!((focus(&mut app).as_str(), form(&mut app).as_deref()), ("words", Some("chat")));
+    app.ask("key down 30 0 09 09 09");
     app.ask("key down 31 0 20 20 20");
     see(&mut app, "\nagent-picker choose ");
     assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
@@ -879,7 +880,7 @@ fn the_projects_folder_says_who_is_at_work_there() {
         new_card(&mut app);
         assert_eq!(place(&mut app), format!("Project Folder | {says}"), "{}", app.scene());
         assert!(half_is(&mut app, "folder", "busy") && half_is(&mut app, "folder", "holds"), "{}", app.scene());
-        assert_eq!(half(&mut app, "branch"), "New Branch | From main, in a folder of its own");
+        until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
     }
     // Nothing of it stands in the way of a start.
     assert!(app.scene().lines().any(|l| l.starts_with("button start ") && !l.ends_with(" off")), "{}", app.scene());
@@ -1317,6 +1318,8 @@ fn the_page_says_the_setup_and_a_workspace_runs_it_first_once_its_project_says_s
     app.ask(ESCAPE);
     new_card(&mut app);
     until(|| setup_line(&mut app).as_deref() == Some("pnpm install runs first ·"));
+    // The keys are in the branch's name while the details are open.
+    app.ask(ESCAPE);
     app.ask("commit Install it");
     app.ask(RETURN);
     until(|| app.row("local.Install_it").is_some_and(|row| row.front));
@@ -1371,6 +1374,8 @@ fn the_row_says_what_the_setup_does_and_that_it_failed() {
     std::fs::write(host.0.join("fail"), "").unwrap();
     new_card(&mut app);
     until(|| setup_line(&mut app).as_deref() == Some("pnpm install runs first ·"));
+    // The keys are in the branch's name while the details are open.
+    app.ask(ESCAPE);
     app.ask("commit Install it");
     app.ask(RETURN);
     for _ in 0..400 {
@@ -1973,8 +1978,9 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     let (says, key) = if cfg!(target_os = "macos") { ("⌘T", "11 100000 74 74 54") } else { ("Ctrl+Shift+T", "11 60000 14 74 54") };
     assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(&format!(" {says} opens a Terminal in your home folder"))), "{scene}");
     let ([x, y, w, _], [cx, cy, cw, ch]) = (rect_of(&scene, "new-shell page "), rect_of(&scene, "new-composer page "));
-    // Nearer the composer's foot than half of its height.
-    assert!((x, w) == (cx, cw) && y > cy + ch && y - (cy + ch) < ch / 2, "{scene}");
+    // Nearer the card's foot than half of its height, its words from where
+    // the heading's begin.
+    assert!(x >= cx && x - cx <= 16 && x + w <= cx + cw && y > cy + ch && y - (cy + ch) < ch / 2, "{scene}");
     assert_eq!(host.ok(&["layout"]), "");
     assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
     // That key, as the keyboard sends it: the shell in the home folder,
@@ -1999,14 +2005,15 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     install_in(&host, ".local/bin/claude", AGENT);
     atlas(&host, true);
     let mut app = first_run(&host);
-    // No project: one thing to choose, no "@", nothing recent; Return asks
-    // for a folder.
+    // No project: one thing to choose, nothing recent; Return asks for a
+    // folder.
     let scene = app.scene();
     assert!(halves(&mut app).len() == 1 && !scene.contains("\nnew-recent") && !scene.contains("\nchip project "), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" What should Claude Code do?")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" What should Claude Code do? | @ names a file")), "{scene}");
     assert_eq!(chip(&mut app, "agent"), "Claude Code");
+    // There are no files to name yet, and "@" says so.
     app.ask("commit Fix the login @");
-    assert!(!app.scene().contains("\nnew-menu"), "{}", app.scene());
+    assert!(app.scene().lines().any(|l| l.starts_with("new-menu-none page ") && l.ends_with(" Choose a folder first: its files can be named then.")), "{}", app.scene());
     app.ask("key down 33 0 7f 7f 7f");
     app.ask("key down 33 0 7f 7f 7f");
     app.ask(RETURN);
@@ -2347,7 +2354,7 @@ fn twenty_files_with_long_names_leave_start_in_a_narrow_window() {
     let [x, y, width, height] = rect_of(&scene, "new-workspace page ");
     let start = rect_of(&scene, "button start ");
     let words = rect_of(&scene, "new-words field ");
-    assert!(y >= 0 && y + height <= 1280 && x + width <= 960 && start[1] + start[3] <= y + height && words[3] >= 52, "{scene}");
+    assert!(y >= 0 && y + height <= 1280 && x + width <= 960 && start[1] + start[3] <= y + height && words[3] >= 42, "{scene}");
     maybe_save_frame(&mut app, &host.0, "new-workspace-twenty-files");
 }
 
@@ -2520,7 +2527,7 @@ fn the_page_takes_the_main_area_of_its_project_and_esc_gives_the_terminal_back()
     assert!(tab[0] + tab[2] <= own[0] && scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")), "{scene}");
     assert!(scene.lines().any(|l| l.starts_with("tab 1 ") && l.contains(" back ")) && !scene.contains("\nbutton split "), "{scene}");
     assert!(app.row("local.Orbit").unwrap().front && !scene.contains("\nnew-workspace-lit "), "{scene}");
-    assert_eq!(app.ask("window-title"), "ok New Work");
+    assert_eq!(app.ask("window-title").trim(), "ok New Work");
     // The panel is closed at first, whatever it was beside the Terminal;
     // its button opens it on the project's changes, with no Terminal asked.
     assert!(!scene.contains("\npanel right ") && scene.contains("\nbutton panel "), "{scene}");

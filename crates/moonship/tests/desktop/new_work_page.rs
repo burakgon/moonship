@@ -27,6 +27,7 @@ fn words_wait_for_their_project_and_the_heading_takes_them_to_another() {
         page_of_row(&mut app, &format!("local.{project}"), project);
         assert_eq!(words(&mut app), "", "{project}");
         app.ask(&format!("commit {says}"));
+        assert_eq!(words(&mut app), says);
     }
     drop(app);
     let mut app = App::start(&host, &["app", "--control"]);
@@ -198,7 +199,8 @@ fn the_page_of_a_temp_project_has_its_folder_alone() {
     app.ask("command 344"); // New Temp Project
     let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.")).map(str::to_owned);
     until(|| temp(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
-    new_card(&mut app);
+    // Its name in the list opens its page, as a project's does.
+    app.click("temp local.Orbit");
     until(|| place(&mut app) == "Project Folder | Works in this temp project itself. Keep it to start branches.");
     assert_eq!(halves(&mut app).len(), 1);
     assert!(temp(&mut app).unwrap().contains(" front "), "{}", app.scene());

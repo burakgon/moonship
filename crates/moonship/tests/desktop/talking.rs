@@ -3311,14 +3311,18 @@ fn the_new_work_page_writes_its_words_as_a_chats_composer_does() {
     assert_eq!(plus[2..], here[2..], "{chat}\n{page}");
     // A line more makes both fields as much higher.
     let written = |app: &mut App, name: &str| {
-        let high = |app: &mut App| rect_of(&app.scene(), name)[3];
+        // A chat's field is as high as it was drawn last.
+        let high = |app: &mut App| {
+            app.ask(&format!("frame {}", host.0.join("field.png").display()));
+            rect_of(&app.scene(), name)[3]
+        };
         app.ask("commit one");
         for _ in 0..5 {
-            app.ask("key down 36 20000 0d 0d 0d");
+            app.ask("key down 24 20000 0d 0d 0d");
             app.ask("commit more");
         }
         let six = high(app);
-        app.ask("key down 36 20000 0d 0d 0d");
+        app.ask("key down 24 20000 0d 0d 0d");
         app.ask("commit more");
         high(app) - six
     };
