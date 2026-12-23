@@ -2024,6 +2024,9 @@ impl Viewer {
             return;
         }
         self.cross_panel(view, &event);
+        if let Some(bar) = &self.bar {
+            self.talks.pointed(view, &self.connection, bar, &event);
+        }
         if self.held_there(view, &event) {
             return;
         }

@@ -69,6 +69,8 @@ mod page_keys;
 mod parity;
 #[path = "placing.rs"]
 mod placing;
+#[path = "plan_notes.rs"]
+mod plan_notes;
 #[path = "projects_page.rs"]
 mod projects_page;
 #[path = "reading.rs"]

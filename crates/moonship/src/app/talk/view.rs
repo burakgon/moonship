@@ -204,6 +204,8 @@ pub enum Hit {
     /// A part of the head, the rail, the strip or the card about the
     /// conversation.
     Read(super::reading::Spot),
+    /// Beside a line of a plan that takes notes, or a part of a note's card.
+    Plan(super::plan_notes::Spot),
 }
 
 /// What the rows laid out are of: the conversation as it was, what stood
@@ -366,6 +368,8 @@ pub struct Talk {
     pub(super) planning: Option<super::planning::Planning>,
     /// The line over the field while its plan is used up.
     pub(super) going: super::going_on::Line,
+    /// The notes on the lines of its plans.
+    pub(super) plans: super::plan_notes::Plans,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -517,6 +521,7 @@ impl Talk {
             planning: None,
             waker,
             going: Default::default(),
+            plans: super::plan_notes::Plans::new(name.filter(|_| !followed)),
             files: None,
             files_coming: None,
             files_at: None,
@@ -645,7 +650,8 @@ impl Talk {
                         if let Some(request) = &asked {
                             redraw |= self.answered(request, &value);
                         }
-                        if self.page.as_deref() == Some(key.as_str()) {
+                        if asked.is_some_and(|request| self.note_ask_told(&request, &value)) {
+                        } else if self.page.as_deref() == Some(key.as_str()) {
                             self.page = None;
                             changed.older = true;
                             let c = self.conv.older(&value);
@@ -712,16 +718,19 @@ impl Talk {
     /// text's size or a running time changed.
     fn rows(&mut self, width: f64) -> &Built {
         let _size = super::size::held();
+        self.lay_notes(width);
         let now = crate::chat::js::now_ms();
         let ticking = self.conv.running().is_some();
         let tick = if ticking { (now / 1000.) as u64 } else { 0 };
         let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick, super::drawing::turned());
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
             let top = self.top;
-            // Keep the row at the top of the view where it is.
+            // Keep the row at the top of the view where it is: a plan that
+            // is read there itself, as the card of a note opens under one of
+            // its lines and pushes what is after it down.
             if !self.follow
-                && let Some((_, built)) = &self.built
-                && let Some(row) = built.rows.iter().find(|r| r.y >= self.top).or_else(|| built.rows.iter().rev().find(|r| r.y <= self.top))
+                && let Some((was, built)) = &self.built
+                && let Some(row) = built.rows.iter().find(|r| (was.2, was.3) == (key.2, key.3) && r.y <= top && top < r.y + r.height && self.opened.noted.contains_key(&r.id)).or_else(|| built.rows.iter().find(|r| r.y >= self.top)).or_else(|| built.rows.iter().rev().find(|r| r.y <= self.top))
             {
                 self.anchor = Some((row.id.clone(), row.part, self.top - row.y));
             }
@@ -800,6 +809,7 @@ impl Talk {
         if self.follow {
             self.top = end;
         }
+        self.settle_note(room, end);
         self.top = self.top.clamp(start, end);
         self.near(room);
         (height, end)
@@ -1010,6 +1020,9 @@ impl Talk {
             return None;
         }
         let origin = self.origin(frame, height);
+        if let Some(spot) = self.note_at(frame, origin, x, y) {
+            return spot.map(Hit::Plan);
+        }
         let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
         let built = &self.built.as_ref()?.1;
         let at = built.rows.partition_point(|r| r.y + r.height < py);
@@ -1101,6 +1114,15 @@ impl Talk {
         }
     }
 
+    /// The lines of a plan that a point is over, where they take notes.
+    pub fn plan_lines_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<(String, usize, usize)> {
+        if !rect_has(frame.feed, x, y) {
+            return None;
+        }
+        let (height, _) = self.settle(frame);
+        self.lines_over(frame, self.origin(frame, height), x, y)
+    }
+
     /// The message whose menu a right click at a point opens: one of the
     /// person's, the words of an answer, or a note (0.29).
     pub fn message_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<String> {
@@ -1156,6 +1178,7 @@ impl Talk {
             Hit::Drawing(id, press) => self.drawing_pressed(id, press),
             Hit::Jump => self.follow_end(),
             Hit::Read(spot) => self.read_press(spot),
+            Hit::Plan(spot) => self.note_press(spot),
             Hit::Text(_) => {}
         }
     }
@@ -1181,6 +1204,10 @@ impl Talk {
                 self.pressed = None;
                 self.nothing_in_the_fields();
             }
+            Some(Hit::Plan(super::plan_notes::Spot::Line(plan, from, to))) => {
+                self.pressed = None;
+                self.begin_lines(&plan, from, to);
+            }
             other => {
                 self.pressed = other;
                 if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
@@ -1200,24 +1227,29 @@ impl Talk {
         field.set_cursor(field.cursor, false);
     }
 
-    /// Whether a selection in the text goes on with the pointer.
+    /// Whether a selection in the text, or of lines of a plan, goes on with
+    /// the pointer.
     pub fn selecting(&self) -> bool {
-        self.selecting.is_some()
+        self.selecting.is_some() || self.choosing_lines()
     }
 
     /// What the pointer went on choosing, in the text or in the message's
     /// field, stays as it is now.
     pub fn end_selecting(&mut self) {
         self.selecting = None;
+        self.choose_no_lines();
         self.field().field.dragging = false;
     }
 
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
-        self.settle(frame);
-        let Some((grain, (from, to))) = self.selecting.clone() else { return false };
+        let (height, _) = self.settle(frame);
         let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
+        if self.choose_to(self.origin(frame, height), frame.scale, y) {
+            return true;
+        }
+        let Some((grain, (from, to))) = self.selecting.clone() else { return false };
         if let Some(point) = self.text_at(frame, x, y, from.row) {
             self.selection = Some(if grain == Grain::Place {
                 (from, point)
@@ -1272,6 +1304,10 @@ impl Talk {
     }
 
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
+        self.note_left();
+        if self.chose_lines() {
+            return;
+        }
         if self.selecting.take().is_some() {
             if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
                 self.selection = None;
@@ -1393,6 +1429,7 @@ impl Talk {
     pub fn paint(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
         self.spin = spin;
         self.pictures.begin();
+        self.plans.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
         if self.marking.is_some() || self.looks() {
             let (frame, _size) = &frame.usual();
@@ -1420,6 +1457,7 @@ impl Talk {
         let query = self.find.as_ref().map(|f| f.query.clone()).filter(|q| !q.is_empty());
         let current = self.find.as_ref().and_then(|f| f.current().cloned());
         let mut drawn = 0;
+        let noted = self.plans_noted();
         let Some((_, built)) = &self.built else { return };
         let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
         // The last answer can be copied at a glance, those before it once the
@@ -1460,7 +1498,28 @@ impl Talk {
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
                 copied,
             };
+            // A plan with notes, or that takes some: their lines on a ground
+            // under its words, and their cards in the room between them. One
+            // that is folded fades over its cards too.
+            let words = Rect { x, y, width: px(row.width), height: px(row.height) };
+            let sheet = laid_of(row).and_then(|laid| Some((laid.plan.as_deref()?, row.height < laid.height - 0.5))).map(|(lines, folded)| {
+                let takes = noted.iter().any(|(plan, _)| *plan == row.id);
+                let sight = if folded { intersect(frame.feed, Rect { x: frame.feed.x, width: frame.feed.width, ..words }) } else { frame.feed };
+                (super::plan_notes::Sheet { plan: &row.id, lines, words, area: frame.area.x, sight, takes }, folded)
+            });
+            let on = if let Some(Hit::Plan(spot)) = &hover { Some(spot) } else { None };
+            if let Some((sheet, folded)) = &sheet {
+                self.plans.paint_grounds(p, t, sheet);
+                if *folded {
+                    self.plans.paint_cards(p, t, sheet, on, self.focused);
+                }
+                p.marks.push(Mark::Clip(Some(frame.feed)));
+            }
             drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
+            if let Some((sheet, false)) = &sheet {
+                self.plans.paint_cards(p, t, sheet, on, self.focused);
+                p.marks.push(Mark::Clip(Some(frame.feed)));
+            }
         }
         self.found_drawn = drawn;
         let rows_height = built.height;
@@ -1472,7 +1531,7 @@ impl Talk {
         }
         let caret = self.paint_writing(frame, p, t);
         let named = self.paint_over(frame, p, t, spin);
-        self.caret = named.or(caret);
+        self.caret = named.or(self.note_caret()).or(caret);
         self.fetch();
     }
 
@@ -1546,6 +1605,7 @@ impl Talk {
         self.describe_writing(out);
         self.describe_slot(out);
         self.describe_cards(out);
+        self.describe_notes(frame, origin, out);
         let Some((_, built)) = &self.built else { return };
         let scale = frame.scale;
         for row in &built.rows {

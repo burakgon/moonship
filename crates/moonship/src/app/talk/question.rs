@@ -160,6 +160,12 @@ impl Talk {
         self.asking.as_ref().is_some_and(|a| a.writing) && !self.field_taken()
     }
 
+    /// Whether the keys write elsewhere than in the message: words of one's
+    /// own for a question, or a note on a plan. Neither takes files.
+    pub fn writes_apart(&self) -> bool {
+        self.writes_note() || self.writing_own()
+    }
+
     /// Whether the field shows a message, one that stands there or one that
     /// is being said, and no answer to the question in one's own words.
     fn field_taken(&self) -> bool {
@@ -171,6 +177,7 @@ impl Talk {
     /// heard again was begun before what stands there, and is a message.
     pub(super) fn begins_saying(&mut self, again: bool) {
         self.follow_ask();
+        self.note_hears(!again);
         let own = !again && self.own_field().is_some() && !self.held_back() && !self.on_its_way() && !self.under_the_press();
         self.saying = true;
         if let Some(a) = &mut self.asking {
@@ -182,6 +189,7 @@ impl Talk {
     /// Nothing is said into it any more: what was heard has landed, or went.
     pub(super) fn ends_saying(&mut self) {
         self.saying = false;
+        self.note_hears(false);
         if let Some(a) = &mut self.asking {
             a.hears = None;
         }
@@ -191,6 +199,9 @@ impl Talk {
     /// Shows nothing of what was being said, in none of its fields.
     pub(super) fn shows_nothing_said(&mut self) {
         self.composer.editor.heard = None;
+        if let Some(note) = self.plans.body() {
+            note.heard = None;
+        }
         for own in self.asking.iter_mut().flat_map(|a| &mut a.own) {
             own.words.heard = None;
         }
@@ -199,6 +210,9 @@ impl Talk {
     /// The field that what is said goes in: the one that is shown.
     pub(super) fn hears_in(&mut self) -> &mut Editor {
         let own = self.own_field().is_some();
+        if let Some(note) = self.plans.heard() {
+            return note;
+        }
         match self.asking.as_mut().filter(|_| own).and_then(|a| a.own.get_mut(a.question)) {
             Some(own) => &mut own.words,
             None => &mut self.composer.editor,
@@ -208,6 +222,9 @@ impl Talk {
     /// What was said goes in, at the cursor. Whether there was room for it.
     pub(super) fn takes_said(&mut self, words: &str) -> bool {
         self.follow_ask();
+        if let Some(taken) = self.note_takes(words) {
+            return taken;
+        }
         if self.own_field().is_some() {
             self.write_own();
         }
@@ -223,9 +240,11 @@ impl Talk {
     }
 
     /// Return after what was said, for that alone: no menu, panel or row of a
-    /// card that stands open takes it.
+    /// card that stands open takes it. A note it was said into is kept.
     pub(super) fn sends_what_was_said(&mut self) {
-        if self.writing_own() {
+        if self.plans.heard().is_some() {
+            self.keep_note();
+        } else if self.writing_own() {
             self.answer_question();
         } else if self.question_shown() {
             self.send_over_question();
@@ -234,9 +253,12 @@ impl Talk {
         }
     }
 
-    /// The field the keys write in: the row for words of one's own, or the
-    /// composer's; and where it is.
+    /// The field the keys write in: the note that is written, the row for
+    /// words of one's own, or the composer's; and where it is.
     pub fn field(&mut self) -> &mut Editor {
+        if let Some(note) = self.plans.body() {
+            return note;
+        }
         match self.asking.as_mut().filter(|a| a.writing).and_then(|a| a.own.get_mut(a.question)) {
             Some(own) => &mut own.words,
             None => &mut self.composer.editor,
@@ -244,7 +266,7 @@ impl Talk {
     }
 
     pub fn field_place(&self) -> Rect {
-        self.dock.field
+        self.note_place().unwrap_or(self.dock.field)
     }
 
     /// The words of one's own the field under the card shows: while the
@@ -297,7 +319,7 @@ impl Talk {
     /// is typed on as its card comes is for the composer, as it was, and so
     /// is what is typed to words of the field's own that stand there.
     pub fn over_question(&mut self) {
-        if self.question_shown() && !self.writing_own() && !self.held_back() && !self.on_its_way() && !self.under_the_press() && !self.field_taken() {
+        if self.question_shown() && !self.writes_apart() && !self.held_back() && !self.on_its_way() && !self.under_the_press() && !self.field_taken() {
             self.write_own();
         }
     }
@@ -414,7 +436,7 @@ impl Talk {
     pub fn would_answer(&self, key: &Key) -> bool {
         let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION);
         let its_own = matches!(key.code, RETURN | ENTER | SPACE | UP | DOWN) || key.characters.starts_with(|c: char| c.is_ascii_digit());
-        self.question_shown() && !self.held_back() && !self.writing_own() && !self.field_taken() && !key.composing && held == 0 && its_own
+        self.question_shown() && !self.held_back() && !self.writes_apart() && !self.field_taken() && !key.composing && held == 0 && its_own
     }
 
     /// A key while a question is shown; whether it took it. What it leaves

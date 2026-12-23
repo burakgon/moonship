@@ -319,7 +319,7 @@ impl Files {
         }
         let (start, end) = e.line_span();
         if end - start + 1 > line_notes::LINES {
-            return self.say("Choose at most 400 lines for a note.");
+            return self.say(line_notes::TOO_MANY);
         }
         let path = e.doc.path.clone();
         let here = |n: &Note| matches!(&n.at, At::File(at) if at.path == path && !at.changed && (at.start, at.end) == (start, end));

@@ -39,6 +39,8 @@ pub struct Action {
 pub const COPY: &str = "copy";
 /// write: its first lines, quoted in the field.
 pub const REPLY: &str = "reply";
+/// Of a plan that takes notes: the one deleted last is there again.
+const NOTE_BACK: &str = "note-back";
 
 /// How wide a button of a sign alone is, and the room between two.
 pub const SIGN: f64 = 28.;
@@ -81,6 +83,7 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
     match id {
         COPY => talk.copy_item(item),
         REPLY => talk.reply(item),
+        NOTE_BACK => talk.bring_note_back(),
         _ => super::takeback::press(talk, item, id),
     }
 }
@@ -146,7 +149,11 @@ impl super::Talks {
     pub fn message(&self, route: &Connection, terminal: u32, item: &str) -> Option<Message> {
         let talks = self.talks.borrow();
         let talk = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?;
-        message(&talk.conv, talk.conv.get(item)?)
+        let mut message = message(&talk.conv, talk.conv.get(item)?)?;
+        if talk.note_deleted(item) {
+            message.actions.push(Action { id: NOTE_BACK.into(), icon: Icon::Chat, words: None, tip: "Bring Back the Note".into() });
+        }
+        Some(message)
     }
 
     /// Does action `id` of message `item` of the chat of `terminal`, as a

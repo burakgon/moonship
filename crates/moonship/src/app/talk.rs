@@ -26,6 +26,8 @@ mod named;
 mod notices;
 mod drafts;
 pub(crate) mod panel;
+mod plan_lines;
+mod plan_notes;
 mod planning;
 mod question;
 mod reading;
@@ -57,6 +59,7 @@ use crate::app::{
     sidebar::{Bar, ChatLine, Shown},
     theme::Theme,
 };
+use crate::app::line_notes::card::Press;
 use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -171,6 +174,8 @@ pub enum Refused {
     Panel,
     /// An answer of one's own is being written on a question's card.
     OwnAnswer,
+    /// A note on a plan is, and cannot be kept as it is.
+    OwnNote,
     /// Not taken for another reason: the chat not ready, or its field as
     /// it was.
     Untaken,
@@ -181,6 +186,7 @@ impl Refused {
         match self {
             Refused::Panel => "Close the chat’s panel first, then send this again.",
             Refused::OwnAnswer => "Finish your answer in the chat first, then send this again.",
+            Refused::OwnNote => "Finish your note in the chat first, then send this again.",
             Refused::Untaken => "The chat did not take the words. Nothing was sent; send this again.",
         }
     }
@@ -326,6 +332,8 @@ impl Talks {
             let (chat, talk) = (bar.chat_of(t.terminal).is_some(), bar.talk_of(t.terminal).is_some());
             t.route.same(route) && !bar.closes(t.terminal) && !if t.followed { !chat } else { chat || !talk }
         }) {
+            // Its field takes the notes along that wait on a plan.
+            t.leave_plans();
             gone.push((t.route.clone(), t.terminal, t.session.clone().filter(|_| t.followed), t.let_go_of_asks()));
         }
         left_asks(&mut self.asks_left, gone);
@@ -436,6 +444,13 @@ impl Talks {
             talk.keep_asks();
             // What an earlier window sent and heard no answer to.
             talk.settle_sent();
+            // The notes on a plan: those another window wrote, and what
+            // becomes of those whose plan is asked about no more.
+            let (changed, next) = talk.follow_notes();
+            redraw |= changed && visible;
+            if let Some(next) = next {
+                view.waker().wake_after(next + Duration::from_millis(5));
+            }
             // A question in sight a moment after it was told goes once its
             // moment is over, and leaves what was written for it (0.30.2).
             if talk.lingering.is_some() {
@@ -546,6 +561,27 @@ impl Talks {
         self.held = None;
     }
 
+    /// The pointer moved, whatever takes that: a chat it is over no more
+    /// shows nothing under it, as the "+" beside a plan's line.
+    pub fn pointed(&mut self, view: View, route: &Connection, bar: &Bar, event: &Event) {
+        if let Event::Mouse(m) = event
+            && m.kind == MouseKind::Moved
+        {
+            let over = self.target(route, bar, Some((m.x, m.y))).map(|shown| shown.id);
+            self.left_by_pointer(view, over);
+        }
+    }
+
+    /// Nothing is lit in any chat but `over`.
+    fn left_by_pointer(&mut self, view: View, over: Option<u32>) {
+        for t in self.talks.get_mut().iter_mut().filter(|t| over != Some(t.terminal)) {
+            if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() | t.plans.over.take().is_some() {
+                view.tool_tip(None);
+                view.request_frame();
+            }
+        }
+    }
+
     /// Takes an event for a chat, if one is its; Some(Some(id)) asks the
     /// window to bring Pane `id` in front. `files` are those of the
     /// workspace in front, for "@".
@@ -556,12 +592,7 @@ impl Talks {
             Event::Drop { x, y, .. } => Some((*x, *y)),
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Command(_) | Event::Marked { .. } => None,
             Event::Focus(false) | Event::Left => {
-                for t in self.talks.get_mut() {
-                    if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() {
-                        view.tool_tip(None);
-                        view.request_frame();
-                    }
-                }
+                self.left_by_pointer(view, None);
                 return None;
             }
             _ => return None,
@@ -607,6 +638,13 @@ impl Talks {
                 if m.kind == MouseKind::Down {
                     talk.end_selecting();
                 }
+                // One beside the note that is written keeps it: at once where
+                // it is on the field or what is around it, as the rest of the
+                // chat stands where it is until the press is done.
+                if talk.note_mouse(m, scale) {
+                    view.request_frame();
+                    return Some(focus);
+                }
                 // The line over the field of a chat its plan stopped.
                 if talk.going_input(view, m) {
                     self.wants.append(&mut talk.wants);
@@ -644,7 +682,8 @@ impl Talks {
                         (Some(composer::Press::Field), _) => Pointer::Text,
                         (Some(_), _) => Pointer::Link,
                         (None, Some(Hit::Read(reading::Spot::Card))) => Pointer::Arrow,
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Jump | Hit::Read(_))) => Pointer::Link,
+                        (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });
@@ -667,6 +706,7 @@ impl Talks {
                             (_, Some(Hit::Read(reading::Spot::Title))) => Some("What this conversation holds; a double click renames it".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Rename))) => Some("Rename".to_owned()),
                             (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
+                            (_, Some(Hit::Plan(plan_notes::Spot::Line(..)))) => Some("Add a note".to_owned()),
                             (_, Some(Hit::Drawing(_, press))) => press.tip(),
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
@@ -696,6 +736,11 @@ impl Talks {
                     }
                     if talk.over != over {
                         talk.over = over;
+                        view.request_frame();
+                    }
+                    let lines = if in_dock { None } else { talk.plan_lines_at(&frame, m.x, m.y) };
+                    if talk.plans.over != lines {
+                        talk.plans.over = lines;
                         view.request_frame();
                     }
                     return Some(None);
@@ -755,21 +800,25 @@ impl Talks {
                         _ => return Some(None),
                     }
                 }
+                if m.kind == MouseKind::Up && m.button == 0 {
+                    talk.note_left();
+                }
             }
             Event::Scroll(s) => {
                 let step = if s.precise { 1. } else { 24. };
                 // Sideways, or with Shift, a wheel moves a wide table.
                 let dx = if s.modifiers & modifiers::SHIFT != 0 && s.dx == 0. { s.dy } else { s.dx };
                 let field = talk.field_place();
-                // One's own words scroll within their row only where they are
-                // more than it shows.
+                let in_field = if talk.writes_note() { talk.note_field_at(s.x, s.y) } else { field.contains(s.x, s.y) };
+                // One's own words, and those of a note, scroll in their place
+                // only where they are more than it shows.
                 if talk.panel_at(s.x, s.y) {
                     if let Some(open) = &mut talk.panel
                         && !open.panel.scroll(-s.dy * if s.precise { 1. } else { 24. })
                     {
                         return Some(None);
                     }
-                } else if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
+                } else if in_field && (!talk.writes_apart() || talk.field().overflows(field, scale)) {
                     talk.field().scroll(s.dy, s.precise, field, scale);
                 } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
                     talk.scroll_card(s.dy * step);
@@ -780,6 +829,9 @@ impl Talks {
                 } else {
                     talk.scroll(&frame, s.dy * step);
                     talk.older(&frame);
+                    // The sign beside a plan is at the line under the
+                    // pointer, which is another now.
+                    talk.plans.over = talk.plan_lines_at(&frame, s.x, s.y);
                 }
             }
             Event::Copy => {
@@ -796,7 +848,7 @@ impl Talks {
                     talk.selection = None;
                 }
                 Command::SelectAll => {
-                    let empty = if talk.writing_own() { talk.field().field.value.is_empty() } else { talk.composer.empty() };
+                    let empty = if talk.writes_apart() { talk.field().field.value.is_empty() } else { talk.composer.empty() };
                     if empty || talk.selection.is_some() {
                         talk.select_all();
                     } else {
@@ -832,7 +884,7 @@ impl Talks {
                     && matches!(k.code, 0x7e | 0x7d)
                     && k.modifiers & (modifiers::OPTION | modifiers::COMMAND | modifiers::CONTROL | modifiers::SHIFT) == modifiers::OPTION
                     && !k.composing
-                    && !talk.writing_own()
+                    && !talk.writes_apart()
                     && !talk.composer.text().contains('\n')
                     && !talk.moves_what_waits(k.code == 0x7e) =>
             {
@@ -856,7 +908,7 @@ impl Talks {
             }
             Event::Paste(text) => match view.pasteboard_files() {
                 // Files copied in the Finder go along, as dropped ones.
-                files if !files.is_empty() && !talk.writing_own() => talk.attach(&files),
+                files if !files.is_empty() && !talk.writes_apart() => talk.attach(&files),
                 _ => talk.paste(text),
             },
             Event::Marked { text, selected } if let Some(line) = talk.line_written() => {
@@ -1110,6 +1162,10 @@ impl Talks {
         }
         if talk.writing_own() {
             return Err(Refused::OwnAnswer);
+        }
+        // A note that is written on a plan waits with the others.
+        if !talk.keep_note() {
+            return Err(Refused::OwnNote);
         }
         let before = (talk.composer.text().len(), talk.composer.files.len());
         if chips::long_paste(&text) {

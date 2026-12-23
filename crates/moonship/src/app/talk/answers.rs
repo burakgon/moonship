@@ -152,11 +152,13 @@ impl Asking {
     }
 }
 
-/// Whether the field holds `words` already: as one of its paragraphs,
-/// whole, never as a part of other words ("no" is not in "I don't know").
+/// Whether the field holds `words` already: their paragraphs, whole and one
+/// after another, never as a part of other words ("no" is not in "I don't
+/// know").
 pub(super) fn holds(field: &str, words: &str) -> bool {
-    let words = words.trim();
-    !words.is_empty() && field.split("\n\n").any(|paragraph| paragraph.trim() == words)
+    let paragraphs = |text: &str| text.trim().split("\n\n").map(|paragraph| paragraph.trim().to_owned()).collect::<Vec<_>>();
+    let words = paragraphs(words);
+    words.iter().any(|paragraph| !paragraph.is_empty()) && paragraphs(field).windows(words.len()).any(|there| there == words)
 }
 
 impl Talk {
@@ -324,6 +326,13 @@ impl Talk {
     /// chat's field, after what stands there, and the field says so. What
     /// the field held and holds now, for them to be taken back out.
     pub(super) fn words_to_field(&mut self, words: &str) -> Option<(String, String)> {
+        let put = self.words_after(words)?;
+        self.composer.say(if self.composer.editing.is_some() { MOVED_LATER } else { MOVED }.to_owned());
+        Some(put)
+    }
+
+    /// The same, with nothing said of it.
+    pub(super) fn words_after(&mut self, words: &str) -> Option<(String, String)> {
         let words = words.trim();
         // Never twice: words the field holds already (put there before a
         // window ended) are not added again.
@@ -333,7 +342,6 @@ impl Talk {
         let before = self.own_text().to_owned();
         let after = if before.trim().is_empty() { words.to_owned() } else { format!("{}\n\n{words}", before.trim_end()) };
         self.set_own_text(&after);
-        self.composer.say(if self.composer.editing.is_some() { MOVED_LATER } else { MOVED }.to_owned());
         Some((before, after))
     }
 

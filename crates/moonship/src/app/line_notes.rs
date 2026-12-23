@@ -42,6 +42,7 @@ const INTRO: &str = "Please review these notes against the current files. The qu
 /// every client says, held to by the shared cases.
 const PLAN_INTRO: &str = "My notes on your plan. The quoted lines are the plan's.";
 pub const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
+pub const TOO_MANY: &str = "Choose at most 400 lines for a note.";
 pub const FULL: &str = "That is as many notes as a project keeps. Send or resolve some first.";
 pub const NEWER: &str = "A newer Moonship keeps the notes of this project. Write them there.";
 pub const UNREADABLE: &str = "The notes of this project could not be read, so nothing is written over them.";
@@ -340,15 +341,19 @@ impl Book {
         self.notes.iter().filter(|note| !note.resolved).count()
     }
 
-    /// Resolved ones past their number go, the oldest first.
+    /// Resolved ones past their number go, the oldest first; and of those on
+    /// plans the sent ones past theirs, which nobody resolves.
     fn trim(&mut self) {
-        let resolved = self.notes.iter().filter(|note| note.resolved).count();
-        if resolved > RESOLVED {
-            let mut old: Vec<(u64, u64)> = self.notes.iter().filter(|n| n.resolved).map(|n| (n.written, n.id)).collect();
-            old.sort_unstable();
-            let gone: Vec<u64> = old.iter().take(resolved - RESOLVED).map(|(_, id)| *id).collect();
-            self.notes.retain(|note| !gone.contains(&note.id));
-        }
+        let past = |notes: &mut Vec<Note>, most: usize, of: fn(&Note) -> bool| {
+            let mut old: Vec<(u64, u64)> = notes.iter().filter(|note| of(note)).map(|note| (note.written, note.id)).collect();
+            if old.len() > most {
+                old.sort_unstable();
+                old.truncate(old.len() - most);
+                notes.retain(|note| !old.contains(&(note.written, note.id)));
+            }
+        };
+        past(&mut self.notes, RESOLVED, |note| note.resolved);
+        past(&mut self.notes, MOST, |note| note.sent != 0 && matches!(note.at, At::Plan(_)));
         if self.drafts.len() > DRAFTS {
             self.drafts.drain(..self.drafts.len() - DRAFTS);
         }
@@ -1012,6 +1017,14 @@ pub fn with_answer<'a>(notes: impl IntoIterator<Item = &'a Note>, words: &str) -
     Ok(out)
 }
 
+/// The words of `notes` on a plan as they stand in a chat's field, for an
+/// agent that asks about it no more: each with its lines, in their order.
+pub fn as_words(notes: &[Note]) -> String {
+    let mut notes: Vec<&Note> = notes.iter().collect();
+    notes.sort_by_key(|note| note.span());
+    notes.iter().map(|note| note.told()).collect::<Vec<_>>().join("\n\n")
+}
+
 /// Whether `words`, those of an answer to a plan, have `note` among them:
 /// it went with that answer, whichever window or device gave it.
 pub fn went_with(note: &Note, words: &str) -> bool {
@@ -1116,6 +1129,26 @@ mod tests {
         let room = crate::consult::QUESTION - 512 - with_answer([&plan_note(&["- One"], 2, "")], "").unwrap().len();
         assert!(with_answer([&plan_note(&["- One"], 2, &"a".repeat(room))], &"b".repeat(99_999)).is_ok());
         assert_eq!(with_answer([&plan_note(&["- One"], 2, &"a".repeat(room + 1))], ""), Err(TOO_LONG));
+    }
+
+    #[test]
+    fn notes_on_a_plan_stand_in_a_field_by_their_lines_and_as_they_were_written() {
+        let notes = [plan_note(&["- Two", "- Three"], 3, "Both?"), plan_note(&["- One"], 2, "Why?\n\nNow?")];
+        assert_eq!(as_words(&notes), "Line 3\n> - One\nWhy?\n\nNow?\n\nLines 4–5\n> - Two\n> - Three\nBoth?");
+        assert_eq!(as_words(&[]), "");
+    }
+
+    /// The notes sent with answers stay under their plans, where nobody
+    /// resolves them: so many, the newest, and every one that waits.
+    #[test]
+    fn of_the_notes_sent_with_answers_the_oldest_go() {
+        let at = |n: u64, sent: u64| Note { id: n, written: n, sent, ..plan_note(&["- One"], 2, "Why?") };
+        let mut book = Book { notes: (1..=MOST as u64 + 3).map(|n| at(n, if n == 2 { 0 } else { 9 })).collect(), ..Book::default() };
+        // Those on a file go as they are resolved, and not for having gone.
+        book.notes.push(Note { sent: 9, ..file_note(1, "Here") });
+        book.trim();
+        assert_eq!(book.notes.len(), MOST + 2);
+        assert_eq!(book.notes.iter().take(2).map(|note| note.id).collect::<Vec<_>>(), [2, 4]);
     }
 
     #[test]

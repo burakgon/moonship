@@ -21,6 +21,7 @@ use crate::app::{
 use crate::chat::diff;
 use crate::chat::js::J;
 use desktop::window::{Key, modifiers};
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 /// The codes of the keys a card reads.
@@ -41,6 +42,9 @@ pub const GUARD: Duration = Duration::from_millis(1500);
 const PAUSE: Duration = Duration::from_millis(700);
 /// What the field says of words written before a card, sent while it asks.
 const WAITS: &str = "It waits its turn: it goes once the question above is answered.";
+/// The row over an approval's buttons that says how many notes go along: how
+/// far under its title, and how high.
+const GOES: (f64, f64) = (6., 20.);
 /// How soon after an answer given here the next card is the one awaited;
 /// and how long what a card shows takes no press once it came: a double
 /// click is for the question it began on, and a press just as a card comes is
@@ -128,6 +132,8 @@ pub struct Approval {
     /// The place it asks about, beside the title, or in lines under it.
     beside: String,
     under: Vec<String>,
+    /// How many notes on its plan go with any answer, in words.
+    goes: Option<String>,
     pub code: Vec<String>,
     /// It came cut, and the rest is on its way; what the agent says of
     /// having given only part.
@@ -213,11 +219,12 @@ impl Approval {
         };
         let why = if ask.str("why").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("why")), Style::Entry, inner) };
         let partial = if ask.str("partial").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("partial")), Style::Entry, inner) };
+        let goes = ask.j.num("notes").map(|notes| if notes == 1. { "1 note goes with your answer".to_owned() } else { format!("{notes} notes go with your answer") });
         let rows = allow_rows(ask, inner);
         let names = choices_of(ask);
-        let lines = |n: &usize| names.get(*n).map_or(1, |(_, name, _, no)| name_lines(&if *no { no_name(ask, name) } else { name.clone() }, inner).len());
+        let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
-        Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall }
+        Approval { title, beside, under, goes, code, cut: ask.j.flag("cut"), partial, diff, why, rows, tall }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -228,7 +235,8 @@ impl Approval {
 
     /// How far down the card its command's box begins, in points.
     fn code_at(&self) -> f64 {
-        15. + 20. * self.title.len() as f64 + if self.under.is_empty() { 0. } else { 2. + 18. * self.under.len() as f64 } + 11.
+        let goes = self.goes.as_ref().map_or(0., |_| GOES.0 + GOES.1);
+        15. + 20. * self.title.len() as f64 + if self.under.is_empty() { 0. } else { 2. + 18. * self.under.len() as f64 } + goes + 11.
     }
 
     /// How high it is with `shown` rows of its command in sight, in points.
@@ -348,9 +356,10 @@ impl Talk {
     }
 
     /// An answer was not taken. A question was not answered then, and has all
-    /// that was chosen and written for it. The words that went with an
-    /// approval's no are in the field again: its no still, where it stands.
-    pub(super) fn refused(&mut self, request: &J, why: String) {
+    /// that was chosen and written for it. The words of the field that went
+    /// with an approval's no (`words`) are in it again: its no still, where it
+    /// stands.
+    pub(super) fn refused(&mut self, request: &J, words: Option<&str>, why: String) {
         self.answer_sent = None;
         let ask = request.str("ask").unwrap_or_default();
         if request.get("answers").is_some() {
@@ -358,7 +367,7 @@ impl Talk {
         }
         self.composer.warning = Some(why);
         // Never dropped: after what stands in the field, if anything.
-        let Some(words) = request.str("words") else { return };
+        let Some(words) = words else { return };
         let its_own = self.asking.as_ref().is_some_and(|a| a.ask == ask);
         if !its_own {
             self.no_answer();
@@ -393,15 +402,25 @@ impl Talk {
         self.open_ask().is_some_and(|a| a.str("of") == "choose")
     }
 
+    /// The card as it is shown: with notes that wait on its plan, how many go
+    /// along and by which answer.
+    fn ask_shown(&self) -> Option<Cow<'_, super::model::Item>> {
+        let ask = self.open_ask()?;
+        Some(match self.notes_with(ask) {
+            0 => Cow::Borrowed(ask),
+            notes => Cow::Owned(super::plan_notes::with_notes(ask, notes)),
+        })
+    }
+
     /// How high the card is, uncut, in points; none without one.
     pub fn card_natural(&self, width: f64, scale: f64) -> f64 {
-        self.open_ask().map_or(0., |ask| card_height(ask, self.asking.as_ref(), width, scale, None))
+        self.ask_shown().map_or(0., |ask| card_height(&ask, self.asking.as_ref(), width, scale, None))
     }
 
     /// The approval the card asks, laid out as last measured.
     pub fn approval(&self) -> Option<Approval> {
         let width = self.card_width.get();
-        self.open_ask().filter(|a| a.str("of") == "allow").map(|ask| Approval::of(ask, width))
+        self.ask_shown().filter(|a| a.str("of") == "allow").map(|ask| Approval::of(&ask, width))
     }
 
     /// Scrolls the card: an approval's command in its box, or what is cut of
@@ -434,7 +453,7 @@ impl Talk {
 
     /// How high the cards over the composer are, in points.
     pub fn cards_height(&self, width: f64, scale: f64) -> f64 {
-        self.open_ask().map_or(0., |ask| card_height(ask, self.asking.as_ref(), width, scale, self.code_room.get()) + 8.)
+        self.ask_shown().map_or(0., |ask| card_height(&ask, self.asking.as_ref(), width, scale, self.code_room.get()) + 8.)
     }
 
     /// Whether what stands in the field is a message of its own and no answer
@@ -447,9 +466,11 @@ impl Talk {
     }
 
     /// Answers an approval with one of its choices. With a no go the words
-    /// begun under it, as what to do instead; a yes leaves them there.
+    /// begun under it, as what to do instead; a yes leaves them there. The
+    /// notes on a plan go with either, before those: with one that is written
+    /// still, and with nothing where that cannot be.
     pub fn allow(&mut self, choice: &str) {
-        let Some((ask, trust)) = self.open_ask().map(|a| (a.id.clone(), of_trust(a))) else { return };
+        let Some((ask, plan, trust)) = self.open_ask().map(|a| (a.id.clone(), a.str("plan").to_owned(), of_trust(a))) else { return };
         if choice == TERMINAL {
             return self.wants.push(Want::Terminal(self.terminal));
         }
@@ -459,9 +480,19 @@ impl Talk {
         // What is written for the agent itself is no part of such an answer.
         let no = !trust && !self.a_message() && self.choices().iter().any(|c| c.0 == choice && c.3);
         let words = if no { self.composer.text().trim().to_owned() } else { String::new() };
+        if !self.keep_note() {
+            return;
+        }
+        let with_notes = match self.answer_words(&plan, &words) {
+            Ok(words) => words,
+            Err(why) => {
+                self.composer.warning = Some(why.to_owned());
+                return;
+            }
+        };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
-        if !words.is_empty() {
-            request.set("words", words.as_str());
+        if !with_notes.is_empty() {
+            request.set("words", with_notes);
         }
         self.answer_sent = Some(Instant::now());
         let key = self.ask(request);
@@ -472,9 +503,10 @@ impl Talk {
         }
     }
 
-    /// The approval's own answers: the main one, the standing ones, the no.
+    /// The approval's own answers, as its card has them: the main one, the
+    /// standing ones, the no.
     fn choices(&self) -> Vec<(String, String, bool, bool)> {
-        self.open_ask().map(choices_of).unwrap_or_default()
+        self.ask_shown().map(|ask| choices_of(&ask)).unwrap_or_default()
     }
 
     /// Whether the card has a "no" that words can go with: what only its
@@ -598,7 +630,9 @@ impl Talk {
             // ⌥⌘Return gives the standing answer: "Always allow …".
             if enter && sending::primary(key) && (held & modifiers::OPTION != 0 || !self.allow_key_sends()) {
                 if !self.held_back() && !key.repeat && !self.unseen() {
-                    let choices = self.choices();
+                    // With notes on a plan the no is the main answer, and the
+                    // yes no standing one for it.
+                    let choices = if held & modifiers::OPTION != 0 { choices_of(&ask) } else { self.choices() };
                     let pick = if held & modifiers::OPTION != 0 {
                         choices.iter().find(|c| !c.2 && !c.3)
                     } else {
@@ -648,7 +682,7 @@ impl Talk {
         let mut y = foot;
         self.card_rect = None;
         let hover = self.card_hover.clone();
-        if let Some(ask) = self.open_ask().cloned() {
+        if let Some(ask) = self.ask_shown().map(Cow::into_owned) {
             let allow = ask.str("of") == "allow";
             let natural = card_height(&ask, self.asking.as_ref(), width, scale, self.code_room.get());
             self.card_full = natural;
@@ -714,6 +748,12 @@ impl Talk {
                         p.text(Rect { y: at + px(18. * k as f64), height: px(18.), ..line(0, 18.) }, words, Style::Message, Align::Start, c.tertiary);
                     }
                     at += px(18. * a.under.len() as f64);
+                }
+                if let Some(goes) = &a.goes {
+                    let row = Rect { x: inner.x + px(1.), y: at + px(GOES.0), width: px(12.), height: px(GOES.1) };
+                    p.sized(row, Icon::Chat, 12., c.secondary);
+                    p.text(Rect { x: inner.x + px(22.), width: inner.width - px(22.), ..row }, goes, Style::Message, Align::Start, c.secondary);
+                    at += px(GOES.0 + GOES.1);
                 }
                 if rows > 0 {
                     let pre = Rect { x: inner.x, y: at + px(11.), width: inner.width, height: px(20. + ROW * shown as f64) };
@@ -781,24 +821,25 @@ impl Talk {
                 // The buttons at the foot, side by side: the main one first,
                 // the no last; when they do not go on one row, the main one
                 // and the no, and the others under them.
-                let choices = self.choices();
+                let choices = choices_of(&ask);
                 let mut top = f64::from(card.height) / scale - 14. - a.buttons();
                 let wrapped = a.rows.len() > 1;
-                let no = |n: &usize| choices.get(*n).is_some_and(|c| c.3);
+                let no = |n: &usize| choices.get(*n).is_some_and(|c| c.3 && !c.2);
                 for (ns, tall) in a.rows.iter().zip(&a.tall) {
                     let row = Rect { x: inner.x, y: card.y + px(top), width: inner.width, height: px(*tall) };
                     top += tall + 8.;
                     let mut x = row.x;
                     let order: Vec<usize> = if wrapped { ns.clone() } else { ns.iter().filter(|n| !no(n)).chain(ns.iter().filter(|n| no(n))).copied().collect() };
                     for n in order {
-                        let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
-                        let (name, key) = if is_no { (no_name(&ask, &name), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
+                        let Some(choice) = choices.get(n) else { continue };
+                        let ((name, key), id, main) = (said_on(&ask, choice), choice.0.clone(), choice.2);
                         let w = px(button_width(&name, key, main)).min(row.width);
                         let b = Rect { x, width: w, ..row };
-                        // It has no key while that sends what is written: the
-                        // button keeps its place, and says nothing untrue.
-                        // Nor where there is no room for more than its name.
-                        let key = if self.allow_key_sends() || button_width(&name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
+                        // It has no key while that sends what is written, or
+                        // keeps a note: the button keeps its place, and says
+                        // nothing untrue. Nor where there is no room for more
+                        // than its name.
+                        let key = if self.allow_key_sends() || self.writes_note() || button_width(&name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
                         button(p, t, b, &name, key, if main { Kind::Main } else { Kind::Plain }, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
                         let pressed = seen(b);
                         if pressed.height > 0 {
@@ -847,6 +888,16 @@ impl Talk {
             let (top, shown, seen) = state.map_or((0., 0, false), |s| (s.code_top, s.code_shown, s.seen_end));
             let _ = writeln!(out, "talk-code {} 0 0 0 0 rows {} shown {shown} top {} seen {seen} title {} | {}", ask.id, a.code.len(), top.round(), a.title.join("⏎"), a.code.join("⏎"));
         }
+        // An approval's answers as they are named; with notes on its plan,
+        // how many go along.
+        if let Some(ask) = self.ask_shown().filter(|ask| ask.str("of") == "allow") {
+            if let Some(goes) = self.approval().and_then(|approval| approval.goes) {
+                let _ = writeln!(out, "talk-goes {} 0 0 0 0 {goes}", ask.id);
+            }
+            for choice in choices_of(&ask) {
+                let _ = writeln!(out, "talk-choice {} 0 0 0 0 {}{}", choice.0, said_on(&ask, &choice).0, if choice.2 { " (main)" } else { "" });
+            }
+        }
         if let Some(r) = self.card_rect {
             let cut = self.card_cap.get().map_or(0., |cap| self.card_full - cap);
             let _ = writeln!(out, "talk-card card {} {} {} {} cut {} scrolled {}", r.x, r.y, r.width, r.height, cut.round(), self.card_scroll.round());
@@ -874,6 +925,12 @@ pub fn of_trust(ask: &super::model::Item) -> bool {
 fn no_name(ask: &super::model::Item, name: &str) -> String {
     let name = name.trim_end_matches('…');
     if of_trust(ask) { name.to_owned() } else { format!("{name}…") }
+}
+
+/// What the button of one of its answers says, and the key it names. A no
+/// that is the main one, with notes on a plan, has its words already.
+fn said_on(ask: &super::model::Item, (_, name, main, no): &(String, String, bool, bool)) -> (String, &'static str) {
+    if *no && !main { (no_name(ask, name), "") } else { (name.clone(), if *main { ALLOW_KEY } else { "" }) }
 }
 
 /// How high a card is for a column `width` points wide, with room for
@@ -907,8 +964,8 @@ pub(super) fn choices_of(ask: &super::model::Item) -> Vec<(String, String, bool,
 fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
     let choices = choices_of(ask);
     let wide = |n: usize| {
-        let (_, name, main, no) = &choices[n];
-        if *no { button_width(&no_name(ask, name), "", false) } else { button_width(name, if *main { ALLOW_KEY } else { "" }, *main) }
+        let (name, key) = said_on(ask, &choices[n]);
+        button_width(&name, key, choices[n].2)
     };
     let ends: Vec<usize> = (0..choices.len()).filter(|n| choices[*n].2 || choices[*n].3).collect();
     let others: Vec<usize> = (0..choices.len()).filter(|n| !ends.contains(n)).collect();

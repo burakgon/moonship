@@ -295,8 +295,8 @@ impl Talk {
         let ways = (self.can("steer") && self.composer.editing.is_none() && !fresh && !super::panels::runs(&self.composer, &self.conv.state)).then_some(if adds { ["Send Now", "Queue"] } else { ["Queue", "Send Now"] });
         // The field shows the caret where the keys write in it: one's own
         // answer takes them once it is written in, or is the row the arrows
-        // are at.
-        let caret_here = !own || self.own_has_keys();
+        // are at; and a note that is written has them.
+        let caret_here = !self.writes_note() && (!own || self.own_has_keys());
         let shown = Shown {
             thumbs,
             fresh,
@@ -531,9 +531,14 @@ impl Talk {
             }
             "answer" => {
                 match error {
-                    Some(error) => self.refused(request, error),
+                    // Of the words that went with it the field's own come
+                    // back; the notes of a plan never left their lines.
+                    Some(error) => self.refused(request, given.as_ref().and_then(|given| given.str("text")), error),
                     // Taken: nothing of it is needed any more.
-                    None => self.answering.retain(|a| request.str("ask") != Some(a.ask.as_str())),
+                    None => {
+                        self.answering.retain(|a| request.str("ask") != Some(a.ask.as_str()));
+                        self.notes_went(request.str("words").unwrap_or_default());
+                    }
                 }
                 true
             }
@@ -1155,8 +1160,12 @@ impl Talk {
         true
     }
 
-    /// A key for the composer; whether it took it.
+    /// A key for the composer, or the note that is written; whether it took
+    /// it.
     pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
+        if self.note_key(view, key, scale) {
+            return true;
+        }
         // What an open panel takes answers no approval: Esc puts the panel
         // away, and Return is for its line or its row. ⌘Return allows all the
         // same, and a question stands in the panel's place.
@@ -1303,6 +1312,9 @@ impl Talk {
 
     /// Words typed or pasted in the field.
     pub fn insert(&mut self, text: &str) {
+        if self.note_insert(text) {
+            return;
+        }
         let question = self.question_shown();
         if let Some(open) = self.panel.as_mut().filter(|_| !question) {
             let reply = open.panel.text(text);
@@ -1326,7 +1338,7 @@ impl Talk {
     /// Words pasted: a long text is a file of its own over the field, where
     /// the agent takes files.
     pub fn paste(&mut self, text: &str) {
-        if !self.helper() && !self.writing_own() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
+        if !self.helper() && !self.writes_apart() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
             return;
@@ -1525,6 +1537,7 @@ impl Talk {
     /// field is that one's, as kept for it (0.30.2). Words written for the
     /// one before are never lost with it: put aside, or here.
     pub fn conversation_changed(&mut self) {
+        self.leave_plans();
         let mut next = Composer::new(self.session.as_deref());
         next.project = self.composer.project.clone();
         next.return_waits = self.composer.return_waits;
@@ -1577,6 +1590,7 @@ impl Talk {
     /// Opens a panel over the field in place of the one open, if any;
     /// `of` names it, for the control channel and for whether it is open.
     pub fn open_panel(&mut self, of: &'static str, mut panel: Box<dyn Panel>) {
+        self.keep_note();
         panel.state(&self.conv.state);
         panel.follows(&self.conv);
         self.composer.menu = None;

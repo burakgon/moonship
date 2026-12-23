@@ -10,6 +10,7 @@ use crate::chat::diff;
 use crate::settings::Steps;
 use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
+use super::plan_lines::{self, Room, Strip};
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::{Size, Style}, icons::Icon};
 use std::collections::{HashMap, HashSet};
@@ -466,11 +467,27 @@ pub struct Opened {
     /// The diagrams of each item that show as text, by where each was
     /// written in it.
     pub texts: HashMap<String, HashSet<usize>>,
+    /// The plans whose lines take notes or have some, by their text's id.
+    pub noted: HashMap<String, Noted>,
     pub shows: Steps,
     pub rev: u64,
 }
 
+/// What a plan is laid out with for the notes on its lines: whether it still
+/// waits for an answer, and the room each of their cards takes.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Noted {
+    pub waits: bool,
+    pub rooms: Vec<Room>,
+}
+
 impl Opened {
+    /// Whether the agent waits for an answer to the plan `id`: all of it is
+    /// in sight then.
+    fn waits(&self, id: &str) -> bool {
+        self.noted.get(id).is_some_and(|noted| noted.waits)
+    }
+
     /// Which diagrams of an item show as text.
     fn texts_of(&self, id: &str) -> &HashSet<usize> {
         static NONE: std::sync::LazyLock<HashSet<usize>> = std::sync::LazyLock::new(HashSet::new);
@@ -503,12 +520,58 @@ type Kept = (u64, (i64, Size), Rc<Laid>);
 pub struct Cache {
     /// By item and part; or only how high it is, far from the view.
     laid: HashMap<(String, u8), Kept>,
+    /// Plans with room under their lines, by their text's id, and what each
+    /// was made of.
+    noted: HashMap<String, Spread>,
     /// Whether pictures sent can be read here, to be shown as themselves.
     pub thumbs: bool,
 }
 
+/// A plan as it is laid out alone, with where its lines are then, and the
+/// same with room under them.
+#[derive(Debug)]
+struct Spread {
+    alone: Rc<Laid>,
+    strips: Vec<Strip>,
+    rooms: Vec<Room>,
+    laid: Rc<Laid>,
+}
+
 impl Cache {
     fn get(&mut self, item: &Item, part: u8, how: Lay, opened: &Opened) -> Rc<Laid> {
+        match opened.noted.get(&item.id) {
+            Some(noted) if part == 0 => self.spread(item, how, opened, &noted.rooms),
+            _ => {
+                self.noted.remove(&item.id);
+                self.alone(item, part, how, opened)
+            }
+        }
+    }
+
+    /// A plan with `rooms` under its lines: laid out once, and apart again
+    /// only as the room changes, as with each row a note grows by.
+    fn spread(&mut self, item: &Item, how: Lay, opened: &Opened, rooms: &[Room]) -> Rc<Laid> {
+        let mut alone = self.alone(item, 0, how, opened);
+        if alone.stub {
+            // It was far from the view before it had any.
+            self.laid.remove(&(item.id.clone(), 0));
+            alone = self.alone(item, 0, how, opened);
+        }
+        let before = self.noted.remove(&item.id).filter(|before| Rc::ptr_eq(&before.alone, &alone));
+        let spread = match before {
+            Some(before) if before.rooms == rooms => before,
+            before => {
+                let strips = before.map_or_else(|| plan_lines::strips(&alone, item.str("text")), |before| before.strips);
+                let laid = Rc::new(plan_lines::with_rooms(&alone, &strips, rooms));
+                Spread { alone, strips, rooms: rooms.to_vec(), laid }
+            }
+        };
+        let laid = spread.laid.clone();
+        self.noted.insert(item.id.clone(), spread);
+        laid
+    }
+
+    fn alone(&mut self, item: &Item, part: u8, how: Lay, opened: &Opened) -> Rc<Laid> {
         let key = (item.id.clone(), part);
         let (w, texts) = (laid_for(how), opened.texts_of(&item.id));
         if let Some((rev, at, laid)) = self.laid.get(&key)
@@ -538,6 +601,9 @@ impl Cache {
 
     /// Lets go of a row's words, keeping how high and wide they are.
     pub fn far(&mut self, id: &str, part: u8) -> Option<Rc<Laid>> {
+        if part == 0 && self.noted.contains_key(id) {
+            return None;
+        }
         let (_, _, laid) = self.laid.get_mut(&(id.to_owned(), part))?;
         if laid.stub {
             return None;
@@ -551,6 +617,7 @@ impl Cache {
         if self.laid.len() > used.len() * 2 + 64 {
             self.laid.retain(|key, _| used.contains(key));
         }
+        self.noted.retain(|id, _| used.contains(&(id.clone(), 0)));
     }
 }
 
@@ -786,7 +853,7 @@ impl<'a> Builder<'a> {
                     let shown = match item.kind.as_str() {
                         "user" => true,
                         "ask" => decided(item),
-                        "text" => Some(k) == last || answers.contains(&k),
+                        "text" => Some(k) == last || answers.contains(&k) || self.opened.waits(&item.id),
                         "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
@@ -1085,7 +1152,7 @@ impl<'a> Builder<'a> {
                 let room = width - indent;
                 let laid = self.laid(item, 0, Lay::Markdown(room));
                 // A long answer before the newest folds, with Show All.
-                let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str());
+                let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id);
                 let whole = self.opened.whole.contains(&item.id);
                 let height = if long && !whole { FOLDED_TEXT } else { laid.height };
                 self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);
@@ -1698,6 +1765,34 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
+    }
+
+    /// A plan the agent waits for an answer to is read whole where it stands:
+    /// it does not fold, and its turn leaves it in sight.
+    #[test]
+    fn a_plan_that_waits_for_its_answer_is_in_sight_whole() {
+        let steps = (1..90).map(|n| format!("{n}. Do it")).collect::<Vec<_>>().join("\\n");
+        let c = conversation(&[&format!(
+            r#"{{"n":1,"set":[{{"id":"u","kind":"user","at":1,"text":"Go","state":"sent"}},{{"id":"t","kind":"turn","at":2,"began":0,"ms":72000,"end":"done"}},{{"id":"s","kind":"step","turn":"t","at":2.5,"verb":"read","title":"Read","what":"a.rs","state":"done"}},{{"id":"p","kind":"text","turn":"t","at":3,"plan":true,"text":"{steps}"}},{{"id":"x","kind":"text","turn":"t","at":4,"text":"Done."}}]}}"#
+        )]);
+        let mut opened = Opened::default();
+        assert_eq!(kinds(&build(&c, &mut Cache::default(), &opened, 600., 0.)), ["bubble", "fold Worked for 1 m 12 s · 1 step", "text", "foot"]);
+        opened.noted.insert("p".into(), Noted { waits: true, rooms: vec![] });
+        let mut cache = Cache::default();
+        let waits = build(&c, &mut cache, &opened, 600., 0.);
+        let plan = |built: &Built| built.rows.iter().find(|row| row.id == "p").map(|row| (row.height, super::super::view::laid_of(row).unwrap().height)).unwrap();
+        let whole = plan(&waits);
+        assert!(whole.0 > LONG_TEXT && whole.0 == whole.1, "{whole:?}");
+        // The card of a note takes its room and gives it back.
+        opened.noted.insert("p".into(), Noted { waits: true, rooms: vec![Room { id: 1, under: 3, height: 60. }] });
+        assert_eq!(plan(&build(&c, &mut cache, &opened, 600., 0.)), (whole.0 + 60., whole.1 + 60.));
+        opened.noted.insert("p".into(), Noted { waits: true, rooms: vec![] });
+        assert_eq!(plan(&build(&c, &mut cache, &opened, 600., 0.)), whole);
+        // Answered it folds as any long answer does, with the notes it has.
+        opened.noted.insert("p".into(), Noted { waits: false, rooms: vec![Room { id: 1, under: 3, height: 60. }] });
+        opened.toggle(&Act::Turn("t".into()));
+        let folded = plan(&build(&c, &mut cache, &opened, 600., 0.));
+        assert_eq!(folded, (FOLDED_TEXT, whole.1 + 60.));
     }
 
     #[test]

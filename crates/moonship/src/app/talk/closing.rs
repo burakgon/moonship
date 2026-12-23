@@ -1,8 +1,9 @@
 //! What is written in a chat as its tab closes and was never sent. The words
-//! of its field, and those under a question nobody took an answer to, go into
-//! the project's drafts, as ⌘S puts them there, and out of them again should
-//! the tab come back. Until it closed for good its field has them too, as
-//! kept on the disk: a window that is lost meanwhile loses nothing.
+//! of its field, those under a question nobody took an answer to, and the
+//! notes that wait on a plan go into the project's drafts, as ⌘S puts them
+//! there, and out of them again should the tab come back. Until it closed for
+//! good the chat has them too, as kept on the disk: a window that is lost
+//! meanwhile loses nothing.
 use super::answers::kept_under_asks;
 use super::chips::{Parked, says_nothing};
 use super::composer::Composer;
@@ -96,8 +97,17 @@ fn drafts(composer: &Composer, under_asks: Vec<String>) -> Vec<J> {
 
 impl Talk {
     fn written(&self) -> Vec<J> {
-        drafts(&self.composer, self.written_under_asks())
+        let mut words = self.written_under_asks();
+        words.extend(self.notes_written());
+        drafts(&self.composer, words)
     }
+}
+
+/// The same of a chat this window has not opened, as an earlier one kept it.
+fn written_there(route: &Connection, name: &str, composer: &Composer) -> Vec<J> {
+    let mut words = kept_under_asks(composer);
+    words.extend(super::plan_notes::written_in(route.name(), name));
+    drafts(composer, words)
 }
 
 impl Talks {
@@ -111,10 +121,7 @@ impl Talks {
             let name = bar.chat_of(id).or_else(|| bar.talk_of(id))?;
             let drafts = match talks.iter().find(|t| t.terminal == id && t.route.same(route)) {
                 Some(talk) => talk.written(),
-                None => {
-                    let composer = Composer::new(Some(name));
-                    drafts(&composer, kept_under_asks(&composer))
-                }
+                None => written_there(route, name, &Composer::new(Some(name))),
             };
             let project = into(id).map(|root| super::drafts_of(route, bar, &root));
             (!drafts.is_empty()).then(|| Written { terminal: id, name: name.to_owned(), project, drafts, aside: Vec::new() })
@@ -130,14 +137,16 @@ impl Talks {
                     talk.composer.clear();
                     talk.composer.keep();
                     talk.forget_asks();
+                    talk.forget_notes();
                 }
                 continue;
             }
             let mut composer = Composer::new(Some(&gone.name));
-            if gone.is_all(drafts(&composer, kept_under_asks(&composer))) {
+            if gone.is_all(written_there(route, &gone.name, &composer)) {
                 composer.clear();
                 composer.keep();
                 composer.asks_path().map(std::fs::remove_file);
+                super::plan_notes::forget_in(route.name(), &gone.name);
             }
         }
     }

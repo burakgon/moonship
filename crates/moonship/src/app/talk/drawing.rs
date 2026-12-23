@@ -311,6 +311,11 @@ impl Drawn {
         Drawn { one: one.clone(), width: list.width * by, height: list.height * by, base, end }
     }
 
+    /// Whether it stands on lines of its own, and not among words.
+    pub fn alone(&self) -> bool {
+        self.base.is_none()
+    }
+
     /// How far it reaches over and under a line of words so high.
     pub fn beyond(&self, style: Style, line: f64) -> (f64, f64) {
         let Some(base) = self.base else { return (0., self.height - line) };

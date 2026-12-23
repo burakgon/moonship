@@ -135,6 +135,9 @@ pub struct Laid {
     pub stub: bool,
     /// Its diagrams and formulas, where they are drawn.
     pub drawings: drawing::Set,
+    /// Of a plan that has notes or takes them, where its lines are and the
+    /// room under them.
+    pub plan: Option<Box<super::plan_lines::Lines>>,
 }
 
 impl Laid {

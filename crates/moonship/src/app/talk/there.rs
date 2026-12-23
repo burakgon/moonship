@@ -92,6 +92,7 @@ impl Talk {
     /// What stands in the field stands in that of the conversation shown
     /// now, unless something is kept for that one: each stays its own then.
     fn goes_over(&mut self) {
+        self.leave_plans();
         if !self.composer.goes_to(self.session.as_deref()) {
             self.conversation_changed();
         }

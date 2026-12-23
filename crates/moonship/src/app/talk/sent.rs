@@ -185,7 +185,7 @@ impl Talk {
         let text = sent.draft.str("text").unwrap_or_default();
         let not_sent = not_sent(why);
         match (&sent.ask, sent.what.as_str()) {
-            (Some(ask), _) => self.refused(&J::obj().with("ask", ask.as_str()).with("words", text), not_sent),
+            (Some(ask), _) => self.refused(&J::obj().with("ask", ask.as_str()), Some(text), not_sent),
             (None, "shell") => {
                 let did_not_run = format!("“{}” did not run: {why}", text.trim());
                 super::panels::shell_refused(self, Some(sent.draft), Some(String::new()));
