@@ -821,20 +821,23 @@ impl Talk {
         streams || place.is_some()
     }
 
-    /// An answer that names pictures' files shows them (0.31): looked at
-    /// once for each of its texts, as its program has them on this computer.
+    /// An answer that names pictures' files shows them (0.31), and so does a
+    /// command that saved some of Moonship's browser (0.39): looked at once
+    /// for each of its texts, as its program has them on this computer.
     fn name_pictures(&mut self, mut item: J) -> J {
         // An answer, or what a tool of the agent's said it saved (a
         // screenshot): not a command's output, which may list many.
         let field = match (item.str("kind"), item.str("verb")) {
             (Some("text"), _) if !item.flag("open") => "text",
             (Some("step"), Some("tool")) if item.str("state") != Some("doing") => "out",
+            (Some("step"), Some("run")) if item.str("state") == Some("done") => "what",
             _ => return item,
         };
         if item.get("pictures").is_some() {
             return item;
         }
-        let (Some(id), Some(text)) = (item.str("id").map(str::to_owned), item.str(field).filter(|text| text.contains('/')).map(str::to_owned)) else { return item };
+        let names = |text: &&str| if field == "what" { text.contains("moonship") } else { text.contains('/') };
+        let (Some(id), Some(text)) = (item.str("id").map(str::to_owned), item.str(field).filter(names).map(str::to_owned)) else { return item };
         let mark: [u8; 8] = crate::sys::sha256(text.as_bytes())[..8].try_into().unwrap_or_default();
         if let Some((known, got)) = self.named.get(&id)
             && *known == mark
@@ -845,9 +848,21 @@ impl Talk {
             }
             return item;
         }
-        let home = std::env::var("HOME").ok();
-        let paths = pictures::named_in(&text, self.head.str("folder").unwrap_or_default(), home.as_deref());
-        pictures::files(&mut item, &paths);
+        let folder = self.head.str("folder").unwrap_or_default();
+        if field == "what" {
+            let paths: Vec<_> = super::ran::left(&item, item.str(super::ran::HERE), folder).into_iter().filter(|left| !left.clip).map(|left| left.path).collect();
+            if paths.is_empty() {
+                return item;
+            }
+            // Written as it ran, which nobody knows of one read later that
+            // tells no time.
+            let Some(ended) = item.num(super::ran::ENDED).or_else(|| self.ran.now()) else { return item };
+            let from = ended - item.num("ms").unwrap_or(10.0 * 60_000.0) - 2000.0;
+            pictures::files_of(&mut item, &paths, Some((from, ended + 2000.0)));
+        } else {
+            let home = std::env::var("HOME").ok();
+            pictures::files(&mut item, &pictures::named_in(&text, folder, home.as_deref()));
+        }
         if self.named.len() >= 512 {
             self.named.clear();
         }

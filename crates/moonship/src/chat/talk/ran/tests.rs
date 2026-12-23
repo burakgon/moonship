@@ -294,3 +294,29 @@ fn a_helpers_chat_has_no_records() {
     assert_eq!((t.told("t1"), t.ran_owed()), (String::new(), false));
 }
 
+#[test]
+fn a_picture_a_command_saved_of_a_page_stands_at_its_step() {
+    // The smallest PNG there is.
+    let png = crate::resume::base64(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==").unwrap();
+    let mut t = lab("saved", "claude");
+    let shot = t.1.join("orbit/shot.png");
+    std::fs::write(&shot, &png).unwrap();
+    let clip = t.1.join("clip.mp4");
+    std::fs::write(&clip, vec![0u8; 4200]).unwrap();
+    t.turn("t1");
+    t.ran("s1", "moonship browser screenshot 4 shot.png", 0, "");
+    t.ran("s2", &format!("moonship browser record 4 stop {}", clip.display()), 0, "");
+    // One that failed left nothing of its own.
+    t.ran("s3", "moonship browser screenshot 4 shot.png", 1, "");
+    t.ends(None);
+    let pictures = |id: &str| t.item(id).unwrap().arr("pictures").iter().filter_map(|one| one.str("file").map(str::to_owned)).collect::<Vec<_>>();
+    assert_eq!((pictures("s1"), pictures("s2"), pictures("s3")), (vec![shot.display().to_string()], vec![], vec![]));
+    let ran = t.item("t1").unwrap().get(RAN).cloned().unwrap();
+    assert_eq!(ran.text(), format!(r#"{{"line":"commands","n":3,"others":3,"othersFailed":1,"pictures":1,"clips":[{{"step":"s2","path":"{}","bytes":4200}}]}}"#, clip.display()));
+    // A picture of long before is another.
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&shot).unwrap().set_modified(old).unwrap();
+    t.turn("t2");
+    t.ran("s4", "moonship browser screenshot 4 shot.png", 0, "");
+    assert_eq!(t.item("s4").unwrap().arr("pictures").len(), 0);
+}

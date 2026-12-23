@@ -250,6 +250,12 @@ const LOOK_MOST: Duration = Duration::from_millis(400);
 /// order; each says its file. The files are looked at on a thread of their
 /// own, for at most a moment; what is not looked at by then is not shown.
 pub fn files(item: &mut J, paths: &[PathBuf]) {
+    files_of(item, paths, None);
+}
+
+/// The same, of files that were written between two times (ms): one that is
+/// older, or was written over since, is another picture.
+pub fn files_of(item: &mut J, paths: &[PathBuf], during: Option<(f64, f64)>) {
     let paths: Vec<PathBuf> = paths.iter().take(MOST * 2).cloned().collect();
     if paths.is_empty() {
         return;
@@ -264,6 +270,9 @@ pub fn files(item: &mut J, paths: &[PathBuf]) {
                 continue;
             }
             let (Some(seen), Some(facts)) = (Seen::of(&path, &meta), of_file(&path)) else { continue };
+            if during.is_some_and(|(from, to)| !(from..=to).contains(&(seen.changed as f64 / 1e6))) {
+                continue;
+            }
             if !found.iter().any(|(_, other, _)| (other.device, other.node) == (seen.device, seen.node)) {
                 found.push((path, seen, facts));
             }
