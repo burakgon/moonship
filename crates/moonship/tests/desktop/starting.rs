@@ -1159,9 +1159,11 @@ fn the_tick_in_the_details_makes_a_new_branch_the_projects_default() {
         until(|| !app.scene().contains("\nnew-options page "));
         app.ask(ESCAPE);
         until(|| !app.scene().contains("new-workspace page "));
+        // The page tells it once its computer has.
         until(|| {
             app.ask("command 81");
             see(&mut app, "new-workspace page ");
+            until(|| !app.scene().contains(" reading\n"));
             let there = place(&mut app) == then;
             if !there {
                 app.ask(ESCAPE);

@@ -407,8 +407,7 @@ pub struct NewWorkspace {
     name: TextField,
     branch_name: TextField,
     /// What the project's settings say of names, and the lists Start From
-    /// offers, as its computer told them, of the project they were asked of
-    /// (0.31).
+    /// offers, as its computer told them, of the project they were asked of.
     rules: options::Asked<options::Rules>,
     pulls: options::Asked<Vec<options::Pull>>,
     commits: options::Asked<Vec<options::Commit>>,

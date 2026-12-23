@@ -4877,6 +4877,8 @@ fn asked_over(host: &Client, written: impl FnOnce(&mut App, &str)) -> (App, Stri
     let mut app = open(host);
     app.ask("focus in");
     see(&mut app, "\ntalk-composer ");
+    // The arrow brings up again what was said, once the chat has told it.
+    see(&mut app, "\ntalk-said i1 ");
     written(&mut app, &id);
     assert!(!app.scene().contains("\ntalk-ask "), "the question came before the words: {}", app.scene());
     see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
