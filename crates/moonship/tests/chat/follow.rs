@@ -128,7 +128,8 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(log(&ms).lines().filter(|l| *l == "esc").count(), 1, "{}", log(&ms));
     assert!(client.ask(r#"{"do":"stop","hard":true}"#).contains(r#""ok":true"#));
-    // It asks: the card shows the change, and sends to the Terminal.
+    // It asks, and its screen shows no dialog yet: the card says no more
+    // than that, whatever tool is written down, and sends to the Terminal.
     let input = format!(r#"{{"file_path":"{folder}/notes.txt","content":"hello\n"}}"#);
     records(&ms, "ask", &[user("u-write", "Write it", "02:00"), tool("a-write", "toolu_write", "Write", &input, "02:01")]);
     say(&ms, &id, "status working", "told", 2);

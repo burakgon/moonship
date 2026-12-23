@@ -73,6 +73,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # The pictures pasted with what is typed, and how many there were ever.
     my ($marked, @pictures) = (0);
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, undef, 0, 0, 0, undef, 0);
+    my @dialog;
     # Its list of models, the one in force and how hard it thinks; what the
     # list asks once more; and what it was told to do of itself: `warm` asks
     # that, `odd` has another key under the list, `stuck` opens no other
