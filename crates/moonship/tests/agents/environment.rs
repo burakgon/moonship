@@ -256,3 +256,30 @@ fn a_workspace_keeps_the_checked_program_even_when_the_profile_shadows_it() {
     host.ok(&["wait", "1"]);
     assert_eq!(host.ok(&["read", "1"]), "new");
 }
+
+/// A person's startup files are their own word on `PORT`. Codex is told in
+/// words: a server that it starts goes on for every workspace.
+#[test]
+fn an_agent_has_the_ports_of_its_workspace_unless_the_startup_files_say_another_and_codex_has_none() {
+    let host = Host::new();
+    let told = host.0.join("told");
+    for name in ["claude", "codex"] {
+        host.install(&format!(".local/bin/{name}"), &format!("#!/bin/sh\nprintf '%s %s %s' \"${{PORT--}}\" \"${{MOONSHIP_PORT--}}\" \"${{CONDUCTOR_PORT--}}\" > '{0}.p'; mv '{0}.p' '{0}'\n", told.display()));
+    }
+    let main = field(&run(&host, &["projects", "add", host.repo().to_str().unwrap()]), "id").to_owned();
+    let made = |name: &str, agent: &str| {
+        run(&host, &["projects", "create", &main, name, "--agent", agent]);
+        let said = written(&told);
+        std::fs::remove_file(&told).unwrap();
+        let list = host.ok(&["projects", "list"]);
+        let row = list.split(r#"{"id":""#).find(|row| row.contains(&format!(r#""name":"{name}""#))).unwrap().to_owned();
+        (said, integer(&row, "port"))
+    };
+    let (said, first) = made("One", "claude");
+    assert_eq!(said, format!("{first} {first} {first}"));
+    assert_eq!(made("Two", "codex").0, "- - -");
+    let rc = if cfg!(target_os = "macos") { ".zshrc" } else { ".bash_profile" };
+    std::fs::write(host.0.join(rc), "export PORT=4000\n").unwrap();
+    let (said, first) = made("Three", "claude");
+    assert_eq!(said, format!("4000 {first} {first}"));
+}

@@ -18,6 +18,8 @@ pub(super) const TIOCSCTTY: c_ulong = 0x2000_7461;
 pub(super) const SIG_SETMASK: c_int = 3;
 pub(super) const NSIG: c_int = 32;
 pub(super) const MAP_ANON: c_int = 0x1000;
+pub(super) const AF_INET6: c_int = 30;
+pub(super) const IPV6_V6ONLY: c_int = 27;
 
 unsafe extern "C" {
     fn kqueue() -> c_int;
@@ -397,6 +399,11 @@ pub fn peer_pid(fd: RawFd) -> Option<u32> {
     // SAFETY: SOL_LOCAL, LOCAL_PEERPID and writable storage for one pid_t.
     let ok = unsafe { getsockopt(fd, 0, 2, (&raw mut pid).cast(), &mut size) };
     (ok == 0 && size as usize == size_of::<Pid>() && pid > 1).then_some(pid as u32)
+}
+
+/// How a socket address of `len` bytes begins: its length, then its family.
+pub(super) fn address_family(family: c_int, len: u8) -> [u8; 2] {
+    [len, family as u8]
 }
 
 impl Termios {

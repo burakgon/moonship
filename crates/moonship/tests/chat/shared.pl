@@ -5,7 +5,8 @@
 # what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
 # server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
-# one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late).
+# one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
+# or one that takes no settings for one conversation (codex-no-config).
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
 # is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
@@ -32,6 +33,7 @@ $ENV{PWD} = getcwd();
 sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 logged('cwd', getcwd());
+logged('ports', map { "$_=" . ($ENV{$_} // '') } qw(PORT MOONSHIP_PORT CONDUCTOR_PORT));
 my $daemon = "@ARGV" eq 'app-server daemon start';
 if (!$daemon && grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
@@ -312,12 +314,13 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
         return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
+    if ($params->{config} && -e "$ENV{HOME}/codex-no-config") { return $not->(-32600, 'Invalid request: unknown field `config`') }
     if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high' } }) }
     # What `moonship usage` asks, as 0.178 answered it, without the ids.
     if ($method eq 'account/rateLimits/read') {

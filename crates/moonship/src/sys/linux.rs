@@ -59,6 +59,8 @@ pub(super) const TIOCSCTTY: c_ulong = 0x540e;
 pub(super) const SIG_SETMASK: c_int = 2;
 pub(super) const NSIG: c_int = 65;
 pub(super) const MAP_ANON: c_int = 0x20;
+pub(super) const AF_INET6: c_int = 10;
+pub(super) const IPV6_V6ONLY: c_int = 26;
 const CLOEXEC: i32 = 0x80000;
 
 #[repr(C)]
@@ -109,6 +111,11 @@ pub fn peer_pid(fd: RawFd) -> Option<u32> {
     // SAFETY: SOL_SOCKET, SO_PEERCRED and room for a complete ucred.
     let ok = unsafe { getsockopt(fd, 1, 17, cred.as_mut_ptr().cast(), &mut len) };
     (ok == 0 && len == 12 && cred[1] == uid() && cred[0] > 1).then_some(cred[0])
+}
+
+/// How a socket address begins: with its family alone.
+pub(super) fn address_family(family: c_int, _len: u8) -> [u8; 2] {
+    (family as u16).to_ne_bytes()
 }
 
 /// Only invoked for a specific LISTEN socket lsof reported for our UID.

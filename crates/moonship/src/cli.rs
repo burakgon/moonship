@@ -138,7 +138,7 @@ pub fn reconnect_while(wanted: impl Fn() -> bool) -> Option<UnixStream> {
 
 /// How long the Core may take to say which Terminal a program works for: a
 /// hook must not hold its agent up.
-const OWNER: Duration = Duration::from_millis(500);
+pub const OWNER: Duration = Duration::from_millis(500);
 
 /// The Terminal this program works for, as the running Core finds it: also
 /// for what an agent runs outside its Terminal, where the environment names

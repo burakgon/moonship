@@ -91,7 +91,11 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     } else {
         return Err("Unknown agent".into());
     };
-    let e = agents::command(&path).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words).args(args).exec();
+    let mut command = agents::command(&path);
+    if name == Agent::Codex.name() {
+        crate::projects::ports::withhold(&mut command);
+    }
+    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words).args(args).exec();
     Err(format!("Could not start {name}. {e}"))
 }
 
@@ -115,6 +119,9 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let exe = me.to_str().ok_or("Use a UTF-8 executable path")?;
     crate::sys::launcher_signals();
     let mut command = agents::command(&program);
+    if agent == Agent::Codex {
+        crate::projects::ports::withhold(&mut command);
+    }
     command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words);
     attach(&mut command, exe, agent, options)?;
     command.args(extra);

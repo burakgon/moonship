@@ -1056,12 +1056,14 @@ pub fn deleting(folder: &str) -> Vec<Action> {
 /// Runs the actions that go before a workspace is deleted, in its folder,
 /// each for at most `most` and all for at most twice that: none that fails
 /// lets it go. Why not, in a person's words, with the end of what it said.
-pub fn before_deleting(root: &str, folder: &str, name: &str, most: std::time::Duration) -> Result<(), String> {
+/// `ports` is the first of the workspace's own, where it has some.
+pub fn before_deleting(root: &str, folder: &str, name: &str, ports: Option<u16>, most: std::time::Duration) -> Result<(), String> {
     use std::process::Stdio;
     use std::time::Instant;
     let started = Instant::now();
     for action in deleting(folder) {
         let mut run = super::setup::runner(&action.command, root, folder, name);
+        as_a_terminal(&mut run, folder, ports);
         // What it says goes to a file of its own, never through a pipe: a
         // program it leaves running holds a pipe open for as long as it
         // runs, and one stream read to its end before the other stalls a
@@ -1103,6 +1105,28 @@ pub fn before_deleting(root: &str, folder: &str, name: &str, most: std::time::Du
         }
     }
     Ok(())
+}
+
+/// Gives a command that no Terminal runs what one opened in `folder` would
+/// give it: its project's variables and its workspace's ports, and those of
+/// no other Terminal, which the one who asked for it may be in.
+fn as_a_terminal(run: &mut std::process::Command, folder: &str, ports: Option<u16>) {
+    let own: Vec<(String, String)> = std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).collect();
+    let mut env = own.clone();
+    super::ports::take_out(&mut env);
+    for (name, value) in super::settings::variables_for(folder) {
+        env.retain(|(known, _)| *known != name);
+        env.push((name, value));
+    }
+    if let Some(first) = ports {
+        super::ports::tell(&mut env, first);
+    }
+    for (name, _) in own.iter().filter(|(name, _)| !env.iter().any(|(known, _)| known == name)) {
+        run.env_remove(name);
+    }
+    // Where it runs is said already, and stays.
+    let said: Vec<std::ffi::OsString> = run.get_envs().map(|(name, _)| name.to_owned()).collect();
+    run.envs(env.into_iter().filter(|pair| !own.contains(pair) && !said.iter().any(|name| *name == *pair.0)));
 }
 
 /// A file nobody else can open, for what an action says before a

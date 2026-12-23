@@ -734,7 +734,27 @@ pub fn tell_context(agent: Agent) {
     // Nothing tells a hook of Codex's whether it is run by a server of its
     // own or by the one all share. Only the Core can, if the conversation is
     // shown yet.
-    let place = match if agent == Agent::Codex || crate::cli::borrowed() { crate::cli::owner() } else { terminal.parse().ok() } {
+    let borrows = agent == Agent::Codex || crate::cli::borrowed();
+    let there = if borrows { crate::cli::owner() } else { terminal.parse().ok() };
+    // An agent whose environment is its Terminal's has the ports of its
+    // workspace there. The commands of the others are told by these words.
+    let ports = match borrows.then(|| crate::projects::ports::here(there)).flatten() {
+        Some(first) => format!(
+            "
+This workspace has ten ports of its own, {first} to {last}, so that its servers
+run beside those of other workspaces. Your shell may not have them as PORT:
+start a server with one, as `PORT={first} npm run dev` or with its own option.
+",
+            last = first + crate::projects::ports::TEN - 1
+        ),
+        None if borrows && crate::projects::ports::told_in(|name| std::env::var_os(name)).contains(&"PORT") => "
+Your shell's PORT is another workspace's. This folder has no ports of its own:
+start a server without it, as `env -u PORT npm run dev`.
+"
+        .to_owned(),
+        None => String::new(),
+    };
+    let place = match there {
         Some(id) if terminal.parse() == Ok(id) => format!(
             "You're running in a Moonship Terminal, number {id}.
 
@@ -765,7 +785,7 @@ Keep tracking open work. Report questions only the user can answer.
 Agents you did not start may work in other projects. `moonship agents --json`
 tells each one's. Leave them alone unless the user names one.
 Use `moonship open -- <command>...` for a separate interactive program.
-
+{ports}
 For web links and local web apps, use `moonship browser open <url>`
 to open Chromium inside Moonship. All agents can use all tabs. To work
 on an existing page, use `moonship browser list` and its numeric page id.

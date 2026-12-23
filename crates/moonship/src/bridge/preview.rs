@@ -281,21 +281,82 @@ impl Known {
 }
 
 pub(crate) fn inventory() -> Report {
+    let data = listening(&["-u", &crate::sys::uid().to_string(), "-iTCP"])?;
+    let mut listeners = Vec::new();
+    let mut known = None;
+    let rows = parse_inventory(
+        &data,
+        |pid| crate::sys::process(pid).map(|p| p.started),
+        |pid| known.get_or_insert_with(Known::ask).keeps(pid),
+        |l| listeners.push(l),
+    );
+    *LISTENERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = listeners;
+    Ok(rows)
+}
+
+/// What has a port: a program by the name the system has for it, and the
+/// Terminal it runs in, where it runs in one.
+pub(crate) struct Holder {
+    pub program: String,
+    pub terminal: Option<u32>,
+}
+
+/// What listens on each port from `first` to `last`, as far as this account
+/// may see it, with the Terminals that `core` knows.
+pub(crate) fn holders(core: &mut UnixStream, first: u16, last: u16) -> BTreeMap<u16, Holder> {
+    let data = listening(&[&format!("-iTCP:{first}-{last}")]).unwrap_or_default();
+    let who = |(port, (pid, listed)): (u16, (i32, String))| {
+        let program = shown_name(&crate::sys::process(pid).map_or(listed, |process| process.name));
+        let terminal = match crate::cli::exchange(core, &Request::Owner { pid: pid as u32 }) {
+            Ok(Reply::Owner { id }) => Some(id),
+            _ => None,
+        };
+        (port, Holder { program, terminal })
+    };
+    parse_holders(&data).into_iter().map(who).collect()
+}
+
+/// A program's name as a sentence has it: without the version that some
+/// servers write after theirs, as `next-server (v15.1.0)` does.
+fn shown_name(name: &str) -> String {
+    let name = name.split_once(" (").map_or(name, |(name, _)| name);
+    name.chars().filter(|c| !c.is_control()).take(40).collect::<String>().trim().to_owned()
+}
+
+/// The first process that listens on each port, with its name, as
+/// `lsof -Fpcfnt` writes them.
+fn parse_holders(data: &[u8]) -> BTreeMap<u16, (i32, String)> {
+    let text = String::from_utf8_lossy(data);
+    let (mut pid, mut program) = (0, "");
+    let mut rows = BTreeMap::new();
+    for line in text.lines() {
+        match line.split_at_checked(1) {
+            Some(("p", value)) => (pid, program) = (value.parse().unwrap_or(0), ""),
+            Some(("c", value)) => program = value,
+            Some(("n", value)) if pid > 0 => {
+                if let Some(port) = value.rsplit_once(':').and_then(|(_, port)| port.parse().ok()) {
+                    rows.entry(port).or_insert_with(|| (pid, program.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
+/// What lsof tells of the TCP listeners that `which` names. It and its
+/// pipe are bounded, so that dismissal never waits on them.
+fn listening(which: &[&str]) -> Result<Vec<u8>, &'static str> {
     let tool = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof"]
         .into_iter()
         .find(|path| Path::new(path).is_file())
         .ok_or(MISSING)?;
-    // Bound the child and pipe so dismissal never waits on I/O.
     let mut child = Command::new(tool)
-        .args([
-            "-nP",
-            "-a",
-            "-u",
-            &crate::sys::uid().to_string(),
-            "-iTCP",
-            "-sTCP:LISTEN",
-            "-Fpcfnt",
-        ])
+        .args(["-nP", "-a"])
+        .args(which)
+        .args(["-sTCP:LISTEN", "-Fpcfnt"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -309,7 +370,7 @@ pub(crate) fn inventory() -> Report {
     result
 }
 
-fn read(child: &mut std::process::Child) -> Report {
+fn read(child: &mut std::process::Child) -> Result<Vec<u8>, &'static str> {
     let mut out = child.stdout.take().ok_or(READ_ERROR)?;
     crate::sys::set_nonblocking(out.as_raw_fd()).map_err(|_| READ_ERROR)?;
     let deadline = Instant::now() + Duration::from_secs(4);
@@ -319,22 +380,8 @@ fn read(child: &mut std::process::Child) -> Report {
         match out.read(&mut chunk) {
             Ok(0) => {
                 if let Some(status) = child.try_wait().map_err(|_| READ_ERROR)? {
-                    return if status.success() || (status.code() == Some(1) && data.is_empty()) {
-                        let mut listeners = Vec::new();
-                        let mut known = None;
-                        let rows = parse_inventory(
-                            &data,
-                            |pid| crate::sys::process(pid).map(|p| p.started),
-                            |pid| known.get_or_insert_with(Known::ask).keeps(pid),
-                            |l| listeners.push(l),
-                        );
-                        *LISTENERS
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = listeners;
-                        Ok(rows)
-                    } else {
-                        Err(READ_ERROR)
-                    };
+                    // It ends with 1 where nothing of what it was asked listens.
+                    return if status.success() || (status.code() == Some(1) && data.is_empty()) { Ok(data) } else { Err(READ_ERROR) };
                 }
             }
             Ok(n) => {
@@ -574,6 +621,16 @@ pub(crate) fn relay(tcp: TcpStream, stream: UnixStream) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// One row a port, whoever else shares it, and no version in a name.
+    #[test]
+    fn what_has_a_port_is_told_by_its_program() {
+        let listed = b"p71\ncnode\nf21\ntIPv6\nn*:21340\nf22\ntIPv4\nn127.0.0.1:21341\np72\ncnode\nf21\ntIPv6\nn*:21340\np0\nchidden\nf3\ntIPv4\nn*:21342\n";
+        let holders = parse_holders(listed);
+        assert_eq!(holders, BTreeMap::from([(21340, (71, "node".to_owned())), (21341, (71, "node".to_owned()))]));
+        assert!(parse_holders(b"").is_empty());
+        assert_eq!(["node", "next-server (v15.1.0)", "Google Chrome", "a\nb"].map(shown_name), ["node", "next-server", "Google Chrome", "ab"]);
+    }
+
     #[test]
     fn preview_rechecks_the_actual_socket_even_when_the_process_stays_alive() {
         use std::net::TcpListener;

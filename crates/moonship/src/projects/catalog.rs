@@ -38,6 +38,8 @@ const TEMPS_FULL: &str = "Too many temp projects are open. Close one first.";
 const TEMP_STORAGE: &str = "Cannot start a temp project. Check Moonship’s runtime folder on this computer.";
 pub(crate) const TEMP_FIRST: &str = "Keep this temp project first.";
 const NOT_TEMP: &str = "This is not a temp project. Refresh Projects.";
+/// Of the workspaces' ports in a private reply, after the temp projects.
+const PORTS: u8 = 3;
 
 #[derive(Clone, PartialEq)]
 struct Workspace {
@@ -134,6 +136,9 @@ pub(crate) struct Snapshot {
     pub(crate) temps: bool,
     /// How the person arranged the list, from a Core that keeps it.
     arranged: Option<Arranged>,
+    /// The ports of the folders that have some; none from a Core that
+    /// gives no workspace any.
+    tens: Option<super::ports::Tens>,
 }
 
 /// The order the rows of a list are in is the person's own; this is what
@@ -217,7 +222,7 @@ impl Snapshot {
     /// reads the saved list alone.
     pub(crate) fn without_temps(mut self) -> Self {
         self.rows.retain(|(w, _)| !w.temp);
-        (self.temps, self.arranged) = (false, None);
+        (self.temps, self.arranged, self.tens) = (false, None, None);
         self
     }
 
@@ -258,6 +263,9 @@ impl Snapshot {
                 if let Some(arranged) = &self.arranged {
                     w.u32(ARRANGED.into()).bytes(arranged.write().get(5..).unwrap_or_default());
                 }
+                if let Some(tens) = &self.tens {
+                    w.u32(PORTS.into()).bytes(&super::ports::section(tens));
+                }
             }
         }
     }
@@ -288,13 +296,19 @@ impl Snapshot {
             }
         }
         // The sections after the names: the temp projects, how the list is
-        // arranged, and whatever a later version adds, which is skipped.
-        let (mut temps, mut arranged) = (false, None);
+        // arranged, the ports of its folders, and whatever a later version
+        // adds, which is skipped.
+        let (mut temps, mut arranged, mut tens) = (false, None, None);
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
             if tag == u32::from(ARRANGED) {
                 arranged = Some(Arranged::read(section, n)?);
+                continue;
+            }
+            if tag == u32::from(PORTS) {
+                tens = Some(super::ports::read(section)?);
+                continue;
             }
             if tag != u32::from(TEMPS) || temps {
                 continue;
@@ -321,7 +335,7 @@ impl Snapshot {
                 return None;
             }
         }
-        Some(Self { rows, titles, temps, arranged })
+        Some(Self { rows, titles, temps, arranged, tens })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -343,7 +357,7 @@ impl Snapshot {
             rows[at].1.extend(ids);
             rows[at].1.sort_unstable();
         }
-        Self { rows, titles: false, temps: false, arranged: None }
+        Self { rows, titles: false, temps: false, arranged: None, tens: None }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -366,8 +380,9 @@ impl Snapshot {
         // What a person keeps of each project's actions.
         let actions = super::actions::load();
         // What each project is called and marked with, where it says.
-        // And which are pinned or archived (0.31).
-        let (shelf, marks) = super::settings::shelf_and_marks();
+        // And which are pinned or archived (0.31), and which of them give
+        // their workspaces no ports.
+        let super::settings::Told { shelf, marks, without_ports } = super::settings::told();
         let list = |of: &Self| {
             let rows: Vec<_> = of.saved().enumerate().map(|(n, (w, ids))| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -407,6 +422,10 @@ impl Snapshot {
                     if *archived {
                         flags += r#","archived":true"#;
                     }
+                }
+                // The first of the ten its folder has.
+                if let Some(first) = of.tens.as_ref().and_then(|tens| tens.get(&w.folder)).filter(|_| root != w.folder && !without_ports.contains(root)) {
+                    flags += &format!(r#","port":{first}"#);
                 }
                 if let Some((_, color, mark)) = marked {
                     if !color.is_empty() {
@@ -458,6 +477,9 @@ impl Snapshot {
                 if let Some(arranged) = &self.arranged {
                     whole += &format!(",{}", arranged.json());
                 }
+                if self.tens.is_some() {
+                    whole += r#","ports":true"#;
+                }
                 // Temp projects, beside the saved list and never in it: a
                 // window, a phone or a script that reads `workspaces` goes
                 // on reading what a person saved. `keepIn` names the own
@@ -504,7 +526,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false, temps: false, arranged: None }
+        Snapshot { rows, titles: false, temps: false, arranged: None, tens: None }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -598,6 +620,11 @@ impl Data {
             self.workspaces.push(entry);
         }
         self.distinct().then(|| holds_bots(r))
+    }
+
+    /// Whether any workspace has this folder.
+    fn has(&self, folder: &str) -> bool {
+        self.workspaces.iter().any(|w| w.folder == folder)
     }
 
     fn distinct(&self) -> bool {
@@ -700,6 +727,8 @@ pub(crate) struct Catalog {
     /// Where they are kept for the next Core of this boot: in the runtime
     /// folder, beside the socket, and nowhere a reboot leaves standing.
     held: PathBuf,
+    /// The ten ports of each folder that has some.
+    ports: super::ports::Ports,
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
     /// A worker choosing a task name can still be busy creating its checkout.
@@ -787,6 +816,9 @@ impl Catalog {
         });
         let (path, data) = loaded.unzip();
         let data: Data = data.unwrap_or_default();
+        // An earlier version forgets a workspace, and not its ports.
+        let mut ports = super::ports::Ports::load(path.as_deref().map(|path| beside(path, ".ports")));
+        ports.sweep(|folder| data.has(folder));
         let held = crate::runtime::Runtime::locate().dir.join("temps");
         // What an earlier Core of this boot held. One whose Terminals are
         // gone leaves at the first sweep, as after a reboot all of them do.
@@ -802,6 +834,7 @@ impl Catalog {
             order_unread,
             temps,
             held,
+            ports,
             leaving: Vec::new(),
             starting: BTreeMap::new(),
             heads: Default::default(),
@@ -914,8 +947,47 @@ impl Catalog {
         }
         self.data = data;
         self.follow_order();
+        self.ports.sweep(|folder| self.data.has(folder));
         self.changed();
         Ok(())
+    }
+
+    /// The first of the ten ports of workspace `id`, given to its folder now
+    /// where it has none yet. None in the project's own folder, where its
+    /// servers are at the ports they always were, in a temp project, and
+    /// where a person took them from the project's workspaces.
+    pub fn ports(&mut self, id: &str) -> Option<u16> {
+        let folder = self.own_checkout(id)?.to_owned();
+        self.ports.give(&folder, super::ports::taken).inspect(|_| self.changed())
+    }
+
+    /// The same, of those it has: one that never opened a Terminal has none.
+    pub fn ports_of(&self, id: &str) -> Option<u16> {
+        self.ports.tens().get(self.own_checkout(id)?).copied()
+    }
+
+    /// The same of the workspace whose checkout `cwd` is in, for one who
+    /// knows no more of it.
+    pub fn ports_at(&self, cwd: &str) -> Option<u16> {
+        let folder = super::checkout::folder(Path::new(cwd)).to_str()?;
+        self.ports_of(&self.data.workspaces.iter().find(|w| w.folder == folder)?.id)
+    }
+
+    /// Another ten for the folder of workspace `id`.
+    pub fn other_ports(&mut self, id: &str) -> Result<u16, String> {
+        self.stands(id)?;
+        let folder = self.own_checkout(id).ok_or(super::ports::NONE)?.to_owned();
+        let first = self.ports.other(&folder, super::ports::taken)?;
+        self.changed();
+        Ok(first)
+    }
+
+    /// The folder of a saved workspace that is not its project's own, where
+    /// the project gives its workspaces ports.
+    fn own_checkout(&self, id: &str) -> Option<&str> {
+        let folder = &self.data.workspaces.iter().find(|w| w.id == id)?.folder;
+        let (root, _) = super::checkout::describe(folder)?;
+        (root != *folder && !super::settings::told().without_ports.contains(&root)).then_some(folder)
     }
 
     pub fn apply(&mut self, args: &[&str], opened: &BTreeMap<u32, String>) -> Result<Snapshot, String> {
@@ -962,6 +1034,7 @@ impl Catalog {
             arranged = Arranged { added: places.into_iter().map(|n| n as u32).collect(), groups: order.told() };
         }
         snapshot.arranged = Some(arranged);
+        snapshot.tens = Some(self.ports.tens().clone());
         for temp in &self.temps {
             let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
             snapshot.rows.push((temp.clone(), terminals));
@@ -1358,7 +1431,7 @@ mod tests {
     #[test]
     fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
         let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
-        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None };
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, tens: None };
         let mut w = Writer::default();
         w.tag(1);
         snapshot.write(&mut w);
@@ -1373,7 +1446,7 @@ mod tests {
         // no list.
         let mut w = Writer::default();
         w.tag(1);
-        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None }.without_temps().write(&mut w);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, tens: None }.without_temps().write(&mut w);
         let saved = w.finish();
         let section = later[saved.len()..later.len() - 11].to_vec();
         let mut before = saved.clone();

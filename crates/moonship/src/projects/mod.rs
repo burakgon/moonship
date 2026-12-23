@@ -28,6 +28,7 @@ mod cleanup;
 mod cloning;
 mod making;
 pub(crate) mod order;
+pub(crate) mod ports;
 pub(crate) mod settings;
 pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};
@@ -192,6 +193,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         written by the profile's agent
   write-stop ID                         stop the agent that writes for the workspace
   forget ID                             forget a closed workspace and keep files
+  ports ID [other]                      the first of the ten ports a workspace has,
+                                        and what has each that is taken; other gives
+                                        it ten others for what starts from now on
   setup FOLDER [--on [COMMAND] | --off | --set COMMAND | --clear]
                                         show the command a new workspace of the
                                         project runs before its agent, or change it;
@@ -389,7 +393,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -516,6 +520,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if let Some(answer) = asked::answer(&mut stream, route, args) {
         return answer;
+    }
+    if !remote && let ["ports", id] | ["ports", id, "other"] = args {
+        return ports::answer(stream, id, args.len() == 3);
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
@@ -779,7 +786,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship" | "files", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };

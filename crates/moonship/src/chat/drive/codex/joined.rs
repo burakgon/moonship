@@ -21,6 +21,7 @@ use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message, open};
 use crate::chat::js::{self, J};
+use crate::sys;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -258,6 +259,10 @@ pub struct Joined {
     /// Those of them this stays on, each with when it is asked what runs in
     /// it.
     holds: HashMap<String, Instant>,
+    /// What the commands of a chat's own conversation find in their
+    /// environment, as Codex's settings say it; nothing where the server
+    /// does not take that.
+    env: J,
 }
 
 impl Joined {
@@ -367,6 +372,7 @@ impl Joined {
             came: None,
             other: false,
             holds: HashMap::new(),
+            env: J::Null,
         }
     }
 
@@ -433,7 +439,14 @@ impl Joined {
         if self.session.is_empty() {
             return self.ready(until);
         }
-        let joined = match self.exchange("thread/resume", self.thread().with("excludeTurns", true), until) {
+        // A chat's own is given what its commands find in their environment,
+        // where the server opens it anew.
+        let (given, others) = if self.own_ref().is_some() { self.given() } else { Default::default() };
+        if !given.is_empty() || !others.is_empty() {
+            let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
+            self.env = own::environment(config.get("config").unwrap_or(&J::Null), &given, &others);
+        }
+        let joined = match self.exchange_with_env("thread/resume", self.thread().with("excludeTurns", true), until) {
             Ok(joined) => joined,
             // Codex no longer has it: the next message begins another.
             Err(why) if self.own_ref().is_some() && why.contains("no rollout found") => {
@@ -558,6 +571,8 @@ impl Joined {
     fn ready(&mut self, until: Instant) -> Result<(), String> {
         let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
         let config = config.get("config").cloned().unwrap_or_default();
+        let (given, others) = self.given();
+        self.env = own::environment(&config, &given, &others);
         let chosen = |own: &Own| (own.chosen.model.clone(), own.chosen.effort.clone(), own.chosen.mode.clone());
         let (model, effort, mode) = self.own_ref().map(chosen).unwrap_or_default();
         self.model = model.or_else(|| config.str("model").map(str::to_owned)).unwrap_or_default();
@@ -602,6 +617,32 @@ impl Joined {
         Ok(!out)
     }
 
+    /// What the commands of a chat's own conversation are given, and what
+    /// they would have of another workspace's ports: the server's, where a
+    /// person started it in that one's Terminal.
+    fn given(&self) -> (Vec<(String, String)>, Vec<&'static str>) {
+        let server = self.socket.as_ref().and_then(|socket| sys::peer_pid(socket.fd()));
+        let others = server.map(|pid| crate::projects::ports::told_in(|name| sys::variable(pid as sys::Pid, name))).unwrap_or_default();
+        (own::given(&self.folder), others)
+    }
+
+    fn with_env(&self, params: J) -> J {
+        if self.env.members().is_empty() { params } else { params.with("config", self.env.clone()) }
+    }
+
+    /// Asks the server to begin or to open a chat's own conversation, with
+    /// what its commands are given. One that does not take that is asked
+    /// again without: the conversation goes before its ports.
+    fn exchange_with_env(&mut self, method: &str, params: J, until: Instant) -> Result<J, String> {
+        match self.exchange(method, self.with_env(params.clone()), until) {
+            Err(why) if why != GONE && !self.env.members().is_empty() => {
+                self.env = J::Null;
+                self.exchange(method, params, until)
+            }
+            answer => answer,
+        }
+    }
+
     /// Begins a chat's own conversation at the server, with what the person
     /// chose for it; the rest is Codex's own settings (rule 7).
     fn begin(&mut self, now: Instant) -> bool {
@@ -626,7 +667,7 @@ impl Joined {
         if fork.is_none() {
             params.set("experimentalRawEvents", true);
         }
-        let started = match self.exchange(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
+        let started = match self.exchange_with_env(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
             Ok(started) => started,
             Err(why) => {
                 if why == GONE {
@@ -1814,7 +1855,7 @@ impl Driver for Joined {
         self.fork = crate::chat::drive::back::Fork::of(was.get("fork"));
         // Joined again, so that the server has it loaded.
         if !self.session.is_empty() && self.socket.is_some() {
-            self.call("thread/resume", self.thread().with("excludeTurns", true), For::Choice);
+            self.call("thread/resume", self.with_env(self.thread().with("excludeTurns", true)), For::Choice);
         }
         self.tell_state();
         Ok(())

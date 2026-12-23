@@ -94,7 +94,7 @@ fn set(project: &Project) -> Vec<&'static str> {
     let of = [
         ("new-work", !project.workspaces.is_empty() || project.branch.is_some() || !project.start.is_empty()),
         ("copied", !project.shared.is_empty()),
-        ("variables", !project.variables.is_empty()),
+        ("variables", !project.variables.is_empty() || project.without_ports),
         ("cleanup", project.cleanup != Rule::default()),
         ("name-and-mark", [&project.name, &project.color, &project.mark].iter().any(|word| !word.is_empty())),
     ];
@@ -177,5 +177,8 @@ mod tests {
         };
         assert_eq!(set(&all), ["new-work", "copied", "variables", "cleanup", "name-and-mark"]);
         assert_ne!(said(&all), said(&Project { start: "main".into(), ..all.clone() }));
+        // The tick for its workspaces' ports stands among its variables.
+        let portless = Project { without_ports: true, ..Project::default() };
+        assert_eq!((set(&portless), said(&portless)), (vec!["variables"], portless));
     }
 }

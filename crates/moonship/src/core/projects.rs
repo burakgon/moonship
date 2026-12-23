@@ -90,6 +90,16 @@ impl Core {
             // Whether this Core runs the scheduled tasks, and why not.
             ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
             ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),
+            // The first of the ten ports a workspace has; none is nothing.
+            ["ports-of", id] => self.projects.folder(id).map(|_| Reply::Text { text: self.projects.ports_of(id).map(|first| first.to_string()).unwrap_or_default() }),
+            ["ports-in", terminal, folder] => {
+                let first = match terminal.parse().ok().and_then(|id: u32| self.layout.workspaces.get(&id)) {
+                    Some(id) => self.projects.ports_of(id),
+                    None => self.projects.ports_at(folder),
+                };
+                Ok(Reply::Text { text: first.map(|first| first.to_string()).unwrap_or_default() })
+            }
+            ["ports-other", id] => self.projects.other_ports(id).map(|first| Reply::Text { text: first.to_string() }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {
                 [] | [_] => Ok(()),
@@ -228,13 +238,15 @@ impl Core {
     }
 
     pub(super) fn remember_workspace(&mut self, id: u32, parent: Option<u32>, folder: &str) {
-        let workspace = parent
-            .and_then(|p| self.layout.workspaces.get(&p))
-            .cloned()
-            .or_else(|| self.projects.remember(folder).ok());
-        if let Some(workspace) = workspace {
+        if let Some(workspace) = self.workspace_for(parent, folder) {
             self.layout.workspaces.insert(id, workspace);
         }
+    }
+
+    /// The workspace a Terminal opened in `folder` is of: that of `parent`,
+    /// or the folder's own, saved now where it was not.
+    pub(super) fn workspace_for(&mut self, parent: Option<u32>, folder: &str) -> Option<String> {
+        parent.and_then(|p| self.layout.workspaces.get(&p)).cloned().or_else(|| self.projects.remember(folder).ok())
     }
 
     /// A workspace of its own in a folder another one has, begun with

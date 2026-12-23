@@ -2565,6 +2565,14 @@ impl Core {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
         let program = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not UTF-8"))?;
+        // The ports of its workspace, after all that may say a PORT itself.
+        // Codex's own program gets none, as from the launcher: the server it
+        // may start goes on for every workspace.
+        let workspace = workspace.map(str::to_owned).or_else(|| self.workspace_for(parent, cwd));
+        let codex = path.file_name().is_some_and(|name| name == crate::agents::Agent::Codex.name());
+        if let Some(first) = workspace.as_deref().and_then(|workspace| self.projects.ports(workspace)).filter(|_| !codex) {
+            crate::projects::ports::tell(&mut env, first);
+        }
         self.send_keeper(&ToKeeper::Open {
             id,
             program: program.to_owned(),
@@ -2608,11 +2616,9 @@ impl Core {
         }
         self.layout.set_folder(id, cwd.to_owned());
         if let Some(workspace) = workspace {
-            self.layout.workspaces.insert(id, workspace.into());
-        } else {
-            self.remember_workspace(id, parent, cwd);
+            self.layout.workspaces.insert(id, workspace);
+            self.projects.changed();
         }
-        if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         if let Some(token) = token {
             self.layout.set_token(id, token);
         }
@@ -3131,11 +3137,12 @@ pub fn foreign(name: &str) -> bool {
 
 fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token: Option<&str>) -> Vec<(String, String)> {
     const OURS: [&str; 4] = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
-    let base: Vec<(String, String)> = if opener.is_empty() {
+    let mut base: Vec<(String, String)> = if opener.is_empty() {
         std::env::vars().collect()
     } else {
         opener.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
     };
+    crate::projects::ports::take_out(&mut base);
     // What a profile gave the opener's Terminal is that Terminal's: a
     // Helper is given its own, or none.
     let theirs: Vec<String> = base.iter().find(|(k, _)| k == crate::profiles::KEEP).map(|(_, names)| names.split(',').map(str::to_owned).collect()).unwrap_or_default();

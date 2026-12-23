@@ -136,7 +136,9 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     // One that fails keeps the workspace, its Terminals and its folder.
     if !first.is_empty() {
         let root = super::actions::root_of(&facts.folder);
-        super::actions::before_deleting(&root, &facts.folder, &name, Duration::from_secs(60))?;
+        // None from a Core that gives no workspace any.
+        let ports = super::ports::first(&mut core, id).ok().flatten();
+        super::actions::before_deleting(&root, &facts.folder, &name, ports, Duration::from_secs(60))?;
     }
     // From here on nothing opens in this workspace, until it's gone or this
     // connection ends.

@@ -29,7 +29,7 @@ pub mod document;
 mod sha256;
 #[cfg(target_os = "linux")]
 pub use sha256::sha256;
-use os::{MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTTY, TIOCSWINSZ, Termios};
+use os::{AF_INET6, IPV6_V6ONLY, MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTTY, TIOCSWINSZ, Termios};
 
 pub type Pid = i32;
 
@@ -124,6 +124,8 @@ const LOCK_NB: c_int = 4;
 unsafe extern "C" {
     fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, len: *mut c_uint) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: c_uint) -> c_int;
+    fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
+    fn bind(fd: c_int, address: *const c_void, len: c_uint) -> c_int;
     fn posix_openpt(oflag: c_int) -> c_int;
     fn grantpt(fd: c_int) -> c_int;
     fn unlockpt(fd: c_int) -> c_int;
@@ -394,6 +396,44 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
     let size = buf.get(1).copied().unwrap_or(0);
     let free = if cfg!(target_os = "macos") { buf.get(3).map_or(0, |pair| u64::from(pair.to_ne_bytes().first_chunk::<4>().map_or(0, |b| u32::from_ne_bytes(*b)))) } else { buf.get(4).copied().unwrap_or(0) };
     Ok(size.saturating_mul(free))
+}
+
+/// Whether something on this computer has TCP port `port`, at any address
+/// and of any account. The port is only bound here and let go again, never
+/// listened on: nothing can connect to it meanwhile, and no firewall asks
+/// the person about it. A family this computer does not have has no port.
+pub fn port_taken(port: u16) -> bool {
+    const AF_INET: c_int = 2;
+    const SOCK_STREAM: c_int = 1;
+    const IPPROTO_IPV6: c_int = 41;
+    let taken = |family: c_int| {
+        // SAFETY: no pointers. The new descriptor, if any, is owned below.
+        let fd = unsafe { socket(family, SOCK_STREAM, 0) };
+        if fd < 0 {
+            return false;
+        }
+        // SAFETY: socket made this descriptor just now, for no one else.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let _ = set_cloexec(fd.as_raw_fd(), true);
+        // `sockaddr_in` is 16 bytes and `sockaddr_in6` 28; both begin with
+        // the family and the port, and all zeros after them is any address.
+        let mut address = [0u8; 28];
+        let len = if family == AF_INET { 16 } else { 28 };
+        address[..2].copy_from_slice(&os::address_family(family, len));
+        address[2..4].copy_from_slice(&port.to_be_bytes());
+        if family == AF_INET6 {
+            // Else it stands for the other family's too, where that is free.
+            let only: c_int = 1;
+            // SAFETY: IPV6_V6ONLY takes a pointer to one integer.
+            unsafe { setsockopt(fd.as_raw_fd(), IPPROTO_IPV6, IPV6_V6ONLY, (&raw const only).cast(), size_of::<c_int>() as c_uint) };
+        }
+        // SO_REUSEADDR stays off: with it a Mac binds every address of a
+        // port that a server has at one of them.
+        // SAFETY: `address` has at least `len` bytes of a complete address.
+        let bound = check(unsafe { bind(fd.as_raw_fd(), address.as_ptr().cast(), len.into()) });
+        bound.is_err_and(|e| e.kind() == io::ErrorKind::AddrInUse)
+    };
+    taken(AF_INET) || taken(AF_INET6)
 }
 
 pub fn uid() -> u32 {
@@ -1122,6 +1162,23 @@ mod tests {
         // A process may end between the two looks: most are still there.
         let same = asked.iter().filter(|(pid, ppid, _)| parent(*pid) == Some(*ppid)).count();
         assert!(asked.is_empty() || same * 2 > asked.len(), "{same} of {}", asked.len());
+    }
+
+    /// As a server of any kind has it: at one address or all, in either
+    /// family, and no longer once it ended.
+    #[test]
+    fn a_port_is_taken_as_long_as_a_server_listens_on_it_at_any_address() {
+        for at in ["127.0.0.1:0", "0.0.0.0:0", "[::1]:0", "[::]:0"] {
+            // A computer without the second family has no such server.
+            let Ok(server) = std::net::TcpListener::bind(at) else { continue };
+            let port = server.local_addr().unwrap().port();
+            assert!(port_taken(port), "{at}");
+            assert!(port_taken(port), "{at}: looking does not free it");
+            drop(server);
+            assert!(!port_taken(port), "{at}: free again");
+            // Looking leaves it to the next server.
+            drop(std::net::TcpListener::bind(("127.0.0.1", port)).unwrap());
+        }
     }
 
     #[test]

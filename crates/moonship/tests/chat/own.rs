@@ -771,3 +771,75 @@ fn a_conversation_begun_in_a_chat_has_a_name_by_which_it_is_found_and_resumed_on
     assert_eq!(list.matches(&row("")).count(), 1, "{list}");
     assert!(list.contains(&format!(r#","chat":true,"terminal":{again}}}"#)), "{list}");
 }
+
+/// Codex's server runs the commands of every conversation in its own
+/// environment: a chat says to it what those of its workspace are given.
+#[test]
+fn a_chats_own_conversation_is_given_the_ports_of_its_workspace_and_the_variables_of_its_project() {
+    let ms = agents();
+    stand_in(&ms);
+    let repo = ms.dir.join("orbit");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| assert!(Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(&repo).output().unwrap().status.success(), "{args:?}");
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let root = repo.canonicalize().unwrap().display().to_string();
+    std::fs::create_dir_all(ms.dir.join("home/.codex")).unwrap();
+    std::fs::write(ms.dir.join("home/.codex/config.toml"), format!("[projects.{root:?}]\ntrust_level = \"trusted\"\n")).unwrap();
+    let main = field(&ms.ok(&["projects", "add", &root]), "id").unwrap();
+    ms.ok(&["projects", "settings", &root, "variable", "API_URL=https://x.test"]);
+    // The lab keeps its files elsewhere than a person's Moonship does, and
+    // tells no Terminal where: the chat finds them at the usual place.
+    let usual = ms.dir.join("home/.local/state/moonship");
+    std::fs::create_dir_all(&usual).unwrap();
+    std::fs::copy(ms.dir.join("state/restore.projects.settings"), usual.join("restore.projects.settings")).unwrap();
+    let started = |begun: &str, n: usize| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let lines: Vec<String> = log(&ms).lines().filter(|line| line.starts_with(begun)).map(str::to_owned).collect();
+            if lines.len() >= n {
+                return lines[n - 1].clone();
+            }
+            assert!(Instant::now() < deadline, "no {begun}:\n{}", log(&ms));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // In the project's own folder there are no ports to say.
+    ms.ok(&["projects", "share", &main, "Own", "--agent", "chat:codex", "--task", "hello"]);
+    let own = started("thread/start ", 1);
+    assert!(own.ends_with(r#" config={"shell_environment_policy.set.API_URL":"https://x.test"}"#), "{own}");
+    ms.ok(&["projects", "create", &main, "Ports", "--agent", "chat:codex", "--task", "hello"]);
+    let list = ms.ok(&["projects", "list"]);
+    let first = number(&list, "port").unwrap_or_else(|| panic!("{list}"));
+    let given = format!(
+        r#" config={{"shell_environment_policy.set.API_URL":"https://x.test","shell_environment_policy.set.CONDUCTOR_PORT":"{first}","shell_environment_policy.set.MOONSHIP_PORT":"{first}","shell_environment_policy.set.PORT":"{first}"}}"#
+    );
+    let there = started("thread/start ", 2);
+    assert!(there.ends_with(&given), "{there}");
+    // The server goes on for the others: it was told nobody's.
+    let ports: Vec<String> = log(&ms).lines().filter(|line| line.starts_with("ports ")).map(str::to_owned).collect();
+    assert!(ports.len() >= 2 && ports.iter().all(|line| line == "ports PORT= MOONSHIP_PORT= CONDUCTOR_PORT="), "{ports:?}");
+    // One that takes no settings for a conversation still begins it.
+    let refuses = ms.dir.join("home/codex-no-config");
+    std::fs::write(&refuses, "").unwrap();
+    ms.ok(&["projects", "create", &main, "Older", "--agent", "chat:codex", "--task", "hello again"]);
+    assert!(started("thread/start ", 3).contains(" config="));
+    let without = started("thread/start ", 4);
+    assert!(!without.contains(" config="), "{without}");
+    started("turn/start ", 3);
+    std::fs::remove_file(refuses).unwrap();
+    // One a person started from a workspace's shell has that one's ports: a
+    // chat in the project's own folder goes without them. A Mac tells
+    // nothing of the environment of the system's own programs, as this
+    // stand-in is one.
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    Command::new("kill").args(["-9", &server(&ms)]).status().unwrap();
+    let daemon = ms.dir.join("bin/codex");
+    let up = ms.command_from(&daemon, &["app-server", "daemon", "start"]).env("PORT", "20000").env("MOONSHIP_PORT", "20000").output().unwrap();
+    assert!(up.status.success(), "{up:?}");
+    ms.ok(&["projects", "share", &main, "Again", "--agent", "chat:codex", "--task", "hello"]);
+    let own = started("thread/start ", 5);
+    assert!(own.ends_with(r#" config={"shell_environment_policy.exclude":["MOONSHIP_PORT","PORT"],"shell_environment_policy.set.API_URL":"https://x.test"}"#), "{own}");
+}

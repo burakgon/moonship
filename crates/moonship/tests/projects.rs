@@ -562,6 +562,9 @@ mod watching;
 #[path = "projects/actions.rs"]
 mod actions;
 
+#[path = "projects/ports.rs"]
+mod ports;
+
 #[path = "projects/list.rs"]
 mod list;
 
