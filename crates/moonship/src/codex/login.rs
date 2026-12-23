@@ -112,7 +112,12 @@ impl Servers {
         let mut seen = HashSet::new();
         for profile in profiles::read().offered(&[Agent::Codex]) {
             let Some(program) = profile.runs().or_else(|| Agent::Codex.program()) else { continue };
-            let codex = || usage::command(&program, &profile.variables());
+            let codex = || {
+                let mut command = usage::command(&program, &profile.variables());
+                // The App may have been opened from a project's shell.
+                super::start::shared(&mut command, Path::new("/"));
+                command
+            };
             if let Some(home) = home_of(&codex()).filter(|home| seen.insert(home.clone())) {
                 self.tend(home, codex);
             }

@@ -707,10 +707,13 @@ impl Shared {
         log.lines().filter_map(|line| line.strip_prefix("argv app-server daemon ").or(line.strip_prefix("forced"))).map(str::to_owned).collect()
     }
 
-    /// The window, which looks at the server every tenth of a second, and
-    /// gives Codex's command `ends` milliseconds.
+    /// The window, opened from the shell of a project, which looks at the
+    /// server every tenth of a second, and gives Codex's command `ends`
+    /// milliseconds.
     fn window(&self, ends: u32) -> App {
-        App::launch(self.home.command(NOW, &["app", "--control"]).env("MOONSHIP_TEST_CODEX_LOGIN_MS", format!("100 {ends}")))
+        let mut app = self.home.command(NOW, &["app", "--control"]);
+        app.env("STRIPE_KEY", "of-notes").env("MOONSHIP_PROJECT_VARIABLES", "STRIPE_KEY").env("MOONSHIP_TEST_CODEX_LOGIN_MS", format!("100 {ends}"));
+        App::launch(&mut app)
     }
 }
 
@@ -738,6 +741,9 @@ fn codexs_server_of_another_login_is_begun_anew_once_nothing_is_at_work_there() 
             assert!(given.iter().any(|pair| pair == wanted), "{wanted}: {given:?}");
         }
         assert!(given.iter().any(|pair| pair.starts_with("PATH=") && pair.ends_with(&format!(":{}", shared.home.program.parent().unwrap().display()))), "{given:?}");
+        // It runs the commands of every project's Codex: nothing of the one
+        // the window was opened from goes there.
+        assert!(!given.iter().any(|pair| pair.starts_with("STRIPE_KEY=") || pair.starts_with("MOONSHIP_PROJECT_VARIABLES=")), "{given:?}");
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(shared.commands().len(), 2);
         assert_eq!(app.ask("relaunched").trim(), "ok");
