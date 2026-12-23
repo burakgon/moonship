@@ -1302,6 +1302,126 @@ final class Flows: XCTestCase {
         captureDisplay("Feedback unchanged")
     }
 
+    /// A finger's way over a display: its points, and the seconds from its coming down to each. XCTest's own drags
+    /// go one way at one speed. The events they are made of turn round as well.
+    private func finger(
+        _ way: [(point: CGPoint, at: TimeInterval)], on display: Int64, lift: TimeInterval
+    ) throws {
+        typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
+        typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias Name = @convention(c) (AnyObject, Selector, NSString, Int64, Int) -> Unmanaged<AnyObject>
+        typealias Add = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias Done = @convention(block) (Bool, NSError?) -> Void
+        typealias Send = @convention(c) (AnyObject, Selector, AnyObject, @escaping Done) -> Void
+        func method<T>(_ name: String, of object: AnyObject, as type: T.Type) throws -> (T, Selector) {
+            let selector = NSSelectorFromString(name)
+            guard object.responds(to: selector) else { throw XCTSkip("This XCTest has no \(name).") }
+            return (unsafeBitCast(class_getMethodImplementation(object_getClass(object), selector), to: type), selector)
+        }
+        func bare(_ name: String) throws -> AnyObject {
+            guard let kind: AnyClass = NSClassFromString(name) else { throw XCTSkip("This XCTest has no \(name).") }
+            return (kind as AnyObject).perform(NSSelectorFromString("alloc")).takeUnretainedValue()
+        }
+        let first = try XCTUnwrap(way.first)
+        let touch = try bare("XCPointerEventPath")
+        let begin = try method("initForTouchAtPoint:offset:", of: touch, as: Begin.self)
+        let path = begin.0(touch, begin.1, first.point, 0).takeUnretainedValue()
+        let move = try method("moveToPoint:atOffset:", of: path, as: Move.self)
+        for step in way.dropFirst() { move.0(path, move.1, step.point, step.at) }
+        let up = try method("liftUpAtOffset:", of: path, as: Lift.self)
+        up.0(path, up.1, lift)
+        let event = try bare("XCSynthesizedEventRecord")
+        let name = try method("initWithName:displayID:interfaceOrientation:", of: event, as: Name.self)
+        let record = name.0(event, name.1, "A finger", display, 1).takeUnretainedValue()
+        let add = try method("addPointerEventPath:", of: record, as: Add.self)
+        add.0(record, add.1, path)
+        let sender = try XCTUnwrap(
+            XCUIDevice.shared.perform(NSSelectorFromString("eventSynthesizer"))?.takeUnretainedValue())
+        let lifted = expectation(description: "The finger was lifted")
+        let send = try method("synthesizeEvent:completion:", of: sender, as: Send.self)
+        send.0(sender, send.1, record) { _, error in
+            if let error { print("Finger failed \(error)") }
+            lifted.fulfill()
+        }
+        wait(for: [lifted], timeout: lift + 20)
+    }
+
+    /// With MS_TEST_LOAD=transcript a program scrolls its text as a coding agent on the whole screen does, with
+    /// MS_TEST_LOAD=history the same text went by in a shell. It is dragged slowly and quickly, flung, and turned
+    /// round without a lift. The times of each go into the log: a film of the display is laid out by them.
+    func testATextIsDraggedFlungAndTurnedRound() throws {
+        let load = ProcessInfo.processInfo.environment["MS_TEST_LOAD"]
+        guard load == "transcript" || load == "history" else {
+            throw XCTSkip("Use the transcript or the history fixture.")
+        }
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let ready = expectation(for: NSPredicate(format: "value CONTAINS %@", "Nothing is"), evaluatedWith: grid)
+        wait(for: [ready], timeout: 15)
+        sleep(2)
+        func text() -> String { grid.value as? String ?? "" }
+        /// The answer that is read: the first number of a check in sight.
+        func answer() throws -> Int {
+            let found = try XCTUnwrap(text().firstMatch(of: /check (\d+)/), text())
+            return try XCTUnwrap(Int(found.1))
+        }
+        func atItsEnd() -> Bool {
+            load == "transcript"
+                ? !text().contains("Jump to bottom") : !app.sliders["history-position"].firstMatch.exists
+        }
+        // Each display of a Duo is one of its own, with points of its own.
+        let shown = try grid.snapshot() as AnyObject
+        let ask = NSSelectorFromString("displayID")
+        guard shown.responds(to: ask), let on = shown.value(forKey: "displayID") as? NSNumber else {
+            throw XCTSkip("This XCTest does not say which display it is.")
+        }
+        let frame = grid.frame
+        print("Finger frame \(frame.minX) \(frame.minY) \(frame.width) \(frame.height) of \(app.frame.width)")
+        /// Each leg goes to a height of the grid (0 at its top, 1 at its foot) in so many seconds, without a lift.
+        func drag(
+            _ name: String, from: CGFloat, _ legs: [(to: CGFloat, seconds: TimeInterval)], hold: TimeInterval = 0
+        ) throws {
+            let ends = [from] + legs.map(\.to)
+            let points = ends.map { grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: $0)).screenPoint }
+            var way = [(point: points[0], at: TimeInterval(0))]
+            var at = 0.05
+            for (index, leg) in legs.enumerated() {
+                let (a, b, steps) = (points[index], points[index + 1], max(1, Int(leg.seconds * 60)))
+                for step in 1...steps {
+                    let part = Double(step) / Double(steps)
+                    let point = CGPoint(x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part)
+                    way.append((point, at + leg.seconds * part))
+                }
+                at += leg.seconds
+            }
+            print("Finger begin \(name) \(Date().timeIntervalSince1970)")
+            try finger(way, on: on.int64Value, lift: at + hold)
+            print("Finger lift \(name) \(Date().timeIntervalSince1970)")
+            usleep(2_200_000)
+            print("Finger end \(name) \(Date().timeIntervalSince1970)")
+        }
+        let last = try answer()
+        XCTAssertTrue(atItsEnd())
+        try drag("slow-up", from: 0.3, [(0.75, 3.2)], hold: 0.2)
+        XCTAssertFalse(atItsEnd())
+        try drag("quick-up", from: 0.3, [(0.75, 1)], hold: 0.2)
+        try drag("fling-up", from: 0.3, [(0.75, 0.16)])
+        try drag("fling-up-2", from: 0.3, [(0.75, 0.16)])
+        for fling in 3...20 where try answer() == last { try drag("fling-up-\(fling)", from: 0.3, [(0.75, 0.16)]) }
+        let read = try answer()
+        XCTAssertLessThan(read, last)
+        try drag("drag-down", from: 0.75, [(0.3, 1.6)], hold: 0.2)
+        XCTAssertGreaterThanOrEqual(try answer(), read)
+        try drag("turn", from: 0.35, [(0.7, 0.9), (0.35, 0.9), (0.7, 0.9)], hold: 0.2)
+        XCTAssertFalse(atItsEnd())
+        for fling in 1...30 where !atItsEnd() { try drag("fling-down-\(fling)", from: 0.75, [(0.3, 0.16)]) }
+        XCTAssertTrue(atItsEnd(), text())
+        XCTAssertEqual(try answer(), last)
+        capture("At the end again")
+    }
+
     func testWheelAndArrowsAtAnInteractiveQuestion() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_QUESTION"] == "1" else {
             throw XCTSkip("Use the isolated question fixture.")
