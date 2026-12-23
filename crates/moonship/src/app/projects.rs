@@ -580,6 +580,12 @@ impl Projects {
         self.main(folder).or_else(|| self.main(&self.holding(folder)?.root))
     }
 
+    /// The row of a project's own folder: the project itself, or what shares
+    /// that folder. None where only checkouts beside it are in the list.
+    pub fn own_folder(&self, root: &str) -> Option<&Workspace> {
+        self.saved().filter(|ws| ws.root == root && ws.folder == root).min_by_key(|ws| !ws.main())
+    }
+
     /// The saved workspaces: what a person chooses a project or a workspace
     /// from holds these, and never a temp project.
     pub fn saved(&self) -> impl Iterator<Item = &Workspace> {

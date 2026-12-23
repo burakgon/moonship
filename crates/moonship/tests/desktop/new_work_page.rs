@@ -214,6 +214,74 @@ fn the_page_of_a_temp_project_has_its_folder_alone() {
     assert_eq!(host.ok(&["projects", "list"]).matches(r#""id":"#).count(), before.matches(r#""id":"#).count());
 }
 
+/// A temp project in a folder of a saved one has a page of its own, though
+/// both are in one repository: the project's words are not on it, and what
+/// is started there works in that folder. It began in the project's, which
+/// its computer refused. Kept while its page is open, it has both places.
+#[test]
+fn a_temp_project_inside_a_saved_one_has_a_page_of_its_own() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let src = host.0.join("Orbit/src");
+    std::fs::create_dir_all(&src).unwrap();
+    host.ok(&["projects", "temp", src.to_str().unwrap()]);
+    let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.src ")).map(str::to_owned);
+    until(|| temp(&mut app).is_some());
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    app.ask("commit Fix the build");
+    app.click("temp local.src");
+    until(|| page_of(&mut app).as_deref() == Some("src"));
+    assert_eq!((words(&mut app).as_str(), halves(&mut app).len()), ("", 1), "{}", app.scene());
+    app.ask("commit Read the docs");
+    app.ask(RETURN);
+    until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == src.canonicalize().unwrap()));
+    until(|| page_of(&mut app).is_none() && temp(&mut app).is_some_and(|row| row.contains(" front ")));
+    // From its page the heading goes to the project it lies in, whose words
+    // waited there.
+    app.click("temp local.src");
+    until(|| page_of(&mut app).as_deref() == Some("src"));
+    app.click("chip project");
+    app.choose("Orbit");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    assert_eq!(words(&mut app), "Fix the build");
+    app.click("temp local.src");
+    until(|| page_of(&mut app).as_deref() == Some("src"));
+    let list = host.ok(&["projects", "list"]);
+    let id = list.split(r#""temps":["#).nth(1).and_then(|temps| temps.split(r#""id":""#).nth(1)).and_then(|id| id.split('"').next()).unwrap().to_owned();
+    host.ok(&["projects", "keep", &id]);
+    until(|| page_of(&mut app).as_deref() == Some("Orbit") && halves(&mut app).len() == 2);
+}
+
+/// Of a project only a checkout made by hand was opened: a new branch is
+/// the one place on its page, which says why, and never that checkout as
+/// the project's folder. Opened, the project's own folder is a place too,
+/// and what was chosen stays.
+#[test]
+fn a_project_whose_own_folder_was_never_opened_starts_on_a_new_branch() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let (lumen, lens) = (host.0.join("Lumen"), host.0.join("Lumen-lens"));
+    std::fs::create_dir_all(&lumen).unwrap();
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&lumen).args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).status().unwrap().success(), "{args:?}");
+    run(&["init", "-q", "-b", "main"]);
+    run(&["commit", "-q", "--allow-empty", "-m", "First"]);
+    run(&["worktree", "add", "-q", "-b", "fix-the-lens", lens.to_str().unwrap()]);
+    host.ok(&["projects", "add", lens.to_str().unwrap()]);
+    until(|| app.scene().contains("\nproject local.Lumen "));
+    app.click("project local.Lumen");
+    until(|| page_of(&mut app).as_deref() == Some("Lumen") && place(&mut app) == "New Branch | Named after your task, from main");
+    assert_eq!(halves(&mut app).len(), 1, "{}", app.scene());
+    assert_eq!(note_of(&mut app), Some(("plain".into(), "Lumen’s own folder is not in the list. Open it to start work there.".into())));
+    app.ask("commit Clean the front lens");
+    host.ok(&["projects", "add", lumen.to_str().unwrap()]);
+    until(|| half(&mut app, "folder") == "Project Folder | On main, in your own files");
+    assert_eq!((place(&mut app).as_str(), note_of(&mut app)), ("New Branch | ms/clean-the-front-lens from main", None), "{}", app.scene());
+    app.ask(RETURN);
+    until(|| app.row("local.Clean_the_front_lens").is_some_and(|row| row.front));
+    let trees = std::process::Command::new("git").arg("-C").arg(&lumen).args(["worktree", "list"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&trees.stdout).lines().count(), 3);
+}
+
 /// Whoever waits for an answer in the project's folder is said there; a
 /// new branch has nobody in it.
 #[test]

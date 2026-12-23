@@ -53,6 +53,8 @@ use std::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
     pub id: String,
+    /// The folder of its project. A temp project is its own folder and no
+    /// more, whatever repository that is in.
     pub root: String,
     /// What the list calls its project.
     pub project: String,
@@ -61,6 +63,9 @@ pub struct Source {
     /// The project's own folder, where this is a checkout beside it: its
     /// row, the folder and the branch there.
     pub own: Option<(String, String, String)>,
+    /// This is a checkout beside it, and the project's own folder is not in
+    /// the list: there is no row to put work there by.
+    pub beside: bool,
     pub git: bool,
     /// A folder made for one thing, not kept as a project yet: work goes
     /// into it and nowhere else.
@@ -79,13 +84,17 @@ impl Source {
     pub fn of(ws: &Workspace, bar: &Bar) -> Self {
         let last = bar.projects.last_start.as_ref();
         let in_folder = last.map_or_else(|| super::new_tab::defaults().1, |last| last.in_folder(&ws.root));
+        let root = if ws.temp { &ws.folder } else { &ws.root };
+        let linked = ws.linked() && !ws.temp;
+        let own = bar.projects.own_folder(root).filter(|_| linked);
         Self {
             id: ws.id.clone(),
-            root: ws.root.clone(),
-            project: bar.called(&ws.root, &ws.project),
+            root: root.clone(),
+            project: bar.called(root, &ws.project),
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
-            own: bar.projects.main(&ws.root).filter(|own| own.main() && ws.linked()).map(|own| (own.id.clone(), own.folder.clone(), own.branch.clone())),
+            beside: linked && own.is_none(),
+            own: own.map(|own| (own.id.clone(), own.folder.clone(), own.branch.clone())),
             git: ws.git,
             temp: ws.temp,
             started: last.and_then(|last| last.opens_on(&ws.root, &offered(bar).unwrap_or_default())),
@@ -97,15 +106,16 @@ impl Source {
     }
 
     /// The row of the project's own folder, that folder, and the branch
-    /// there.
+    /// there; this one's where that is not in the list.
     pub fn own(&self) -> (&str, &str, &str) {
         self.own.as_ref().map_or((&self.id, &self.folder, &self.branch), |(id, folder, branch)| (id, folder, branch))
     }
 
     /// Where its work goes until something else is chosen: the project's
-    /// own folder, unless a person said a new branch.
+    /// own folder, unless a person said a new branch or that folder is not
+    /// in the list.
     fn place(&self) -> Place {
-        if self.in_folder == Some(false) { Place::Fresh } else { Place::Folder }
+        if self.beside || self.in_folder == Some(false) { Place::Fresh } else { Place::Folder }
     }
 
     /// The profile its new work opens on, where it is one there still; a
@@ -979,7 +989,7 @@ impl NewWorkspace {
         if !matches!(self.known, Known::Read(_)) {
             return;
         }
-        let Some(id) = self.source.as_ref().filter(|source| source.git && !source.temp).map(|source| source.own().0.to_owned()) else { return };
+        let Some(id) = self.source.as_ref().filter(|source| source.git && !source.temp && !source.beside).map(|source| source.own().0.to_owned()) else { return };
         self.counting = self.ask(vec!["bases".to_owned(), id]);
     }
 
@@ -1218,7 +1228,12 @@ impl NewWorkspace {
         if let Some((says, wrong)) = &self.kept_note {
             return if *wrong { Note::wrong(says.clone()) } else { Note::plain(says.clone(), None) };
         }
-        self.falls().and_then(|says| Note::plain(says, Some(Icon::Clock)))
+        if let Some(says) = self.falls() {
+            return Note::plain(says, Some(Icon::Clock));
+        }
+        // Why a new branch is the one place there is.
+        let beside = self.source.as_ref().filter(|source| source.beside && self.branch_there())?;
+        Note::plain(format!("{}’s own folder is not in the list. Open it to start work there.", visible(&beside.project)), Some(Icon::Folder))
     }
 
     /// Who starts instead, where the plan of the one chosen is used up and
@@ -1259,7 +1274,7 @@ impl NewWorkspace {
     /// The projects of its computer, for the menu under the heading: what
     /// each is called and whether it is the page's.
     pub fn projects(&self, bar: &Bar) -> Vec<(String, bool, Source)> {
-        let holds = |ws: &Workspace| self.source.as_ref().is_some_and(|source| ws.root == source.root);
+        let holds = |ws: &Workspace| self.source.as_ref().is_some_and(|source| ws.root == source.root && !source.temp);
         bar.projects.mains().map(|ws| (bar.called(&ws.root, &ws.project), holds(ws), Source::of(ws, bar))).collect()
     }
 
@@ -1269,7 +1284,7 @@ impl NewWorkspace {
         match change {
             Change::Project(source) => {
                 (self.adding, self.added) = (false, false);
-                if self.source.as_ref().is_none_or(|known| known.root != source.root) {
+                if self.source.as_ref().is_none_or(|known| known.root != source.root || known.temp != source.temp) {
                     self.listed = false;
                     self.setup = self.known_setups.get(&source.root).cloned();
                     // What was asked of the last one is not this one's.
@@ -1774,10 +1789,29 @@ impl NewWorkspace {
         (self.adding, self.waiting) = (false, false);
     }
 
+    /// What the page is of once it has both places, where it had one: a
+    /// temp project was kept, or the project's own folder came into the
+    /// list.
+    fn has_both(&self, bar: &Bar) -> Option<Source> {
+        let source = self.source.as_ref().filter(|source| source.temp || source.beside)?;
+        let ws = bar.projects.saved().find(|ws| ws.id == source.id)?;
+        Some(Source::of(ws, bar)).filter(|now| !now.beside)
+    }
+
     /// Follows the list: a project that was in it and is gone was
-    /// forgotten, and the page goes on with `next`, or with none. Whether
-    /// that was so.
+    /// forgotten, and the page goes on with `next`, or with none. One that
+    /// had one place alone may have both now. Whether that was so.
     pub fn follow_list(&mut self, view: View, bar: &Bar, next: impl FnOnce() -> Option<Source>) -> bool {
+        if let Some(now) = self.has_both(bar) {
+            if self.source.as_ref().is_some_and(|source| source.temp) {
+                self.change(view, Change::Project(now));
+            } else {
+                // Another place to choose, and what is chosen stays.
+                self.source = Some(now);
+                self.count();
+            }
+            return true;
+        }
         // Once nobody is at work in the project's own folder any more, what
         // they left there is counted anew.
         let busy = self.source.as_ref().is_some_and(|source| !bar.at_work_in(source.own().1).is_empty());
@@ -1872,7 +1906,7 @@ impl NewWorkspace {
         let form = self.form(bar, room);
         let project = || self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
         match self.at(&form, x, y)? {
-            Part::Project => Some(self.source.as_ref().map_or_else(|| "Choose a project".into(), |source| visible(source.own().1))),
+            Part::Project => Some(self.source.as_ref().map_or_else(|| "Choose a project".into(), |source| visible(&source.root))),
             Part::Agent => self.agent_tip(),
             Part::Plus => Some("Attach pictures or files".into()),
             // Who is at work there stands in the place of what happens to
@@ -2195,13 +2229,9 @@ mod tests {
         assert_eq!(halves(&card, &bar)[0].3, "3 agents are at work there now. Make the first commit to start branches.");
     }
 
-    /// The page can open on a row that has a branch and a folder of its own:
-    /// a new branch starts from there, and the other place is the project's
-    /// own folder all the same.
-    #[test]
-    fn the_projects_own_folder_is_offered_from_whichever_row_the_page_opens() {
-        let mut bar = bar();
-        let row = |id: &str, folder: &str, branch: &str| Workspace {
+    /// A row of orbit in the list.
+    fn row(id: &str, folder: &str, branch: &str) -> Workspace {
+        Workspace {
             id: id.into(),
             root: "/work/orbit".into(),
             project: "orbit".into(),
@@ -2217,7 +2247,60 @@ mod tests {
             temp: false,
             keep_in: None,
             named: false,
-        };
+        }
+    }
+
+    /// Of a project a checkout beside its own folder can be all there is in
+    /// the list, as where one made by hand was opened. That is no project
+    /// folder: a new branch is the one place then, and the page says why.
+    #[test]
+    fn a_checkout_is_never_taken_for_the_folder_of_a_project_that_is_not_in_the_list() {
+        let mut bar = bar();
+        bar.projects.named_workspaces = true;
+        bar.projects.workspaces = vec![row("9c", "/work/orbit-lens", "fix-the-lens")];
+        let source = Source::of(&bar.projects.workspaces[0], &bar);
+        let mut card = opened();
+        card.known = told(vec![base("fix-the-lens", "Current branch", 1), base("origin/main", DEFAULT, 2)]);
+        (card.place, card.source) = (source.place(), Some(source));
+        assert_eq!(halves(&card, &bar), says(&[("branch", true, "New Branch", "Named after your task, from main")]));
+        assert_eq!((card.order().place.clone(), card.order().folder()), (Place::Fresh, ""));
+        assert_eq!(noted(&card), Some(("orbit’s own folder is not in the list. Open it to start work there.".into(), false)));
+        // The cross on the folder of a piece of work gives that one back.
+        card.place = Place::Work(Work { id: "9c".into(), name: "fix-the-lens".into(), branch: "fix-the-lens".into(), folder: "/work/orbit-lens".into() });
+        assert_eq!((halves(&card, &bar)[0].0, noted(&card)), ("work", None));
+        let form = card.form(&bar, room());
+        card.press(Part::Clear, &form);
+        assert_eq!(halves(&card, &bar).iter().map(|half| half.0).collect::<Vec<_>>(), ["branch"]);
+        // What shares the project's own folder stands for it as well.
+        bar.projects.workspaces.push(Workspace { own: false, name: "Read the docs".into(), ..row("7f", "/work/orbit", "main") });
+        let source = Source::of(&bar.projects.workspaces[0], &bar);
+        assert_eq!((source.own(), source.place()), (("7f", "/work/orbit", "main"), Place::Folder));
+    }
+
+    /// A temp project in the repository of a saved one is told with that
+    /// one's root. Its page is of its own folder all the same: nobody at
+    /// work in the project is there, and nothing starts in the project.
+    #[test]
+    fn a_temp_project_inside_a_saved_one_is_its_own_folder_and_no_more() {
+        let mut bar = bar();
+        bar.projects.workspaces = vec![row("7f", "/work/orbit", "main"), Workspace { temp: true, project: "src".into(), keep_in: Some("7f".into()), ..row("t1", "/work/orbit/src", "main") }];
+        bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/orbit".into(), agent: "Codex".into(), failed: None }];
+        let mut card = opened();
+        let temp = Source::of(&bar.projects.workspaces[1], &bar);
+        assert_eq!((temp.own(), temp.root.as_str(), temp.project.as_str()), (("t1", "/work/orbit/src", "main"), "/work/orbit/src", "src"));
+        (card.place, card.source) = (temp.place(), Some(temp));
+        assert_eq!(halves(&card, &bar), says(&[("folder", true, "Project Folder", "Works in this temp project itself. Keep it to start branches.")]));
+        assert_eq!(card.order().folder(), "/work/orbit/src");
+        // The project it lies in is another one in the heading's menu.
+        assert_eq!(card.projects(&bar).iter().map(|(name, here, _)| (name.as_str(), *here)).collect::<Vec<_>>(), [("orbit", false)]);
+    }
+
+    /// The page can open on a row that has a branch and a folder of its own:
+    /// a new branch starts from there, and the other place is the project's
+    /// own folder all the same.
+    #[test]
+    fn the_projects_own_folder_is_offered_from_whichever_row_the_page_opens() {
+        let mut bar = bar();
         bar.projects.workspaces = vec![row("9c", "/work/.trees/skip", "ms/skip-idle-frames"), row("7f", "/work/orbit", "main")];
         bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/.trees/skip".into(), agent: "Codex".into(), failed: None }];
         let mut card = opened();

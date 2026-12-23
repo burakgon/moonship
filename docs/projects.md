@@ -117,7 +117,9 @@ The card asks three things: what is to be done, who does it, and where.
   from the latest commit of the project’s main branch on your Git server. If
   the server doesn’t answer within three seconds, it starts from the copy on
   this computer. Without Git, before the first commit and in a temp project
-  there is only the project’s folder, and the line says why.
+  there is only the project’s folder, and the line says why. If you opened
+  only a checkout beside the project’s own folder, there is only New Branch
+  until you open that folder too.
 - **A new branch’s details.** Once New Branch is chosen, press the branch’s
   name in its line, or **⌘E** (**Ctrl+Shift+E** on Linux). **Branch Name** and
   **Name** take names of your own. **Start From** chooses another branch, an

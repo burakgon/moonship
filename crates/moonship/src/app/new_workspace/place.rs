@@ -122,16 +122,19 @@ impl NewWorkspace {
                 None if source.temp => Says::Words(format!("Works in this temp project itself. {why}")),
                 None => {
                     let on = if self.connection.remote() { format!(", on {}", self.computer()) } else { String::new() };
-                    Says::Words(format!("Works in {} itself{on}. {why}", shown_folder(&source.root, !self.connection.remote())))
+                    Says::Words(format!("Works in {} itself{on}. {why}", shown_folder(source.own().1, !self.connection.remote())))
                 }
             };
             return vec![Half { says, ..folder }];
         }
         let branches = self.place.branches();
-        vec![
-            Half { says: there.map_or_else(|| Says::Words(self.folder_says(source)), Says::Busy), chosen: !branches, alone: false, ..folder },
-            Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: "New Branch".into(), says: self.branch_says(), chosen: branches, alone: false },
-        ]
+        let branch = Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: "New Branch".into(), says: self.branch_says(), chosen: branches, alone: source.beside };
+        if source.beside {
+            // The project's own folder is not in the list: the line under
+            // the card says so.
+            return vec![branch];
+        }
+        vec![Half { says: there.map_or_else(|| Says::Words(self.folder_says(source)), Says::Busy), chosen: !branches, alone: false, ..folder }, branch]
     }
 
     /// Without a project, the one thing asked for: its folder.
