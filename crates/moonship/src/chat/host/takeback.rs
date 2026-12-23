@@ -294,6 +294,7 @@ impl Host {
             let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
             turns.restore(key, &to, &format!("files as they were before going back to {id}"), check);
             self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, Some(to)) });
+            self.wait_for_it();
             return Ok(None);
         }
         Ok(self.talk.go_back(back, None, self.driver.as_mut()).map(Some)?)
@@ -315,7 +316,16 @@ impl Host {
         let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
         turns.undo(key, back, to, "files as they were before an undo", check);
         self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
+        self.wait_for_it();
         Ok(None)
+    }
+
+    /// The conversation is to be another, or its files are first: a message
+    /// that is let go from now on waits for that, and so does one that was
+    /// to go by itself as soon as its files are kept.
+    pub(super) fn wait_for_it(&mut self) {
+        self.taking.gate = None;
+        self.talk.changes();
     }
 
     /// What holds before files are written: that no agent but this
@@ -458,18 +468,11 @@ impl Host {
             // its answer says how that went.
             (Pending::Mend { key, why, by }, result) => {
                 let refusal = mended(why, by, result, there);
-                if there {
-                    self.stayed();
-                }
+                self.stayed();
                 return self.answer_there(later.fd, &key, Err(refusal));
             }
             (Pending::Cut(went), result) => return self.put_right(&went, &result),
-            (_, Err(why)) => {
-                if there {
-                    self.stayed();
-                }
-                Err(why.into())
-            }
+            (_, Err(why)) => Err(why.into()),
             (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
                 let to = restored.to.or(to).unwrap_or_default();
@@ -477,25 +480,23 @@ impl Host {
                 if there {
                     return self.open_there(later.fd, &later.key, What::Back(back, Some(files)));
                 }
-                match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
-                    Ok(answer) => Ok(answer),
-                    Err(why) => {
-                        // The conversation could not go back: the files are
-                        // put back as they were, too, and the answer waits
-                        // for that.
-                        let Some(turns) = self.taking.turns.as_mut() else {
-                            return self.answer_there(later.fd, &later.key, Err(format!("{why} The files stay as the going back left them.").into()));
-                        };
+                match (self.talk.go_back(back, Some(files), self.driver.as_mut()), self.taking.turns.as_mut()) {
+                    (Ok(answer), _) => Ok(answer),
+                    // The conversation could not go back: the files are put
+                    // back as they were, too, and the answer waits for that.
+                    (Err(why), Some(turns)) => {
                         let mend = format!("{}-mend", later.key);
                         turns.restore(&mend, &kept, "files put back after a going back failed", None);
                         self.taking.later = Some(Later { fd: later.fd, key: mend, what: Pending::Mend { key: later.key, why: why.into(), by: "going back" } });
                         return;
                     }
+                    (Err(why), None) => Err(format!("{why} The files stay as the going back left them.").into()),
                 }
             }
             (Pending::Undo, Ok(restored)) if there => return self.open_there(later.fd, &later.key, What::Undo(Some(restored))),
             (Pending::Undo, Ok(restored)) => self.talk.undo_back(self.driver.as_mut(), Some(&restored)).map(|()| J::obj()).map_err(Refusal::from),
         };
+        if answer.is_ok() { self.changed(Ok(())) } else { self.stayed() }
         self.answer_there(later.fd, &later.key, answer);
     }
 
@@ -637,6 +638,7 @@ mod tests {
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
     use crate::chat::drive::{Event, Message};
+    use crate::chat::talk::STAYED;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -812,6 +814,7 @@ mod tests {
     }
 
     const TURNED: &str = "fn a() { by the turn }\n";
+    const BEFORE: &str = "fn a() {}\n";
     const WENT: &str = "back to before Change it";
 
     impl Read<Own> {
@@ -855,6 +858,113 @@ mod tests {
             "Resume" => J::obj().with("do", "go"),
             "Send Now" => J::obj().with("do", "now").with("id", id),
             _ => J::obj().with("do", "drop").with("id", id),
+        }
+    }
+
+    /// One that waited for the turn before is about to go by itself as that
+    /// ends, its files just being kept. It goes once they are taken back,
+    /// and the conversation with them: its turn would run on files that
+    /// change under it, in a conversation that is left.
+    #[test]
+    fn a_message_about_to_go_by_itself_waits_for_files_that_are_taken_back() {
+        let lab = Lab::new("own-next");
+        let (mut chat, first, _) = turned(&lab, "done");
+        let key = chat.ask(rewind(&first).with("files", true));
+        chat.files_done();
+        assert_eq!(chat.had(), ["Change it", WENT, "and the docs"]);
+        assert_eq!((chat.answer(&key).unwrap().str("error"), lab.read("src/a.rs").as_deref()), (None, Some(BEFORE)));
+    }
+
+    /// The same as they come again with Undo.
+    #[test]
+    fn a_message_about_to_go_by_itself_waits_for_files_that_come_again() {
+        let lab = Lab::new("own-again");
+        let (mut chat, first, waits) = turned(&lab, "stopped");
+        chat.ask(rewind(&first).with("files", true));
+        chat.files_done();
+        let resume = goes_on(&chat, "Resume", &waits);
+        chat.ask(resume);
+        assert_eq!(chat.had(), ["Change it", WENT], "its files are kept first");
+        let key = chat.ask(undo());
+        chat.files_done();
+        assert_eq!(chat.had(), ["Change it", WENT, "undone", "and the docs"]);
+        assert_eq!((chat.answer(&key).unwrap().str("error"), lab.read("src/a.rs").as_deref()), (None, Some(TURNED)));
+    }
+
+    /// What a person lets go while the files are taken back goes after
+    /// that, too: one that waited, by Resume or Send Now, and one typed in
+    /// the chat's own Terminal. It makes the going back final.
+    #[test]
+    fn what_is_let_go_while_files_are_taken_back_goes_once_they_are() {
+        for how in ["Resume", "Send Now", "typed"] {
+            let lab = Lab::new(&format!("own-while-{}", &how[..4]));
+            let (mut chat, first, waits) = turned(&lab, "stopped");
+            let key = chat.ask(rewind(&first).with("files", true));
+            if how == "typed" {
+                chat.host.say("in its place");
+            } else {
+                let goes = goes_on(&chat, how, &waits);
+                chat.ask(goes);
+            }
+            chat.files_done();
+            assert_eq!(chat.had(), ["Change it", WENT, if how == "typed" { "in its place" } else { "and the docs" }], "{how}");
+            assert_eq!((chat.answer(&key).unwrap().str("error"), lab.read("src/a.rs").as_deref(), chat.undoes()), (None, Some(BEFORE), false), "{how}");
+        }
+    }
+
+    /// Where the files cannot be taken back, or the agent does not follow
+    /// them, nothing goes: what waited waits as before, and one written for
+    /// what was to come is not sent and says why.
+    #[test]
+    fn what_is_let_go_while_files_are_not_taken_back_after_all_stays() {
+        for lost in [false, true] {
+            for how in ["Resume", "Send Now", "typed"] {
+                let lab = Lab::new(&format!("own-stays-{}-{lost}", &how[..4]));
+                let (mut chat, first, waits) = turned(&lab, "stopped");
+                chat.files_done();
+                let held = chat.held();
+                chat.there.0.borrow_mut().lost = lost;
+                if !lost {
+                    let turn = chat.host.talk.recent(9).iter().find(|item| item.str("kind") == Some("turn")).and_then(|turn| turn.str("id").map(str::to_owned)).unwrap();
+                    chat.host.talk.checkpointed(&turn, J::obj().with("before", "0".repeat(40)), None);
+                }
+                let key = chat.ask(rewind(&first).with("files", true));
+                if how == "typed" {
+                    chat.host.say("in its place");
+                } else {
+                    let goes = goes_on(&chat, how, &waits);
+                    chat.ask(goes);
+                }
+                chat.files_done();
+                let at = format!("{how}, lost: {lost}");
+                assert!(chat.answer(&key).unwrap().str("error").is_some() && !chat.undoes(), "{at}");
+                assert_eq!((chat.had(), lab.read("src/a.rs").as_deref()), (vec!["Change it".to_owned()], Some(TURNED)), "{at}");
+                assert_eq!((chat.state_of(&waits), chat.held()), (("waiting".into(), None), held), "{at}");
+                if how == "typed" {
+                    let typed = chat.host.talk.recent(9).into_iter().find(|item| item.str("text") == Some("in its place")).unwrap();
+                    assert_eq!((typed.str("state"), typed.str("why")), (Some("failed"), Some(STAYED)), "{at}");
+                }
+            }
+        }
+    }
+
+    /// One whose files are being kept is on its way: nothing is gone back to
+    /// meanwhile, as while the agent works, with the files or without.
+    #[test]
+    fn nothing_is_gone_back_to_while_a_message_is_on_its_way() {
+        for files in [false, true] {
+            let lab = Lab::new(&format!("own-way-{files}"));
+            let (mut chat, first, waits) = turned(&lab, "stopped");
+            let drop = goes_on(&chat, "Drop", &waits);
+            chat.ask(drop);
+            chat.files_done();
+            let sent = chat.ask(send("and the tests"));
+            assert_eq!(chat.had().len(), 1, "its files are kept first");
+            let key = chat.ask(rewind(&first).with("files", files));
+            chat.files_done();
+            assert_eq!(chat.answer(&key).unwrap().str("error"), Some(open::works().why.as_str()), "files: {files}");
+            assert_eq!((chat.had().len(), lab.read("src/a.rs").as_deref()), (2, Some(TURNED)), "files: {files}");
+            assert!(chat.host.talk.item(&first).is_some() && chat.state_of(&sent).0 != "failed");
         }
     }
 

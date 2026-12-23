@@ -3,7 +3,7 @@
 //! a message, that undone, or a new one. Nothing of it is kept here: what
 //! comes back is read anew from the agent's own record, by the driver. Here
 //! is what the chat shows of it, and what becomes of a message sent
-//! meanwhile.
+//! meanwhile, in any chat whose files are taken back too.
 
 use super::back::{Back, Files, sent};
 use super::*;

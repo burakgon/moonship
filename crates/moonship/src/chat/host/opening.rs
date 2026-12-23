@@ -159,12 +159,10 @@ impl Host {
         Ok(())
     }
 
-    /// Something else is to be shown there: a message sent from now on waits
-    /// for it, and so does one that was to go by itself as soon as its files
-    /// are kept; every client is told what goes on.
+    /// Something else is to be shown there: what is sent waits for it, and
+    /// every client is told what goes on.
     fn changes(&mut self, going: &str) {
-        self.taking.gate = None;
-        self.talk.changes();
+        self.wait_for_it();
         self.talk.apply(Event::State(J::obj().with("going", going)), self.driver.as_mut());
     }
 
@@ -308,7 +306,7 @@ impl Host {
     /// It is over: what was sent meanwhile goes, once its files are kept as
     /// before any message, or is not sent where the conversation it was
     /// meant for did not come, and says why.
-    fn changed(&mut self, came: Result<(), &str>) {
+    pub(super) fn changed(&mut self, came: Result<(), &str>) {
         self.talk.apply(Event::State(J::obj().with("going", J::Null)), self.driver.as_mut());
         if self.talk.changed(came) {
             self.taking.ahead(&mut self.talk);

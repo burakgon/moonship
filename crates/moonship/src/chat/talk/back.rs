@@ -126,7 +126,8 @@ impl Talk {
             }
             self.at_rest()?;
         }
-        if self.running.is_some() || driver.busy() {
+        // One whose files are being kept is as good as sent.
+        if self.running.is_some() || self.gated.is_some() || driver.busy() {
             return Err(open::works());
         }
         if !self.asks().is_empty() {

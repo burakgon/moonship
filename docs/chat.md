@@ -879,7 +879,13 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      put back first and the error says how that went.
                                                                      A note `back-…` says what
                                                                      happened, with the action `undo`; refused while it
-                                                                     works or asks. In a conversation that goes on in
+                                                                     works or asks, or a message is on its way. While
+                                                                     the files go back, or come again with `undo`, a
+                                                                     `send` is refused, and what is let go else (one that
+                                                                     waited, as its turn comes or by `now` or `go`, or a
+                                                                     line typed in the chat's Terminal) goes once that is
+                                                                     over, as above where it goes on in its Terminal. In
+                                                                     a conversation that goes on in
                                                                      its Terminal (0.38) only what the turns that go
                                                                      had changed goes back, file by file: what changed
                                                                      since or between them stays and is named, and so
