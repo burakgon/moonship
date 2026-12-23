@@ -455,7 +455,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # loads mods from, unless told `no-mods`, as by --safe-mode: it holds
     # Moonship's program open, and what is asked over it is done between two
     # keys, in the words of Claude Code 2.1.357.
-    my ($tells, $hears, $heard) = (undef, undef, '');
+    my ($tells, $hears, $heard, $held) = (undef, undef, '', 0);
     my $mod_says = sub { syswrite $tells, $json->encode($_[0]) . "\n" if $tells };
     # As many tokens as there are answers, and none before the first.
     my $context = sub {
@@ -488,7 +488,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
         return $answers->(error => 'session.load: refused by a hook') if $told_to{forbidden};
         return $answers->(error => 'a turn is running') if $working && $menu eq '' && !$ask;
-        return $answers->(error => 'a turn, a dialog or another machine holds the conversation') if $working || $menu ne '' || $ask || $picker || $sure || $list;
+        return $answers->(error => 'a turn, a dialog or another machine holds the conversation; it is swapped between turns') if $held || $working || $menu ne '' || $ask || $picker || $sure || $list;
         if ($asked->{do} eq 'compact') { logged('mod compacts', $asked->{words} // ''); $answers->(ok => {}); return $compacts->() }
         my $to = $asked->{id} // sprintf('%08x-3333-4333-8333-%012x', $$, int(Time::HiRes::time() * 1000));
         return $answers->(error => "no conversation $to") if $asked->{id} && !-e "$home/projects/stand-in/$to.jsonl";
@@ -497,14 +497,32 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # What stands in the prompt, and what was put aside, stay there.
         $goes_on->($to); $draw->(); $say->('shown'); $answers->(ok => { id => $to });
     };
+    # What came for the mod is done.
+    my $hear = sub {
+        if (!sysread $hears, $heard, 65536, length $heard) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
+        $does->($json->decode($1)) while $heard =~ s/^([^\n]*)\n//;
+    };
+    # A message waits until the files are kept, by the mod, and for as long
+    # as `holds` is in its home: the mod hears what it is asked meanwhile.
+    my $keeps = sub {
+        logged("keeps $session"); $held = 1;
+        open my $keeps, '-|', "\"\$MOONSHIP_EXE\" chat keep claude $session </dev/null 2>/dev/null" or die;
+        while ($keeps || -e "$ENV{HOME}/holds") {
+            my $ready = '';
+            vec($ready, fileno $_, 1) = 1 for grep { defined } $keeps, $hears;
+            next if select($ready, undef, undef, 0.02) <= 0;
+            $hear->() if $hears && vec($ready, fileno $hears, 1);
+            if ($keeps && vec($ready, fileno $keeps, 1) && !sysread $keeps, my $said, 4096) { close $keeps; undef $keeps }
+        }
+        $held = 0;
+    };
     my $read = sub {
         while ($hears) {
             my $ready = '';
             vec($ready, $_, 1) = 1 for fileno STDIN, fileno $hears;
             next if select($ready, undef, undef, undef) < 0;
             last unless vec($ready, fileno $hears, 1);
-            if (!sysread $hears, $heard, 65536, length $heard) { close $_ for $tells, $hears; ($tells, $hears) = (); last }
-            $does->($json->decode($1)) while $heard =~ s/^([^\n]*)\n//;
+            $hear->();
         }
         my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n
     };
@@ -794,8 +812,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => '2026-12-16T15:00:05.000Z', sessionId => $session, content => $line }) . "\n");
             $say->('queued'); $draw->(); next
         }
-        # Held until its files are kept, by the mod.
-        if ($tells) { logged("keeps $session"); system "\"\$MOONSHIP_EXE\" chat keep claude $session </dev/null >/dev/null 2>&1" }
+        $keeps->() if $tells;
         $n++;
         my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
         my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357');

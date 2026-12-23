@@ -95,6 +95,35 @@ fn the_chat_tells_how_full_the_context_is_after_each_answer_and_what_fills_it() 
     }
 }
 
+/// A message typed there waits until its files are kept, and Claude Code
+/// changes no conversation meanwhile, for a reason that names a dialog too:
+/// nothing asks there.
+#[test]
+fn a_message_that_waits_for_its_files_is_work_and_no_question() {
+    let ms = modded();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    there(&mut client);
+    std::fs::write(ms.dir.join("home/holds"), "").unwrap();
+    let held = || log(&ms).matches("keeps ").count();
+    let before = held();
+    ms.ok(&["write", &id, "the third\r"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while held() == before {
+        assert!(Instant::now() < deadline, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let rewind = format!(r#"{{"do":"rewind","id":"{}"}}"#, message(&first, "the second"));
+    let works = "It works now: stop it first.";
+    for (request, why) in [(rewind.as_str(), works), (r#"{"do":"clear"}"#, works), (r#"{"do":"compact"}"#, "Compact once it is quiet.")] {
+        let refused = client.ask(request);
+        assert!(refused.contains(&format!(r#""error":"{why}""#)), "{request}: {refused}");
+    }
+    std::fs::remove_file(ms.dir.join("home/holds")).unwrap();
+    client.until(|l| l.contains("Terminal answer to: the third"));
+    let answer = back(&mut client, &message(&first, "the second")).pop().unwrap();
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+}
+
 /// An organisation can forbid a mod each thing, and its program can end: the
 /// keys do it then, or it is said where it is to be done.
 #[test]

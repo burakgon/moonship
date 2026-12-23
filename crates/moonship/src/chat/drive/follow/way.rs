@@ -5,14 +5,19 @@
 //! keys.
 use super::line::Line;
 use super::typed::Asked;
-use crate::chat::drive::alone::{Alone, Errand, Went};
-use crate::chat::drive::open;
+use crate::chat::drive::alone::{Alone, Errand, Stands, Went};
+use crate::chat::drive::{open, prompt};
 use crate::chat::drive::watch::Watch;
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
 
 /// How long the mod may take to begin: less than nobody may type.
 const BEGINS: Duration = Duration::from_millis(1200);
+
+/// Whether something else than its prompt is in front in the Terminal.
+fn asks(terminal: u32) -> bool {
+    crate::screen_of(&terminal.to_string()).is_ok_and(|screen| prompt::stands(&screen) == Stands::Other)
+}
 
 #[derive(Debug)]
 pub(super) struct Way {
@@ -67,7 +72,9 @@ impl Way {
             // It heard of it only now.
             Err(why) if why == "late" => Went::Unsigned,
             Err(why) if why.contains("turn is running") => Went::Not(open::works()),
-            Err(why) if why.contains("a dialog") => Went::Not(open::asks()),
+            // It says so of a message that waits for its files, too: what is
+            // asked stands on its screen.
+            Err(why) if why.contains("a dialog") => Went::Not(if asks(watch.terminal) { open::asks() } else { open::works() }),
             Err(_) => self.types(watch, now),
         })
     }
