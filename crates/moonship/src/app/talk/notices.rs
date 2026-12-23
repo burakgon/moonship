@@ -3,7 +3,8 @@
 //! done about it. The agent signed out, the plan's stop, the queue held,
 //! the line to the chat lost, a word on what was just done: each is one
 //! line, and where more than one holds they stand one over another, in
-//! that order from the top.
+//! that order from the top. Only the last takes more lines where it needs
+//! them: why something was not done is said nowhere else.
 
 use super::asking::Pick;
 use super::composer::Press;
@@ -11,15 +12,21 @@ use super::going_on;
 use super::view::Talk;
 use crate::app::{
     card::Paint,
+    glyphs::Style,
     icons::Icon,
-    page::{self, Lit, Notice, Part, Tone},
+    page::{self, Lit, Notice, NoticeLaid, Part, Tone},
+    renderer::Align,
     sidebar::Rect,
+    tasks_page::lines_of,
     theme::Theme,
 };
 use crate::chat::open::Offer;
 
 /// Between a notice and what stands under it, in points.
 pub const GAP: f64 = 8.;
+/// What each line more of a warning adds, and the most it has.
+const LINE: f64 = 18.;
+const LINES: usize = 8;
 
 /// What a notice tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,9 +86,25 @@ impl Talk {
         of
     }
 
-    /// How high the notices stand over the field, in points.
-    pub(super) fn notices_height(&self) -> f64 {
-        self.notices_of().len() as f64 * (page::NOTICE + GAP)
+    /// How high the notices stand over a field `width` points wide, in
+    /// points.
+    pub(super) fn notices_height(&self, width: f64, scale: f64) -> f64 {
+        let of = self.notices_of();
+        let more = if of.contains(&Of::Warning) { self.warned(Rect { width: (width * scale).round() as i32, ..Rect::default() }, scale).1.len() - 1 } else { 0 };
+        of.len() as f64 * (page::NOTICE + GAP) + more as f64 * LINE
+    }
+
+    /// The warning laid out in `r`, with the button that helps where its
+    /// answer named one, and its lines: one where that has room for all.
+    pub(super) fn warned(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        let words = self.composer.warning.as_deref().unwrap_or_default();
+        let help = self.offer().map(offered);
+        let laid = page::notice_at(r, &Notice { words, buttons: help.as_slice(), boxed: true, ..Notice::default() }, scale);
+        if laid.shown == words {
+            return (laid, vec![words.to_owned()]);
+        }
+        let lines = lines_of(words, Style::Entry, laid.spots.rect(Part::Words).unwrap_or_default().width, LINES, scale);
+        (laid, lines)
     }
 
     /// Draws the notices upwards from `bottom`, a column wide; the top of
@@ -171,12 +194,19 @@ impl Talk {
                 }
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();
-                    // The button that helps, where its answer named one.
                     let help = self.offer().map(offered);
+                    let more = px(LINE) * (self.warned(r, scale).1.len() as i32 - 1);
+                    let r = Rect { y: r.y - more, height: r.height + more, ..r };
+                    y = r.y;
+                    let (mut laid, lines) = self.warned(r, scale);
+                    laid.shown.clear();
                     let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: help.as_slice(), boxed: true };
-                    let laid = page::notice_at(r, &n, scale);
                     let lit = Lit::hover((self.dock_hover == Some(Press::Offer)).then_some(Part::NoticeButton(0)));
                     page::notice(p, &laid, &n, lit, t, &mut page::quiet);
+                    let at = laid.spots.rect(Part::Words).unwrap_or_default();
+                    for (k, line) in lines.iter().enumerate() {
+                        p.text(Rect { y: at.y + px(LINE) * k as i32, height: at.height - more, ..at }, line, Style::Entry, Align::Start, t.chrome.label);
+                    }
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
                     said.push((of, r, words));
                 }

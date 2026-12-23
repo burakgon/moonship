@@ -132,6 +132,7 @@ impl Talk {
 mod tests {
     use super::super::asking::tests::heard::hears;
     use super::*;
+    use crate::app::{page::Part, sidebar::Rect};
 
     /// The chat of a Terminal that shows `old`, with words in its field.
     fn chat() -> Talk {
@@ -191,6 +192,26 @@ mod tests {
         assert!(!talk.changing() && talk.changes_there());
         talk.shows_there("new");
         assert!(holds(&talk, "new"));
+    }
+
+    /// Why something was not done is read whole, also beside a button and in
+    /// a narrow column: it stands on as many lines as it needs.
+    #[test]
+    fn why_something_was_not_done_is_never_cut() {
+        let mut talk = chat();
+        assert_eq!(talk.notices_height(720., 2.), 0.);
+        let why = "Claude Code in Terminal 4 is stopped or behind another program: bring it to the front and try again.";
+        talk.refuse(Refusal::offering(why, Offer::Terminal));
+        let mut before = 0.;
+        for width in [1600., 720., 420., 300.] {
+            let high = talk.notices_height(width, 2.);
+            assert!(high >= before, "{width}: {high}");
+            before = high;
+            let (laid, lines) = talk.warned(Rect { width: (width * 2.) as i32, height: 68, ..Rect::default() }, 2.);
+            assert_eq!(lines.join(" "), why, "{width}");
+            assert!(laid.spots.rect(Part::NoticeButton(0)).is_some(), "{width}");
+        }
+        assert!(talk.notices_height(1600., 2.) < before);
     }
 
     /// The button belongs to the words it came with.

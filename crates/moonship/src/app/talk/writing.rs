@@ -118,7 +118,7 @@ impl Talk {
         // Whether the line stands is decided anew below, from the room.
         self.line_dropped.set(false);
         let field = self.composer.card_height_with(width, scale, self.own_field());
-        let notices = self.notices_height();
+        let notices = self.notices_height(width, scale);
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
         // The line of what goes on, right over the field (0.30).
         let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
