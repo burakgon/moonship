@@ -133,11 +133,37 @@ impl Viewer {
 
     /// A new Agent, in the form the settings say: one that starts as a chat
     /// has the words in its field once its program says it is one, as a
-    /// paste (`settle_opening`); one in a Terminal at its prompt.
+    /// paste (`settle_opening`); one in a Terminal at its prompt. It starts
+    /// with the account a menu of new ones named (`new_account`), or, where
+    /// the plan of that one is used up, with its fallback, and says so.
     pub(super) fn hand_to_new(&mut self, view: View, agent: agents::Agent, words: Words) {
-        self.set_aside();
-        self.open_agent(view, agent);
+        match self.new_account(agent) {
+            Some(account) => {
+                let account = self.goes_to(&self.connection.clone(), account);
+                let chat = self.program_for(account.agent.chat_name(), None).starts_with("chat:");
+                self.open_profile_in(view, None, &account, chat, (&account.model, &account.effort));
+            }
+            None => {
+                self.set_aside();
+                self.open_agent(view, agent);
+            }
+        }
         self.hold_words(view, words);
+    }
+
+    /// The account a new Agent starts with where nobody chose one: that of
+    /// new work here, if it is this agent's, else the first of the agent's
+    /// that pickers show. None on a computer that tells of no accounts.
+    fn new_account(&self, agent: agents::Agent) -> Option<crate::app::new_tab::Profile> {
+        let projects = &self.bar.as_ref()?.projects;
+        let usual = projects.opens_on(self.bar.as_ref()?.workspace_in_front());
+        let own = || projects.profiles.iter().flatten().filter(|account| account.agent == agent);
+        own().find(|account| Some(&account.id) == usual.as_ref()).or_else(|| own().find(|account| !account.hidden)).cloned()
+    }
+
+    /// Whom a new one would be, as a menu says it: "Claude Code · Work".
+    pub(super) fn new_title(&self, agent: agents::Agent) -> String {
+        self.new_account(agent).map_or_else(|| agent.title().to_owned(), |account| account.title)
     }
 
     /// The notes that wait for the workspace of Terminal `id`, on lines of

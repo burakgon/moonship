@@ -43,7 +43,7 @@ fn given(host: &Client, id: &str) -> String {
 /// Writes a note on "First", the first line of the only new file. Git says
 /// two things about the file before it.
 #[track_caller]
-fn note(app: &mut App, text: &str) {
+pub(super) fn note(app: &mut App, text: &str) {
     app.ask("review-changes");
     see(app, "change-line 2 ");
     app.click("change-line 2");

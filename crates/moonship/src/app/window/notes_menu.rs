@@ -111,7 +111,7 @@ impl Viewer {
         menu.rule();
         let how = if self.settings.chat { "New Chat with" } else { "New Terminal with" };
         for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
-            menu.add(format!("{how} {}", agent.title()), Offer::NotesTo(id, place.clone(), NotesTo::New(agent)));
+            menu.add(format!("{how} {}", self.new_title(agent)), Offer::NotesTo(id, place.clone(), NotesTo::New(agent)));
         }
         menu.rule();
         menu.add("Copy Notes as Text", Offer::NotesTo(id, place, NotesTo::Copy));

@@ -1,8 +1,9 @@
 //! A start whose account's plan is used up goes to that account's fallback
 //! and says so over its Terminal, wherever it is made: from "+", from
-//! Search, on the new-work page and on a pull request's branch. Stand-ins
-//! tell what each plan has left.
+//! Search, on the new-work page, on a pull request's branch and for notes
+//! that a new agent gets. Stand-ins tell what each plan has left.
 use super::foot::{computer, plan, started, window};
+use super::handing::note;
 use super::new_tab::{column_is, press_value, widen_on};
 use super::pull_page::{pulls_of_orbit, with_its_branch};
 use super::*;
@@ -94,5 +95,30 @@ fn from_plus_the_fallback_starts_with_the_model_chosen_for_that_start() {
     send_key(&mut app, RETURN, 0);
     until(|| starts(&host).len() > 1);
     assert_eq!(starts(&host)[1..], ["10 --model claude-haiku-5-5"]);
+    says(&mut app);
+}
+
+/// Notes for a new agent go to the account new work starts with, which the
+/// menu names, and not to the agent's own.
+#[test]
+fn notes_for_a_new_agent_start_the_default_accounts_fallback_and_say_so() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let made = Command::new("git").args(["init", "-b", "main"]).current_dir(host.0.join("Orbit")).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
+    two(&host);
+    // As the real one it takes a paste in brackets, and here it keeps it.
+    let plan = std::fs::read_to_string(host.0.join("plan")).unwrap();
+    let kept = r#"stty raw -echo; printf '\033[?2004h'; exec cat > "$HOME/given"; }"#;
+    install_in(&host, "plan", &plan.replace("exec cat; }", kept));
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@work\n").unwrap();
+    let mut app = window(&host, true);
+    until(|| app.scene().contains("\nfoot-can-work local.claude@personal "));
+    note(&mut app, "Start here");
+    assert_eq!(app.menu_from("notes-head send"), ["New Terminal with Claude Code · Work", "New Terminal with Codex", "Copy Notes as Text"]);
+    app.choose("New Terminal with Claude Code · Work");
+    until(|| std::fs::read_to_string(host.0.join("given")).is_ok_and(|given| given.contains("Start here")));
+    assert_eq!(starts(&host), ["10"]);
     says(&mut app);
 }

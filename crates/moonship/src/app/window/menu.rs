@@ -881,7 +881,7 @@ impl Viewer {
         }
         menu.rule();
         for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
-            menu.add(format!("New {}", agent.title()), Offer::AskNew(agent, words.clone()));
+            menu.add(format!("New {}", self.new_title(agent)), Offer::AskNew(agent, words.clone()));
         }
         let any = !menu.offers.is_empty();
         let under = self.button_pressed();
