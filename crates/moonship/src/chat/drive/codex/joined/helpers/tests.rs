@@ -60,6 +60,19 @@ fn said(j: &mut Joined) -> Vec<String> {
     j.events().into_iter().filter_map(line).collect()
 }
 
+/// The server's answer to what it was asked last and did not answer yet.
+fn answers(j: &mut Joined, answer: &str) {
+    let last = j.pending.keys().max().expect("nothing is asked");
+    let answer = J::parse(&format!(r#"{{"id":{last},{answer}}}"#)).unwrap();
+    j.hear(&answer);
+}
+
+/// That answer to which turn a conversation had last.
+fn last(turn: &str, status: &str) -> String {
+    let length = if status == "inProgress" { "null" } else { "4000" };
+    format!(r#""result":{{"data":[{{"id":"{turn}","status":"{status}","durationMs":{length}}}]}}"#)
+}
+
 /// How many work, as the state tells it.
 fn at_work_now(j: &mut Joined) -> Option<f64> {
     j.tell_state();
@@ -141,7 +154,7 @@ fn one_is_stopped_alone_and_a_step_that_was_taken_back_does_not_come_back_as_it_
     let step = |id: &str| J::obj().with("id", id).with("kind", "step");
     assert!(j.act(&step("b"), "stop").is_err() && j.pending.is_empty());
     j.act(&step("a"), "stop").unwrap();
-    assert!(matches!(j.pending.values().next(), Some(For::Choice)));
+    assert!(j.pending.len() == 2 && j.pending.values().all(|what| matches!(what, For::Helper(_))));
     ended(&mut j, "K", "T2", "interrupted");
     assert_eq!(said(&mut j).last().map(String::as_str), Some("a Asked a sub-agent Survey the tests stopped 4000 +background"));
     assert!(j.act(&step("a"), "stop").is_err());
@@ -203,4 +216,74 @@ fn what_one_asks_is_inside_its_step_and_waits_on_when_the_turn_is_stopped() {
     ended(&mut j, "K", "T2", "interrupted");
     assert_eq!(said(&mut j), ["card Run this command? gone in a", "a Asked a sub-agent Measure it stopped 4000 +background"]);
     assert!(j.asks.is_empty());
+}
+
+#[test]
+fn how_one_ended_as_the_server_went_is_told_however_late_that_says_it() {
+    let mut j = joined();
+    tells(&mut j, "a", "spawnAgent", "Survey the tests", "K");
+    began(&mut j, "K", "T2", None);
+    said(&mut j);
+    // Joined again, and there is no time to wait for an answer.
+    j.join_kin(&[J::from("X")], Instant::now());
+    assert_eq!((said(&mut j), at_work_now(&mut j)), (Vec::new(), Some(1.0)));
+    answers(&mut j, &last("T2", "interrupted"));
+    assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests failed 4000 Codex’s server stopped in the middle of this turn. +background"]);
+    assert!(!j.helped() && j.pending.is_empty());
+}
+
+#[test]
+fn one_that_works_on_is_asked_of_again_once_its_end_would_be_told_here() {
+    let mut j = joined();
+    tells(&mut j, "a", "spawnAgent", "Survey the tests", "K");
+    began(&mut j, "K", "T2", None);
+    said(&mut j);
+    j.join_kin(&[], Instant::now());
+    answers(&mut j, &last("T2", "inProgress"));
+    assert!(said(&mut j).is_empty() && j.helped());
+    // It ended before this was on its conversation.
+    answers(&mut j, r#""result":{}"#);
+    answers(&mut j, &last("T2", "completed"));
+    assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests done 4000 +background"]);
+    // What was told since counts, not an answer from before it.
+    began(&mut j, "K", "T3", None);
+    j.join_kin(&[], Instant::now());
+    ended(&mut j, "K", "T3", "completed");
+    said(&mut j);
+    answers(&mut j, &last("T3", "inProgress"));
+    assert!(said(&mut j).is_empty() && !j.helped() && j.pending.is_empty());
+}
+
+#[test]
+fn a_step_whose_sub_agent_nobody_knows_any_more_is_over_once_it_is_stopped() {
+    let mut j = joined();
+    tells(&mut j, "a", "spawnAgent", "Survey the tests", "K");
+    let stop = |j: &mut Joined| j.act(&J::obj().with("id", "a").with("kind", "step"), "stop").unwrap();
+    let not_taken = |j: &mut Joined| j.events().iter().any(|event| matches!(event, Event::Set(item) if item.str("text") == Some("Codex did not take it: no active turn to interrupt")));
+    for (answer, told) in [
+        (r#""error":{"message":"thread not found: K"}"#, "a Asked a sub-agent Survey the tests stopped +background"),
+        (&*last("T2", "completed"), "a Asked a sub-agent Survey the tests done 4000 +background"),
+    ] {
+        began(&mut j, "K", "T2", None);
+        said(&mut j);
+        stop(&mut j);
+        answers(&mut j, answer);
+        assert_eq!(said(&mut j), [told]);
+        answers(&mut j, r#""error":{"message":"no active turn to interrupt"}"#);
+        assert!(!not_taken(&mut j) && j.pending.is_empty());
+    }
+    // Codex says no to one that works: that is said.
+    began(&mut j, "K", "T3", None);
+    stop(&mut j);
+    answers(&mut j, &last("T3", "inProgress"));
+    answers(&mut j, r#""error":{"message":"no active turn to interrupt"}"#);
+    j.events();
+    answers(&mut j, &last("T3", "inProgress"));
+    assert!(j.helped() && not_taken(&mut j));
+    // Codex took it, and tells of its end nothing but that it was cut.
+    stop(&mut j);
+    answers(&mut j, &last("T3", "inProgress"));
+    answers(&mut j, r#""result":{}"#);
+    answers(&mut j, &last("T3", "interrupted"));
+    assert_eq!(said(&mut j).last().map(String::as_str), Some("a Asked a sub-agent Survey the tests stopped 4000 +background"));
 }

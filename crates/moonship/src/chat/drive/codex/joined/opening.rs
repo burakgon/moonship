@@ -432,7 +432,7 @@ impl Joined {
         }
         self.events.push(Event::Opened(Ok(session)));
         // The program left those at work, too, with what they are of.
-        self.helpers_there(&[], now + JOIN);
+        self.helpers_there();
         for message in shows.early {
             self.hear(&message);
         }

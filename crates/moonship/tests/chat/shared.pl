@@ -7,6 +7,9 @@
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
 # or one that takes no settings for one conversation (codex-no-config).
+# Troubles of a server that was started again: codex-restores: it has open what it had; codex-unread: a conversation
+# that is no sub-agent's cannot be read; codex-reads-late, codex-turns-late: the seconds until it says what one is, or
+# which turns a sub-agent's has. codex-mute: how a sub-agent's turn ended is told to nobody.
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
 # is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
@@ -65,6 +68,8 @@ sub ms { int(Time::HiRes::time() * 1000) }
 # agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
 sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
+# At once, or, where a file in HOME says so, after that many seconds.
+sub late { my ($name, $does) = @_; my $late = told($name, 0); return $late ? after($late, $does) : $does->() }
 # An id says when it was made.
 sub uuid { my $at = ms(); sprintf '%08x-%04x-71e3-adb7-%06x%06x', $at >> 16, $at & 0xffff, $$ % 0x1000000, ++$count }
 sub shown { my ($text) = @_; $text =~ s/\n/\r\n/g; undrawn(); print "$text\r\n"; drawn() }
@@ -166,7 +171,7 @@ sub ended {
     resolved($_) for grep { $asks{$_}{t} == $t } keys %asks;
     note($t, 'thread/status/changed', status => activity($t));
     note($t, 'thread/tokenUsage/updated', turnId => $turn->{id}, tokenUsage => { last => { totalTokens => 1234 }, modelContextWindow => 272000 });
-    note($t, 'turn/completed', turn => shown_turn($turn));
+    note($t, 'turn/completed', turn => shown_turn($turn)) unless $t->{parent} && -e "$ENV{HOME}/codex-mute";
     return if $t != $thread;
     if ($how eq 'completed' && $planned && $t->{mode} eq 'plan') { $planned = 2; shown('Implement this plan?') }
     status('done');
@@ -340,7 +345,10 @@ sub hear {
     my $t = $threads{ $params->{threadId} // '' };
     $t = undef if $t && $method eq 'thread/resume' && !@{ $t->{turns} } && !$client->{joined}{ $t->{id} };
     $t or return defined $id ? $not->(-32600, $method eq 'thread/resume' ? "no rollout found for thread id $params->{threadId}" : 'thread not found') : undef;
-    if ($method eq 'thread/read') { return $ok->({ thread => thread_of($t) }) }
+    if ($method eq 'thread/read') {
+        return $not->(-32603, 'failed to read thread') if !$t->{parent} && -e "$ENV{HOME}/codex-unread";
+        return late('codex-reads-late', sub { $ok->({ thread => thread_of($t) }) });
+    }
     # A copy of it up to a turn is a conversation of its own, with Codex's
     # own settings where none are said.
     if ($method eq 'thread/fork') {
@@ -363,8 +371,7 @@ sub hear {
             note($copy, 'thread/started', thread => thread_of($copy)) if $draws;
             goal($copy);
         };
-        my $late = told('codex-fork-late', 0);
-        return $late ? after($late, $forks) : $forks->();
+        return late('codex-fork-late', $forks);
     }
     if ($method eq 'thread/archive') { $t->{loaded} = 0; $t->{archived} = $yes; return $ok->({}) }
     if ($method eq 'thread/name/set') { renamed($t, $params->{name}); return $ok->({}) }
@@ -378,7 +385,10 @@ sub hear {
         give($client, { id => $_->{id}, method => $_->{method}, params => $_->{params} }) for grep { $_->{t} == $t } map { $asks{$_} } sort { $a <=> $b } keys %asks;
         return;
     }
-    if ($method eq 'thread/turns/list') { return $ok->(page($params, map { shown_turn($_) } @{ $t->{turns} })) }
+    if ($method eq 'thread/turns/list') {
+        my $tells = sub { $ok->(page($params, map { shown_turn($_) } @{ $t->{turns} })) };
+        return $t->{parent} ? late('codex-turns-late', $tells) : $tells->();
+    }
     if ($method eq 'thread/items/list') {
         return $not->(-32600, 'Invalid request: unknown variant `thread/items/list`') if $old;
         my @on = map { { turnId => $_->{turn}, item => $_->{item}, startedAtMs => $_->{began}, completedAtMs => undef } } grep { $_->{item}{type} eq 'commandExecution' } values %{ $t->{open} };
@@ -400,7 +410,12 @@ sub hear {
         return if !$client->{sock}->opened;
         return $ok->({ turn => { id => $turn, status => 'inProgress' } });
     }
-    if ($method eq 'turn/interrupt') { $ok->({}); shown('interrupted') if $t == $thread; return ended($t, 'interrupted') }
+    if ($method eq 'turn/interrupt') {
+        return $not->(-32600, 'no active turn to interrupt') if !$t->{turn};
+        $ok->({});
+        shown('interrupted') if $t == $thread;
+        return ended($t, 'interrupted');
+    }
     if ($method eq 'thread/compact/start') {
         $ok->({});
         $t->{turn} = { id => uuid(), status => 'inProgress', startedAt => time, began => ms() };
@@ -429,7 +444,8 @@ END { unlink "/tmp/codex-stand-in-$$" if $listener }
 # did not end then was interrupted, as Codex's is. It ends with the test's home.
 my $kept = "$home/stand-in-threads.json";
 sub keep {
-    my @all = map { { %$_, loaded => 0 } } grep { @{ $_->{turns} } } values %threads;
+    my $restores = -e "$ENV{HOME}/codex-restores";
+    my @all = map { { %$_, loaded => $restores ? $_->{loaded} : 0 } } grep { @{ $_->{turns} } } values %threads;
     open my $file, '>', "$kept.new" or return;
     print $file $json->encode(\@all);
     close $file;

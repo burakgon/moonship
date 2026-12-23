@@ -128,6 +128,14 @@ fn ends(client: &mut Client, id: &str, how: &str) -> String {
     client.until(|l| item(l, id).is_some_and(|step| step.contains(&how)) && l.contains(&named)).pop().unwrap()
 }
 
+fn waits_until(there: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !there() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// What the sub-agents of the stand-in say, they stop saying.
 fn end_them(ms: &Moonship) {
     std::fs::write(ms.dir.join("home/.codex/stand-in-end"), "").unwrap();
@@ -185,11 +193,7 @@ fn a_sub_agent_of_codexs_is_found_at_work_again_and_one_that_ended_meanwhile_say
     ms.ok(&["write", &id, "/away\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "the server is away"));
     end_them(&ms);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ms.dir.join("home/.codex/stand-in-end").exists() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    waits_until(|| !ms.dir.join("home/.codex/stand-in-end").exists());
     ms.ok(&["write", &id, "/back\r"]);
     let ended = ends(&mut client, &step, "done");
     assert!(item(&ended, &step).unwrap().contains(r#""ms":"#), "{ended}");
@@ -283,4 +287,61 @@ fn a_chat_opened_again_shows_the_sub_agent_that_works_and_says_when_its_server_w
         assert!(item(&ended, &step).unwrap().contains(r#""out":"Codex’s server stopped in the middle of this turn.""#), "{ended}");
         client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
     }
+}
+
+/// As Codex's server is there again, what is asked of its conversations may
+/// be refused, or come late: how a sub-agent ended is told all the same.
+#[test]
+fn a_sub_agent_whose_server_went_is_over_whatever_that_does_not_answer_as_it_is_back() {
+    let ms = agents();
+    stand_in(&ms);
+    doors::told(&ms, "codex-restores", "");
+    // Another chat's conversation is open there, too.
+    let mut other = chat(&ms, &["--first", "hello"]).1;
+    turn(&mut other, "done");
+    let mut client = chat(&ms, &["--first", "hello"]).1;
+    turn(&mut client, "done");
+    for (trouble, how) in [("codex-unread", ""), ("codex-reads-late", "3"), ("codex-turns-late", "3")] {
+        let (step, _) = helped(&mut client);
+        doors::told(&ms, trouble, how);
+        Command::new("kill").args(["-9", &server(&ms)]).status().unwrap();
+        let ended = ends(&mut client, &step, "failed");
+        assert!(item(&ended, &step).unwrap().contains(r#""out":"Codex’s server stopped in the middle of this turn.""#), "{trouble}: {ended}");
+        client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
+        std::fs::remove_file(ms.dir.join("home").join(trouble)).unwrap();
+    }
+}
+
+#[test]
+fn a_sub_agent_whose_end_nobody_told_is_over_once_it_is_stopped() {
+    let ms = agents();
+    stand_in(&ms);
+    let mut client = chat(&ms, &["--first", "hello"]).1;
+    turn(&mut client, "done");
+    let (step, _) = helped(&mut client);
+    doors::told(&ms, "codex-mute", "");
+    end_them(&ms);
+    waits_until(|| !ms.dir.join("home/.codex/stand-in-end").exists());
+    let stopped = client.ask_lines(&format!(r#"{{"do":"act","id":"{step}","action":"stop"}}"#));
+    assert!(stopped.last().unwrap().contains(r#""ok":true"#), "{stopped:?}");
+    // It had ended by itself, and that is what is told.
+    let told = client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#)).join("\n");
+    let over = item(&told, &step).unwrap_or_else(|| panic!("at work: {told}"));
+    assert!(over.contains(r#""state":"done""#) && !told.contains("did not take it"), "{told}");
+}
+
+/// Looked for for a while, its server is not there: nobody works for it.
+#[test]
+fn a_sub_agent_whose_server_does_not_come_back_is_over() {
+    let ms = agents();
+    stand_in(&ms);
+    let mut client = chat(&ms, &["--first", "hello"]).1;
+    turn(&mut client, "done");
+    let (step, _) = helped(&mut client);
+    doors::told(&ms, "codex-down", "");
+    Command::new("kill").args(["-9", &server(&ms)]).status().unwrap();
+    std::thread::sleep(Duration::from_secs(19));
+    let ended = ends(&mut client, &step, "failed");
+    assert!(item(&ended, &step).unwrap().contains(r#""out":"Codex’s server stopped in the middle of this turn.""#), "{ended}");
+    client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
 }

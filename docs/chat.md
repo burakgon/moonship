@@ -467,8 +467,10 @@ has no `turn`; a message sent into a running turn has it.
             its own (0.38), so a step of theirs that was `done` is `doing` again, under the title "Asking a
             sub-agent", for as long as the sub-agent works, and once more when it is given more: with Codex the step
             that gave it that. It ends `done`, `stopped` or `failed` with its `ms`; with Codex `out` is what the
-            sub-agent said last or why it failed ("Codex’s server stopped in the middle of this turn."). Antigravity
-            tells one step for all that it began, done once each of them is. A sub-agent's own sub-agents are not told.
+            sub-agent said last or why it failed ("Codex’s server stopped in the middle of this turn."). As that server
+            is there again it is asked how each stands that worked, and a step ends once it answers, however late; those
+            of one that stays away for 20 seconds end `failed`. Antigravity tells one step for all that it began, done
+            once each of them is. A sub-agent's own sub-agents are not told.
             One goes on while a Codex in its Terminal goes back or begins a new conversation, as a command it left running
             does: its step stays, or stands above the new conversation. Before the message that gave it its work, or an
             earlier one, that Codex does not go back meanwhile ("It works now: stop it first."); in a chat of Codex's own
@@ -476,8 +478,9 @@ has no `turn`; a message sent into a running turn has it.
             An agent over ACP that lost sight of one ends it `stopped`: "Kimi no longer knows whether it works."
             `"stop":true` (0.29) while such a step can be stopped by itself, the conversation going on:
             {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then; since 0.38 a
-            sub-agent of Codex's, and one over ACP that its agent lets be cancelled). Claude
-            Code's command in the background tells its `out` as it grows, once a second, from the file it writes to.
+            sub-agent of Codex's, and one over ACP that its agent lets be cancelled). One of Codex's that had ended
+            unheard is told then as it ended, and `stopped` where its server does not know it. Claude Code's command in
+            the background tells its `out` as it grows, once a second, from the file it writes to.
             A step Codex did not run is `refused` and titled "Not run", "Not made" for an edit (0.29), never "Ran" or
             "Edited". One its own reviewer judged under Auto says so: "Refused by Codex’s reviewer" (`refused`), "Not
             run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an

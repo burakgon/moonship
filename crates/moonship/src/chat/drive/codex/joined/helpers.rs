@@ -38,6 +38,25 @@ impl Helper {
     }
 }
 
+/// What the server was asked of a sub-agent's conversation, and the turn
+/// that one was in by then.
+#[derive(Debug)]
+pub(super) struct Asked {
+    thread: String,
+    turn: Option<String>,
+    what: What,
+}
+
+#[derive(Debug)]
+enum What {
+    /// To tell here what goes on in it.
+    Join,
+    Stop,
+    /// Which turn of it is the last. `on` it, this is told what comes after;
+    /// and what the server said to stopping it, where it was to.
+    Last { on: bool, stopped: Option<Result<(), String>> },
+}
+
 /// The conversations of the sub-agents that `item` gives something to do.
 fn given(item: &J) -> &[J] {
     match (item.str("type"), item.str("tool").or_else(|| item.str("kind"))) {
@@ -203,44 +222,95 @@ impl Joined {
         self.events.push(Event::Set(step));
     }
 
+    /// The turn the sub-agent of `thread` is in.
+    fn helper_turn(&self, thread: &str) -> Option<&str> {
+        self.helping.get(thread)?.turn.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    fn working(&self) -> Vec<String> {
+        self.helping.iter().filter(|(_, helper)| helper.turn.is_some()).map(|(thread, _)| thread.clone()).collect()
+    }
+
     /// Joined, also again, or at another conversation: the server is asked
-    /// of those whose conversations are `active`, and of those that worked
-    /// when this was joined last, whether they work and else how that ended.
-    /// This is on each that works then: its server ends one nobody is on.
-    pub(super) fn helpers_there(&mut self, active: &[String], until: Instant) {
-        let worked = self.helping.iter().filter(|(thread, helper)| helper.turn.is_some() && !active.contains(thread)).map(|(thread, _)| thread.clone());
-        for thread in active.iter().cloned().chain(worked).collect::<Vec<_>>() {
-            let of = J::obj().with("threadId", thread.as_str());
-            let last = of.clone().with("limit", 1.0).with("itemsView", "notLoaded").with("sortDirection", "desc");
-            let turn = match self.exchange("thread/turns/list", last, until) {
-                Ok(page) => page.arr("data").first().cloned().unwrap_or_default(),
-                Err(why) if why == GONE => return,
-                Err(_) => J::Null,
-            };
-            let id = turn.str("id").unwrap_or_default();
-            if turn.str("status") == Some("inProgress") {
-                if !active.contains(&thread) {
-                    let _ = self.exchange("thread/resume", of.with("excludeTurns", true), until);
-                }
-                self.helper_works(&thread, id, turn.num("startedAt").map_or_else(js::now_ms, |at| at * 1000.0));
-            } else if self.helping.get(&thread).and_then(|helper| helper.turn.as_ref()).is_some_and(|(was, _)| was == id) {
-                // Its server went in the middle of it: Codex keeps no end.
-                let cut = turn.str("status") == Some("interrupted") && turn.num("completedAt").is_none();
-                self.helper_ended(&thread, &turn, if cut { ("failed", Some(CUT.to_owned())) } else { items::ended(&turn) });
-            } else {
-                self.helper_over(&thread, (if id.is_empty() { "stopped" } else { "done" }, None), None);
+    /// of those that worked by then whether they do, and else how that
+    /// ended. Its answer is heard whenever it comes: a server that was just
+    /// started has much to do.
+    pub(super) fn helpers_there(&mut self) {
+        for thread in self.working() {
+            self.ask_helper(&thread, What::Last { on: false, stopped: None });
+        }
+    }
+
+    /// The conversation of a sub-agent of this one is at work.
+    pub(super) fn helper_found(&mut self, thread: &str) {
+        if self.helper_turn(thread).is_none() {
+            self.ask_helper(thread, What::Join);
+        }
+    }
+
+    /// The server stays away: nobody works there.
+    pub(super) fn helpers_cut(&mut self) {
+        for thread in self.working() {
+            self.helper_over(&thread, ("failed", Some(CUT.to_owned())), None);
+        }
+    }
+
+    fn ask_helper(&mut self, thread: &str, what: What) {
+        let turn = self.helper_turn(thread).map(str::to_owned);
+        let of = J::obj().with("threadId", thread);
+        let (method, params) = match &what {
+            What::Join => ("thread/resume", of.with("excludeTurns", true)),
+            What::Stop => ("turn/interrupt", of.with("turnId", turn.as_deref().unwrap_or_default())),
+            What::Last { .. } => ("thread/turns/list", of.with("limit", 1.0).with("itemsView", "notLoaded").with("sortDirection", "desc")),
+        };
+        self.call(method, params, For::Helper(Asked { thread: thread.to_owned(), turn, what }));
+    }
+
+    pub(super) fn helper_answered(&mut self, Asked { thread, turn, what }: Asked, told: Result<J, String>) {
+        // It began or ended a turn since: what told that is newer.
+        if self.helper_turn(&thread) != turn.as_deref() {
+            return;
+        }
+        let (on, stopped) = match what {
+            // It may have ended before this was on it.
+            What::Join => return self.ask_helper(&thread, What::Last { on: true, stopped: None }),
+            // Or long before it was to be stopped.
+            What::Stop => return self.ask_helper(&thread, What::Last { on: false, stopped: Some(told.map(drop)) }),
+            What::Last { on, stopped } => (on, stopped),
+        };
+        // None of a conversation the server does not know.
+        let last = told.ok().and_then(|page| page.arr("data").first().cloned()).unwrap_or_default();
+        let id = last.str("id").unwrap_or_default();
+        if last.str("status") == Some("inProgress") {
+            self.helper_works(&thread, id, last.num("startedAt").map_or_else(js::now_ms, |at| at * 1000.0));
+            if !on {
+                // The server ends one nobody is on.
+                self.ask_helper(&thread, What::Join);
             }
+            if let Some(Err(why)) = stopped {
+                self.notes += 1;
+                let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+                self.note(&id, "bad", &format!("Codex did not take it: {why}"));
+            }
+        } else if turn.as_deref() == Some(id) {
+            // Its server went in the middle of it: Codex keeps no end.
+            let cut = last.str("status") == Some("interrupted") && last.num("completedAt").is_none() && !matches!(stopped, Some(Ok(())));
+            self.helper_ended(&thread, &last, if cut { ("failed", Some(CUT.to_owned())) } else { items::ended(&last) });
+        } else {
+            self.helper_over(&thread, (if id.is_empty() { "stopped" } else { "done" }, None), None);
         }
     }
 
     /// Stops the sub-agent that works on `step`, and nothing else.
     pub(super) fn stop_helper(&mut self, step: &str) -> Result<(), String> {
-        let works = self.helping.iter().filter(|(_, helper)| helper.at(step)).find_map(|(thread, helper)| Some((thread.clone(), helper.turn.as_ref()?.0.clone())));
-        let (thread, turn) = works.ok_or("It has ended already, or cannot be stopped alone.")?;
+        let works = self.helping.iter().find(|(_, helper)| helper.turn.is_some() && helper.at(step)).map(|(thread, _)| thread.clone());
+        let thread = works.ok_or("It has ended already, or cannot be stopped alone.")?;
         if self.away.is_some() {
             return Err(GONE.into());
         }
-        self.call("turn/interrupt", J::obj().with("threadId", thread).with("turnId", turn), For::Choice);
+        self.ask_helper(&thread, What::Stop);
+        // Of one that ended unheard a server may say nothing to that.
+        self.ask_helper(&thread, What::Last { on: true, stopped: None });
         Ok(())
     }
 }

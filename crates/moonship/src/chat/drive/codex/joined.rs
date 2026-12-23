@@ -81,6 +81,8 @@ enum For {
     Look(String, &'static str),
     /// What still runs in a conversation that was left.
     Runs(String),
+    /// How a sub-agent does.
+    Helper(helpers::Asked),
     /// A copy that was given up before it was made.
     Unused,
 }
@@ -585,7 +587,7 @@ impl Joined {
             self.wanted = Some(self.mode.clone());
         }
         self.call("model/list", J::obj(), For::Models);
-        self.helpers_there(&[], until);
+        self.helpers_there();
         self.back();
         for message in std::mem::take(&mut self.early) {
             self.hear(&message);
@@ -724,24 +726,28 @@ impl Joined {
     /// the server has `open`: what they ask is asked here, too. Those begun
     /// later tell by themselves.
     fn join_kin(&mut self, open: &[J], until: Instant) {
-        let (mut others, mut active) = (Vec::new(), Vec::new());
+        // Those that worked here first, whatever is not told of the rest.
+        self.helpers_there();
+        let mut others = Vec::new();
         for id in open.iter().filter_map(J::as_str).take(KIN) {
             if id == self.session {
                 continue;
             }
-            let Ok(read) = self.exchange("thread/read", J::obj().with("threadId", id), until) else { return };
-            others.extend(read.get("thread").cloned());
+            match self.exchange("thread/read", J::obj().with("threadId", id), until) {
+                Ok(read) => others.extend(read.get("thread").cloned()),
+                Err(why) if why == GONE => break,
+                // It is no reason to pass over the others.
+                Err(_) => {}
+            }
         }
         while let Some(at) = others.iter().position(|thread| parent(thread).is_some_and(|of| of == self.session || self.kin.contains_key(of))) {
             let thread = others.swap_remove(at);
             let id = thread.str("id").unwrap_or_default().to_owned();
             if thread.get("status").and_then(|s| s.str("type")) == Some("active") {
-                let _ = self.exchange("thread/resume", J::obj().with("threadId", id.as_str()).with("excludeTurns", true), until);
-                active.push(id.clone());
+                self.helper_found(&id);
             }
             self.kin.insert(id, nick(&thread));
         }
-        self.helpers_there(&active, until);
     }
 
     fn thread(&self) -> J {
@@ -1446,6 +1452,7 @@ impl Joined {
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
             (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
             (Some(For::Runs(thread)), _) => self.runs(&thread, message.get("result")),
+            (Some(For::Helper(asked)), error) => self.helper_answered(asked, error.map_or_else(|| Ok(message.get("result").cloned().unwrap_or_default()), Err)),
             (Some(For::Unused), None) => {
                 let copy = message.get("result").and_then(|made| made.get("thread")).and_then(|thread| thread.str("id")).map(str::to_owned);
                 if let Some(copy) = copy.filter(|copy| *copy != self.session) {
@@ -1982,6 +1989,7 @@ impl Driver for Joined {
                     self.away = Some((since, now + AGAIN));
                 }
                 if say {
+                    self.helpers_cut();
                     self.notes += 1;
                     let id = format!("away-{}-{}", self.notes, &crate::chat::journal_id()[..8]);
                     self.note(&id, "bad", GONE);
