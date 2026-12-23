@@ -266,7 +266,7 @@ impl Follow {
 
     /// Claude Code shows it: read whole and in silence, so that what a client
     /// has of it already stays where it stands and only what came back is
-    /// told. An item has the same id in both.
+    /// told, and what went. An item has the same id in both.
     fn shows(&mut self, going: Going, session: String) {
         if let Goes::Asks(way) = going.goes {
             way.signed(&mut self.watch);
@@ -281,6 +281,11 @@ impl Follow {
         self.reader.finish("done");
         self.tell();
         let read = self.quiet.take().map(Ended::items).unwrap_or_default();
+        // What was said after it was asked for is in the one before alone.
+        if going.what != What::New && (going.to.is_none() || self.read > 0) {
+            let here: HashSet<&str> = self.reader.told().collect();
+            self.events.push(Event::Gone(known.iter().filter(|id| !here.contains(id.as_str())).cloned().collect()));
+        }
         let back = |item: &J| item.str("id").is_none_or(|id| !known.contains(id));
         self.events.extend(read.into_iter().filter(back).map(Event::Set));
         self.events.push(Event::Session(session.clone()));

@@ -553,18 +553,24 @@ impl Keys {
         Keys { core, terminal: id.parse().unwrap() }
     }
 
-    fn press(&mut self, key: &[u8]) {
-        let mut frame = (9 + key.len() as u32).to_le_bytes().to_vec();
-        frame.push(4);
-        frame.extend(self.terminal.to_le_bytes());
-        frame.extend((key.len() as u32).to_le_bytes());
-        frame.extend(key);
-        self.core.write_all(&frame).unwrap();
+    pub(super) fn press(&mut self, key: &[u8]) {
+        self.asks(4, &[&(key.len() as u32).to_le_bytes(), key]);
+    }
+
+    /// Shuts the Terminal's gate for the agent in process `pid`, or opens it
+    /// again: while this has it, nobody else's keys go in.
+    pub(super) fn gate(&mut self, pid: u32, shut: bool) {
+        self.asks(70, &[&pid.to_le_bytes(), &u32::from(shut).to_le_bytes()]);
+    }
+
+    fn asks(&mut self, tag: u8, of: &[&[u8]]) {
+        let of = [&[tag], &self.terminal.to_le_bytes()[..], &of.concat()].concat();
+        self.core.write_all(&[&(of.len() as u32).to_le_bytes()[..], &of].concat()).unwrap();
         let mut length = [0; 4];
         self.core.read_exact(&mut length).unwrap();
         let mut answer = vec![0; u32::from_le_bytes(length) as usize];
         self.core.read_exact(&mut answer).unwrap();
-        assert_eq!(answer, [3], "a key is taken whatever goes on there");
+        assert_eq!(answer, [3], "taken, whatever goes on there");
     }
 
     /// `words` and Return, letter by letter.

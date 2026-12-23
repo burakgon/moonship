@@ -3,7 +3,7 @@
 //! up to before the message, and the conversation it was stays whole.
 use super::claude::{STAND_IN, log};
 use super::copies::{answer, copy, cut, goes_on, record};
-use super::doors::{last_message, rounds, typed_meanwhile};
+use super::doors::{Keys, last_message, rounds, typed_meanwhile};
 use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
 use super::*;
 
@@ -119,6 +119,29 @@ fn a_message_after_a_going_back_goes_on_in_the_copy_and_undo_is_over() {
         let again = again.join("\n");
         assert!(again.contains("another third") && !again.contains(r#""text":"the third""#) && !again.contains(r#""id":"undo""#), "{again}");
     }
+}
+
+/// Its prompt may be taken for a moment as it is to go back. What is said
+/// there by then belongs to the conversation it was, where Undo has it: in
+/// the chat of the copy, which has none of it, nobody could go back to it.
+#[test]
+fn what_is_said_there_right_before_it_goes_back_is_in_the_conversation_it_was() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second", "the third"]);
+    let claude = std::fs::read_dir(ms.dir.join("home/.claude/sessions")).unwrap().flatten().find_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse().ok()).unwrap();
+    let mut keys = Keys::of(&ms, &id);
+    keys.gate(claude, true);
+    client.say(&format!(r#"{{"key":"back","do":"rewind","id":"{}"}}"#, message(&first, "the third")));
+    client.until(|l| l.contains(r#""going":"back""#));
+    keys.press(b"meanwhile\r");
+    client.until(|l| l.contains("Terminal answer to: meanwhile"));
+    keys.gate(claude, false);
+    let went = client.until(|l| l.contains(r#""re":"back""#));
+    assert!(went.last().unwrap().contains(r#""ok":true"#), "{went:#?}");
+    assert_eq!(last_message(&mut client), message(&first, "the second"), "{went:#?}");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(r#""ok":true"#), "{undone}");
+    assert_eq!(last_message(&mut client), message(&undone, "meanwhile"));
 }
 
 /// Fork goes on from a conversation that has the answer's own record: one
@@ -295,6 +318,8 @@ fn what_is_typed_there_while_it_goes_back_or_undoes_arrives_once_and_in_order() 
                 assert!(Instant::now() < deadline, "{answer}");
                 std::thread::sleep(Duration::from_millis(20));
             }
+            // Whoever types on has seen it first.
+            std::thread::sleep(Duration::from_millis(300));
             let at_once = Duration::from_millis((round * 11 + of * 5) as u64 % 30);
             raced += usize::from(typed_meanwhile(&ms, &id, &format!("u{round}x"), at_once, arrived, || {
                 let answer = client.ask(r#"{"do":"undo"}"#);
