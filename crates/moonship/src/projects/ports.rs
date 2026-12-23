@@ -91,9 +91,11 @@ pub(crate) fn told_in(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> 
 
 /// Keeps the ports this process was told from a program that goes on for
 /// other workspaces as well: the server that every Codex shares would tell
-/// them all those of the one it was started in first.
+/// them all those of the one it was started in first. A `PORT` that the
+/// shell's own files gave `command` since stays.
 pub(crate) fn withhold(command: &mut std::process::Command) {
-    for name in told_in(|name| std::env::var_os(name)) {
+    let has = |name: &str| command.get_envs().find(|(known, _)| *known == name).map_or_else(|| std::env::var_os(name), |(_, value)| value.map(ToOwned::to_owned));
+    for name in told_in(has) {
         command.env_remove(name);
     }
 }

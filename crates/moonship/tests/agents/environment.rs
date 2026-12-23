@@ -282,4 +282,6 @@ fn an_agent_has_the_ports_of_its_workspace_unless_the_startup_files_say_another_
     std::fs::write(host.0.join(rc), "export PORT=4000\n").unwrap();
     let (said, first) = made("Three", "claude");
     assert_eq!(said, format!("4000 {first} {first}"));
+    // Which Codex has as well: only what Moonship told is left out.
+    assert_eq!(made("Four", "codex").0, "4000 - -");
 }
