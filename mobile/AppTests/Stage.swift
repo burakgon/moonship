@@ -141,6 +141,7 @@ import XCTest
     }
 
     var over: UIViewController? { window.rootViewController?.presentedViewController }
+    var scene: UIWindowScene? { window.windowScene }
     /// The sheet that is opened, or comes back, is there.
     func sheet(line: UInt = #line) async throws {
         try await until("No sheet stands there", line: line) { self.over?.isBeingPresented == false }

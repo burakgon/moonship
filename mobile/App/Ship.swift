@@ -4,7 +4,8 @@ import SwiftUI
 /// Asks beside a workspace's row whether to delete it, or to take it off
 /// the list where the computer keeps its folder: first what goes and what
 /// stays, read from the computer that has its folder. The key of that
-/// answer deletes exactly it.
+/// answer deletes exactly it. A project's own row asks for the project
+/// (``RemovalQuestion``).
 struct DeletionQuestion: ViewModifier {
     let host: Computer
     /// The workspace of the row; none where the row has none to delete.
@@ -15,7 +16,9 @@ struct DeletionQuestion: ViewModifier {
     @State private var connection: UUID?
 
     func body(content: Content) -> some View {
-        if let item {
+        if let item, host.removesProject(item) {
+            content.modifier(RemovalQuestion(host: host, root: item.root, asked: $asked) { fleet.notice = $0 })
+        } else if let item {
             let name = ReviewSource.visible(item.name)
             content
                 .task(id: asked) {
@@ -93,6 +96,16 @@ struct WorkspaceDeletion: View {
 
     enum Tone { case lost, busy, plain }
 
+    /// Who still works in these tabs; none where nobody does.
+    @MainActor static func working(_ tabs: [TerminalID], on host: Computer) -> String? {
+        let working = tabs.filter { host.state(of: $0) == .working }
+        guard let first = working.first else { return nil }
+        if working.count > 1 { return String(localized: "\(working.count) agents are still working there.") }
+        return (host.facts[first]?.displayName).map {
+            String(localized: "\(ReviewSource.visible($0)) is still working there.")
+        }
+    }
+
     /// In the order of what matters: what is lost, what still works there,
     /// and then what becomes of the rest. The desktop's words (`upkeep.rs`).
     @MainActor static func lines(_ plan: DeletionPreview, on host: Computer) -> [(Tone, String)] {
@@ -119,12 +132,7 @@ struct WorkspaceDeletion: View {
         if plan.takesWords, chosen || host.projects.shelf.holds(plan.workspace, on: host.profile) {
             lines.append((.lost, String(localized: "Notes and messages you wrote there and did not send go too.")))
         }
-        let working = plan.terminals.filter { host.state(of: $0) == .working }
-        if working.count == 1, let name = host.facts[working[0]]?.displayName {
-            lines.append((.busy, String(localized: "\(ReviewSource.visible(name)) is still working there.")))
-        } else if working.count > 1 {
-            lines.append((.busy, String(localized: "\(working.count) agents are still working there.")))
-        }
+        if let working = working(plan.terminals, on: host) { lines.append((.busy, working)) }
         let branch = ReviewSource.visible(plan.branch)
         let fate: String =
             switch plan.folder {

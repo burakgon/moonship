@@ -1713,7 +1713,6 @@
 "Left and Right" = "Sola ve Sağa";
 "Left of the hinge" = "Menteşenin solu";
 "Look on the computer" = "Bilgisayarda bakın";
-"Moonship forgets this project, its rows in the list and its settings here. It does not delete the folder or its workspaces." = "Moonship bu projeyi, listedeki satırlarını ve buradaki ayarlarını unutur. Klasörü ve çalışma alanlarını silmez.";
 "Moonship is open, the computer is awake" = "Moonship açık, bilgisayar uyanık";
 "Moonship there lost touch with its background program, and reconnects." = "Oradaki Moonship arka plan programıyla bağını yitirdi, yeniden bağlanıyor.";
 "Moonship restarted on this computer. The Terminals that were open there are closed." = "Moonship bu bilgisayarda yeniden başladı. Orada açık olan Terminaller kapandı.";
@@ -1938,3 +1937,22 @@
 /* a start that went to another account */
 "%@’s plan is used up until %@: started with %@." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir. %3$@ ile başladı.";
 "%@’s plan is used up: started with %@." = "%1$@ hesabının planı doldu. %2$@ ile başladı.";
+/* taking a project out of Moonship */
+"Remove from Moonship…" = "Moonship’ten Kaldır…";
+"Close its tab first, or update Moonship on %@." = "Önce sekmesini kapatın ya da %@ bilgisayarındaki Moonship’i güncelleyin.";
+"Close its %lld tabs first, or update Moonship on %@." = "Önce %1$lld sekmesini kapatın ya da %2$@ bilgisayarındaki Moonship’i güncelleyin.";
+"This project changed. Look again at what would go." = "Bu proje değişti. Neyin gideceğine yeniden bakın.";
+"Its tab closes: %@." = "Sekmesi kapanır: %@.";
+"%lld tabs close: %@." = "%1$lld sekme kapanır: %2$@.";
+"Its row leaves the list." = "Satırı listeden kalkar.";
+"%lld rows leave the list: %@." = "%1$lld satır listeden kalkar: %2$@.";
+"Its settings here go." = "Buradaki ayarları silinir.";
+"Its settings here go: %@." = "Buradaki ayarları silinir: %@.";
+"New Work" = "Yeni İş";
+"1 variable" = "1 değişken";
+"%lld variables" = "%lld değişken";
+"Cleanup" = "Temizlik";
+"Name and Mark" = "Ad ve İşaret";
+"Its folders and everything in them stay where they are." = "Klasörleri ve içlerindeki her şey yerinde kalır.";
+"%@ and %lld more" = "%1$@ ve %2$lld tane daha";
+"%@ and %@" = "%1$@ ve %2$@";

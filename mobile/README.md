@@ -57,7 +57,7 @@ done and unread, red when it failed. A Helper an agent opened hangs under
 it. The search field finds workspaces, tabs, open files, conversations and
 computers. Swipe a row right for Done, left for Snooze or Archive. A long
 press also offers Pin, Rename Workspace…, New Tab, New Workspace from Here…
-and Delete….
+and Delete…, or for a project's own row Remove from Moonship….
 
 ## Answer an agent
 
@@ -198,9 +198,10 @@ line.
 ## More
 
 **Pull Requests** are those open in your workspaces. **Projects** opens a
-folder as one; a swipe renames it or takes it off the list, and its files
-stay. **Usage** shows what each plan has left: every limit with a bar, a
-mark where an even pace would stand, and when it renews.
+folder as one; a swipe renames it or takes it out of Moonship. One question
+names the tabs that close and the rows and settings that go; its files stay.
+**Usage** shows what each plan has left: every limit with a bar, a mark where
+an even pace would stand, and when it renews.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
 imported Ghostty or iTerm theme), the key bar, agent alerts, lock, and

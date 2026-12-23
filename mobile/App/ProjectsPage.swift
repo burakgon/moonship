@@ -81,7 +81,7 @@ struct ProjectsPage: View {
             if !host.online, lone == nil { AwayLine(host: host).planeRow() }
             ForEach(host.projects.told) { group in
                 if let primary = group.primary {
-                    ProjectLine(host: host, group: group, primary: primary) { change($0, on: host) }
+                    ProjectLine(host: host, group: group, primary: primary)
                 }
             }
         case .away: if lone == nil { AwayLine(host: host).planeRow() }
@@ -101,16 +101,6 @@ struct ProjectsPage: View {
 
     private func sentence(_ words: Text, _ ink: Color) -> some View {
         words.font(.subheadline).foregroundStyle(ink).planeRow()
-    }
-
-    /// Has the computer change a project, and says at the foot why it did not.
-    private func change(_ words: [String], on host: Computer) {
-        let place = fleet.morePlace
-        Task {
-            let answer = await host.projectAnswer(words)
-            host.projects.refresh(on: host)
-            if case .failure(let why) = answer { place.say(ProjectWords.refusal(why.words)) }
-        }
     }
 
     @ViewBuilder private func emptiness(_ stands: [Stand]) -> some View {
@@ -142,7 +132,6 @@ private struct ProjectLine: View {
     let host: Computer
     let group: Projects.Group
     let primary: ProjectWorkspace
-    let change: ([String]) -> Void
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
@@ -185,7 +174,7 @@ private struct ProjectLine: View {
             // An older computer does neither from here.
             if host.doesWork {
                 // Its row stays until the question under it is answered.
-                Button("Remove…", systemImage: "minus.circle", action: remove).tint(Ink.failed)
+                Button("Remove…", systemImage: "minus.circle") { removing = true }.tint(Ink.failed)
                     .accessibilityIdentifier("project-remove")
                 Button("Rename…", systemImage: "pencil") {
                     fleet.panel = .name(.project(host.id, primary.root))
@@ -193,22 +182,7 @@ private struct ProjectLine: View {
                 .tint(Color(white: 0.42)).accessibilityIdentifier("project-name")
             }
         }
-        .askBeside(
-            Text("Remove “\(name)” from Moonship?"), isPresented: $removing,
-            message: Text(
-                "Moonship forgets this project, its rows in the list and its settings here. It does not delete the folder or its workspaces."
-            )
-        ) {
-            Button("Remove", role: .destructive) { change(["remove", primary.root]) }
-                .accessibilityIdentifier("project-remove-now")
-        }
-    }
-
-    /// The computer keeps a project while something is open in it: said at
-    /// once, rather than after the question.
-    private func remove() {
-        let open = group.workspaces.reduce(0) { $0 + ($1.workspace?.terminals.count ?? 0) }
-        if open == 0 { removing = true } else { fleet.morePlace.say(ProjectWords.busy(open)) }
+        .modifier(RemovalQuestion(host: host, root: primary.root, asked: $removing) { fleet.morePlace.say($0) })
     }
 }
 

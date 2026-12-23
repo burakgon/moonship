@@ -1357,7 +1357,10 @@ struct WorkspaceList: View {
                         deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
                     }
                 } else {
-                    Button("Remove from List…", systemImage: "minus.circle", role: .destructive) {
+                    Button(
+                        host.removesProject(item) ? "Remove from Moonship…" : "Remove from List…",
+                        systemImage: "minus.circle", role: .destructive
+                    ) {
                         deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
                     }
                 }
@@ -1375,7 +1378,9 @@ struct WorkspaceList: View {
     /// Whether a workspace's row is asked whether it is deleted.
     private func asked(_ host: Computer, _ entry: ListEntry) -> Binding<Bool> {
         let ask = entry.row.workspace.map { RowAsk(host: host.id, row: .workspace($0.id.word)) }
-        return Binding(get: { ask != nil && deleting == ask }, set: { if !$0, deleting == ask { deleting = nil } })
+        return Binding(
+            get: { ask != nil && deleting == ask },
+            set: { if $0 { deleting = ask } else if deleting == ask { deleting = nil } })
     }
 
     /// A row's swipes and its question of when to snooze it.

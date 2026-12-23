@@ -7919,8 +7919,8 @@ final class Flows: XCTestCase {
     }
 
     /// A folder of the computer becomes a project, is named anew and leaves
-    /// the list, all in the projects' own page. One with something open in it
-    /// stays, and the page's foot says why.
+    /// the list, all in the projects' own page. Of one with something open in
+    /// it the question names the tabs.
     func testAProjectIsOpenedNamedAndRemovedInItsPage() throws {
         try start(list: true)
         openMore("more-projects")
@@ -7958,12 +7958,15 @@ final class Flows: XCTestCase {
         XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
         now.tap()
         XCTAssertTrue(named.waitForNonExistence(timeout: 10), app.debugDescription)
-        // The fixture's own has its Terminals open.
+        // The fixture's own has its Terminals open: they close with it, or
+        // first where its computer is an older one.
         app.buttons["project-Projects"].firstMatch.swipeLeft()
         button("project-remove").tap()
-        XCTAssertTrue(said("Close the project’s Terminal").waitForExistence(timeout: 4), app.debugDescription)
-        XCTAssertFalse(now.exists)
+        XCTAssertTrue(said("Remove “Projects” from Moonship?").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said(" tab").exists, app.debugDescription)
         capture("A project in use", fold: false)
+        cancelQuestion("project-remove-cancel")
+        XCTAssertTrue(app.buttons["project-Projects"].firstMatch.exists, app.debugDescription)
     }
 
     /// A pull request opens from More's list of them, over it or beside, and

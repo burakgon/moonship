@@ -61,8 +61,8 @@ onay, hata verdiyse kırmızı bir işaret. Bir ajanın açtığı Yardımcı on
 altında durur. Arama alanı çalışma alanlarını, sekmeleri, açık dosyaları,
 konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca **Bitti**, sola
 kaydırınca **Ertele** ve **Arşivle** çıkar. Uzun basınca bunların yanında
-Sabitle, Yeniden Adlandır…, Yeni Sekme, Buradan Yeni Çalışma Alanı… ve Sil…
-de gelir.
+Sabitle, Yeniden Adlandır…, Yeni Sekme, Buradan Yeni Çalışma Alanı… ve Sil…,
+projenin kendi satırında ise Moonship’ten Kaldır… da gelir.
 
 ## Ajanı yanıtlama
 
@@ -205,10 +205,11 @@ satır açar.
 ## Diğer
 
 **Pull Request’ler** çalışma alanlarınızda açık olanlardır. **Projeler** bir
-klasörü proje olarak açar; satırı kaydırınca adı değişir ya da listeden
-kalkar, dosyaları kalır. **Kullanım** her planda kalanı gösterir: her sınırın
-çubuğu, eşit bir hızın nerede duracağını gösteren bir çizgi ve sınırın ne
-zaman yenileneceği.
+klasörü proje olarak açar; satırı kaydırınca adı değişir ya da Moonship’ten
+kalkar. Tek bir soru hangi sekmelerin kapanacağını, hangi satır ve ayarların
+gideceğini söyler; dosyaları kalır. **Kullanım** her planda kalanı gösterir:
+her sınırın çubuğu, eşit bir hızın nerede duracağını gösteren bir çizgi ve
+sınırın ne zaman yenileneceği.
 
 **Ayarlar**’da yazı tipi ve boyutu, renkler (Sistem, Açık, Koyu, OLED veya
 içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, ajan bildirimleri,
