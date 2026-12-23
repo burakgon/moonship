@@ -116,7 +116,7 @@ internal class ChatPickers(private val room: ChatRoom, private val app: Context)
     }
 
     fun photograph() {
-        writing.shot = File(File(app.cacheDir, "exports").apply { mkdirs() }, "Photo-${System.currentTimeMillis()}.jpg")
+        writing.shot = SharedDocument.photo(app)
         allow?.launch(Manifest.permission.CAMERA)
     }
 

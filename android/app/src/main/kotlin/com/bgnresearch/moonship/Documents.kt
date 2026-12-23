@@ -30,9 +30,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+/** What is shared is read and no more. Only the phone's camera writes, and only the picture it was asked for, which has a folder of its own. */
 class ShareProvider : FileProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") throw FileNotFoundException()
+        if (mode != "r" && uri.pathSegments.firstOrNull() != "photo") throw FileNotFoundException()
         return super.openFile(uri, mode) ?: throw FileNotFoundException()
     }
 }
@@ -119,12 +120,16 @@ internal class SharedDocument private constructor(val file: File, val mime: Stri
 
     companion object {
         private fun storage(context: Context) = File(context.cacheDir, "exports")
+        private fun photos(context: Context) = File(context.cacheDir, "photos")
         fun prune(context: Context) {
             val expired = System.currentTimeMillis() - 60 * 60 * 1000
-            storage(context).listFiles()?.forEach { dir ->
+            for (folder in listOf(storage(context), photos(context))) folder.listFiles()?.forEach { dir ->
                 if (dir.lastModified() < expired) dir.deleteRecursively()
             }
         }
+
+        /** Where the phone's camera puts the picture it is asked for. */
+        fun photo(context: Context): File = File(photos(context).apply { mkdirs() }, "Photo-${System.currentTimeMillis()}.jpg")
 
         fun create(context: Context, name: String): SharedDocument {
             val directory = File(storage(context), UUID.randomUUID().toString())

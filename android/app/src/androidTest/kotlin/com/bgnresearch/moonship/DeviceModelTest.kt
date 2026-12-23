@@ -122,6 +122,19 @@ class DeviceModelTest {
         }
     }
 
+    /** The phone's camera could not write the picture it was asked for, and it was lost. */
+    @Test fun onlyAPictureThatIsAskedForIsWritten() {
+        val context = test.targetContext
+        val shot = SharedDocument.photo(context)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".exports", shot)
+        try {
+            context.contentResolver.openOutputStream(uri)!!.use { it.write(byteArrayOf(1, 2, 3)) }
+            assertArrayEquals(byteArrayOf(1, 2, 3), shot.readBytes())
+        } finally {
+            shot.delete()
+        }
+    }
+
     @Test fun saveThroughDocumentProvider() = runBlocking {
         org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 29 &&
             android.os.Build.FINGERPRINT.contains("sdk_gphone"))

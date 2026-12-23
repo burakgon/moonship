@@ -352,7 +352,7 @@ internal class FootTest : Tour() {
         val room = works()
         type("Why is this red?")
         hide()
-        val shot = File(File(context.cacheDir, "exports").apply { mkdirs() }, "Photo-1.jpg")
+        val shot = SharedDocument.photo(context)
         val picture = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
         shot.outputStream().use { picture.copy(android.graphics.Bitmap.Config.ARGB_8888, false).compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
         main { room.writing.shot = shot }
