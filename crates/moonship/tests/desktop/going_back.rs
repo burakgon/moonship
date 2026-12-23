@@ -160,6 +160,48 @@ fn edit_from_here_goes_back_in_the_terminal_too_and_undo_has_both_back() {
     until(|| there.shows("• You said: three"));
 }
 
+/// With the box ticked what the turns that go had changed goes back too. A
+/// file the person changed since stays, and is named; Undo has the others as
+/// they were.
+#[test]
+fn the_files_go_back_where_that_is_ticked_and_what_was_changed_since_stays() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("notes.txt"), "as committed\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "first"]] {
+        super::list::git(&host, "Orbit", args);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let files = || ["notes.txt", "new.txt"].map(|path| std::fs::read_to_string(folder.join(path)).unwrap_or_default());
+    let mut there = codex(&host, &["one"]);
+    for (words, changed) in [("writes notes.txt turned", "1 file +1 −1"), ("writes new.txt made", "1 file +1 −0")] {
+        host.ok(&["write", &there.id, &format!("{words}\r")]);
+        see(&mut there.app, changed);
+    }
+    std::fs::write(folder.join("new.txt"), "mine since\n").unwrap();
+    edit(&mut there.app, "writes notes.txt turned");
+    see(&mut there.app, "\ntakeback helpers-off ");
+    assert!(!there.app.scene().contains("cannot be taken back"), "{}", there.app.scene());
+    there.app.click("takeback helpers-off");
+    see(&mut there.app, "\ntakeback helpers-on ");
+    if let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        for theme in ["dark", "light"] {
+            there.app.ask(&format!("appearance {theme}"));
+            there.app.ask(&format!("theme {theme}"));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            there.app.ask(&format!("frame {folder}/terminal-files-question-{theme}.png"));
+        }
+    }
+    there.app.click("takeback keep");
+    see(&mut there.app, "Went back to before “writes notes.txt turned”. The files were taken back too, but for 1 file that stayed as it is: new.txt.");
+    assert_eq!(files(), ["as committed\n", "mine since\n"]);
+    undo(&mut there.app);
+    see(&mut there.app, "1 file +1 −0");
+    assert_eq!(files(), ["turned\n", "mine since\n"]);
+}
+
 /// Presses Undo of the note about going back.
 #[track_caller]
 fn undo(app: &mut App) {
