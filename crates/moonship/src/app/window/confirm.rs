@@ -19,8 +19,9 @@ pub(super) enum Matter {
         given: Option<super::handing::Given>,
     },
     /// The Terminals of a tab, with work in them, or with Helpers the user
-    /// saw counted.
-    Close { ids: Vec<u32>, helpers: Vec<u32> },
+    /// saw counted; or with something written in a chat that cannot be put
+    /// aside, which the user was told is `lost`.
+    Close { ids: Vec<u32>, helpers: Vec<u32>, lost: bool },
     /// A conversation that is to go on in its other form, its agent at work.
     Form { id: u32, chat: bool },
     /// A workspace: its folder, or its place in the list.
@@ -146,7 +147,7 @@ impl Viewer {
             lines.push((Tone::Lost, "A reply to a helper that you did not send is lost.".into()));
         }
         if lines.is_empty() && helpers.is_empty() {
-            return self.close_terminals(view, &ids, &[]);
+            return self.close_terminals(view, &ids, &[], false);
         }
         let title = ids.iter().map(|&id| bar.name(id)).collect::<Vec<_>>().join(" · ");
         let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
@@ -161,7 +162,7 @@ impl Viewer {
         // The question is answered before a file or a review has the keys
         // again.
         self.set_aside();
-        self.ask(view, Matter::Close { ids, helpers }, question);
+        self.ask(view, Matter::Close { ids, helpers, lost: false }, question);
         self.place();
     }
 
@@ -271,9 +272,9 @@ impl Viewer {
                     }
                 }
             }
-            Matter::Close { ids, helpers } => {
-                let with = matches!(question.check, Some((_, true)));
-                self.close_terminals(view, &ids, if with { &helpers } else { &[] });
+            Matter::Close { ids, helpers, lost } => {
+                let with = lost || matches!(question.check, Some((_, true)));
+                self.close_terminals(view, &ids, if with { &helpers } else { &[] }, lost);
             }
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion),

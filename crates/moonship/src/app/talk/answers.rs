@@ -61,6 +61,19 @@ fn kept_of(print: &str, a: &Asking) -> Option<J> {
     })
 }
 
+/// The words of one's own under a question, those of each of its parts.
+pub(super) fn own_words(a: &Asking) -> String {
+    a.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// What was written under the questions of a chat this window has not
+/// opened, as an earlier one kept it.
+pub(super) fn kept_under_asks(composer: &super::composer::Composer) -> Vec<String> {
+    let kept = composer.asks_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| J::parse(&text));
+    let asks: Vec<Asking> = kept.iter().flat_map(|kept| kept.arr("asks")).filter_map(asking_of).map(|(_, asking)| asking).take(LEFT_MOST).collect();
+    asks.iter().map(own_words).filter(|words| !words.is_empty() && !holds(composer.text(), words)).collect()
+}
+
 /// A question kept on the disk, taken up again.
 fn asking_of(kept: &J) -> Option<(String, Asking)> {
     let print = kept.str("print")?.to_owned();
@@ -337,6 +350,23 @@ impl Talk {
             None => self.composer.set(text),
         }
         self.composer.keep();
+    }
+
+    /// What was written under questions whose answer nobody took yet, each
+    /// question's words together; not what the field holds already.
+    pub(super) fn written_under_asks(&self) -> Vec<String> {
+        let now = self.asking.iter().filter(|a| !a.told || self.is_answering(&a.ask));
+        let left = self.left.iter().filter(|left| left.moved.is_none()).map(|left| &left.asking);
+        now.chain(&self.answering).chain(left).map(own_words).filter(|words| !words.is_empty() && !holds(self.own_text(), words)).collect()
+    }
+
+    /// Lets go of what was written under its questions: it is put aside.
+    pub(super) fn forget_asks(&mut self) {
+        (self.asking, self.lingering) = (None, None);
+        self.answering.clear();
+        self.left.clear();
+        self.card_hits.clear();
+        self.keep_asks();
     }
 
     /// Lets go of the chat: what was written for its questions is in its

@@ -25,7 +25,7 @@ pub(super) fn play(host: &Client, script: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-fn open(host: &Client) -> App {
+pub(super) fn open(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     app
@@ -759,7 +759,7 @@ fn composer(app: &mut App) -> String {
 }
 
 /// What the field of the chat in front holds, where one is drawn.
-fn written(scene: &str) -> Option<String> {
+pub(super) fn written(scene: &str) -> Option<String> {
     let line = scene.lines().find(|l| l.starts_with("talk-composer "))?;
     // The control channel writes a backslash twice.
     Some(line.splitn(7, ' ').nth(6).unwrap_or_default().replace("\\\\", "\\"))

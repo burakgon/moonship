@@ -316,8 +316,7 @@ impl Talk {
     /// in their row: none is ever dropped (0.30.2). What the field held and
     /// holds after, where they went there.
     pub(super) fn keep_own(&mut self, over: &Asking) -> Option<(String, String)> {
-        let words: Vec<&str> = over.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect();
-        let moved = self.words_to_field(&words.join("\n\n"));
+        let moved = self.words_to_field(&super::answers::own_words(over));
         if moved.is_some() {
             self.no_answer();
         }

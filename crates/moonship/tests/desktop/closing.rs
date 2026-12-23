@@ -2,6 +2,7 @@
 //! tab, which is gone from the strip at once and can be brought back for
 //! some seconds, its program running on until then.
 use super::pages::{done, pages, tabs};
+use super::talking::{open, play, written};
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -348,4 +349,175 @@ fn a_page_beside_a_closed_terminal_stands_beside_it_again() {
     app.ask("command 60");
     until(|| pages(&mut app) == before && panes(&mut app) == places);
     assert!(!done(&mut app).contains("close "), "{}", done(&mut app));
+}
+
+/// A chat at rest, whose agent answered.
+const ANSWERED: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Make it faster","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It is faster."}]}
+"#;
+
+/// A chat whose agent asks something.
+const ASKS: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+
+/// Every file in a folder of the window's own state, one after another.
+fn kept(host: &Client, folder: &str) -> String {
+    let files = std::fs::read_dir(host.0.join("state").join(folder)).map(|files| files.filter_map(Result::ok).filter_map(|file| std::fs::read_to_string(file.path()).ok()).collect::<Vec<_>>());
+    files.unwrap_or_default().join("\n")
+}
+
+/// Closes the tab in front, confirming where its agent is at work.
+fn close_at_work(app: &mut App) {
+    app.ask("command 7");
+    see(app, "\nclose card ");
+    app.click("close confirm");
+}
+
+/// What stands in a chat's field as its tab closes is in the drafts of the
+/// project, and in the field alone again after Undo.
+#[test]
+fn what_was_written_in_a_closed_chat_is_in_the_drafts_of_its_project() {
+    let host = Client::new();
+    shell(&host, "Editor");
+    let id = play(&host, ANSWERED);
+    host.ok(&["rename", &id, "Fix login"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    let count = |host: &Client| kept(host, "parked").matches("half a thought").count();
+    app.ask("command 7");
+    until(|| tabs(&mut app).0 == ["1"]);
+    assert_eq!(toasts(&mut app), ["Closed “Fix login”. What you wrote is in the project’s drafts. | Undo"]);
+    assert_eq!(count(&host), 1);
+    app.ask("command 60");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    assert_eq!(count(&host), 0);
+    // For good: there alone, also for a chat that is opened again later.
+    app.ask("command 7");
+    until(|| !lives(&host, &id));
+    until(|| toasts(&mut app).is_empty() && !kept(&host, "drafts").contains("half a thought"));
+    assert_eq!(count(&host), 1);
+
+    // One with nothing written says nothing of drafts.
+    let id = play(&host, ANSWERED);
+    host.ok(&["rename", &id, "Empty"]);
+    until(|| tabs(&mut app).0 == ["1", &id]);
+    app.click(&format!("button {id}.close"));
+    until(|| toasts(&mut app) == ["Closed “Empty” | Undo"]);
+}
+
+/// A tab that is ended on another screen, while it can still be brought back
+/// here, is offered back no more, and what was written in it stays in the
+/// drafts.
+#[test]
+fn a_closed_chat_that_ended_elsewhere_meanwhile_is_not_offered_back() {
+    let host = Client::new();
+    shell(&host, "Editor");
+    let id = play(&host, ANSWERED);
+    host.ok(&["rename", &id, "Fix login"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought");
+    until(|| kept(&host, "drafts").contains("half a thought"));
+    let at = Instant::now();
+    close_at_work(&mut app);
+    until(|| toasts(&mut app) == ["Closed “Fix login”. What you wrote is in the project’s drafts. | Undo"]);
+    host.ok(&["close", &id]);
+    until(|| toasts(&mut app).is_empty());
+    assert!(at.elapsed() < Duration::from_secs(7) && !lives(&host, &id));
+    app.ask("command 60");
+    until(|| !kept(&host, "drafts").contains("half a thought"));
+    assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
+    assert_eq!(tabs(&mut app).0, ["1"]);
+}
+
+/// The same for words under a question: they are in its row again after
+/// Undo.
+#[test]
+fn what_was_written_under_a_question_of_a_closed_chat_is_in_the_drafts() {
+    let host = Client::new();
+    shell(&host, "Editor");
+    let id = play(&host, ASKS);
+    host.ok(&["rename", &id, "Shades"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    app.ask("key down 14 0 33 33 23");
+    type_keys(&mut app, "as grey as the sea");
+    see(&mut app, " written as grey as the sea\n");
+    close_at_work(&mut app);
+    until(|| tabs(&mut app).0 == ["1"]);
+    assert_eq!(toasts(&mut app), ["Closed “Shades”. What you wrote is in the project’s drafts. | Undo"]);
+    assert_eq!(kept(&host, "parked").matches("as grey as the sea").count(), 1);
+    app.ask("command 60");
+    see(&mut app, " written as grey as the sea\n");
+    assert_eq!(kept(&host, "parked").matches("as grey as the sea").count(), 0);
+    close_at_work(&mut app);
+    until(|| !lives(&host, &id));
+    until(|| toasts(&mut app).is_empty() && !kept(&host, "drafts").contains("as grey as the sea"));
+    assert_eq!(kept(&host, "parked").matches("as grey as the sea").count(), 1);
+}
+
+/// A chat this window has not shown yet closes from its cross: what an
+/// earlier window kept of its field is put aside too.
+#[test]
+fn what_an_earlier_window_kept_of_a_chat_goes_to_the_drafts_too() {
+    let host = Client::new();
+    let id = play(&host, ANSWERED);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit from before");
+    until(|| kept(&host, "drafts").contains("from before"));
+    drop(app);
+    let shell = shell(&host, "Editor");
+    host.ok(&["focus", &shell]);
+    let mut app = open(&host);
+    until(|| tabs(&mut app) == (vec![id.clone(), shell.clone()], shell.clone()));
+    app.click(&format!("button {id}.close"));
+    until(|| toasts(&mut app).iter().any(|line| line.contains(". What you wrote is in the project’s drafts. | Undo")));
+    assert_eq!(kept(&host, "parked").matches("from before").count(), 1);
+    until(|| !lives(&host, &id) && !kept(&host, "drafts").contains("from before"));
+    assert_eq!(kept(&host, "parked").matches("from before").count(), 1);
+}
+
+/// Where the words cannot be put aside, that is asked first; closed all the
+/// same, Undo still brings them back in their field.
+#[test]
+fn words_that_cannot_be_put_aside_are_named_before_the_chat_closes() {
+    let host = Client::new();
+    shell(&host, "Editor");
+    let id = play(&host, ANSWERED);
+    host.ok(&["rename", &id, "Fix login"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought");
+    until(|| kept(&host, "drafts").contains("half a thought"));
+    // Its folder is taken by a file.
+    let _ = std::fs::remove_dir_all(host.0.join("state/parked"));
+    std::fs::write(host.0.join("state/parked"), "").unwrap();
+    app.ask("command 7");
+    see(&mut app, " Close “Fix login”?\n");
+    assert!(app.scene().contains("\nclose-says Lost What you wrote there and did not send is lost.\n"), "{}", app.scene());
+    app.click("close cancel");
+    until(|| !app.scene().contains("\nclose card "));
+    assert!(tabs(&mut app).0 == ["1", &id] && toasts(&mut app).is_empty(), "{}", app.scene());
+    close_at_work(&mut app);
+    until(|| tabs(&mut app).0 == ["1"]);
+    assert_eq!(toasts(&mut app), ["Closed “Fix login” | Undo"]);
+    app.ask("command 60");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
 }

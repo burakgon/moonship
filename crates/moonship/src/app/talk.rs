@@ -8,6 +8,7 @@ pub(crate) mod access;
 mod answers;
 mod asking;
 pub(crate) mod chips;
+mod closing;
 pub(crate) mod composer;
 mod feed;
 mod find;
@@ -51,6 +52,7 @@ use view::{Frame, Talk};
 pub(crate) use reading::Read;
 pub(crate) use view::{Hit, Want};
 pub(crate) use chips::{Fill, Quote};
+pub(crate) use closing::{Written, put_aside, take_back};
 pub(crate) use drafts::let_go_pending;
 
 /// Who holds the conversation of Terminal `id`, as its computer tells:

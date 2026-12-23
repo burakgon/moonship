@@ -5,7 +5,8 @@
 //! as the phones do: for the computer, and for every other screen, the tab
 //! is there until it is ended, and a window that is lost leaves it there.
 use super::*;
-use crate::app::{icons::Icon, sidebar::Stood};
+use crate::app::question::{Question, Tone, Words};
+use crate::app::{icons::Icon, sidebar::Stood, talk::{self, Written}};
 
 /// How long a closed tab can be brought back.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(8);
@@ -55,6 +56,9 @@ struct Held {
     name: String,
     what: What,
     stood: Stood,
+    /// What stood in the fields of its chats, put aside in the drafts of
+    /// their project.
+    written: Vec<Written>,
 }
 
 enum What {
@@ -63,6 +67,15 @@ enum What {
     /// A page of the browser, and whether it is silent only while it is out
     /// of sight.
     Page { number: u32, hushed: bool },
+}
+
+impl What {
+    fn terminals(&self) -> &[u32] {
+        match self {
+            What::Terminals { ids, .. } => ids,
+            What::Page { .. } => &[],
+        }
+    }
 }
 
 struct Ending {
@@ -100,6 +113,9 @@ pub(super) fn closed(name: &str) -> String {
     format!("Closed “{name}”")
 }
 
+/// What the line adds of a chat that closed with something written in it.
+const ASIDE: &str = "What you wrote is in the project’s drafts.";
+
 impl Viewer {
     /// Takes in what is to be shown of a computer's list from now on.
     fn show_list_of(&mut self, view: View, route: &Connection) {
@@ -115,8 +131,10 @@ impl Viewer {
 
     /// Closes Terminals of the computer in front together, with `helpers` of
     /// theirs: at once for the eye, and for good once the line that offers
-    /// them back goes.
-    pub(super) fn close_terminals(&mut self, view: View, ids: &[u32], helpers: &[u32]) {
+    /// them back goes. What was written in their chats goes into the drafts
+    /// of the project; where it cannot, the user is asked first, unless that
+    /// was `asked` already.
+    pub(super) fn close_terminals(&mut self, view: View, ids: &[u32], helpers: &[u32], asked: bool) {
         self.end_held(view);
         let Some(bar) = &mut self.bar else { return };
         let Some(&first) = ids.first() else { return };
@@ -128,6 +146,18 @@ impl Viewer {
         let requests = requests.collect();
         // Those a Helper opened close before it, as their computer has it.
         let all: Vec<u32> = helpers.iter().rev().chain(ids).copied().collect();
+        let mut written = self.talks.written(&self.connection, bar, &all);
+        if let Err(why) = talk::put_aside(&mut written)
+            && !asked
+        {
+            let lines = vec![(Tone::Lost, "What you wrote there and did not send is lost.".into()), (Tone::Plain, why)];
+            let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
+            let question = Question::new(words, format!("Close “{name}”?"), lines, "Close");
+            self.set_aside();
+            self.ask(view, confirm::Matter::Close { ids: ids.to_vec(), helpers: helpers.to_vec(), lost: true }, question);
+            return self.place();
+        }
+        let aside = written.iter().any(Written::is_aside);
         let (front, stood) = (bar.focus(), bar.stood(&all));
         bar.conceal(&all);
         self.take_told(view);
@@ -136,8 +166,9 @@ impl Viewer {
         if let Some(now) = self.bar.as_ref().and_then(Bar::focus).filter(|now| Some(*now) != front) {
             let _ = self.requests.send((Request::Focus { id: now }, None));
         }
-        self.offer_undo(view, icon, closed(&name));
-        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Terminals { ids: all, requests }, stood });
+        let says = if aside { format!("{}. {ASIDE}", closed(&name)) } else { closed(&name) };
+        self.offer_undo(view, icon, says);
+        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Terminals { ids: all, requests }, stood, written });
     }
 
     /// Closes a page, as its cross or ⌘W does. One whose site asks before it
@@ -190,15 +221,20 @@ impl Viewer {
             let _ = self.browser(view, &format!("perform {number} mute"));
         }
         self.offer_undo(view, Icon::Browser, closed(&name));
-        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Page { number, hushed }, stood });
+        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Page { number, hushed }, stood, written: Vec::new() });
         view.request_frame();
     }
 
     /// Brings back what was closed last, as it was: whether there was
     /// anything to bring back.
     pub(super) fn undo_close(&mut self, view: View) -> bool {
-        let Some(held) = self.closings.held.take() else { return false };
+        let Some(mut held) = self.closings.held.take() else { return false };
         self.withdraw_undo();
+        // What was written in one that ended by itself meanwhile stays in
+        // the drafts.
+        let bar = self.bar_of(&held.route);
+        held.written.retain(|written| bar.as_ref().is_some_and(|bar| bar.closes(written.terminal())));
+        talk::take_back(&mut held.written);
         self.show_closed(view, &held);
         if let Some(front) = held.stood.front {
             self.visit_terminal(view, &held.route, front);
@@ -238,8 +274,10 @@ impl Viewer {
     }
 
     /// What was closed did not end: it is in the strip again, and that is
-    /// said.
-    fn not_closed(&mut self, view: View, held: &Held, reason: Option<&str>) {
+    /// said. With no reason its computer is out of reach, and may have ended
+    /// it all the same: what was written there stays in the drafts too.
+    fn not_closed(&mut self, view: View, held: &mut Held, reason: Option<&str>) {
+        self.talks.give_back(&held.route, &mut held.written, reason.is_some());
         self.show_closed(view, held);
         self.toast_failed(view, match reason {
             Some(reason) => format!("“{}” was not closed: {reason}", held.name),
@@ -267,12 +305,13 @@ impl Viewer {
             }
             What::Terminals { requests, .. } => {
                 let to = if here { Some(self.requests.clone()) } else { self.fleet.requests(&held.route) };
-                let Some(to) = to.filter(|_| !held.route.stale()) else { return self.not_closed(view, &held, None) };
+                let Some(to) = to.filter(|_| !held.route.stale()) else { return self.not_closed(view, &mut held, None) };
                 let (answer, answers) = mpsc::channel();
                 let left = requests.len();
                 for request in requests.drain(..) {
                     let _ = to.send((request, Some(Asker::Reply(answer.clone()))));
                 }
+                self.talks.forget_written(&held.route, &mut held.written);
                 self.closings.ending.push(Ending { held, left, answers });
             }
         }
@@ -304,13 +343,22 @@ impl Viewer {
                 self.leave_site(view, number, asks);
             }
         }
-        if let Some(route) = self.closings.held.as_ref().map(|held| held.route.clone()) {
-            if self.bar_of(&route).is_none() {
+        if let Some((route, ids)) = self.closings.held.as_ref().map(|held| (held.route.clone(), held.what.terminals().to_vec())) {
+            let bar = self.bar_of(&route);
+            let gone = !ids.is_empty() && bar.as_ref().is_some_and(|bar| !ids.iter().any(|&id| bar.closes(id)));
+            if gone {
+                // It ended by itself, or was closed on another screen: there
+                // is nothing to bring back.
+                self.withdraw_undo();
+                if let Some(mut held) = self.closings.held.take() {
+                    self.talks.forget_written(&route, &mut held.written);
+                }
+            } else if bar.is_none() {
                 // Its computer was left, or reached anew: what is open there
                 // is told anew too.
                 self.withdraw_undo();
-                if let Some(held) = self.closings.held.take() {
-                    self.not_closed(view, &held, None);
+                if let Some(mut held) = self.closings.held.take() {
+                    self.not_closed(view, &mut held, None);
                 }
             } else if !self.undo_stands() {
                 self.end_held(view);
@@ -329,8 +377,8 @@ impl Viewer {
                     self.closings.ending.remove(at);
                 }
                 Some(Err(reason)) => {
-                    let ending = self.closings.ending.remove(at);
-                    self.not_closed(view, &ending.held, reason.as_deref());
+                    let mut ending = self.closings.ending.remove(at);
+                    self.not_closed(view, &mut ending.held, reason.as_deref());
                 }
             }
         }

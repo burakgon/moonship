@@ -82,6 +82,17 @@ impl Bar {
         }
     }
 
+    /// The project whose drafts take what was written in Terminal `id` and
+    /// not sent, by its name, once all of `closing` close. A temp project
+    /// goes with its last tab: then it is the saved one its folder is in,
+    /// if any.
+    pub fn drafts_go_to(&self, id: u32, closing: &[u32]) -> Option<String> {
+        let ws = self.workspace_of(id)?;
+        let stays = !ws.temp || self.open_in(ws).any(|other| !closing.contains(&other));
+        let ws = if stays { ws } else { self.projects.workspaces.iter().find(|saved| ws.keep_in.as_ref() == Some(&saved.id))? };
+        Some(ws.project.clone())
+    }
+
     /// How Terminals or a page stand that are about to close.
     pub fn stood(&self, closing: &[u32]) -> Stood {
         let front = self.selection().filter(|key| closing.contains(key) || self.browsers.host(*key).is_some_and(|host| closing.contains(&host)));
@@ -140,5 +151,82 @@ impl Bar {
         self.zoomed = Some((id, members));
         self.lay_out(self.size, self.scale);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::window;
+    use super::*;
+
+    /// Terminals 1 and 2 side by side, 3 with its Helper 4, and 5, as their
+    /// Core told it; 1 in front.
+    fn told() -> Bar {
+        let mut bar = window(&[1, 2, 3, 4, 5], (1800, 900));
+        let mut layout = crate::layout::Layout::default();
+        [1, 2, 3, 5].into_iter().for_each(|id| layout.add(id));
+        layout.join(2, 1, Side::Right).unwrap();
+        layout.add_helper(4, 3);
+        layout.focus(1).unwrap();
+        lock(&bar.told).sidebar = Sidebar { chats: vec![(3, "a chat".into())], ..layout.sidebar() };
+        take(&mut bar);
+        bar
+    }
+
+    fn take(bar: &mut Bar) {
+        lock(&bar.told).changed = true;
+        assert!(bar.take().is_some());
+    }
+
+    /// While it can come back, what closed here is in nothing the window
+    /// shows, whatever its Core tells of it meanwhile; the one that comes in
+    /// front is worked out here, as the Core does it. Shown again it is where
+    /// its Core has it.
+    #[test]
+    fn what_closes_here_is_gone_from_all_shown_until_it_comes_back_or_its_core_forgets_it() {
+        let mut bar = told();
+        let before = bar.sidebar.clone();
+        assert_eq!((bar.focus(), bar.ids()), (Some(1), vec![1, 2, 3, 4, 5]));
+        bar.conceal(&[1]);
+        take(&mut bar);
+        assert_eq!((bar.focus(), bar.ids(), bar.closes(1)), (Some(2), vec![2, 3, 4, 5], true));
+        // Its Core still has it in front, and tells so again.
+        take(&mut bar);
+        assert_eq!((bar.focus(), bar.sidebar.rows[0].clone()), (Some(2), Node::Terminal(2)));
+        // A tab with its Helper, on top of it: nothing says there is a chat.
+        bar.conceal(&[4, 3]);
+        take(&mut bar);
+        assert_eq!((bar.ids(), bar.chat_of(3)), (vec![2, 5], None));
+        bar.show_again(&[4, 3]);
+        take(&mut bar);
+        assert_eq!((bar.ids(), bar.chat_of(3), bar.sidebar.helpers.parent(4)), (vec![2, 3, 4, 5], Some("a chat"), Some(3)));
+        bar.show_again(&[1]);
+        take(&mut bar);
+        assert_eq!(bar.sidebar, before);
+        // Closed for good, it is one its Core does not know.
+        bar.conceal(&[5]);
+        take(&mut bar);
+        lock(&bar.told).sidebar = before.without(&[5]);
+        take(&mut bar);
+        assert!(!bar.closes(5) && !bar.sidebar.contains(5));
+    }
+
+    /// What was written in a chat goes into the drafts of a project that is
+    /// there afterwards: a temp project goes with its last tab.
+    #[test]
+    fn the_drafts_of_a_closed_chat_go_to_a_project_that_stays() {
+        let mut bar = told();
+        let row = |id: &str, name: &str, terminals: Vec<u32>, temp: bool, keep_in: Option<&str>| {
+            let (id, name, keep_in) = (id.to_owned(), name.to_owned(), keep_in.map(str::to_owned));
+            Workspace { id, project: name.clone(), name, terminals, temp, keep_in, ..bar.projects.workspaces[0].clone() }
+        };
+        // The folder of Scratch is in orbit.
+        bar.projects.workspaces = vec![row("a", "orbit", vec![1, 2], false, None), row("b", "Scratch", vec![3, 4], true, Some("a")), row("c", "Loose", vec![5], true, None)];
+        bar.projects.index();
+        let goes = |id: u32, closing: &[u32]| bar.drafts_go_to(id, closing);
+        assert_eq!(goes(1, &[1]).as_deref(), Some("orbit"));
+        assert_eq!(goes(3, &[3]).as_deref(), Some("Scratch"));
+        assert_eq!(goes(3, &[4, 3]).as_deref(), Some("orbit"));
+        assert_eq!(goes(5, &[5]), None);
     }
 }
