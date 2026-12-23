@@ -1114,10 +1114,8 @@ fn as_a_terminal(run: &mut std::process::Command, folder: &str, ports: Option<u1
     let own: Vec<(String, String)> = std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).collect();
     let mut env = own.clone();
     super::ports::take_out(&mut env);
-    for (name, value) in super::settings::variables_for(folder) {
-        env.retain(|(known, _)| *known != name);
-        env.push((name, value));
-    }
+    super::variables::take_out(&mut env);
+    super::variables::give(&mut env, folder, &[]);
     if let Some(first) = ports {
         super::ports::tell(&mut env, first);
     }

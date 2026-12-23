@@ -247,7 +247,8 @@ impl Joined {
             }
             Open::Again { session } => {
                 shows.failed = open::not_undone;
-                let joined = self.exchange("thread/resume", J::obj().with("threadId", session.as_str()).with("excludeTurns", true), until);
+                let again = J::obj().with("threadId", session.as_str()).with("excludeTurns", true);
+                let joined = self.without_others(again, until).and_then(|again| self.exchange("thread/resume", again, until));
                 shows.joined = Some(joined.map_err(|_| open::not_undone("Codex"))?);
                 shows.session = Some(session.clone());
             }
@@ -288,7 +289,8 @@ impl Joined {
     /// takes the rest from its settings.
     fn copied(&mut self, turn: &str, until: Instant) -> Result<String, Refusal> {
         let failed = || open::not_back("Codex");
-        let copy = match self.exchange("thread/fork", self.thread().with("lastTurnId", turn).with("excludeTurns", true), until) {
+        let upto = self.without_others(self.thread().with("lastTurnId", turn).with("excludeTurns", true), until);
+        let copy = match upto.and_then(|upto| self.exchange("thread/fork", upto, until)) {
             Ok(copy) => copy,
             // One that comes after all is nobody's.
             Err(why) => {
@@ -313,6 +315,19 @@ impl Joined {
             return Err(failed());
         }
         Ok(copy)
+    }
+
+    /// What opens a conversation for the program, whose commands the server
+    /// runs then: without what it has of another project, as the program
+    /// would have said it. Codex takes no word of that once it is open.
+    fn without_others(&mut self, params: J, until: Instant) -> Result<J, String> {
+        let Holder::Terminal { pid, .. } = &self.holder else { return Ok(params) };
+        let apart = Apart::new(self.server(), sys::variables(*pid), Vec::new());
+        if !apart.others() {
+            return Ok(params);
+        }
+        let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
+        Ok(params.with("config", apart.names(config.get("config").unwrap_or(&J::Null))))
     }
 
     /// A copy that nobody opened is in no list of Codex's.

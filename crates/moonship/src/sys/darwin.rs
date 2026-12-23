@@ -292,6 +292,13 @@ pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {
     super::variable_in(arguments_in(&raw)?.1, name).map(std::ffi::OsString::from_vec)
 }
 
+/// All of the environment this user's process `pid` was started with: none
+/// where the system does not tell it.
+pub fn variables(pid: Pid) -> std::collections::BTreeMap<String, std::ffi::OsString> {
+    let raw = started_with(pid);
+    raw.as_deref().and_then(arguments_in).map(|(_, environment)| super::variables_in(environment)).unwrap_or_default()
+}
+
 /// The arguments this user's process `pid` was started with, its own name
 /// first.
 pub fn arguments(pid: Pid) -> Vec<String> {

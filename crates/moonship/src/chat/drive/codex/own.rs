@@ -8,7 +8,8 @@
 
 use super::super::process::MARK;
 use crate::chat::drive::Gate;
-use crate::chat::js::J;
+use crate::codex::apart::Apart;
+use crate::projects::variables;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -113,35 +114,18 @@ impl Own {
     }
 }
 
-/// What the commands of a chat in `folder` are given, as every other agent
-/// has it in its own environment: the project's variables and the ports of
-/// its workspace, or what the person's shell says in their place.
-pub fn given(folder: &str) -> Vec<(String, String)> {
-    let mut names: Vec<String> = crate::projects::settings::variables_for(folder).into_iter().map(|(name, _)| name).collect();
-    names.extend(crate::projects::ports::said().into_iter().map(str::to_owned));
-    let Some(program) = crate::profiles::program(crate::agents::Agent::Codex).filter(|_| !names.is_empty()) else { return Vec::new() };
+/// What the commands of a chat in `folder` find in their environment, as
+/// every other agent has it in its own: the project's variables and the ports
+/// of its workspace, or what the person's shell says in their place, and
+/// nothing that the `server` has of another project.
+pub fn apart(folder: &str, server: Option<crate::sys::Pid>) -> Apart {
+    let Some(program) = crate::profiles::program(crate::agents::Agent::Codex) else { return Apart::default() };
     let command = crate::agents::command(&program);
-    let env: std::collections::BTreeMap<_, _> = command.get_envs().filter_map(|(name, value)| Some((name.to_str()?, value?.to_str()?))).filter(|(name, _)| names.iter().any(|known| known == name)).collect();
-    env.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
-}
-
-/// The same as the settings of one conversation say it to Codex, whose
-/// commands run in its server's environment: that of the Terminal which
-/// started it first. `others` names what the server has of that one's
-/// workspace: this conversation goes without. A name that the person's own
-/// `config` sets stays theirs; each is said to its last part, so that none
-/// beside it goes.
-pub fn environment(config: &J, given: &[(String, String)], others: &[&str]) -> J {
-    let policy = config.get("shell_environment_policy");
-    let theirs = policy.and_then(|policy| policy.get("set"));
-    let ours = given.iter().filter(|(name, _)| theirs.is_none_or(|set| set.get(name).is_none()));
-    let said = ours.fold(J::obj(), |all, (name, value)| all.with(&format!("shell_environment_policy.set.{name}"), value.as_str()));
-    if others.is_empty() {
-        return said;
-    }
-    // Codex leaves these out before it sets what is set.
-    let left_out = policy.map(|policy| policy.arr("exclude")).unwrap_or_default().iter().cloned();
-    said.with("shell_environment_policy.exclude", J::Arr(left_out.chain(others.iter().map(|name| J::from(*name))).collect()))
+    let mine = command.get_envs().filter_map(|(name, value)| Some((name.to_str()?.to_owned(), value?.to_owned()))).collect();
+    let mut given = variables::given(folder);
+    given.push(variables::GIVEN.to_owned());
+    given.extend(crate::projects::ports::said().into_iter().map(str::to_owned));
+    Apart::new(server, mine, given)
 }
 
 /// `codex app-server daemon start`: the server that runs, or the one it
@@ -153,8 +137,11 @@ fn server() -> Result<PathBuf, String> {
     let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
     let codex = || {
         let mut command = crate::agents::command(&program);
-        // Not the chat's: it outlives it, as it does Codex's own program.
+        // Not the chat's: it outlives it, as it does Codex's own program, and
+        // runs the commands of every other project's.
         crate::projects::ports::withhold(&mut command);
+        let folder = std::env::current_dir().unwrap_or_default();
+        variables::withhold(&mut command, &variables::given(&folder.to_string_lossy()));
         command.env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);
         command
     };
@@ -240,23 +227,4 @@ pub fn kept_access(session: &str) -> Option<String> {
     let path = access_path(session)?;
     let kept = std::fs::read(path).ok().filter(|bytes| bytes.len() <= 32)?;
     String::from_utf8(kept).ok().map(|kept| kept.trim().to_owned())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_the_persons_codex_sets_stays_theirs_and_none_beside_it_is_replaced() {
-        let given = [("API_URL".to_owned(), "https://x.test".to_owned()), ("PORT".to_owned(), "21340".to_owned())];
-        let all = environment(&J::Null, &given, &[]);
-        assert_eq!(all.text(), r#"{"shell_environment_policy.set.API_URL":"https://x.test","shell_environment_policy.set.PORT":"21340"}"#);
-        let theirs = J::parse(r#"{"shell_environment_policy":{"set":{"PORT":"3000","OTHER":"x"}}}"#).unwrap();
-        assert_eq!(environment(&theirs, &given, &[]).text(), r#"{"shell_environment_policy.set.API_URL":"https://x.test"}"#);
-        assert!(environment(&theirs, &given[1..], &[]).members().is_empty());
-        // What the server has of another workspace is left out beside what
-        // the person leaves out.
-        let theirs = J::parse(r#"{"shell_environment_policy":{"exclude":["AWS_*"]}}"#).unwrap();
-        assert_eq!(environment(&theirs, &[], &["MOONSHIP_PORT", "PORT"]).text(), r#"{"shell_environment_policy.exclude":["AWS_*","MOONSHIP_PORT","PORT"]}"#);
-    }
 }

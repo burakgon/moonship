@@ -8,7 +8,8 @@
 # 0.179; codex-turns: a conversation's id and words, said there just before); files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
-# or one that takes no settings for one conversation (codex-no-config).
+# or one that takes no settings for one conversation (codex-no-config); codex-policy is its person's own rule for
+# the environment of its commands, as JSON.
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
 # is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
@@ -37,6 +38,8 @@ sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@
 logged('argv', @ARGV);
 logged('cwd', getcwd());
 logged('ports', map { "$_=" . ($ENV{$_} // '') } qw(PORT MOONSHIP_PORT CONDUCTOR_PORT));
+# A test's variables of a project begin with whose they are.
+logged('holds', map { "$_=$ENV{$_}" } grep { $ENV{$_} =~ /^of-/ } sort keys %ENV);
 my ($daemon) = "@ARGV" =~ /^app-server daemon (start|restart)$/;
 if (!$daemon && grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
@@ -63,6 +66,7 @@ my $leaves = 0;
 my $draws = !$daemon && !$joins && -e "$ENV{HOME}/codex-draws";
 # What its Terminal is at: another conversation is being shown, a paste, keys not read yet, the rows drawn over the cursor.
 my ($swaps, $pasting, $input, $up) = (0, 0, '', undef);
+sub policy { open my $file, '<', "$ENV{HOME}/codex-policy" or return (); local $/; return (shell_environment_policy => $json->decode(<$file>)) }
 sub told { my ($name, $else) = @_; open my $file, '<', "$ENV{HOME}/$name" or return $else; my $said = <$file>; return defined $said && $said =~ /([\d.]+)/ ? $1 : $else }
 
 sub ms { int(Time::HiRes::time() * 1000) }
@@ -340,7 +344,7 @@ sub hear {
         return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
     if ($params->{config} && -e "$ENV{HOME}/codex-no-config") { return $not->(-32600, 'Invalid request: unknown field `config`') }
-    if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high' } }) }
+    if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high', policy() } }) }
     # What `moonship usage` asks, as 0.178 answered it, without the ids.
     if ($method eq 'account/rateLimits/read') {
         return $not->(-32600, 'codex account authentication required to read rate limits') if -e "$ENV{HOME}/codex-signed-out";

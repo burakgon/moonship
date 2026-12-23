@@ -31,6 +31,7 @@ pub(crate) mod order;
 pub(crate) mod ports;
 pub(crate) mod settings;
 pub(crate) mod tools;
+pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};

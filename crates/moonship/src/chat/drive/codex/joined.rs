@@ -24,6 +24,7 @@ use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message, open};
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
+use crate::codex::apart::Apart;
 use crate::sys;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -268,8 +269,10 @@ pub struct Joined {
     holds: HashMap<String, Instant>,
     /// What the commands of a chat's own conversation find in their
     /// environment, as Codex's settings say it; nothing where the server
-    /// does not take that.
+    /// does not take that. And whether that keeps something of another
+    /// project from them.
     env: J,
+    others: bool,
 }
 
 impl Joined {
@@ -381,6 +384,7 @@ impl Joined {
             other: false,
             holds: HashMap::new(),
             env: J::Null,
+            others: false,
         }
     }
 
@@ -449,11 +453,9 @@ impl Joined {
         }
         // A chat's own is given what its commands find in their environment,
         // where the server opens it anew.
-        let (given, others) = if self.own_ref().is_some() { self.given() } else { Default::default() };
-        if !given.is_empty() || !others.is_empty() {
-            let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
-            self.env = own::environment(config.get("config").unwrap_or(&J::Null), &given, &others);
-        }
+        let apart = self.own_ref().map(|_| own::apart(&self.folder, self.server())).unwrap_or_default();
+        let config = if apart.is_empty() { J::Null } else { self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)? };
+        self.finds(&apart, config.get("config").unwrap_or(&J::Null));
         let joined = match self.exchange_with_env("thread/resume", self.thread().with("excludeTurns", true), until) {
             Ok(joined) => joined,
             // Codex no longer has it: the next message begins another.
@@ -579,8 +581,7 @@ impl Joined {
     fn ready(&mut self, until: Instant) -> Result<(), String> {
         let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
         let config = config.get("config").cloned().unwrap_or_default();
-        let (given, others) = self.given();
-        self.env = own::environment(&config, &given, &others);
+        self.finds(&own::apart(&self.folder, self.server()), &config);
         let chosen = |own: &Own| (own.chosen.model.clone(), own.chosen.effort.clone(), own.chosen.mode.clone());
         let (model, effort, mode) = self.own_ref().map(chosen).unwrap_or_default();
         self.model = model.or_else(|| config.str("model").map(str::to_owned)).unwrap_or_default();
@@ -625,13 +626,16 @@ impl Joined {
         Ok(!out)
     }
 
-    /// What the commands of a chat's own conversation are given, and what
-    /// they would have of another workspace's ports: the server's, where a
-    /// person started it in that one's Terminal.
-    fn given(&self) -> (Vec<(String, String)>, Vec<&'static str>) {
-        let server = self.socket.as_ref().and_then(|socket| sys::peer_pid(socket.fd()));
-        let others = server.map(|pid| crate::projects::ports::told_in(|name| sys::variable(pid as sys::Pid, name))).unwrap_or_default();
-        (own::given(&self.folder), others)
+    /// The process of the server this speaks with.
+    fn server(&self) -> Option<sys::Pid> {
+        self.socket.as_ref().and_then(|socket| sys::peer_pid(socket.fd())).map(|pid| pid as sys::Pid)
+    }
+
+    /// Says what the commands of a chat's own conversation find in their
+    /// environment otherwise than its server has it, as far as the person's
+    /// `config` lets it.
+    fn finds(&mut self, apart: &Apart, config: &J) {
+        (self.env, self.others) = (apart.settings(config), apart.others());
     }
 
     fn with_env(&self, params: J) -> J {
@@ -640,10 +644,11 @@ impl Joined {
 
     /// Asks the server to begin or to open a chat's own conversation, with
     /// what its commands are given. One that does not take that is asked
-    /// again without: the conversation goes before its ports.
+    /// again without: the conversation goes before its ports. But not where
+    /// its commands would then have another project's variables.
     fn exchange_with_env(&mut self, method: &str, params: J, until: Instant) -> Result<J, String> {
         match self.exchange(method, self.with_env(params.clone()), until) {
-            Err(why) if why != GONE && !self.env.members().is_empty() => {
+            Err(why) if why != GONE && !self.env.members().is_empty() && !self.others => {
                 self.env = J::Null;
                 self.exchange(method, params, until)
             }

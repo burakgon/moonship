@@ -381,6 +381,19 @@ fn variable_in(environment: &[u8], name: &str) -> Option<Vec<u8>> {
     variables.find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"=")).map(<[u8]>::to_vec)
 }
 
+/// All of them, the first of a name as [`variable_in`] finds it.
+fn variables_in(environment: &[u8]) -> std::collections::BTreeMap<String, std::ffi::OsString> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut all = std::collections::BTreeMap::new();
+    for variable in environment.split(|&b| b == 0).take_while(|v| !v.is_empty()) {
+        let Some(at) = variable.iter().position(|&b| b == b'=') else { continue };
+        if let Ok(name) = std::str::from_utf8(&variable[..at]) {
+            all.entry(name.to_owned()).or_insert_with(|| std::ffi::OsString::from_vec(variable[at + 1..].to_vec()));
+        }
+    }
+    all
+}
+
 /// The user this process runs as.
 /// The bytes this user may still write on the disk that holds `path`.
 pub fn free_bytes(path: &Path) -> io::Result<u64> {

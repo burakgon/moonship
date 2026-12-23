@@ -7,6 +7,7 @@
 //! lose. Then its title says which it shows, with what Codex keeps of its
 //! conversations in its own folder.
 
+pub mod apart;
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::{resume, sys};
