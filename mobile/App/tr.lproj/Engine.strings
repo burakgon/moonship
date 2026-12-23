@@ -471,6 +471,13 @@
 "Write the command after the !." = "Komutu !’ten sonra yazın.";
 "Pi runs a command once it is quiet. Run it again then." = "Pi bir komutu, çalışması bitince çalıştırır. O zaman yeniden çalıştırın.";
 "Pi in a Terminal is stopped with Esc only." = "Terminal’deki Pi yalnızca Esc ile durdurulur.";
+"This Pi began before Moonship could do this. Type /reload in it to go back here." = "Bu Pi, Moonship bunu yapabilmeden önce başladı. Burada geri dönmek için ona /reload yazın.";
+"Pi's settings keep Moonship's extension out. Go back in the Terminal with /tree." = "Pi’nin ayarları Moonship’in eklentisini dışarıda tutuyor. Terminal’de /tree ile geri dönün.";
+"Moonship's extension is there now. Type /reload in Pi once it is quiet." = "Moonship’in eklentisi artık yerinde. Pi’nin işi bitince ona /reload yazın.";
+"There is no folder to put Moonship's extension in." = "Moonship’in eklentisini koyacak bir klasör yok.";
+"Moonship cannot change %1$@: %2$@." = "Moonship şunu değiştiremiyor: %1$@ (%2$@).";
+"Moonship cannot change %@: it is an extension of another's named moonship: `moonship skill setup --force` replaces it." = "Moonship şunu değiştiremiyor: %@. Orada moonship adında, başkasının bir eklentisi var; onu `moonship skill setup --force` değiştirir.";
+"Pi did not take it: %@" = "Pi almadı: %@";
 "Pi still runs in the Terminal this chat came from." = "Pi, bu sohbetin geldiği Terminal’de hâlâ çalışıyor.";
 "Pi is not installed on this computer." = "Pi bu bilgisayarda kurulu değil.";
 "Pi did not start (%@)." = "Pi başlamadı (%@).";
