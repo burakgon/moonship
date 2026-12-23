@@ -66,6 +66,7 @@ An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` i
 - **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand at the end of the conversation, to edit, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
 - **Take a turn back.** Edit a message of yours and go on from there, with the files as they were at that turn if you want them back. Fork a conversation from any answer, ask a side question that stays out of it, or let another agent continue it. An agent you typed into a terminal does this as well: its own program there goes back with the chat.
 - **The agent’s own panels.** Status, Context, MCP Servers, Instructions, Allowed Commands and Review… are under **Agent** in the chat’s **…** menu, as far as the agent has them, and /status, /mcp, /memory, /permissions and /agents open them too.
+- **Diagrams and formulas are drawn.** A flowchart, a sequence or a formula in an answer stands there as a picture in the colours of your chat, with its text a press away. Moonship draws it on your computer, with no connection.
 - **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
@@ -171,7 +172,7 @@ Chromium is part of Moonship. Click a link to `localhost`, or open a development
 
 ### Moonship 0.1.5, without the browser
 
-Measured beside Ghostty and Terminal.app on the same Mac, before Chromium was part of the app. Its size and memory are of that version alone: today’s app takes about 330 MiB on disk.<sup>[1](#measured)</sup>
+Measured beside Ghostty and Terminal.app on the same Mac, before Chromium was part of the app. Its size and memory are of that version alone: today’s app takes about 340 MiB on disk.<sup>[1](#measured)</sup>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
@@ -205,7 +206,7 @@ And the engine underneath, by itself, was 1.3× to 2.5× as fast as Ghostty's ow
 - **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
 - **Your look.** Light, dark, slate and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it, and Settings finds any setting by the words you would use for it.
-- **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 330 MiB on disk in all.
+- **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. The browser, what hears you and what draws diagrams are outside code, in programs of their own ([dependencies](docs/dependencies.md)). Chromium takes most of the space: about 340 MiB on disk in all.
 
 ## Build it yourself
 
@@ -220,7 +221,7 @@ sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 
 `tools/bundle.sh` writes the words macOS shows when Moonship asks for the microphone and speech recognition. To sign the bundle with your own identity and the hardened runtime, give `codesign` `--entitlements tools/moonship.entitlements`, as `tools/release.sh` does: signed without it, Moonship cannot ask for the microphone.
 
-The first build downloads the pinned Chromium Embedded Framework archive and verifies its SHA-256. Set `CEF_ARCHIVE` to use a local copy. The integration test starts a private app, two terminals and a local web server.
+The first build downloads the pinned Chromium Embedded Framework archive and verifies its SHA-256. Set `CEF_ARCHIVE` to use a local copy. It also has Cargo fetch the pinned crates of the program that draws diagrams and formulas, each checked by its checksum. The integration test starts a private app, two terminals and a local web server.
 
 ```sh
 python3 -I tools/test-chromium.py target/Moonship.app

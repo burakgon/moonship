@@ -115,6 +115,12 @@ the chat brings everything back until you send something. An agent in its own
 terminal does this too, and its terminal shows it. Where it cannot, a line
 over the field says why, with a button to its terminal.
 
+A diagram an agent writes in Mermaid and a formula it writes in TeX stand in
+its answer as pictures, drawn on the phone, also without a connection. Tap a
+diagram, or **Open Large**, to see it over the whole screen, closer with two
+fingers and with **Share**; **Show Text** brings its text. What cannot be
+drawn stays text and says why.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the
 tabs' **+** the same choice is in **Open with Options…**. The round button
@@ -233,9 +239,10 @@ too.
 ## Build and install
 
 Use an Apple Silicon Mac with Xcode 27.2, an iOS 27.1 runtime, rustup and
-Python 3. `prepare.sh` builds the engine, fetches the pinned packages and
-generates the project from `project.yml`; run it again after adding or
-removing files. `install.sh` puts a build on a paired device.
+Python 3. `prepare.sh` builds the engine and the library that draws diagrams
+and formulas (`draw/`, whose pinned crates Cargo fetches once), fetches the
+pinned packages and generates the project from `project.yml`; run it again
+after adding or removing files. `install.sh` puts a build on a paired device.
 
 ```sh
 mobile/Scripts/prepare.sh && open mobile/Moonship.xcodeproj

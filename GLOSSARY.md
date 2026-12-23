@@ -238,6 +238,10 @@ _Avoid_: reference, mention
 What an Agent may do in a **Chat** without asking: Ask Before Edits, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them and never lands on Full Access (ADR-0035).
 _Avoid_: permission mode, sandbox, YOLO
 
+**Drawing** (in a chat):
+A diagram an Agent wrote in Mermaid, or a formula it wrote in TeX, shown as a picture in the colours of the **Chat** in place of its text. Show Text brings the text back, Open Large shows the picture over the chat. What cannot be drawn stays text, with why under it (ADR-0054).
+_Avoid_: render, preview, chart
+
 **Mark up**:
 Drawing on a picture before it goes to an Agent; the marked picture takes the place of the first.
 _Avoid_: annotate, edit (for the user's word)

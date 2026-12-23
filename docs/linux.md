@@ -140,6 +140,10 @@ Use the Rust toolchain in Cargo.toml, a C++ compiler, GTK development
 headers, pkg-config, curl, xz and GNU tar. The desktop bundle includes
 Chromium. The bare Cargo binary can host Terminals and run the App
 without the browser. A package you build yourself updates by hand.
+It draws the diagrams and formulas of a chat where
+`target/draw/linux-x86_64` has the helper that does, and shows their
+text where it does not: `sh tools/draw.sh target/draw/linux-x86_64 linux-x86_64`
+makes it, after `rustup target add x86_64-unknown-linux-musl`.
 
 ```sh
 cargo build --release --locked -p moonship

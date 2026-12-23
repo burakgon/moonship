@@ -419,7 +419,9 @@ has no `turn`; a message sent into a running turn has it.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
             What a person gave along with a no, or wrote as what to change in a plan, is one too, after its card.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams. A plan it asks
-                                                    to start on is one, right before its card
+                                                    to start on is one, right before its card. A fence of `mermaid` or
+                                                    `math` and a formula in it are text like any other here: the client
+                                                    draws them, or shows them as they are (ADR-0054)
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
             failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?,"pictures"?}

@@ -1,6 +1,6 @@
 # Ship only Rust and the operating system
 
-[ADR-0008](0008-chromium-in-the-app.md) amends this decision for the built-in Chromium browser. The rule continues to apply to the terminal engine, the Core and the Keeper.
+[ADR-0008](0008-chromium-in-the-app.md) amends this decision for the built-in Chromium browser, [ADR-0045](0045-a-whisper-model-is-heard-by-a-helper-program-built-from-whisper-cpp.md) for the program that hears a person's words, and [ADR-0054](0054-diagrams-and-formulas-are-drawn-by-outside-code-that-can-reach-nothing.md) for the one that draws a chat's diagrams and formulas. The rule continues to apply to the terminal engine, the Core and the Keeper.
 
 Moonship's promise is that every byte has a reason, so the shipped binary contains only Rust code plus the operating system's own frameworks (on macOS: AppKit, Metal, CoreText, AVFoundation), which add no bytes and give the platform's best quality. Every third-party crate must pass an admission test before it lands: what it does, why we cannot write a better one at reasonable size, how many bytes it adds to the binary, how many transitive dependencies it brings, whether it is healthily maintained, and whether its license fits ours. The default answer is no. A binary size budget is enforced in CI.
 

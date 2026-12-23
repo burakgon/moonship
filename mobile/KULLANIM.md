@@ -125,6 +125,12 @@ hepsini geri getirir. Kendi terminalinde çalışan bir ajan da bunu yapar ve
 terminalinde görünür. Yapamadığında alanın üstündeki satır nedenini söyler,
 yanında terminaline götüren bir düğme olur.
 
+Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
+resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
+**Büyüt** düğmesine dokununca bütün ekranda açılır, iki parmakla yaklaşır,
+**Paylaş** ile gönderilir; **Metni Göster** metnini getirir. Çizilemeyen metin
+olarak kalır ve nedenini söyler.
+
 Yeni iş, ajanını sohbet olarak başlatır. Terminalini isterseniz ajanın
 yanındaki **Terminal**’i seçin; iş başlayınca telefon bunu hatırlar.
 Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**
@@ -245,9 +251,11 @@ katlanır bir telefonda menteşenin öbür yanına da geçer.
 ## Derleme ve yükleme
 
 Xcode 27.2, iOS 27.1 çalışma ortamı, rustup ve Python 3 kurulu bir Apple
-Silicon Mac kullanın. `prepare.sh` motoru derler, sabitlenmiş paketleri
-getirir ve projeyi `project.yml`’den üretir; dosya ekleyip çıkardıktan sonra
-yeniden çalıştırın. `install.sh` derlemeyi eşlenmiş bir aygıta yükler.
+Silicon Mac kullanın. `prepare.sh` motoru ve diyagramlarla formülleri çizen
+kütüphaneyi (`draw/`; sabitlenmiş paketlerini Cargo bir kez indirir) derler,
+sabitlenmiş paketleri getirir ve projeyi `project.yml`’den üretir; dosya
+ekleyip çıkardıktan sonra yeniden çalıştırın. `install.sh` derlemeyi eşlenmiş
+bir aygıta yükler.
 
 ```sh
 mobile/Scripts/prepare.sh && open mobile/Moonship.xcodeproj
