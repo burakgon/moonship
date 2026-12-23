@@ -19,6 +19,7 @@ use crate::wire::{Reader, Writer};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+pub mod card;
 pub mod head;
 
 /// The kind of the store's file, and the version of what it holds.
