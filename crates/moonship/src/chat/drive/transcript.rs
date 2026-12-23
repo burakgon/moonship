@@ -34,7 +34,7 @@ struct Open {
 struct Ours {
     words: String,
     files: Vec<String>,
-    id: String,
+    item: J,
     sent: bool,
 }
 
@@ -57,6 +57,11 @@ pub struct Transcript {
     absorbed: Vec<Queued>,
     /// Messages a client sent, typed into the Terminal for it.
     ours: Vec<Ours>,
+    /// The items that go by another name than their record's, by that: a
+    /// client's messages, and those told as they were queued. A copy of the
+    /// conversation, and the conversation read again, have the same records:
+    /// they tell of the same items ([`Transcript::anew`]).
+    names: HashMap<String, J>,
     /// How many messages of the person there were, after which of them each
     /// record comes, by its id, and after which each item was made: one that
     /// goes on from an earlier record than the last leaves out what came
@@ -86,12 +91,13 @@ pub struct Transcript {
     pub here: Option<(Book, u64, usize)>,
 }
 
-/// A message typed while Claude worked: its words as Claude keeps them, and
-/// its item; none where that is a client's.
+/// A message typed while Claude worked: its words as Claude keeps them, its
+/// item, and whether that is a client's.
 #[derive(Debug)]
 struct Queued {
     words: String,
-    item: Option<J>,
+    item: J,
+    ours: bool,
 }
 
 /// What Claude puts before the words the person gave with a no.
@@ -192,10 +198,24 @@ impl Transcript {
     }
 
     /// The reader of the conversation that follows this one in the same
-    /// Terminal (/clear): the model, and the messages typed there that it
-    /// may write down yet, go on.
+    /// Terminal (/clear, or one opened there): the model, the messages typed
+    /// there that it may write down yet, and the names of its items go on.
     pub fn anew(&mut self, folder: &str) -> Transcript {
-        Transcript { folder: folder.to_owned(), model: self.model.take(), ours: std::mem::take(&mut self.ours), ..Transcript::default() }
+        Transcript { folder: folder.to_owned(), model: self.model.take(), ours: std::mem::take(&mut self.ours), names: std::mem::take(&mut self.names), ..Transcript::default() }
+    }
+
+    /// The items it told of, by their ids, but for those taken back.
+    pub fn told(&self) -> impl Iterator<Item = &str> {
+        self.made.keys().map(String::as_str)
+    }
+
+    /// The record that message `id` of the person's is, where Claude has it.
+    pub fn record_of(&self, id: &str) -> Option<String> {
+        let uuid = |name: &str| crate::resume::uuid(name).then(|| name.to_owned());
+        match id.strip_prefix("u-") {
+            Some(own) => uuid(own),
+            None => self.names.iter().filter(|(_, item)| item.str("id") == Some(id)).find_map(|(name, _)| uuid(name)),
+        }
     }
 
     /// Whether a line may tell anything: most of a transcript's bytes are
@@ -285,7 +305,7 @@ impl Transcript {
             self.ended.take_if(|(_, turn)| is(turn));
             self.steps.retain(|id, _| !is(id));
             for queued in [&mut self.queued, &mut self.absorbed] {
-                queued.retain(|queued| !queued.item.as_ref().and_then(|item| item.str("id")).is_some_and(is));
+                queued.retain(|queued| queued.ours || !queued.item.str("id").is_some_and(is));
             }
             self.events.push(Event::Gone(gone));
         }
@@ -303,25 +323,40 @@ impl Transcript {
         self.turn.is_some()
     }
 
-    /// A client's message `id`, typed into the Terminal as `words`, the
+    /// A client's message `item`, typed into the Terminal as `words`, the
     /// paths of `files` among them: what Claude makes of it is told of that
     /// item.
-    pub fn expect(&mut self, words: &str, files: Vec<String>, id: &str) {
-        self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, id: id.to_owned(), sent: false });
+    pub fn expect(&mut self, words: &str, files: Vec<String>, item: J) {
+        self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, item: item.with("state", "sent"), sent: false });
     }
 
-    /// The client's message whose words these are, told sent once.
-    fn claim(&mut self, words: &str, keep: bool) -> Option<String> {
+    /// The client's message whose words these are, told sent once: its item,
+    /// which record `name` goes by from now on.
+    fn claim(&mut self, words: &str, name: &str, keep: bool) -> Option<J> {
         let at = self.ours.iter().position(|ours| if ours.files.is_empty() { ours.words == same(words) } else { ours.words == same(&without(unmarked(words), &ours.files)) })?;
         let ours = &mut self.ours[at];
-        let id = ours.id.clone();
+        let item = ours.item.clone();
+        let id = item.str("id").unwrap_or_default();
+        self.made.insert(id.to_owned(), self.now);
         if !std::mem::replace(&mut ours.sent, true) {
-            self.events.push(Event::Sent(id.clone()));
+            self.events.push(Event::Sent(id.to_owned()));
         }
         if !keep {
             self.ours.remove(at);
         }
-        Some(id)
+        self.names.insert(name.to_owned(), item.clone());
+        Some(item)
+    }
+
+    /// The item record `name` goes by, told of before it was read again:
+    /// whole, in the turn that runs now.
+    fn named(&self, name: &str, in_turn: bool) -> Option<J> {
+        let mut item = self.names.get(name)?.clone();
+        item.remove("turn");
+        if in_turn && let Some(turn) = self.turn_id() {
+            item.set("turn", turn);
+        }
+        Some(item)
     }
 
     /// The turn that runs, as far as the transcript tells.
@@ -369,7 +404,8 @@ impl Transcript {
     fn bash(&mut self, words: &str, uuid: &str, when: f64) {
         if let Some(line) = tag(words, "bash-input") {
             let line = line.trim().to_owned();
-            let id = self.claim(&format!("!{line}"), false).unwrap_or_else(|| format!("b-{uuid}"));
+            let ours = self.claim(&format!("!{line}"), uuid, false).or_else(|| self.named(uuid, false));
+            let id = ours.and_then(|ours| ours.str("id").map(str::to_owned)).unwrap_or_else(|| format!("b-{uuid}"));
             self.made.insert(id.clone(), self.now);
             let item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "run").with("title", "Running").with("what", line.as_str()).with("state", "doing").with("by", "you").with("began", when);
             self.set(item);
@@ -467,12 +503,11 @@ impl Transcript {
         // A turn still open ended unseen.
         self.end("unknown", when, None);
         // A client's: its item is the client's own.
-        if let Some(id) = self.claim(&words, false) {
-            self.made.insert(id, self.now);
+        if self.claim(&words, &uuid, false).is_some() {
             self.begin(format!("t-{uuid}"), when);
             return;
         }
-        let user = self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid);
+        let user = self.named(&uuid, false).unwrap_or_else(|| self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid));
         self.set(user);
         self.begin(format!("t-{uuid}"), when);
     }
@@ -682,30 +717,43 @@ impl Transcript {
         let words = unpaste(record.str("content").unwrap_or_default());
         match record.str("operation") {
             Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
-                if self.claim(&words, true).is_some() {
-                    self.queued.push(Queued { words, item: None });
+                let name = format!("q-{}-{}", when as u64, self.queued.len());
+                if let Some(item) = self.claim(&words, &name, true) {
+                    self.queued.push(Queued { words, item, ours: true });
                     return;
                 }
-                let mut user = self.typed(format!("q-{}-{}", when as u64, self.queued.len()), &words, None, &[], "");
+                // Read again, a client's is the client's still.
+                if let Some(item) = self.named(&name, false) {
+                    self.set(item.clone());
+                    self.queued.push(Queued { words, item, ours: true });
+                    return;
+                }
+                let mut user = self.typed(name, &words, None, &[], "");
                 if let Some(turn) = self.turn_id() {
                     user.set("turn", turn);
                 }
                 self.set(user.clone());
-                self.queued.push(Queued { words, item: Some(user) });
+                self.queued.push(Queued { words, item: user, ours: false });
             }
             // It begins the next turn as a message of its own.
             Some("dequeue") if !self.queued.is_empty() => {
                 let queued = self.queued.remove(0);
-                if let Some(id) = queued.item.as_ref().and_then(|item| item.str("id")) {
+                if let Some(id) = queued.item.str("id").filter(|_| !queued.ours) {
                     self.events.push(Event::Gone(vec![id.to_owned()]));
                 }
             }
             // Taken into the turn that runs.
             Some("remove") => {
                 if let Some(at) = self.queued.iter().position(|queued| queued.words == words) {
-                    let queued = self.queued.remove(at);
-                    if queued.item.is_none() {
-                        self.claim(&words, false);
+                    let mut queued = self.queued.remove(at);
+                    let waited = self.ours.len();
+                    self.ours.retain(|ours| !queued.ours || ours.item.str("id") != queued.item.str("id"));
+                    // Read again: in the turn it was taken into.
+                    if queued.ours && self.ours.len() == waited {
+                        if let Some(turn) = self.turn_id() {
+                            queued.item.set("turn", turn);
+                        }
+                        self.set(queued.item.clone());
                     }
                     self.absorbed.push(queued);
                 }
@@ -727,17 +775,23 @@ impl Transcript {
         let uuid = attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default();
         let (prompt, paths) = (attachment.get("prompt"), attachment.arr("inlinedImagePaths"));
         if let Some(at) = self.absorbed.iter().position(|absorbed| absorbed.words == words) {
+            let Queued { mut item, ours, .. } = self.absorbed.remove(at);
             // Told when it was typed, but for its pictures, which come here.
-            if let Some(mut item) = self.absorbed.remove(at).item
-                && pictures::send(&mut item, prompt, paths, self.place(uuid))
-            {
+            if !ours && pictures::send(&mut item, prompt, paths, self.place(uuid)) {
                 item.set("text", unmarked(&words));
-                self.set(item);
+                self.set(item.clone());
             }
+            self.names.insert(uuid.to_owned(), item);
             return;
         }
         // Taken in, never told queued.
-        if self.claim(&words, false).is_some() {
+        if self.claim(&words, uuid, false).is_some() {
+            return;
+        }
+        // Told as it was queued, which a copy of the conversation does not
+        // say.
+        if let Some(item) = self.named(uuid, true) {
+            self.set(item);
             return;
         }
         let mut user = self.typed(format!("u-{uuid}"), &words, prompt, paths, uuid);
@@ -748,42 +802,53 @@ impl Transcript {
     }
 }
 
-/// The items of a whole transcript, in order, each as it ended up: what a
-/// read of it once shows.
-pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<Item = Vec<u8>>) -> Vec<J> {
-    let mut items: Vec<J> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut take = |events: Vec<Event>, items: &mut Vec<J>| {
+/// What a reader tells of many lines, brought together: each item once, as
+/// it ended up, in the order they began.
+#[derive(Debug, Default)]
+pub struct Ended {
+    items: Vec<J>,
+    at: HashMap<String, usize>,
+}
+
+impl Ended {
+    pub fn take(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
                 Event::Set(item) => {
                     let id = item.str("id").unwrap_or_default().to_owned();
-                    match at.get(&id) {
-                        Some(&i) => items[i] = item,
+                    match self.at.get(&id) {
+                        Some(&i) => self.items[i] = item,
                         None => {
-                            at.insert(id, items.len());
-                            items.push(item);
+                            self.at.insert(id, self.items.len());
+                            self.items.push(item);
                         }
                     }
                 }
-                Event::Gone(ids) => ids.iter().filter_map(|id| at.remove(id)).for_each(|i| items[i] = J::Null),
+                Event::Gone(ids) => ids.iter().filter_map(|id| self.at.remove(id)).for_each(|i| self.items[i] = J::Null),
                 _ => {}
             }
         }
-    };
+    }
+
+    pub fn items(self) -> Vec<J> {
+        self.items.into_iter().filter(|item| *item != J::Null).collect()
+    }
+}
+
+/// The items of a whole transcript, in order, each as it ended up: what a
+/// read of it once shows.
+pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<Item = Vec<u8>>) -> Vec<J> {
+    let mut ended = Ended::default();
     let mut start = 0;
     for line in lines {
         reader.here = book.map(|book| (book.clone(), start, line.len()));
         reader.line(&line);
         start += line.len() as u64 + 1;
-        let events = reader.take();
-        take(events, &mut items);
+        ended.take(reader.take());
     }
     reader.finish("unknown");
-    let events = reader.take();
-    take(events, &mut items);
-    items.retain(|item| *item != J::Null);
-    items
+    ended.take(reader.take());
+    ended.items()
 }
 
 #[cfg(test)]
@@ -920,8 +985,8 @@ mod tests {
         // Sent by a client: the path of the picture is a mark there, that of
         // another file stays in the words.
         let mut reader = Transcript::new("/tmp/orbit");
-        reader.expect("Which colour?\n/tmp/f1-red.png\n/tmp/f2-note.txt", vec!["/tmp/f1-red.png".into(), "/tmp/f2-note.txt".into()], "i2");
-        reader.expect("/tmp/f3-red.png", vec!["/tmp/f3-red.png".into()], "i3");
+        reader.expect("Which colour?\n/tmp/f1-red.png\n/tmp/f2-note.txt", vec!["/tmp/f1-red.png".into(), "/tmp/f2-note.txt".into()], J::obj().with("id", "i2").with("kind", "user"));
+        reader.expect("/tmp/f3-red.png", vec!["/tmp/f3-red.png".into()], J::obj().with("id", "i3").with("kind", "user"));
         reader.line(format!(r##"{{"type":"user","uuid":"u1","timestamp":"2026-12-17T10:25:52.998Z","message":{{"role":"user","content":[{{"type":"text","text":"[Image #1] Which colour?\n/tmp/f2-note.txt"}},{picture}]}}}}"##).as_bytes());
         reader.line(format!(r##"{{"type":"user","uuid":"u2","timestamp":"2026-12-17T10:25:58.998Z","message":{{"role":"user","content":[{{"type":"text","text":"[Image #2]"}},{picture}]}}}}"##).as_bytes());
         let told = reader.take();
@@ -1049,7 +1114,7 @@ mod tests {
     #[test]
     fn a_client_s_message_taken_back_in_the_terminal_goes_there_too() {
         let mut reader = Transcript::new("/tmp/orbit");
-        reader.expect("Fix the tsts", Vec::new(), "i7");
+        reader.expect("Fix the tsts", Vec::new(), J::obj().with("id", "i7").with("kind", "user"));
         for line in [says(1, None, "Hello"), answers(2, 1, "Hi."), rests(3, 2), says(4, Some(3), "Fix the tsts")] {
             reader.line(line.as_bytes());
         }
@@ -1059,6 +1124,54 @@ mod tests {
         let events = reader.take();
         assert_eq!(events[0], Event::Gone(vec!["i7".into(), "t-00000000-0000-4000-8000-000000000004".into()]), "{events:?}");
         assert!(!events[1..].iter().any(|event| matches!(event, Event::Set(item) if item.str("id") == Some("t-00000000-0000-4000-8000-000000000004"))), "told of again: {events:?}");
+    }
+
+    /// A copy of a conversation has its records but not the lines between
+    /// them, as those of what was queued; the conversation itself has both.
+    #[test]
+    fn a_copy_and_the_conversation_read_again_tell_of_the_same_items_whoever_sent_them() {
+        let queue = |operation: &str, words: &str, n: u32| format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-17T10:26:{n:02}.000Z","content":"{words}"}}"#);
+        let taken = |n: u32, parent: u32, words: &str| record(n, Some(parent), &format!(r#""attachment":{{"type":"queued_command","prompt":"{words}","origin":{{"kind":"human"}}}},"type":"attachment""#));
+        let tool = record(2, Some(1), r#""message":{"id":"m2","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make"}}],"stop_reason":"tool_use"},"type":"assistant""#);
+        let result = record(3, Some(2), r#""type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"Made."}]},"toolUseResult":{"stdout":"Made."}"#);
+        let whole = [
+            says(1, None, "From the chat"), tool,
+            queue("enqueue", "Typed as it worked", 1), queue("enqueue", "Sent as it worked", 2),
+            result,
+            queue("remove", "Typed as it worked", 3), queue("remove", "Sent as it worked", 3),
+            taken(4, 3, "Typed as it worked"), taken(5, 4, "Sent as it worked"),
+            answers(6, 5, "Made."), rests(7, 6),
+            record(8, Some(7), r#""type":"user","message":{"role":"user","content":"<bash-input>ls</bash-input>"}"#),
+            record(9, Some(8), r#""type":"user","message":{"role":"user","content":"<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"}"#),
+            says(10, Some(9), "Typed there"), answers(11, 10, "Yes."), rests(12, 11),
+        ];
+        let mut reader = Transcript::new("/tmp/orbit");
+        let sent = |id: &str, words: &str| J::obj().with("id", id).with("kind", "user").with("text", words).with("key", format!("k-{id}")).with("state", "sending");
+        reader.expect("From the chat", Vec::new(), sent("i1", "From the chat"));
+        reader.expect("Sent as it worked", Vec::new(), sent("i4", "Sent as it worked"));
+        reader.expect("!ls", Vec::new(), sent("i6", "!ls"));
+        for line in &whole {
+            reader.line(line.as_bytes());
+        }
+        let id = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
+        let mut first: Vec<String> = reader.told().map(str::to_owned).collect();
+        first.sort_unstable();
+        assert!(["i1", "i4", "i6"].iter().all(|id| first.iter().any(|told| told == id)), "{first:?}");
+        assert_eq!((reader.record_of("i1"), reader.record_of(&format!("u-{}", id(10))), reader.record_of("i9")), (Some(id(1)), Some(id(10)), None));
+        // The copy: the records alone. Then the conversation, read again.
+        let copy: Vec<String> = whole.iter().filter(|line| !line.contains("queue-operation")).cloned().collect();
+        for lines in [&copy[..], &whole] {
+            reader = reader.anew("/tmp/orbit");
+            let items = items(&mut reader, None, lines.iter().map(|line| line.as_bytes().to_vec()));
+            let mut again: Vec<String> = items.iter().filter_map(|item| item.str("id")).map(str::to_owned).collect();
+            again.sort_unstable();
+            assert_eq!(again, first);
+            // Whole again, for one that was taken out of the chat meanwhile.
+            let item = |id: &str| items.iter().find(|item| item.str("id") == Some(id)).unwrap().text();
+            assert_eq!(item("i1"), r#"{"id":"i1","kind":"user","text":"From the chat","key":"k-i1","state":"sent"}"#);
+            assert_eq!(item("i4"), format!(r#"{{"id":"i4","kind":"user","text":"Sent as it worked","key":"k-i4","state":"sent","turn":"t-{}"}}"#, id(1)));
+            assert_eq!(items.iter().filter(|item| item.str("text") == Some("Typed as it worked")).count(), 1);
+        }
     }
 
     #[test]
@@ -1072,7 +1185,7 @@ mod tests {
         assert_eq!(told(&[model]), ["0 turns"]);
         // A client's is its own.
         let mut reader = Transcript::new("/tmp/orbit");
-        reader.expect("/commit   only the  tests", Vec::new(), "i3");
+        reader.expect("/commit   only the  tests", Vec::new(), J::obj().with("id", "i3").with("kind", "user"));
         reader.line(with.as_bytes());
         let events = reader.take();
         assert!(events.contains(&Event::Sent("i3".into())) && !events.iter().any(|event| matches!(event, Event::Set(item) if item.str("kind") == Some("user"))), "{events:?}");

@@ -466,14 +466,7 @@ impl Follow {
         out.at = now + BEHIND;
         out.until = out.until.max(now + SHOWS);
         if out.behind.as_ref().is_none_or(|(told, _)| *told != words) {
-            let item = J::obj()
-                .with("id", out.id.as_str())
-                .with("kind", "user")
-                .with("text", out.text.as_str())
-                .with("files", J::Arr(out.files.clone()))
-                .with("key", out.key.as_str())
-                .with("state", "sending")
-                .with("why", words.as_str());
+            let item = out.item().with("state", "sending").with("why", words.as_str());
             let since = out.behind.as_ref().map_or(now, |(_, since)| *since);
             out.behind = Some((words, since));
             self.events.push(Event::Set(item));
@@ -613,10 +606,10 @@ impl Follow {
             }
             Step::Stashes if now >= until => return self.fail("There is unsent text in the Terminal's own prompt.", now),
             Step::Pastes if out.shown(&shown.draft) => {
-                let (id, files) = (out.id.clone(), out.paths());
+                let (item, files) = (out.item(), out.paths());
                 // Return as a write of its own, once the paste is in.
                 self.write(b"\r").map(|()| {
-                    self.reader.expect(&words, files, &id);
+                    self.reader.expect(&words, files, item);
                     (Step::Lands, now + self.lands)
                 })
             }
@@ -642,14 +635,7 @@ impl Follow {
     /// The message being typed did not go: its item says why.
     fn fail(&mut self, why: &str, now: Instant) {
         let Some(out) = self.out.front() else { return };
-        let item = J::obj()
-            .with("id", out.id.as_str())
-            .with("kind", "user")
-            .with("text", out.text.as_str())
-            .with("files", J::Arr(out.files.clone()))
-            .with("key", out.key.as_str())
-            .with("state", "failed")
-            .with("why", why);
+        let item = out.item().with("state", "failed").with("why", why);
         self.events.push(Event::Set(item));
         self.next_out(now);
     }
@@ -993,6 +979,11 @@ fn paths(files: &[J]) -> Vec<String> {
 }
 
 impl Out {
+    /// Its item, but for how far it is.
+    fn item(&self) -> J {
+        J::obj().with("id", self.id.as_str()).with("kind", "user").with("text", self.text.as_str()).with("files", J::Arr(self.files.clone())).with("key", self.key.as_str())
+    }
+
     fn paths(&self) -> Vec<String> {
         paths(&self.files)
     }
