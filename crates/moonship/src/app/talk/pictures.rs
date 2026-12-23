@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -50,8 +50,21 @@ struct Job {
 /// A picture of an item: its id, and its number there.
 type Which = (String, usize);
 
+/// Which of all these one is. Two chats, or a chat and the page of new
+/// work, can have the same picture as large: each has a thumbnail of its
+/// own of it, that goes when they do.
+struct Own(u64);
+
+impl Default for Own {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 #[derive(Default)]
 pub struct Pictures {
+    own: Own,
     ask: Option<mpsc::Sender<Job>>,
     done: Option<mpsc::Receiver<(u64, bool)>>,
     /// The thumbnails asked for, each with its size in bytes and the frame
@@ -70,14 +83,14 @@ pub struct Pictures {
     gone: HashSet<Which>,
 }
 
-/// The key of a thumbnail of a picture, so large.
-fn key(source: &Source, width: usize, height: usize) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (source, width, height).hash(&mut h);
-    h.finish()
-}
-
 impl Pictures {
+    /// The key of its thumbnail of a picture, so large.
+    fn key(&self, source: &Source, width: usize, height: usize) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.own.0, source, width, height).hash(&mut h);
+        h.finish()
+    }
+
     /// A frame begins: what it does not ask for is not fetched.
     pub fn begin(&mut self) {
         self.frame += 1;
@@ -88,7 +101,7 @@ impl Pictures {
     /// it can be drawn; asked for if it was not. None while it is being
     /// made, or when it cannot be.
     pub fn want(&mut self, waker: &desktop::window::Waker, source: &Source, width: usize, height: usize, radius: f64) -> Option<u64> {
-        let key = key(source, width, height);
+        let key = self.key(source, width, height);
         if self.failed.contains(&key) || width == 0 || height == 0 {
             return None;
         }
@@ -149,7 +162,7 @@ impl Pictures {
     /// Whether a picture can never be drawn here: it could not be read, or
     /// is nowhere any more.
     pub fn never(&self, source: &Source, width: usize, height: usize) -> bool {
-        self.failed.contains(&key(source, width, height)) || matches!(source, Source::Item(id, n) if self.gone(id, *n))
+        self.failed.contains(&self.key(source, width, height)) || matches!(source, Source::Item(id, n) if self.gone(id, *n))
     }
 
     /// Whether a picture of an item is nowhere any more.
@@ -458,6 +471,24 @@ mod tests {
         hung.store(HUNG_MOST, Ordering::Release);
         assert_eq!(read_in_time(&file, &hung), None);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The page of new work had the picture a chat has, and took it along as
+    /// it closed: the chat showed none in its place from then on.
+    #[test]
+    fn a_picture_that_two_have_stays_with_the_one_when_the_other_goes() {
+        let mut both = [Pictures::default(), Pictures::default()];
+        for source in [Source::File("/tmp/a.png".into()), Source::Item("i1".into(), 0)] {
+            let keys = both.each_mut().map(|one| {
+                let key = one.key(&source, 1, 1);
+                one.asked.insert(key, (4, 0));
+                renderer::give_picture(key, 1, 1, vec![0; 4]);
+                key
+            });
+            assert!(keys.iter().all(|key| renderer::has_picture(*key)));
+            both[0] = Pictures::default();
+            assert_eq!(keys.map(renderer::has_picture), [false, true]);
+        }
     }
 
     #[test]
