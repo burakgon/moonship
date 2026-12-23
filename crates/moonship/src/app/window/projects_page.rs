@@ -273,7 +273,7 @@ impl Viewer {
                 let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
                 self.close_projects_page(view);
                 if computer == self.connection.name() {
-                    self.want_folder(view, starting::Wanted::Card);
+                    self.want_folder(view);
                 } else {
                     self.list_action(view, crate::app::sidebar::Action::Folder(computer));
                 }

@@ -2211,7 +2211,7 @@ impl Viewer {
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::NewTempProject => self.new_temp_project(view),
-                        Command::OpenFolder => self.want_folder(view, starting::Wanted::Card),
+                        Command::OpenFolder => self.want_folder(view),
                         Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
                         Command::Agents => self.open_agents(view, super::agents::Show::First),

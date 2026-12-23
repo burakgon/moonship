@@ -1247,7 +1247,7 @@ impl Viewer {
             Then::StartIn(project) => self.new_workspace_of(view, &project),
             Then::Resume(workspace) => self.resume_workspace(view, &workspace),
             Then::Work(workspace) => self.workspace_page(view, &workspace),
-            Then::Folder => self.want_folder(view, super::starting::Wanted::Card),
+            Then::Folder => self.want_folder(view),
             Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.open_temp(view, "~".into()),
             Then::Given(folder) => self.open_folder(view, &folder),

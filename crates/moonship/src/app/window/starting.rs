@@ -10,14 +10,6 @@ use crate::app::{
     starts::{News, Start},
 };
 
-/// What a folder is chosen for: to work in it, or to start a branch of it
-/// on the card.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Wanted {
-    Project,
-    Card,
-}
-
 type Added = mpsc::Receiver<Result<Workspace, String>>;
 
 /// Said on a card that holds an issue's words, of the person's own.
@@ -54,8 +46,10 @@ pub(super) struct Starting {
     /// is waited for, and of which folder (`compose_for`), if not of the
     /// project in front then.
     early: Option<(Instant, Option<(String, bool)>)>,
-    wanted: Option<(Wanted, Connection)>,
-    adding: Option<(Wanted, Connection, Added)>,
+    /// A folder is being chosen, on which computer, and then being added
+    /// there: its page comes in front, or the one that is there goes to it.
+    wanted: Option<Connection>,
+    adding: Option<(Connection, Added)>,
     /// The page asked for pictures and files with its "+": they go with
     /// its words, also once it is put away.
     asked_files: bool,
@@ -171,7 +165,7 @@ impl Viewer {
         if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
             self.compose(view, Some(source), false);
         } else if bar.projects.ready {
-            self.want_folder(view, Wanted::Card);
+            self.want_folder(view);
         } else if let Some(reason) = bar.projects.error.clone() {
             self.opening_failed(view, &reason);
         } else {
@@ -298,8 +292,8 @@ impl Viewer {
         view.request_frame();
     }
 
-    pub(super) fn want_folder(&mut self, view: View, wanted: Wanted) {
-        self.starting.wanted = Some((wanted, self.connection.clone()));
+    pub(super) fn want_folder(&mut self, view: View) {
+        self.starting.wanted = Some(self.connection.clone());
         if self.connection.remote() || self.control {
             self.starting.folders = Some(Folders::open(view, self.connection.clone()));
         } else if let Err(reason) = view.choose_folder("Choose the folder of a project", "Open") {
@@ -309,7 +303,7 @@ impl Viewer {
     }
 
     pub(super) fn folder_chosen(&mut self, view: View, path: Option<String>) {
-        let Some((wanted, connection)) = self.starting.wanted.take() else { return };
+        let Some(connection) = self.starting.wanted.take() else { return };
         // Nothing chosen: whatever asked for it is still there.
         let Some(path) = path else { return };
         let (tx, rx) = mpsc::channel();
@@ -320,14 +314,14 @@ impl Viewer {
             }
         });
         if adding.is_ok() {
-            self.starting.adding = Some((wanted, connection, rx));
-            if let (Wanted::Card, Some(card)) = (wanted, &mut self.starting.card) {
+            self.starting.adding = Some((connection, rx));
+            if let Some(card) = &mut self.starting.card {
                 card.adding_folder();
             }
         }
     }
 
-    fn folder_added(&mut self, view: View, wanted: Wanted, connection: &Connection, answer: Result<Workspace, String>) {
+    fn folder_added(&mut self, view: View, connection: &Connection, answer: Result<Workspace, String>) {
         if !self.connection.same(connection) {
             return;
         }
@@ -338,8 +332,8 @@ impl Viewer {
                     bar.projects.refresh();
                 }
                 let source = self.bar.as_ref().map(|bar| Source::of(&ws, bar));
-                match (&mut self.starting.card, wanted, source) {
-                    (Some(card), Wanted::Card, Some(source)) => {
+                match (&mut self.starting.card, source) {
+                    (Some(card), Some(source)) => {
                         card.change(view, Change::Project(source));
                         card.just_added();
                         // Return was pressed while it was read: it starts now.
@@ -347,15 +341,14 @@ impl Viewer {
                             self.start_card(view);
                         }
                     }
-                    (None, Wanted::Card, Some(source)) => self.compose(view, Some(source), false),
-                    (_, Wanted::Project, _) => self.resume_or_open(view, &ws),
-                    (_, Wanted::Card, None) => {}
+                    (None, Some(source)) => self.compose(view, Some(source), false),
+                    (_, None) => {}
                 }
                 view.waker().wake();
             }
             Err(reason) => {
                 if let Some(folders) = &mut self.starting.folders {
-                    self.starting.wanted = Some((wanted, connection.clone()));
+                    self.starting.wanted = Some(connection.clone());
                     folders.failed(reason);
                 } else if let Some(card) = &mut self.starting.card {
                     card.failed(reason);
@@ -365,18 +358,6 @@ impl Viewer {
             }
         }
         view.request_frame();
-    }
-
-    /// The folder may be a project already, with work going on in it.
-    fn resume_or_open(&mut self, view: View, ws: &Workspace) {
-        let open = self.bar.as_ref().and_then(|bar| {
-            let known = bar.projects.workspaces.iter().find(|known| known.id == ws.id)?;
-            bar.workspace_terminal(known)
-        });
-        match open {
-            Some(id) => self.look_at(view, id),
-            None => self.open_workspace_tab(view, ws.id.clone()),
-        }
     }
 
     /// Tells the control channel what a Copy left on the pasteboard.
@@ -593,7 +574,7 @@ impl Viewer {
             // With nothing behind it, the page stays.
             new_workspace::Outcome::Close if nothing_behind => {}
             new_workspace::Outcome::Close => self.put_card_away(view),
-            new_workspace::Outcome::Folder => self.want_folder(view, Wanted::Card),
+            new_workspace::Outcome::Folder => self.want_folder(view),
             new_workspace::Outcome::Form(chat) => self.new_work_form(view, chat),
             new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
             new_workspace::Outcome::Menu(_, rect) => self.card_menu(view, rect),
@@ -692,7 +673,7 @@ impl Viewer {
                 view.request_frame();
                 return;
             }
-            return self.want_folder(view, Wanted::Card);
+            return self.want_folder(view);
         }
         // Its folder made a project a moment ago: Return waits for the
         // list to have its row, and starts once it does.
@@ -770,7 +751,7 @@ impl Viewer {
 
     pub(super) fn change_card(&mut self, view: View, change: Change) {
         if matches!(change, Change::Folder) {
-            return self.want_folder(view, Wanted::Card);
+            return self.want_folder(view);
         }
         // Add Project…: the Projects page at Add, on the card's computer;
         // what was written stays with the card.
@@ -926,9 +907,9 @@ impl Viewer {
                 Ok(answer) => Some(answer),
             };
             if let Some(answer) = answer
-                && let Some((wanted, connection, _)) = self.starting.adding.take()
+                && let Some((connection, _)) = self.starting.adding.take()
             {
-                self.folder_added(view, wanted, &connection, answer);
+                self.folder_added(view, &connection, answer);
             }
         }
         let news: Vec<_> = self.starting.starts.iter_mut().filter_map(Start::poll).collect();
