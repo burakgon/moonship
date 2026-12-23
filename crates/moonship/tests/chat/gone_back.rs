@@ -229,10 +229,39 @@ fn a_going_back_that_does_not_come_leaves_all_as_it_was() {
     let answer = lines.last().unwrap();
     assert!(answer.contains(r#""error":"Claude Code did not go back. Nothing was changed.""#), "{answer}");
     assert!(!lines.join("\n").contains(r#""gone":["#) && !lines.join("\n").contains("Went back"), "{lines:#?}");
-    assert_eq!((sessions(&ms).len(), transcripts(&ms)), (0, 1), "the copy that was not opened stays");
+    // As far as anybody can tell it may open the copy yet.
+    let copy = log(&ms).lines().find_map(|line| line.strip_prefix("resume ")).map(|copy| transcript(&ms, copy)).unwrap();
+    assert_eq!((sessions(&ms).len(), transcripts(&ms), copy.exists()), (0, 2, true));
     // It goes on in the one it is in.
     client.ask(&format!(r#"{{"do":"send","text":"and on","for":"{old}"}}"#));
     client.until(|l| l.contains("Terminal answer to: and on"));
+    // Once it shows another it does not: nothing was said in the copy.
+    ms.ok(&["write", &id, "/clear\r"]);
+    client.until(|l| l.contains("A new conversation began in the Terminal."));
+    super::files::soon(|| !copy.exists(), "the copy that was not opened stays");
+}
+
+/// A hook of the person's that is slow as a conversation opens: the chat
+/// says that nothing was changed, and Claude Code opens the copy after that.
+/// It is whole then, and Undo is there.
+#[test]
+fn a_copy_that_opens_after_it_was_given_up_is_whole_and_undone() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second", "the third"]);
+    let old = began_with(&ms);
+    ms.ok(&["write", &id, "hook\r"]);
+    logged_once(&ms, "told to hook");
+    let lines = back(&mut client, &message(&first, "the third"));
+    assert!(lines.last().unwrap().contains(r#""error":"Claude Code did not go back. Nothing was changed.""#), "{lines:#?}");
+    assert_eq!((sessions(&ms).len(), transcripts(&ms)), (0, 2), "the copy that Claude Code is about to open is gone");
+    let lines = client.until(|l| l.contains("Went back to before “the third”.")).join("\n");
+    assert!(lines.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{lines}");
+    let new = sessions(&ms).pop().unwrap();
+    let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
+    assert!(copy.contains("Terminal answer to: the second") && !copy.contains("the third"), "{copy}");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)) && undone.contains("Terminal answer to: the third"), "{undone}");
+    assert!(!transcript(&ms, &new).exists() && transcript(&ms, &old).exists(), "nothing was said in the copy");
 }
 
 /// Going back and Undo while a person goes on typing in the Terminal: a word

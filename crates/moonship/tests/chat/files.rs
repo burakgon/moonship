@@ -127,7 +127,7 @@ fn ends(ms: &Moonship) {
 }
 
 #[track_caller]
-fn soon(mut is: impl FnMut() -> bool, what: &str) {
+pub(super) fn soon(mut is: impl FnMut() -> bool, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !is() {
         assert!(Instant::now() < deadline, "not soon: {what}");

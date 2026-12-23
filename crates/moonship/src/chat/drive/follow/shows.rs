@@ -9,7 +9,7 @@ use super::line::Line;
 use super::typed::Command;
 use super::way::Way;
 use super::*;
-use crate::chat::drive::alone::{Errand, Stands, Went, unmet};
+use crate::chat::drive::alone::{Errand, Went, unmet};
 use crate::chat::drive::claude::{cut, transcript_of, uuid_of};
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::transcript::Ended;
@@ -57,6 +57,17 @@ enum Goes {
 
 /// A copy's file, and its length as it was made.
 pub(super) type Copied = (PathBuf, u64);
+
+/// A copy that Claude Code was asked for and did not show in time. It may
+/// show it yet, as with a slow hook of the person's, and what is said there
+/// then goes on after what is in the file.
+#[derive(Debug)]
+pub(super) struct Late {
+    /// Its conversation, and the one shown as it was given up.
+    session: String,
+    over: String,
+    copy: Copied,
+}
 
 /// The conversation that is to be shown.
 #[derive(Debug)]
@@ -292,13 +303,44 @@ impl Follow {
         if let Goes::Asks(way) = going.goes {
             way.signed(&mut self.watch);
         }
-        let idle = || self.screen().is_ok_and(|screen| prompt::stands(&screen) == Stands::Empty) && self.shown_now().is_none_or(|session| Some(&session) != going.to.as_ref());
-        if let Some((copy, _)) = &going.copy
-            && (!asked || idle())
-        {
-            let _ = std::fs::remove_file(copy);
+        match (going.copy, going.to) {
+            (Some(copy), Some(session)) if asked => {
+                let over = self.shown_now().unwrap_or_else(|| self.told.session.clone());
+                self.late.push(Late { session, over, copy });
+            }
+            (Some((copy, _)), _) => {
+                let _ = std::fs::remove_file(copy);
+            }
+            _ => {}
         }
         self.events.push(Event::Opened(Err(why)));
+    }
+
+    /// The copies that were not shown in time: one that is by now is the one
+    /// Undo leaves. Once Claude Code ended or shows another conversation it
+    /// opens none of them any more, and each in which nothing was said goes.
+    pub(super) fn late_copies(&mut self) {
+        if self.late.is_empty() {
+            return;
+        }
+        let shown = self.shown_now();
+        if let Some(at) = self.late.iter().position(|late| Some(&late.session) == shown.as_ref()) {
+            let came = self.late.remove(at);
+            self.copied = Some(came.copy);
+            // One asked for after it may be next.
+            for late in &mut self.late {
+                late.over.clone_from(&came.session);
+            }
+            return;
+        }
+        let ended = crate::sys::process(self.told.pid).is_none();
+        for late in std::mem::take(&mut self.late) {
+            if !ended && shown.as_ref().is_none_or(|session| *session == late.over) {
+                self.late.push(late);
+            } else if untouched(&late.copy.0, late.copy.1) {
+                let _ = std::fs::remove_file(late.copy.0);
+            }
+        }
     }
 
     /// Nothing more is shown: the Terminal, or this program, ends.
@@ -307,6 +349,7 @@ impl Follow {
             let asked = !matches!(going.goes, Goes::Copies(_));
             self.stays(going, why.into(), asked);
         }
+        self.late_copies();
     }
 
     /// The conversation that is read, as the Core `told` it: the one opened

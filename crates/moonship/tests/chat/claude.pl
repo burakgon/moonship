@@ -76,7 +76,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # Its list of models, the one in force and how hard it thinks; what the
     # list asks once more; and what it was told to do of itself: `warm` asks
     # that, `odd` has another key under the list, `stuck` opens no other
-    # conversation, `heavy` opens one after a while; and of its mod,
+    # conversation, `heavy` opens one after a while and `hook` after longer
+    # than anybody waits, its prompt empty meanwhile; and of its mod,
     # `forbidden` refuses it each thing and `mute` ends its program as it is
     # asked for one.
     my @models = (
@@ -639,13 +640,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
             logged("resume $to");
             if ($told_to{stuck} || !-e "$home/projects/stand-in/$to.jsonl") { $back->(); $draw->(); $say->("No conversation found with session ID: $to"); next }
             select undef, undef, undef, 2.5 if delete $told_to{heavy};
+            if (delete $told_to{hook}) { $back->(); $draw->(); select undef, undef, undef, 11 }
             $changes->(); $goes_on->($to); $back->(); $draw->(); $say->('resumed'); next;
         }
         if ($line =~ m{^/compact(?: (.+))?$}) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|forbidden|mute)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|forbidden|mute)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

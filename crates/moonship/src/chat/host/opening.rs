@@ -50,6 +50,9 @@ pub(super) struct Opens {
     /// While one is under way: the one before it, which Undo undoes again
     /// if this does not come to be.
     first: Option<Option<Went>>,
+    /// The one that did not come in time last: the program may open its copy
+    /// yet.
+    late: Option<Went>,
     /// The Terminal shows another conversation, at nobody's word here: what
     /// is kept of that one is looked for.
     look: bool,
@@ -282,6 +285,7 @@ impl Host {
             let agent = self.agent().0;
             if let Some(went) = std::mem::replace(&mut self.opens.went, first) {
                 went.late(&agent);
+                self.opens.late = Some(Went { files: None, ..went });
             }
             if let Some(went) = &self.opens.went {
                 let _ = went.there(&agent);
@@ -325,6 +329,9 @@ impl Host {
             // put back by what is kept of it.
             Event::Session(session) if self.driver.follows() && self.opens.asked.is_none() && self.talk.head.str("session").is_some_and(|was| !was.is_empty() && was != session) => {
                 self.talk.apply(Event::Session(session.clone()), self.driver.as_mut());
+                if self.came_late(&session) {
+                    return;
+                }
                 if self.taking.busy() {
                     self.opens.elsewhere = true;
                 } else {
@@ -335,6 +342,20 @@ impl Host {
             }
             event => self.talk.apply(event, self.driver.as_mut()),
         }
+    }
+
+    /// Whether conversation `session`, shown at nobody's word now, is the
+    /// copy of a going back that was given up: it came after all, and is
+    /// undone as any other.
+    fn came_late(&mut self, session: &str) -> bool {
+        let late = self.opens.late.take().filter(|went| went.to.as_deref() == Some(session) && !self.taking.busy());
+        let Some(went) = late else { return false };
+        let Ok(back) = self.talk.back_to(went.message.str("id").unwrap_or_default(), self.driver.as_ref()) else { return false };
+        let _ = went.there(&self.agent().0);
+        self.talk.went_there(&back, None, session);
+        self.files_go_on(&went.from);
+        self.opens.went = Some(went);
+        true
     }
 
     /// After what the driver told was taken in: a message that went makes a

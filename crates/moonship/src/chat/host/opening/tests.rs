@@ -329,6 +329,24 @@ fn where_it_does_not_go_back_all_is_as_it_was_and_the_undo_before_it_still_is_th
     assert_eq!(read.answer(&key).unwrap().str("session"), Some(old.as_str()));
 }
 
+/// The program opens the copy after all, long after it was waited for: the
+/// chat says so, and has its Undo as the next reader of it would.
+#[test]
+fn a_copy_that_opens_after_it_was_given_up_is_a_going_back_with_its_undo() {
+    let (old, new) = (name("late-old"), name("late-new"));
+    let mut read = read(&old, "", &SAID);
+    let key = read.ask(rewind("u-2"));
+    read.tells(vec![Event::Copied(new.clone())]);
+    read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
+    assert!(read.answer(&key).unwrap().str("error").is_some() && !read.undoes());
+    read.by_hand(&new, &SAID[..3]);
+    assert_eq!((read.last().str("text"), read.undoes()), (Some(WENT), true));
+    let key = read.ask(undo());
+    assert_eq!(read.there.0.borrow().asked.last(), Some(&Open::Again { session: old.clone() }));
+    read.shows(&old);
+    assert!(read.answer(&key).unwrap().flag("ok") && !read.undoes());
+}
+
 /// Moonship, or the computer, stops at each step: the next program that
 /// reads the conversation the Terminal shows says the truth of it.
 #[test]

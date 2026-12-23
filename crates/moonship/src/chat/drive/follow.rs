@@ -145,8 +145,10 @@ pub struct Follow {
     going: Option<shows::Going>,
     opened: Option<shows::Opened>,
     quiet: Option<super::transcript::Ended>,
-    /// The copy that a going back from here opened last.
+    /// The copy that a going back from here opened last, and those that may
+    /// be opened yet.
     copied: Option<shows::Copied>,
+    late: Vec<shows::Late>,
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
     measured: measured::Measured,
@@ -199,6 +201,7 @@ impl Follow {
             opened: None,
             quiet: None,
             copied: None,
+            late: Vec::new(),
         }
     }
 
@@ -534,6 +537,7 @@ impl Follow {
                 self.heard(told);
                 self.landed(now);
                 self.look();
+                self.late_copies();
             }
             Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }, now),
             // Only a Core out of reach for longer than an update takes ends
