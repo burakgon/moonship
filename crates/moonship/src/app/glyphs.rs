@@ -112,10 +112,8 @@ pub enum Style {
     Entry,
     /// What lies beside a name or under it.
     Note,
-    /// A workspace's name, the letters on its tile, and the computer above
-    /// them.
+    /// A workspace's name, and the computer above it.
     Name,
-    Tile,
     Section,
     /// A tab's name, and a Helper's.
     Tab,
@@ -131,12 +129,11 @@ pub enum Style {
     Headline,
     /// The letters on a tile as small as an icon.
     Chip,
-    /// In the panel: a branch, what all files come to, a file's letter and
-    /// its lines, how long ago a commit was made, and that there is nothing.
-    /// And the lines in the strip while it is closed.
+    /// In the panel: a branch, a file's letter and its lines, how long ago a
+    /// commit was made, and that there is nothing. And the lines in the strip
+    /// while it is closed.
     Pill,
     Branch,
-    Total,
     Letter,
     Count,
     Age,
@@ -153,38 +150,81 @@ pub enum Style {
     CellHead,
     /// What a page asks first, as large as a window's title in a document.
     Display,
-    /// A page's own title, as Settings has it: the largest of the scale.
-    Page,
 }
 
+/// How large text is drawn: as the styles say, or all of it larger or
+/// smaller by one factor, as a chat's is. Told by the points its `Body` has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Size(u8);
+
+/// While this lives, text is measured and drawn on this thread at the size
+/// it was held for; then again as before.
+#[must_use]
+pub struct Held(Size);
+
 thread_local! {
-    static FACES: std::cell::RefCell<HashMap<Style, Option<Font>>> = std::cell::RefCell::default();
+    static SIZE: std::cell::Cell<Size> = const { std::cell::Cell::new(Size::USUAL) };
+    static FACES: std::cell::RefCell<HashMap<(Style, Size), Option<Font>>> = std::cell::RefCell::default();
+}
+
+impl Size {
+    /// The styles as they are.
+    pub const USUAL: Size = Size(14);
+
+    pub fn of(points: u8) -> Size {
+        Size(points)
+    }
+
+    /// How many times as large as the styles are.
+    pub fn by(self) -> f64 {
+        f64::from(self.0) / f64::from(Size::USUAL.0)
+    }
+
+    pub fn hold(self) -> Held {
+        Held(SIZE.replace(self))
+    }
+
+    /// The size held now.
+    pub fn now() -> Size {
+        SIZE.get()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        SIZE.set(self.0);
+    }
 }
 
 impl Style {
-    /// Its font without a scale, for what needs a text's size before it is
-    /// drawn.
+    /// Its font at the size held, without a scale, for what needs a text's
+    /// size before it is drawn.
     pub(super) fn face<T>(self, with: impl FnOnce(Option<&Font>) -> T) -> T {
-        FACES.with_borrow_mut(|faces| with(faces.entry(self).or_insert_with(|| self.make()).as_ref()))
+        let size = Size::now();
+        FACES.with_borrow_mut(|faces| with(faces.entry((self, size)).or_insert_with(|| self.make(size)).as_ref()))
     }
 
-    fn make(self) -> Option<Font> {
+    fn make(self, at: Size) -> Option<Font> {
         let (size, weight) = self.font();
+        let size = size * at.by();
         match self {
             Style::Letter => Font::letter(size).ok(),
             Style::Code | Style::Diff | Style::Mono => Font::monospaced(size).ok(),
-            Style::Pill | Style::Total | Style::Count | Style::Age | Style::Figure => Font::figures(size, weight).ok(),
+            Style::Pill | Style::Count | Style::Age | Style::Figure => Font::figures(size, weight).ok(),
             Style::Italic | Style::StrongItalic => Font::system(size, weight).ok()?.styled(self == Style::StrongItalic, true),
             _ => Font::system(size, weight).ok(),
         }
     }
 
-    /// How wide it draws a line of text, in points.
+    /// How wide it draws a line of text, in points. Where another size is
+    /// held the text is measured at it, as letters stand closer the larger
+    /// they are, and the points told are as much larger: what is laid out by
+    /// them grows as one.
     pub(super) fn wide(self, text: &str) -> f64 {
         if text.is_empty() {
             return 0.;
         }
-        self.face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0))
+        self.face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0 / Size::now().by()))
             .unwrap_or_else(|| text.chars().count() as f64 * self.font().0 * 0.56)
     }
 
@@ -208,44 +248,6 @@ fn cut_at(text: &str, end: usize) -> Option<String> {
 }
 
 impl Style {
-    const ALL: [Style; 35] = [
-        Style::Title,
-        Style::Message,
-        Style::Heading,
-        Style::Dialog,
-        Style::Caption,
-        Style::Entry,
-        Style::Note,
-        Style::Name,
-        Style::Tile,
-        Style::Section,
-        Style::Tab,
-        Style::Helper,
-        Style::Code,
-        Style::Diff,
-        Style::Body,
-        Style::Strong,
-        Style::Task,
-        Style::Headline,
-        Style::Chip,
-        Style::Pill,
-        Style::Branch,
-        Style::Total,
-        Style::Letter,
-        Style::Count,
-        Style::Age,
-        Style::Quiet,
-        Style::Italic,
-        Style::StrongItalic,
-        Style::Mono,
-        Style::Fold,
-        Style::Figure,
-        Style::Cell,
-        Style::CellHead,
-        Style::Display,
-        Style::Page,
-    ];
-
     /// Its size in points, and its weight.
     pub(super) fn font(self) -> (f64, f64) {
         let (size, weight) = match self {
@@ -257,7 +259,6 @@ impl Style {
             Style::Entry => (12.5, 0.0),
             Style::Note => (11.5, 0.0),
             Style::Name => (13.0, 0.26),
-            Style::Tile => (12.0, 0.35),
             Style::Section => (12.0, 0.3),
             Style::Tab => (12.5, 0.23),
             Style::Helper => (11.5, 0.23),
@@ -269,7 +270,6 @@ impl Style {
             Style::Headline => (15., 0.3),
             Style::Chip => (8.5, 0.35),
             Style::Pill | Style::Branch => (12.0, 0.23),
-            Style::Total => (11.5, 0.3),
             Style::Letter => (11.0, 0.3),
             Style::Count => (11.0, 0.23),
             Style::Age => (11.0, 0.0),
@@ -282,7 +282,6 @@ impl Style {
             Style::Cell => (13.5, 0.0),
             Style::CellHead => (13.5, 0.3),
             Style::Display => (22., 0.3),
-            Style::Page => (20., 0.32),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;
@@ -290,8 +289,8 @@ impl Style {
     }
 }
 
-/// A label's text, style, room in pixels and color.
-type LabelKey = (Box<str>, Style, u16, [u8; 3]);
+/// A label's text, style and size, room in pixels and color.
+type LabelKey = (Box<str>, (Style, Size), u16, [u8; 3]);
 
 /// No room in the atlases for a glyph this frame: they are full and were
 /// emptied once already.
@@ -337,10 +336,10 @@ pub struct Glyphs {
     /// Clusters of more than one code point, in each face.
     clusters: [HashMap<Box<str>, Option<Glyph>>; 4],
     /// The App's fonts, made when first used, and its labels.
-    ui: [Option<Font>; Style::ALL.len()],
+    ui: HashMap<(Style, Size), Font>,
     labels: HashMap<LabelKey, Option<Glyph>>,
-    /// For each style, how wide text in it is whole, in points.
-    wholes: [HashMap<Box<str>, f64>; Style::ALL.len()],
+    /// For each style and size, how wide text in it is whole, in points.
+    wholes: HashMap<(Style, Size), HashMap<Box<str>, f64>>,
     icons: HashMap<(Icon, u16), Option<Glyph>>,
     /// Counts the times the atlases were emptied, each time taking every
     /// glyph handed out before with them.
@@ -381,9 +380,9 @@ impl Glyphs {
             cache: HashMap::new(),
             fitted: HashMap::new(),
             clusters: Default::default(),
-            ui: std::array::from_fn(|_| None),
+            ui: HashMap::new(),
             labels: HashMap::new(),
-            wholes: std::array::from_fn(|_| HashMap::new()),
+            wholes: HashMap::new(),
             icons: HashMap::new(),
             emptied: 0,
             emptied_this_frame: false,
@@ -479,10 +478,11 @@ impl Glyphs {
         glyph
     }
 
-    /// Text in one of the App's styles, cut off with an ellipsis to fit
-    /// `room` pixels, drawn in `color`; to be placed with its baseline's
-    /// start at the point it is drawn at. None for text without ink.
-    pub fn label(&mut self, text: &str, style: Style, room: usize, color: [u8; 3]) -> Option<Glyph> {
+    /// Text in one of the App's styles at a size, cut off with an ellipsis
+    /// to fit `room` pixels, drawn in `color`; to be placed with its
+    /// baseline's start at the point it is drawn at. None for text without
+    /// ink.
+    pub fn label(&mut self, text: &str, style: (Style, Size), room: usize, color: [u8; 3]) -> Option<Glyph> {
         // Text that fits its room whole is one label in any room it fits
         // in, kept once: a room that changes, as the Sidebar's rows' do
         // while its edge is dragged, draws anew only the labels it cuts.
@@ -526,7 +526,7 @@ impl Glyphs {
     /// The longest run of `text`'s whole words that fits `room` points
     /// with an ellipsis after it, the ellipsis too; none where not even
     /// its first word does.
-    fn words_fitting(&mut self, text: &str, style: Style, room: f64) -> Option<String> {
+    fn words_fitting(&mut self, text: &str, style: (Style, Size), room: f64) -> Option<String> {
         let ends: Vec<usize> = text.char_indices().filter(|&(_, c)| c == ' ').map(|(at, _)| at).collect();
         ends.into_iter().rev().find_map(|end| {
             let cut = cut_at(text, end)?;
@@ -552,35 +552,36 @@ impl Glyphs {
 
     /// How wide text in one of the App's styles is, in points, uncut.
     pub fn width(&mut self, text: &str, style: Style) -> f64 {
-        self.whole(text, style).unwrap_or(0.0)
+        self.whole(text, (style, Size::USUAL)).unwrap_or(0.0)
     }
 
     /// How wide text that is being edited is, in pixels. It is measured
     /// anew, as each key makes it another.
     pub fn measured(&mut self, text: &str, style: Style) -> i32 {
-        let width = self.ui_font(style).and_then(|font| Some(font.line(text)?.bounds().0));
+        let width = self.ui_font((style, Size::USUAL)).and_then(|font| Some(font.line(text)?.bounds().0));
         (width.unwrap_or(0.0) * self.scale).ceil() as i32
     }
 
-    /// How wide text in one of the App's styles is whole, in points:
-    /// measured once, until the atlases are emptied.
-    fn whole(&mut self, text: &str, style: Style) -> Option<f64> {
-        let index = Style::ALL.iter().position(|&s| s == style)?;
-        if let Some(&width) = self.wholes[index].get(text) {
+    /// How wide text in one of the App's styles at a size is whole, in
+    /// points: measured once, until the atlases are emptied.
+    fn whole(&mut self, text: &str, style: (Style, Size)) -> Option<f64> {
+        if let Some(&width) = self.wholes.get(&style).and_then(|widths| widths.get(text)) {
             return Some(width);
         }
         let width = self.ui_font(style)?.line(text)?.bounds().0;
-        self.wholes[index].insert(text.into(), width);
+        self.wholes.entry(style).or_default().insert(text.into(), width);
         Some(width)
     }
 
-    /// The font of one of the App's styles, made when first asked for.
-    fn ui_font(&mut self, style: Style) -> Option<Font> {
-        let index = Style::ALL.iter().position(|&s| s == style)?;
-        if self.ui[index].is_none() {
-            self.ui[index] = Some(style.make()?);
+    /// The font of one of the App's styles at a size, made when first asked
+    /// for.
+    fn ui_font(&mut self, style: (Style, Size)) -> Option<Font> {
+        if let Some(font) = self.ui.get(&style) {
+            return Some(font.clone());
         }
-        self.ui[index].clone()
+        let font = style.0.make(style.1)?;
+        self.ui.insert(style, font.clone());
+        Some(font)
     }
 
     fn make(
@@ -670,7 +671,7 @@ impl Glyphs {
         self.fitted.clear();
         self.clusters.iter_mut().for_each(HashMap::clear);
         self.labels.clear();
-        self.wholes.iter_mut().for_each(HashMap::clear);
+        self.wholes.clear();
         self.icons.clear();
     }
 
@@ -742,15 +743,42 @@ mod tests {
     fn a_label_that_fits_its_room_is_drawn_once_whatever_the_room_and_one_cut_anew_for_each() {
         let mut glyphs = test_glyphs();
         let color = [255, 255, 255];
-        let whole = glyphs.label("Moonship", Style::Title, 400, color).unwrap();
+        let whole = glyphs.label("Moonship", (Style::Title, Size::USUAL), 400, color).unwrap();
         let wide = (glyphs.width("Moonship", Style::Title) * 2.0).ceil() as usize;
         // The same place in the atlas: not drawn again.
         for room in [wide, wide + 1, 401, 2000, usize::from(u16::MAX) + 9] {
-            assert_eq!(glyphs.label("Moonship", Style::Title, room, color), Some(whole), "in {room} pixels");
+            assert_eq!(glyphs.label("Moonship", (Style::Title, Size::USUAL), room, color), Some(whole), "in {room} pixels");
         }
-        let (cut, shorter) = (glyphs.label("Moonship", Style::Title, wide - 1, color).unwrap(), glyphs.label("Moonship", Style::Title, wide / 2, color).unwrap());
+        let (cut, shorter) = (glyphs.label("Moonship", (Style::Title, Size::USUAL), wide - 1, color).unwrap(), glyphs.label("Moonship", (Style::Title, Size::USUAL), wide / 2, color).unwrap());
         assert!(cut != whole && cut.width <= whole.width && shorter.width < cut.width, "{whole:?} {cut:?} {shorter:?}");
-        assert_eq!(glyphs.label("Moonship", Style::Title, wide / 2, color), Some(shorter));
+        assert_eq!(glyphs.label("Moonship", (Style::Title, Size::USUAL), wide / 2, color), Some(shorter));
+    }
+
+    #[test]
+    fn text_at_another_size_is_measured_at_it_and_drawn_as_wide_as_that_says() {
+        let mut glyphs = test_glyphs();
+        let words = "Each pane keeps a flag, and draws only what changed in it";
+        for points in 11..=20 {
+            let _size = Size::of(points).hold();
+            for style in [Style::Body, Style::Strong, Style::Note, Style::Italic, Style::Mono, Style::Diff, Style::Cell] {
+                let said = style.wide(words) * Size::now().by() * glyphs.scale;
+                let drawn = glyphs.label(words, (style, Size::now()), 4000, [255; 3]).expect("a label").width;
+                assert!((f64::from(drawn) - said).abs() <= 4., "{style:?} at {points}: {drawn} drawn and {said} said");
+            }
+        }
+        // Then the styles are as they were, and nothing kept of the other
+        // sizes is taken for theirs.
+        assert_eq!(Size::now(), Size::USUAL);
+        let usual = Style::Body.wide(words);
+        let large = {
+            let _large = Size::of(20).hold();
+            {
+                let _usual = Size::USUAL.hold();
+                assert_eq!(Style::Body.wide(words), usual);
+            }
+            Style::Body.wide(words) * Size::now().by()
+        };
+        assert!(large > usual * 1.2 && Style::Body.wide(words) == usual, "{usual} {large}");
     }
 
     #[test]
@@ -846,18 +874,18 @@ mod tests {
     fn a_label_is_cut_short_to_its_room_and_left_out_where_not_even_an_ellipsis_fits() {
         let mut glyphs = test_glyphs();
         let name = "refactor the renderer";
-        let whole = glyphs.label(name, Style::Heading, 2000, [255; 3]).expect("a label").width;
+        let whole = glyphs.label(name, (Style::Heading, Size::USUAL), 2000, [255; 3]).expect("a label").width;
         // Cut short, it is no wider than its room, with the pixel each side
         // that antialiasing takes.
-        let cut = glyphs.label(name, Style::Heading, 80, [255; 3]).expect("a label cut short").width;
+        let cut = glyphs.label(name, (Style::Heading, Size::USUAL), 80, [255; 3]).expect("a label cut short").width;
         assert!(cut <= 82 && cut < whole, "{cut} of {whole}");
         // With no room, or less than an ellipsis takes, nothing is drawn:
         // never the whole name over what lies after it.
-        assert_eq!(glyphs.label(name, Style::Heading, 0, [255; 3]), None);
-        assert_eq!(glyphs.label(name, Style::Heading, 6, [255; 3]), None);
+        assert_eq!(glyphs.label(name, (Style::Heading, Size::USUAL), 0, [255; 3]), None);
+        assert_eq!(glyphs.label(name, (Style::Heading, Size::USUAL), 6, [255; 3]), None);
         // What stands right after a name knows where it ends, cut or whole.
         for room in [400_u16, 220, 150, 100] {
-            let drawn = glyphs.label(name, Style::Heading, room.into(), [255; 3]).expect("a label").width;
+            let drawn = glyphs.label(name, (Style::Heading, Size::USUAL), room.into(), [255; 3]).expect("a label").width;
             let said = Style::Heading.wide_in(name, f64::from(room) / glyphs.scale) * glyphs.scale;
             assert!((f64::from(drawn) - said).abs() <= 4., "{drawn} drawn and {said} said in {room}");
         }

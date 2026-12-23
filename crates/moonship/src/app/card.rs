@@ -66,7 +66,7 @@ impl Paint<'_, '_> {
             return;
         }
         let y = rect.y + rect.height / 2 + self.px(style.font().0 * 0.34);
-        self.marks.push(Mark::Label { x: rect.x, y, width: rect.width as u16, text: text.to_owned().into(), style, align, color });
+        self.marks.push(Mark::Label { x: rect.x, y, width: rect.width as u16, text: text.to_owned().into(), style, size: super::glyphs::Size::now(), align, color });
     }
     /// Saved with its tick, from the start of `r`, as wide as
     /// `saved_wide`.

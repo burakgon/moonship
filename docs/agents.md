@@ -52,6 +52,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 | See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
+| Make the text larger or smaller | ⌘+ and ⌘−, and ⌘0 for the size it had, with Ctrl on Linux: where you write in a chat every chat of the window, in a terminal its terminals. **Text size** in Settings › Chat keeps one, from 11 to 20 points. The column grows with the text, so a line keeps its words |
 | See a picture the agent made, or open a path it named | The picture stands under its answer. Press it, or a path: a picture opens large, with **Open** and **Mark Up**, a file of the workspace in Files, a folder in Finder |
 | Put a tab beside another | **Move to Right Split** or **Move to Bottom Split** in the tab's menu, and **Move Back to Tabs** |
 

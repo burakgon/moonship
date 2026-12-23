@@ -9,7 +9,7 @@ use crate::settings::Steps;
 use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::text::{self, Ink, Laid, Line, Run};
-use crate::app::{glyphs::Style, icons::Icon};
+use crate::app::{glyphs::{Size, Style}, icons::Icon};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -482,12 +482,15 @@ impl Opened {
     }
 }
 
+/// An item laid out, with its change, and the width and the text's size it
+/// was laid out for.
+type Kept = (u64, (i64, Size), Rc<Laid>);
+
 /// Items laid out, kept by id until they change or the column does.
 #[derive(Debug, Default)]
 pub struct Cache {
-    /// By item and part: the item's change and the width it was laid out
-    /// for, and what it gave; or only how high it is, far from the view.
-    laid: HashMap<(String, u8), (u64, i64, Rc<Laid>)>,
+    /// By item and part; or only how high it is, far from the view.
+    laid: HashMap<(String, u8), Kept>,
     /// Whether pictures sent can be read here, to be shown as themselves.
     pub thumbs: bool,
 }
@@ -495,7 +498,7 @@ pub struct Cache {
 impl Cache {
     fn get(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         let key = (item.id.clone(), part);
-        let w = width_key(how);
+        let w = laid_for(how);
         if let Some((rev, at, laid)) = self.laid.get(&key)
             && *rev == item.rev
             && *at == w
@@ -512,7 +515,7 @@ impl Cache {
     pub fn near(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         let key = (item.id.clone(), part);
         if let Some((rev, at, laid)) = self.laid.get(&key)
-            && (laid.stub || *rev != item.rev || *at != width_key(how))
+            && (laid.stub || *rev != item.rev || *at != laid_for(how))
         {
             let _ = (rev, at);
             self.laid.remove(&key);
@@ -538,9 +541,9 @@ impl Cache {
     }
 }
 
-fn width_key(how: Lay) -> i64 {
+fn laid_for(how: Lay) -> (i64, Size) {
     let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w)) = how;
-    (w * 4.).round() as i64
+    ((w * 4.).round() as i64, Size::now())
 }
 
 /// The words a row holds, laid out, to be put in place of others.
@@ -804,16 +807,17 @@ impl<'a> Builder<'a> {
                 let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + 8. + text::wide(Style::Entry, &format!("+{add}")) + 8. + text::wide(Style::Entry, &format!("−{del}")) + 11.;
                 self.push(turn, 2, Kind::Summary, 30., 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
             }
-            // What it came to can be copied: beside what it changed, else
-            // right under its words.
+            // What it came to can be copied: beside what it changed, where
+            // there is room, else right under it or its words.
             let last = inside.iter().rfind(|i| i.kind == "text" && i.inside.is_none());
             if let (Some(last), Some(row)) = (last, self.rows.last()) {
                 let actions = under::actions(self.c, last, Under::Answer);
                 let wide = under::width(&actions);
-                if matches!(row.body, Body::Summary { .. }) {
+                let changed = matches!(row.body, Body::Summary { .. });
+                if changed && row.width + 6. + wide <= self.width {
                     let (y, x) = (row.y, row.width + 6.);
                     self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: wide, body: Body::Foot { actions }, act: None, lay: None });
-                } else if row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
+                } else if changed || row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
                     self.push(last, 6, Kind::Foot, 24., -6., wide, Body::Foot { actions }, None);
                 }
             }
@@ -1696,9 +1700,30 @@ mod tests {
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps", "text", "summary 4", "foot"]);
         // What it changed and what copies its words are one line.
         assert!(built.rows[3].y == built.rows[4].y && built.rows[4].x > built.rows[3].width && built.height == built.rows[3].y + 30.);
+        // But in a column too narrow for both: the second goes under the
+        // first, and neither past the column's end.
+        for width in [150., 191., 240., 300.] {
+            let built = build(&c, &mut Cache::default(), &opened, width, 0.);
+            let [changed, foot] = &built.rows[3..] else { panic!("{:?}", kinds(&built)) };
+            assert!(foot.x + foot.width <= width && (foot.y >= changed.y + changed.height || foot.x > changed.width), "{width}: {foot:?}");
+            assert!(built.height == foot.y + foot.height, "{width}");
+        }
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
+    }
+
+    #[test]
+    fn what_was_laid_out_at_one_size_of_the_text_is_not_taken_for_another() {
+        let c = conversation(&[DONE]);
+        let mut cache = Cache::default();
+        for points in [14, 20, 11, 14] {
+            let _size = Size::of(points).hold();
+            let built = build(&c, &mut cache, &Opened::default(), 600., 0.);
+            let Body::Text { laid } = &built.rows[2].body else { panic!("{:?}", kinds(&built)) };
+            let run = laid.lines.iter().flat_map(|line| &line.runs).next().unwrap();
+            assert!((run.style.wide(&run.text) - run.width).abs() < 0.5, "{points}: {run:?}");
+        }
     }
 
     #[test]

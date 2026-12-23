@@ -5,7 +5,7 @@
 //! sets.
 use super::{
     card,
-    glyphs::Style,
+    glyphs::{Size, Style},
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{Place, Shown, TextField},
@@ -137,7 +137,7 @@ impl Field {
         let Place { x, room, style } = self.text();
         let y = self.field.y + self.field.height / 2 + self.px(style.font().0 * 0.34);
         let (text, color) = if name.text.is_empty() { (title, chrome.tertiary) } else { (Cow::Owned(name.text.clone()), chrome.label) };
-        marks.push(Mark::Label { text, style, x, y, width: room.max(0) as u16, align: Align::Start, color });
+        marks.push(Mark::Label { text, style, size: Size::USUAL, x, y, width: room.max(0) as u16, align: Align::Start, color });
         name.caret(self.caret(), self.scale, theme, marks);
     }
 }

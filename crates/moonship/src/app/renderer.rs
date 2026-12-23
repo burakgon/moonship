@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use desktop::graphics::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
 
-use super::glyphs::{Atlas, Glyph, Glyphs, Style};
+use super::glyphs::{Atlas, Glyph, Glyphs, Size, Style};
 use super::icons::Icon;
 use super::theme::{Rgb, Rgba, Theme};
 
@@ -107,7 +107,7 @@ pub enum Mark<'a> {
     Shadow { x: i32, y: i32, width: u16, height: u16, radius: u16, soft: u16, color: Rgba },
     /// Text in one of the App's styles, cut off with an ellipsis to fit
     /// `width` pixels from `x`, or centered in them; its baseline at `y`.
-    Label { text: std::borrow::Cow<'a, str>, style: Style, x: i32, y: i32, width: u16, align: Align, color: Rgb },
+    Label { text: std::borrow::Cow<'a, str>, style: Style, size: Size, x: i32, y: i32, width: u16, align: Align, color: Rgb },
     /// One of the App's icons in a square of `side` pixels, its top left at
     /// a pixel, in a color.
     Icon { icon: Icon, side: u16, x: i32, y: i32, color: Rgba },
@@ -930,8 +930,8 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
             let (w, h) = (width.saturating_add(2 * soft), height.saturating_add(2 * soft));
             quads.push(Quad { position: [x - i32::from(soft), y - i32::from(soft)], size: [w, h], atlas: [radius, soft], color: u32::from_le_bytes(color), kind: ROUNDED });
         }
-        Mark::Label { text, style, x, y, width, align, color } => {
-            if let Some(g) = glyphs.label(text, *style, usize::from(*width), *color) {
+        Mark::Label { text, style, size, x, y, width, align, color } => {
+            if let Some(g) = glyphs.label(text, (*style, *size), usize::from(*width), *color) {
                 let spare = (i32::from(*width) - i32::from(g.width)).max(0);
                 let x = match align {
                     Align::Start => *x,

@@ -13,7 +13,7 @@ const HELD: usize = if cfg!(target_os = "linux") { 1 << 18 } else { COMMAND };
 /// The two settings, and whether ⌘Return is what sends.
 const BOTH: [(&str, bool); 2] = [("return", false), ("command-return", true)];
 
-fn set(host: &Client, lines: &str) {
+pub(super) fn set(host: &Client, lines: &str) {
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/settings"), lines).unwrap();
 }

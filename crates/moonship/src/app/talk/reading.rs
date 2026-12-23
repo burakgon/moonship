@@ -558,6 +558,7 @@ impl Talk {
         if frame.head.height == 0 {
             return None;
         }
+        let (frame, _size) = &frame.usual();
         let y = frame.head.y + (frame.head.height - frame.px(26.)) / 2;
         let end = frame.column.x + frame.column.width - if frame.line { frame.px(LINE_CROSS - LINE_PAST + 1.) } else { 0 };
         let more = Rect { x: end - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) };
@@ -590,6 +591,7 @@ impl Talk {
             return Some((frame.head, none, none));
         }
         let (title, more) = self.head_place(frame)?;
+        let (frame, _size) = &frame.usual();
         let side = frame.px(LINE_CROSS);
         let cross = Rect { x: frame.column.x + frame.column.width + frame.px(LINE_PAST) - side, y: frame.head.y + (frame.head.height - side) / 2, width: side, height: side };
         Some((title, more, cross))
@@ -770,6 +772,7 @@ impl Talk {
     /// where its words stand in that.
     fn name_place(&self, frame: &Frame) -> Option<(Rect, Rect)> {
         let (title, _) = self.head_place(frame)?;
+        let (frame, _size) = &frame.usual();
         let r = Rect { x: title.x, y: title.y, width: (frame.column.x + frame.column.width - frame.px(180.) - title.x).max(frame.px(120.)), height: title.height };
         Some((r, Rect { x: r.x + frame.px(8.), width: r.width - frame.px(16.), ..r }))
     }
@@ -778,6 +781,7 @@ impl Talk {
     /// chooses a word, and held it selects. Whether it was the name's.
     pub(super) fn point_in_name(&mut self, frame: &Frame, m: &desktop::window::Mouse) -> bool {
         use desktop::window::MouseKind;
+        let (frame, _size) = &frame.usual();
         let Some((r, inner)) = self.name_place(frame) else { return false };
         match &mut self.reading.renaming {
             Some(name) if name.dragging && m.kind != MouseKind::Down || m.kind == MouseKind::Down && r.contains(m.x, m.y) => {
@@ -865,6 +869,8 @@ impl Talk {
         let hover = self.reading.hover.clone();
         self.reading.more_at = None;
         if let Some((title, more)) = self.head_place(frame) {
+            let (frame, _size) = &frame.usual();
+            let p = &mut Paint { marks: p.marks, scale: frame.scale };
             // Words that scroll under it fade out at its foot.
             p.fill(Rect { height: frame.head.height, ..frame.head }, 0., tint(t.background, 0xff));
             // The Pane's mark, where the head is its line.

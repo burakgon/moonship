@@ -23,13 +23,15 @@ use crate::app::{
 
 /// Over the first message, its line of how many and the room under it;
 /// a message's bubble, the room between two; the line of what can be done
-/// with one under it; the line that says how many more wait, in points.
+/// with one under it, and each further line that takes; the line that says
+/// how many more wait, in points.
 const TOP: f64 = 22.;
 const HEADER: f64 = 20.;
 const HEADER_GAP: f64 = 4.;
 const BUBBLE: f64 = 42.;
 const GAP: f64 = 8.;
 const ACTS: f64 = 38.;
+const ACTS_LINE: f64 = 26.;
 const MORE: f64 = 28.;
 /// Between two of the words under a message, in points.
 const ACTS_APART: f64 = 16.;
@@ -92,10 +94,23 @@ impl Talk {
         (first, lit)
     }
 
-    /// How high what waits stands at the conversation's end, in points;
-    /// nothing while nothing waits. The pointer over a message changes
-    /// nothing of it.
-    pub(super) fn slot_height(&self) -> f64 {
+    /// Whether one that waits can go now: into the turn that runs, or past
+    /// a held queue.
+    fn can_go_now(&self) -> bool {
+        self.can_move() && (self.working() && self.can_steer() || self.conv.state.str("held").is_some())
+    }
+
+    /// What can be done with one that waits, in words from the right: one
+    /// that is not the person's is not edited.
+    fn acts(&self, editable: bool) -> Vec<&'static str> {
+        let now = self.can_go_now();
+        [("Don’t Send", true), ("Edit", editable), ("Send Now", now)].into_iter().filter(|(_, can)| *can).map(|(act, _)| act).collect()
+    }
+
+    /// How high what waits stands at the end of a conversation `width`
+    /// points wide, in points; nothing while nothing waits. The pointer
+    /// over a message changes nothing of it.
+    pub(super) fn slot_height(&self, width: f64) -> f64 {
         let (cards, shown) = self.slot_cards();
         if cards.is_empty() {
             return 0.;
@@ -106,7 +121,7 @@ impl Talk {
         TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. }
             + shown as f64 * BUBBLE
             + shown.saturating_sub(1) as f64 * GAP
-            + if first.is_some() { ACTS } else { 0. }
+            + first.and_then(|k| cards[k].id.as_deref()).map_or(0., |id| ACTS + ACTS_LINE * (act_lines(&self.acts(self.editable(id)), width).len() - 1) as f64)
             + if more { MORE } else { 0. }
     }
 
@@ -158,9 +173,6 @@ impl Talk {
         let right = column.x + column.width;
         let hover = self.dock_hover.clone();
         let queued = cards.iter().filter(|c| c.id.is_some()).count();
-        let held = self.conv.state.str("held").is_some();
-        // Into the turn that runs, or past a held queue.
-        let now = self.can_move() && (self.working() && self.can_steer() || held);
         let (first, lit) = self.slot_acts(&cards, shown);
         let mut y = top + px(TOP);
         if self.slot_header(queued) {
@@ -194,12 +206,10 @@ impl Talk {
                 p.fill(Rect { x: column.x + column.width / 4, y: line_y, width: column.width * 3 / 4, height: px(2.) }, 1., tint(t.accent(), 0xff));
             }
         }
-        // What can be done with a message, in words from the right; beside
-        // another than the next its line needs the room at its left.
-        let acts_w = |acts: &[&str]| acts.iter().map(|w| text::wide(Style::Message, w)).sum::<f64>() + ACTS_APART * (acts.len() - 1) as f64 + 8.;
-        let all: &[&str] = if now { &["Don’t Send", "Edit", "Send Now"] } else { &["Don’t Send", "Edit"] };
+        // What can be done with a message, in words from the right.
         let column_w = f64::from(column.width) / scale;
-        let widest = (column_w * 0.8).min(column_w - acts_w(all) - 12.).max(column_w * 0.45);
+        let acts_w = |acts: &[&str]| acts.iter().map(|w| text::wide(Style::Message, w) + ACTS_APART).sum::<f64>() - ACTS_APART + 8.;
+        let widest = widest(column_w, acts_w(&self.acts(true)));
         for (k, card) in cards.iter().take(shown).enumerate() {
             if k > 0 {
                 y += px(GAP);
@@ -274,10 +284,7 @@ impl Talk {
                 p.text(Rect { x, width: px(text::wide(Style::Note, edits)) + 2, ..r }, edits, Style::Note, Align::Start, c.tertiary);
             }
             let why = item.and_then(|item| item.j.str("why")).map(str::to_owned);
-            let acts: Vec<&str> = all.iter().copied().filter(|act| *act != "Edit" || self.editable(id)).collect();
-            if self.editable(id) {
-                slot.hits.push((Press::Queued(id.to_owned()), home));
-            }
+            let editable = self.editable(id);
             slot.bubbles.push((id.to_owned(), home));
             y += px(BUBBLE);
             let mut region = home;
@@ -285,36 +292,45 @@ impl Talk {
             // another while the pointer is over it.
             let under = Some(k) == first;
             if (under || Some(k) == lit) && dragged.is_none() {
-                let line = if under { Rect { x: column.x, y: y + px(9.), width: column.width, height: px(20.) } } else { Rect { x: column.x, y: home.y + (home.height - px(20.)) / 2, width: column.width, height: px(20.) } };
-                let mut at = if under { right - px(2.) } else { home.x - px(10.) };
+                let acts = self.acts(editable);
+                let beside = home.x - px(10.) - px(acts_w(&acts)) >= column.x;
+                // Beside it on one line; over the message itself where the
+                // column is too narrow for that, on the ground, to be read,
+                // and as many as go on one line there.
+                let mut lines = if beside && !under { vec![acts] } else { act_lines(&acts, column_w) };
                 if !under {
-                    // Over the message itself where the column is too
-                    // narrow for it beside: on the ground, to be read.
-                    let w = px(acts_w(&acts));
-                    if at - w < column.x {
-                        p.fill(Rect { x: column.x, y: line.y - px(4.), width: at - column.x + px(4.), height: line.height + px(8.) }, 6., tint(t.background, 0xff));
-                    }
+                    lines.truncate(1);
                 }
-                let mut act = |p: &mut Paint<'_, '_>, words: &str, press: Press| {
-                    let w = px(text::wide(Style::Message, words));
-                    let b = Rect { x: at - w - px(6.), y: line.y - px(3.), width: w + px(12.), height: line.height + px(6.) };
-                    let on = hover == Some(press.clone());
-                    if on {
-                        p.fill(b, 6., tint(c.label, 0x10));
+                let mut line = if under { Rect { x: column.x, y: y + px(9.), width: column.width, height: px(20.) } } else { Rect { x: column.x, y: home.y + (home.height - px(20.)) / 2, width: column.width, height: px(20.) } };
+                if !under && !beside {
+                    p.fill(Rect { x: column.x, y: line.y - px(4.), width: column.width, height: line.height + px(8.) }, 6., tint(t.background, 0xff));
+                }
+                let start = if under || !beside { right - px(2.) } else { home.x - px(10.) };
+                let (mut far, mut last) = (start, (start, line));
+                for acts in &lines {
+                    let mut at = start;
+                    for words in acts {
+                        let press = match *words {
+                            "Edit" => Press::Edit(id.to_owned()),
+                            "Send Now" => Press::SendNow(id.to_owned()),
+                            _ => Press::Unqueue(id.to_owned()),
+                        };
+                        let w = px(text::wide(Style::Message, words));
+                        let b = Rect { x: at - w - px(6.), y: line.y - px(3.), width: w + px(12.), height: line.height + px(6.) };
+                        let on = hover.as_ref() == Some(&press);
+                        if on {
+                            p.fill(b, 6., tint(c.label, 0x10));
+                        }
+                        p.text(Rect { x: b.x + px(6.), width: w + 2, ..line }, words, Style::Message, Align::Start, if on { c.label } else { c.secondary });
+                        slot.hits.push((press, b));
+                        at = b.x + px(6.) - px(ACTS_APART);
                     }
-                    p.text(Rect { x: b.x + px(6.), width: w + 2, ..line }, words, Style::Message, Align::Start, if on { c.label } else { c.secondary });
-                    slot.hits.push((press, b));
-                    at = b.x + px(6.) - px(ACTS_APART);
-                };
-                for words in &acts {
-                    let press = match *words {
-                        "Edit" => Press::Edit(id.to_owned()),
-                        "Send Now" => Press::SendNow(id.to_owned()),
-                        _ => Press::Unqueue(id.to_owned()),
-                    };
-                    act(p, words, press);
+                    far = far.min(at);
+                    last = (at, line);
+                    line.y += px(ACTS_LINE);
                 }
                 // What it waits for, where its chat says, as far as it goes.
+                let (at, line) = last;
                 let room = at - line.x;
                 if let Some(why) = why.filter(|_| under && room > px(60.)) {
                     let why = page::cut(Style::Message, &why, room, scale);
@@ -322,11 +338,15 @@ impl Talk {
                     p.text(Rect { x: at - w, width: w + 2, ..line }, &why, Style::Message, Align::Start, c.tertiary);
                 }
                 if under {
-                    y += px(ACTS);
+                    y += px(ACTS + ACTS_LINE * (lines.len() - 1) as f64);
                     region.height = y - region.y;
                 }
-                region.x = region.x.min(at);
+                region.x = region.x.min(far);
                 region.width = right - region.x;
+            }
+            // After what stands over it, which is pressed before it.
+            if editable {
+                slot.hits.push((Press::Queued(id.to_owned()), home));
             }
             slot.regions.push((id.to_owned(), region));
         }
@@ -363,6 +383,33 @@ impl Talk {
         self.slot = slot;
     }
 
+}
+
+/// How wide a message that waits gets in a column, in points: beside another
+/// than the next stands what can be done with it, `acts` wide, unless that
+/// left the message less than half of the column. It stands over it then.
+fn widest(column: f64, acts: f64) -> f64 {
+    let beside = column - acts - 12.;
+    if beside < column * 0.45 { column * 0.8 } else { beside.min(column * 0.8) }
+}
+
+/// What can be done with a message that waits, in the lines its words take
+/// in a column `width` points wide: from the right, the first line first.
+fn act_lines(acts: &[&'static str], width: f64) -> Vec<Vec<&'static str>> {
+    let mut lines: Vec<Vec<&str>> = vec![];
+    let mut used = 0.;
+    for &words in acts {
+        let wide = text::wide(Style::Message, words);
+        if lines.is_empty() || used + wide + 8. > width {
+            lines.push(vec![]);
+            used = 0.;
+        }
+        used += wide + ACTS_APART;
+        if let Some(line) = lines.last_mut() {
+            line.push(words);
+        }
+    }
+    lines
 }
 
 /// Where a message dragged lands among the bubbles of those that wait:
@@ -541,6 +588,23 @@ pub fn unquoted(words: &str) -> (String, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_can_be_done_with_a_message_goes_on_under_itself_in_a_narrow_column() {
+        // Nor is the message cut for them where they stand over it.
+        assert_eq!([widest(1000., 100.), widest(500., 200.), widest(260., 200.)], [800., 288., 208.]);
+        let all = ["Don’t Send", "Edit", "Send Now"];
+        assert_eq!(act_lines(&all, 400.), [all.to_vec()]);
+        assert_eq!(act_lines(&all, 150.), [vec!["Don’t Send", "Edit"], vec!["Send Now"]]);
+        for width in (80..400).step_by(9).map(f64::from) {
+            let lines = act_lines(&all, width);
+            assert_eq!(lines.concat(), all, "{width}");
+            for line in &lines {
+                let used = line.iter().map(|words| text::wide(Style::Message, words)).sum::<f64>() + ACTS_APART * (line.len() - 1) as f64;
+                assert!(used + 8. <= width, "{width}: {line:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_message_dragged_lands_where_its_middle_is_and_never_past_the_others() {

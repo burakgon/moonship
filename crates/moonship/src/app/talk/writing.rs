@@ -104,8 +104,8 @@ impl Talk {
     /// points high. The feed keeps at least 120 points. An approval's
     /// command then gets its room before the feed and the line over the
     /// field: the feed down to 60, the line away, and only then does the
-    /// command scroll in its box. A question is cut instead, its inside
-    /// scrolling.
+    /// command scroll in its box, and all of the card where the chat is too
+    /// low even for that. A question is cut instead, its inside scrolling.
     pub fn dock_height(&self, width: f64, scale: f64, room: f64) -> f64 {
         self.card_width.set(width);
         self.code_room.set(None);
@@ -116,7 +116,6 @@ impl Talk {
         let field = self.composer.card_height_with(width, scale, self.own_field());
         let notices = self.notices_height();
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
-        self.card_full.set(card);
         // The line of what goes on, right over the field (0.30).
         let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
         // A panel over the field takes what it needs of what the feed can
@@ -143,6 +142,13 @@ impl Talk {
             if height > most && line > 0. {
                 self.line_dropped.set(true);
                 height -= line;
+            }
+            // What it asks about never stands out of sight over the chat.
+            let card = self.cards_height(width, scale) - 8.;
+            if height > room && card > CARD_LEAST {
+                let cut = (height - room).min(card - CARD_LEAST);
+                self.card_cap.set(Some(card - cut));
+                height -= cut;
             }
             return height;
         }

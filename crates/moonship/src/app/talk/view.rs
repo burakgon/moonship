@@ -10,7 +10,7 @@ use super::text::{self, Ink};
 use crate::app::{
     card::{Paint, tint},
     connection::Connection,
-    glyphs::Style,
+    glyphs::{Held, Size, Style},
     icons::Icon,
     renderer::{Align, Mark},
     sidebar::{Rect, Shown},
@@ -59,7 +59,10 @@ pub struct Frame {
     pub feed: Rect,
     pub column: Rect,
     pub dock: Rect,
+    /// Pixels to a point of the chat, as large as its text is, and to one of
+    /// the window.
     pub scale: f64,
+    pub window: f64,
     /// The line at the top: the conversation's name and how much of the
     /// work shows; and the strip of work that goes on by itself, above the
     /// field, empty while there is none.
@@ -72,22 +75,25 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Where a chat's parts are in its Pane: its dock as high as `dock`
-    /// asks, in points, for a column as wide as there is room for.
-    /// `strip` is how high the strip of work that goes on by itself is, in
-    /// points: nothing while there is none.
-    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64, strip: impl Fn(f64) -> f64) -> Frame {
+    /// Where a chat's parts are in its Pane, at the window's scale and at
+    /// the chat's own: its dock as high as `dock` asks, in points, for a
+    /// column as wide as there is room for. `strip` is how high the strip of
+    /// work that goes on by itself is, in points: nothing while there is
+    /// none.
+    pub fn of(shown: &Shown, (window, scale): (f64, f64), dock: impl Fn(f64, f64) -> f64, strip: impl Fn(f64) -> f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
+        // The Pane's own edge and the line at its top are the window's.
+        let at_window = |v: f64| (v * window).round() as i32;
         let part = shown.part;
         // In a split the head takes the place of the line over the Pane.
         let line = shown.header.height > 0;
         let top = if line { shown.header.y } else { shown.header.y + shown.header.height };
-        let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
+        let area = Rect { x: part.x + at_window(1.), y: top, width: part.width - at_window(2.), height: part.y + part.height - top - at_window(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., widest().max(120.));
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
         // A pane too low for it has no line at its top.
         let high = f64::from(area.height) / scale;
-        let mut head_high = if line || high >= 260. { super::reading::HEAD } else { 0. };
+        let mut head_high = if line || high >= 260. { super::reading::HEAD * window / scale } else { 0. };
         let mut strip_high = strip(width);
         let fit = |head: f64, strip: f64| {
             let room = high - DOCK_TOP - DOCK_BOTTOM - head - strip;
@@ -108,11 +114,19 @@ impl Frame {
         }
         let dock_height = px(DOCK_TOP + docked + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
-        let head = Rect { x: area.x, y: area.y, width: area.width, height: px(head_high) };
+        let head = Rect { x: area.x, y: area.y, width: area.width, height: if head_high > 0. { at_window(super::reading::HEAD) } else { 0 } };
         let strip_height = px(strip_high).min((dock.y - head.y - head.height).max(0));
         let strip = Rect { x: column.x, y: dock.y - strip_height, width: column.width, height: strip_height };
         let feed = Rect { x: area.x, y: area.y + head.height, width: area.width, height: (strip.y - area.y - head.height).max(0) };
-        Frame { area, room: shown.room, feed, column, dock, scale, head, strip, line }
+        Frame { area, room: shown.room, feed, column, dock, scale, window, head, strip, line }
+    }
+
+    /// The same for what does not grow with the chat's text: the line at its
+    /// top, beside those of other Panes, and a picture shown large, whose
+    /// head is as a page's. While the second lives, text is measured and
+    /// drawn at the usual size.
+    pub fn usual(&self) -> (Frame, Held) {
+        (Frame { scale: self.window, ..*self }, Size::USUAL.hold())
     }
 
     pub fn px(&self, v: f64) -> i32 {
@@ -190,6 +204,11 @@ pub enum Hit {
     Read(super::reading::Spot),
 }
 
+/// What the rows laid out are of: the conversation as it was, what stood
+/// open in it, the column's width, the text's size, and the second while a
+/// turn runs.
+type BuiltFor = (u64, u64, i64, Size, u64);
+
 pub struct Talk {
     pub terminal: u32,
     /// Whether the conversation goes on in the Terminal's own program.
@@ -202,7 +221,7 @@ pub struct Talk {
     pub conv: Conversation,
     pub(super) opened: feed::Opened,
     cache: feed::Cache,
-    pub(super) built: Option<((u64, u64, i64, u64), Built)>,
+    pub(super) built: Option<(BuiltFor, Built)>,
     /// How far the feed is scrolled, in points from its top; whether it
     /// follows the end; and the row it keeps in place when it does not.
     pub(super) top: f64,
@@ -251,7 +270,8 @@ pub struct Talk {
     pub(super) card_cap: std::cell::Cell<Option<f64>>,
     pub(super) card_scroll: f64,
     pub(super) card_rect: Option<Rect>,
-    pub(super) card_full: std::cell::Cell<f64>,
+    /// How high it was, uncut, as it was drawn last.
+    pub(super) card_full: f64,
     /// What waits, at the conversation's end, as it was drawn last.
     pub(super) slot: super::queue::Slot,
     /// How wide the column was measured, and how many rows of an
@@ -435,7 +455,7 @@ impl Talk {
             card_cap: std::cell::Cell::new(None),
             card_scroll: 0.,
             card_rect: None,
-            card_full: std::cell::Cell::new(0.),
+            card_full: 0.,
             slot: super::queue::Slot::default(),
             card_width: std::cell::Cell::new(720.),
             code_room: std::cell::Cell::new(None),
@@ -656,13 +676,14 @@ impl Talk {
         redraw || changed.any()
     }
 
-    /// The rows, built anew when the items, what is opened, the column or
-    /// a running time changed.
+    /// The rows, built anew when the items, what is opened, the column, the
+    /// text's size or a running time changed.
     fn rows(&mut self, width: f64) -> &Built {
+        let _size = super::size::held();
         let now = crate::chat::js::now_ms();
         let ticking = self.conv.running().is_some();
         let tick = if ticking { (now / 1000.) as u64 } else { 0 };
-        let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, tick);
+        let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick);
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
             // Keep the row at the top of the view where it is.
             if !self.follow
@@ -735,7 +756,7 @@ impl Talk {
         }
         let width = frame.width();
         // What waits stands after the last row, in the feed's room.
-        let height = self.rows(width).height + self.slot_height();
+        let height = self.rows(width).height + self.slot_height(width);
         let room = frame.height();
         let start = -self.under_card(frame);
         let end = (height - room).max(start);
@@ -760,6 +781,7 @@ impl Talk {
 
     fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache) {
         let Some(how) = row.lay else { return };
+        let _size = super::size::held();
         let (id, part) = (row.id.clone(), row.part);
         let Some(slot) = feed::laid_slot(&mut row.body) else { return };
         if close && slot.stub {
@@ -1316,11 +1338,13 @@ impl Talk {
         self.spin = spin;
         self.pictures.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
-        if self.marking.is_some() {
-            self.caret = self.paint_marking(frame, p, t);
-            return;
-        }
-        if self.looks() {
+        if self.marking.is_some() || self.looks() {
+            let (frame, _size) = &frame.usual();
+            let p = &mut Paint { marks: p.marks, scale: frame.scale };
+            if self.marking.is_some() {
+                self.caret = self.paint_marking(frame, p, t);
+                return;
+            }
             self.paint_look(frame, p, t);
             self.caret = None;
             self.fetch();
@@ -1454,11 +1478,11 @@ impl Talk {
         }
         self.describe_reading(frame, out);
         if self.marking.is_some() {
-            self.describe_marking(frame, out);
+            self.describe_marking(&frame.usual().0, out);
             return;
         }
         if self.looking.is_some() {
-            self.describe_look(frame, out);
+            self.describe_look(&frame.usual().0, out);
             return;
         }
         self.describe_writing(out);
@@ -1837,12 +1861,14 @@ fn held_buttons(row: &Row) -> Vec<(Act, &'static str, f64, f64, f64)> {
 }
 
 /// Where the button that copies a step's command is, in points from the
-/// row's corner: after it. It is `feed::FOOT` wide and high.
+/// row's corner: after it, and none where the row has no room for it. It is
+/// `feed::FOOT` wide and high.
 fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
         Body::Step { verb, what, right, stop, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right, *stop);
-            Some((at + text::wide(Style::Mono, what).min(end - at - feed::FOOT).max(0.) + 1., 0.))
+            let room = end - at - feed::FOOT;
+            (room >= 0.).then(|| (at + text::wide(Style::Mono, what).min(room) + 1., 0.))
         }
         _ => None,
     }
@@ -2072,7 +2098,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Fold { label, open, warn } => {
             let r = Rect { x, y, width: w, height: h };
-            let width = text::wide(Style::Fold, label);
+            let width = text::wide(Style::Fold, label).min(row.width - 20.);
             let ink = match (lit, *warn) {
                 (true, _) => c.label,
                 (false, true) => t.status_label("blocked"),
@@ -2129,7 +2155,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 10., tint(t.background, 0xff));
                 p.marks.push(Mark::Clip(Some(intersect(r, clip))));
                 for (n, line) in lines.iter().enumerate() {
-                    let band = Rect { x: r.x + 1, y: r.y + 1 + px(n as f64 * 19.), width: r.width - 2, height: px(19.) };
+                    // Down to where the next begins, whatever the size: the
+                    // grounds of two show no seam.
+                    let from = px(n as f64 * 19.);
+                    let band = Rect { x: r.x + 1, y: r.y + 1 + from, width: r.width - 2, height: px((n + 1) as f64 * 19.) - from };
                     if line.sign != 0 {
                         let ink = if line.sign > 0 { c.status[3] } else { c.status[4] };
                         p.fill(band, 0., tint(ink, 0x24));
@@ -2138,7 +2167,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                     // The sign, then the line in the colours of its file.
                     let sign: String = line.text.chars().take(4).collect();
                     let words: String = line.text.chars().skip(4).collect();
-                    p.text(Rect { x: band.x + px(44.), width: px(24.), ..band }, &sign, Style::Mono, Align::Start, c.secondary);
+                    p.text(Rect { x: band.x + px(44.), width: px(24.), ..band }, sign.trim_end(), Style::Mono, Align::Start, c.secondary);
                     let pieces = text::file_rows(&words, path, Style::Mono, f64::INFINITY).into_iter().next().unwrap_or_default();
                     let at = band.x + px(44.) + (text::wide(Style::Mono, &sign) * scale).round() as i32;
                     text::paint_pieces(p, t, &pieces, Style::Mono, Rect { x: at, width: band.x + band.width - px(4.) - at, ..band });
@@ -2420,7 +2449,9 @@ fn selected(laid: &text::Laid, k: usize, selection: Option<&(Point, Point)>, p: 
             line.runs.last().map_or(0., |r| r.x + r.width)
         };
         let (x0, x1) = (at(from), if to > from { at(to) } else { at(from) + 4. });
-        p.fill(Rect { x: x + px(line.x + x0), y: y + px(line.y), width: px(x1 - x0).max(1), height: px(line.height) }, 0., color);
+        // Down to where the next line begins, whatever the size.
+        let top = px(line.y);
+        p.fill(Rect { x: x + px(line.x + x0), y: y + top, width: px(x1 - x0).max(1), height: px(line.y + line.height) - top }, 0., color);
     }
 }
 
@@ -2441,6 +2472,56 @@ mod tests {
         }
         assert_eq!((taken("a -> b", 2), taken("  --base", 3), taken("snake_case(x)", 10)), ("-".to_owned(), "-".to_owned(), "snake_case".to_owned()));
         assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
+    }
+
+    /// Lines of a diff stand right under one another at every size of the
+    /// text, their grounds with no seam between, and the sign of each is
+    /// drawn, not cut.
+    #[test]
+    fn the_lines_of_a_diff_meet_and_show_their_signs_at_every_size_of_the_text() {
+        let (lines, more) = feed::diff_lines("@@ -1,9 +1,9 @@\n-a\n-b\n-c\n-d\n+e\n+f\n+g\n+h\n+i\n", 12);
+        let row = Row { id: "s".into(), part: 1, y: 0., height: 12. * 19. + 2., x: 0., width: 400., body: Body::Box { lines, more, framed: true, path: "a.rs".into() }, act: None, lay: None };
+        for points in 11..=20 {
+            let _size = Size::of(points).hold();
+            for window in [1., 1.25, 2.] {
+                let scale = window * Size::now().by();
+                let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
+                let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale, window, line: false };
+                let mut marks = Vec::new();
+                let near = Near { lit: false, act: None, code: None, over: false, copied: None };
+                paint_row(&row, 0, &mut Paint { marks: &mut marks, scale }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
+                let ends: Vec<(i32, i32)> = marks.iter().filter_map(|m| if let Mark::Rect { y, height, color: [_, _, _, 0x24], .. } = m { Some((*y, y + i32::from(*height))) } else { None }).collect();
+                assert!(ends.len() == 9 && ends.windows(2).all(|two| two[0].1 == two[1].0), "{points} at {window}: {ends:?}");
+                let signs = marks.iter().filter(|m| matches!(m, Mark::Label { text, width, .. } if (text == "+" || text == "−") && f64::from(*width) >= Style::Mono.wide(text) * scale)).count();
+                assert_eq!(signs, 9, "{points} at {window}");
+            }
+        }
+    }
+
+    /// In a column with little room a turn's line keeps its arrow, and the
+    /// button that copies a step's words stands beside what is at the row's
+    /// end or not at all.
+    #[test]
+    fn nothing_at_the_end_of_a_line_leaves_a_narrow_column_or_stands_on_the_rest() {
+        let row = |width: f64, body: Body| Row { id: "s".into(), part: 0, y: 0., height: 28., x: 0., width, body, act: None, lay: None };
+        let right = vec![("+14".to_owned(), text::Ink::Green), ("−3".to_owned(), text::Ink::Red)];
+        let mut copies = [0, 0];
+        for width in (110..420).step_by(5).map(f64::from) {
+            let step = row(width, Body::Step { icon: Icon::File, ink: text::Ink::Label, verb: "Edited".into(), what: "src/render.rs".into(), right: right.clone(), depth: 0, opens: true, open: false, spins: false, stop: false });
+            let end = feed::step_room(width, "Edited", &right, false).1;
+            let copy = copy_place(&step);
+            assert!(copy.is_none_or(|(left, _)| left + feed::FOOT <= end + 1.), "{width}: {copy:?} before {end}");
+            copies[usize::from(copy.is_some())] += 1;
+            let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
+            let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
+            let mut marks = Vec::new();
+            let near = Near { lit: false, act: None, code: None, over: false, copied: None };
+            let fold = row(width, Body::Fold { label: "Worked for 1 m 12 s · 2 steps".into(), open: false, warn: false });
+            paint_row(&fold, 0, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
+            let arrows: Vec<i32> = marks.iter().filter_map(|m| if let Mark::Icon { x, side, .. } = m { Some(x + i32::from(*side)) } else { None }).collect();
+            assert!(arrows.len() == 1 && f64::from(arrows[0]) <= width, "{width}: {arrows:?}");
+        }
+        assert!(copies.iter().all(|n| *n > 0), "{copies:?}");
     }
 
     /// Answers with letters of more than one byte, marks, tabs and lines that

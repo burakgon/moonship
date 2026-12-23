@@ -2376,7 +2376,7 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
     app.ask("settings appearance");
     // What is wrong in the file, under the row it is about, or at the end.
-    see(&mut app, "setting-says text-size ");
+    see(&mut app, "setting-says terminal-text-size ");
     assert!(app.scene().contains("Line 1: font-size is a size in points from 6 to 72"));
     assert!(app.scene().lines().any(|line| line.starts_with("setting-says end ") && line.contains("Line 2: no setting called")));
     let file = || std::fs::read_to_string(&path).unwrap();

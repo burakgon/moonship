@@ -80,8 +80,10 @@ pub enum Part {
     /// one: menus of the Projects page, with Settings' choices.
     NewAgent,
     NewPlace,
-    /// How wide a chat's column may be.
+    /// How wide a chat's column may be, and how large its text is.
     ChatWidth,
+    ChatSmaller,
+    ChatLarger,
     /// How much of an agent's work a chat shows.
     Steps,
     /// The key that sends in a chat: Return, or Return with ⌘ held.
@@ -237,6 +239,7 @@ enum Row {
     OpenAs,
     AgentUpdates,
     ChatWidth,
+    ChatSize,
     Steps,
     SendWith,
     Return,
@@ -410,7 +413,7 @@ impl Section {
             Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::TalkKey]),
@@ -564,7 +567,7 @@ impl Row {
             Row::Light => "When light",
             Row::Dark => "When dark",
             Row::Font => "Font",
-            Row::Size => "Text size",
+            Row::Size => "Terminal text size",
             Row::Bar => "Bar at the bottom",
             Row::Command => "New Terminals run",
             Row::Folder => "New Terminals open in",
@@ -578,6 +581,7 @@ impl Row {
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
+            Row::ChatSize => "Text size",
             Row::Steps => "Chats show",
             Row::SendWith => "Send with",
             Row::Return => "While an agent works, a message",
@@ -629,6 +633,7 @@ impl Row {
             Row::Dark => "dark theme night oled slate black",
             Row::Font => "font typeface family mono monospaced terminal",
             Row::Size => "size text font zoom bigger smaller larger points",
+            Row::ChatSize => "size chat text font zoom bigger smaller larger points reading messages",
             Row::Bar => "bar bottom status usage quota plans servers footer",
             Row::Command => "shell command program login zsh bash fish startup run",
             Row::Folder => "folder directory start home path cwd",
@@ -693,7 +698,7 @@ impl Row {
             Row::Git(row) => row.line().into(),
             Row::Theme => "System follows the light and dark of the system.".into(),
             Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is a blue-grey dark.".into(),
-            Row::Light | Row::Font | Row::Size | Row::Version => return None,
+            Row::Light | Row::Font | Row::Size | Row::ChatSize | Row::Version => return None,
             Row::Bar => "What each plan has left, running servers and agent updates.".into(),
             Row::Command => "A program with its arguments, such as /bin/zsh -l. Empty runs your login shell.".into(),
             Row::Folder => "The folder of a Terminal that belongs to no workspace.".into(),
@@ -816,6 +821,7 @@ impl Row {
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
             "chat-width" => Row::ChatWidth,
+            "chat-text-size" => Row::ChatSize,
             "chat-steps" => Row::Steps,
             "writer" => Row::Writer,
             "pull-watch" => Row::PullWatch,
@@ -865,6 +871,7 @@ impl Row {
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::ChatWidth => Row::ChatWidth,
+            Part::ChatSmaller | Part::ChatLarger => Row::ChatSize,
             Part::Steps => Row::Steps,
             Part::SendWith => Row::SendWith,
             Part::Return => Row::Return,
@@ -1953,6 +1960,7 @@ impl SettingsScreen {
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
+            Part::ChatSmaller | Part::ChatLarger => settings.chat_text_size.to_string(),
             Part::Section(section) => section.title().into(),
             Part::SendWith => talk::key_named(settings.send_held).into(),
             Part::Return => return_label(settings.return_waits).into(),
@@ -2164,9 +2172,10 @@ impl SettingsScreen {
                         controls.extend([Look::Auto, Look::Light, Look::Dark].into_iter().map(Part::Look).zip(each));
                         track = Some(whole);
                     }
-                    Row::Size => {
+                    Row::Size | Row::ChatSize => {
                         let (less, number, more) = the::stepper_at(right, 0, scale);
-                        controls.extend([(Part::Smaller, less), (Part::Larger, more)]);
+                        let parts = if row == Row::Size { (Part::Smaller, Part::Larger) } else { (Part::ChatSmaller, Part::ChatLarger) };
+                        controls.extend([(parts.0, less), (parts.1, more)]);
                         value = Some(number);
                     }
                     Row::Volume => {
@@ -2404,6 +2413,7 @@ impl SettingsScreen {
                     Row::Dark => vec![Part::Dark],
                     Row::Font => vec![Part::Font],
                     Row::Size => vec![Part::Smaller, Part::Larger],
+                    Row::ChatSize => vec![Part::ChatSmaller, Part::ChatLarger],
                     Row::Bar => vec![Part::Bar],
                     Row::Command => vec![Part::Command],
                     Row::Folder => vec![Part::Folder],
@@ -2672,6 +2682,8 @@ impl SettingsScreen {
                 let by = if part == Part::Larger { 1. } else { -1. };
                 write("font-size", (settings.font_size + by).clamp(6., 72.).to_string())
             }
+            Part::ChatSmaller => write("chat-text-size", settings.chat_text_size.saturating_sub(1).max(*settings::CHAT_TEXT_SIZES.start()).to_string()),
+            Part::ChatLarger => write("chat-text-size", (settings.chat_text_size + 1).min(*settings::CHAT_TEXT_SIZES.end()).to_string()),
             Part::Quieter => write("sound-volume", settings.rings.volume.saturating_sub(10).to_string()),
             Part::Louder => write("sound-volume", settings.rings.volume.saturating_add(10).min(100).to_string()),
             field if field.field() => {
@@ -3176,7 +3188,7 @@ impl SettingsScreen {
         let state = self.state(part, now);
         match part {
             // Drawn with their rows: the theme's segments and the steppers.
-            Part::Look(_) | Part::Smaller | Part::Larger | Part::Quieter | Part::Louder => {}
+            Part::Look(_) | Part::Smaller | Part::Larger | Part::ChatSmaller | Part::ChatLarger | Part::Quieter | Part::Louder => {}
             field if field.field() => {
                 let typing = self.typing.as_ref().filter(|(open, _)| *open == part);
                 let mut text = the::field(p, r, State { focus: typing.is_some() || state.focus, ..state }, theme);
@@ -3315,6 +3327,8 @@ impl SettingsScreen {
                 Part::Updates => "updates".to_owned(),
                 Part::OpenAs => "agents-open-as".to_owned(),
                 Part::ChatWidth => "chat-width".to_owned(),
+                Part::ChatSmaller => "chat-smaller".to_owned(),
+                Part::ChatLarger => "chat-larger".to_owned(),
                 Part::Steps => "chat-steps".to_owned(),
                 Part::PullTell => "pull-tell".to_owned(),
                 Part::Writer => "writer".to_owned(),
@@ -3388,9 +3402,9 @@ impl SettingsScreen {
                 Part::Sends if Self::usable(part, now) => (if now.settings.voice.sends { "on" } else { "off" }).into(),
                 Part::Way(..) if Self::usable(part, now) => (if self.ticked(part, now) { "on" } else { "off" }).into(),
                 Part::Way(..) => format!("off {}", if self.ticked(part, now) { "on" } else { "off" }),
-                // The text size and the loudness are said once, beside
+                // The text sizes and the loudness are said once, beside
                 // the larger.
-                Part::Smaller | Part::Quieter => String::new(),
+                Part::Smaller | Part::ChatSmaller | Part::Quieter => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
                 _ => self.button(part, now),
             };
@@ -3867,7 +3881,7 @@ mod tests {
         // which follows the choice, and Search still finds it by its words.
         let mut settings = Settings::default();
         // What rings is said by its columns' names.
-        let bare = [Row::Light, Row::Font, Row::Size, Row::Version];
+        let bare = [Row::Light, Row::Font, Row::Size, Row::ChatSize, Row::Version];
         for row in every_row().filter(|row| !matches!(row, Row::Ring(_))) {
             assert_eq!(row.line(&settings).is_none(), bare.contains(&row), "{row:?}");
         }

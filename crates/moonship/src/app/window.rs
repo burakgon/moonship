@@ -106,7 +106,7 @@ use super::icons;
 use super::settings_screen::SettingsScreen;
 use super::sounds::Player;
 use super::updater::{self, Stage, Updater};
-use super::glyphs::{Glyphs, Style};
+use super::glyphs::{Glyphs, Size, Style};
 use super::menus::{self, Command};
 use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
@@ -452,6 +452,7 @@ fn open(
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
     super::talk::set_widest(settings.chat_width);
+    super::talk::set_text_size(settings.chat_text_size);
     super::talk::set_send_held(settings.send_held);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar;
@@ -2353,9 +2354,9 @@ impl Viewer {
                         }
                         // Talking took it, where it can be.
                         Command::Talk => {}
-                        Command::Bigger => self.zoom(view, 1.0),
-                        Command::Smaller => self.zoom(view, -1.0),
-                        Command::ActualSize => self.zoom(view, 0.0),
+                        Command::Bigger => self.size_text(view, 1),
+                        Command::Smaller => self.size_text(view, -1),
+                        Command::ActualSize => self.size_text(view, 0),
                         Command::Settings => {}
                     }
                 }
@@ -2810,6 +2811,7 @@ impl Viewer {
             bar.named.shown = settings.sidebar_rows;
         }
         super::talk::set_widest(settings.chat_width);
+        super::talk::set_text_size(settings.chat_text_size);
         super::talk::set_send_held(settings.send_held);
         let updates = settings.agent_updates != self.settings.agent_updates;
         let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
@@ -3983,7 +3985,7 @@ impl Viewer {
         }
         if waiting && !self.connection.disconnected() && let Some(bar) = &self.bar {
             let main = bar.main_area();
-            over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, x: main.x,
+            over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, size: Size::USUAL, x: main.x,
                 y: main.y + main.height / 2, width: main.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
         }
         // The scroll bars out, over their Terminals, in their text's color,
@@ -4299,6 +4301,18 @@ impl Viewer {
         match opened {
             Ok(_) => self.quit(view),
             Err(e) => eprintln!("moonship: the update is installed, but Moonship cannot open anew: {e}; open it again to use it"),
+        }
+    }
+
+    /// Makes the text of what has the keys `by` points bigger, or smaller if
+    /// negative; as the settings have it with 0. A chat has them, or new
+    /// work, whose field is a chat's: then it is that of the window's chats.
+    fn size_text(&mut self, view: View, by: i8) {
+        let chat = self.starting.writing() || self.bar.as_ref().is_some_and(|bar| self.talks.typing(&self.connection, bar));
+        if !chat {
+            self.zoom(view, f64::from(by));
+        } else if super::talk::zoom(by) {
+            view.request_frame();
         }
     }
 

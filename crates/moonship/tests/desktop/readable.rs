@@ -47,7 +47,7 @@ fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     app.ask("settings appearance");
     see(&mut app, "\nsetting-line theme ");
     let scene = app.scene();
-    for bare in ["when-light", "font", "text-size"] {
+    for bare in ["when-light", "font", "terminal-text-size"] {
         assert!(scene.contains(&format!("\nsetting-row {bare} ")) && !scene.contains(&format!("\nsetting-line {bare} ")), "{scene}");
     }
     // A choice says what it does in its open menu, under its name.

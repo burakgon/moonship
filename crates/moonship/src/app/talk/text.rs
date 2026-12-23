@@ -7,7 +7,7 @@ use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, ITALIC, S
 use crate::app::{
     card::{Paint, tint},
     files::syntax,
-    glyphs::Style,
+    glyphs::{Size, Style},
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgb, Theme},
@@ -123,9 +123,12 @@ pub struct Laid {
     pub stub: bool,
 }
 
+/// How wide words are, by style and size.
+type Widths = HashMap<(Style, Size, Box<str>), f64>;
+
 thread_local! {
-    /// How wide words are, by style: measured once each.
-    static WIDTHS: RefCell<HashMap<(Style, Box<str>), f64>> = RefCell::default();
+    /// Measured once each.
+    static WIDTHS: RefCell<Widths> = RefCell::default();
 }
 
 /// How wide `text` is in `style`, in points.
@@ -140,7 +143,7 @@ pub fn wide(style: Style, text: &str) -> f64 {
         if widths.len() > 60_000 {
             widths.clear();
         }
-        *widths.entry((style, text.into())).or_insert_with(|| style.wide(text))
+        *widths.entry((style, Size::now(), text.into())).or_insert_with(|| style.wide(text))
     })
 }
 
@@ -961,6 +964,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                 p.marks.push(Mark::Label {
                     text: shown(&run.text).into(),
                     style: run.style,
+                    size: Size::now(),
                     x: rx,
                     y: ly + h / 2 + px(run.style.font().0 * 0.34),
                     width: (w + px(4.)).max(1) as u16,

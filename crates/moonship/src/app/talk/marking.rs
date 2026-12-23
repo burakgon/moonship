@@ -1129,7 +1129,7 @@ mod tests {
             for width in [366., 420., 639., 640., 680., 900., 1400.] {
                 let room = Rect { x: px(20.), y: px(40.), width: px(width), height: px(600.) };
                 let none = Rect::default();
-                let places = places(&Frame { area: room, room, feed: room, column: room, dock: none, scale, head: none, strip: none, line: false }, (300, 200));
+                let places = places(&Frame { area: room, room, feed: room, column: room, dock: none, scale, window: scale, head: none, strip: none, line: false }, (300, 200));
                 let order: Vec<Rect> = places.tools[..COVER].iter().chain(&places.inks).chain([&places.tools[COVER], &places.undo, &places.redo]).copied().collect();
                 for pair in order.windows(2) {
                     let (a, b) = (pair[0], pair[1]);

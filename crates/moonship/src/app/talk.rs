@@ -30,6 +30,7 @@ pub(crate) mod under;
 mod queue;
 mod sending;
 mod sent;
+mod size;
 pub(crate) mod slash;
 pub(crate) mod takeback;
 pub(super) mod text;
@@ -40,6 +41,7 @@ pub(crate) mod panels;
 pub(super) use sending::{key_named, key_signed, send_held, send_key, send_sign, sends, set_send_held};
 #[cfg(test)]
 pub(super) use sending::ByCommandReturn;
+pub(super) use size::{grown, set_text_size, zoom};
 pub(super) use view::set_widest;
 
 use crate::app::{
@@ -180,9 +182,11 @@ impl Talks {
         bar.panes().iter().filter(|s| bar.chat_of(s.id).is_some() || self.forms.chat(route, bar, s.id))
     }
 
-    /// Where a chat's parts are in its Pane, its foot as high as it needs.
+    /// Where a chat's parts are in its Pane, its foot as high as it needs,
+    /// in a window of `scale`.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
-        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |_| talk.line_height())
+        let (grown, _size) = grown(scale);
+        Frame::of(shown, (scale, grown), |width, room| talk.dock_height(width, grown, room), |_| talk.line_height())
     }
 
     /// The bottom of the head of the chat Pane `id` shows, in pixels,
@@ -561,16 +565,13 @@ impl Talks {
             talk.files = files;
         }
         let frame = Self::frame(talk, &shown, scale);
-        if talk.marking.is_some() && talk.mark_input(view, &frame, event) {
+        if talk.pictured_input(view, &frame, event) {
             let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
             self.wants.append(&mut talk.wants);
             return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
         }
-        if talk.looks() && talk.look_input(view, &frame, event) {
-            let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
-            self.wants.append(&mut talk.wants);
-            return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
-        }
+        let _size = size::held();
+        let scale = frame.scale;
         let mut focus = None;
         let by_control = if cfg!(target_os = "linux") { of_the_menu(event) } else { None };
         match by_control.as_ref().unwrap_or(event) {
@@ -745,7 +746,7 @@ impl Talks {
                 } else if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
                     talk.field().scroll(s.dy, s.precise, field, scale);
                 } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
-                    talk.scroll_card(s.dy * step, f64::from(frame.column.width) / scale, scale);
+                    talk.scroll_card(s.dy * step);
                 } else if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
                     if !talk.pan(&frame, s.x, s.y, dx * step) {
                         return Some(None);
@@ -937,6 +938,7 @@ impl Talks {
         }
         let count = find.count();
         if changed || older.is_some() {
+            let _size = size::held();
             let frame = Self::frame(talk, &shown, scale);
             talk.show_found(&frame);
         }
@@ -1008,7 +1010,8 @@ impl Talks {
                 talk.reading.mark = (s.header.height > 0).then(|| bar.pane_mark(s.id, theme));
                 talk.going.plan = going_on::plan_of(route, bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
-                talk.paint(&frame, p, theme, spin);
+                let _size = size::held();
+                talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
                 talk.older(&frame);
                 if talk.focused {
                     caret = talk.caret;
@@ -1032,7 +1035,8 @@ impl Talks {
                 && talk.open_ask().is_some()
                 && let Some((column, foot)) = talk.cards_place
             {
-                talk.paint_cards(p, theme, column, foot);
+                let (scale, _size) = grown(p.scale);
+                talk.paint_cards(&mut Paint { marks: p.marks, scale }, theme, column, foot);
             }
         }
     }
@@ -1133,6 +1137,7 @@ impl Talks {
                 continue;
             }
             if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route)) {
+                let _size = size::held();
                 let frame = Self::frame(talk, &s, scale);
                 talk.describe(&frame, rows);
             }

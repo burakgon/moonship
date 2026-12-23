@@ -72,7 +72,8 @@ pub struct Asking {
     /// written: the keys are theirs then.
     pub own: Vec<Own>,
     pub writing: bool,
-    /// The row `at` is brought into sight where the card is cut.
+    /// The row `at`, or an approval's command, is brought into sight where
+    /// the card is cut.
     pub reveal: bool,
     /// The answer is on its way, or was taken.
     pub told: bool,
@@ -198,7 +199,7 @@ impl Approval {
         let partial = if ask.str("partial").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("partial")), Style::Entry, inner) };
         let rows = allow_rows(ask, inner);
         let names = choices_of(ask);
-        let lines = |n: &usize| names.get(*n).map_or(1, |(_, name, main, no)| if *main || *no { 1 } else { name_lines(name, inner).len() });
+        let lines = |n: &usize| names.get(*n).map_or(1, |(_, name, _, no)| name_lines(&if *no { no_name(ask, name) } else { name.clone() }, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
         Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff, why, rows, tall }
     }
@@ -209,12 +210,14 @@ impl Approval {
         self.code.len().min(CODE_MOST).min(room.map_or(usize::MAX, |r| r.max(CODE_LEAST)))
     }
 
+    /// How far down the card its command's box begins, in points.
+    fn code_at(&self) -> f64 {
+        15. + 20. * self.title.len() as f64 + if self.under.is_empty() { 0. } else { 2. + 18. * self.under.len() as f64 } + 11.
+    }
+
     /// How high it is with `shown` rows of its command in sight, in points.
     pub fn height(&self, shown: usize) -> f64 {
-        let mut h = 15. + 20. * self.title.len() as f64;
-        if !self.under.is_empty() {
-            h += 2. + 18. * self.under.len() as f64;
-        }
+        let mut h = self.code_at() - 11.;
         if !self.code.is_empty() {
             h += 11. + 20. + ROW * shown as f64;
             if shown < self.code.len() || self.cut {
@@ -298,6 +301,7 @@ impl Talk {
         }
         let (now, guarded, next) = self.coming();
         let before = !self.composer.empty() || self.saying;
+        self.card_scroll = 0.;
         self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
     }
 
@@ -384,18 +388,21 @@ impl Talk {
         self.open_ask().filter(|a| a.str("of") == "allow").map(|ask| Approval::of(ask, width))
     }
 
-    /// Scrolls the card: an approval's command in its box, or the inside of
-    /// a question cut in a low window.
-    pub fn scroll_card(&mut self, dy: f64, width: f64, scale: f64) {
-        if self.open_ask().is_some_and(|a| a.str("of") == "allow") {
-            if let Some(a) = &mut self.asking {
-                let most = a.code_rows.saturating_sub(a.code_shown) as f64;
-                a.code_top = (a.code_top - dy / ROW).clamp(0., most);
+    /// Scrolls the card: an approval's command in its box, or what is cut of
+    /// a card in a low window, an approval's once its command is at its end.
+    pub fn scroll_card(&mut self, dy: f64) {
+        if self.open_ask().is_some_and(|a| a.str("of") == "allow")
+            && let Some(a) = &mut self.asking
+        {
+            let most = a.code_rows.saturating_sub(a.code_shown) as f64;
+            let to = (a.code_top - dy / ROW).clamp(0., most);
+            if to != a.code_top {
+                a.code_top = to;
+                return;
             }
-            return;
         }
         let Some(cap) = self.card_cap.get() else { return };
-        let most = (self.card_natural(width, scale) - cap).max(0.);
+        let most = (self.card_full - cap).max(0.);
         self.card_scroll = (self.card_scroll - dy).clamp(0., most);
     }
 
@@ -405,6 +412,7 @@ impl Talk {
         let Some(a) = self.asking.as_mut().filter(|a| !a.seen_end) else { return false };
         let most = a.code_rows.saturating_sub(a.code_shown) as f64;
         a.code_top = (a.code_top.floor() + a.code_shown.max(1) as f64).min(most);
+        a.reveal = true;
         true
     }
 
@@ -627,7 +635,8 @@ impl Talk {
         if let Some(ask) = self.open_ask().cloned() {
             let allow = ask.str("of") == "allow";
             let natural = card_height(&ask, self.asking.as_ref(), width, scale, self.code_room.get());
-            let cap = self.card_cap.get().filter(|c| *c < natural && !allow);
+            self.card_full = natural;
+            let cap = self.card_cap.get().filter(|c| *c < natural);
             let h = px(cap.unwrap_or(natural));
             let card = Rect { x: column.x, y: y - px(8.) - h, width: column.width, height: h };
             self.card_rect = Some(card);
@@ -638,6 +647,21 @@ impl Talk {
             let ring = px(0.5).max(1);
             p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18.5, if dark { c.edge } else { [0, 0, 0, 0x12] });
             p.fill(card, 18., face);
+            // An approval that is cut scrolls whole, its command in sight at
+            // first; of a question the title and the buttons stay.
+            let approval = allow.then(|| Approval::of(&ask, width));
+            let cut = approval.as_ref().zip(cap).map(|(a, cap)| {
+                if self.asking.as_mut().is_some_and(|state| std::mem::take(&mut state.reveal)) {
+                    self.card_scroll = a.code_at() - 12.;
+                }
+                self.card_scroll = self.card_scroll.clamp(0., natural - cap);
+                (natural - cap, Rect { x: card.x + px(8.), y: card.y + px(8.), width: card.width - px(16.), height: card.height - px(16.) })
+            });
+            let card = if cut.is_some() { Rect { y: card.y - px(self.card_scroll), height: px(natural), ..card } } else { card };
+            let cut_to = cut.map(|(_, sight)| sight);
+            if cut.is_some() {
+                p.marks.push(Mark::Clip(cut_to));
+            }
             let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
             let questions = ask.j.arr("questions");
             let (code_top, at) = self.asking.as_ref().map_or((0., 0), |a| (a.code_top, a.question));
@@ -645,8 +669,7 @@ impl Talk {
             let guard = self.held_back();
             let line = |k: usize, h: f64| Rect { x: inner.x + px(26.), y: inner.y + px(h * k as f64), width: inner.width - px(26.), height: px(h) };
             p.sized(Rect { width: px(17.), height: px(20.), ..inner }, Icon::Question, 17., c.status[2]);
-            if allow {
-                let a = Approval::of(&ask, width);
+            if let Some(a) = approval {
                 // Cut and fetched whole, it is all there is to see.
                 let for_good = a.cut && self.whole_got.as_deref() == Some(ask.id.as_str());
                 let coming = a.cut && !for_good;
@@ -654,10 +677,12 @@ impl Talk {
                 let rows = a.code.len();
                 let most = rows.saturating_sub(shown) as f64;
                 let top = code_top.clamp(0., most);
+                let seen = |r: Rect| cut_to.map_or(r, |sight| meet(r, sight));
+                let code = Rect { x: inner.x, y: card.y + px(a.code_at() + 10.), width: inner.width, height: px(ROW * shown as f64) };
                 if let Some(state) = &mut self.asking {
                     (state.code_top, state.code_rows, state.code_shown) = (top, rows, shown);
                     // What came cut has no end to see until it is whole.
-                    state.seen_end |= top + 0.01 >= most && !coming;
+                    state.seen_end |= top + 0.01 >= most && !coming && seen(code).height == code.height;
                 }
                 for (k, words) in a.title.iter().enumerate() {
                     p.text(line(k, 20.), words, Style::Strong, Align::Start, c.label);
@@ -678,10 +703,12 @@ impl Talk {
                     let pre = Rect { x: inner.x, y: at + px(11.), width: inner.width, height: px(20. + ROW * shown as f64) };
                     p.fill(pre, 10., tint(c.label, 0x0f));
                     let sight = Rect { x: pre.x, y: pre.y + px(10.), width: pre.width, height: px(ROW * shown as f64) };
-                    p.marks.push(Mark::Clip(Some(sight)));
+                    p.marks.push(Mark::Clip(Some(seen(sight))));
                     let first = top.floor() as usize;
                     for k in first..(first + shown + 1).min(rows) {
-                        let r = Rect { x: pre.x + px(12.), y: sight.y + px(ROW * (k as f64 - top)), width: pre.width - px(24.), height: px(ROW) };
+                        // Down to where the next begins, whatever the size.
+                        let from = px(ROW * (k as f64 - top));
+                        let r = Rect { x: pre.x + px(12.), y: sight.y + from, width: pre.width - px(24.), height: px(ROW * (k as f64 + 1. - top)) - from };
                         match a.diff.get(k) {
                             Some((number, sign, pieces)) => {
                                 // A row of an edit: its ground green or red,
@@ -702,7 +729,7 @@ impl Talk {
                             None => text::paint_pieces(p, t, &text::named_pieces(&a.code[k]), Style::Diff, r),
                         }
                     }
-                    p.marks.push(Mark::Clip(None));
+                    p.marks.push(Mark::Clip(cut_to));
                     if shown < rows {
                         // In the colour of the box's own ground.
                         let face = super::view::composer_face(t);
@@ -754,11 +781,19 @@ impl Talk {
                         let b = Rect { x, width: w, ..row };
                         // It has no key while that sends what is written: the
                         // button keeps its place, and says nothing untrue.
-                        let key = if self.allow_key_sends() { "" } else { key };
+                        // Nor where there is no room for more than its name.
+                        let key = if self.allow_key_sends() || button_width(&name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
                         button(p, t, b, &name, key, if main { Kind::Main } else { Kind::Plain }, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
-                        hits.push((Pick::Choice(id), b));
+                        let pressed = seen(b);
+                        if pressed.height > 0 {
+                            hits.push((Pick::Choice(id), pressed));
+                        }
                         x = b.x + b.width + px(7.);
                     }
+                }
+                if let Some((most, sight)) = cut {
+                    p.marks.push(Mark::Clip(None));
+                    fade_edges(p, sight, self.card_scroll, most, face);
                 }
             } else if let Some(q) = question {
                 self.paint_question(p, t, &ask, &q, card, natural, &mut hits);
@@ -797,7 +832,7 @@ impl Talk {
             let _ = writeln!(out, "talk-code {} 0 0 0 0 rows {} shown {shown} top {} seen {seen} title {} | {}", ask.id, a.code.len(), top.round(), a.title.join("⏎"), a.code.join("⏎"));
         }
         if let Some(r) = self.card_rect {
-            let cut = self.card_cap.get().map_or(0., |cap| self.card_full.get() - cap);
+            let cut = self.card_cap.get().map_or(0., |cap| self.card_full - cap);
             let _ = writeln!(out, "talk-card card {} {} {} {} cut {} scrolled {}", r.x, r.y, r.width, r.height, cut.round(), self.card_scroll.round());
         }
         for (pick, r) in &self.card_hits {
@@ -851,8 +886,8 @@ pub(super) fn choices_of(ask: &super::model::Item) -> Vec<(String, String, bool,
 }
 
 /// An approval's buttons in rows, `width` points wide: on one row while
-/// they go on it; else the main one and the "no" first, and the others on
-/// rows under them.
+/// they go on it; else the main one and the "no" first, each on a row of
+/// its own where they do not go on one, and the others on rows under them.
 fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
     let choices = choices_of(ask);
     let wide = |n: usize| {
@@ -865,7 +900,8 @@ fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
     if all <= width {
         return vec![(0..choices.len()).collect()];
     }
-    let mut rows = vec![ends];
+    let both = ends.iter().map(|n| wide(*n)).sum::<f64>() + 7. * ends.len().saturating_sub(1) as f64;
+    let mut rows = if both <= width { vec![ends] } else { ends.into_iter().map(|n| vec![n]).collect() };
     let mut row: Vec<usize> = vec![];
     let mut used = 0.;
     for n in others {
@@ -972,6 +1008,18 @@ pub(super) mod tests {
         assert_eq!(narrow.height(2) - one.height(2), 34.);
         let drawn = Approval::of(&ask(r#","drawn":true"#), 420.);
         assert_eq!(drawn.code, ["mkdir -p notes &&", " ls"]);
+        // In a column too narrow for them side by side the yes and the no
+        // are each on a row, and nothing of a row goes past its end.
+        assert_eq!(Approval::of(&ask(""), 191.).rows, [[0], [2], [1]]);
+        for width in (120..700).step_by(7).map(f64::from) {
+            let card = Approval::of(&ask(""), width);
+            let named = ["Allow", "", "Don’t Allow…"];
+            for row in card.rows.iter().filter(|row| row.len() > 1) {
+                let used: f64 = row.iter().filter(|n| **n != 1).map(|n| button_width(named[*n], if *n == 0 { ALLOW_KEY } else { "" }, *n == 0) + 7.).sum();
+                assert!(used - 7. <= width - 32., "{width}: {row:?}");
+            }
+            assert_eq!(card.rows.iter().flatten().count(), 3, "{width}");
+        }
     }
 
     /// A chat that hears its program's lines as a window does. A `Waker` can
@@ -1046,7 +1094,7 @@ pub(super) mod tests {
             assert!(talk.question_key(&down, 1.));
             let then = lines(&mut talk);
             assert!(!then.contains(&first[0]) && then.len() >= first.len(), "{then:?}");
-            talk.scroll_card(-9000., 700., 1.);
+            talk.scroll_card(-9000.);
             assert!(lines(&mut talk).last().unwrap().starts_with("Line 30 "));
         }
 
@@ -1348,6 +1396,56 @@ pub(super) mod tests {
                 assert_eq!(asked("", "Only the cache", 0), if held { left("Only the cache") } else { no }, "{held}");
                 assert_eq!(asked("Then the tests", "", 0), if held { left("Then the tests") } else { waits }, "{held}");
                 assert!(asked("", "", 0).1.is_none(), "{held}");
+            }
+        }
+
+        /// Where the chat is too low for an approval its card is cut to the
+        /// room and scrolls: what it asks about is in sight first and the
+        /// answers under it, and nothing is allowed before the end of the
+        /// command was in sight. The next card begins at its top again.
+        #[test]
+        fn an_approval_higher_than_its_chat_is_cut_to_it_and_scrolls() {
+            let card = |title: &str| approval("cargo bench --bench frames -- --baseline before --then after").replace("Run this?", title).replace(r#""code""#, r#""why":"To compare the frames before and after, in every Pane that stands open.","code""#);
+            let drawn = |talk: &mut Talk, room: f64| {
+                let dock = talk.dock_height(160., 1., room);
+                let column = Rect { x: 0, y: 0, width: 160, height: 1000 };
+                let (hits, _) = talk.paint_cards(&mut Paint { marks: &mut vec![], scale: 1. }, &crate::app::theme::DARK, column, 1000);
+                let at = talk.card_rect.expect("a card");
+                assert!(hits.iter().all(|(_, r)| r.y > at.y && r.y + r.height < at.y + at.height), "{hits:?} in {at:?}");
+                (dock <= room, at.height, hits.len())
+            };
+            for (title, low) in [("Run this?", 330.), ("Run this?", 230.), ("Run this in a folder that is not the one of this work, and is of another?", 260.)] {
+                let mut talk = chat();
+                hears(&mut talk, &tells("a", &card(title), "open"));
+                talk.follow_ask();
+                let (fits, whole, answers) = drawn(&mut talk, 900.);
+                assert!(fits && answers == 2, "{title}");
+                talk.asking.as_mut().unwrap().seen_end = false;
+                let (fits, cut, answers) = drawn(&mut talk, low);
+                assert!(fits && cut < whole && answers < 2, "{title} {low}: {cut} of {whole}, {answers}");
+                // The key brings the rest of the command into sight, wherever
+                // the card was scrolled to, and allows only then.
+                let mut presses = 0;
+                while talk.asked.iter().all(|(_, request)| request.str("do") != Some("answer")) {
+                    talk.asking.as_mut().unwrap().drawn = true;
+                    let seen = talk.asking.as_ref().unwrap().seen_end;
+                    talk.card_key(&sending::pressed(RETURN, HELD), 1.);
+                    assert_eq!(talk.asked.iter().any(|(_, request)| request.str("do") == Some("answer")), seen, "{title} {low}");
+                    drawn(&mut talk, low);
+                    presses += 1;
+                    assert!(presses < 9, "{title} {low}");
+                }
+                assert!(presses > 1, "{title} {low}");
+                // The wheel goes down to the answers.
+                for _ in 0..9 {
+                    talk.scroll_card(-60.);
+                }
+                let (fits, _, answers) = drawn(&mut talk, low);
+                assert!(fits && answers > 0 && talk.card_scroll > 0., "{title} {low}");
+                hears(&mut talk, &tells("a", &card(title), "answered"));
+                hears(&mut talk, &tells("b", &card("Run that?"), "open"));
+                talk.follow_ask();
+                assert_eq!(talk.card_scroll, 0.);
             }
         }
 

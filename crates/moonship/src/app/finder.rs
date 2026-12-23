@@ -2019,8 +2019,10 @@ mod tests {
             let finder = finder(typed);
             finder.rows.iter().filter_map(|row| if let Row::Setting(at) = row { Some(finder.settings[*at].name.clone()) } else { None }).collect::<Vec<_>>()
         };
-        assert_eq!(settings("font size"), ["Text size"]);
-        assert_eq!(settings("font")[..2], ["Font", "Text size"]);
+        assert_eq!(settings("font size"), ["Terminal text size"]);
+        assert_eq!(settings("font")[..2], ["Font", "Terminal text size"]);
+        // The chats' has the shorter name, which both hold.
+        assert_eq!(settings("text size"), ["Text size", "Terminal text size"]);
         assert!(settings("agents open as").contains(&"Agents open as".to_owned()));
         // Its command has its keys: the setting is not shown twice.
         assert!(!settings("keyboard shortcuts").contains(&"Keyboard shortcuts".to_owned()) && names(&finder("keyboard shortcuts")).contains(&"Keyboard Shortcuts…".to_owned()));

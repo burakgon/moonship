@@ -135,9 +135,16 @@ impl Talk {
         })
     }
 
+    /// A picture marked up, or one shown large, takes an event. Whether one
+    /// did.
+    pub fn pictured_input(&mut self, view: View, frame: &Frame, event: &Event) -> bool {
+        let (frame, _size) = &frame.usual();
+        self.marking.is_some() && self.mark_input(view, frame, event) || self.looks() && self.look_input(view, frame, event)
+    }
+
     /// What the person does while one is shown large: whether it was for
     /// the picture.
-    pub fn look_input(&mut self, view: View, frame: &Frame, event: &Event) -> bool {
+    fn look_input(&mut self, view: View, frame: &Frame, event: &Event) -> bool {
         match event {
             Event::Mouse(m) => {
                 let spot = self.spot(frame, m.x, m.y);

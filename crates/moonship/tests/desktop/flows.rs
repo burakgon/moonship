@@ -87,6 +87,8 @@ mod usage_card;
 mod talking;
 #[path = "temp.rs"]
 mod temp;
+#[path = "text_size.rs"]
+mod text_size;
 #[path = "upkeep.rs"]
 mod upkeep;
 #[path = "versions.rs"]

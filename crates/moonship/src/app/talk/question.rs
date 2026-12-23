@@ -479,7 +479,7 @@ impl Talk {
             // With nothing to choose from, through a question that is cut.
             UP | DOWN if choices == 0 => {
                 if !back {
-                    self.scroll_card(if key.code == UP { 40. } else { -40. }, self.card_width.get(), scale);
+                    self.scroll_card(if key.code == UP { 40. } else { -40. });
                 }
             }
             UP | DOWN if rows > 0 => {
