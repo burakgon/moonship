@@ -244,8 +244,14 @@ fn a_sub_agent_of_antigravity_works_past_the_turn_until_its_own_conversation_say
     assert!(types.contains(r#""agents":[]"#) && types.contains(r#""new":false"#) && !types.contains("untold"), "{types}");
     let mut ended = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     // That it ended and that the agent heard of it are told side by side.
-    let quiet = |line: &String| line.contains(r#""state":{"#) && line.contains(r#""phase":"quiet""#) && !line.contains(r#""background""#);
-    while !(ended.last().is_some_and(quiet) && ended.iter().any(|l| l.contains("The sub-agent is done."))) {
+    // The turn in which it heard may begin and end at once, and then no
+    // state is told of it: it was quiet before and is after.
+    let quiet = |line: &String| line.contains(r#""phase":"quiet""#) && !line.contains(r#""background""#);
+    let rests = |lines: &[String]| {
+        let last = |word: &str| lines.iter().rfind(|l| l.contains(word));
+        last(r#""state":{"#).is_some_and(quiet) && last(r#""kind":"turn""#).is_some_and(|l| l.contains(r#""end":"done""#))
+    };
+    while !(rests(&ended) && ended.iter().any(|l| l.contains("The sub-agent is done."))) {
         ended.push(client.line());
     }
     let ended = ended.join("\n");
