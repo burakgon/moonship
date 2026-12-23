@@ -98,7 +98,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
             // What the list shows of a project: this computer's Core tells
             // every window and phone to read it again. One of before knows
             // no such word, and they read it when something else changes.
-            if matches!(rest, ["name" | "color" | "mark" | "pinned" | "archived", _]) {
+            if matches!(rest, ["name" | "color" | "mark" | "pinned" | "archived" | "ports", _]) {
                 let _ = super::exchange(stream, false, &["list-changed"]);
             }
         }),

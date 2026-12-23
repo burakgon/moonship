@@ -23,7 +23,7 @@ fn listed(list: &str) -> String {
 /// The groups as a list tells them: `Work/blue: Orbit Atlas; …`.
 fn grouped(list: &str) -> String {
     let (_, groups) = list.split_once(r#""projectOrder":true,"groups":["#).unwrap_or_else(|| panic!("{list}"));
-    let (groups, _) = groups.split_once(r#"],"tempProjects":"#).unwrap();
+    let (groups, _) = groups.split_once(r#"],""#).unwrap();
     let group = |one: &str| {
         let folders = one.split_once(r#""projects":["#).unwrap().1.split_once(']').unwrap().0;
         let names: Vec<_> = folders.split(',').map(|folder| folder.trim_matches('"').rsplit('/').next().unwrap()).collect();

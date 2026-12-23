@@ -1426,6 +1426,28 @@ fn made_with(root: &str, branch: &str, folder: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The order of the list and the ports of its folders are told beside
+    /// each other: neither is taken for the other.
+    #[test]
+    fn the_order_and_the_ports_of_a_list_are_told_together() {
+        let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
+        let group = || Told { id: "g".repeat(32), name: "Work".into(), color: "blue".into(), projects: vec!["/work/orbit".into()] };
+        for (order, ports) in [(true, true), (true, false), (false, true), (false, false)] {
+            let told = Snapshot {
+                rows: vec![row('a', "/work/orbit"), row('b', "/work/orbit-status")],
+                titles: true,
+                temps: true,
+                arranged: order.then(|| Arranged { added: vec![1, 0], groups: vec![group()] }),
+                tens: ports.then(|| [("/work/orbit-status".to_owned(), 21_340)].into()),
+            };
+            let mut w = Writer::default();
+            w.tag(1);
+            told.write(&mut w);
+            let bytes = w.finish();
+            assert!(Snapshot::read(&mut Reader(&bytes[5..])).unwrap() == told, "order {order}, ports {ports}");
+        }
+    }
+
     /// A list from a later version, with a section this one does not know
     /// before and after the temp projects, reads as the rest of it says.
     #[test]
