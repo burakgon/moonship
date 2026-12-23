@@ -28,6 +28,7 @@ mod show;
 /// Why a message was not sent, as it is shown (0.29).
 pub use show::refusal;
 mod talk;
+mod telling;
 pub mod checkpoint;
 mod turns;
 mod kept;

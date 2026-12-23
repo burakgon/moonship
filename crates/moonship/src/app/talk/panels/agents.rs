@@ -1,8 +1,9 @@
 //! Sub-agents (`/agents`): those at work now, as the chip on the line above
-//! the field counts them (0.30); then their types, those Claude Code may
-//! hand work to here, the project's, the person's and its own, each with
-//! what it is for and its model; opened to change, named in the field to
-//! use, and a new one made in the project from a beginning to fill in.
+//! the field counts them (0.30), or that the agent does not say which are;
+//! then their types, those the agent may hand work to here, the project's,
+//! the person's and its own, each with what it is for and its model; opened
+//! to change, named in the field to use, and a new one made in the project
+//! from a beginning to fill in, where it is known where one goes.
 
 use super::super::model::Conversation;
 use super::super::panel::Do;
@@ -13,6 +14,8 @@ use crate::app::icons::Icon;
 use crate::chat::js::J;
 
 pub struct Agents {
+    /// The agent by its name.
+    agent: String,
     place: Place,
     told: Option<J>,
     /// Those at work now: what each does.
@@ -20,8 +23,8 @@ pub struct Agents {
 }
 
 impl Agents {
-    pub fn new(place: Place) -> Agents {
-        Agents { place, told: None, working: vec![] }
+    pub fn new(agent: &str, place: Place) -> Agents {
+        Agents { agent: agent.to_owned(), place, told: None, working: vec![] }
     }
 }
 
@@ -65,6 +68,8 @@ impl Kind for Agents {
             for what in &self.working {
                 lines.push(Line::Row(Row { icon: Some(Icon::Agent), dot: Some(Tone::Working), title: what.clone(), ..Row::default() }));
             }
+        } else if told.flag("untold") {
+            lines.push(Line::Say(format!("{} does not say which helpers work now.", self.agent), Tone::Quiet, vec![]));
         }
         lines.push(Line::Heading("Types".into()));
         if all.is_empty() {
@@ -91,9 +96,11 @@ impl Kind for Agents {
             }
             lines.push(Line::Row(Row { icon: Some(Icon::Agent), title: name.to_owned(), note: link.map_or_else(|| agent.str("shown").unwrap_or_default().to_owned(), |link| format!("{} · {link}", agent.str("shown").unwrap_or_default())), under, value: agent.str("model").unwrap_or_default().to_owned(), buttons, press: path.map(|p| format!("open:{p}")), ..Row::default() }));
         }
-        let folder = told.str("folder").unwrap_or(".claude/agents");
-        let shown = folder.strip_prefix(&format!("{}/", self.place.folder)).unwrap_or(folder);
-        lines.push(Line::Say(format!("A new one is a file in {shown}: its name, when to use it, its tools, then what it is."), Tone::Quiet, vec![button("New Sub-agent", "new")]));
+        if told.get("new") != Some(&J::Bool(false)) {
+            let folder = told.str("folder").unwrap_or(".claude/agents");
+            let shown = folder.strip_prefix(&format!("{}/", self.place.folder)).unwrap_or(folder);
+            lines.push(Line::Say(format!("A new one is a file in {shown}: its name, when to use it, its tools, then what it is."), Tone::Quiet, vec![button("New Sub-agent", "new")]));
+        }
         lines
     }
 
@@ -122,7 +129,7 @@ mod tests {
 
     #[test]
     fn those_at_work_go_from_an_open_list_as_they_end() {
-        let mut agents = Agents::new(Place::default());
+        let mut agents = Agents::new("Codex", Place::default());
         agents.took(&J::obj().with("agents", J::Arr(vec![])));
         let mut conv = Conversation::default();
         let told = |conv: &mut Conversation, n: u32, state: &str| {
@@ -135,5 +142,31 @@ mod tests {
         told(&mut conv, 2, "done");
         agents.follows(&conv);
         assert!(!working(&agents) && !agents.lines().iter().any(|line| matches!(line, Line::Heading(words) if words == "Working now")));
+    }
+
+    #[test]
+    fn what_the_agent_does_not_say_and_what_is_not_known_is_said_and_not_made_up() {
+        let mut agents = Agents::new("OpenCode", Place { folder: "/orbit".into(), remote: false });
+        let words = |agents: &Agents| -> Vec<String> {
+            let words = |line: &Line| match line {
+                Line::Heading(words) => words.clone(),
+                Line::Say(words, _, buttons) => format!("{words}{}", buttons.iter().map(|b| format!(" [{}]", b.label)).collect::<String>()),
+                Line::Row(row) => row.title.clone(),
+                _ => String::new(),
+            };
+            agents.lines().iter().map(words).collect()
+        };
+        let none = "No sub-agent types are set up for this folder yet.";
+        agents.took(&J::parse(r#"{"agents":[],"folder":"/orbit/.opencode/agents","untold":true}"#).unwrap());
+        assert_eq!(words(&agents), ["OpenCode does not say which helpers work now.", "Types", none, "A new one is a file in .opencode/agents: its name, when to use it, its tools, then what it is. [New Sub-agent]"]);
+        // One that is seen at work is no longer a thing it does not say.
+        let mut conv = Conversation::default();
+        conv.apply(&J::parse(r#"{"n":1,"set":[{"id":"a","kind":"step","verb":"agent","title":"Asking a sub-agent","what":"Survey the tests","state":"doing"}]}"#).unwrap());
+        agents.follows(&conv);
+        assert_eq!(words(&agents)[..3], ["Working now", "Survey the tests", "Types"]);
+        // Where it is not known where a new one goes, none is offered.
+        let mut agents = Agents::new("Antigravity", Place::default());
+        agents.took(&J::parse(r#"{"agents":[],"folder":"/orbit/.agents/agents","new":false}"#).unwrap());
+        assert_eq!(words(&agents), ["Types", none]);
     }
 }

@@ -7,6 +7,8 @@
 use super::js::J;
 use std::path::{Path, PathBuf};
 
+pub mod types;
+
 /// How much of a file is read at most: a memory file or a rule list is
 /// small, and a larger one is not read for a panel.
 const MOST: u64 = 2 << 20;
@@ -394,23 +396,50 @@ fn change_file(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf], ch
 }
 
 /// The front matter of a Markdown file: `name: value` lines between the
-/// first two `---`, and what follows.
+/// first two `---`, and what follows. A value that goes on under its name,
+/// as a list or as words over more lines, is told on one line.
 fn front(text: &str) -> (Vec<(String, String)>, &str) {
     let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else { return (Vec::new(), text) };
     let Some(end) = rest.find("\n---") else { return (Vec::new(), text) };
-    let fields = rest[..end]
-        .lines()
-        .filter_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            if name.starts_with([' ', '\t']) {
-                return None;
+    let mut fields: Vec<(String, String)> = Vec::new();
+    // Whether the value of the last name is words, or may be a list yet.
+    let mut words = false;
+    for line in rest[..end].lines() {
+        let under = line.trim_start();
+        let item = under.strip_prefix("- ");
+        if under.len() < line.len() || item.is_some() {
+            let Some((_, value)) = fields.last_mut() else { continue };
+            let more = match item {
+                Some(item) if !words => plain(item),
+                // Names under a name are neither.
+                None if !words && under.split_once(':').is_some_and(|(name, _)| !name.contains(' ')) => continue,
+                _ => under.trim_end().to_owned(),
+            };
+            if !more.is_empty() {
+                let apart = if value.is_empty() { "" } else if item.is_some() && !words { ", " } else { " " };
+                // A quote that ends on this line is the value's.
+                *value = plain(&format!("{value}{apart}{more}"));
             }
-            let value = value.trim().trim_matches('"').trim_matches('\'').to_owned();
-            Some((name.trim().to_owned(), value))
-        })
-        .collect();
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else { continue };
+        let value = value.trim();
+        words = !value.is_empty();
+        let value = match value.strip_prefix('[').and_then(|list| list.strip_suffix(']')) {
+            Some(list) => list.split(',').map(plain).filter(|one| !one.is_empty()).collect::<Vec<_>>().join(", "),
+            // How the words below are to be broken.
+            None if value.starts_with(['|', '>']) => String::new(),
+            None => plain(value),
+        };
+        fields.push((name.trim().to_owned(), value));
+    }
     let body = rest.get(end + 4..).unwrap_or_default();
     (fields, body.trim_start_matches(['-', '\r', '\n']))
+}
+
+/// A value without the quotes around it.
+fn plain(value: &str) -> String {
+    value.trim().trim_matches('"').trim_matches('\'').to_owned()
 }
 
 fn field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -422,86 +451,6 @@ fn field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
 fn about(fields: &[(String, String)], body: &str) -> String {
     let line = field(fields, "description").map(str::to_owned).unwrap_or_else(|| body.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or_default().to_owned());
     line.chars().take(200).collect()
-}
-
-/// The sub-agents Claude Code is given for `folder`: the project's, then
-/// the person's, each by its name with what it is for, its model and
-/// file. `told` are those its program listed itself (built in and of
-/// plugins), added where no file has the name.
-pub fn agents(agent: &str, folder: &str, homes: &Homes, told: &[J]) -> Result<J, String> {
-    if agent != "claude" {
-        return Err("This agent defines no sub-agents Moonship knows.".into());
-    }
-    let folder_path = Path::new(folder);
-    let mut rows: Vec<J> = Vec::new();
-    let mut places = vec![(folder_path.join(".claude/agents"), "project")];
-    if let Some(top) = repository(folder_path).filter(|top| top != folder_path) {
-        places.push((top.join(".claude/agents"), "project"));
-    }
-    if let Some(own) = &homes.claude {
-        places.push((own.join("agents"), "user"));
-    }
-    for (dir, kind) in places {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
-        paths.sort();
-        for path in paths.into_iter().take(FILES) {
-            let Some(text) = read(&path) else { continue };
-            let (fields, body) = front(&text);
-            let name = field(&fields, "name").map(str::to_owned).or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_owned)).unwrap_or_default();
-            if name.is_empty() || rows.iter().any(|r| r.str("name") == Some(&name)) {
-                continue;
-            }
-            let mut row = J::obj().with("name", name).with("about", about(&fields, body)).with("kind", kind).with("path", path.display().to_string()).with("shown", shown(&path, folder_path));
-            if let Some(model) = field(&fields, "model") {
-                row.set("model", model);
-            }
-            if let Some(tools) = field(&fields, "tools") {
-                row.set("tools", tools);
-            }
-            if let Some(to) = leads_out(&path) {
-                row.set("link", to);
-            }
-            rows.push(row);
-        }
-    }
-    for listed in told {
-        let Some(name) = listed.str("name").filter(|n| !n.is_empty()) else { continue };
-        if rows.iter().any(|r| r.str("name") == Some(name)) {
-            continue;
-        }
-        let mut row = J::obj().with("name", name).with("about", listed.str("description").unwrap_or_default().chars().take(200).collect::<String>()).with("kind", "built-in");
-        if let Some(model) = listed.str("model") {
-            row.set("model", model);
-        }
-        rows.push(row);
-    }
-    let new = folder_path.join(".claude/agents");
-    Ok(J::obj().with("agents", J::Arr(rows)).with("folder", new.display().to_string()))
-}
-
-/// Makes a new sub-agent's file in the project, from a beginning a person
-/// fills in, under a name no other file has: its path.
-pub fn new_agent(agent: &str, folder: &str) -> Result<J, String> {
-    if agent != "claude" {
-        return Err("This agent defines no sub-agents Moonship knows.".into());
-    }
-    let dir = Path::new(folder).join(".claude/agents");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
-    let (name, path) = (1..100)
-        .map(|n| if n == 1 { "new-agent".to_owned() } else { format!("new-agent-{n}") })
-        .map(|name| {
-            let path = dir.join(format!("{name}.md"));
-            (name, path)
-        })
-        .find(|(_, path)| !path.exists())
-        .ok_or("There are too many new sub-agents already.")?;
-    let text = format!("---\nname: {name}\ndescription: When Claude Code should hand work to this agent, in one line.\ntools: Read, Grep, Glob, Bash\n---\n\nWhat this agent is, what it does and how it answers.\n");
-    // Never over a file: made only where none is.
-    use std::io::Write as _;
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| format!("Could not make {}: {e}", path.display()))?;
-    out.write_all(text.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    Ok(J::obj().with("path", path.display().to_string()).with("name", name))
 }
 
 /// Where Claude Code keeps rules of what it may do, for `folder`, in the

@@ -30,7 +30,7 @@ use desktop::window::{Key, modifiers};
 /// can.
 pub const PARITY: &[Slash] = &[
     Slash { name: "/status", about: "Version, account, model, folder and what is left", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
-    Slash { name: "/context", about: "What fills the conversation's room, by kind", hint: "", agents: &[], offered: |f| f.can("context"), run: Run::Chat(|talk, _| open(talk, CONTEXT)) },
+    Slash { name: "/context", about: "How full the conversation is, and what fills it where the agent says", hint: "", agents: &[], offered: |f| offered(f, CONTEXT), run: Run::Chat(|talk, _| open(talk, CONTEXT)) },
     Slash { name: "/mcp", about: "MCP servers, their tools, and signing in", hint: "", agents: &[], offered: |f| f.can("mcp"), run: Run::Chat(|talk, _| open(talk, MCP)) },
     Slash { name: "/memory", about: "Instructions: the files it reads at every start, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
     Slash { name: "/permissions", about: "Allowed commands: what it may run without asking, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
@@ -60,7 +60,8 @@ pub const REVIEW: &str = "review";
 pub fn offered(facts: &Facts<'_>, of: &str) -> bool {
     match of {
         STATUS => facts.can("status"),
-        CONTEXT => facts.can("context"),
+        // Its kinds, or the total alone.
+        CONTEXT => facts.can("context") || facts.can("room"),
         MCP => facts.can("mcp"),
         MEMORY => facts.can("memory"),
         RULES => facts.can("rules"),
@@ -72,8 +73,29 @@ pub fn offered(facts: &Facts<'_>, of: &str) -> bool {
     }
 }
 
+/// Whether the agent's own command of that name goes before Moonship's
+/// `slash`: its `/context` says more than a panel of the total alone.
+pub fn gives_way(slash: &Slash, facts: &Facts<'_>) -> bool {
+    slash.name == "/context" && !facts.can("context")
+}
+
 /// Every panel, in the menus' order.
 pub const ALL: [&str; 8] = [STATUS, CONTEXT, MCP, MEMORY, RULES, AGENTS, TODOS, REVIEW];
+
+/// Why the panel `of` does not open: the chat's agent does not tell what
+/// it would show.
+fn not_here(talk: &Talk, of: &str) -> String {
+    format!("{} cannot show {} in this chat.", talk.conv.agent_name(), line::name(of))
+}
+
+/// Why `/context`, typed where the chat has no such panel and its agent no
+/// such command, is not sent to the agent as words; none for any other
+/// text, and until the agent's own commands are known.
+pub fn no_context(talk: &Talk, text: &str) -> Option<String> {
+    let typed = text.split_whitespace().next() == Some("/context");
+    let theirs = talk.composer.commands.as_ref()?.iter().any(|(name, _, _)| name == "/context");
+    (typed && !theirs && talk.conv.ready && !offered(&talk.facts(), CONTEXT)).then(|| not_here(talk, CONTEXT))
+}
 
 /// Opens the panel `of` over the chat's field, and asks for what it shows.
 pub fn open(talk: &mut Talk, of: &'static str) {
@@ -82,7 +104,7 @@ pub fn open(talk: &mut Talk, of: &'static str) {
     // is asked for once the conversation is read (`ready`).
     let reading = !talk.conv.ready;
     if !reading && !offered(&facts, of) {
-        talk.composer.warning = Some(format!("{} cannot show {} in this chat.", talk.conv.agent_name(), line::name(of)));
+        talk.composer.warning = Some(not_here(talk, of));
         return;
     }
     if talk.question_in_place_of(line::name(of)) {
@@ -93,11 +115,11 @@ pub fn open(talk: &mut Talk, of: &'static str) {
     let place = Place { folder: talk.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned(), remote: talk.route.remote() };
     let kind: Box<dyn sheet::Kind> = match of {
         STATUS => Box::new(status::Status::new(&name, talk)),
-        CONTEXT => Box::new(context::Context::new(talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("compact")), place)),
+        CONTEXT => Box::new(context::Context::new(&name, &talk.conv.state, place)),
         MCP => Box::new(mcp::Mcp::new(&agent)),
         MEMORY => Box::new(memory::Memory::new(&name, place)),
         RULES => Box::new(rules::Rules::new(&agent, &talk.conv.state)),
-        AGENTS => Box::new(agents::Agents::new(place)),
+        AGENTS => Box::new(agents::Agents::new(&name, place)),
         TODOS => Box::new(todos::Todos::default()),
         REVIEW => Box::new(review::Review::new()),
         _ => return,

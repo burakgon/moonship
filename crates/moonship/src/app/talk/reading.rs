@@ -412,6 +412,21 @@ fn shown(state: &J, id: &str) -> Option<String> {
     state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown").or(o.str("value"))).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
+/// What the whole conversation used, as its agent counts it: its tokens,
+/// each number as `count` writes it, and its cost, where it tells them.
+pub fn spent(usage: &J, count: fn(f64) -> String) -> Vec<(&'static str, String)> {
+    let n = |k: &str| usage.num(k).filter(|v| v.is_finite() && *v > 0.).map(count);
+    let tokens: Vec<String> = [("input", "in"), ("cached", "cached"), ("output", "out")].into_iter().filter_map(|(k, words)| Some(format!("{} {words}", n(k)?))).collect();
+    let mut said = Vec::new();
+    if !tokens.is_empty() {
+        said.push(("Tokens used", tokens.join(" · ")));
+    }
+    if let Some(cost) = usage.num("cost").filter(|c| c.is_finite() && *c >= 0.) {
+        said.push(("Cost, as the agent counts it", format!("${cost:.2}")));
+    }
+    said
+}
+
 impl Talk {
     /// The card's lines, as the conversation stands.
     fn about_lines(&self) -> Vec<Line> {
@@ -443,25 +458,7 @@ impl Talk {
             lines.push(Line::Pair("Context", super::composer::fullness(used, of)));
             lines.push(Line::Fill((used / of).clamp(0., 1.)));
         }
-        if let Some(usage) = state.get("usage") {
-            let n = |k: &str| usage.num(k).filter(|v| v.is_finite() && *v > 0.);
-            let mut said = Vec::new();
-            if let Some(input) = n("input") {
-                said.push(format!("{} in", short(input)));
-            }
-            if let Some(cached) = n("cached") {
-                said.push(format!("{} cached", short(cached)));
-            }
-            if let Some(output) = n("output") {
-                said.push(format!("{} out", short(output)));
-            }
-            if !said.is_empty() {
-                lines.push(Line::Pair("Tokens used", said.join(" · ")));
-            }
-            if let Some(cost) = usage.num("cost").filter(|c| c.is_finite() && *c >= 0.) {
-                lines.push(Line::Pair("Cost, as the agent counts it", format!("${cost:.2}")));
-            }
-        }
+        lines.extend(state.get("usage").map(|usage| spent(usage, short)).unwrap_or_default().into_iter().map(|(what, value)| Line::Pair(what, value)));
         let running: Vec<&Item> = self.conv.items.iter().filter(|i| i.kind == "step" && i.inside.is_none() && i.str("verb") == "run" && i.str("state") == "doing" && i.j.flag("background")).collect();
         if !running.is_empty() {
             lines.push(Line::Rule);

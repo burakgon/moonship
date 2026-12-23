@@ -1542,10 +1542,11 @@ impl Talk {
         if !self.helper {
             can.push(J::from("status"));
         }
-        match self.head.str("agent").filter(|_| !self.helper) {
-            Some("claude") => can.extend(["memory", "agents", "rules"].map(J::from)),
-            Some("codex") => can.extend(["memory", "rules"].map(J::from)),
-            _ => {}
+        if matches!(self.head.str("agent").filter(|_| !self.helper), Some("claude" | "codex")) {
+            can.extend(["memory", "rules"].map(J::from));
+        }
+        if !self.helper {
+            super::telling::offer(&self.head, &self.told, &mut can);
         }
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);
@@ -1780,6 +1781,7 @@ impl Talk {
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                _ if let Some(total) = super::telling::total(&self.head, &self.told, request).filter(|_| !self.helper) => Ok(total),
                 // Nor is the chat's own program asked, which would start a
                 // second beside it (parity): what is read from files is.
                 what if super::asked::ours(what) && self.in_terminal() && super::asked::of_the_agent(request) => Err("It goes on in the Terminal now: bring the chat back first.".into()),

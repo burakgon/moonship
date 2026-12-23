@@ -99,10 +99,12 @@ pub fn typed<'t>(text: &'t str, facts: &Facts<'_>) -> Option<(&'static Slash, &'
 /// What the list offers for what was written after "/", in lower case:
 /// Moonship's that the chat has, then the agent's own, those that begin so
 /// first, then those that have it inside; one name once, Moonship's going
-/// first. Each: its name, what it does, what may follow it.
+/// first but where it gives way to the agent's own. Each: its name, what it
+/// does, what may follow it.
 pub fn offered(agents: &[(String, String, String)], facts: &Facts<'_>, typed: &str) -> Vec<(String, String, String)> {
     let mut ours: Vec<(String, String, String)> = vec![];
-    for s in all().filter(|s| s.here(facts)) {
+    let theirs = |s: &Slash| super::panels::gives_way(s, facts) && agents.iter().any(|(name, _, _)| name == s.name);
+    for s in all().filter(|s| s.here(facts) && !theirs(s)) {
         if !ours.iter().any(|(name, _, _)| name == s.name) {
             // One is a command of the menus too, and says the keys it has.
             let about = if s.name == "/resume" { shortcuts::hint(s.about, Command::ResumeConversation) } else { s.about.to_owned() };

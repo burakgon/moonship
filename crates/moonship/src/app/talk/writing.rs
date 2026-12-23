@@ -756,10 +756,13 @@ impl Talk {
                 Some(false) => return false,
                 None => {}
             }
-            let facts = self.facts();
-            if let Some((slash, rest)) = slash::typed(&text, &facts) {
+            if let Some((slash, rest)) = self.ours(&text) {
                 let rest = rest.to_owned();
                 return self.run(slash, &rest, after);
+            }
+            if let Some(why) = super::panels::no_context(self, &text) {
+                self.composer.warning = Some(why);
+                return false;
             }
         }
         if self.composer.empty() {
@@ -855,7 +858,14 @@ impl Talk {
     /// which waits for a turn of its own.
     pub(super) fn a_command(&self) -> bool {
         let text = self.composer.text();
-        super::panels::runs(&self.composer, &self.conv.state) || text.trim_start().starts_with('/') && (slash::typed(text, &self.facts()).is_some() || self.agents_command(text))
+        super::panels::runs(&self.composer, &self.conv.state) || text.trim_start().starts_with('/') && (self.ours(text).is_some() || self.agents_command(text))
+    }
+
+    /// Moonship's command that `text` runs here, with the words after it:
+    /// none that gives way to the agent's own of that name.
+    fn ours<'t>(&self, text: &'t str) -> Option<(&'static slash::Slash, &'t str)> {
+        let facts = self.facts();
+        slash::typed(text, &facts).filter(|(slash, _)| !(super::panels::gives_way(slash, &facts) && self.agents_command(text)))
     }
 
     /// Runs a command of Moonship's with the words after it, those that are

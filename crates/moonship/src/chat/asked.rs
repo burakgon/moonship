@@ -7,8 +7,9 @@
 
 use super::drive::Driver;
 use super::drive::open::Refusal;
-use super::holds::{self, Homes};
+use super::holds::{self, Homes, types};
 use super::js::J;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -153,9 +154,8 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
         ("look", "memory") => later.job(key, false, move || holds::memory(&agent, &folder, &Homes::here())),
         ("look", "rules") => later.job(key, false, move || holds::rules(&agent, &folder, &Homes::here())),
         ("look", "agents") => {
-            // Those its program listed itself, built in and of plugins.
-            let told = driver.asks(key, "listed-agents", request).ok().flatten().map(|j| j.arr("agents").to_vec()).unwrap_or_default();
-            later.job(key, false, move || holds::agents(&agent, &folder, &Homes::here(), &told));
+            let told = listed(key, request, driver);
+            later.job(key, false, move || types::list(&agent, &folder, &leads(&agent), &told));
         }
         ("remember", _) => {
             let (path, text) = (request.str("file").unwrap_or_default().to_owned(), request.str("text").unwrap_or_default().to_owned());
@@ -175,10 +175,10 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
             });
         }
         ("new-agent", _) => {
-            let told = driver.asks(key, "listed-agents", request).ok().flatten().map(|j| j.arr("agents").to_vec()).unwrap_or_default();
+            let told = listed(key, request, driver);
             later.job(key, true, move || {
-                let made = holds::new_agent(&agent, &folder)?;
-                Ok(holds::agents(&agent, &folder, &Homes::here(), &told)?.with("made", made))
+                let made = types::make(&agent, &folder)?;
+                Ok(types::list(&agent, &folder, &leads(&agent), &told)?.with("made", made))
             });
         }
         ("look", "review") => later.job(key, false, move || holds::review_targets(&folder)),
@@ -218,6 +218,18 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
         }
     }
     None
+}
+
+/// What the agent's program says of its sub-agents by itself: those built
+/// in and of plugins, and whether it does not say which of them work now.
+fn listed(key: &str, request: &J, driver: &mut dyn Driver) -> J {
+    driver.asks(key, "listed-agents", request).ok().flatten().unwrap_or_else(J::obj)
+}
+
+/// Where a variable of the environment `agent`'s program starts in leads.
+fn leads(agent: &str) -> impl Fn(&str) -> Option<PathBuf> {
+    let known = crate::agents::OFFERED.into_iter().find(|known| known.chat_name() == agent);
+    move |name| super::trust::variable(known?, name, &[])
 }
 
 /// Claude Code's own commands, for a conversation of it in a Terminal: the
