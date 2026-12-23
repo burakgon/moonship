@@ -647,6 +647,56 @@ fn a_message_about_to_go_by_itself_waits_for_the_conversation_that_comes() {
     assert!(!read.undoes(), "a message went since");
 }
 
+/// A going back cut short leaves the one before it as it was: the next
+/// reader has that one's Undo.
+#[test]
+fn a_second_going_back_cut_short_leaves_the_undo_of_the_first() {
+    let lab = Lab::new("there-twice");
+    let (old, new) = (name("twice-old"), name("twice-new"));
+    let mut first = with_files(&lab, &old);
+    let saved = |text: &str| lab.write("src/first.rs", text);
+    first.ask(rewind("u-3"));
+    first.tells(vec![Event::Copied(new.clone())]);
+    first.shows(&new);
+    first.files_done();
+    first.ask(rewind("u-2").with("files", true));
+    first.files_done();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+    drop(first);
+    let mut next = read(&new, lab.dir.to_str().unwrap(), &SAID[..6]);
+    next.files_done();
+    let notes: Vec<String> = next.host.talk.recent(20).iter().filter(|item| item.str("kind") == Some("note")).map(|item| item.str("text").unwrap().to_owned()).collect();
+    assert_eq!(notes, ["Going back was cut short. The conversation is as it was, and so are its files.", "Went back to before “Three”. The files stay as they are."]);
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
+    assert!(next.undoes());
+    saved("mine\n");
+    let key = next.ask(undo());
+    assert_eq!(next.there.0.borrow().asked, [Open::Again { session: old.clone() }]);
+    next.shows(&old);
+    assert_eq!((next.answer(&key).unwrap().str("session"), lab.read("src/first.rs").as_deref()), (Some(old.as_str()), Some("mine\n")));
+}
+
+/// But not beside a message sent while its files are put right: that one
+/// goes, and makes the first final.
+#[test]
+fn a_message_sent_while_a_cut_short_one_is_put_right_makes_the_first_final() {
+    let lab = Lab::new("there-twice-sent");
+    let (old, new) = (name("twice-sent-old"), name("twice-sent-new"));
+    let mut first = with_files(&lab, &old);
+    first.ask(rewind("u-3"));
+    first.shows(&new);
+    first.files_done();
+    first.ask(rewind("u-2").with("files", true));
+    first.files_done();
+    drop(first);
+    let mut next = read(&new, lab.dir.to_str().unwrap(), &SAID[..6]);
+    next.ask(send("go on"));
+    next.files_done();
+    assert_eq!((next.there.0.borrow().sent.len(), lab.read("src/a.rs").as_deref()), (1, Some("fn a() { by the turn }\n")));
+    next.host.settle();
+    assert!(!next.undoes() && went::found("codex", &new, None).is_none(), "Undo though a message went");
+}
+
 /// The files go back before the conversation is asked for, are put back
 /// where that does not come, and come again with Undo.
 #[test]

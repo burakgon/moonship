@@ -102,7 +102,8 @@ impl Host {
         };
         self.driver.may_open(&before(&back))?;
         let from = self.driver.conversation().ok_or(crate::chat::drive::ELSEWHERE)?;
-        let went = Went { from: from.clone(), to: None, message: back.message.clone(), previous: back.previous.clone(), files: None };
+        let last = self.opens.went.clone().map(|went| Box::new(Went { first: None, ..went }));
+        let went = Went { from: from.clone(), to: None, message: back.message.clone(), previous: back.previous.clone(), files: None, first: last };
         let agent = self.agent().0;
         went.begins(&agent).map_err(|why| format!("The way back could not be kept, so nothing was changed ({why})."))?;
         self.opens.first = Some(self.opens.went.replace(went.clone()));
@@ -358,12 +359,10 @@ impl Host {
             Some(Found::Cut(went)) => {
                 let check = self.no_other_agent();
                 let Some((before, to)) = went.files.clone() else {
-                    went.over(&agent);
-                    return self.talk.cut_short(None);
+                    return self.cut_there(&went, None);
                 };
                 let Some(there) = self.taking.there.as_mut() else {
-                    went.over(&agent);
-                    return self.talk.cut_short(Some(Err("their checkpoints are not kept here.")));
+                    return self.cut_there(&went, Some(Err("their checkpoints are not kept here.")));
                 };
                 // Each where it is still as the going back left it.
                 let key = format!("cut-{session}");
@@ -376,9 +375,18 @@ impl Host {
 
     /// The files of a going back cut short are put back, or not, for why.
     pub(super) fn put_right(&mut self, went: &Went, result: &Result<Restored, String>) {
-        went.over(&self.agent().0);
-        self.talk.cut_short(Some(result.as_ref().map_err(String::as_str)));
+        self.cut_there(went, Some(result.as_ref().map_err(String::as_str)));
         self.changed(true);
+    }
+
+    /// A going back was cut short, and it is said what became of its files:
+    /// the one before it can be undone again, if there was one.
+    fn cut_there(&mut self, went: &Went, files: Option<Result<&Restored, &str>>) {
+        went.cut(&self.agent().0);
+        self.talk.cut_short(files);
+        if went.first.is_some() {
+            self.look_there();
+        }
     }
 }
 

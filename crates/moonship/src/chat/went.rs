@@ -32,6 +32,10 @@ pub struct Went {
     /// Where the files went back too: the checkpoint of them right before,
     /// and the one they went back to.
     pub files: Option<(String, String)>,
+    /// The going back that Undo undid as this one began. Both are kept by
+    /// the name of the conversation they left the agent's program with, so
+    /// that this one has it, for where it is cut short.
+    pub first: Option<Box<Went>>,
 }
 
 /// What a reader finds of the conversation it begins to read.
@@ -56,7 +60,17 @@ impl Went {
         if let Some((before, back)) = &self.files {
             told.set("files", J::obj().with("before", before.as_str()).with("back", back.as_str()));
         }
+        if let Some(first) = &self.first {
+            told.set("first", first.json(true));
+        }
         told
+    }
+
+    /// As `json` has it.
+    fn of(told: &J) -> Option<Went> {
+        let files = told.get("files").and_then(|files| Some((files.str("before")?.to_owned(), files.str("back")?.to_owned())));
+        let first = told.get("first").and_then(Went::of).map(Box::new);
+        Some(Went { from: told.str("from")?.to_owned(), to: told.str("to").map(str::to_owned), message: told.get("message")?.clone(), previous: told.str("previous").map(str::to_owned), files, first })
     }
 
     /// Before anything is changed: the next reader of the old conversation
@@ -94,6 +108,15 @@ impl Went {
         }
     }
 
+    /// It was cut short: what is kept is the way back of the one before it
+    /// again, if there was one.
+    pub fn cut(&self, agent: &str) {
+        self.over(agent);
+        if let Some(first) = &self.first {
+            let _ = first.there(agent);
+        }
+    }
+
     /// It did not happen, is undone, or a message went since.
     pub fn over(&self, agent: &str) {
         forget(agent, &self.from);
@@ -116,8 +139,7 @@ fn forget(agent: &str, session: &str) {
 pub fn found(agent: &str, session: &str, stands: Option<bool>) -> Option<Found> {
     let text = std::fs::read_to_string(unsent::place("back", agent, session)?).ok()?;
     let told = J::parse(&text)?;
-    let files = told.get("files").and_then(|files| Some((files.str("before")?.to_owned(), files.str("back")?.to_owned())));
-    let went = Went { from: told.str("from")?.to_owned(), to: told.str("to").map(str::to_owned), message: told.get("message")?.clone(), previous: told.str("previous").map(str::to_owned), files };
+    let went = Went::of(&told)?;
     if told.flag("there") && stands.is_none() {
         return Some(Found::There(went));
     }
@@ -149,7 +171,7 @@ mod tests {
     fn what_a_going_back_left_is_told_to_the_next_reader_wherever_it_stopped() {
         let (old, new) = (format!("old-{}", std::process::id()), format!("new-{}", std::process::id()));
         let message = J::obj().with("id", "u-1").with("kind", "user").with("text", "fix the tests");
-        let mut went = Went { from: old.clone(), to: None, message, previous: Some("t-1".into()), files: Some(("aa".into(), "bb".into())) };
+        let mut went = Went { from: old.clone(), to: None, message, previous: Some("t-1".into()), files: Some(("aa".into(), "bb".into())), first: None };
         assert_eq!(found("codex", &old, None), None);
         // Stopped before the copy, or before the agent opened it: the old
         // one is what it shows, and the files are known.
@@ -182,7 +204,7 @@ mod tests {
     #[test]
     fn a_going_back_within_one_conversation_keeps_its_way_back_and_goes_by_the_agents_own_record() {
         let one = format!("one-{}", std::process::id());
-        let mut went = Went { from: one.clone(), to: None, message: J::obj().with("id", "u-1").with("text", "fix the tests"), previous: None, files: None };
+        let mut went = Went { from: one.clone(), to: None, message: J::obj().with("id", "u-1").with("text", "fix the tests"), previous: None, files: None, first: None };
         let there = Went { to: Some(one.clone()), ..went.clone() };
         // Stopped as it had gone back, before that was kept.
         went.begins("pi").unwrap();
@@ -206,7 +228,7 @@ mod tests {
     #[test]
     fn a_going_back_under_way_elsewhere_is_not_told_as_cut_short() {
         let old = format!("busy-{}", std::process::id());
-        let went = Went { from: old.clone(), to: None, message: J::obj().with("id", "u-1"), previous: None, files: None };
+        let went = Went { from: old.clone(), to: None, message: J::obj().with("id", "u-1"), previous: None, files: None, first: None };
         went.begins("codex").unwrap();
         let path = unsent::place("back", "codex", &old).unwrap();
         let by = |pid: i64| {
