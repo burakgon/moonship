@@ -229,7 +229,9 @@ pub enum Request {
     /// `session` now, which works in `folder`: its chat had it open that
     /// one, and knows it from Codex's server. Codex itself tells it only
     /// once something was said there, or not at all, where it was started
-    /// with options of its own. A Core of before answers `Failed`.
+    /// with options of its own. Or the Pi there does, from its extension:
+    /// it, too, tells of one once something was said. A Core of before
+    /// answers `Failed`.
     Shows { id: u32, pid: i32, session: String, folder: String },
     /// Who process `pid` is, as this computer's Core places it: asked by
     /// a Bridge of this computer for the peer of its own socket, before a

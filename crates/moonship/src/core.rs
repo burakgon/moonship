@@ -738,7 +738,12 @@ impl Core {
 
     /// Whether a Codex runs in Terminal `id`, as its Status says.
     fn has_codex(&self, id: u32) -> bool {
-        let reports = |t: &Terminal| t.exit_status.is_none() && t.screen.records().iter().any(|r| r.app.as_deref() == Some(codex::APP));
+        self.has(id, codex::APP)
+    }
+
+    /// Whether agent `app` runs in Terminal `id`, as its Status says.
+    fn has(&self, id: u32, app: &str) -> bool {
+        let reports = |t: &Terminal| t.exit_status.is_none() && t.screen.records().iter().any(|r| r.app.as_deref() == Some(app));
         !self.layout.gone(id) && self.terminals.get(&id).is_some_and(reports)
     }
 
@@ -770,8 +775,15 @@ impl Core {
     }
 
     /// The Codex in process `pid` of Terminal `id` was had to open `session`
-    /// from its chat ([`Request::Shows`]).
+    /// from its chat ([`Request::Shows`]); or the Pi there goes on to that
+    /// one, of which it tells once something was said in it.
     fn opened_there(&mut self, id: u32, pid: Pid, session: String, folder: String) -> Reply {
+        if self.has(id, "pi") && self.layout.resume(id, pid).is_some() && sys::process(pid).is_some() && resume::uuid(&session) {
+            let talks = self.layout.talks();
+            self.layout.show_unsaid(id, Untold { pid, session, folder });
+            self.layout_changed |= self.layout.talks() != talks;
+            return Reply::Done;
+        }
         let front = || self.terminals.get(&id).and_then(|t| Self::front_of(t.pid)).and_then(codex::in_front) == Some(pid);
         let its = self.has_codex(id) && sys::process(pid).is_some() && (self.layout.resume(id, pid).is_some() || self.layout.conversation(id).is_some_and(|shown| shown.pid == pid) || front());
         if !its || !resume::uuid(&session) {

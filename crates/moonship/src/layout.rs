@@ -303,6 +303,9 @@ pub struct Layout {
     /// What the Terminals show whose Codex does not tell. Kept nowhere, too:
     /// after a reboot it would be resumed without the options it had.
     untold: BTreeMap<u32, Untold>,
+    /// The conversation a Pi shows in which nothing was said yet, as its chat
+    /// told: Pi itself tells of one with its first message. Kept nowhere, too.
+    unsaid: BTreeMap<u32, Untold>,
     /// What the conversation is called that the Antigravity in each Terminal
     /// shows, as it sets no title; found again by each Core.
     called: BTreeMap<u32, String>,
@@ -551,6 +554,7 @@ impl Layout {
         self.resumes.remove(&id);
         self.away.remove(&id);
         self.untold.remove(&id);
+        self.unsaid.remove(&id);
         self.called.remove(&id);
         self.chat_called.remove(&id);
         self.names.remove(&id);
@@ -769,7 +773,10 @@ impl Layout {
     /// which.
     pub fn conversation(&self, id: u32) -> Option<Conversation> {
         let shows = |agent, shown: &Untold| Conversation { agent, pid: shown.pid, session: shown.session.clone(), folder: Some(shown.folder.clone()) };
-        let Some(told) = self.told(id) else { return self.untold.get(&id).map(|shown| shows("codex", shown)) };
+        let Some(told) = self.told(id) else {
+            let codex = self.untold.get(&id).map(|shown| shows("codex", shown));
+            return codex.or_else(|| self.unsaid.get(&id).map(|shown| shows("pi", shown)));
+        };
         match self.away.get(&id).filter(|away| away.from == told.pid) {
             Some(away) => away.shows.as_ref().map(|shown| shows(told.agent, shown)),
             None => Some(told),
@@ -824,6 +831,14 @@ impl Layout {
         match shows {
             Some(shows) => drop(self.untold.insert(id, shows)),
             None => drop(self.untold.remove(&id)),
+        }
+    }
+
+    /// The Pi in Terminal `id` shows this now, or does in a moment: it takes
+    /// back the one it told of first. Until it tells for itself, or ends.
+    pub fn show_unsaid(&mut self, id: u32, shows: Untold) {
+        if self.told(id).is_none_or(|told| told.pid != shows.pid || told.session != shows.session) {
+            self.unsaid.insert(id, shows);
         }
     }
 
@@ -1095,6 +1110,9 @@ impl Layout {
     }
 
     pub fn set_resume(&mut self, id: u32, pid: i32, resume: Resume) {
+        if !resume.argv.is_empty() && self.unsaid.get(&id).is_some_and(|shown| shown.pid == pid) {
+            self.unsaid.remove(&id);
+        }
         self.resumes.entry(id).or_default().insert(pid, resume);
     }
 
@@ -1132,6 +1150,7 @@ impl Layout {
         self.resumes.retain(|_, by| !by.is_empty());
         self.served.retain(|pid| self.resumes.values().any(|by| by.contains_key(pid)));
         self.away.retain(|id, away| self.resumes.get(id).is_some_and(|by| by.contains_key(&away.from)));
+        self.unsaid.retain(|id, shown| self.resumes.get(id).is_some_and(|by| by.contains_key(&shown.pid)));
         changed
     }
 
@@ -2370,6 +2389,41 @@ mod tests {
         assert_eq!((layout.joinable().len(), layout.talks()), (2, vec![(1, other.to_owned())]));
         layout.serves(14, true);
         assert_eq!(layout.conversation(1).map(|shown| (shown.agent, shown.pid, shown.session)), Some(("antigravity", 14, session.to_owned())));
+    }
+
+    /// The chat of a Pi stays its chat as a new conversation begins there: the
+    /// Terminal goes from the one to the other, with none in between.
+    #[test]
+    fn a_new_conversation_of_a_pi_is_known_from_its_chat_before_anything_is_said_in_it() {
+        let told = |argv: &[&str]| Resume { started: 1, depth: 1, uid: crate::sys::uid(), time: 1, argv: argv.iter().map(|&word| word.to_owned()).collect(), cwd: "/w".into(), folder: String::new() };
+        let (old, new, next) = ("0197a4c2-0000-7000-8000-000000000001", "0197a4c2-0000-7000-8000-000000000002", "0197a4c2-0000-7000-8000-000000000003");
+        let shows = |session: &str| Untold { pid: 10, session: session.into(), folder: "/w".into() };
+        let mut layout = Layout::default();
+        layout.add(1);
+        layout.set_resume(1, 10, told(&["pi", "--session", old]));
+        // Its chat tells of it as Pi leaves the old one, which it takes back
+        // a moment later.
+        layout.show_unsaid(1, shows(new));
+        assert_eq!(layout.talks(), [(1, old.to_owned())]);
+        layout.set_resume(1, 10, told(&[]));
+        assert_eq!(layout.conversation(1), Some(Conversation { agent: "pi", pid: 10, session: new.into(), folder: Some("/w".into()) }));
+        assert_eq!((layout.talks(), layout.held()), (vec![(1, new.to_owned())], vec![(1, "pi", new.to_owned())]));
+        // With its first message Pi tells of it itself, and of what it goes
+        // to next, or that it is none.
+        layout.set_resume(1, 10, told(&["pi", "--session", new]));
+        assert_eq!(layout.talks(), [(1, new.to_owned())]);
+        layout.show_unsaid(1, shows(new));
+        layout.set_resume(1, 10, told(&[]));
+        assert!(layout.talks().is_empty(), "it told of this one itself");
+        // It goes with Pi, and with the Terminal.
+        layout.show_unsaid(1, shows(next));
+        assert_eq!(layout.talks(), [(1, next.to_owned())]);
+        layout.forget_resumes(10, |_| true);
+        assert!(layout.talks().is_empty() && layout.conversation(1).is_none());
+        layout.set_resume(1, 10, told(&[]));
+        layout.show_unsaid(1, shows(next));
+        layout.remove(1);
+        assert!(layout.conversation(1).is_none());
     }
 
     #[test]
