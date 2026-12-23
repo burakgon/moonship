@@ -20,6 +20,8 @@
 //! ran, with the same secret and hook) tells nothing of the chat's: it is
 //! dropped, and of what is kept the nearest to the program the chat put in
 //! front answers.
+//! A Codex that is told to go without another project's variables tells
+//! nothing of its conversation: the one its title names is kept for it.
 use super::*;
 
 /// How many programs of one Terminal are kept: the agent's own, and what it
@@ -127,6 +129,34 @@ impl Core {
             if let Some(at) = deepest {
                 told.remove(at);
             }
+        }
+        true
+    }
+
+    /// Keeps what the Codex shows that a chat runs in Terminal `id`, whose
+    /// first program is `top`, where Moonship's own words keep it from
+    /// telling ([`codex::start`]): the conversation it was started with,
+    /// until its title says another or none. The `others` are what other
+    /// Terminals show. Whether a chat is there at all.
+    pub(super) fn held_shown(&mut self, id: u32, top: Pid, others: &[String]) -> bool {
+        let Some(program) = self.chat_program(id) else { return false };
+        let front = Self::front_of(top).and_then(codex::in_front).map(|pid| (pid, sys::arguments(pid)));
+        let Some((pid, words)) = front.filter(|(_, words)| codex::start::silenced(words)) else { return true };
+        let (Some(process), Some(above)) = (sys::process(pid), above(pid, program)) else { return true };
+        let (kept, shown) = (self.held.entry(id).or_default(), self.codexes.entry(id).or_default());
+        let known = kept.told.iter().position(|t| t.after == kept.mark && t.pid == pid && t.started == process.started);
+        if known.is_none()
+            && let Some(at) = words.iter().position(|word| word == "resume")
+            && let Some(session) = words.get(at + 1)
+        {
+            shown.opens(pid, session.clone(), String::new());
+        }
+        let shows = shown.opened().or_else(|| shown.look(pid, others).map(|(session, folder)| (pid, session, folder)));
+        let argv = shows.map(|(_, session, _)| codex::resumed(&session));
+        let told = Told { pid, started: process.started, above, after: kept.mark, time: seconds(), argv };
+        match known {
+            Some(at) => kept.told[at] = told,
+            None => kept.told.push(told),
         }
         true
     }

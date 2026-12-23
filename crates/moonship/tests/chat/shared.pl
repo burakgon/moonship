@@ -62,8 +62,9 @@ my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0,
 my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
 # The conversation a program in a Terminal that joined the server began there.
 my $there;
-# Told /new in a Terminal joined at the server: what is said next begins another.
-my $anew = 0;
+# Told /new in a Terminal joined at the server: what is said next begins another, whose id it has already. And what
+# the one begun so is called.
+my ($anew, $called) = (0);
 # Told to end: once no turn runs.
 my $leaves = 0;
 my $draws = !$daemon && !$joins && -e "$ENV{HOME}/codex-draws";
@@ -106,7 +107,7 @@ sub status {
 # Its title names the conversation it shows, once something was said.
 sub titled {
     my ($sign) = @_;
-    my $name = $thread ? $thread->{called} : $joins && grep({ $_ eq 'resume' } @ARGV) ? last_name($ARGV[-1]) : undef;
+    my $name = $thread ? $thread->{called} : $joins && !$anew && grep({ $_ eq 'resume' } @ARGV) ? $called // last_name($ARGV[-1]) : undef;
     if (defined $name) { $name = join ' ', split ' ', $name; $name = substr($name, 0, 45) . '...' if length $name > 48 }
     print "\e]0;$sign" . (defined $name ? "$name | $project" : $project) . "\a";
 }
@@ -552,13 +553,16 @@ sub line {
         if ($line =~ m{^/rename (.+)} && open my $file, '>', "$home/stand-in-name") { my $name = $1; name({ id => $ARGV[-1] }, $name); print $file "$ARGV[-1]\n$name"; close $file; status('idle'); return shown('renamed') }
         # A new conversation, as /new begins one there: it begins at the
         # server with what is said next, and the Terminal is told of it.
-        if ($line eq '/new') { report('clear=1'); $anew = 1; status('idle'); return shown('a new conversation') }
+        if ($line eq '/new') { report('clear=1'); $anew = uuid(); status('idle'); return shown('a new conversation') }
         if ($anew && open my $file, '>', "$home/stand-in-begin.new") {
-            $anew = 0;
-            my $new = uuid();
+            (my $new, $anew, $called) = ($anew, 0, $line);
             print $file getcwd() . "\n$new\n$line"; close $file; rename "$home/stand-in-begin.new", "$home/stand-in-begin";
             @ARGV = ('resume', $new);
             tells({ id => $new });
+            # Its title has the name once the server has it, which writes it down in a moment.
+            my $has;
+            $has = sub { return after(0.02, $has) if !glob "$home/sessions/*/*/*/*-$new.jsonl"; titled(''); after(0.3, sub { name({ id => $new }, $line) }) };
+            $has->();
             return shown("typed: $line");
         }
         # In the conversation it began there, or goes on with, said there.

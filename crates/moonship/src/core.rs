@@ -757,14 +757,20 @@ impl Core {
     /// write everywhere.
     fn find_codex(&mut self, id: u32) {
         let talks = self.layout.talks();
+        let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
         let top = self.terminals.get(&id).filter(|_| self.has_codex(id)).map(|t| (t.pid, t.screen.title().to_owned()));
+        if let Some((top, title)) = &top {
+            self.codexes.entry(id).or_default().titled(title);
+            if self.held_shown(id, *top, &others) {
+                return;
+            }
+        }
         // What is kept of one as if it had told is no word of its own.
         let told = || self.layout.resumes_by(id).filter(|(pid, told)| told.time > 0 && sys::process(*pid).is_some());
         let tells = told().any(|(_, told)| !told.argv.is_empty());
         let teller = told().map(|(pid, _)| pid).find(|&pid| codex::in_front(pid) == Some(pid));
-        let shows = top.and_then(|(top, title)| {
+        let shows = top.and_then(|(top, _)| {
             let kept = self.codexes.entry(id).or_default();
-            kept.titled(&title);
             // What its chat had it open, until it shows another.
             if let Some((pid, session, folder)) = kept.opened() {
                 return Some(Untold { pid, session, folder });
@@ -773,7 +779,6 @@ impl Core {
             if tells {
                 return None;
             }
-            let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
             let pid = teller.or_else(|| Self::front_of(top).and_then(codex::in_front)).filter(|&pid| codex::shares(pid))?;
             kept.look(pid, &others).map(|(session, folder)| Untold { pid, session, folder })
         });

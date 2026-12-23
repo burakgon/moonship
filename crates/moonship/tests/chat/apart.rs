@@ -313,7 +313,11 @@ fn a_chat_with_codex_shows_its_terminal_without_what_its_server_has_of_another_p
     to(&mut client, "terminal");
     assert_eq!(began(&ms, &id), (format!("{} resume {thread}", without(theirs())), String::new()));
     to(&mut client, "chat");
-    client.until(|line| line.contains(r#""form":"chat""#));
+    // It tells nothing of the conversation it shows, and is known by it.
+    let back = client.until(|line| line.contains(r#""form":"chat""#)).join("\n");
+    send(&mut client, "go on");
+    let back = back + &client.until(|line| line.contains("You said: go on")).join("\n");
+    assert!(!back.contains("does not say which conversation") && !back.contains("A new conversation began"), "{back}");
     // One that takes no name for that server joins the conversation alone.
     told(&ms, "codex-version", "0.163.0");
     stand_in(&ms);
@@ -323,6 +327,35 @@ fn a_chat_with_codex_shows_its_terminal_without_what_its_server_has_of_another_p
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Where the person begins another conversation there, the chat goes on in
+/// that one as ever, though such a Codex does not tell of it.
+#[test]
+fn what_is_begun_in_a_chats_terminal_that_goes_without_another_projects_variables_is_the_chats() {
+    let ms = agents();
+    let [orbit, _] = beside_notes(&ms);
+    let words: Vec<String> = program(&ms, &["--first", "first in the chat"]);
+    let id = open(&ms, &orbit.0, &words.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    client.until(|line| line.contains("You said: first in the chat"));
+    nth(&ms, "thread/name/set ", 1);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    assert!(began(&ms, &id).0.starts_with("--remote unix:// -c "));
+    // As a person does: not in the moment it opens.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("a new conversation")));
+    ms.ok(&["write", &id, "typed in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("typed: typed in the new one")));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default().contains("typed in the new one") {
+        assert!(Instant::now() < deadline, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    let back = client.until(|line| line.contains("You said: typed in the new one")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal."), "{back}");
 }
 
 /// Told such words, Codex says no more how it is resumed. Moonship finds that

@@ -110,16 +110,19 @@ pub(crate) fn joins(command: &mut Command, names: &[String]) {
     }
 }
 
-/// Whether the Codex in process `pid` tells no more how it is resumed for
-/// the reason alone that it joins the server by Moonship's words. It keeps to
-/// itself what a plain `codex resume` would not bring back.
+/// Whether the Codex in process `pid` would tell how it is resumed, were it
+/// not for Moonship's words. It keeps to itself what a plain `codex resume`
+/// would not bring back, as a home of its own.
 pub(crate) fn untold(pid: sys::Pid) -> bool {
     let of = |name: &str| sys::variable(pid, name).map(PathBuf::from);
     let usual = of("CODEX_HOME").is_none_or(|home| of("HOME").is_some_and(|user| user.join(".codex") == home));
-    usual && joined(&sys::arguments(pid))
+    usual && silenced(&sys::arguments(pid))
 }
 
-fn joined(arguments: &[String]) -> bool {
+/// Whether a Codex started with `arguments` has Moonship's words, with which
+/// it tells of no conversation it shows, and none of its person's that would
+/// be lost as it is resumed.
+pub(crate) fn silenced(arguments: &[String]) -> bool {
     let Some(at) = arguments.windows(2).position(|two| two == JOINS) else { return false };
     let mut words = arguments[at + 2..].iter().map(String::as_str).peekable();
     let mut ours = false;
@@ -310,16 +313,17 @@ mod tests {
     #[test]
     fn a_codex_that_would_tell_how_it_is_resumed_but_for_moonships_words_is_known_by_them() {
         let ours = ["/x/codex", "--remote", "unix://", "-c", "shell_environment_policy.exclude=[\"API_KEY\"]"];
-        let joined = |words: &[&str]| joined(&[&ours[..], words].concat().iter().map(|word| (*word).to_owned()).collect::<Vec<_>>());
+        let all = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let silenced = |words: &[&str]| silenced(&all(&[&ours[..], words].concat()));
         for words in [&[][..], &["resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"], &["fork", "--last"], &["-m", "gpt-6", "Fix it"], &["-c", "shell_environment_policy.filters.X=\"exclude\""], &["--", "-s"]] {
-            assert!(joined(words), "{words:?}");
+            assert!(silenced(words), "{words:?}");
         }
         // What the person said themselves would be lost, as ever.
         for words in [&["--yolo"][..], &["resume", "x", "-s", "read-only"], &["-c", "model=\"gpt-6\""], &["--search"], &["-a", "never"]] {
-            assert!(!joined(words), "{words:?}");
+            assert!(!silenced(words), "{words:?}");
         }
         for start in [&["/x/codex"][..], &["/x/codex", "--remote", "unix://"], &["/x/codex", "--remote", "ws://x", "-c", "shell_environment_policy.exclude=[]"]] {
-            assert!(!super::joined(&start.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()), "{start:?}");
+            assert!(!super::silenced(&all(start)), "{start:?}");
         }
     }
 
