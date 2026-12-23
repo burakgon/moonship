@@ -266,6 +266,7 @@ mod tests {
     fn an_installed_claude_codes_version_is_the_folder_it_is_in() {
         for (program, version) in [
             ("/home/someone/.local/share/claude/versions/2.1.357", Some("2.1.357")),
+            ("/Users/someone/.local/share/claude/versions/bundles/2.1.357@0a1b2c3d4e5f.6a7b8c9d/claude.app/Contents/MacOS/claude", Some("2.1.357")),
             ("/opt/homebrew/Caskroom/claude-code/2.1.335/claude", Some("2.1.335")),
             // Run by another program, or with no version there.
             ("/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", None),
