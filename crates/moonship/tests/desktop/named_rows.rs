@@ -1,4 +1,4 @@
-//! The rows under the list, Pull requests and Scheduled tasks: each stands
+//! The rows under the list, Pull Requests and Scheduled Tasks: each stands
 //! from the first use of its page on, until it is hidden by hand, and asks
 //! GitHub for nothing while it does not stand. A stand-in for gh writes
 //! down each look at a project's pull requests; no test reaches GitHub, and
@@ -273,7 +273,7 @@ fn the_rows_are_the_same_whichever_computer_is_in_front() {
     until(|| app.row("studio.Orbit").is_some() && app.scene().contains("\npane 1 "));
     look_at(&mut app, 400, "tasks");
     assert_eq!(stand(&mut app), ["tasks"]);
-    // Pull requests, hidden by hand, are over there no less.
+    // Pull Requests, hidden by hand, are over there no less.
     app.click("workspace studio.Orbit");
     see(&mut app, "active-computer studio ");
     assert_eq!(stand(&mut app), ["tasks"]);

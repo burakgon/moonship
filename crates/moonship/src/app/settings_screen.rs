@@ -579,7 +579,7 @@ impl Row {
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
-            Row::PullTell => "Tell the agent",
+            Row::PullTell => "Tell the Agent",
             Row::Profiles => "Agents",
             Row::Skill => "Moonship's skill and hook",
             Row::Shortcuts => "Keyboard shortcuts",
@@ -685,7 +685,7 @@ impl Row {
     fn line(self, settings: &Settings) -> Option<String> {
         Some(match self {
             Row::Git(row) => row.line().into(),
-            Row::Theme => "Auto follows the system's light and dark.".into(),
+            Row::Theme => "System follows the light and dark of the system.".into(),
             Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is a blue-grey dark.".into(),
             Row::Light | Row::Font | Row::Size | Row::Version => return None,
             Row::Bar => "What each plan has left, running servers and agent updates.".into(),
@@ -2118,7 +2118,7 @@ impl SettingsScreen {
                 let (mut controls, mut value, mut track) = (Vec::new(), None, None);
                 match row {
                     Row::Theme => {
-                        let (whole, each) = the::segments(&["Auto", "Light", "Dark"], right, 0, scale);
+                        let (whole, each) = the::segments(&["System", "Light", "Dark"], right, 0, scale);
                         controls.extend([Look::Auto, Look::Light, Look::Dark].into_iter().map(Part::Look).zip(each));
                         track = Some(whole);
                     }
@@ -3086,7 +3086,7 @@ impl SettingsScreen {
                 } else {
                     let chosen = laid.controls.iter().position(|(part, _)| *part == Part::Look(look(now.settings)));
                     let focus = matches!(self.focus, Some(Part::Look(_)));
-                    the::segmented(&mut p, track, &each, &["Auto", "Light", "Dark"], chosen, hover, State::REST.focused(focus), theme);
+                    the::segmented(&mut p, track, &each, &["System", "Light", "Dark"], chosen, hover, State::REST.focused(focus), theme);
                 }
             }
             if let (Some(value), [(first, less), (last, more)]) = (laid.value, laid.controls.as_slice()) {
@@ -3555,14 +3555,14 @@ impl Work {
 /// the setting's word (0.31).
 const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures Only"), ("everything", "Everything")];
 
-/// What each choice of "Tell the agent" covers, in words; an agent typed in
+/// What each choice of "Tell the Agent" covers, in words; an agent typed in
 /// a Terminal is never typed to.
 fn pull_tell_about(level: &str) -> String {
     let covers = pull_tell_covers(level);
     format!("{covers} Each pull request may choose otherwise, in its page's “…”. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
 }
 
-/// What a choice of "Tell the agent" covers, in a sentence.
+/// What a choice of "Tell the Agent" covers, in a sentence.
 fn pull_tell_covers(level: &str) -> &'static str {
     match level {
         "off" => "Nothing is told to the agent; the list's marks and the alerts stay.",

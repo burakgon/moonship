@@ -1,5 +1,5 @@
 //! What the list's one row a scheduled task reads (0.31), and what the
-//! Scheduled tasks row under the list says: asked of the computer in front
+//! Scheduled Tasks row under the list says: asked of the computer in front
 //! as its `tasks list`, off the main thread, now and then. The frame draws
 //! the rows; this only reads them. An older computer tells no runs and no
 //! workspaces: its runs' workspaces stay rows of their own there, as before.
@@ -129,7 +129,7 @@ fn row(task: &J) -> Option<TaskRow> {
     })
 }
 
-/// What the Scheduled tasks row says at its right, and whether in the
+/// What the Scheduled Tasks row says at its right, and whether in the
 /// colour of trouble: "1 failed" where the last run of any task failed or
 /// switched it off; else "1 running"; else when the next one runs, as the
 /// window's own words were (`next`), or nothing.

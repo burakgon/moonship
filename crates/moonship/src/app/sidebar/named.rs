@@ -1,5 +1,5 @@
 //! What stands under the list, fixed (0.30): a one-point rule, then the
-//! named rows, Pull requests and Scheduled tasks, each an icon and its name
+//! named rows, Pull Requests and Scheduled Tasks, each an icon and its name
 //! with what its number means in words at its right; then the foot's line,
 //! Settings with its gear at the left and the computer in front at the
 //! right. A named row stands from the first use of its page on, until the
@@ -38,8 +38,8 @@ impl Page {
     /// What its row says.
     pub fn name(self) -> &'static str {
         match self {
-            Page::PullRequests => "Pull requests",
-            Page::Tasks => "Scheduled tasks",
+            Page::PullRequests => "Pull Requests",
+            Page::Tasks => "Scheduled Tasks",
         }
     }
 
@@ -191,7 +191,7 @@ pub fn open_page(pulls: bool, tasks: bool) -> Option<Page> {
     }
 }
 
-/// What the Scheduled tasks row says of this computer's tasks: how many of
+/// What the Scheduled Tasks row says of this computer's tasks: how many of
 /// those switched on failed their last run, in red (0.31); else how many
 /// run now, else when the next one runs; nothing where none is on.
 pub fn tasks_words() -> (String, Tone) {

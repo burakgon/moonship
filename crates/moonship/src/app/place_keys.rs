@@ -663,7 +663,7 @@ pub static PLACES: [Place; 36] = [
             row(&TABS, "Go to the next control, or the one before"),
             row(&[RET, k(SPACE, 0)], "Press the control in focus"),
             row(&[k(DOWN, 0)], "Open the menu in focus"),
-            row(&[k(LEFT, 0), k(RIGHT, 0)], "Choose Auto, Light or Dark").when("on Theme"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Choose System, Light or Dark").when("on Theme"),
             row(&[RET, k(TAB, 0)], "Keep what was written").when("in a field"),
             row(&[ESC], "Leave the field as it was").when("in a field"),
             row(&[ESC], "Close Settings"),

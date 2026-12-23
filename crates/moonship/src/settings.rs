@@ -192,8 +192,8 @@ pub struct Settings {
     pub rings: crate::notifications::Rings,
     /// Talking instead of typing, on a Mac (0.29).
     pub voice: crate::app::voice::Choices,
-    /// Which named rows stand under the list: Pull requests and Scheduled
-    /// tasks, in that order (0.30).
+    /// Which named rows stand under the list: Pull Requests and Scheduled
+    /// Tasks, in that order (0.30).
     pub sidebar_rows: [bool; 2],
     /// Whether the usage card and the bar say what is used of a limit
     /// rather than what is left (0.31).
@@ -573,7 +573,7 @@ impl Steps {
     pub fn name(self) -> &'static str {
         match self {
             Steps::Everything => "All Steps",
-            Steps::HideWorked => "Failed and Running Steps",
+            Steps::HideWorked => "Hide What Worked",
             Steps::Messages => "Messages Only",
         }
     }

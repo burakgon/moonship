@@ -120,7 +120,7 @@ const LOOKS: [Look; 4] = [Look::Auto, Look::Light, Look::Dark, Look::Oled];
 impl Look {
     fn title(self) -> &'static str {
         match self {
-            Look::Auto => "Auto",
+            Look::Auto => "System",
             Look::Light => "Light",
             Look::Dark => "Dark",
             Look::Oled => "OLED",

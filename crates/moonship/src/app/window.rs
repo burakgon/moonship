@@ -1371,7 +1371,7 @@ struct Viewer {
     looking: super::foot::Looking,
     look: Option<super::servers::Servers>,
     /// The scheduled tasks of the computer in front, as the list's rows of
-    /// them and the Scheduled tasks row read them (0.31).
+    /// them and the Scheduled Tasks row read them (0.31).
     pub(super) task_rows: super::task_rows::TaskRows,
     /// The Terminals that update agents on the computer in front.
     updates: super::foot::Updates,
@@ -1645,7 +1645,7 @@ impl Viewer {
             _ => super::foot::Cup::Allowed,
         };
         let mut changed = bar.tell_foot_end(found.clone(), Some((cup, here)));
-        // The Scheduled tasks row's words, and a row a task in the list
+        // The Scheduled Tasks row's words, and a row a task in the list
         // (0.31): from the tasks of the computer in front as its Core tells
         // them (the tasks part's `TaskRows`), "1 failed" in trouble's
         // colour; the rows drawn as the frame draws them.

@@ -47,7 +47,7 @@ Close its Terminals and take it off the list. If Moonship made its folder, the f
 _Avoid_: remove, discard, clean up
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull requests and Scheduled tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
+The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull Requests and Scheduled Tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
@@ -203,7 +203,7 @@ What a **Chat**'s name, or the ring of its context, opens: the Agent and Profile
 _Avoid_: info panel, details
 
 **Chats show**:
-The setting of how much of an Agent's work every **Chat** shows: All Steps, Failed and Running Steps or Messages Only.
+The setting of how much of an Agent's work every **Chat** shows: All Steps, Hide What Worked or Messages Only.
 _Avoid_: verbosity, filter
 
 **Rail**:
@@ -305,7 +305,7 @@ The Agent that writes a commit message, or a pull request's title and descriptio
 _Avoid_: generate, AI commit
 
 **Eye** (of a pull request):
-Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent without a press of failed checks, new comments and a conflict, once per change and never while it works or asks, as a **Waiting message** from "Pull requests" in its conversation, which never goes into a turn under way (ADR-0034). New comments are those of the repository's owner, members and collaborators; others, a bot's too, are counted on the page and go only with Hand to the Agent.
+Tell the Agent, on a **Pull request page**: the computer then tells the Workspace's Agent without a press of failed checks, new comments and a conflict, once per change and never while it works or asks, as a **Waiting message** from "Pull requests" in its conversation, which never goes into a turn under way (ADR-0034). New comments are those of the repository's owner, members and collaborators; others, a bot's too, are counted on the page and go only with Hand to the Agent.
 _Avoid_: autofix, autopilot
 
 ### Projects, actions and files

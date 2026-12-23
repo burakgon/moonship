@@ -1,4 +1,4 @@
-//! A page in the window's middle (0.31): Pull requests and Scheduled tasks
+//! A page in the window's middle (0.31): Pull Requests and Scheduled Tasks
 //! stand in the work card's place, with the right panel put away, and not
 //! as cards over the window. The sidebar stays, its row of the page lit; a
 //! press there goes where it always goes, and leaves the page. One page

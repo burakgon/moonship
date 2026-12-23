@@ -384,7 +384,7 @@ Moonship before 0.29 says that it does not know the command.
 
 **Go ▸ Pull Requests…** (⌥⌘P) opens in the window's middle a page of the pull
 requests of every project on the computer in front, as GitHub has them.
-**Pull requests** under the list in the Sidebar opens it too: that row comes
+**Pull Requests** under the list in the Sidebar opens it too: that row comes
 once a workspace has a pull request or you opened the page, and stays until
 **Hide from Sidebar** in its menu, or its switch in Settings › General, takes
 it away. GitHub is not asked for the list before. Its tabs are **Needs

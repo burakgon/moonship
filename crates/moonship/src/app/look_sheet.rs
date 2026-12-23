@@ -208,7 +208,7 @@ fn settings(p: &mut Paint<'_, '_>, page: Rect, theme: &Theme) {
         (
             "Theme",
             &[
-                ("Theme", "Auto follows the system's light and dark.", Control::Segments(&["Auto", "Light", "Dark"], 0)),
+                ("Theme", "System follows the light and dark of the system.", Control::Segments(&["System", "Light", "Dark"], 0)),
                 ("When light", "", Control::Select("Light")),
                 ("When dark", "OLED is true black, for screens that switch pixels off.", Control::Select("OLED")),
             ],

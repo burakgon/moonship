@@ -1932,7 +1932,7 @@ fn limit_fact(minutes: u32) -> String {
 }
 
 /// The task in plain words, a fact a row: When, Where and Who and
-/// Permission; then those not as a new task has them: Runs Only If, Time
+/// Permission; then those not as a new task has them: Check First, Time
 /// Limit, Missed While Asleep; then what holds it back, in the caution
 /// colour. When it runs next is said under its name.
 fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String, Ink)> {
@@ -1960,7 +1960,7 @@ fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String
         fact("Permission", format!("{}: {}", sentence(may.title()), about.trim_end_matches('.')), Ink::Label);
     }
     if let Some(check) = task.str("check").filter(|c| !c.is_empty()) {
-        fact("Runs Only If", format!("{check} succeeds"), Ink::Label);
+        fact("Check First", format!("{check} succeeds"), Ink::Label);
     }
     let minutes = task.num("limit").map_or(30, |n| n as u32);
     let overlap = task.str("overlap").and_then(Overlap::named).unwrap_or(Overlap::Skip);
@@ -2614,7 +2614,7 @@ impl TasksPage {
             }
             y += control + p(12.);
         }
-        label("Runs Only If", &mut y, &mut l.parts);
+        label("Check First", &mut y, &mut l.parts);
         l.parts.push((Part::Field(F::Check, "None: every run goes"), Rect { x: fx, y, width: text_w, height: control }));
         y += control + p(12.);
         label("Time Limit", &mut y, &mut l.parts);
@@ -3712,7 +3712,7 @@ mod tests {
             assert!(line(&said, &format!("tasks fact {fact} ")).is_some(), "{fact} in {said}");
         }
         assert!(line(&said, "tasks fact When ").unwrap().ends_with(" Weekdays at 09:00"), "{said}");
-        for fact in ["Runs Only If", "Time Limit", "Missed While Asleep"] {
+        for fact in ["Check First", "Time Limit", "Missed While Asleep"] {
             assert!(line(&said, &format!("tasks fact {fact} ")).is_none(), "{fact} in {said}");
         }
         assert!(!said.contains("Run again") && !said.contains("Run now"), "{said}");
@@ -3725,7 +3725,7 @@ mod tests {
         // Those changed from a new task's are said.
         page.chosen = Some((0, "t2".into()));
         let said = page.describe(room(), SCALE);
-        assert!(line(&said, "tasks fact Runs Only If ").is_some_and(|l| l.ends_with(" test -f Cargo.lock succeeds")), "{said}");
+        assert!(line(&said, "tasks fact Check First ").is_some_and(|l| l.ends_with(" test -f Cargo.lock succeeds")), "{said}");
         assert!(line(&said, "tasks fact Time Limit ").is_some_and(|l| l.ends_with(" 1 hour · skipped if the last run still goes")), "{said}");
         assert!(line(&said, "tasks fact Missed While Asleep ").is_some(), "{said}");
         page.chosen = Some((0, "t4".into()));
