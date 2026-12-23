@@ -18,6 +18,8 @@ const BESIDE: Duration = Duration::from_secs(1);
 const WAITS: Duration = Duration::from_secs(12);
 /// Why Full Access is not offered.
 const NOT_FULL: &str = "Only where Claude Code was started with it.";
+/// Why nothing is, while an answer runs or a question waits.
+const NOT_NOW: &str = "Once it is quiet.";
 
 /// What a client asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +37,24 @@ impl What {
         match self {
             What::Compact(_) => open::in_the_terminal(),
             _ => open::choose_there(),
+        }
+    }
+
+    /// The option it is of, by its id, and the value: none for what is none.
+    fn option(&self) -> Option<(&'static str, &str)> {
+        match self {
+            What::Model(value) => Some(("model", value)),
+            What::Effort(value) => Some(("effort", value)),
+            What::Mode(value) => Some(("mode", value)),
+            What::Compact(_) => None,
+        }
+    }
+
+    /// Why it waits for an answer to end.
+    fn works(&self) -> Refusal {
+        match self {
+            What::Compact(_) => "Compact once it is quiet.".into(),
+            _ => open::works(),
         }
     }
 }
@@ -86,6 +106,17 @@ impl Chosen {
     /// What stands beside the prompt is read at the next turn.
     pub(super) fn again(&mut self) {
         self.beside = None;
+    }
+
+    /// The value of option `id` that is on its way in, the last where more
+    /// are.
+    fn comes(&self, id: &str) -> Option<&str> {
+        self.changes.iter().rev().filter_map(|change| change.what.option()).find(|(of, _)| *of == id).map(|(_, value)| value)
+    }
+
+    /// The row of the model with that `value`.
+    fn row(&self, value: &str) -> Option<&J> {
+        self.models.iter().find(|m| m.str("value") == Some(value))
     }
 }
 
@@ -143,7 +174,26 @@ impl Follow {
         }
     }
 
-    /// The options, as Claude Code's record and its screen tell them.
+    /// The row of the model that answers, where it is listed.
+    fn model(&self) -> Option<&J> {
+        let models = &self.chosen.models;
+        // A model of a larger size goes by a name of its own in the request.
+        let asked = self.reader.requested.as_deref().and_then(|id| listed(models, id));
+        asked.or_else(|| self.reader.model.as_deref().and_then(|id| listed(models, id)))
+    }
+
+    /// Whether `what` holds already.
+    fn is_so(&self, what: &What) -> bool {
+        match what {
+            What::Model(value) => self.model().is_some_and(|row| row.str("value") == Some(value)),
+            What::Effort(level) => self.reader.effort.as_ref() == Some(level),
+            What::Mode(mode) => self.reader.mode.as_ref() == Some(mode),
+            What::Compact(_) => false,
+        }
+    }
+
+    /// The options, as Claude Code's record and its screen tell them. One
+    /// that was chosen here shows so at once, and takes no other until it is.
     pub(super) fn options(&mut self) -> Vec<J> {
         // One started with it can go back to it; so can one that was in it.
         let mode = self.reader.mode.clone();
@@ -154,11 +204,12 @@ impl Follow {
         if let Some(mode) = mode.clone().filter(|mode| mode != "plan") {
             self.chosen.before = Some(mode);
         }
-        let models = &self.chosen.models;
-        // A model of a larger size goes by a name of its own in the request.
-        let asked = self.reader.requested.as_deref().and_then(|id| listed(models, id));
-        let row = asked.or_else(|| self.reader.model.as_deref().and_then(|id| listed(models, id)));
-        let (value, shown) = match (row, self.reader.model.as_deref()) {
+        let chosen = &self.chosen;
+        let models = &chosen.models;
+        let comes = chosen.comes("model").and_then(|value| chosen.row(value));
+        let model = comes.map_or(self.reader.model.as_deref(), |row| row.str("resolvedModel").or(row.str("value")));
+        let row = comes.or_else(|| self.model());
+        let (value, shown) = match (row, model) {
             // The default goes by the model it stands for.
             (Some(row), Some(id)) if row.str("value") == Some("default") => ("default", model_name(id)),
             (Some(row), _) => (row.str("value").unwrap_or_default(), row.str("displayName").unwrap_or_default().to_owned()),
@@ -169,11 +220,17 @@ impl Follow {
         let mut options = Vec::new();
         if !models.is_empty() {
             options.push(model_option(value, &shown, &offered(models)));
-            options.extend(effort_option(row, self.reader.effort.as_deref().unwrap_or_default()));
+            options.extend(effort_option(row, chosen.comes("effort").or(self.reader.effort.as_deref()).unwrap_or_default()));
         } else if !value.is_empty() {
             options.push(model_option(value, &shown, &[]).with("locked", true));
         }
-        options.extend(mode.map(|mode| mode_option(&mode, row, self.chosen.before.as_deref(), not_full)));
+        options.extend(mode.map(|mode| mode_option(chosen.comes("mode").unwrap_or(&mode), row, chosen.before.as_deref(), not_full)));
+        let busy = matches!(self.told.status.as_str(), "working" | "blocked");
+        for option in options.iter_mut().filter(|option| !option.flag("locked")) {
+            if busy || option.str("id").is_some_and(|id| chosen.comes(id).is_some()) {
+                option.set("why", NOT_NOW);
+            }
+        }
         options
     }
 
@@ -189,16 +246,18 @@ impl Follow {
             (_, "mode") => What::Mode(value.clone()),
             _ => return Err(crate::chat::asked::NOT_HERE.into()),
         };
-        let holds = self.state.arr("options").iter().any(|option| option.str("id") == Some(id) && option.str("value") == Some(&value));
         let said = match self.told.status.as_str() {
-            _ if holds && self.chosen.changes.is_empty() => Some(Ok(J::obj())),
-            "working" => Some(Err(open::works())),
+            _ if self.is_so(&what) && self.chosen.changes.is_empty() => Some(Ok(J::obj())),
+            "working" => Some(Err(what.works())),
             "blocked" => Some(Err(open::asks())),
             _ => None,
         };
         match said {
             Some(said) => self.events.push(Event::Answer(key.to_owned(), said)),
-            None => self.chosen.changes.push_back(Change { key: key.to_owned(), what, way: None, until: Instant::now() + WAITS }),
+            None => {
+                self.chosen.changes.push_back(Change { key: key.to_owned(), what, way: None, until: Instant::now() + WAITS });
+                self.tell_state();
+            }
         }
         Ok(())
     }
@@ -209,9 +268,14 @@ impl Follow {
         let Some(mut change) = self.chosen.changes.pop_front() else { return };
         let Some(way) = change.way.as_mut() else {
             if now >= change.until {
-                return self.changed(change, Err(open::works()));
+                let why = change.what.works();
+                return self.changed(change, Err(why));
             }
             if self.going.is_none() && self.out.front().is_none_or(|out| out.step == Step::Waits) {
+                // It was chosen twice, or by its person there meanwhile.
+                if self.is_so(&change.what) {
+                    return self.changed(change, Ok(J::obj()));
+                }
                 change.way = self.way(&change.what, now);
                 if change.way.is_none() {
                     return self.not_changed(change);
@@ -248,7 +312,10 @@ impl Follow {
                 self.changed(change, Ok(J::obj()));
             }
             Went::Unsigned => self.not_changed(change),
-            Went::Not(why) => self.changed(change, Err(why)),
+            Went::Not(why) => {
+                let why = if why == open::works() { change.what.works() } else { why };
+                self.changed(change, Err(why));
+            }
         }
     }
 
@@ -256,8 +323,8 @@ impl Follow {
     fn way(&self, what: &What, now: Instant) -> Option<Way> {
         let keys: Box<dyn Errand> = match what {
             What::Model(value) => {
-                let row = self.chosen.models.iter().find(|m| m.str("value") == Some(value))?;
-                Box::new(Choice::new(Pick::Model(row.str("displayName")?.to_owned())))
+                let name = self.chosen.row(value)?.str("displayName")?;
+                Box::new(Choice::new(Pick::Model(name.to_owned())))
             }
             What::Effort(level) => Box::new(Choice::new(Pick::Effort(level.clone()))),
             What::Mode(mode) => Box::new(Round::new(mode)),
@@ -277,8 +344,7 @@ impl Follow {
     fn took(&mut self, what: &What) {
         match what {
             What::Model(value) => {
-                let row = self.chosen.models.iter().find(|m| m.str("value") == Some(value));
-                let model = row.and_then(|m| m.str("resolvedModel")).unwrap_or(value).to_owned();
+                let model = self.chosen.row(value).and_then(|m| m.str("resolvedModel")).unwrap_or(value).to_owned();
                 self.reader.takes(&model);
                 self.reader.requested = Some(model);
                 self.measured_anew();
@@ -296,7 +362,9 @@ impl Follow {
         self.changed(change, Err(why));
     }
 
+    /// It is over: what holds is told before the answer.
     fn changed(&mut self, change: Change, said: Result<J, Refusal>) {
+        self.tell_state();
         self.events.push(Event::Answer(change.key, said));
     }
 

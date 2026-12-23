@@ -1,7 +1,7 @@
 //! Edit from Here, its Undo and New Conversation in a conversation of Claude
 //! Code's that goes on in its Terminal: its own program there opens a copy
 //! up to before the message, and the conversation it was stays whole.
-use super::claude::log;
+use super::claude::{STAND_IN, log};
 use super::copies::{answer, copy, cut, goes_on, record};
 use super::doors::{last_message, rounds, typed_meanwhile};
 use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
@@ -362,6 +362,40 @@ fn nothing_goes_back_while_claude_code_works_asks_or_keeps_words_aside() {
 }
 
 /// Behind a summary too: the copy has what came before it.
+/// Stopped in its shell, as Ctrl-Z stops it, nothing is typed for it there,
+/// whatever the shell shows by then, and the reason is its own.
+#[test]
+fn nothing_is_asked_of_a_claude_code_stopped_in_its_shell() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    say(&ms, &id, "the second", "answered", 2);
+    boxed(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let second = message(&first.join("\n"), "the second");
+    ms.ok(&["write", &id, "\x1a"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
+    let why = format!(r#""error":"Claude Code in Terminal {id} is stopped or behind another program: bring it to the front and try again.""#);
+    let asks = [format!(r#"{{"do":"rewind","id":"{second}"}}"#), r#"{"do":"clear"}"#.into(), r#"{"do":"compact"}"#.into(), r#"{"do":"option","id":"mode","value":"plan"}"#.into()];
+    // Under its last frame first, and then with none of it on the screen.
+    for clears in [false, true] {
+        if clears {
+            ms.ok(&["write", &id, "\x0c"]);
+            ms.wait_for_screen(&id, |rows| !rows.iter().any(|r| r.contains("Stopped")) && at_prompt(rows));
+        }
+        for ask in &asks {
+            let refused = client.ask(ask);
+            assert!(refused.contains(&why), "{ask}: {refused}");
+        }
+    }
+    let screen = ms.ok(&["read", &id]);
+    assert!(transcripts(&ms) == 1 && !screen.contains("/resume") && !screen.contains("/clear") && !screen.contains("/compact"), "{screen}");
+}
+
 #[test]
 fn a_message_behind_a_summary_is_gone_back_to_before() {
     let ms = agents();

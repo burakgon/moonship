@@ -58,9 +58,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   stays as it is, and Undo opens it again. The records keep their ids in the copy, so an item has one id in both. That it
   is open is told by the `sessionId` Claude Code writes down (`sessions/PID.json`). It is asked by Moonship's mod where that
   is there, else with its keys: `/resume ID`, `/clear`, `/compact`. The model and the effort are chosen in its list of
-  `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet. A
-  draft in its prompt is put aside for a command and stands there again. A Claude Code of before 2.1.336 does not go back,
-  nor does a session in the background: which one it shows the program in the Terminal alone knows.
+  `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet: an
+  option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
+  a command and stands there again. A Claude Code of before 2.1.336 does not go back, nor does a session in the background:
+  which one it shows the program in the Terminal alone knows.
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON

@@ -9,7 +9,7 @@ use super::line::Line;
 use super::typed::Command;
 use super::way::Way;
 use super::*;
-use crate::chat::drive::alone::{Errand, Stands, Went};
+use crate::chat::drive::alone::{Errand, Stands, Went, unmet};
 use crate::chat::drive::claude::{cut, transcript_of, uuid_of};
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::transcript::Ended;
@@ -102,20 +102,28 @@ pub(super) struct Opened {
 impl Follow {
     /// Why Claude Code cannot be asked for `what` now, as far as that is
     /// known at once: by its version, its Status, its records and its screen.
-    pub(super) fn may_show(&self, what: &Open) -> Result<(), Refusal> {
+    pub(super) fn may_show(&mut self, what: &Open) -> Result<(), Refusal> {
         if let Some(never) = self.never_back().filter(|_| *what != Open::New) {
             return Err(never);
         }
         match self.told.status.as_str() {
             "blocked" => return Err(open::asks()),
             "working" => return Err(open::works()),
-            _ if self.going.is_some() || !self.out.is_empty() => return Err(open::works()),
+            _ if self.going.is_some() => return Err(open::CHANGES.into()),
+            _ if !self.out.is_empty() => return Err(open::works()),
             _ => {}
         }
         match what {
             Open::Before { message, .. } => self.record_and_file(message).map(|_| ())?,
             Open::Again { session } if transcript_of(self.told.pid, session).is_none() => return Err(open::not_undone(NAME)),
             _ => {}
+        }
+        // Behind another program, or stopped in a shell: what the screen
+        // shows is not its own.
+        let pid = self.told.pid;
+        match self.watch.front(|told| told.pid == pid) {
+            Wrote::Yes => {}
+            other => return Err(unmet(other)),
         }
         let mut look = self.screen();
         if look.as_ref().is_ok_and(|screen| prompt::prompt(screen).is_none()) {

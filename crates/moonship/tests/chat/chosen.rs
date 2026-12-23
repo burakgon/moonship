@@ -37,6 +37,15 @@ fn holds(lines: &[String], id: &str) -> Option<(String, String)> {
     Some((field(option, "value")?, field(option, "shown")?))
 }
 
+/// Whether one of `lines` tells that `value` of option `id` is on its way:
+/// it shows already, and nothing else is chosen there meanwhile.
+fn on_its_way(lines: &[String], id: &str, value: &str, shown: &str) -> bool {
+    lines.iter().filter_map(|line| Some(&line[line.find(&format!(r#"{{"id":"{id}","name":""#))?..])).any(|option| {
+        let option = option.split(r#""why":"Once it is quiet.""#).next().filter(|to| to.len() < option.len()).unwrap_or_default();
+        option.matches(r#""shown":""#).count() == 1 && option.contains(&format!(r#""value":"{value}","shown":"{shown}""#))
+    })
+}
+
 fn took(lines: &[String]) -> bool {
     lines.last().is_some_and(|l| l.contains(r#""ok":true"#))
 }
@@ -52,11 +61,12 @@ fn a_model_a_level_and_a_mode_chosen_in_the_chat_hold_in_the_terminal_and_for_th
     ms.ok(&["write", &id, "half a thought"]);
     shows(&ms, &id, "❯ half a thought");
     // The answer comes once Claude Code has it, and what holds before it.
+    // Its chip shows it at once.
     let lines = choose(&mut client, "model", "default");
-    assert!(took(&lines), "{lines:#?}");
+    assert!(took(&lines) && on_its_way(&lines, "model", "default", "Opus 5.5"), "{lines:#?}");
     assert_eq!(holds(&lines, "model"), is("default", "Opus 5.5"), "{lines:#?}");
     let lines = choose(&mut client, "effort", "xhigh");
-    assert!(took(&lines), "{lines:#?}");
+    assert!(took(&lines) && on_its_way(&lines, "effort", "xhigh", "XHigh"), "{lines:#?}");
     assert_eq!(holds(&lines, "effort"), is("xhigh", "XHigh"));
     let logged = log(&ms);
     assert!(logged.contains("took Default (recommended) medium for now\n") && logged.contains("took Default (recommended) xhigh for now\n"), "{logged}");
@@ -65,8 +75,9 @@ fn a_model_a_level_and_a_mode_chosen_in_the_chat_hold_in_the_terminal_and_for_th
     // Each mode is a key further, and words stay where they are.
     for (mode, shown) in [("acceptEdits", "Accept Edits"), ("plan", "Plan First"), ("default", "Ask Before Edits"), ("auto", "Auto")] {
         let lines = choose(&mut client, "mode", mode);
-        assert!(took(&lines), "{mode}: {lines:#?}");
+        assert!(took(&lines) && on_its_way(&lines, "mode", mode, shown), "{mode}: {lines:#?}");
         assert_eq!(holds(&lines, "mode"), is(mode, shown), "{lines:#?}");
+        assert!(!lines.iter().rfind(|l| l.contains(r#""options":["#)).unwrap().contains("Once it is quiet."), "{lines:#?}");
         assert_eq!(lines.iter().any(|l| l.contains(r#""before":"acceptEdits""#)), mode == "plan", "{lines:#?}");
     }
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("⏵⏵ auto mode on")) && rows.contains(&"❯ half a thought"));
@@ -153,15 +164,19 @@ fn full_access_is_offered_only_where_claude_code_was_started_with_it() {
 fn nothing_is_chosen_while_claude_code_works_or_asks_and_its_question_is_never_answered_with_a_key() {
     let ms = agents();
     let (id, mut client) = opened(&ms);
+    // The chips say so before anything is pressed.
+    let waits = |line: &str| line.matches(r#""why":"Once it is quiet.""#).count();
     say(&ms, &id, "status working", "told", 1);
-    client.until(|l| l.contains(r#""phase":"working""#));
+    let working = client.until(|l| l.contains(r#""phase":"working""#)).pop().unwrap();
+    assert_eq!(waits(&working), 3, "{working}");
     for (option, value) in [("model", "default"), ("effort", "high"), ("mode", "plan")] {
         let refused = choose(&mut client, option, value).pop().unwrap();
         assert!(refused.contains(r#""error":"It works now: stop it first.""#), "{refused}");
     }
-    assert!(client.ask(r#"{"do":"compact"}"#).contains("It works now: stop it first."));
+    assert!(client.ask(r#"{"do":"compact"}"#).contains("Compact once it is quiet."));
     say(&ms, &id, "status idle", "told", 2);
-    client.until(|l| l.contains(r#""phase":"quiet""#));
+    let quiet = client.until(|l| l.contains(r#""phase":"quiet""#)).pop().unwrap();
+    assert_eq!(waits(&quiet), 0, "{quiet}");
     // It asks, and its Status does not say so yet: Shift+Tab there allows
     // what it asks for, for the rest of the conversation.
     ms.ok(&["write", &id, "menu\r"]);
@@ -187,8 +202,11 @@ fn a_list_that_is_not_as_moonship_knows_it_is_left_and_a_second_question_is_answ
     // No key there that takes it for this conversation alone.
     ms.ok(&["write", &id, "odd\r"]);
     logged_once(&ms, "told to odd");
-    let refused = choose(&mut client, "effort", "high").pop().unwrap();
-    assert!(refused.contains(r#""error":"Choose it in the Terminal.","offer":"terminal""#), "{refused}");
+    let lines = choose(&mut client, "effort", "high");
+    assert!(lines.last().unwrap().contains(r#""error":"Choose it in the Terminal.","offer":"terminal""#), "{lines:#?}");
+    // Its chip shows what holds again.
+    assert!(on_its_way(&lines, "effort", "high", "High"), "{lines:#?}");
+    assert_eq!(holds(&lines, "effort"), is("medium", "Medium"), "{lines:#?}");
     shows(&ms, &id, PROMPT);
     assert_eq!(log(&ms).matches("took").count(), 1, "{}", log(&ms));
     // What was chosen before still holds, and a message goes as ever.
@@ -222,11 +240,13 @@ fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
 fn a_choice_and_a_message_go_into_the_terminal_one_after_the_other() {
     let ms = agents();
     let (_, mut client) = opened(&ms);
+    client.say(r#"{"key":"k-0","do":"option","id":"effort","value":"low"}"#);
+    // Pressed twice: it holds by then.
     client.say(r#"{"key":"k-1","do":"option","id":"effort","value":"low"}"#);
     client.say(r#"{"key":"k-2","do":"send","text":"after the choice"}"#);
     client.say(r#"{"key":"k-3","do":"send","text":"and one more"}"#);
     let lines = client.until(|l| l.contains("Terminal answer to: and one more")).join("\n");
-    assert!(lines.contains(r#"{"re":"k-1","ok":true}"#) && !lines.contains(r#""state":"failed""#), "{lines}");
+    assert!(lines.contains(r#"{"re":"k-0","ok":true}"#) && lines.contains(r#"{"re":"k-1","ok":true}"#) && !lines.contains(r#""state":"failed""#), "{lines}");
     let logged = log(&ms);
     let at = |what: &str| logged.find(what).unwrap_or_else(|| panic!("never {what}: {logged}"));
     assert!(at("took Haiku 5.5 low for now") < at("message 16") && at("message 16") < at("message 12"), "{logged}");
