@@ -352,8 +352,9 @@ pub enum Want {
     Pull(u32, String),
     /// A file its agent changed, by the name the agent gave it.
     Changed(u32, String),
-    /// Files to choose, for the chat in front.
-    Choose,
+    /// Files to choose, for the chat in front: to go with its message, or
+    /// to be named in a Helper's.
+    Choose(bool),
     /// A menu of an option of the chat in a Terminal, under a place.
     Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
@@ -513,6 +514,12 @@ impl Talk {
     /// Lets the line go; what is held stays.
     pub fn rest(&mut self) {
         self.line = None;
+    }
+
+    /// Whether an Agent opened it as its Helper: it takes words alone, and
+    /// what it may do is chosen for one message at a time.
+    pub(super) fn helper(&self) -> bool {
+        self.conv.state.flag("helper")
     }
 
     pub fn dock_pressed_any(&self) -> bool {

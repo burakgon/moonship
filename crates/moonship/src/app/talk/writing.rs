@@ -196,6 +196,9 @@ impl Talk {
         if !self.model_locked() {
             return None;
         }
+        if self.helper() {
+            return Some("A Helper keeps the model it was opened with".to_owned());
+        }
         let name = self.conv.agent_name();
         Some(if self.conv.state.flag("follows") { format!("{name} in a Terminal: change the model there (Show Terminal)") } else { format!("{name} chooses its model itself") })
     }
@@ -242,13 +245,17 @@ impl Talk {
         // while nothing of the field's own stands there.
         let own = self.own_field().is_some();
         // What the field takes, without what this agent lacks (0.30).
-        let asks = if self.can("shell") { "Ask anything · @ files · / commands · ! run a line" } else { "Ask anything · @ files · / commands" };
+        let asks = match () {
+            () if self.helper() => "Ask a follow-up…",
+            () if self.can("shell") => "Ask anything · @ files · / commands · ! run a line",
+            () => "Ask anything · @ files · / commands",
+        };
         let placeholder = if own {
-            "Or answer in your own words"
+            self.own_hint()
         } else if approval && self.refusable() && !self.a_message() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
-            "Change what waits"
+            "Edit what waits"
         } else {
             asks
         };
@@ -597,22 +604,26 @@ impl Talk {
 
     /// Puts files with the next message, and sends them on their way.
     pub fn attach(&mut self, paths: &[String]) {
+        let helper = self.helper();
         for path in paths {
             match File::of(path) {
-                Some(file) => self.attach_file(file),
-                None => self.attach_no_file(path),
+                Some(file) if !helper => self.attach_file(file),
+                file => self.attach_no_file(path, file.is_some()),
             }
         }
     }
 
-    /// What is no file to go with a message. The path of a folder is
-    /// written, as in a new workspace's words, where the agent is on this
-    /// computer; else the field says that it does not go, and why.
-    fn attach_no_file(&mut self, path: &str) {
+    /// What does not go with a message as a file: a folder, and for a
+    /// Helper, which takes words alone, a file that can be read too. Its
+    /// path is written, as in a new workspace's words, where the agent is on
+    /// this computer; else the field says that it does not go, and why.
+    fn attach_no_file(&mut self, path: &str, file: bool) {
         let at = std::path::Path::new(path);
         let name = at.file_name().unwrap_or(at.as_os_str()).to_string_lossy();
-        if !at.is_dir() {
+        if !file && !at.is_dir() {
             self.composer.warning = Some(format!("{name} could not be read, and does not go with the message."));
+        } else if self.route.remote() && self.helper() {
+            self.composer.warning = Some(format!("{name} is on this computer, where the Helper cannot read it."));
         } else if self.route.remote() {
             self.composer.warning = Some(format!("{name} is a folder of this computer: only files go with a message."));
         } else {
@@ -726,6 +737,7 @@ impl Talk {
         if self.composer.empty() {
             // Emptied while it was being changed: it stays out of the queue.
             if let Some(editing) = self.composer.editing.take() {
+                self.allow_again(false);
                 self.composer.take(&editing.before);
                 self.restore_files();
                 self.composer.keep();
@@ -859,7 +871,7 @@ impl Talk {
     /// words and its files, as a new message.
     pub fn send_again(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
-        let text = item.str("text").to_owned();
+        let (text, edits) = (item.str("text").to_owned(), item.str("access") == "edits");
         let files: Vec<J> = item.j.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();
         if text.trim().is_empty() && files.is_empty() {
             return;
@@ -871,6 +883,7 @@ impl Talk {
             return;
         }
         self.sent_again = Some((id.to_owned(), Instant::now()));
+        self.allow_again(edits);
         // A program before 0.29 takes no file by its path.
         let files = if self.can("move") { files } else { vec![] };
         self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", "now"));
@@ -885,7 +898,7 @@ impl Talk {
     /// What the person said in this chat, newest first, then in its
     /// project, as far as this computer remembers it.
     fn said(&self) -> Vec<String> {
-        let mut said: Vec<String> = self.conv.items.iter().rev().filter(|i| i.kind == "user" && i.str("state") != "waiting").map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()).collect();
+        let mut said: Vec<String> = self.conv.items.iter().rev().filter(|i| i.kind == "user" && i.str("state") != "waiting" && crate::chat::sender(&i.j).is_none()).map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()).collect();
         // The same said twice in a row comes back once.
         said.dedup();
         if let Some((computer, project)) = &self.composer.project {
@@ -955,20 +968,60 @@ impl Talk {
         self.composer.keep();
     }
 
+    /// What a Helper may do goes with each message: one taken up again has
+    /// what was chosen for it, whatever was chosen since.
+    fn allow_again(&mut self, edits: bool) {
+        if self.helper() {
+            self.choose("mode", if edits { "edits" } else { "ask" });
+        }
+    }
+
+    /// Whether waiting message `id` is the person's to change: what a
+    /// Helper's opener sent it is its opener's.
+    pub(super) fn editable(&self, id: &str) -> bool {
+        !self.helper() || self.conv.get(id).is_some_and(|item| crate::chat::sender(&item.j).is_none())
+    }
+
+    /// The last of those that wait that the person may change.
+    pub fn last_editable(&self) -> Option<String> {
+        self.queued().into_iter().map(|(id, _)| id).rfind(|id| self.editable(id))
+    }
+
+    /// Whether Option with an arrow is the field's, for what waits: the one
+    /// being changed goes up or down the queue, and in an empty field ⌥↑
+    /// takes the last up to be changed. Else it goes from one of the
+    /// person's messages to the next, or moves the caret among words.
+    pub fn moves_what_waits(&self, up: bool) -> bool {
+        match &self.composer.editing {
+            _ if self.question_shown() => false,
+            Some(editing) => editing.id.is_none() && !self.helper(),
+            None => up && self.composer.menu.is_none() && self.composer.empty() && self.last_editable().is_some(),
+        }
+    }
+
     /// A waiting message goes back into the field to be changed: out of
     /// the queue, to go back to its place, or changed where it waits by a
-    /// program before 0.29.
+    /// program before 0.29. One a Helper has waiting goes last again, as
+    /// its record takes them in the order they come.
     fn edit_queued(&mut self, id: &str) {
+        if !self.editable(id) {
+            return;
+        }
         if self.composer.editing.is_some() {
             self.composer.warning = Some("Send or put back the one being changed first.".into());
             return;
         }
         let Some(item) = self.conv.get(id) else { return };
-        let message = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
+        let edits = item.str("access") == "edits";
+        let mut message = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
         let before = self.composer.draft();
-        if self.can("move") {
-            let place = self.queued().iter().position(|(q, _)| q == id).unwrap_or(0);
+        if self.can("move") || self.helper() {
+            let place = if self.helper() { usize::MAX } else { self.queued().iter().position(|(q, _)| q == id).unwrap_or(0) };
             let key = self.ask(J::obj().with("do", "drop").with("id", id));
+            self.allow_again(edits);
+            if edits {
+                message.set("access", "edits");
+            }
             self.composer.clear();
             self.composer.take(&message);
             self.composer.editing = Some(Editing { id: None, place, before, dropping: Some(key), was: Some(message) });
@@ -986,6 +1039,7 @@ impl Talk {
         let Some(editing) = self.composer.editing.take() else { return };
         if let (None, Some(was)) = (&editing.id, &editing.was) {
             let files: Vec<J> = was.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();
+            self.allow_again(was.str("access") == Some("edits"));
             self.ask(J::obj().with("do", "send").with("text", was.str("text").unwrap_or_default()).with("files", J::Arr(files)).with("when", "after").with("place", editing.place));
         }
         self.composer.clear();
@@ -999,6 +1053,7 @@ impl Talk {
     /// changed until the answer came stays, before that.
     fn gone_before_the_change(&mut self) {
         let Some(Editing { before, was, .. }) = self.composer.editing.take() else { return };
+        self.allow_again(false);
         let as_it_was = was.is_none_or(|was| {
             let files = was.arr("files").iter().filter_map(File::there_of).count();
             self.composer.text() == was.str("text").unwrap_or_default() && self.composer.files.len() == files && self.composer.quotes.is_empty()
@@ -1137,23 +1192,15 @@ impl Talk {
                     return true;
                 }
                 TAB if shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.next_access() => return true,
-                // The one being changed goes up or down the queue.
-                UP | DOWN if option && !primary && !shift && self.composer.editing.as_ref().is_some_and(|e| e.id.is_none()) => {
+                UP | DOWN if option && !primary && !shift && self.moves_what_waits(key.code == UP) => {
                     let count = self.queued().len();
                     if let Some(editing) = &mut self.composer.editing {
                         editing.place = if key.code == UP { editing.place.saturating_sub(1) } else { (editing.place + 1).min(count) };
+                    } else if let Some(id) = self.last_editable() {
+                        self.edit_queued(&id);
                     }
                     self.composer.keep();
                     return true;
-                }
-                // ⌥↑ in an empty field: the last waiting message comes up to
-                // be changed. With words there, it moves the caret as ever.
-                UP if option && !primary && !shift && self.composer.editing.is_none() && self.composer.menu.is_none() && self.composer.empty() => {
-                    if let Some((id, _)) = self.queued().last().cloned() {
-                        self.edit_queued(&id);
-                        self.composer.keep();
-                        return true;
-                    }
                 }
                 UP | DOWN if !primary && !shift && !option => {
                     let older = key.code == UP;
@@ -1227,9 +1274,10 @@ impl Talk {
         self.after_edit();
     }
 
-    /// Words pasted: a long text is a file of its own over the field.
+    /// Words pasted: a long text is a file of its own over the field, where
+    /// the agent takes files.
     pub fn paste(&mut self, text: &str) {
-        if !self.writing_own() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
+        if !self.helper() && !self.writing_own() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
             return;
@@ -1566,7 +1614,8 @@ impl Talk {
     /// field: its source and words, to read or to put back as words.
     fn attach_quote(&mut self, quote: &chips::Quote) {
         let words = quote.markdown();
-        let Some(mut file) = chips::keep_pasted(&words).and_then(|path| File::of(&path.to_string_lossy())) else {
+        let kept = if self.helper() { None } else { chips::keep_pasted(&words) };
+        let Some(mut file) = kept.and_then(|path| File::of(&path.to_string_lossy())) else {
             self.composer.warning = Some(format!("The quote of {} is too long to go with a message, and could not be kept as a file.", quote.from));
             return;
         };
@@ -1807,9 +1856,10 @@ impl Talk {
             Press::Room if super::panels::offered(&self.facts(), "context") => super::panels::open(self, "context"),
             Press::Room => self.toggle_about(super::reading::Anchor::Ring),
             Press::Plus if self.dock.folded => self.offer_folded(),
-            Press::Plus => self.wants.push(Want::Choose),
-            // One that changes in its Terminal shows the Terminal.
-            Press::Model if self.model_locked() && self.conv.state.flag("follows") => {
+            Press::Plus => self.choose_files(),
+            // One that changes in its Terminal shows the Terminal; a Helper's
+            // never changes.
+            Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
             Press::Model if self.model_locked() => {}
@@ -1905,13 +1955,24 @@ impl Talk {
         }
     }
 
+    /// Files of this computer, chosen by the person: they go with the
+    /// message, or are named in a Helper's, where it can read them.
+    fn choose_files(&mut self) {
+        if self.helper() && self.route.remote() {
+            self.composer.warning = Some("The Helper is on another computer, where it cannot read this one’s files.".into());
+            return;
+        }
+        self.wants.push(Want::Choose(self.helper()));
+    }
+
     /// What "+" offers where the chips are folded into it, as on the
     /// phones: files, the model with its effort, and what the agent may do
     /// with planning first, or the agent's own mode.
     fn offer_folded(&mut self) {
         let state = &self.conv.state;
         let shown = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id)).filter(|o| !o.flag("locked")).and_then(|o| o.str("shown").map(str::to_owned));
-        let mut lines = vec![("Add Pictures or Files…".to_owned(), false, "fold:files".to_owned())];
+        let files = if self.helper() { "Add a File’s Path…" } else { "Add Pictures or Files…" };
+        let mut lines = vec![(files.to_owned(), false, "fold:files".to_owned())];
         let mut rule = true;
         let mut group = |lines: &mut Vec<(String, bool, String)>| {
             if std::mem::take(&mut rule) {
@@ -1947,7 +2008,7 @@ impl Talk {
         let (what, n) = key.split_once(':').map_or((key, None), |(what, n)| (what, n.parse::<usize>().ok()));
         match (what, n) {
             ("fold", _) => match key.strip_prefix("fold:").unwrap_or_default() {
-                "files" => self.wants.push(Want::Choose),
+                "files" => self.choose_files(),
                 "model" => self.wants.push(Want::Menu(self.terminal, "model".into(), self.hit_place(&Press::Plus))),
                 "mode" => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.hit_place(&Press::Plus))),
                 "plan" => self.toggle_plan(),
@@ -2031,7 +2092,7 @@ impl Talk {
         self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
         // Codex is told what it may do with each turn it starts: one that
         // runs keeps what it had.
-        if option == "mode" && self.working() && self.conv.hello.str("agent") == Some("codex") {
+        if option == "mode" && !self.helper() && self.working() && self.conv.hello.str("agent") == Some("codex") {
             self.composer.warning = Some("Codex takes this with your next message; what it does now keeps what it had.".to_owned());
         }
     }

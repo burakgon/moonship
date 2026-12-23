@@ -138,11 +138,11 @@ impl Viewer {
                 lines.push(line);
             }
         }
-        let drafts: Vec<_> = self.chats.drafts().filter(|(computer, _)| computer.same(&self.connection)).map(|(_, terminal)| terminal).collect();
-        if ids.iter().any(|id| drafts.contains(id)) {
+        let unsent = |id: &u32| self.talks.unsent_to_helper(&self.connection, bar, *id);
+        if ids.iter().any(unsent) {
             lines.push((Tone::Lost, "The reply you did not send is lost.".into()));
         }
-        if helpers.iter().any(|helper| drafts.contains(helper)) {
+        if helpers.iter().any(unsent) {
             lines.push((Tone::Lost, "A reply to a helper that you did not send is lost.".into()));
         }
         if lines.is_empty() && helpers.is_empty() {
@@ -187,10 +187,6 @@ impl Viewer {
     /// Whether quitting now would lose something nobody else has.
     fn quit_costs(&self) -> Vec<(Tone, String)> {
         let mut lines = Vec::new();
-        if self.unsent() {
-            let place = self.draft_location().map(|place| format!(" {place}")).unwrap_or_default();
-            lines.push((Tone::Lost, format!("A reply you did not send is lost.{place}")));
-        }
         if self.unsent_pulls() {
             lines.push((Tone::Lost, "What you wrote on the page of a pull request and did not send is lost.".into()));
         }

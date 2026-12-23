@@ -837,7 +837,33 @@ fn hold_the_chat(host: &Client) -> Vec<PausedBridge> {
     pids.into_iter().map(|pid| PausedBridge(Some(pid))).collect()
 }
 
-/// A waiting message that had gone to the agent as Change was pressed: what
+/// Option and Up is for what waits before it goes from message to message:
+/// in an empty field it takes the last one up, and there it moves it up the
+/// queue. It went to the messages alone, whatever waited.
+#[test]
+fn option_and_up_take_the_last_waiting_message_up_and_move_it_in_the_queue() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    // Their words, without who sent them.
+    let order = |app: &mut App| app.scene().lines().filter_map(|l| l.strip_prefix("talk-waiting ")).map(|rest| rest.rsplit(": ").next().unwrap().to_owned()).collect::<Vec<_>>();
+    for words in ["Then the changelog", "And the old numbers"] {
+        host.ok(&["chat", "give", &id, words]);
+    }
+    until(|| order(&mut app) == ["Then the changelog", "And the old numbers"]);
+    press(&mut app, 0x7e, OPTION, ["\u{f700}"; 3]);
+    until(|| composer(&mut app) == "And the old numbers" && order(&mut app) == ["Then the changelog"]);
+    press(&mut app, 0x7e, OPTION, ["\u{f700}"; 3]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| waiting(&mut app).len() == 2 && composer(&mut app).is_empty());
+    let shown = app.scene();
+    let first = shown.lines().find(|l| l.starts_with("talk-waiting ")).unwrap();
+    assert!(first.ends_with("And the old numbers"), "{first}");
+}
+
+/// A waiting message that had gone to the agent as Edit was pressed: what
 /// stood in the field before is there again, and what was written of the
 /// change until then stays before it. It was thrown away.
 #[test]
@@ -2499,7 +2525,7 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
 /// The program that follows a Terminal's conversation for its chat at
 /// socket `.0`, as the window started it: ended at the test's end, whatever
 /// came, before its Moonship.
-struct Followed(std::path::PathBuf);
+pub(super) struct Followed(pub(super) std::path::PathBuf);
 
 impl Drop for Followed {
     fn drop(&mut self) {

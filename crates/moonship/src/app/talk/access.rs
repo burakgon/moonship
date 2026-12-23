@@ -19,6 +19,10 @@ use crate::chat::js::J;
 /// Moonship's words, in their order, by what the program calls them.
 pub const WORDS: [(&str, &str); 4] = [("ask", "Ask Before Edits"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")];
 
+/// What a Helper may do with the next message, in the words that stand
+/// over one it was sent: it answers, or it may edit too.
+const HELPER: [(&str, &str); 2] = [("ask", "Ask"), ("edits", "Edits allowed")];
+
 /// What the agent may do as its chat tells it now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Access {
@@ -50,8 +54,9 @@ pub fn named(name: &str) -> String {
     WORDS.iter().map(|(_, word)| *word).chain(["Plan First"]).find(|word| word.eq_ignore_ascii_case(name.trim())).map_or_else(|| name.to_owned(), str::to_owned)
 }
 
-fn word(kind: &str) -> Option<(&'static str, &'static str)> {
-    WORDS.iter().find(|(k, _)| *k == kind).copied()
+/// The words of a chat's kind, a Helper's or any other's.
+fn words(state: &J) -> &'static [(&'static str, &'static str)] {
+    if state.flag("helper") { &HELPER } else { &WORDS }
 }
 
 impl Access {
@@ -60,6 +65,8 @@ impl Access {
     pub fn of(state: &J) -> Option<Access> {
         let options = state.arr("options");
         let mode = options.iter().find(|o| o.str("id") == Some("mode"))?;
+        let words = words(state);
+        let word = |kind: &str| words.iter().find(|(k, _)| *k == kind).copied();
         let mut choices: Vec<(String, &'static str, &'static str, String)> = mode
             .arr("choices")
             .iter()
@@ -68,7 +75,7 @@ impl Access {
                 Some((c.str("id")?.to_owned(), kind, name, c.str("about").unwrap_or_default().to_owned()))
             })
             .collect();
-        choices.sort_by_key(|(_, kind, _, _)| WORDS.iter().position(|(k, _)| k == kind));
+        choices.sort_by_key(|(_, kind, _, _)| words.iter().position(|(k, _)| k == kind));
         let plan = mode.arr("choices").iter().find(|c| c.flag("plan"));
         if choices.is_empty() && plan.is_none() {
             return None;
@@ -195,6 +202,11 @@ mod tests {
         let state = J::parse(r#"{"options":[{"id":"mode","value":"dontAsk","shown":"Don’t Ask","choices":[{"id":"default","access":"ask"},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
         let access = Access::of(&state).unwrap();
         assert_eq!((access.current, access.shown.as_str(), access.plan.is_none()), (None, "Don’t Ask", true));
+        // A Helper answers or may edit, for the next message alone.
+        let state = J::parse(r#"{"helper":true,"options":[{"id":"mode","value":"edits","choices":[{"id":"ask","name":"Ask","access":"ask"},{"id":"edits","name":"Edits allowed","access":"edits"}]}]}"#).unwrap();
+        let access = Access::of(&state).unwrap();
+        assert_eq!(access.menu(), [("Ask".to_owned(), false, "ask".to_owned()), ("Edits allowed".to_owned(), true, "edits".to_owned())]);
+        assert_eq!((access.said().as_str(), access.plan.is_none()), ("Edits allowed", true));
         // A program before 0.29 names none: its own chip shows.
         assert!(Access::of(&J::parse(r#"{"options":[{"id":"mode","value":"default","choices":[{"id":"default","name":"Ask before edits"}]}]}"#).unwrap()).is_none());
     }

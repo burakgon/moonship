@@ -193,16 +193,19 @@ fn a_helpers_question_is_answered_in_the_chat_by_its_opener_or_not_at_all() {
     opened.ms.ok(&["reply", "--parent", &opened.parent, &receipt, "main.rs"]);
     let done = state(&mut window, quiet).join("\n");
     assert!(done.contains(&format!(r#""answers":{{"q1":["main.rs"]}},"by":"Terminal {}""#, opened.parent)) && done.contains("Read main.rs."), "{done}");
-    // Not at all: Stop.
-    let opened = Opened::new();
-    opened.lets("which");
-    let receipt = opened.sends("ask", "codex", "which one");
-    opened.ms.run(&["answer", &receipt, "--timeout", "10"]);
-    let (mut window, _) = Client::reach(&opened.ms, &opened.helper());
-    assert!(window.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
-    let (_, after) = Client::reach(&opened.ms, &opened.helper());
-    let after = after.join("\n");
-    assert!(after.contains(r#""end":"stopped""#) && after.contains(r#""state":"gone""#) && after.contains(r#""phase":"quiet""#), "{after}");
+    // Not at all: Stop, on the card and for the turn.
+    for (stop, card) in [(r#"{"do":"answer","ask":"q-RECEIPT","answers":{}}"#, r#""state":"answered""#), (r#"{"do":"stop"}"#, r#""state":"gone""#)] {
+        let opened = Opened::new();
+        opened.lets("which");
+        let receipt = opened.sends("ask", "codex", "which one");
+        opened.ms.run(&["answer", &receipt, "--timeout", "10"]);
+        let (mut window, _) = Client::reach(&opened.ms, &opened.helper());
+        let stopped = window.ask(&stop.replace("RECEIPT", &receipt));
+        assert!(stopped.contains(r#""ok":true"#), "{stopped}");
+        let (_, after) = Client::reach(&opened.ms, &opened.helper());
+        let after = after.join("\n");
+        assert!(after.contains(r#""end":"stopped""#) && after.contains(card) && after.contains(r#""phase":"quiet""#), "{after}");
+    }
 }
 
 #[test]

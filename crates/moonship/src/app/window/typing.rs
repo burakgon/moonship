@@ -96,7 +96,7 @@ impl Viewer {
         if self.renaming.is_some() {
             return true;
         }
-        self.bar.as_ref().is_some_and(|bar| self.chats.typing(&self.connection, bar) || self.talks.typing(&self.connection, bar))
+        self.bar.as_ref().is_some_and(|bar| self.talks.typing(&self.connection, bar))
             || self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some())
     }
 

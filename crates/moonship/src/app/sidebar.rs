@@ -492,7 +492,6 @@ pub struct Bar {
     pub projects: super::projects::Projects,
     tabs: tabs::Strip,
     documents: Vec<documents::Document>,
-    pub(super) console_chats: HashSet<u32>,
     // Like the list, reading positions belong to one live computer in one
     // window. Never hold an inactive screen or subscription here.
     reading: HashMap<u32, u64>,
@@ -613,7 +612,6 @@ impl Bar {
             projects: Default::default(),
             tabs: Default::default(),
             documents: Vec::new(),
-            console_chats: HashSet::new(),
             reading: HashMap::new(),
             chat_titles: HashMap::new(),
             chat_questions: HashMap::new(),
@@ -1890,23 +1888,17 @@ impl Bar {
                 let header = Rect { height: if several { px(size::HEADER).min(rect.height) } else { 0 }, ..rect };
                 let top = px(if several { 8.0 } else { size::MAIN_TOP });
                 let (x, y) = (rect.x + px(size::MAIN_X), rect.y + header.height + top);
-                let footer = if self.has_console_button(id, rect) { px(44.) } else { 0 };
                 let room = Rect {
                     x,
                     y,
                     width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1),
-                    height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y - footer).max(1),
+                    height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1),
                 };
                 Shown { id, header, room, part: rect }
             })
             .collect();
         self.dividers = dividers;
         self.arrange_tabs();
-    }
-
-    /// A conversation keeps room under its console for the way back.
-    fn has_console_button(&self, id: u32, rect: Rect) -> bool {
-        self.conversation(id) && rect.width >= self.px(235.) && rect.height >= self.px(185.)
     }
 
     /// Lays everything out for a window `size` pixels, `scale` pixels to a
@@ -2150,9 +2142,17 @@ impl Bar {
         &self.sidebar.talks
     }
 
-    /// The session of such a conversation in Terminal `id`.
+    /// The session of such a conversation in Terminal `id`; of a Helper's,
+    /// the name its computer tells it by.
     pub fn talk_of(&self, id: u32) -> Option<&str> {
-        self.sidebar.talks.iter().find(|(terminal, _)| *terminal == id).map(|(_, session)| session.as_str())
+        self.sidebar.talks.iter().chain(&self.sidebar.helper_chats).find(|(terminal, _)| *terminal == id).map(|(_, session)| session.as_str())
+    }
+
+    /// Whether the conversation in Terminal `id` that can be shown as a chat
+    /// is a Helper's. A computer with an older Moonship tells of none: its
+    /// Helpers have their consoles, where all can be done by keys.
+    pub fn helper_chat(&self, id: u32) -> bool {
+        self.sidebar.helper_chats.iter().any(|(terminal, _)| *terminal == id)
     }
 
     /// Whether the Main area shows the page new work is written on.

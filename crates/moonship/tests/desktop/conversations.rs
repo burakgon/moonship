@@ -1,6 +1,7 @@
-//! A conversation an agent holds with another, in its own tab. All content
-//! is synthetic and the provider is a disposable shell script. No account,
-//! API key or AI service needed.
+//! A Helper in a tab of its own, shown as every conversation is, as a chat.
+//! All content is synthetic and the provider is a disposable shell script. No
+//! account, API key or AI service needed.
+use super::talking::Followed;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
@@ -17,6 +18,7 @@ case "$input" in
 $input
 EOF
  echo 'Verified the reply. Tablet layout passed 12 checks.';;
+ *"Break it"*) echo 'No model of that name.' >&2; exit 38;;
  *"Review the layout"*)
  if echo "$input" | grep -q 'Wait for approval'; then
    while [ ! -f "$HOME/release" ]; do sleep 0.05; done
@@ -42,6 +44,17 @@ fn background(c: &Client, parent: &str, text: &str) -> String {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// Waits until the question's card takes what is typed: words that go on
+/// being typed as it comes are a message's, as they were.
+fn takes_words(app: &mut App) {
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-ask ") && line.ends_with("guarded false")));
+}
+
+/// How many answers of the Helper the chat shows.
+fn answers(app: &mut App) -> usize {
+    app.scene().lines().filter(|line| line.starts_with("talk-text a-")).count()
 }
 
 #[test]
@@ -139,74 +152,102 @@ fn app_followups_are_human_and_bound_to_the_last_seen_receipt() {
     assert!(!send(&waiting, owner, 1, "edit-on-reply"));
 }
 
+/// A window with the Helper's tab in front, and what tells of the Helper,
+/// which ends with the test.
+fn looks(c: &Client) -> (App, Followed) {
+    c.ok(&["focus", "2"]);
+    let followed = Followed(c.0.join("r/chat/2.sock"));
+    let mut app = App::start(c, &["app", "--control"]);
+    app.ask("resize 1180 764");
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer 2 ");
+    (app, followed)
+}
+
+/// The Helper asks, as its opener hears.
+fn asks(c: &Client, parent: &str) {
+    until(|| c.ok(&["inbox", "--parent", parent, "--json"]).contains("Which platform"));
+}
+
+/// What a control under the field says, after its place.
+fn says(app: &mut App, control: &str) -> Option<String> {
+    let start = format!("talk-dock {control} ");
+    app.scene().lines().find_map(|line| line.strip_prefix(&start)).map(|rest| rest.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
+}
+
+/// What waits, as it reads, in its order.
+fn waiting(app: &mut App) -> Vec<String> {
+    app.scene().lines().filter_map(|line| line.strip_prefix("talk-waiting ")).map(|rest| rest.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
+}
+
+/// Gives the window its last line: it ends, and asks nothing more.
+fn ends(mut app: App, line: &str) {
+    use std::io::Write;
+    writeln!(app.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    let deadline = patience();
+    while app.child.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the App asked something, or never quit");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
-fn quitting_does_not_drop_an_unsent_chat_reply_or_send_keys_behind_the_warning() {
+fn an_unsent_answer_to_a_helper_is_there_in_the_next_window_and_named_as_its_tab_closes() {
     let c = Client::new();
     provider(&c);
     let id = c.ok(&["open", "--", "cat"]);
     let parent = id.trim();
     let ticket = background(&c, parent, "Review the layout on a phone and a tablet");
-    until(|| c.ok(&["inbox", "--parent", parent, "--json"]).contains("Which platform"));
-    c.ok(&["focus", "2"]);
-    let mut app = App::start(&c, &["app", "--control"]);
-    app.ask("resize 1180 764");
-    see(&mut app, "chat 2.reply ");
+    asks(&c, parent);
+    let (mut app, _followed) = looks(&c);
+    takes_words(&mut app);
     app.ask("commit Tablet");
-    see(&mut app, "chat 2.draft ");
-    app.click("chat 2.terminal");
-    see(&mut app, "chat 2.show ");
-    for width in [1180, 380, 210] {
-        app.ask(&format!("resize {width} 390"));
-        app.ask("command 23");
-        see(&mut app, "quit stay ");
+    see(&mut app, " written Tablet");
+    // Nothing of it is lost by quitting, and nothing is asked.
+    ends(app, "command 23");
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("focus in");
+    for width in [1180, 380] {
+        app.ask(&format!("resize {width} 764"));
+        until(|| app.scene().lines().any(|line| line.starts_with("talk-own ") && line.ends_with(" Tablet")));
+        // Closing the tab ends the Helper, and what was written to it.
+        app.ask("command 7");
+        see(&mut app, "close confirm ");
+        let close = app.scene();
+        assert!(close.contains("close-says Lost The reply you did not send is lost."), "{close}");
         app.ask("commit should-not-send");
         app.ask("paste hidden");
-        app.ask("command 23");
-        let s = app.scene();
-        assert!(s.contains("quit conversations "), "{s}");
-        let [x, y, w, h] = rect_of(&s, "quit discard ");
-        assert!(x >= 0 && y >= 0 && w > 0 && h > 0);
-        if width == 1180 {
-            app.click("quit stay");
-        } else {
-            send_key(&mut app, if width == 380 { 0x24 } else { 0x35 }, 0);
-        }
-        assert!(!app.scene().contains("quit stay "));
+        app.click("close cancel");
+        until(|| !app.scene().contains("close confirm "));
     }
-    app.ask("resize 1180 764");
-    app.click("chat 2.show");
-    see(&mut app, "chat 2.draft ");
-    app.ask("command 7"); // Close Terminal
-    until(|| app.scene().contains("close confirm ") || !c.ok(&["layout"]).contains("tab 2"));
-    let close = app.scene();
-    assert!(close.contains("close-says Lost The reply you did not send is lost."), "{close}");
-    app.click("close cancel");
-    see(&mut app, "chat 2.draft ");
-    app.click("chat 2.send");
-    see(&mut app, "chat 2.answered.2");
+    app.click("talk-card answer");
+    see(&mut app, "Tablet layout passed 12");
     let history = c.ok(&["history", "--json", &ticket]);
     assert!(history.contains("Tablet layout passed"), "{history}");
     for text in ["should-not-send", "hidden"] {
-        assert!(!history.contains(text));
+        assert!(!history.contains(text) && !app.scene().contains(text));
         assert!(!c.ok(&["read", parent]).contains(text));
     }
-    assert!(!app.scene().contains("chat 2.draft "));
+    // With nothing unsent there is nothing of it to name.
+    app.ask("command 7");
+    until(|| app.scene().contains("close confirm ") || !c.ok(&["layout"]).contains("tab 2"));
+    assert!(!app.scene().contains("you did not send"), "{}", app.scene());
 }
 
 #[test]
-fn quit_checks_the_file_and_the_unsent_reply_separately() {
+fn a_quit_asks_about_the_file_alone_and_the_unsent_answer_is_kept() {
     let c = Client::new();
     provider(&c);
     let parent = c.ok(&["open", "--", "cat"]);
     let ticket = background(&c, parent.trim(), "Review the layout on a phone and a tablet");
     let path = c.0.join("Orbit/notes.txt");
     std::fs::write(&path, "Original").unwrap();
-    c.ok(&["focus", "2"]);
-    let mut app = App::start(&c, &["app", "--control"]);
+    asks(&c, parent.trim());
+    let (mut app, _followed) = looks(&c);
+    takes_words(&mut app);
     app.ask("resize 1280 800");
-    see(&mut app, "chat 2.reply ");
     app.ask("commit Tablet");
-    see(&mut app, "chat 2.draft ");
+    see(&mut app, " written Tablet");
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(&mut app, "files-lines ");
@@ -215,125 +256,208 @@ fn quit_checks_the_file_and_the_unsent_reply_separately() {
     app.ask("command 23");
     see(&mut app, "file savethen ");
     assert!(!app.scene().contains("quit discard "));
-    app.click("file savethen");
-    see(&mut app, "quit conversations ");
+    ends(app, "click-on file savethen");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Write this file");
-    app.click("quit stay");
-    see(&mut app, "chat 2.draft ");
     assert!(!c.ok(&["history", "--json", &ticket]).contains("Tablet"));
-    app.click("chat 2.send");
-    see(&mut app, "chat 2.answered.2");
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("focus in");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-own ") && line.ends_with(" Tablet")));
+    app.click("talk-card answer");
+    see(&mut app, "Tablet layout passed 12 checks.");
     assert!(c.ok(&["history", "--json", &ticket]).contains("Tablet layout passed"));
 }
 
+/// The Helper is a chat like any other: who sent what it was asked stands
+/// over that, its question is a card, what is written stays while its
+/// console shows, and what is written after goes to it as the person's.
 #[test]
-fn conversation_tab_keeps_a_draft_behind_the_terminal_and_replies_by_receipt() {
+fn a_helpers_tab_is_a_chat_that_keeps_a_draft_behind_the_console_and_answers_its_question() {
     let c = Client::new();
     provider(&c);
     let parent = c.ok(&["open", "--", "cat"]);
     let parent = parent.trim();
     let first = background(&c, parent, "Review the layout on a phone and a tablet");
-    until(|| {
-        c.ok(&["inbox", "--parent", parent, "--json"])
-            .contains("Which platform")
-    });
-    c.ok(&["focus", "2"]);
-    let mut app = App::start(&c, &["app", "--control"]);
-    app.ask("resize 1180 764");
-    see(&mut app, "chat 2.reply ");
+    asks(&c, parent);
+    let (mut app, _followed) = looks(&c);
+    takes_words(&mut app);
+    see(&mut app, &format!("Terminal {parent} sent this."));
+    let scene = app.scene();
+    assert!(scene.contains(" Which platform should I check first?") && !scene.contains("talk-card option-"), "{scene}");
+    // Its agent's name on the chip, which chooses nothing; and what it may
+    // do with the next message.
+    assert_eq!(says(&mut app, "model").as_deref().and_then(|said| said.split(" | ").next()), Some("Codex"));
+    assert_eq!(says(&mut app, "access").as_deref(), Some("Ask | plan none"));
+    app.click("talk-dock model");
     app.ask("commit Tablet");
-    see(&mut app, "chat 2.draft ");
-    maybe_save_frame(&mut app, &c.0, "conversation-clarify");
-    app.click("chat 2.terminal");
-    see(&mut app, "chat 2.show ");
-    assert!(!app.scene().contains("chat 2.reply "));
-    app.click("chat 2.show");
-    see(&mut app, "chat 2.draft ");
-    app.click("chat 2.send");
-    until(|| {
-        c.ok(&["inbox", "--parent", parent, "--json"])
-            .contains("Tablet layout passed")
-    });
-    see(&mut app, "chat 2.answered.2");
-    assert!(!app.scene().contains("chat 2.draft "));
+    see(&mut app, " written Tablet");
+    maybe_save_frame(&mut app, &c.0, "helper-asks");
+    app.click("button show-terminal");
+    see(&mut app, "\nbutton show-chat ");
+    until(|| !app.scene().contains("\ntalk-"));
+    app.click("button show-chat");
+    see(&mut app, " Tablet");
+    app.click("talk-card answer");
+    until(|| c.ok(&["inbox", "--parent", parent, "--json"]).contains("Tablet layout passed"));
+    see(&mut app, "Tablet layout passed 12 checks.");
+    until(|| !app.scene().contains("\ntalk-ask ") && !app.scene().contains("\ntalk-own "));
+    // One turn, which only answered: it folds nothing away, and says so by
+    // no line.
+    assert!(!app.scene().contains("\ntalk-fold"), "{}", app.scene());
     app.ask("commit Check the sidebar too");
+    see(&mut app, " Check the sidebar too");
     send_key(&mut app, 0x24, 0);
-    see(&mut app, "chat 2.answered.3");
-    maybe_save_frame(&mut app, &c.0, "conversation-history");
+    until(|| answers(&mut app) == 2);
+    maybe_save_frame(&mut app, &c.0, "helper-answered");
     let history = c.ok(&["history", "--json", &first]);
     assert_eq!(history.matches("Check the sidebar too").count(), 1, "{history}");
     assert!(history.contains(r#""turn":3,"user":true,"task":false"#), "{history}");
     assert!(c.ok(&["read", parent]).trim().is_empty());
     app.ask("resize 380 389");
-    see(&mut app, "chat 2.send ");
-    maybe_save_frame(&mut app, &c.0, "conversation-narrow");
+    until(|| rect_of(&app.scene(), "talk-composer ")[2] < 700);
+    maybe_save_frame(&mut app, &c.0, "helper-narrow");
+    // The next window shows the console, once that was chosen.
+    app.ask("resize 1180 764");
+    app.click("button show-terminal");
+    see(&mut app, "\nbutton show-chat ");
+    drop(app);
+    let mut app = App::start(&c, &["app", "--control"]);
+    see(&mut app, "\nbutton show-chat ");
+    assert!(!app.scene().contains("\ntalk-"), "{}", app.scene());
 }
 
 #[test]
-fn a_second_device_answering_in_the_same_chat_never_silently_reuses_the_draft() {
+fn an_answer_written_as_the_opener_answers_first_goes_nowhere_and_stands_in_the_field() {
     let c = Client::new();
     provider(&c);
     let parent = c.ok(&["open", "--", "cat"]);
     let parent = parent.trim();
     let first = background(&c, parent, "Review the layout");
-    c.ok(&["focus", "2"]);
-    let mut app = App::start(&c, &["app", "--control"]);
+    asks(&c, parent);
+    let (mut app, _followed) = looks(&c);
     app.ask("resize 1216 790");
-    see(&mut app, "chat 2.reply ");
+    takes_words(&mut app);
     app.ask("commit Check phone too");
+    see(&mut app, " written Check phone too");
     c.ok(&["reply", "--async", "--parent", parent, &first, "Tablet"]);
-    see(&mut app, "chat 2.answered.2");
-    see(&mut app, "chat 2.review ");
-    send_key(&mut app, 0x24, 0);
-    app.click("chat 2.send");
-    see(&mut app, "chat 2.draft ");
+    see(&mut app, "Tablet layout passed 12 checks.");
+    // The card says who answered it, and the words are a message of the
+    // person's own, which nobody sent.
+    see(&mut app, &format!("Terminal {parent}"));
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" Check phone too")));
+    assert!(!c.ok(&["history", "--json", &first]).contains("Check phone too"));
     // The key of Find opens its field, and not the same with Shift.
     press_find(&mut app, true);
-    assert!(!app.scene().contains("chat 2.close-search "), "{}", app.scene());
+    assert!(!app.scene().contains("\ntalk-find "), "{}", app.scene());
     press_find(&mut app, false);
-    see(&mut app, "chat 2.close-search ");
-    app.click("chat 2.close-search");
-    app.click("chat 2.find");
-    app.ask("commit tablet");
-    see(&mut app, "chat 2.matches.2");
-    // Chosen by the pointer, what is looked for is typed over.
-    app.drag_and_type("chat 2.matches.2", 8, "review the");
-    see(&mut app, "chat 2.matches.1");
-    maybe_save_frame(&mut app, &c.0, "conversation-stale");
-    app.click("chat 2.close-search");
-    let history = c.ok(&["history", "--json", &first]);
-    assert!(!history.contains("Check phone too"), "{history}");
-    app.click("chat 2.review");
-    app.click("chat 2.send");
-    see(&mut app, "chat 2.answered.3");
-    assert!(c.ok(&["history", "--json", &first]).contains("Check phone too"));
+    see(&mut app, "\ntalk-find ");
+    app.ask("commit review the");
+    see(&mut app, " 1 of 1 ");
+    maybe_save_frame(&mut app, &c.0, "helper-found");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\ntalk-find "));
+    app.click("talk-dock send");
+    until(|| c.ok(&["history", "--json", &first]).contains("Check phone too"));
+    until(|| answers(&mut app) == 2);
 }
 
 #[test]
-fn a_running_chat_accepts_queued_work_and_removes_only_the_selected_followup() {
+fn what_a_person_writes_to_a_helper_at_work_waits_and_is_taken_back_or_edited_alone() {
     let c = Client::new();
     provider(&c);
     let parent = c.ok(&["open", "--", "cat"]);
-    let first = background(&c, parent.trim(), "Review the layout. Wait for approval.");
-    c.ok(&["focus", "2"]);
-    let mut app = App::start(&c, &["app", "--control"]);
+    let parent = parent.trim();
+    let first = background(&c, parent, "Review the layout. Wait for approval.");
+    let (mut app, _followed) = looks(&c);
     app.ask("resize 1200 860");
-    see(&mut app, "chat 2.running.1");
+    see(&mut app, "\ntalk-dock stop ");
+    // The opener's next one says what it waits for, and is the opener's to
+    // word.
+    c.ok(&["ask", "--async", "--parent", parent, "@2", "Then the footer"]);
+    until(|| waiting(&mut app) == [format!("Terminal {parent}: Then the footer")]);
+    assert!(!app.scene().contains("talk-dock edit-") && !app.scene().contains("talk-dock queued-"), "{}", app.scene());
+    // Two of the person's, the second to change files.
     app.ask("commit Check the detail pane after that");
-    app.click("chat 2.send");
-    see(&mut app, "chat 2.queued.2");
-    app.click("chat 2.cancel");
-    see(&mut app, "chat 2.accept ");
-    maybe_save_frame(&mut app, &c.0, "conversation-queue");
-    app.click("chat 2.accept");
-    see(&mut app, "chat 2.cancelled.2");
+    send_key(&mut app, 0x24, 0);
+    until(|| waiting(&mut app).len() == 2);
+    app.click("talk-dock access");
+    app.choose("Edits allowed");
+    until(|| says(&mut app, "access").as_deref() == Some("Edits allowed | plan none"));
+    app.ask("commit Mend what you find");
+    send_key(&mut app, 0x24, 0);
+    until(|| waiting(&mut app).len() == 3);
+    until(|| says(&mut app, "access").as_deref() == Some("Ask | plan none"));
+    maybe_save_frame(&mut app, &c.0, "helper-waiting");
+    // Up to the field to be edited, with what was allowed for it; and back.
+    send_key(&mut app, 0x7e, 1 << 19);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" Mend what you find")));
+    until(|| says(&mut app, "access").as_deref() == Some("Edits allowed | plan none") && waiting(&mut app).len() == 2);
+    app.ask("commit  in it");
+    send_key(&mut app, 0x24, 0);
+    until(|| waiting(&mut app).last().is_some_and(|last| last == "Mend what you find in it"));
+    until(|| says(&mut app, "access").as_deref() == Some("Ask | plan none"));
+    // Don't Send takes away the one it stands at.
+    let row = app.scene().lines().find_map(|line| line.strip_prefix("talk-dock queued-").filter(|rest| rest.contains("Check the detail pane")).map(|rest| rest.split(' ').next().unwrap().to_owned())).unwrap();
+    let [x, y, w, h] = rect_of(&app.scene(), &format!("talk-dock queued-{row} "));
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    app.click(&format!("talk-dock unqueue-{row}"));
+    until(|| waiting(&mut app) == [format!("Terminal {parent}: Then the footer"), "Mend what you find in it".to_owned()]);
     let history = c.ok(&["history", "--json", &first]);
-    assert!(
-        history.contains("running") && history.contains("cancelled"),
-        "{history}"
-    );
+    assert!(history.contains("running") && history.contains("cancelled"), "{history}");
     std::fs::write(c.0.join("release"), "ok").unwrap();
-    see(&mut app, "chat 2.reply ");
+    // It asks: what waits is held until it is told to go on.
+    takes_words(&mut app);
+    app.ask("commit Tablet");
+    app.click("talk-card answer");
+    see(&mut app, "Tablet layout passed 12 checks.");
+    see(&mut app, "\ntalk-dock go ");
+    app.click("talk-dock go");
+    until(|| waiting(&mut app).is_empty());
+    see(&mut app, "Edits allowed.");
+    until(|| c.ok(&["history", "--json", &first]).contains(r#""user":true,"task":true"#));
+}
+
+#[test]
+fn a_helper_that_fails_says_why_in_its_chat_and_a_dropped_file_is_named_in_the_words() {
+    let c = Client::new();
+    provider(&c);
+    let parent = c.ok(&["open", "--", "cat"]);
+    let parent = parent.trim();
+    background(&c, parent, "Break it");
+    let (mut app, _followed) = looks(&c);
+    see(&mut app, "\ntalk-note why-");
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("talk-fold ") && line.ends_with(" Failed")), "{scene}");
+    maybe_save_frame(&mut app, &c.0, "helper-failed");
+    // It takes words alone: the path of a file stands in them.
+    let notes = c.0.join("Orbit/notes.txt");
+    std::fs::write(&notes, "Original").unwrap();
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-composer 2 ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.contains(&*notes.to_string_lossy()) && !line.contains(" | files ")));
+}
+
+/// Beside its opener a Helper shows its console, as it did; its chat is a
+/// press away, and what is chosen for it stays.
+#[test]
+fn a_helper_beside_its_opener_shows_its_console_and_its_chat_once_that_is_chosen() {
+    let c = Client::new();
+    provider(&c);
+    let parent = c.ok(&["open", "--", "cat"]);
+    let parent = parent.trim();
+    let project = c.0.join("Orbit");
+    std::fs::create_dir_all(&project).unwrap();
+    let out = c.command(&["ask", "--async", "--parent", parent, "codex", "Check our parser"]).current_dir(project).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    c.ok(&["focus", "2"]);
+    let _followed = Followed(c.0.join("r/chat/2.sock"));
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1400 860");
+    app.ask("focus in");
+    see(&mut app, "\nbutton show-chat ");
+    assert!(!app.scene().contains("\ntalk-"), "{}", app.scene());
+    app.click("button show-chat");
+    see(&mut app, "\ntalk-composer 2 ");
+    see(&mut app, "Verified all 28 parsing fixtures.");
 }
 
 #[test]
@@ -362,18 +486,20 @@ fn resume_a_question_from_another_project_before_ever_opening_the_conversation()
     app.search("orbit platform");
     assert_eq!(app.picks(), ["[Workspaces]", "*Orbit"]);
     maybe_save_frame(&mut app,&c.0,"resume-search");
+    let _followed=Followed(c.0.join("r/chat/2.sock"));
     send_key(&mut app,0x24,0);
-    see(&mut app,"chat 2.reply ");
+    takes_words(&mut app);
+    app.ask("focus in");
     app.ask("commit Tablet");
-    see(&mut app,"chat 2.draft ");
+    see(&mut app," written Tablet");
     app.ask("resize 820 620");
     app.back_to("local.Atlas");
     see(&mut app,&format!("pane {atlas} "));
     app.back_to("local.Orbit");
-    see(&mut app,"chat 2.draft ");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-own ") && line.ends_with(" Tablet")));
     maybe_save_frame(&mut app,&c.0,"resume-narrow");
-    app.click("chat 2.send");
-    see(&mut app,"chat 2.answered.2");
+    app.click("talk-card answer");
+    see(&mut app,"Tablet layout passed 12 checks.");
     assert!(c.ok(&["history","--json",&receipt]).contains("Tablet layout passed"));
     until(|| app.row("local.Orbit").is_some_and(|row| row.state != "waiting"));
     for id in [atlas,parent]{assert!(c.ok(&["read",&id]).trim().is_empty());}

@@ -217,6 +217,18 @@ impl Talks {
         bar.talk_of(id).map(|_| self.forms.chat(route, bar, id))
     }
 
+    /// Whether words written to the Helper in Terminal `id` were not sent:
+    /// they are lost as it closes. An agent's own conversation is taken up
+    /// again later, and its field as it was with it.
+    pub fn unsent_to_helper(&self, route: &Connection, bar: &Bar, id: u32) -> bool {
+        let Some(name) = bar.talk_of(id).filter(|_| bar.helper_chat(id)) else { return false };
+        match self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)) {
+            Some(talk) => !talk.composer.empty() || talk.composer.editing.is_some() || !talk.composer.asks_kept.is_empty(),
+            // Written in a window before this one, and not looked at since.
+            None => !composer::Composer::new(Some(name)).empty(),
+        }
+    }
+
     /// Whether the chat of Terminal `id` was made, to take what is typed.
     pub fn made(&self, route: &Connection, id: u32) -> bool {
         self.talks.borrow().iter().any(|t| t.terminal == id && t.route.same(route))
@@ -639,14 +651,15 @@ impl Talks {
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with
                             // their keys.
+                            (Some(composer::Press::Plus), _) if talk.helper() => Some(if talk.dock.folded { "Add a file’s path, choose what the Helper may do" } else { "Add a file’s path" }.to_owned()),
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
                             (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
                             (Some(composer::Press::Send), _) => Some(if cfg!(target_os = "linux") { "Send (Return)" } else { "Send (↩)" }.to_owned()),
                             (Some(composer::Press::Stop), _) => Some("Stop (Esc)".to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
-                            (Some(composer::Press::Edit(id)), _) if talk.queued().last().is_some_and(|(last, _)| last == id) => Some(format!("Change ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
-                            (Some(composer::Press::Edit(_)), _) => Some("Change".to_owned()),
+                            (Some(composer::Press::Edit(id)), _) if talk.last_editable().as_ref() == Some(id) => Some(format!("Edit ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
+                            (Some(composer::Press::Edit(_)), _) => Some("Edit".to_owned()),
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
                             (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),
@@ -788,14 +801,16 @@ impl Talks {
             // puts it away, and answers nothing under it.
             Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.reading.about.is_some() && talk.would_answer(k) => talk.reading.close(),
             // Option with the arrows goes from one of the person's messages
-            // to the next, unless the field holds lines to move between.
+            // to the next, unless the field holds lines to move between or
+            // has a waiting message to take up or to move.
             Event::Key(k)
                 if k.kind == Some(KeyKind::Down)
                     && matches!(k.code, 0x7e | 0x7d)
                     && k.modifiers & (modifiers::OPTION | modifiers::COMMAND | modifiers::CONTROL | modifiers::SHIFT) == modifiers::OPTION
                     && !k.composing
                     && !talk.writing_own()
-                    && !talk.composer.text().contains('\n') =>
+                    && !talk.composer.text().contains('\n')
+                    && !talk.moves_what_waits(k.code == 0x7e) =>
             {
                 talk.step_message(k.code == 0x7d);
             }

@@ -586,7 +586,7 @@ fn open(
         given: Default::default(),
         dropping: Default::default(),
         stopping: None,
-        chats: Default::default(),
+        helpers: Default::default(),
         talks: Default::default(),
         voice: Default::default(),
         voice_remote: None,
@@ -1289,7 +1289,8 @@ struct Viewer {
     dropping: dropping::Dropping,
     /// An agent told to stop so that its conversation goes on as a chat.
     stopping: Option<forms::Stopping>,
-    chats: super::chat::Chats,
+    /// What the Helpers of the computers shown were asked and ask.
+    helpers: super::helpers::Helpers,
     /// The chats of `moonship chat`, drawn in place of their Terminals.
     talks: super::talk::Talks,
     /// Talking instead of typing (0.29).
@@ -1470,7 +1471,7 @@ impl Handler for Viewer {
             }
             self.tend_shipping(view);
         }
-        if let Some(bar) = &mut self.bar && self.chats.sync(view, &self.connection, bar, wake) {
+        if wake && let Some(bar) = &mut self.bar && self.helpers.sync(view, &self.connection, bar) {
             self.place();
             view.request_frame();
         }
@@ -1880,10 +1881,6 @@ impl Viewer {
             }
         }
         let Some(bar) = &self.bar else {return false};
-        if let Some(select) = self.chats.input(view, &self.connection, bar, event, self.glyphs.scale, &self.theme) {
-            if let Some(id) = select { self.look_at(view, id); }
-            return true;
-        }
         // The bell's list, what the plans have left or the keep-awake card,
         // open over a chat that asks: a key that would answer was meant for
         // that. It puts it away, and answers nothing.
@@ -1927,8 +1924,9 @@ impl Viewer {
                 super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
                 super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
                 super::talk::Want::Terminal(id) => self.show_form(view, id, false),
-                super::talk::Want::Choose => {
-                    if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
+                super::talk::Want::Choose(named) => {
+                    let asks = if named { "Choose files to name in the message" } else { "Choose pictures or files to send" };
+                    if let Err(reason) = view.choose_files(asks, "Add") {
                         eprintln!("moonship: {reason}");
                     }
                 }
@@ -3670,7 +3668,6 @@ impl Viewer {
         self.describe_addresses(&mut rows);
         self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
-            self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }
         self.describe_voice(&mut rows);
@@ -3955,8 +3952,6 @@ impl Viewer {
         self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
             if !waiting {
-                self.chats.draw(view, &self.connection, bar, &self.theme,
-                    &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
                 let keys = self.key && keys;
                 if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)

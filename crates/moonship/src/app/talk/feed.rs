@@ -74,7 +74,7 @@ pub struct Held {
 impl Held {
     fn of(why: &str, most: f64, terminal: bool) -> Held {
         // The one quiet style of the lines the chat writes of itself.
-        Held { laid: against_right(why, most, Ink::Secondary), terminal }
+        Held { laid: Rc::new(against_right(why, QUIETLY, most)), terminal }
     }
 
     /// How much higher the bubble's row is for it: the words, and its
@@ -84,17 +84,19 @@ impl Held {
     }
 }
 
-/// Words under a bubble, laid out against its right.
-fn against_right(words: &str, most: f64, ink: Ink) -> Rc<Laid> {
+/// How the words under a bubble look.
+const QUIETLY: text::Look = text::Look { style: Style::Message, line: 17., ink: Ink::Secondary };
+
+/// Words under a bubble or over it, laid out against its right.
+fn against_right(words: &str, look: text::Look, most: f64) -> Laid {
     let mut lines = vec![];
-    let look = text::Look { style: Style::Message, line: 17., ink };
     let height = text::paragraph(&text::plain(words), look, most, 0., 0., &mut lines);
     let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
     let widest = lines.iter().map(end).fold(0., f64::max);
     for line in &mut lines {
         line.x = widest - end(line);
     }
-    Rc::new(Laid { lines, height, widest, ..Laid::default() })
+    Laid { lines, height, widest, ..Laid::default() }
 }
 
 /// Whether a note is Claude Code's word that its plan stopped the turn:
@@ -377,6 +379,8 @@ pub enum Lay {
     Markdown(f64),
     Thought(f64),
     Note(f64),
+    /// Who sent a message the person did not, against the right over it.
+    By(f64),
 }
 
 /// An item's words laid out as a row shows them.
@@ -404,6 +408,7 @@ pub fn lay(item: &Item, how: Lay) -> Laid {
             }
             Laid { lines, height, widest: room, ..Laid::default() }
         }
+        Lay::By(most) => against_right(item.str("text"), text::Look { style: Style::Entry, line: 20., ink: Ink::Label }, most),
     }
 }
 
@@ -534,7 +539,7 @@ impl Cache {
 }
 
 fn width_key(how: Lay) -> i64 {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w)) = how;
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w)) = how;
     (w * 4.).round() as i64
 }
 
@@ -587,6 +592,7 @@ struct Builder<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    By,
     Bubble,
     Fold,
     Text,
@@ -660,8 +666,9 @@ impl<'a> Builder<'a> {
         match (last, kind) {
             (_, Divider) | (Divider, _) => 10.,
             (Files, Bubble) => 6.,
-            (Foot, Bubble | Files) => 8.,
-            (_, Bubble | Files) => 22.,
+            (By, Bubble | Files) => 2.,
+            (Foot, By | Bubble | Files) => 8.,
+            (_, By | Bubble | Files) => 22.,
             (_, Foot) => 4.,
             (_, Pictures) => 6.,
             (Pictures, Step) => 8.,
@@ -1039,7 +1046,7 @@ impl<'a> Builder<'a> {
                 // so does one that was not sent (0.29).
                 let why = item.j.str("why").filter(|why| !why.trim().is_empty());
                 let held = why.filter(|_| state == "sending").map(|why| Held::of(why, most, self.c.state.flag("follows")));
-                let refused = why.filter(|_| failed).and_then(crate::chat::refusal).map(|why| against_right(&why, most, Ink::Secondary));
+                let refused = why.filter(|_| failed).and_then(crate::chat::refusal).map(|why| Rc::new(against_right(&why, QUIETLY, most)));
                 let extra = if unsure || failed { 24. + refused.as_deref().map_or(0., refused_high) } else { held.as_ref().map_or(0., Held::high) };
                 // A long message of one's own folds, with Show All.
                 let long = laid.height > LONG_SAID;
@@ -1133,6 +1140,8 @@ impl<'a> Builder<'a> {
                 let by = match answer.str("by").unwrap_or_default() {
                     "" => String::new(),
                     by if by == self.signature => "you, here".to_owned(),
+                    // A Helper's opener answers it, too.
+                    by if self.c.state.flag("helper") && by.starts_with("Terminal ") => by.to_owned(),
                     by => format!("you, on {by}"),
                 };
                 if item.str("of") == "choose" && item.str("state") != "gone" && !item.j.arr("questions").is_empty() {
@@ -1207,9 +1216,17 @@ impl<'a> Builder<'a> {
             // over the field is the one card of it, the turn's fold its
             // record.
             "note" if plan_note(item) && self.c.state.get("planStop").is_some() => {}
-            // The note that a part sent a message stands in that message's
-            // own line, as Moonship's.
-            "note" if item.id.strip_suffix("-task").and_then(|of| self.c.get(of)).is_some_and(|of| crate::chat::part_of(&of.j).is_some()) => {}
+            // Who sent a message stands close over it, at the right as it
+            // is; of a part of Moonship's, that message's own line says it.
+            "note" if let Some(of) = item.id.strip_suffix("-task").and_then(|of| self.c.get(of)).filter(|of| of.kind == "user") => {
+                if crate::chat::part_of(&of.j).is_none() {
+                    let most = (width * 0.8).max(40.);
+                    let laid = self.laid(item, 0, Lay::By(most));
+                    let wide = laid.widest;
+                    self.push(item, 0, Kind::By, laid.height + 8., width - wide, wide, Body::Note { laid, tone: "plain".to_owned(), actions: Vec::new() }, None);
+                    self.laid_by(Lay::By(most));
+                }
+            }
             "note" => {
                 let room = width - indent - 24.;
                 let laid = self.laid(item, 0, Lay::Note(room));

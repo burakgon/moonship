@@ -1,7 +1,8 @@
 //! Which conversations that go on in their Terminals a window shows as
 //! chats. One is once a person chose it, until they choose again: in the
 //! next window too, and in another Terminal after a reboot, as it is known
-//! by its agent's session.
+//! by its agent's session. A Helper's in a tab of its own is one from the
+//! start, until they choose its console.
 
 use crate::app::{connection::Connection, kept, sidebar::Bar};
 use std::collections::HashMap;
@@ -12,9 +13,14 @@ const MOST: usize = 200;
 #[derive(Default)]
 pub struct Forms(HashMap<String, Held>);
 
+/// Before the name of a Helper whose console was chosen. No session of an
+/// agent begins so.
+const CONSOLE: &str = "-";
+
 /// Of one computer.
 struct Held {
-    /// The sessions shown as chats, the last chosen last.
+    /// The sessions shown as chats, and the Helpers shown in their consoles,
+    /// the last chosen last.
     chats: Vec<String>,
     /// The session of each Terminal as it was last told.
     had: Vec<(u32, String)>,
@@ -43,6 +49,21 @@ impl Held {
             }
         };
         Held { chats, had: vec![], unread }
+    }
+
+    /// How the conversation `session` was chosen to show: as a chat, or in
+    /// its Terminal. None where neither is known to have been.
+    fn chosen(&self, session: &str) -> Option<bool> {
+        self.chats.iter().find_map(|kept| if kept == session { Some(true) } else { (kept.strip_prefix(CONSOLE) == Some(session)).then_some(false) })
+    }
+
+    fn choose(&mut self, session: &str, chat: bool, helper: bool) {
+        self.chats.retain(|kept| kept != session && kept.strip_prefix(CONSOLE) != Some(session));
+        match (chat, helper) {
+            (true, _) => self.chats.push(session.to_owned()),
+            (false, true) => self.chats.push(format!("{CONSOLE}{session}")),
+            (false, false) => {}
+        }
     }
 
     fn keep(&mut self, computer: &str) {
@@ -100,19 +121,19 @@ impl Forms {
     }
 
     /// Whether the conversation that goes on in Terminal `id` shows as a
-    /// chat.
+    /// chat: as it was chosen, and until then a Helper's in a tab of its own
+    /// does. Beside its opener a Helper shows its console.
     pub fn chat(&self, route: &Connection, bar: &Bar, id: u32) -> bool {
-        bar.talk_of(id).is_some_and(|session| self.0.get(route.name()).is_some_and(|held| held.chats.iter().any(|chat| chat == session)))
+        let Some(session) = bar.talk_of(id) else { return false };
+        let chosen = self.0.get(route.name()).and_then(|held| held.chosen(session));
+        chosen.unwrap_or_else(|| bar.helper_chat(id) && bar.parent(id).is_none())
     }
 
     /// A person chose how the conversation in Terminal `id` shows.
     pub fn choose(&mut self, route: &Connection, bar: &Bar, id: u32, chat: bool) {
         let (name, Some(session)) = (route.name(), bar.talk_of(id)) else { return };
         let held = self.0.entry(name.to_owned()).or_insert_with(|| Held::of(name));
-        held.chats.retain(|chat| chat != session);
-        if chat {
-            held.chats.push(session.to_owned());
-        }
+        held.choose(session, chat, bar.helper_chat(id));
         held.keep(name);
     }
 }
@@ -134,6 +155,17 @@ mod tests {
         assert!(!held.told(&told(&[(4, "e")])));
         assert!(!held.told(&told(&[(3, "f"), (4, "e")])));
         assert_eq!(held.chats, ["d", "b"]);
+    }
+
+    #[test]
+    fn a_helper_chosen_to_show_its_console_does_until_chosen_again_and_an_agent_leaves_no_word() {
+        let mut held = Held { chats: vec!["a".into()], had: vec![], unread: None };
+        assert_eq!((held.chosen("a"), held.chosen("h")), (Some(true), None));
+        held.choose("h", false, true);
+        held.choose("a", false, false);
+        assert_eq!((held.chosen("a"), held.chosen("h")), (None, Some(false)));
+        held.choose("h", true, true);
+        assert_eq!((held.chosen("h"), held.chats.as_slice()), (Some(true), ["h".to_owned()].as_slice()));
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! What waits, at the conversation's end: each message in a dashed
 //! outline where it will stand once it goes, over them how many and Send
 //! All Now, under the next to go what can be done with it, Send Now,
-//! Change and Don't Send, and the same beside another while the pointer is
+//! Edit and Don't Send, and the same beside another while the pointer is
 //! over it, so that nothing moves under the pointer; a message is dragged
-//! to another place. And in the field's card, the quotes that go with the
-//! next message.
+//! to another place. What a Helper's opener sent it is only taken back, and
+//! says what it waits for. And in the field's card, the quotes that go with
+//! the next message.
 
 use super::chips::Quote;
 use super::composer::{Drag, Press};
@@ -14,6 +15,7 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
+    page,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
@@ -194,10 +196,10 @@ impl Talk {
         }
         // What can be done with a message, in words from the right; beside
         // another than the next its line needs the room at its left.
-        let acts: Vec<&str> = if now { vec!["Don’t Send", "Change", "Send Now"] } else { vec!["Don’t Send", "Change"] };
-        let acts_w = acts.iter().map(|w| text::wide(Style::Message, w)).sum::<f64>() + ACTS_APART * (acts.len() - 1) as f64 + 8.;
+        let acts_w = |acts: &[&str]| acts.iter().map(|w| text::wide(Style::Message, w)).sum::<f64>() + ACTS_APART * (acts.len() - 1) as f64 + 8.;
+        let all: &[&str] = if now { &["Don’t Send", "Edit", "Send Now"] } else { &["Don’t Send", "Edit"] };
         let column_w = f64::from(column.width) / scale;
-        let widest = (column_w * 0.8).min(column_w - acts_w - 12.).max(column_w * 0.45);
+        let widest = (column_w * 0.8).min(column_w - acts_w(all) - 12.).max(column_w * 0.45);
         for (k, card) in cards.iter().take(shown).enumerate() {
             if k > 0 {
                 y += px(GAP);
@@ -226,7 +228,11 @@ impl Talk {
             if files > pictures {
                 marks.push((Icon::File, files - pictures));
             }
-            let marks_w: f64 = marks.iter().map(|(_, n)| 14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.).sum();
+            // What a Helper may do with it, where that is more than answer.
+            let item = self.conv.get(id);
+            let edits = item.is_some_and(|item| item.str("access") == "edits").then_some("Edits allowed");
+            let marks_w = marks.iter().map(|(_, n)| 14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.).sum::<f64>() + edits.map_or(0., |edits| text::wide(Style::Note, edits));
+            let marked = marks_w > 0.;
             let first_line = said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
             let words = match () {
                 () if !first_line.is_empty() && said.trim().lines().count() > 1 => format!("{first_line} …"),
@@ -234,7 +240,7 @@ impl Talk {
                 () if quotes > 0 => "A quote alone".to_owned(),
                 () => "Files alone".to_owned(),
             };
-            let wide = (text::wide(Style::Body, &words) + if marks.is_empty() { 0. } else { 8. + marks_w } + 28.).min(widest);
+            let wide = (text::wide(Style::Body, &words) + if marked { 8. + marks_w } else { 0. } + 28.).min(widest);
             let mut r = Rect { x: right - px(wide), y, width: px(wide), height: px(BUBBLE) };
             let home = r;
             let dragged = drag.as_ref().filter(|d| d.id == id);
@@ -253,7 +259,7 @@ impl Talk {
                 p.fill(r, 16., tint(c.label, 0x0c));
             }
             dashed(p, r, tint(c.label, if on { 0x80 } else { 0x55 }), tint(blend(ground, c.label, if on { 0x0c } else { 0 }), 0xff));
-            let room = r.width - px(28.) - if marks.is_empty() { 0 } else { px(8. + marks_w) };
+            let room = r.width - px(28.) - if marked { px(8. + marks_w) } else { 0 };
             let ww = px(text::wide(Style::Body, &words)).min(room.max(0));
             p.text(Rect { x: r.x + px(14.), width: ww + 1, ..r }, &words, Style::Body, Align::Start, if first_line.is_empty() { c.secondary } else { c.label });
             let mut x = r.x + px(14.) + ww + px(8.);
@@ -264,7 +270,14 @@ impl Talk {
                 p.text(Rect { x, width: px(text::wide(Style::Note, &n)) + 2, ..r }, &n, Style::Note, Align::Start, c.tertiary);
                 x += px(text::wide(Style::Note, &n) + 8.);
             }
-            slot.hits.push((Press::Queued(id.to_owned()), home));
+            if let Some(edits) = edits {
+                p.text(Rect { x, width: px(text::wide(Style::Note, edits)) + 2, ..r }, edits, Style::Note, Align::Start, c.tertiary);
+            }
+            let why = item.and_then(|item| item.j.str("why")).map(str::to_owned);
+            let acts: Vec<&str> = all.iter().copied().filter(|act| *act != "Edit" || self.editable(id)).collect();
+            if self.editable(id) {
+                slot.hits.push((Press::Queued(id.to_owned()), home));
+            }
             slot.bubbles.push((id.to_owned(), home));
             y += px(BUBBLE);
             let mut region = home;
@@ -277,7 +290,7 @@ impl Talk {
                 if !under {
                     // Over the message itself where the column is too
                     // narrow for it beside: on the ground, to be read.
-                    let w = px(acts_w);
+                    let w = px(acts_w(&acts));
                     if at - w < column.x {
                         p.fill(Rect { x: column.x, y: line.y - px(4.), width: at - column.x + px(4.), height: line.height + px(8.) }, 6., tint(t.background, 0xff));
                     }
@@ -295,11 +308,18 @@ impl Talk {
                 };
                 for words in &acts {
                     let press = match *words {
-                        "Change" => Press::Edit(id.to_owned()),
+                        "Edit" => Press::Edit(id.to_owned()),
                         "Send Now" => Press::SendNow(id.to_owned()),
                         _ => Press::Unqueue(id.to_owned()),
                     };
                     act(p, words, press);
+                }
+                // What it waits for, where its chat says, as far as it goes.
+                let room = at - line.x;
+                if let Some(why) = why.filter(|_| under && room > px(60.)) {
+                    let why = page::cut(Style::Message, &why, room, scale);
+                    let w = px(text::wide(Style::Message, &why));
+                    p.text(Rect { x: at - w, width: w + 2, ..line }, &why, Style::Message, Align::Start, c.tertiary);
                 }
                 if under {
                     y += px(ACTS);

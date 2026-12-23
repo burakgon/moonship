@@ -1,6 +1,6 @@
-//! A sent turn lives in the Core. Its unsent successor belongs to this
-//! window, even when its tab or computer is in the background. Keep the
-//! draft private and ask before the last step of a normal quit.
+//! What a quit would lose, for it to be asked about first: files that are
+//! not saved, and what was written on a page and not sent. What stands in a
+//! chat's field is kept, and is there again in the next window.
 use super::*;
 
 impl Viewer {
@@ -23,10 +23,6 @@ impl Viewer {
         self.files.take_if(|file| file.connection.same(route) && file.folder == folder);
         self.changes.take_if(|changes| changes.connection.same(route) && changes.home.folder == folder);
         self.editors.forget(route, folder);
-    }
-
-    pub(super) fn unsent(&self) -> bool {
-        self.chats.drafts().next().is_some()
     }
 
     /// Whether something written on the page of a pull request is not sent,
@@ -67,16 +63,5 @@ impl Viewer {
             return self.bar.as_ref().is_some_and(has);
         }
         self.fleet.every_bar().any(|(name, _, bar, _)| name == computer && has(bar))
-    }
-
-    // Show the address the user can type into Search. Never put draft text
-    // in a confirmation or a control description.
-    pub(super) fn draft_location(&self) -> Option<String> {
-        let mut entries = self.chats.drafts();
-        let (computer, id) = entries.next()?;
-        entries
-            .next()
-            .is_none()
-            .then(|| format!("Find “{} #{id}” in Search.", computer.name()))
     }
 }

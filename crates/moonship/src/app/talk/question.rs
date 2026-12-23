@@ -255,6 +255,11 @@ impl Talk {
         a.own.get(a.question).map(|own| &own.words)
     }
 
+    /// What the field says while it is empty and takes one's own answer.
+    pub(super) fn own_hint(&self) -> &'static str {
+        if self.question().is_some_and(|q| q.arr("choices").is_empty()) { "Answer in your own words" } else { "Or answer in your own words" }
+    }
+
     /// Whether one's own answer the field shows has the keys: it is written
     /// in, or the arrows are at it, after the choices.
     pub(super) fn own_has_keys(&self) -> bool {

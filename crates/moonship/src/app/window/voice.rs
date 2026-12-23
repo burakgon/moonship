@@ -495,7 +495,7 @@ impl Viewer {
             return None;
         }
         let bar = self.bar.as_ref()?;
-        if bar.browsers.active.is_some() || self.chats.typing(&self.connection, bar) {
+        if bar.browsers.active.is_some() {
             return None;
         }
         if self.talks.typing(&self.connection, bar) {

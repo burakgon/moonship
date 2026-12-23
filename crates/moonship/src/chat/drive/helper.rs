@@ -108,7 +108,7 @@ fn removed(turn: &Turn) -> bool {
 fn said(reason: String) -> String {
     match reason.as_str() {
         "this message is no longer queued" => "It is not waiting any more.".into(),
-        "that question is no longer waiting for input" => "It was answered already.".into(),
+        "that question is no longer waiting for input" | "that turn has already ended" => "It was answered already.".into(),
         "too many concurrent tasks, wait for a reply" => "Too many Helpers work at once. Try again once one is done.".into(),
         "collect results with moonship inbox and answer, or close an unused Helper" => "Moonship holds no more messages of Helpers. Close one that is done.".into(),
         "answer the current question or finish the running turn first" => "It goes on once the turn before it is over.".into(),
@@ -389,7 +389,11 @@ impl Helper {
     /// A message the record does not have, and why: its words stay.
     fn failed(&mut self, out: Out, why: &str) {
         self.mine.remove(&out.key);
-        let item = J::obj().with("id", out.id).with("kind", "user").with("text", out.text).with("files", J::Arr(Vec::new())).with("key", out.key).with("state", "failed").with("why", why);
+        let mut item = J::obj().with("id", out.id).with("kind", "user").with("text", out.text).with("files", J::Arr(Vec::new())).with("key", out.key).with("state", "failed").with("why", why);
+        // What was chosen for it is there to be sent with it again.
+        if out.edits {
+            item.set("access", "edits");
+        }
         self.events.push(Event::Set(item));
     }
 
@@ -509,9 +513,12 @@ impl Driver for Helper {
 
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let asked = ask.str("id").and_then(|id| id.strip_prefix("q-")).ok_or("There is no such question.")?.to_owned();
-        let given = answer.get("answers").map_or(&[][..], |answers| answers.arr(QUESTION)).iter().filter_map(J::as_str);
-        let words: Vec<&str> = given.chain(answer.str("words")).map(str::trim).filter(|words| !words.is_empty()).collect();
-        let text = words.join("\n\n");
+        let given: Vec<&str> = answer.get("answers").map_or(&[][..], |answers| answers.arr(QUESTION)).iter().filter_map(J::as_str).chain(answer.str("words")).collect();
+        // Passed over, with nothing to go on to: the turn ends with it.
+        if given.is_empty() {
+            return self.asked(Call::Cancel { parent: 0, id: asked, queued_only: false }).map(|()| false);
+        }
+        let text = given.into_iter().map(str::trim).filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n\n");
         if text.is_empty() {
             return Err("Write an answer.".into());
         }
@@ -799,6 +806,12 @@ mod tests {
         // A second answer is told so.
         let mut late = shown_with(vec![turn(1, State::NeedsInput, "first", "Which?")], |_| Some(Reply::Failed { reason: "that question is no longer waiting for input".into() }));
         assert_eq!(late.asks(r#"{"key":"6","do":"answer","ask":"q-r1","answers":{"q1":["Phone"]}}"#).str("error"), Some("It was answered already."));
+        // Passed over it stops, as there is no other question to go on to.
+        let mut two = shown(vec![turn(1, State::NeedsInput, "first", "Which?")]);
+        assert!(two.asks(r#"{"key":"7","do":"answer","ask":"q-r1","answers":{}}"#).flag("ok"));
+        assert_eq!(two.calls(), [Call::InChat { terminal: 5, call: Box::new(Call::Cancel { parent: 0, id: "r1".into(), queued_only: false }) }]);
+        two.reads(vec![turn(1, State::Cancelled, "first", "question dismissed")]);
+        assert_eq!(two.all()[2..], ["turn stopped", "ask “Which?” answered {} by Ada's MacBook"]);
     }
 
     #[test]
@@ -852,9 +865,10 @@ mod tests {
         one.settle();
         assert_eq!(state(&one), "unsure");
         let mut two = shown_with(vec![turn(1, State::Answered, "first", "one")], |_| Some(Reply::Failed { reason: "too many concurrent tasks, wait for a reply".into() }));
+        two.asks(r#"{"key":"o","do":"option","id":"mode","value":"edits"}"#);
         two.asks(r#"{"key":"s","do":"send","text":"second"}"#);
         let last = two.talk.recent(1).remove(0);
-        assert_eq!((last.str("state"), last.str("text")), (Some("failed"), Some("second")));
+        assert_eq!((last.str("state"), last.str("text"), last.str("access")), (Some("failed"), Some("second"), Some("edits")));
         assert!(last.str("why").unwrap().starts_with("Too many Helpers"));
     }
 
