@@ -162,6 +162,22 @@ fn a_codex_in_its_terminal_goes_back_to_before_a_message_and_undo_opens_the_old_
     assert_eq!(heard(&ms).into_iter().map(|(of, words)| (of == old, words)).collect::<Vec<_>>(), ["one", "two", "three", "four", "five"].map(|words| (true, words.to_owned())));
 }
 
+/// As Codex opens another conversation its Terminal tells of none for a
+/// moment. Undo at once, and going back again at once after it, wait for
+/// that one to be told.
+#[test]
+fn undo_and_another_going_back_may_follow_at_once() {
+    let ms = lab();
+    let (_, mut client, first) = codex(&ms, &[], &["first", "second"]);
+    let second = message(&first, "second");
+    for round in 0..3 {
+        let (lines, answer) = back(&mut client, &second);
+        assert!(answer.contains(r#""ok":true"#), "round {round}: {lines:?} {answer}");
+        let undone = client.ask(r#"{"do":"undo"}"#);
+        assert!(undone.contains(r#""ok":true"#), "round {round}: {undone}");
+    }
+}
+
 /// A message sent from the chat goes on in the copy, and makes the going
 /// back final; one sent from here goes back and comes again with Undo as
 /// what it was.

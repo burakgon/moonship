@@ -644,7 +644,7 @@ sub swaps {
         $then->();
         @{ $thread->{turns} } ? goal($thread) : note($thread, 'thread/started', thread => thread_of($thread));
         $swaps = 2;
-        after(0.004, sub { report('clear=1') });
+        after(0.02, sub { report('clear=1') });
         after(0.04, $shows);
     });
 }

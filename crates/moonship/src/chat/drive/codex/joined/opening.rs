@@ -201,12 +201,22 @@ impl Joined {
                 return Err(open::works());
             }
         }
-        let session = self.session.clone();
+        let (session, lately) = (self.session.clone(), self.came.is_some_and(|at| at.elapsed() < CATCHES_UP));
         let Holder::Terminal { watch, pid } = &mut self.holder else { return Err(crate::chat::drive::ELSEWHERE.into()) };
         let pid = *pid;
-        match watch.front(|told| told.pid == pid && told.session == session) {
-            Wrote::Yes => {}
-            other => return Err(unmet(other)),
+        let mut there = || watch.front(|told| told.pid == pid && told.session == session);
+        let mut wrote = there();
+        // Right after it came to show this one, the program itself tells of
+        // the one before for a moment.
+        for _ in 0..5 {
+            if wrote != Wrote::Elsewhere || !lately {
+                break;
+            }
+            std::thread::sleep(crate::chat::drive::watch::SEEN);
+            wrote = there();
+        }
+        if wrote != Wrote::Yes {
+            return Err(unmet(wrote));
         }
         // Drawn anew now and then: what it shows more than once is so.
         let mut why = None;

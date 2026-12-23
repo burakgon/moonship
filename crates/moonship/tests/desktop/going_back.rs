@@ -162,7 +162,8 @@ fn edit_from_here_goes_back_in_the_terminal_too_and_undo_has_both_back() {
     until(|| written(&there.app.scene()).as_deref() == Some("two"));
     until(|| over(&mut there.app).is_none());
     assert!(!there.app.scene().contains("You said: two") && !there.app.scene().contains("You said: three"), "{}", there.app.scene());
-    assert!(there.shows("› one") && !there.screen().contains("three"), "{}", there.screen());
+    // Codex draws it a moment after it came to show it.
+    until(|| there.shows("› one") && !there.screen().contains("three"));
     pictures(&mut there.app, "back", |_| {});
     // Changed in the field, it is there in the next window: the
     // conversation has another name now, and the field is kept by it.
