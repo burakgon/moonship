@@ -114,6 +114,18 @@ impl Bar {
         self.dragged().map(|grip| grip.computer.as_str())
     }
 
+    /// Whether what is dragged left its computer's list meanwhile, by a
+    /// shell, another window or a phone: there is nothing to hold any more.
+    pub fn drags_gone(&self) -> bool {
+        let Some(grip) = self.dragged() else { return false };
+        let Some(group) = self.list.groups.iter().find(|group| group.name == grip.computer) else { return true };
+        !match &grip.thing {
+            Thing::Project(root) => group.rows.iter().any(|entry| !entry.temp && entry.root == *root),
+            Thing::Group(id) => group.bands.iter().any(|band| band.id == *id),
+            Thing::Workspace(id) => group.rows.iter().any(|entry| entry.workspace == *id),
+        }
+    }
+
     /// Lets go of what is held where it was. Whether it was dragged.
     pub fn put_back(&mut self) -> bool {
         self.list.grip.take().is_some_and(|grip| grip.dragged)

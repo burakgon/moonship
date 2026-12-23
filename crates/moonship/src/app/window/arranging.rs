@@ -154,13 +154,16 @@ impl Viewer {
 
     /// Says why a computer did not change its list: it stands there again as
     /// that computer has it. And why what is dragged there goes nowhere,
-    /// once that computer is gone.
+    /// once that computer is gone; what is gone from its list is let go of.
     pub(super) fn tend_arranging(&mut self, view: View) {
         if let Some(computer) = self.bar.as_ref().and_then(Bar::drags_in).map(str::to_owned)
             && let Err(why) = self.projects_to_arrange(&computer).map(drop)
         {
             self.let_go(view);
             self.tell_failure(view, &why);
+        }
+        if self.bar.as_ref().is_some_and(Bar::drags_gone) {
+            self.hold_nothing(view);
         }
         let mut why = self.bar.as_mut().and_then(|bar| bar.projects.refusal());
         for route in self.fleet.routes() {

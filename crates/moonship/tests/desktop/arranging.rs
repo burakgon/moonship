@@ -347,6 +347,33 @@ fn what_is_dragged_goes_where_the_line_is_once_and_esc_leaves_it_where_it_was() 
 }
 
 #[test]
+fn what_is_held_is_let_go_of_once_it_is_gone_from_the_list() {
+    let host = Client::new();
+    let mut app = window(&host, &["Orbit", "Atlas"]);
+    let comet = host.0.join("Comet");
+    std::fs::create_dir_all(&comet).unwrap();
+    host.ok(&["projects", "add", comet.to_str().unwrap()]);
+    stands(&mut app, "local", "Orbit Atlas Comet");
+    // What goes from the list elsewhere leaves nothing on the pointer. What
+    // is still in it stays there, however the list is told anew.
+    drag(&mut app, "workspace local.Orbit", "workspace local.Atlas", 0.9);
+    host.ok(&["projects", "remove", comet.to_str().unwrap()]);
+    stands(&mut app, "local", "Orbit Atlas");
+    assert!(app.scene().contains("\nlist-drag project ") && landing(&mut app).is_some(), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    host.ok(&["projects", "add", comet.to_str().unwrap()]);
+    stands(&mut app, "local", "Orbit Atlas Comet");
+    let end = drag(&mut app, "workspace local.Comet", "workspace local.Orbit", 0.1);
+    assert!(app.scene().contains("\nlist-drag project ") && landing(&mut app).is_some(), "{}", app.scene());
+    host.ok(&["projects", "remove", comet.to_str().unwrap()]);
+    stands(&mut app, "local", "Orbit Atlas");
+    until(|| !app.scene().contains("\nlist-drag "));
+    let_go(&mut app, end);
+    assert_eq!(listed(&mut app, "local"), "Orbit Atlas");
+    assert!(page_of(&mut app).is_none(), "{}", app.scene());
+}
+
+#[test]
 fn a_project_is_dragged_into_a_group_and_out_of_it_and_the_group_with_all_of_it() {
     let host = Client::new();
     let mut app = window(&host, &["Orbit", "Atlas", "Notes", "Lumen"]);
