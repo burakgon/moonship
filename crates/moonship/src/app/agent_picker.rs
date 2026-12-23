@@ -103,6 +103,9 @@ pub struct Chosen {
 pub struct Offers {
     /// Its profiles; none where its Moonship is of before them.
     pub profiles: Option<Vec<Profile>>,
+    /// The agents new work starts with there: those that take its words.
+    /// None where nothing tells them apart.
+    pub works: Option<Vec<String>>,
     /// The agents it has, for such a computer.
     pub agents: Vec<Agent>,
     /// The agents it can talk with in a chat, by their chat names.
@@ -1168,13 +1171,21 @@ impl AgentPicker {
     }
 
     /// Whether a profile has a row: not one hidden from pickers, nor, for
-    /// a fallback, the profile it is one of.
+    /// a fallback, the profile it is one of, nor, under the composer of new
+    /// work, one whose agent takes no words: that could not start it.
     fn offered(&self, profile: &Profile) -> bool {
         let from = match &self.setting {
             Some(Setting::Carry { from, .. }) => Some(from.as_str()),
             _ => self.fallback_of(),
         };
-        !profile.hidden && from != Some(profile.id.as_str())
+        let starts = self.use_ != Use::Choose || self.setting.is_some() || self.offers.works.as_ref().is_none_or(|works| works.iter().any(|name| name == profile.agent.name()));
+        !profile.hidden && from != Some(profile.id.as_str()) && starts
+    }
+
+    /// The profiles as its computer told them last: it is asked as the
+    /// picker opens.
+    pub fn profiles(&self) -> Option<&[Profile]> {
+        self.offers.profiles.as_deref()
     }
 
     /// What a new tab can be besides an agent, under "+".

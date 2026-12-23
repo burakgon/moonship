@@ -299,6 +299,44 @@ fn a_task_and_return_put_the_agent_to_work_in_the_projects_own_folder() {
     assert_eq!(git(&host, &["status", "--short"]).trim(), "?? notes.md");
 }
 
+/// The page was open before the agent was there, as where it is installed
+/// by a line typed in a Terminal.
+#[test]
+fn an_agent_installed_since_the_page_opened_is_chosen_on_it_and_put_to_work() {
+    let host = Client::new();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    until(|| chip(&mut app, "agent") == "Terminal only");
+    app.ask("commit Fix the rows");
+    install_in(&host, ".local/bin/claude", AGENT);
+    pick(&mut app, "agent", "Claude Code");
+    assert_eq!((chip(&mut app, "agent"), words(&mut app)), ("Claude Code".to_owned(), "Fix the rows".to_owned()));
+    app.ask(RETURN);
+    until(|| app.row("local.Fix_the_rows").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_rows").unwrap();
+    until(|| host.ok(&["read", &row.terminal]).contains("told Fix the rows"));
+}
+
+/// Every agent of the picker under the page can be started from it. One that
+/// takes no words of new work is a new tab, under "+".
+#[test]
+fn an_agent_that_takes_no_words_is_offered_under_the_plus_and_not_for_new_work() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/gemini", AGENT);
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    picker(&mut app);
+    until(|| picker_rows(&mut app).len() > 2);
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
+    close_picker(&mut app);
+    app.ask(ESCAPE);
+    until(|| app.new_tab().iter().any(|row| row == "Gemini CLI"));
+}
+
 #[test]
 fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let host = Client::new();

@@ -133,6 +133,7 @@ impl Viewer {
         let agents: Vec<agents::Agent> = agents::OFFERED.into_iter().filter(|agent| connection.available(*agent)).collect();
         Offers {
             profiles: projects.profiles.clone().filter(|_| projects.ready),
+            works: Some(projects.task_agents.clone()),
             resume: !agents.is_empty() && projects.conversations,
             agents,
             chats: projects.chat_agents.clone(),
@@ -147,6 +148,21 @@ impl Viewer {
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
+    }
+
+    /// The picker, which asks its computer as it opens, was told of other
+    /// profiles than the list has, as of an agent installed since: the list
+    /// is read again, and the picker and the page under it follow that.
+    fn list_agents_anew(&mut self) {
+        let Some(picker) = &self.agent_picker else { return };
+        let Some(told) = picker.profiles().map(<[_]>::to_vec) else { return };
+        let connection = picker.connection.clone();
+        if let Some(bar) = self.bar_of(&connection)
+            && bar.projects.ready
+            && bar.projects.profiles.as_ref().is_some_and(|listed| *listed != told)
+        {
+            bar.projects.refresh();
+        }
     }
 
     /// The list of a computer came, or changed, while the picker shows: it
@@ -184,7 +200,9 @@ impl Viewer {
         }
         match event {
             Event::Wake => {
-                picker.poll(view);
+                if picker.poll(view) {
+                    self.list_agents_anew();
+                }
                 view.request_frame();
                 return false;
             }

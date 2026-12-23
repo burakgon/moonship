@@ -653,6 +653,17 @@ impl NewWorkspace {
         self.profiles.as_ref()?.iter().find(|profile| profile.id == self.profile)
     }
 
+    /// Follows the agents its computer lists now, and their profiles.
+    pub fn follow_agents(&mut self, projects: &projects::Projects) -> bool {
+        if self.agents != projects.task_agents {
+            self.agents.clone_from(&projects.task_agents);
+        }
+        if self.chat_agents != projects.chat_agents {
+            self.chat_agents.clone_from(&projects.chat_agents);
+        }
+        self.follow_profiles(projects.profiles.as_deref())
+    }
+
     /// Follows the profiles as its computer lists them now, `all`: the one
     /// chosen starts as it is set up now and the chip says so, unless
     /// another model or effort was chosen on this page. One that is gone
