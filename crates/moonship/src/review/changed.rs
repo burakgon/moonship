@@ -1,18 +1,11 @@
 //! What changed in a checkout as a person reads it: each path once, against
 //! the last commit, whatever part of it is staged.
 use super::*;
-use super::transport::{PICTURE_MOST, Text};
+use super::transport::PICTURE_MOST;
 use crate::sys::document;
 use std::collections::BTreeMap;
 
 pub(super) const BINARY: &str = "This file has no lines to show.";
-/// Since 0.31, of a file's text read or written for a conflict's blocks.
-pub(super) const NO_TEXT: &str = "This file is not text Moonship can merge by blocks.";
-pub(super) const MOVED: &str = "The file changed since it was read. Look at it again.";
-pub(super) const TOO_LARGE_TEXT: &str = "This file is over 512 KB: resolve it in your editor.";
-pub(super) const MIXED: &str = "This file mixes line endings: resolve it in your editor.";
-pub(super) const LOCKED: &str = "This file cannot be written safely here. Nothing was changed.";
-pub(super) const UNSURE: &str = "The write was not confirmed. Look at the file before going on.";
 pub(super) const PICTURE_LARGE: &str = "This picture is too large to show here.";
 
 #[derive(Debug)]
@@ -290,44 +283,4 @@ pub(super) fn picture(root: &str, file: &File, after: bool) -> Result<Vec<u8>> {
         return Err(PICTURE_LARGE);
     }
     Ok(bytes)
-}
-
-fn issue(issue: files::Issue) -> &'static str {
-    use files::Issue;
-    match issue {
-        Issue::Unsupported => NO_TEXT,
-        Issue::Large => TOO_LARGE_TEXT,
-        Issue::Mixed => MIXED,
-        Issue::Conflict | Issue::Changed => MOVED,
-        Issue::Gone => STALE,
-        Issue::Protected | Issue::Busy | Issue::Access => LOCKED,
-        Issue::Unknown => UNSURE,
-        _ => FAILED,
-    }
-}
-
-/// A file's text as the folder has it now, for a conflict's blocks (0.31):
-/// read as the Files panel reads a file, line endings made plain.
-pub(super) fn text(folder: &Path, file: &File) -> Result<Text> {
-    let doc = files::open_wide(folder, &file.path).map_err(issue)?;
-    let open_ends = if file.status == 'U' { open_ends(folder, &file.path) } else { (false, false) };
-    Ok(Text { text: doc.text, revision: doc.revision, open_ends })
-}
-
-/// Whether the two sides of a file in conflict end without a newline, as
-/// the index keeps them.
-fn open_ends(folder: &Path, path: &str) -> (bool, bool) {
-    let Ok(root) = repository(folder) else { return (false, false) };
-    let open = |stage: u8| {
-        git(Path::new(&root), &["cat-file", "blob", &format!(":{stage}:{path}")], None, FAILED).is_ok_and(|blob| blob.last().is_some_and(|last| *last != b'\n'))
-    };
-    (open(2), open(3))
-}
-
-/// Writes `text` over a file still at `revision`, as the Files panel saves
-/// one: its line endings, its mark of UTF-8 and its rights kept, never over
-/// what changed since (0.31).
-pub(super) fn write(folder: &Path, file: &File, revision: [u8; 32], text: &str) -> Result<Text> {
-    let doc = files::save_wide(folder, &file.path, revision, text).map_err(issue)?;
-    Ok(Text { text: doc.text, revision: doc.revision, open_ends: (false, false) })
 }

@@ -351,25 +351,6 @@ pub(crate) fn listed(folder: &Path, commit: Option<&str>) -> Result<Vec<String>>
     Ok(paths)
 }
 
-/// A file of the project of `folder`, opened as a 0.29 call opens it,
-/// for a conflict's blocks (0.31).
-pub(crate) fn open_wide(folder: &Path, path: &str) -> Result<Document> {
-    let (_, key, _) = project(folder)?;
-    match manage::perform(folder, key, &manage::Act::Open { path: path.to_owned() })? {
-        Answer::File(doc) => Ok(doc),
-        _ => Err(Issue::Unsupported),
-    }
-}
-
-/// Saves `text` over it, if it is still at `revision` (0.31).
-pub(crate) fn save_wide(folder: &Path, path: &str, revision: Key, text: &str) -> Result<Document> {
-    let (_, key, _) = project(folder)?;
-    match manage::perform(folder, key, &manage::Act::Save { path: path.to_owned(), revision, text: text.to_owned() })? {
-        Answer::File(doc) => Ok(doc),
-        _ => Err(Issue::Unsupported),
-    }
-}
-
 fn same(a: &File, b: &File) -> bool {
     a.metadata()
         .and_then(|m| {

@@ -36,12 +36,6 @@ const ERRORS: &[&str] = &[
     NO_SIDE,
     SIDE_GONE,
     SIDE_SAME,
-    changed::NO_TEXT,
-    changed::MOVED,
-    changed::TOO_LARGE_TEXT,
-    changed::MIXED,
-    changed::LOCKED,
-    changed::UNSURE,
     changed::PICTURE_LARGE,
 ];
 
@@ -157,35 +151,26 @@ pub struct Call {
     ask: Ask,
 }
 
-/// What is asked of a chosen file (0.31): its patch, as before; the bytes
-/// of a picture as it was before the change or is after it; its text as it
-/// is in the folder now, with the revision a write is checked against; or
-/// that text written over it, if the file is still at that revision. A
-/// host before 0.31 refuses each but the patch: it takes nothing after the
-/// chosen file's key of a saved workspace.
+/// What is asked of a chosen file (0.31): its patch, as before; or the
+/// bytes of a picture as it was before the change or is after it. A host
+/// before 0.31 refuses a picture: it takes nothing after the chosen file's
+/// key of a saved workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Ask {
     #[default]
     Patch,
     Picture { after: bool },
-    Text,
-    Write { revision: [u8; 32], text: std::sync::Arc<str> },
+    /// A window that settled a conflict block by block asks for the file's
+    /// text (`T`), and for a write of it (`W`). Each is refused, and that
+    /// window then takes one side's whole file, as the panel does. Their
+    /// letters are never used again.
+    Blocks,
 }
 
 /// A picture as one side of a change has it: nothing where that side has
 /// no such file.
 pub const PICTURE_MOST: usize = 4 << 20;
 
-/// A file's text as the folder has it, and the revision a write of it is
-/// checked against.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Text {
-    pub text: String,
-    pub revision: [u8; 32],
-    /// Of a file in conflict, whether our side's text, and theirs, end
-    /// without a newline: Git writes one into a block at the file's end.
-    pub open_ends: (bool, bool),
-}
 impl Call {
     pub fn list(id: u32, folder: &str) -> Self {
         Self::of(Place::Terminal(id, sys::sha256(folder.as_bytes())))
@@ -304,11 +289,8 @@ impl Call {
             Ask::Picture { after } => {
                 w.bytes(&[b'P', u8::from(*after)]);
             }
-            Ask::Text => {
+            Ask::Blocks => {
                 w.bytes(b"T");
-            }
-            Ask::Write { revision, text } => {
-                w.bytes(b"W").bytes(revision).str(text);
             }
         }
     }
@@ -368,8 +350,13 @@ impl Call {
         if saved && selected.is_some() && !r.0.is_empty() {
             ask = match r.bytes()? {
                 [b'P', side @ (0 | 1)] => Ask::Picture { after: *side == 1 },
-                b"T" if source == Source::Working => Ask::Text,
-                b"W" if source == Source::Working => Ask::Write { revision: r.bytes()?.try_into().ok()?, text: r.str()?.into() },
+                b"T" if source == Source::Working => Ask::Blocks,
+                b"W" if source == Source::Working => {
+                    // What it was read as, and the text to write.
+                    r.bytes()?;
+                    r.bytes()?;
+                    Ask::Blocks
+                }
                 _ => return None,
             };
         }
@@ -400,8 +387,6 @@ pub enum Answer {
     Updated,
     /// Since 0.31: a picture's bytes, empty where that side has none.
     Picture(Vec<u8>),
-    /// Since 0.31: a file's text, as read or as written.
-    Text(Text),
 }
 
 fn write_file(w: &mut Writer, f: &File) {
@@ -474,9 +459,7 @@ pub(super) fn encode(reply: Result<Answer>) -> Vec<u8> {
         Ok(Answer::Picture(bytes)) => {
             w.tag(5).bytes(&bytes);
         }
-        Ok(Answer::Text(text)) => {
-            w.tag(6).str(&text.text).bytes(&text.revision).u32(u32::from(text.open_ends.0) | u32::from(text.open_ends.1) << 1);
-        }
+        // 6 was the text of `Ask::Blocks`. Never used again.
     }
     w.finish()
 }
@@ -548,15 +531,6 @@ pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
             }
             Ok(Answer::Picture(bytes.to_vec()))
         }
-        6 if matches!(call.ask, Ask::Text | Ask::Write { .. }) => {
-            let text = r.str()?;
-            let revision = r.bytes()?.try_into().ok()?;
-            let ends = r.u32()?;
-            if text.len() > super::files::MAX || ends > 3 {
-                return None;
-            }
-            Ok(Answer::Text(Text { text, revision, open_ends: (ends & 1 != 0, ends & 2 != 0) }))
-        }
         _ => return None,
     };
     r.end(answer)
@@ -616,7 +590,7 @@ pub(crate) fn perform(folder: &Path, call: Call) -> Result<Answer> {
         return match &call.ask {
             Ask::Picture { after } => comparison.blob(file, *after).map(Answer::Picture),
             Ask::Patch => comparison.preview(file, call.shape).map(Answer::Preview),
-            Ask::Text | Ask::Write { .. } => Err(STALE),
+            Ask::Blocks => Err(CONFLICT),
         };
     }
     if let Place::Workspace(_) = call.place {
@@ -628,8 +602,7 @@ pub(crate) fn perform(folder: &Path, call: Call) -> Result<Answer> {
         return match &call.ask {
             Ask::Patch => changed::patch(&files.root, file, call.shape).map(Answer::Preview),
             Ask::Picture { after } => changed::picture(&files.root, file, *after).map(Answer::Picture),
-            Ask::Text => changed::text(folder, file).map(Answer::Text),
-            Ask::Write { revision, text } => changed::write(folder, file, *revision, text).map(Answer::Text),
+            Ask::Blocks => Err(CONFLICT),
         };
     }
     let files = list(folder)?;
@@ -688,7 +661,7 @@ pub fn run(stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
         return local(stream, call);
     }
     let mut stream = stream;
-    let fail = if call.applying() || matches!(call.ask, Ask::Write { .. }) { UNKNOWN } else { UPDATE };
+    let fail = if call.applying() { UNKNOWN } else { UPDATE };
     stream
         .set_read_timeout(Some(Duration::from_secs(32)))
         .map_err(|_| OFFLINE)?;

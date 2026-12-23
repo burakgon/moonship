@@ -472,9 +472,9 @@ fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
     assert_eq!(transport::perform(&repo.0, Call::list(4, "/w").turn(gone)).err(), Some(history::MISSING));
 }
 
-/// Since 0.31 a saved workspace's file is asked for its picture, its text
-/// and a write of it: each goes over the wire as it was made, and its
-/// answer is read back as sent. A Terminal's folder is never asked so.
+/// A saved workspace's file is asked for its picture: that goes over the
+/// wire as it was made, and its answer is read back as sent. A Terminal's
+/// folder is never asked so.
 #[test]
 fn the_asks_of_a_chosen_file_go_over_the_wire_whole() {
     use crate::review::transport::Ask;
@@ -484,21 +484,63 @@ fn the_asks_of_a_chosen_file_go_over_the_wire_whole() {
     let Ok(Answer::Files(list)) = transport::perform(&repo.0, here.clone()) else { panic!() };
     let chosen = here.select(&list, &list.files[0]);
     let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
-    for ask in [Ask::Picture { after: false }, Ask::Picture { after: true }, Ask::Text, Ask::Write { revision: [7; 32], text: "two\n".into() }] {
+    for ask in [Ask::Picture { after: false }, Ask::Picture { after: true }, Ask::Blocks] {
         let call = chosen.clone().asking(ask);
         assert_eq!(sent(call.clone()), Some(crate::wire::Request::Review(call)));
     }
-    // A commit's file has no text to write.
+    // A commit's file has no conflict.
     let commit = Call::workspace("00112233445566778899aabbccddeeff").unwrap().compare([1; 32]).select(&list, &list.files[0]);
-    assert_eq!(sent(commit.asking(Ask::Text)), None);
-    let terminal = Call::list(4, "/w").select(&list, &list.files[0]).asking(Ask::Text);
+    assert_eq!(sent(commit.asking(Ask::Blocks)), None);
+    let terminal = Call::list(4, "/w").select(&list, &list.files[0]).asking(Ask::Picture { after: true });
     assert_eq!(sent(terminal), None);
-    // Its answers come back as they were sent.
-    let text = || Answer::Text(transport::Text { text: "two\n".into(), revision: [3; 32], open_ends: (true, false) });
-    let back = transport::decode(&transport::encode(Ok(text()))[4..], &chosen.clone().asking(Ask::Text));
-    assert_eq!(back, Some(Ok(text())));
+    // Its answer comes back as it was sent.
     let picture = || Answer::Picture(vec![0x89, b'P', b'N', b'G']);
     assert_eq!(transport::decode(&transport::encode(Ok(picture()))[4..], &chosen.clone().asking(Ask::Picture { after: true })), Some(Ok(picture())));
     // A patch is no picture.
     assert_eq!(transport::decode(&transport::encode(Ok(Answer::Picture(vec![1])))[4..], &chosen), None);
+}
+
+/// A window that settles a conflict block by block asks a file in conflict
+/// for its text, and writes it. A computer that does not is asked in vain:
+/// it says so with a sentence that window has, which then offers each side
+/// whole, and the file stays as it is.
+#[test]
+fn a_window_that_settles_by_blocks_is_refused_in_words_it_has_and_nothing_is_written() {
+    use crate::wire::{Request, Writer};
+    let repo = Repo::new();
+    repo.save("a", "one\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    repo.git(&["checkout", "-qb", "other"]);
+    repo.save("a", "other\n");
+    repo.git(&["commit", "-qam", "other"]);
+    repo.git(&["checkout", "-q", "topic"]);
+    repo.save("a", "topic\n");
+    repo.git(&["commit", "-qam", "topic"]);
+    let merge = Command::new("/usr/bin/git").current_dir(&repo.0).args(["merge", "-q", "other"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    assert!(!merge.status.success());
+    let torn = std::fs::read_to_string(repo.0.join("a")).unwrap();
+    let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
+    let Ok(Answer::Files(list)) = transport::perform(&repo.0, here.clone()) else { panic!() };
+    assert_eq!(list.files[0].status, 'U');
+    // What that window sends, byte for byte, after the chosen file.
+    let asked = |after: &dyn Fn(&mut Writer)| {
+        let mut w = Writer::default();
+        here.clone().select(&list, &list.files[0]).write(w.tag(Request::REVIEW_TAG));
+        after(&mut w);
+        Request::decode(&w.finish()[4..])
+    };
+    let reads: &dyn Fn(&mut Writer) = &|w| {
+        w.bytes(b"T");
+    };
+    let writes: &dyn Fn(&mut Writer) = &|w| {
+        w.bytes(b"W").bytes(&[7; 32]).str("one side\n");
+    };
+    for after in [reads, writes] {
+        let Some(Request::Review(call)) = asked(after) else { panic!("not understood") };
+        let said = transport::perform(&repo.0, call.clone());
+        assert_eq!(said.as_ref().map(|_| ()).map_err(|reason| in_words(reason)), Err("This file has a merge conflict."));
+        assert!(matches!(transport::decode(&transport::encode(said)[4..], &call), Some(Err(_))));
+        assert_eq!(std::fs::read_to_string(repo.0.join("a")).unwrap(), torn);
+    }
 }
