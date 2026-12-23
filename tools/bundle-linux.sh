@@ -30,6 +30,16 @@ if [ -x target/hear/linux-x86_64/moonship-hear ]; then
     install -m 755 target/hear/linux-x86_64/moonship-hear "$root/bin/moonship-hear"
     install -m 644 target/hear/linux-x86_64/LICENSE-whisper.cpp.txt "$root/"
 fi
+# The program that draws a chat's diagrams and formulas, built by
+# tools/draw.sh, comes here the same way, and is tried on this Linux.
+# Without it they stay the text they are, with "Not drawn." under them.
+if [ -x target/draw/linux-x86_64/moonship-draw ]; then
+    install -m 755 target/draw/linux-x86_64/moonship-draw "$root/bin/moonship-draw"
+    install -m 644 target/draw/linux-x86_64/LICENSE-moonship-draw.txt "$root/"
+    python3 -I tools/test-draw.py "$root/bin/moonship-draw"
+else
+    echo 'no target/draw/linux-x86_64/moonship-draw: this package draws no diagram and no formula' >&2
+fi
 printf '%s\n' "$version" > "$root/VERSION"
 cp LICENSE LICENSE-UNICODE CHANGELOG.md "$root/"
 mkdir -p "$root/docs/adr" "$root/tools"
