@@ -6,7 +6,8 @@ use crate::app::{
     folders::{self, Folders},
     new_workspace::{self, Change, Drafts, NewWorkspace, Of, Part, Place, Room, Source, Work},
     projects::{self, Workspace},
-    starts::{Landed, News, Start},
+    starts::{Landed, Made, News, Start},
+    talk::Fill,
 };
 
 type Added = mpsc::Receiver<Result<Workspace, String>>;
@@ -964,16 +965,20 @@ impl Viewer {
         let news: Vec<_> = self.starting.starts.iter_mut().filter_map(Start::poll).collect();
         for item in news {
             match item {
-                News::Made { id, terminal, warning } => self.start_made(view, id, terminal, warning),
+                News::Made(id, made) => self.start_made(view, id, made),
                 News::Failed(id) => self.start_failed(view, id),
             }
         }
         self.list_starts(view);
     }
 
-    fn start_made(&mut self, view: View, id: u64, terminal: u32, warning: Option<String>) {
+    fn start_made(&mut self, view: View, id: u64, Made { terminal, warning, unsent }: Made) {
         let Some(start) = self.starting.starts.iter().find(|start| start.id == id) else { return };
         let route = start.connection.clone();
+        if unsent {
+            let (text, local) = (start.order.words.clone(), start.order.files.clone());
+            self.talks.fill(&route, terminal, Fill { text, local, ..Fill::default() });
+        }
         if let Some(landed) = start.landed(terminal) {
             self.starting.landed.push((route.clone(), landed, Instant::now()));
             view.waker().wake_after(LANDING + Duration::from_millis(1));

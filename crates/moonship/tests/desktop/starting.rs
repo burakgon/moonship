@@ -1780,6 +1780,39 @@ fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_messa
     see(&mut app, "| files Pasted Picture 1.png");
 }
 
+/// The first message of a chat that does not reach it waits in its field,
+/// with the files that are there.
+#[test]
+fn a_first_message_that_does_not_reach_its_chat_waits_in_its_field() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let [first, _, notes] = three_files(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Why is the login cut?");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
+    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
+    assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
+    // Gone before it could go with the message.
+    std::fs::remove_file(&notes).unwrap();
+    app.ask(RETURN);
+    until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
+    let chat = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("chat ")).unwrap().split(' ').next().unwrap().to_owned();
+    until(|| super::talking::written(&app.scene()).is_some_and(|field| field.starts_with("Why is the login cut?") && field.contains("login (1).png")));
+    let scene = app.scene();
+    assert!(scene.contains("The first message did not reach the chat: ") && scene.contains("It waits in the chat’s field."), "{scene}");
+    let read = host.ok(&["chat", "read", &chat, "--json"]);
+    assert!(!read.contains(r#""kind":"user""#), "{read}");
+}
+
 #[test]
 fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_before() {
     let host = Client::new();

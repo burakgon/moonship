@@ -17,10 +17,13 @@ use std::{collections::HashSet, sync::mpsc, time::Duration};
 
 /// What the computer answered: the first Terminal, and what it wants the
 /// user to know.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Made {
     pub terminal: u32,
     pub warning: Option<String>,
+    /// Its chat never got the first message: the words and the files go into
+    /// its field.
+    pub unsent: bool,
 }
 
 enum State {
@@ -65,7 +68,7 @@ pub struct Landed {
 
 /// What became of one since the last look.
 pub enum News {
-    Made { id: u64, terminal: u32, warning: Option<String> },
+    Made(u64, Made),
     Failed(u64),
 }
 
@@ -103,9 +106,9 @@ impl Start {
             Ok(answer) => answer,
         };
         Some(match answer {
-            Ok(Made { terminal, warning }) => {
-                self.state = State::Made(terminal);
-                News::Made { id: self.id, terminal, warning }
+            Ok(made) => {
+                self.state = State::Made(made.terminal);
+                News::Made(self.id, made)
             }
             Err(reason) => {
                 self.state = State::Failed(reason);
@@ -242,11 +245,11 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     };
     let first_message = |made: &mut Made| {
         if by_line && let Err(why) = super::first_message::send(connection, made.terminal, &order.words, &order.files) {
-            made.warning = Some(format!("The first message did not reach the chat: {why}"));
+            (made.warning, made.unsent) = (Some(format!("The first message did not reach the chat: {why} It waits in the chat’s field.")), true);
         }
     };
     if order.source.temp {
-        let mut made = Made { terminal: tab(connection, order, task)?, warning: None };
+        let mut made = Made { terminal: tab(connection, order, task)?, ..Made::default() };
         first_message(&mut made);
         return Ok(made);
     }
@@ -350,7 +353,7 @@ pub fn behind(words: &str, files: &[String]) -> String {
 fn read(body: &str) -> Option<Made> {
     let answer = projects::read(body)?;
     let terminal = projects::number(body, answer.get("terminal")?).filter(|id| *id != 0)?;
-    Some(Made { terminal, warning: projects::text(&answer, "warning") })
+    Some(Made { terminal, warning: projects::text(&answer, "warning"), unsent: false })
 }
 
 #[cfg(test)]
@@ -378,8 +381,8 @@ mod tests {
     #[test]
     fn an_answer_tells_the_terminal_and_what_went_wrong_on_the_way() {
         let made = read(r#"{"version":1,"terminal":7,"name":"Search","head":"12","baseStatus":"cached","warning":"Some files stayed."}"#);
-        assert_eq!(made, Some(Made { terminal: 7, warning: Some("Some files stayed.".into()) }));
-        assert_eq!(read(r#"{"version":1,"terminal":8}"#), Some(Made { terminal: 8, warning: None }));
+        assert_eq!(made, Some(Made { terminal: 7, warning: Some("Some files stayed.".into()), unsent: false }));
+        assert_eq!(read(r#"{"version":1,"terminal":8}"#), Some(Made { terminal: 8, ..Made::default() }));
         for wrong in ["", "{}", r#"{"version":1}"#, r#"{"version":1,"terminal":0}"#, r#"{"version":2,"terminal":8}"#] {
             assert_eq!(read(wrong), None, "{wrong}");
         }
