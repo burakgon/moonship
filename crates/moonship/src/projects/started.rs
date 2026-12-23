@@ -8,6 +8,10 @@
 //! profile and the place, which win over the last until taken off: a list
 //! tells them as what the next start opens on, so that a window or a phone
 //! of before follows them too, and apart, so that one of now says so.
+//!
+//! The computer says what every other project starts with: what Settings
+//! has for all projects, already worked out, so that a phone opens on what
+//! the window opens on and never on what was used last.
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -16,6 +20,8 @@ use std::path::PathBuf;
 pub const BRANCH: &str = "branch";
 /// A new workspace in the project's own folder.
 pub const FOLDER: &str = "folder";
+/// What Settings calls new work that starts no agent.
+pub const TERMINAL: &str = "terminal";
 
 /// What a project was last started with. Each part only where known.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -179,11 +185,27 @@ impl Started {
     }
 
     /// What a list says of the computer: the profile last started there,
-    /// or nothing yet; that it says it at all tells that it notes starts.
-    pub fn computer(&self) -> String {
-        let last = Last { profile: self.computer.clone(), ..Last::default() };
+    /// where one was, and as `always` the one a project that says none of
+    /// its own starts with. That it says it at all tells that it notes
+    /// starts, and that it says `always` that a model and an effort chosen
+    /// for a start stay that start's.
+    pub fn computer(&self, always: String) -> String {
+        let last = Last { profile: self.computer.clone(), always: Some(always), ..Last::default() };
         format!(r#","lastStart":{}"#, last.json())
     }
+}
+
+/// The profile new work starts with where a project says none of its own:
+/// `chosen` as Settings has it for all projects, where pickers show it;
+/// else the first they show of `offered`. Empty for a Terminal only, as
+/// chosen or because there is nothing else to show.
+pub fn opens_on(chosen: &str, offered: &[crate::profiles::Profile]) -> String {
+    if chosen == TERMINAL {
+        return String::new();
+    }
+    let mut shown = offered.iter().filter(|profile| !profile.is_hidden()).map(crate::profiles::Profile::id);
+    let first = shown.clone().next();
+    shown.find(|id| id == chosen).or(first).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -216,11 +238,21 @@ mod tests {
         assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"branch"}"#);
         assert_eq!(all.row("/work/atlas \"x\""), r#","lastStart":{"profile":""}"#);
         assert_eq!(all.row("/work/other"), "");
-        assert_eq!(all.computer(), r#","lastStart":{"profile":"claude@work"}"#);
-        assert_eq!(Started::default().computer(), r#","lastStart":{}"#);
+        assert_eq!(all.computer("codex".into()), r#","lastStart":{"profile":"claude@work","always":"codex"}"#);
+        assert_eq!(Started::default().computer(String::new()), r#","lastStart":{"always":""}"#);
         // A place that is not one of the two is none.
         let odd = Started::read(br#"{"version":1,"projects":{"/a":{"place":"elsewhere","profile":"pi"}}}"#);
         assert_eq!(odd.projects["/a"], Last { profile: Some("pi".into()), ..Last::default() });
+    }
+
+    #[test]
+    fn new_work_opens_on_the_profile_chosen_for_all_projects_where_pickers_show_it_else_on_the_first_they_show() {
+        let profiles = crate::profiles::Profiles::parse("[claude]\nhidden = yes\n[claude@work]\n[codex@night]\n[codex@old]\nhidden = yes\n");
+        let offered = profiles.offered(&[crate::agents::Agent::Claude, crate::agents::Agent::Codex]);
+        for (chosen, opens) in [("codex@night", "codex@night"), ("codex", "codex"), (TERMINAL, ""), ("", "claude@work"), ("codex@old", "claude@work"), ("codex@gone", "claude@work"), ("claude", "claude@work"), ("pi", "claude@work")] {
+            assert_eq!(opens_on(chosen, &offered), opens, "{chosen}");
+        }
+        assert_eq!(opens_on("claude", &[]), "");
     }
 
     #[test]

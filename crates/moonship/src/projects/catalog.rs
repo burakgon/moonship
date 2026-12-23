@@ -368,11 +368,13 @@ impl Snapshot {
                 // Since 0.25 the agents as they were set up here: each
                 // installed agent as it is, then its other profiles.
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();
-                let profiles = crate::profiles::read().json(&installed);
+                let read = crate::profiles::read();
+                let profiles = read.json(&installed);
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
                 // Since 0.27 what was last started there, by the profile:
-                // that it says it at all tells that it notes starts.
-                whole += &started.computer();
+                // that it says it at all tells that it notes starts. And
+                // what a project that says none of its own starts with.
+                whole += &started.computer(super::started::opens_on(&crate::settings::current().new_work_agent, &read.offered(&installed)));
                 // Since 0.29 a project's actions are listed and run.
                 whole += r#","actions":true"#;
                 // Since 0.29 its workspaces' pull requests, and an agent
