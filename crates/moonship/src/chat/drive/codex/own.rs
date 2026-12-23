@@ -145,14 +145,25 @@ pub fn environment(config: &J, given: &[(String, String)], others: &[&str]) -> J
 }
 
 /// `codex app-server daemon start`: the server that runs, or the one it
-/// starts, as its one line of JSON says; warnings go to its errors.
+/// starts, as its one line of JSON says; warnings go to its errors. One that
+/// another login of this Mac left behind is begun anew first, where nothing
+/// is at work there.
 fn server() -> Result<PathBuf, String> {
+    use crate::codex::login::{daemon, renew};
     let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
-    let mut command = crate::agents::command(&program);
-    // Not the chat's: it outlives it, as it does Codex's own program.
-    crate::projects::ports::withhold(&mut command);
-    command.args(["app-server", "daemon", "start"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);
-    let mut child = command.spawn().map_err(|_| DOWN)?;
+    let codex = || {
+        let mut command = crate::agents::command(&program);
+        // Not the chat's: it outlives it, as it does Codex's own program.
+        crate::projects::ports::withhold(&mut command);
+        command.env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);
+        command
+    };
+    let mut command = codex();
+    if let Some(home) = crate::codex::home_of(&command) {
+        renew(&home, || daemon(codex(), "restart"));
+    }
+    command = daemon(command, "start");
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| DOWN)?;
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
     use std::os::fd::AsRawFd;
     for fd in [out.as_ref().map(AsRawFd::as_raw_fd), err.as_ref().map(AsRawFd::as_raw_fd)].into_iter().flatten() {

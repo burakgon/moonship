@@ -14,7 +14,10 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub mod login;
 
 /// How it calls itself in its reports.
 pub const APP: &str = "codex";
@@ -50,10 +53,24 @@ fn home(pid: sys::Pid) -> Option<PathBuf> {
     named("CODEX_HOME").or_else(usual)
 }
 
+/// The folder that Codex, run as `command` runs it, keeps its own in: the
+/// CODEX_HOME it is given, else `.codex` in its HOME. Not Moonship's own,
+/// which may be another's.
+pub fn home_of(command: &Command) -> Option<PathBuf> {
+    let named = |name: &str| {
+        let given = command.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value).map(PathBuf::from);
+        given.or_else(|| std::env::var_os(name).map(PathBuf::from)).filter(|path| path.is_absolute())
+    };
+    named("CODEX_HOME").or_else(|| Some(named("HOME")?.join(".codex")))
+}
+
+/// Where the server listens, in the folder its Codex keeps its own in.
+pub const SOCKET: &str = "app-server-control/app-server-control.sock";
+
 /// The socket of the server the Codex in process `pid` speaks with, this
 /// user's own.
 pub fn server(pid: sys::Pid) -> Option<PathBuf> {
-    socket(&home(pid)?.join("app-server-control/app-server-control.sock"))
+    socket(&home(pid)?.join(SOCKET))
 }
 
 /// The server's socket at `path`, if it is one, and this user's own: where

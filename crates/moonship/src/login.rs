@@ -24,7 +24,7 @@ struct Login {
 
 /// For tests only: the number of the login a process is taken to be of, by
 /// its environment, on Linux too; with "ended" after it, one that has ended.
-const STAND_IN: &str = "MOONSHIP_TEST_LOGIN";
+pub const STAND_IN: &str = "MOONSHIP_TEST_LOGIN";
 
 fn stand_in() -> Option<(u32, bool)> {
     given(std::env::var(STAND_IN).ok()?.as_str())
@@ -50,6 +50,11 @@ fn of(pid: Pid) -> Option<u32> {
         return given(sys::variable(pid, STAND_IN)?.to_str()?).map(|(number, _)| number);
     }
     sys::login_of(pid)
+}
+
+/// Whether this computer tells one login of a person's from another.
+pub fn told_apart() -> bool {
+    own().is_some()
 }
 
 /// Whether process `pid` is of another login than this one, which is at the

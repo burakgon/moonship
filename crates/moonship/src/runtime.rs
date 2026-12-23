@@ -59,6 +59,11 @@ impl Runtime {
         self.dir.join("not-again")
     }
 
+    /// Held by whoever begins Codex's shared server anew: see `codex::login`.
+    pub fn codex_lock(&self) -> PathBuf {
+        self.dir.join("codex.lock")
+    }
+
     /// Which boot this is and when it began, as its first Keeper was told:
     /// see `sys::keep_boot`.
     #[cfg(target_os = "linux")]

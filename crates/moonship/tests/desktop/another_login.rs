@@ -504,3 +504,153 @@ fn a_link_that_runs_in_another_login_is_begun_anew_in_the_windows() {
     until(|| !runs(second));
     assert_eq!(tries(&pair).len(), tried + 3);
 }
+
+/// The server a person's Codex share, begun in the login that has ended as
+/// from a Terminal there. A Mac tells nothing of the environment of the
+/// system's own programs, as this stand-in is one: elsewhere alone a test
+/// says of which login it is.
+#[cfg(target_os = "linux")]
+struct Shared {
+    home: Home,
+}
+
+#[cfg(target_os = "linux")]
+impl Shared {
+    const ID: &str = "01a2a4a8-428e-7a52-916b-710767ec0d72";
+
+    fn new() -> Self {
+        let home = Home::new();
+        let bin = home.client.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        write_lab_program(&bin.join("codex"), include_str!("../chat/shared.pl"));
+        let shared = Self { home };
+        let begun = shared.codex(&["app-server", "daemon", "start"]).output().unwrap();
+        assert!(begun.status.success(), "{begun:?}");
+        until(|| std::fs::read_to_string(shared.file("stand-in-server.pid")).is_ok_and(|pid| !pid.is_empty()));
+        shared
+    }
+
+    /// Codex as a Terminal of the login that has ended runs it.
+    fn codex(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(self.home.client.0.join(".local/bin/codex"));
+        let like = self.home.command(BEFORE, &[]);
+        for (name, value) in like.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.args(args).env("MOONSHIP_TERMINAL", "7").env("MOONSHIP_EXE", &self.home.program);
+        command
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.home.client.0.join(".codex").join(name)
+    }
+
+    /// The process of the server that runs.
+    fn pid(&self) -> u32 {
+        std::fs::read_to_string(self.file("stand-in-server.pid")).unwrap().parse().unwrap()
+    }
+
+    /// Says `words` in a new conversation at the server.
+    fn begins(&self, words: &str) {
+        std::fs::write(self.file("begin.new"), format!("{}\n{}\n{words}", self.home.client.0.display(), Self::ID)).unwrap();
+        std::fs::rename(self.file("begin.new"), self.file("stand-in-begin")).unwrap();
+        until(|| self.kept().contains(Self::ID));
+    }
+
+    /// The conversations, as the server keeps them.
+    fn kept(&self) -> String {
+        std::fs::read_to_string(self.file("stand-in-threads.json")).unwrap_or_default()
+    }
+
+    /// The commands of Codex's own that were run for its server.
+    fn commands(&self) -> Vec<String> {
+        let log = std::fs::read_to_string(self.home.client.0.join("codex.log")).unwrap_or_default();
+        log.lines().filter_map(|line| line.strip_prefix("argv app-server daemon ").or(line.strip_prefix("forced"))).map(str::to_owned).collect()
+    }
+
+    /// The window, which looks at the server every tenth of a second, and
+    /// gives Codex's command `ends` milliseconds.
+    fn window(&self, ends: u32) -> App {
+        App::launch(self.home.command(NOW, &["app", "--control"]).env("MOONSHIP_TEST_CODEX_LOGIN_MS", format!("100 {ends}")))
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn codexs_server_of_another_login_is_begun_anew_once_nothing_is_at_work_there() {
+    for (at_work, then) in [("slow words", "stand-in-end"), ("hello", "")] {
+        let shared = Shared::new();
+        shared.begins(at_work);
+        let before = shared.pid();
+        let mut app = shared.window(5000);
+        if !then.is_empty() {
+            std::thread::sleep(Duration::from_millis(700));
+            assert_eq!((shared.pid(), shared.commands()), (before, vec!["start".to_owned()]), "a turn runs there");
+            std::fs::write(shared.file(then), "").unwrap();
+        }
+        until(|| shared.commands().len() == 2 && shared.pid() != before);
+        assert_eq!(shared.commands(), ["start", "restart"]);
+        assert!(!runs(before) && shared.kept().contains(r#""status":"completed""#));
+        // What a Terminal gave the first of Moonship, the second has too;
+        // and it is of the window's login, where it stays.
+        let environment = std::fs::read(format!("/proc/{}/environ", shared.pid())).unwrap();
+        let given: Vec<_> = environment.split(|&byte| byte == 0).map(String::from_utf8_lossy).collect();
+        for wanted in ["MOONSHIP_TERMINAL=7", &format!("MOONSHIP_EXE={}", shared.home.program.display()), "MOONSHIP_TEST_LOGIN=2"] {
+            assert!(given.iter().any(|pair| pair == wanted), "{wanted}: {given:?}");
+        }
+        assert!(given.iter().any(|pair| pair.starts_with("PATH=") && pair.ends_with(&format!(":{}", shared.home.program.parent().unwrap().display()))), "{given:?}");
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(shared.commands().len(), 2);
+        assert_eq!(app.ask("relaunched").trim(), "ok");
+    }
+    // A command left running in a conversation is work too.
+    let shared = Shared::new();
+    shared.begins("behind npm run dev");
+    until(|| shared.kept().contains(r#""status":"completed""#));
+    let before = shared.pid();
+    let _app = shared.window(5000);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!((shared.pid(), shared.commands()), (before, vec!["start".to_owned()]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_turn_that_begins_just_as_codexs_server_is_begun_anew_goes_on_to_its_end() {
+    let shared = Shared::new();
+    shared.begins("hello");
+    until(|| shared.kept().contains(r#""status":"completed""#));
+    let before = shared.pid();
+    // Codex's own command would cut it after a second and a half.
+    std::fs::write(shared.home.client.0.join("codex-forces"), "1.5").unwrap();
+    std::fs::write(shared.home.client.0.join("codex-turns"), format!("{}\nslow words", Shared::ID)).unwrap();
+    let _app = shared.window(700);
+    until(|| shared.commands().len() == 2);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert_eq!((shared.pid(), shared.commands()), (before, vec!["start".to_owned(), "restart".to_owned()]));
+    std::fs::write(shared.file("stand-in-end"), "").unwrap();
+    until(|| shared.pid() != before && runs(shared.pid()));
+    assert_eq!(shared.commands(), ["start", "restart", "start"]);
+    let kept = shared.kept();
+    assert!(kept.matches(r#""status":"completed""#).count() >= 2 && !kept.contains("interrupted"), "{kept}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_codex_that_is_brought_back_finds_the_server_of_the_windows_login() {
+    let shared = Shared::new();
+    shared.begins("hello");
+    let codex = shared.home.client.0.join(".local/bin/codex");
+    let id = shared.home.opened(&[codex.to_str().unwrap(), "resume", Shared::ID]);
+    until_written(&shared.home.client, &id, &format!("resumed {}", Shared::ID));
+    // The computer's own login ended with all of its Terminals.
+    shared.home.ok(BEFORE, &["shutdown"]);
+    let _app = shared.window(5000);
+    let resumed = format!("argv resume {}", Shared::ID);
+    let log = || std::fs::read_to_string(shared.home.client.0.join("codex.log")).unwrap();
+    until(|| log().matches(&resumed).count() == 2);
+    let log = log();
+    assert!(log.rfind("argv app-server daemon restart").unwrap() < log.rfind(&resumed).unwrap(), "{log}");
+}

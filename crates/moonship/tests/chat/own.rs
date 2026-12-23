@@ -856,3 +856,56 @@ fn a_chats_own_conversation_is_given_the_ports_of_its_workspace_and_the_variable
     let own = started("thread/start ", 6);
     assert!(own.ends_with(r#" config={"shell_environment_policy.exclude":["MOONSHIP_PORT","PORT"],"shell_environment_policy.set.API_URL":"https://x.test"}"#), "{own}");
 }
+
+/// After a log-out of a Mac the server goes on in the login that has ended,
+/// where what it runs has no account. A test says of which login one is,
+/// but on a Mac, which tells nothing of the system's own programs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_joins_a_server_begun_anew_in_its_own_login_and_one_at_work_as_it_is() {
+    let ms = agents();
+    stand_in(&ms);
+    assert!(ms.command(&["open", "--", "cat"]).env("MOONSHIP_TEST_LOGIN", "2").output().unwrap().status.success());
+    let begin = || {
+        let begun = ms.command_from(&ms.dir.join("bin/codex"), &["app-server", "daemon", "start"]).env("MOONSHIP_TEST_LOGIN", "1").output().unwrap();
+        assert!(String::from_utf8_lossy(&begun.stdout).contains(r#""started""#), "{begun:?}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !std::fs::read_to_string(ms.dir.join("home/.codex/stand-in-server.pid")).is_ok_and(|pid| process_runs(&pid)) {
+            assert!(Instant::now() < deadline, "the stand-in server told no pid");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server(&ms)
+    };
+    let before = begin();
+    let (_, mut client, _) = chat(&ms, &["--first", "hello codex"]);
+    assert!(turn(&mut client, "done").contains("You said: hello codex"));
+    assert_ne!(server(&ms), before);
+    assert_eq!(log(&ms).matches("argv app-server daemon restart").count(), 1, "{}", log(&ms));
+    // The next finds it in its login.
+    let now = server(&ms);
+    let (_, mut second, _) = chat(&ms, &["--first", "and hello"]);
+    assert!(turn(&mut second, "done").contains("You said: and hello"));
+    assert_eq!((server(&ms), log(&ms).matches("argv app-server daemon restart").count()), (now.clone(), 1));
+    // One where a turn runs is joined as it is: nothing is cut for a chat.
+    drop((client, second));
+    ms.ok(&["shutdown"]);
+    Command::new("kill").args(["-9", &now]).status().unwrap();
+    assert!(ms.command(&["open", "--", "cat"]).env("MOONSHIP_TEST_LOGIN", "2").output().unwrap().status.success());
+    let before = begin();
+    let codex = ms.dir.join("home/.codex");
+    std::fs::write(codex.join("begin.new"), format!("{}\n01a2a4a8-428e-7a52-916b-710767ec0d72\nslow words", folder(&ms).display())).unwrap();
+    std::fs::rename(codex.join("begin.new"), codex.join("stand-in-begin")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string(codex.join("stand-in-threads.json")).is_ok_and(|kept| kept.contains("01a2a4a8")) {
+        assert!(Instant::now() < deadline, "no turn began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (_, mut client, _) = chat(&ms, &["--first", "hello again"]);
+    assert!(turn(&mut client, "done").contains("You said: hello again"));
+    assert_eq!((server(&ms), log(&ms).matches("argv app-server daemon restart").count()), (before, 1));
+}
+
+#[cfg(target_os = "linux")]
+fn process_runs(pid: &str) -> bool {
+    !pid.is_empty() && std::path::Path::new(&format!("/proc/{pid}")).exists()
+}

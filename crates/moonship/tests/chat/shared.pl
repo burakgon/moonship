@@ -3,7 +3,9 @@
 # one program: for whoever joins, JSON-RPC over a WebSocket on the Unix socket under CODEX_HOME, as Codex
 # 0.178 answered in the lab; in the Terminal its own keys, words and reports. What a message begins with says
 # what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
-# server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
+# server alone in the background, as a chat of its own does, `app-server daemon restart` in place of the one that
+# runs, once its turns have ended (codex-forces: the seconds after which it is ended with one, a minute as Codex
+# 0.179; codex-turns: a conversation's id and words, said there just before); files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
 # or one that takes no settings for one conversation (codex-no-config).
@@ -35,7 +37,7 @@ sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@
 logged('argv', @ARGV);
 logged('cwd', getcwd());
 logged('ports', map { "$_=" . ($ENV{$_} // '') } qw(PORT MOONSHIP_PORT CONDUCTOR_PORT));
-my $daemon = "@ARGV" eq 'app-server daemon start';
+my ($daemon) = "@ARGV" =~ /^app-server daemon (start|restart)$/;
 if (!$daemon && grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
 my $socket = "$home/app-server-control/app-server-control.sock";
@@ -56,6 +58,8 @@ my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
 my $there;
 # Told /new in a Terminal joined at the server: what is said next begins another.
 my $anew = 0;
+# Told to end: once no turn runs.
+my $leaves = 0;
 my $draws = !$daemon && !$joins && -e "$ENV{HOME}/codex-draws";
 # What its Terminal is at: another conversation is being shown, a paste, keys not read yet, the rows drawn over the cursor.
 my ($swaps, $pasting, $input, $up) = (0, 0, '', undef);
@@ -484,6 +488,16 @@ sub serve {
     # One start at a time, as Codex's: of two chats that see their server gone, the second finds it there again.
     open my $lock, '>', "$ENV{HOME}/codex-server.lock" or die "no lock: $!";
     flock $lock, LOCK_EX;
+    if ($daemon eq 'restart' && reached()) {
+        my $until = Time::HiRes::time() + told('codex-forces', 60);
+        if (rename "$ENV{HOME}/codex-turns", "$home/stand-in-say") { Time::HiRes::sleep(0.05) while -e "$home/stand-in-say" }
+        my $runs = told('.codex/stand-in-server.pid', 0);
+        kill 'TERM', $runs;
+        while (kill 0, $runs) {
+            if (Time::HiRes::time() > $until) { logged('forced', $runs); kill 'KILL', $runs }
+            Time::HiRes::sleep(0.02);
+        }
+    }
     if (reached()) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
     if (-e "$ENV{HOME}/codex-down") { print STDERR "Error: the app server did not become ready\n"; exit 1 }
     # One whose server takes its time to come (codex-slow).
@@ -493,7 +507,7 @@ sub serve {
     if ($pid) {
         my $until = Time::HiRes::time() + 5;
         Time::HiRes::sleep(0.01) until reached() || Time::HiRes::time() > $until;
-        print $json->encode({ status => 'started', backend => 'pid', pid => $pid, socketPath => $socket }), "\n";
+        print $json->encode({ status => "${daemon}ed", backend => 'pid', pid => $pid, socketPath => $socket }), "\n";
         exit 0;
     }
     POSIX::setsid();
@@ -501,6 +515,7 @@ sub serve {
     open STDIN, '<', '/dev/null';
     open STDOUT, '>', '/dev/null';
     open STDERR, '>', '/dev/null';
+    $SIG{TERM} = sub { $leaves = 1 };
     kept();
     opens();
     if (open my $file, '>', "$home/stand-in-server.pid") { print $file $$; close $file }
@@ -675,7 +690,7 @@ if ($joins && !grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stan
 status('idle');
 while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
-    if ($daemon) { exit 0 if !-d $home; $wait = 1 if $wait > 1 }
+    if ($daemon) { exit 0 if !-d $home || $leaves && !grep { $_->{turn} } values %threads; $wait = $leaves ? 0.05 : 1 if $wait > ($leaves ? 0.05 : 1) }
     if ($draws && told('codex-closes', 0)) { closes(); $wait = 0.05 if $wait > 0.05 }
     my $select = IO::Select->new($daemon ? () : \*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);
     for my $ready ($select->can_read($wait > 0 ? $wait : 0)) {

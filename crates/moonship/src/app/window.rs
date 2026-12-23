@@ -336,6 +336,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         writer = cli::connect().map_err(|e| e.to_string())?;
     }
     if !remote {
+        crate::codex::login::watch(crate::again::elsewhere().is_none());
         let (argv, cwd, env) = cli::new_shell(&settings::current());
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
         crate::bridge::renew();

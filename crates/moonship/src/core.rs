@@ -3191,8 +3191,9 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     }
     // A chat's own program keeps the computer awake as the settings this
     // Core reads say, where they are not the person's own file, as in a
-    // test; with the stand-in tests give for what holds.
-    for name in ["MOONSHIP_SETTINGS", crate::awake::TOOL] {
+    // test; with the stand-in tests give for what holds, and for the login
+    // all this is of.
+    for name in ["MOONSHIP_SETTINGS", crate::awake::TOOL, crate::login::STAND_IN] {
         if let Some(value) = std::env::var_os(name).and_then(|value| value.into_string().ok()) {
             env.push((name.into(), value));
         }

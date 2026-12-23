@@ -7,7 +7,7 @@ use super::{Kind, Problem, Run, Usage, Window};
 use crate::chat::Socket;
 use crate::chat::js::J;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -110,7 +110,7 @@ impl Server {
 
 pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
     let until = Instant::now() + limit;
-    let shared = home(&command).and_then(|home| crate::codex::socket(&home.join("app-server-control/app-server-control.sock")));
+    let shared = crate::codex::home_of(&command).and_then(|home| crate::codex::socket(&home.join(crate::codex::SOCKET)));
     // A socket that no server holds any more is as none.
     let mut server = match shared.and_then(|path| Socket::connect(&path).ok()) {
         Some(socket) => Server::Shared(socket, VecDeque::new()),
@@ -157,17 +157,6 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &m
 fn address(answer: Option<&J>) -> String {
     let account = answer.and_then(|answer| answer.get("account")).filter(|account| account.str("type") == Some("chatgpt"));
     account.and_then(|account| account.str("email")).filter(|email| email.contains('@')).unwrap_or_default().to_owned()
-}
-
-/// The folder that Codex, run as `command` runs it, keeps its own in: the
-/// CODEX_HOME it is given, else `.codex` in its HOME. Not Moonship's own,
-/// which may be another's.
-fn home(command: &Command) -> Option<PathBuf> {
-    let named = |name: &str| {
-        let given = command.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value).map(PathBuf::from);
-        given.or_else(|| std::env::var_os(name).map(PathBuf::from)).filter(|path| path.is_absolute())
-    };
-    named("CODEX_HOME").or_else(|| Some(named("HOME")?.join(".codex")))
 }
 
 /// The plan and the windows of what `account/rateLimits/read` answered.
