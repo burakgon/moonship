@@ -300,6 +300,9 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
         return searched;
     }
     let mut databases = opencode::Reading::default();
+    // A file of many conversations is read once, also where the memory has
+    // no room for it.
+    let mut shared: HashMap<&Path, Option<Messages>> = HashMap::new();
     let first = Instant::now() + FIRST;
     while searched.read < searched.of {
         if Instant::now() >= until || searched.found.len() >= FOUND || newer() {
@@ -316,7 +319,9 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
                 Err(Late) => None,
                 Ok(talk) => talk,
             },
-            agent => READERS.iter().find(|reader| reader.agent == agent).and_then(|reader| lines(reader, &c.file)),
+            agent => READERS.iter().find(|reader| reader.agent == agent).and_then(|reader| {
+                if reader.shared { shared.entry(&c.file).or_insert_with(|| lines(reader, &c.file)).clone() } else { lines(reader, &c.file) }
+            }),
         };
         searched.read += 1;
         let ours = c.journal.as_deref().and_then(journal);
@@ -635,6 +640,29 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_one_file_of_many_conversations_is_read_once_by_a_search() {
+        let home = Made::new("once");
+        let folder = crate::json::quoted(&home.0.to_string_lossy());
+        let line = |id: &str, at: u64| format!(r#"{{"display":"Close the socket","timestamp":{at},"workspace":{folder},"conversationId":"{id}"}}"#);
+        let (newer, older) = (line("8b3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f", 1_797_000_000_002), line("9c4a6f5d-be71-4c8d-8fa0-3b4c5d6e7f80", 1_797_000_000_001));
+        let file = home.0.join("history.jsonl");
+        std::fs::write(&file, format!("{older}\n{newer}\n")).unwrap();
+        let homes: Vec<Place> = vec![(super::super::agent("antigravity").unwrap(), Some(home.0.clone()), String::new())];
+        let all = super::super::all_in(&homes, &[], &mut super::super::Memo::default());
+        // Once the first is read, the file cannot be read again.
+        let asked = std::cell::Cell::new(0);
+        let gone = || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 2 {
+                std::fs::remove_file(&file).unwrap();
+            }
+            false
+        };
+        let searched = search_in(&homes, all, &Words::of("socket"), &[], 0, Instant::now() + Duration::from_secs(20), gone);
+        assert_eq!((searched.read, searched.found.len()), (2, 2));
     }
 
     /// Who said the words, in which conversation, as each line found says.
