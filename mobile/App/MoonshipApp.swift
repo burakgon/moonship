@@ -229,8 +229,8 @@ struct WindowRoot: View {
         }
         .overlay(alignment: .top) {
             // Where the closing tab's session is not in sight.
-            if phase == .active, !fleet.locked, let close = fleet.pendingClose, !fleet.closesInSession {
-                CloseNotice(ticket: close).id(close.id).padding(.horizontal, 10).padding(.top, 6)
+            if phase == .active, !fleet.locked, !fleet.closesInSession {
+                CloseNotice().padding(.horizontal, 10).padding(.top, 6)
             }
         }
         .onChange(of: fleet.panel?.presentation, initial: true) { _, next in

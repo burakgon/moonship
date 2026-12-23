@@ -90,7 +90,11 @@ yapabiliyorsa sohbet olarak sürer; uzun basınca bir terminalde açılır.
 **…** içinde Değişiklikler, Dosyalar, Pull Request, Issue’lar ve Bul, sonra
 Tarayıcı, Ekranlar ve Tam Ekran, bir sohbette bunların yerine Eylemler ve
 Hakkında, en sonda da Yeniden Adlandır… ve Sekmeyi Kapat bulunur. Kapatmak
-yalnızca bir program kaybolacaksa sorar.
+yalnızca bir şey kaybolacaksa sorar: çalışan bir program, siz alıkoymazsanız
+onunla birlikte kapanan yardımcıları ya da göndermediğiniz sözler. Sonra
+birkaç saniye, listenin üstünde de, **Geri Al** durur. Başka bir işe ya da
+başka bir uygulamaya geçerseniz sekme hemen kapanır; önce bağlantı koparsa
+telefon sekmenin kapatılmadığını söyler.
 
 ## Sohbet
 

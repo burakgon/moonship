@@ -217,8 +217,8 @@ struct MainArea: View {
 
     /// The line that says which tab closes, with Undo, while the session is in sight.
     @ViewBuilder private var closing: some View {
-        if phase == .active, !fleet.locked, let close = fleet.pendingClose, close.host === host, fleet.closesInSession {
-            CloseNotice(ticket: close).id(close.id).padding(.horizontal, Measure.edge).padding(.vertical, Measure.gap)
+        if phase == .active, !fleet.locked, fleet.closesInSession, fleet.current === host {
+            CloseNotice().padding(.horizontal, Measure.edge).padding(.vertical, Measure.gap)
         }
     }
 

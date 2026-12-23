@@ -92,7 +92,9 @@ struct TerminalMenu: View {
             }
         }
         Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
-        Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
+        Button("Close Tab", systemImage: "xmark", role: .destructive) {
+            fleet.closeTab(host, id: id, file: false)
+        }
     }
 }
 

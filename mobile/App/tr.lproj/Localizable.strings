@@ -1161,9 +1161,6 @@
 "Resume a Conversation…" = "Konuşmayı Sürdür…";
 "Close “%@”?" = "“%@” kapatılsın mı?";
 "%@ is running." = "%@ çalışıyor.";
-"It has 1 helper." = "1 yardımcısı var.";
-"It has %lld helpers." = "%lld yardımcısı var.";
-"Close with Its Helpers" = "Yardımcılarıyla Birlikte Kapat";
 "“%@” is closing" = "“%@” kapatılıyor";
 "%@ is not done yet" = "%@ henüz bitirmedi";
 /* The home list: its empty computer, its row menus, its question before a delete, and an SSH computer's shells and sessions. */
@@ -1930,3 +1927,9 @@
 "Over SSH, with its password or a key" = "SSH ile, parolasıyla ya da bir anahtarla";
 "“%@” is no longer on this device. Choose it again." = "“%@” artık bu aygıtta değil. Yeniden seçin.";
 "%lld files are no longer on this device. Choose them again." = "%lld dosya artık bu aygıtta değil. Yeniden seçin.";
+/* What closing a tab takes with it, and one that was not closed */
+"Its helper closes with it." = "Yardımcısı da onunla kapanır.";
+"Its %lld helpers close with it." = "%lld yardımcısı da onunla kapanır.";
+"Keep Its Helpers" = "Yardımcıları Kalsın";
+"What you wrote there and did not send is lost." = "Orada yazıp göndermedikleriniz kaybolur.";
+"“%@” was not closed." = "“%@” kapatılmadı.";

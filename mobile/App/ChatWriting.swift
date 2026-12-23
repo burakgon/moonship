@@ -148,6 +148,9 @@ final class ChatWriting {
     /// Something written here is not with the computer yet.
     var waits: Bool { !outbox.isEmpty || untold || editing?.leaves == true }
 
+    /// Something stands in the field that was not sent.
+    var holdsWords: Bool { ChatAsk.words(text) != nil || !extras.empty || !attached.isEmpty }
+
     /// The mark of words that the computer was not told yet.
     private struct Untold: Codable {
         let agreed: ChatShared

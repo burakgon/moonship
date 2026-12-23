@@ -132,11 +132,13 @@ final class Fleet {
     /// The column that each place which holds the work was left with.
     @ObservationIgnored private var left = [HomeTab: NavigationSplitViewColumn]()
     var taskBooks = [UUID: TaskBook]()
+    /// The tab that closes, and one that did not as its connection was lost.
     var pendingClose: DeferredClose?
+    var unclosed: Unclosed?
     var panel: Panel? {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
-            if panel != nil && pendingClose != nil { cancelClose() }
+            if panel != nil { finishClose() }
             // It stands in the place of the question about a link.
             if panel != nil { link = nil }
             if locked {
@@ -171,7 +173,7 @@ final class Fleet {
                 currentTerminal?.endKeyPresses()
                 currentTerminal?.keyboard = false
             }
-            if pendingClose != nil { cancelClose() }
+            finishClose()
         }
     }
     /// The column of a wide screen shows Changes and the pull request beside
@@ -302,6 +304,7 @@ final class Fleet {
             host.lookup = nil
             host.onSelect = nil
             host.onStatus = nil
+            host.onUnclosed = nil
             host.disconnect()
         }
     }
@@ -538,6 +541,9 @@ final class Fleet {
             guard let self, let host else { return }
             show(host)
         }
+        host.onUnclosed = { [weak self, weak host] name in
+            if let host { self?.unclosed = Unclosed(host: host, name: name) }
+        }
         host.onStatus = { [weak self, weak host] facts in
             guard let self, let host else { return }
             alert(for: facts, on: host)
@@ -670,12 +676,11 @@ final class Fleet {
         guard !finished else { return }
         activeScene = phase == .active
         adding.scene(phase)
-        if phase != .active {
-            cancelClose()
-            for host in computers { host.flushDrafts() }
-        }
+        if phase != .active { for host in computers { host.flushDrafts() } }
         switch phase {
         case .background:
+            // While its computer is there to be told.
+            finishClose()
             suspended = true
             link = nil
             authentication?.invalidate()
@@ -691,13 +696,15 @@ final class Fleet {
             }
         case .active:
             suspended = false
+            if let pendingClose { run(pendingClose) }
             if locked {
                 unlock()
                 return
             }
             if started { lookForDelivered() } else { start() }
             for host in computers { host.active(true) }
-        default: break
+        case .inactive: pendingClose?.wait()
+        @unknown default: break
         }
     }
 

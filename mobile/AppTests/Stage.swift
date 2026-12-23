@@ -23,6 +23,10 @@ import XCTest
     private let before: UIWindow?
     private let lock = Preferences.shared.lock
     var host: Computer { computer.host }
+    var phase: ScenePhase {
+        get { stand.phase }
+        set { stand.phase = newValue }
+    }
     var tab: NameAsked { .tab(TabAsked(host: host.id, id: 1)) }
 
     /// `answers`: what the computer says of its projects (``ScriptedComputer``).

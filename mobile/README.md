@@ -83,7 +83,11 @@ agent can be one, and a long press opens it in a terminal.
 
 **…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
 Screens and Full Screen, or a chat's Actions and About, then Rename Tab… and
-Close Tab. Closing asks only when a program would be lost.
+Close Tab. Closing asks only when something would be lost: a program at work,
+its helpers, which close with it unless you keep them, or words you did not
+send. **Undo** then stands for a few seconds, over the list too. Going on to
+something else, or to another app, closes the tab at once; when the connection
+is lost first, the phone says that it was not closed.
 
 ## Chat
 

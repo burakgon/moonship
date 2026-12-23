@@ -1211,7 +1211,9 @@ struct WorkspaceList: View {
                     if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
                 }
                 Section {
-                    Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
+                    Button("Close Tab", systemImage: "xmark", role: .destructive) {
+                        fleet.closeTab(host, id: id, file: false)
+                    }
                 }
             } else if let mark, host.keepsList {
                 MuteItem(host: host, row: mark, marking: marking)

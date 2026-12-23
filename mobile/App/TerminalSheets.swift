@@ -32,11 +32,11 @@ struct CloseQuestion: ViewModifier {
                     set: { if !$0 { fleet.cancelCloseConfirmation() } }),
                 presenting: asked
             ) { closing in
-                Button("Close Tab", role: .destructive) { close(closing, helpers: []) }
+                Button("Close Tab", role: .destructive) { close(closing, helpers: closing.helpers) }
                     .accessibilityIdentifier("confirm-close")
                 if !closing.helpers.isEmpty {
-                    Button("Close with Its Helpers", role: .destructive) { close(closing, helpers: closing.helpers) }
-                        .accessibilityIdentifier("confirm-close-helpers")
+                    Button("Keep Its Helpers") { close(closing, helpers: []) }
+                        .accessibilityIdentifier("confirm-close-alone")
                 }
                 Button("Cancel", role: .cancel) { fleet.cancelCloseConfirmation() }
                     .accessibilityIdentifier("cancel-close")
@@ -59,8 +59,12 @@ struct CloseQuestion: ViewModifier {
     }
 
     private func close(_ closing: Closing, helpers: [TerminalID]) {
-        guard let host = host(closing.host), host.canInteract, host.terminals[closing.id] != nil else { return }
-        fleet.prepareClose(host, id: closing.id, helpers: helpers)
+        guard let host = host(closing.host), host.terminals[closing.id] != nil else { return }
+        // One of them may have ended since it was asked.
+        let helpers = helpers.filter { host.terminals[$0] != nil }
+        if !fleet.prepareClose(host, id: closing.id, helpers: helpers) {
+            fleet.unclosed = Unclosed(host: host, name: closing.name)
+        }
     }
 }
 
@@ -70,13 +74,25 @@ struct TabAsked: Hashable {
     let id: TerminalID
 }
 
+extension Terminal {
+    /// Words or files in one of its fields, or messages that wait in its
+    /// chat, which nobody has yet: they go with the tab.
+    var holdsWords: Bool {
+        let chat = openChat?.writing ?? conversation.map(ChatWriting.of)
+        return ChatAsk.words(unsent) != nil || ChatAsk.words(agent.body) != nil || chat?.holdsWords == true
+            || openChat?.queued.isEmpty == false
+    }
+}
+
 /// What closing a tab would end, said in its question: a program at work,
-/// its helpers, or only the client where a multiplexer keeps the session.
+/// its helpers, what was not sent, or only the client where a multiplexer
+/// keeps the session.
 struct Closing {
     let host: UUID
     let id: TerminalID
     let name: String
-    /// Every helper under it, in the list's order: they may close with it.
+    /// Every helper under it, in the list's order: they close with it unless
+    /// the person keeps them.
     let helpers: [TerminalID]
     let words: String
 
@@ -110,7 +126,11 @@ struct Closing {
         if !helpers.isEmpty {
             lines.append(
                 helpers.count == 1
-                    ? String(localized: "It has 1 helper.") : String(localized: "It has \(helpers.count) helpers."))
+                    ? String(localized: "Its helper closes with it.")
+                    : String(localized: "Its \(helpers.count) helpers close with it."))
+        }
+        if ([id] + helpers).contains(where: { host.terminals[$0]?.holdsWords == true }) {
+            lines.append(String(localized: "What you wrote there and did not send is lost."))
         }
         return Closing(
             host: host.id, id: id, name: facts.displayName, helpers: helpers, words: lines.joined(separator: "\n"))

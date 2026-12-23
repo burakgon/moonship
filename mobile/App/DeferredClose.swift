@@ -1,45 +1,76 @@
 import MoonshipBridge
 import SwiftUI
 
-/// Keep the original processes alive until the undo window ends. Never
-/// recreate a shell or resend the close request on a new connection.
-@MainActor
+/// A tab on its way to be closed. Its programs live until the time for Undo
+/// is over, or the person goes on to something else. Never recreate a shell
+/// or resend the close request on a new connection.
+@MainActor @Observable
 final class DeferredClose: Identifiable {
+    /// For how long Undo is offered.
+    static var moment: TimeInterval = 8
+
     let id = UUID()
     let host: Computer
     let terminal: Terminal
-    let helpers: [TerminalID]
     let duration: TimeInterval
-    let interval: ClosedRange<Date>
-    let deadline: ContinuousClock.Instant
-    private let originals: [Terminal]
+    /// When that time is over; none while it waits.
+    private var ends: Date?
+    private var left: TimeInterval
+    @ObservationIgnored private var clock: Task<Void, Never>?
+    /// The tab's Terminal, then the helpers that close with it.
+    private let targets: [Terminal]
     private let link: UUID
 
     init?(_ host: Computer, id: TerminalID, helpers: [TerminalID], duration: TimeInterval) {
-        let targets = [id] + helpers
-        guard host.canInteract, let terminal = host.terminals[id],
-            Set(targets).count == targets.count
-        else { return nil }
-        let originals = targets.compactMap { host.terminals[$0] }
-        guard originals.count == targets.count else { return nil }
+        let ids = [id] + helpers
+        guard host.canInteract, let terminal = host.terminals[id], Set(ids).count == ids.count else { return nil }
+        let targets = ids.compactMap { host.terminals[$0] }
+        guard targets.count == ids.count else { return nil }
         self.host = host
         self.terminal = terminal
-        self.helpers = helpers
-        self.originals = originals
+        self.targets = targets
         self.link = host.connectionID
         self.duration = duration
-        let now = Date()
-        interval = now...now.addingTimeInterval(duration)
-        deadline = .now + .seconds(duration)
+        left = duration
     }
 
-    var valid: Bool {
-        host.canInteract && host.connectionID == link
-            && originals.allSatisfy { host.terminals[$0.id] === $0 && $0.isClosing }
+    var name: String { terminal.facts.displayName }
+    /// It was closed over a connection that is there still.
+    var reached: Bool { host.online && host.connectionID == link }
+    /// The tab was closed elsewhere meanwhile, or another took its place.
+    var gone: Bool { host.terminals[terminal.id] !== terminal }
+
+    /// What closes: a helper that has ended by itself meanwhile does not.
+    var request: Request {
+        .close(terminal.id, targets.dropFirst().filter { host.terminals[$0.id] === $0 }.map(\.id))
+    }
+
+    /// How much of the time for Undo is left.
+    func left(at now: Date) -> TimeInterval {
+        ends.map { min(duration, max(0, $0.timeIntervalSince(now))) } ?? left
+    }
+
+    /// The time goes on, and `over` comes at its end.
+    func run(_ over: @escaping @MainActor () -> Void) {
+        guard clock == nil else { return }
+        let left = left
+        ends = .now + left
+        clock = Task {
+            do { try await Task.sleep(for: .seconds(left)) } catch { return }
+            over()
+        }
+    }
+
+    /// The app is looked away from, as at Control Center: the time waits.
+    func wait() {
+        left = left(at: .now)
+        ends = nil
+        clock?.cancel()
+        clock = nil
     }
 
     func pause() {
-        for target in originals {
+        for target in targets {
             target.pendingOpen = nil
             target.isClosing = true
             target.keyboard = false
@@ -49,37 +80,63 @@ final class DeferredClose: Identifiable {
     }
 
     func release() {
-        for target in originals { target.isClosing = false }
+        wait()
+        for target in targets { target.isClosing = false }
+    }
+
+    /// Files chosen for messages that nobody sends any more.
+    func dropFiles() {
+        for chat in targets.compactMap(\.conversation) { ChatWriting.of(chat).dropFiles() }
     }
 }
 
+/// A tab that is there still, though it was to close: its computer was not
+/// reached. Said for a moment.
+struct Unclosed {
+    let host: Computer
+    let name: String
+}
+
 extension Fleet {
+    /// Closes a tab and the helpers named with it, once the time for Undo is
+    /// over. One that is closing already is closed now.
     @discardableResult
     func prepareClose(_ host: Computer, id: TerminalID, helpers: [TerminalID]) -> Bool {
-        guard !suspended, !locked, !finished, computers.contains(where: { $0 === host }),
+        guard !suspended, !locked, !finished, computers.contains(where: { $0 === host }) else { return false }
+        finishClose()
+        guard
             let close = DeferredClose(
-                host, id: id, helpers: helpers, duration: UIAccessibility.isVoiceOverRunning ? 20 : 8)
+                host, id: id, helpers: helpers,
+                duration: UIAccessibility.isVoiceOverRunning ? 20 : DeferredClose.moment)
         else { return false }
-        cancelClose()
+        unclosed = nil
         close.pause()
         pendingClose = close
+        run(close)
         return true
     }
 
-    /// Close a tab. Ask first only when a program would be lost with it; else
-    /// it goes at once, with Undo on the notice. Drafts of files stay on this
-    /// device.
-    func closeTab(_ host: Computer, id: TerminalID) {
-        // A file in front is the tab that closes; its terminal stays.
-        if let document = host.activeDocument, let terminal = host.terminals[id],
+    /// The time for Undo goes on.
+    func run(_ close: DeferredClose) { close.run { [weak self] in self?.finishClose(close) } }
+
+    /// Close a tab. Ask first only when a program, its helpers or words that
+    /// were not sent would be lost with it; else it goes at once, with Undo on
+    /// the notice. Drafts of files stay on this device. `file`: a file in
+    /// front is the tab that closes; a row of the list means its agent's.
+    func closeTab(_ host: Computer, id: TerminalID, file: Bool = true) {
+        if file, let document = host.activeDocument, let terminal = host.terminals[id],
             terminal.projectDrafts.contains(where: { $0 === document })
         {
             host.closeDocument(document, in: terminal)
             return
         }
+        // Closed once more, it needs no Undo.
+        if let close = pendingClose, close.terminal === host.terminals[id] { return finishClose(close) }
         host.terminals[id]?.keyboard = false
-        let helpers = host.layout.ordered.filter { host.layout.parents[$0] == id }
-        guard host.profile.mode == .moonship, helpers.isEmpty, host.canInteract else {
+        let quiet =
+            host.profile.mode == .moonship && !host.layout.ordered.contains { host.layout.parents[$0] == id }
+            && host.terminals[id]?.holdsWords != true
+        guard quiet, host.canInteract else {
             panel = .close(host.id, id)
             return
         }
@@ -90,23 +147,75 @@ extension Fleet {
             } else {
                 quiet = false
             }
-            guard host.terminals[id] != nil, panel == nil else { return }
-            if !quiet || !prepareClose(host, id: id, helpers: []) { panel = .close(host.id, id) }
+            guard host.terminals[id] != nil else { return }
+            if quiet, prepareClose(host, id: id, helpers: []) {
+                // Something else is in front by now.
+                if panel != nil { finishClose() }
+            } else if panel == nil {
+                panel = .close(host.id, id)
+            }
         }
     }
 
+    /// Undo: nothing was closed.
     func cancelClose() {
         pendingClose?.release()
         pendingClose = nil
     }
 
-    func finishClose(_ ticket: DeferredClose) {
-        guard pendingClose === ticket else { return }
-        let valid =
-            !suspended && !locked && !finished && panel == nil && notice == nil && ticket.host.notice == nil
-            && ticket.valid && computers.contains(where: { $0 === ticket.host })
-        cancelClose()
-        if valid { ticket.host.perform(.close(ticket.terminal.id, ticket.helpers)) }
+    /// Closes the tab now: its time is over, or the person goes on to
+    /// something else. `ticket`: that one alone.
+    func finishClose(_ ticket: DeferredClose? = nil) {
+        guard let close = pendingClose, ticket == nil || ticket === close else { return }
+        pendingClose = nil
+        if close.gone || !computers.contains(where: { $0 === close.host }) {
+            close.release()
+        } else if close.reached {
+            send(close)
+        } else {
+            close.release()
+            unclosed = Unclosed(host: close.host, name: close.name)
+        }
+    }
+
+    /// Asks the computer, once. The app has a moment for its answer, should
+    /// it be left meanwhile.
+    private func send(_ close: DeferredClose) {
+        let host = close.host
+        guard host.profile.mode == .moonship, let bridge = host.bridge else {
+            close.release()
+            return host.perform(close.request)
+        }
+        close.wait()
+        let awake = Awake()
+        Task {
+            defer { awake.end() }
+            do {
+                _ = try await bridge.request(close.request)
+                close.dropFiles()
+            } catch {
+                close.release()
+                if host.bridge === bridge, host.online {
+                    host.notice = error.localizedDescription
+                } else {
+                    // Whether it got there, its tabs tell once it is reached again.
+                    host.unanswered.append(close.terminal)
+                }
+            }
+        }
+    }
+}
+
+/// The app stays awake for what it has begun, should it be left meanwhile:
+/// until `end`, or as long as the system lets it.
+@MainActor private final class Awake {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init() { task = UIApplication.shared.beginBackgroundTask { self.end() } }
+
+    func end() {
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }
 
@@ -114,44 +223,46 @@ extension Fleet {
     /// The session of the closing tab's computer is in sight: its foot
     /// tells the close, else the window's top does.
     var closesInSession: Bool {
-        guard let close = pendingClose else { return false }
-        return showsDetail && current === close.host && openPages.isEmpty
+        guard let host = pendingClose?.host ?? unclosed?.host else { return false }
+        return showsDetail && current === host && openPages.isEmpty
     }
 }
 
 /// The line that tells a tab is closing, with the time left on its ring and
-/// Undo; a long press closes it now.
+/// Undo; a long press closes it now. Or that one was not closed.
 struct CloseNotice: View {
-    let ticket: DeferredClose
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        TimelineView(.periodic(from: ticket.interval.lowerBound, by: 0.25)) { tick in
-            let left = min(ticket.duration, max(0, ticket.interval.upperBound.timeIntervalSince(tick.date)))
-            NoticeLine(
-                Text("“\(ticket.terminal.facts.displayName)” is closing"), remaining: left / ticket.duration,
-                undoID: "undo-close", undo: fleet.cancelClose)
-        }
-        .frame(maxWidth: 470)
-        .contextMenu {
-            Button("Close Now", systemImage: "xmark", role: .destructive) { fleet.finishClose(ticket) }
-                .accessibilityIdentifier("close-now")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Text("Close Now")) { fleet.finishClose(ticket) }
-        .onChange(of: ticket.valid, initial: true) { _, valid in
-            if !valid && fleet.pendingClose === ticket { fleet.cancelClose() }
-        }
-        .task(id: ticket.id) {
-            do {
-                try await Task.sleep(until: ticket.deadline, clock: .continuous)
-                guard !Task.isCancelled, fleet.pendingClose === ticket else { return }
-                if ContinuousClock.now > ticket.deadline + .seconds(1) {
-                    fleet.cancelClose()
-                } else {
-                    fleet.finishClose(ticket)
+        if let ticket = fleet.pendingClose {
+            TimelineView(.periodic(from: .now, by: 0.25)) { tick in
+                NoticeLine(
+                    Text("“\(ticket.name)” is closing"), remaining: ticket.left(at: tick.date) / ticket.duration,
+                    undoID: "undo-close", undo: fleet.cancelClose)
+            }
+            .frame(maxWidth: 470)
+            .contextMenu {
+                Button("Close Now", systemImage: "xmark", role: .destructive) { fleet.finishClose(ticket) }
+                    .accessibilityIdentifier("close-now")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: Text("Close Now")) { fleet.finishClose(ticket) }
+            .onChange(of: ticket.reached && !ticket.gone, initial: true) { _, there in
+                if !there { fleet.finishClose(ticket) }
+            }
+            .id(ticket.id)
+        } else if let unclosed = fleet.unclosed {
+            let words = String(localized: "“\(unclosed.name)” was not closed.")
+            NoticeLine(Text(verbatim: words), undo: nil)
+                .frame(maxWidth: 470)
+                .id(words).accessibilityIdentifier("tab-not-closed")
+                .onAppear { AccessibilityNotification.Announcement(words).post() }
+                // Under a sheet nobody reads it.
+                .task(id: fleet.panel == nil) {
+                    guard fleet.panel == nil else { return }
+                    try? await Task.sleep(for: NoticeLine.shown)
+                    if !Task.isCancelled { fleet.unclosed = nil }
                 }
-            } catch {}
         }
     }
 }

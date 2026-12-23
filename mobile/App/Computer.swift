@@ -207,6 +207,10 @@ final class Computer: Identifiable {
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored var onSelect: (() -> Void)?
     @ObservationIgnored var onStatus: ((Facts) -> Void)?
+    /// A tab is still there, though it was asked to close.
+    @ObservationIgnored var onUnclosed: ((String) -> Void)?
+    /// The tabs asked to close whose answer the connection broke before.
+    @ObservationIgnored var unanswered = [Terminal]()
     /// What would be alerted as an error waits for the next Sidebar answer,
     /// which tells whether it is a plan's stop (0.29).
     @ObservationIgnored let heldAlerts = HeldAlerts()
@@ -1242,6 +1246,12 @@ final class Computer: Identifiable {
             facts[key] = nil
         }
         for id in order where terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
+        if newLink {
+            for terminal in unanswered where terminals[terminal.id] === terminal {
+                onUnclosed?(terminal.facts.displayName)
+            }
+            unanswered = []
+        }
         chatsGoOn()
         if selected == nil || !ids.contains(selected ?? 0) {
             selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first

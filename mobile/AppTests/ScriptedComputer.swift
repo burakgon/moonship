@@ -30,6 +30,12 @@ import Testing
     /// can't be listed. And how often they were asked for.
     var files: [String]?
     private(set) var listings = 0
+    /// What runs in a Terminal; a shell at its prompt where nothing is named.
+    var programs = [TerminalID: String]()
+    /// The Terminals it was asked to close, each with those named beside it.
+    private(set) var closed = [[TerminalID]]()
+    /// It says nothing as a Terminal is to be closed.
+    var keepsStill = false
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -84,6 +90,11 @@ import Testing
         pipe.list = { [weak self] in
             self?.listings += 1
             return self?.files
+        }
+        pipe.runs = { [weak self] terminal in self?.programs[terminal] }
+        pipe.closes = { [weak self] terminals in
+            self?.closed.append(terminals)
+            return self?.keepsStill == false
         }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
@@ -199,6 +210,9 @@ import Testing
         var typed: (@MainActor (UInt32, String) -> Void)?
         var tell: (@MainActor (String?) -> [Said])?
         var list: (@MainActor () -> [String]?)?
+        var runs: (@MainActor (TerminalID) -> String?)?
+        /// Whether it is answered.
+        var closes: (@MainActor ([TerminalID]) -> Bool)?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -249,6 +263,17 @@ import Testing
             if all.count > 13, all[4] == 4 {
                 let text = String(decoding: all.dropFirst(13), as: UTF8.self)
                 return MainActor.assumeIsolated { typed?(id, text) }
+            }
+            // 22 asks what runs in a Terminal.
+            if all.count == 9, all[4] == 22 {
+                let program = MainActor.assumeIsolated { runs?(number(all.dropFirst(5))) }
+                return send(id, Data([15]) + words(program ?? "zsh") + little(program == nil ? 0 : 1))
+            }
+            // 35 closes a Terminal, and those named after it.
+            if all.count >= 9, all[4] == 35 {
+                let terminals = stride(from: 5, to: all.count, by: 4).map { number(all.dropFirst($0)) }
+                if MainActor.assumeIsolated({ closes?(terminals) }) != false { done(id) }
+                return
             }
             // 47 asks for the files of a folder, told in the order of their bytes.
             if all.count >= 9, all[4] == 47, let files = MainActor.assumeIsolated({ list?() }) {
