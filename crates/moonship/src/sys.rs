@@ -1168,6 +1168,16 @@ mod tests {
     /// family, and no longer once it ended.
     #[test]
     fn a_port_is_taken_as_long_as_a_server_listens_on_it_at_any_address() {
+        // What another test starts just then has the port too, until its
+        // program runs.
+        let soon = |so: &dyn Fn() -> bool| {
+            (0..400).any(|_| {
+                so() || {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    false
+                }
+            })
+        };
         for at in ["127.0.0.1:0", "0.0.0.0:0", "[::1]:0", "[::]:0"] {
             // A computer without the second family has no such server.
             let Ok(server) = std::net::TcpListener::bind(at) else { continue };
@@ -1175,9 +1185,9 @@ mod tests {
             assert!(port_taken(port), "{at}");
             assert!(port_taken(port), "{at}: looking does not free it");
             drop(server);
-            assert!(!port_taken(port), "{at}: free again");
+            assert!(soon(&|| !port_taken(port)), "{at}: free again");
             // Looking leaves it to the next server.
-            drop(std::net::TcpListener::bind(("127.0.0.1", port)).unwrap());
+            assert!(soon(&|| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()), "{at}: left free");
         }
     }
 

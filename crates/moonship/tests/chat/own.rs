@@ -693,6 +693,9 @@ fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_starte
     let (first, mut one, _) = chat(&ms, &["--first", "hello"]);
     turn(&mut one, "done");
     let (second, mut other, _) = chat(&ms, &[]);
+    // A Codex has its model's answer to wait for before it runs anything: by
+    // then the chat has said which conversation it has.
+    runs(&mut other, "true");
     let place = "echo \"it has $MOONSHIP_TERMINAL\"; moonship capabilities --json | tr ',' '\\n' | grep '\"terminal\":[0-9n]'";
     let said = runs(&mut other, place);
     assert!(said.contains(&format!("it has {first}")) && said.contains(&format!(r#"\"terminal\":{second}"#)), "{said}");
