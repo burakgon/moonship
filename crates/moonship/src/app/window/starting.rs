@@ -4,39 +4,30 @@
 use super::*;
 use crate::app::{
     folders::{self, Folders},
-    kept,
-    new_workspace::{self, Change, NewWorkspace, Part, Place, Room, Source},
+    new_workspace::{self, Change, Drafts, NewWorkspace, Of, Part, Place, Room, Source, Work},
     projects::{self, Workspace},
     starts::{News, Start},
 };
 
 type Added = mpsc::Receiver<Result<Workspace, String>>;
 
-/// Said on a card that came back as its start failed, of what was written
-/// since.
-const KEPT_ASIDE: &str = "Your earlier draft is kept, and comes back once this one is started or left.";
+/// Where the work of a page goes as it opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum To {
+    /// Where its project's does.
+    Usual,
+    /// To a new branch from what is checked out in the folder it is for.
+    Here,
+    /// Into the folder of a piece of work that is there already.
+    Work(Work),
+}
 
 #[derive(Default)]
 pub(super) struct Starting {
     card: Option<NewWorkspace>,
     folders: Option<Folders>,
-    /// What was written on the card and not started, and that as its file
-    /// has it for the next window.
-    draft: String,
-    written: String,
-    /// Why that file could not be read, where it could not: it is never
-    /// written over, and the page says so.
-    unread: Option<String>,
-    /// The pictures and files that were on it, by their paths: for as long
-    /// as the window is open, never in the file.
-    files: Vec<String>,
-    /// The profile chosen on it by hand, the same: it comes back with them;
-    /// and so does whether its agent opens as a chat.
-    chosen: Option<String>,
-    form: Option<bool>,
-    /// What was written when a card that could not be started came back: it
-    /// is there again once that card is sent or left.
-    aside: Option<(String, Vec<String>, Option<String>)>,
+    /// What was written on the page and not started, for each project.
+    drafts: Drafts,
     /// The profile whose sign-in a Return on it opened, signed out then.
     signing: Option<String>,
     starts: Vec<Start>,
@@ -46,14 +37,14 @@ pub(super) struct Starting {
     /// The card was asked for before the projects were known: since when it
     /// is waited for, and of which folder (`compose_for`), if not of the
     /// project in front then.
-    early: Option<(Instant, Option<(String, bool)>)>,
+    early: Option<(Instant, Option<(String, To)>)>,
     /// A folder is being chosen, on which computer, and then being added
     /// there: its page comes in front, or the one that is there goes to it.
     wanted: Option<Connection>,
     adding: Option<(Connection, Added)>,
-    /// The page asked for pictures and files with its "+": they go with
-    /// its words, also once it is put away.
-    asked_files: bool,
+    /// The draft pictures and files were asked for with the page's "+":
+    /// they go with its words, also once the page is put away.
+    asked_files: Option<(Of, u64)>,
     /// The page is up because the window had nothing else to show; and it
     /// was left for something that is not shown yet, so it does not come
     /// back before something was.
@@ -82,9 +73,11 @@ impl Starting {
         self.card.as_ref()
     }
 
-    /// The page, for talking to write on (voice, 0.29).
-    pub(super) fn card_mut(&mut self) -> Option<&mut NewWorkspace> {
-        self.card.as_mut()
+    /// The page, for talking to write on, while the draft that was talked
+    /// to is on it.
+    pub(super) fn card_with(&mut self, draft: u64) -> Option<&mut NewWorkspace> {
+        let there = self.draft() == Some(draft);
+        self.card.as_mut().filter(|_| there)
     }
 
     /// The keys go to the page's words again.
@@ -94,53 +87,32 @@ impl Starting {
         }
     }
 
-    /// Keeps what the page says, as typing does.
+    /// The draft on the page, by its number: it keeps that while it goes
+    /// from one project to another.
+    pub(super) fn draft(&self) -> Option<u64> {
+        self.drafts.on_page().map(|(_, id)| id)
+    }
+
+    /// Keeps what the page says, as typing does. Where it went to another
+    /// project what was written goes along; where nothing was, what is kept
+    /// for that one comes onto it.
     pub(super) fn keep(&mut self) {
-        self.keep_words();
-    }
-
-    fn words_file() -> Option<PathBuf> {
-        kept::path("drafts", &["new workspace"])
-    }
-
-    /// The words of last time, also of a window that is gone. A file of them
-    /// that is there and cannot be read is not taken for none.
-    fn take_words(&mut self) -> String {
-        if self.draft.is_empty() && self.written.is_empty() {
-            let read = Self::words_file().map_or(Ok(None), |path| kept::read(&path));
-            let read = read.and_then(|bytes| bytes.map(|b| String::from_utf8(b).map_err(|_| "they are not text".to_owned())).transpose());
-            (self.draft, self.unread) = match read {
-                Ok(words) => (words.unwrap_or_default(), None),
-                Err(why) => (String::new(), Some(why)),
-            };
-            self.written = self.draft.clone();
+        let Some(card) = &mut self.card else { return };
+        let root = card.source.as_ref().map_or("", |source| &source.root);
+        if let Some(theirs) = self.drafts.follow(card.connection.name(), root, || card.draft()) {
+            card.go_on(theirs);
         }
-        std::mem::take(&mut self.draft)
+        self.drafts.keep(card.composer.text());
+        card.tell_kept(self.drafts.says());
     }
 
-    /// What the page says where the words of last time could not be read.
-    fn unread_words(&self) -> Option<String> {
-        let why = self.unread.as_deref()?;
-        Some(format!("The words written here last time could not be read ({why}): what you write now is not kept until they can be."))
-    }
-
-    fn take_files(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.files)
-    }
-
-    fn keep_words(&mut self) {
-        // Never over words that could not be read.
-        if self.unread.is_some() {
-            return;
-        }
-        // What was put aside is kept: the card in its place has its own words.
-        let words = match &self.aside {
-            Some((aside, ..)) => aside.clone(),
-            None => self.card.as_ref().map_or_else(|| self.draft.clone(), |card| card.composer.text().to_owned()),
-        };
-        if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
-            self.written = words;
-        }
+    /// Takes the page off, what is on it kept for its project. Whether it
+    /// was there.
+    fn set_down(&mut self) -> bool {
+        self.keep();
+        let Some(card) = self.card.take() else { return false };
+        self.drafts.close(card.draft());
+        true
     }
 
     /// Whether leaving now would cut one off half made.
@@ -163,7 +135,7 @@ impl Viewer {
         }
         let Some(bar) = &self.bar else { return };
         if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
-            self.compose(view, Some(source), false);
+            self.compose(view, Some(source), To::Usual);
         } else if bar.projects.ready {
             self.want_folder(view);
         } else if let Some(reason) = bar.projects.error.clone() {
@@ -182,46 +154,62 @@ impl Viewer {
         let here = ws.linked() && !ws.temp;
         let source = if here { Some(ws) } else { bar.projects.main(&ws.root) };
         if let Some(source) = source.map(|ws| Source::of(ws, bar)) {
-            self.compose(view, Some(source), here);
+            self.compose(view, Some(source), if here { To::Here } else { To::Usual });
         }
     }
 
     /// Opens the card for a project, by its folder.
     pub(super) fn new_workspace_of(&mut self, view: View, project: &str) {
-        self.compose_for(view, project, false);
+        self.compose_for(view, project, To::Usual);
     }
 
-    /// Opens the page for the project of a workspace.
+    /// Opens the page of a workspace's project with that workspace's folder
+    /// chosen: what is written goes on there, on the branch it has. A
+    /// project's own folder and a temp project have nothing to choose.
     pub(super) fn new_work_at(&mut self, view: View, workspace: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.find(workspace) else { return };
-        // A temp project is of no other project.
-        let project = if ws.temp { Some(ws) } else { bar.projects.main(&ws.root) };
+        let (project, to) = if ws.temp || ws.main() {
+            (Some(ws), To::Usual)
+        } else {
+            (bar.projects.main(&ws.root), To::Work(Work { id: ws.id.clone(), name: ws.name.clone(), branch: ws.branch.clone(), folder: ws.folder.clone() }))
+        };
         if let Some(source) = project.map(|ws| Source::of(ws, bar)) {
-            self.compose(view, Some(source), false);
+            self.compose(view, Some(source), to);
         }
     }
 
-    /// Opens the card for the project a folder is in, or, if `here`, from the
-    /// branch checked out in it. While the projects are being read, as those
-    /// of a computer just gone to are, it opens once they tell of that
-    /// folder: never for another. A folder, not a row's id: the rows shown
-    /// until then have ids of their own.
-    fn compose_for(&mut self, view: View, folder: &str, here: bool) {
+    /// Opens the card for the project a folder is in, or from the branch
+    /// checked out in it, or for the work in it. While the projects are being
+    /// read, as those of a computer just gone to are, it opens once they tell
+    /// of that folder: never for another. A folder, not a row's id: the rows
+    /// shown until then have ids of their own.
+    fn compose_for(&mut self, view: View, folder: &str, to: To) {
         let Some(bar) = &self.bar else { return };
         let projects = &bar.projects;
-        let known = if here { projects.saved().find(|ws| ws.folder == folder) } else { projects.main_of(folder) };
-        match known.map(|ws| Source::of(ws, bar)) {
-            Some(source) => self.compose(view, Some(source), here),
+        let known = match &to {
+            To::Usual => projects.main_of(folder),
+            To::Here => projects.saved().find(|ws| ws.folder == folder),
+            To::Work(work) => projects.find(&work.id),
+        };
+        match known {
+            Some(ws) if matches!(to, To::Work(_)) => {
+                let id = ws.id.clone();
+                self.new_work_at(view, &id);
+            }
+            Some(ws) => {
+                let source = Source::of(ws, bar);
+                self.compose(view, Some(source), to);
+            }
             None if projects.error.is_none() && (!projects.ready || projects.busy() && !self.connection.stale()) => {
-                self.starting.early = Some((Instant::now(), Some((folder.to_owned(), here))));
+                self.starting.early = Some((Instant::now(), Some((folder.to_owned(), to))));
             }
             // Not known any more: the card asks for the project itself.
             None => self.new_selected_workspace(view),
         }
     }
 
-    fn compose(&mut self, view: View, source: Option<Source>, here: bool) {
+    fn compose(&mut self, view: View, source: Option<Source>, to: To) {
         let Some(bar) = &self.bar else { return };
         // On a computer that was lost the card says so, and what is written
         // on it can be started once that is back.
@@ -234,27 +222,35 @@ impl Viewer {
         }
         let waits = self.connection.stale() && !self.connection.disconnected();
         if waits || !bar.projects.ready {
-            self.starting.early = Some((Instant::now(), source.map(|source| (source.folder, here))));
+            self.starting.early = Some((Instant::now(), source.map(|source| (source.folder, to))));
             return;
         }
-        let draft = (self.starting.take_words(), self.starting.take_files());
-        let (chosen, form) = (self.starting.chosen.take(), self.starting.form.take());
-        let kept = self.starting.unread_words().map(|why| (why, true)).or_else(|| self.starting.aside.is_some().then(|| (KEPT_ASIDE.to_owned(), false)));
-        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_form_chosen(form).with_chosen(chosen).with_kept_note(kept);
+        // What is on a page that is there stays its project's.
+        let there = self.starting.set_down();
+        let draft = self.starting.drafts.open(self.connection.name(), source.as_ref().map_or("", |source| &source.root));
+        let mut card = NewWorkspace::open(view, bar, self.connection.clone(), source, to == To::Here, draft).with_form(self.settings.chat);
+        if let To::Work(work) = to {
+            card = card.with_work(work);
+        }
+        card.tell_kept(self.starting.drafts.says());
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;
-        self.lay_page(view);
+        self.lay_page(view, there);
         view.request_frame();
     }
 
     /// The page comes over what is in front, which waits under it, and has
-    /// the keys.
-    fn lay_page(&mut self, view: View) {
-        self.set_aside();
-        self.editors.lay_page();
-        self.shipping.let_go();
-        self.explorer.focused = false;
+    /// the keys. Where one was `there`, this one takes its place.
+    fn lay_page(&mut self, view: View, there: bool) {
+        if there {
+            self.write_on(view);
+        } else {
+            self.set_aside();
+            self.editors.lay_page();
+            self.shipping.let_go();
+            self.explorer.focused = false;
+        }
         self.tell_page(view);
     }
 
@@ -276,15 +272,7 @@ impl Viewer {
         if std::mem::take(&mut self.starting.auto) {
             self.starting.declined = self.bar.as_ref().is_some_and(Bar::nothing);
         }
-        if let Some(card) = self.starting.card.take() {
-            self.starting.files = card.paths();
-            self.starting.draft = card.composer.text().to_owned();
-            self.starting.chosen = card.chosen_by_hand();
-            self.starting.form = card.form_chosen();
-            // The card that came back is left: what was put aside is back.
-            if let Some((draft, files, chosen)) = self.starting.aside.take() {
-                (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
-            }
+        if self.starting.set_down() {
             self.lift_page(view);
         }
         native::set_pointer(Pointer::Arrow);
@@ -336,12 +324,14 @@ impl Viewer {
                     (Some(card), Some(source)) => {
                         card.change(view, Change::Project(source));
                         card.just_added();
+                        let waited = card.take_waiting();
+                        self.starting.keep();
                         // Return was pressed while it was read: it starts now.
-                        if card.take_waiting() {
+                        if waited {
                             self.start_card(view);
                         }
                     }
-                    (None, Some(source)) => self.compose(view, Some(source), false),
+                    (None, Some(source)) => self.compose(view, Some(source), To::Usual),
                     (_, None) => {}
                 }
                 view.waker().wake();
@@ -400,7 +390,7 @@ impl Viewer {
     /// its own.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
         let taken = self.starting_event(view, event);
-        self.starting.keep_words();
+        self.starting.keep();
         taken
     }
 
@@ -410,11 +400,12 @@ impl Viewer {
             return true;
         }
         if let Event::Files(paths) = event
-            && std::mem::take(&mut self.starting.asked_files)
+            && let Some(asked) = self.starting.asked_files.take()
         {
-            match &mut self.starting.card {
+            let there = self.starting.draft() == Some(asked.1);
+            match self.starting.card.as_mut().filter(|_| there) {
                 Some(card) => card.attach_files(paths),
-                None => self.starting.files.extend(paths.iter().cloned()),
+                None => self.starting.drafts.add_files(asked, paths),
             }
             view.request_frame();
             return true;
@@ -601,9 +592,9 @@ impl Viewer {
                 }
             }
             new_workspace::Outcome::Files => {
-                self.starting.asked_files = true;
+                self.starting.asked_files = self.starting.drafts.on_page();
                 if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
-                    self.starting.asked_files = false;
+                    self.starting.asked_files = None;
                     eprintln!("moonship: {reason}");
                 }
             }
@@ -697,26 +688,28 @@ impl Viewer {
             let mut card = card;
             card.refused(super::finding::gone(&order.profile));
             self.starting.card = Some(card);
-            self.lay_page(view);
+            self.lay_page(view, false);
             view.request_frame();
             return;
         }
         self.keep_open_as(view, card.form_chosen());
-        // The card that came back is sent: what was put aside is back.
-        if let Some((draft, files, chosen)) = self.starting.aside.take() {
-            (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
-        }
+        self.starting.drafts.sent();
         let program = match &profile {
             Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "").remove(0),
             None => self.program_for(&order.agent, Some(order.chat)),
         };
         let Some(bar) = &self.bar else { return };
-        // Without a word to tell it by, work in the project's folder is a
+        // Without a word to tell it by, work in a folder that is there is a
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
-        let tab = (order.place == Place::Folder && order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
-            .then(|| bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned())
-            .flatten();
+        let row = match &order.place {
+            Place::Folder => Some(&order.source.id),
+            Place::Work(work) => Some(&work.id),
+            _ => None,
+        };
+        let tab = row
+            .filter(|_| order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
+            .and_then(|id| bar.projects.workspaces.iter().find(|ws| ws.id == *id).cloned());
         if let Some(ws) = tab {
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);
@@ -761,17 +754,23 @@ impl Viewer {
         }
         if let Some(card) = &mut self.starting.card {
             card.change(view, change);
+            self.starting.keep();
         }
     }
 
     /// The same words for a project of another computer.
     pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, project: &str) {
+        let Some(card) = &self.starting.card else { return };
+        let before = card.source.as_ref().map(|source| source.folder.clone());
+        self.starting.drafts.carry(computer, project, &card.draft());
         self.put_card_away(view);
         if self.go_to(view, computer) {
-            self.new_workspace_of(view, project);
-        } else {
-            // Not to be reached now: the card is where it was, and its words.
-            self.new_selected_workspace(view);
+            return self.new_workspace_of(view, project);
+        }
+        // Not to be reached now: the card is where it was, and its words.
+        match before {
+            Some(folder) => self.new_workspace_of(view, &folder),
+            None => self.new_selected_workspace(view),
         }
     }
 
@@ -786,12 +785,12 @@ impl Viewer {
             }
             return;
         }
-        let start = starts.remove(at);
-        self.list_starts(view);
-        if !self.connection.same(&start.connection) && !self.go_to(view, start.connection.name()) {
+        // What it was made of stays with it until its computer is in front.
+        let route = starts[at].connection.clone();
+        if !self.connection.same(&route) && !self.go_to(view, route.name()) {
             return;
         }
-        self.reopen(view, start);
+        self.reopen(view, id);
     }
 
     pub(super) fn dismiss_start(&mut self, view: View, id: u64) {
@@ -801,16 +800,17 @@ impl Viewer {
 
     /// The card as it was, with what went wrong. What was begun since stays
     /// for the next one.
-    fn reopen(&mut self, view: View, start: Start) {
+    fn reopen(&mut self, view: View, id: u64) {
+        let Some(at) = self.starting.starts.iter().position(|start| start.id == id) else { return };
+        let there = self.starting.set_down();
+        let start = self.starting.starts.remove(at);
         let Some(bar) = &self.bar else { return };
         let says = start.failed().unwrap_or_default().to_owned();
-        // What was begun since is kept aside while this card is up.
-        if self.starting.aside.is_none() && (!self.starting.draft.trim().is_empty() || !self.starting.files.is_empty()) {
-            self.starting.aside = Some((std::mem::take(&mut self.starting.draft), std::mem::take(&mut self.starting.files), self.starting.chosen.take()));
-        }
-        let kept = self.starting.aside.is_some().then(|| (KEPT_ASIDE.to_owned(), false));
-        self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says).with_kept_note(kept));
-        self.lay_page(view);
+        self.starting.drafts.again(self.connection.name(), &start.order.source.root, &start.order.words);
+        self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says));
+        self.starting.keep();
+        self.list_starts(view);
+        self.lay_page(view, there);
         view.request_frame();
     }
 
@@ -831,6 +831,7 @@ impl Viewer {
             && let Some(card) = &mut self.starting.card
             && card.follow_list(view, bar, || bar.creation_source().map(|ws| Source::of(ws, bar)))
         {
+            self.starting.keep();
             view.request_frame();
         }
         // A profile set up anew while the page is on it: the chip says what
@@ -878,7 +879,7 @@ impl Viewer {
             return;
         }
         let source = bar.creation_source().map(|ws| Source::of(ws, bar));
-        self.compose(view, source, false);
+        self.compose(view, source, To::Usual);
         self.starting.auto = self.starting.card.is_some();
     }
 
@@ -888,7 +889,7 @@ impl Viewer {
         let early = self.starting.early.take().filter(|(since, _)| since.elapsed() < Duration::from_secs(10));
         if let Some((since, of)) = early {
             match of {
-                Some((folder, here)) => self.compose_for(view, &folder, here),
+                Some((folder, to)) => self.compose_for(view, &folder, to),
                 None => self.new_selected_workspace(view),
             }
             // Still too early: waited for since then, not since now.
@@ -947,10 +948,7 @@ impl Viewer {
         // Whoever waits for it sees at once what is wrong, with everything
         // as it was written.
         self.stop_waiting(view);
-        if let Some(at) = self.starting.starts.iter().position(|start| start.id == id) {
-            let start = self.starting.starts.remove(at);
-            self.reopen(view, start);
-        }
+        self.reopen(view, id);
     }
 
     /// Tells each computer's list of those on their way to it.
@@ -971,6 +969,10 @@ impl Viewer {
                 changed = true;
             }
         }
+        // The words of those that are not there yet stay in their project's
+        // file: a window that ends before keeps them.
+        let going = starts.iter().filter(|start| start.unmade() && !start.order.words.is_empty());
+        self.starting.drafts.going(going.map(|start| ((start.connection.name().to_owned(), start.order.source.root.clone()), start.order.words.clone())).collect());
         self.starting.starts = starts;
         if changed {
             self.update_groups(view);

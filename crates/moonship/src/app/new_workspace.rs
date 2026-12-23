@@ -33,6 +33,8 @@ use crate::{
 };
 
 mod card;
+mod drafts;
+pub use drafts::{Draft, Drafts, Of};
 mod options;
 pub(crate) use options::is_pull_base;
 mod page;
@@ -349,6 +351,8 @@ pub struct NewWorkspace {
     chat_agents: Vec<String>,
     chat: bool,
     form_chosen: bool,
+    /// How agents open where nothing is chosen.
+    usual_chat: bool,
     /// Whether the computer tells work in one folder apart, and which
     /// branch the project starts from.
     names: bool,
@@ -448,7 +452,7 @@ fn offered(bar: &Bar) -> Option<Vec<Profile>> {
 type Naming = (String, String);
 
 impl NewWorkspace {
-    pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, (words, files): (String, Vec<String>)) -> Self {
+    pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, draft: Draft) -> Self {
         let agents = bar.projects.task_agents.clone();
         let profiles = offered(bar);
         let agent = connection
@@ -485,12 +489,7 @@ impl NewWorkspace {
             listed: false,
             added: false,
             signing: false,
-            composer: {
-                let mut composer = Composer::new(None);
-                composer.set(&words);
-                composer.files = files.iter().filter_map(|path| File::of(path)).collect();
-                composer
-            },
+            composer: Composer::new(None),
             agent,
             agents,
             profiles,
@@ -503,6 +502,7 @@ impl NewWorkspace {
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
             form_chosen: false,
+            usual_chat: false,
             names: bar.projects.named_workspaces,
             known: Known::Nothing,
             changed: None,
@@ -558,7 +558,46 @@ impl NewWorkspace {
             card.connection.ask_usage(&read, &view.waker(), false);
             card.take_profile(profile);
         }
+        card.go_on(draft);
         card
+    }
+
+    /// What is written on it, and who was chosen for that by hand, as it is
+    /// kept for its project.
+    pub fn draft(&self) -> Draft {
+        Draft {
+            words: self.composer.text().to_owned(),
+            files: self.paths(),
+            profile: (self.by_hand && self.profiles.is_some()).then(|| self.profile.clone()),
+            form: self.form_chosen(),
+        }
+    }
+
+    /// Goes on with what was written for its project, in place of what is on
+    /// it. Where nobody was chosen for that by hand, or one who is gone, the
+    /// project's own starts.
+    pub fn go_on(&mut self, draft: Draft) {
+        self.composer.set(&draft.words);
+        self.composer.files = draft.files.iter().filter_map(|path| File::of(path)).collect();
+        self.composer.menu = None;
+        if std::mem::take(&mut self.by_hand) {
+            self.take_projects();
+        }
+        if let Some(id) = draft.profile.filter(|id| self.profiles.as_ref().is_some_and(|profiles| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))) {
+            self.by_hand = true;
+            self.take_profile(id);
+        }
+        (self.chat, self.form_chosen) = (draft.form.unwrap_or(self.usual_chat), draft.form.is_some());
+    }
+
+    /// Chooses the profile its project's work starts with, where its
+    /// computer tells one.
+    fn take_projects(&mut self) {
+        if self.notes_starts
+            && let Some(id) = self.profiles.as_deref().zip(self.source.as_ref()).and_then(|(profiles, source)| source.profile(profiles))
+        {
+            self.take_profile(id);
+        }
     }
 
     /// The profile chosen, where its computer read it as signed out: a
@@ -623,10 +662,13 @@ impl NewWorkspace {
 
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
-        let mut card = Self::open(view, bar, connection, Some(order.source), false, (order.words, order.files));
-        (card.agent, card.place, card.says, card.chat) = (order.agent, order.place, Some(says), order.chat);
+        let draft = Draft { words: order.words, files: order.files, ..Draft::default() };
+        let mut card = Self::open(view, bar, connection, Some(order.source), false, draft);
+        (card.agent, card.place, card.says) = (order.agent, order.place, Some(says));
+        (card.chat, card.usual_chat) = (order.chat, order.chat);
         if card.profiles.is_some() {
             card.take_profile(order.profile);
+            card.by_hand = true;
             // A model chosen, or Default where the profile names one: as
             // the person left it.
             if !order.choice.model.is_empty() || order.default {
@@ -641,11 +683,10 @@ impl NewWorkspace {
         self.says = Some(says);
     }
 
-    /// With what is to be said of what was written before, and whether
-    /// something is wrong with it.
-    pub fn with_kept_note(mut self, note: Option<(String, bool)>) -> Self {
+    /// What is to be said of what was written before, and whether something
+    /// is wrong with it.
+    pub fn tell_kept(&mut self, note: Option<(String, bool)>) {
         self.kept_note = note;
-        self
     }
 
     /// The row of the list the page is of: the work whose folder was chosen
@@ -666,9 +707,13 @@ impl NewWorkspace {
         self
     }
 
-    /// Opening agents as chats, as the settings say.
+    /// Opening agents as chats, as the settings say, unless that was chosen
+    /// on it.
     pub fn with_form(mut self, chat: bool) -> Self {
-        self.chat = chat;
+        self.usual_chat = chat;
+        if !self.form_chosen {
+            self.chat = chat;
+        }
         self
     }
 
@@ -676,30 +721,6 @@ impl NewWorkspace {
     /// the next ones open too, once its work starts.
     pub fn form_chosen(&self) -> Option<bool> {
         self.form_chosen.then_some(self.chat)
-    }
-
-    /// With what was chosen of that on the page put away before.
-    pub fn with_form_chosen(mut self, chosen: Option<bool>) -> Self {
-        if let Some(chat) = chosen {
-            (self.chat, self.form_chosen) = (chat, true);
-        }
-        self
-    }
-
-    /// With the profile chosen on the page put away before, where it is
-    /// one there still: it is part of what was written.
-    pub fn with_chosen(mut self, chosen: Option<String>) -> Self {
-        if let Some(id) = chosen.filter(|id| self.profiles.as_ref().is_some_and(|profiles| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))) {
-            self.by_hand = true;
-            self.take_profile(id);
-        }
-        self
-    }
-
-    /// The profile chosen on it by hand, to come back with what was
-    /// written on it.
-    pub fn chosen_by_hand(&self) -> Option<String> {
-        (self.by_hand && self.profiles.is_some()).then(|| self.profile.clone())
     }
 
     /// Whether the agent chosen can be a chat here: only then does its
@@ -1242,13 +1263,10 @@ impl NewWorkspace {
                     self.kept_from = Place::Fresh;
                     self.options = false;
                     (self.changed, self.counting, self.busy) = (None, None, false);
-                    if !self.by_hand
-                        && self.notes_starts
-                        && let Some(id) = self.profiles.as_deref().and_then(|profiles| source.profile(profiles))
-                    {
-                        self.take_profile(id);
-                    }
                     self.source = Some(source);
+                    if !self.by_hand {
+                        self.take_projects();
+                    }
                     self.read(view);
                     self.count();
                     self.asking = None;
@@ -1936,6 +1954,7 @@ mod tests {
             chat_agents: vec![],
             chat: false,
             form_chosen: false,
+            usual_chat: false,
             names,
             known: Known::Nothing,
             changed: None,

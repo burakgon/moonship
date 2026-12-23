@@ -396,8 +396,8 @@ pub enum Tidying {
 pub enum Target {
     /// The field of the chat of a Terminal, on a computer.
     Chat(Connection, u32),
-    /// The New Work page's field.
-    NewWork,
+    /// The New Work page's field, while the draft with this number is on it.
+    NewWork(u64),
     /// A Terminal, at its cursor.
     Terminal(Connection, u32),
     /// Settings' test of the microphone: the words are said there.
@@ -414,20 +414,21 @@ impl Target {
     pub fn same(&self, other: &Target) -> bool {
         match (self, other) {
             (Target::Chat(a, x), Target::Chat(b, y)) | (Target::Terminal(a, x), Target::Terminal(b, y)) => x == y && a.same(b),
-            (Target::NewWork, Target::NewWork) | (Target::Test, Target::Test) => true,
+            (Target::NewWork(a), Target::NewWork(b)) => a == b,
+            (Target::Test, Target::Test) => true,
             _ => false,
         }
     }
 
     /// Whether Return there sends what is written.
     fn sends(&self) -> bool {
-        matches!(self, Target::Chat(..) | Target::NewWork)
+        matches!(self, Target::Chat(..) | Target::NewWork(_))
     }
 
     fn word(&self) -> String {
         match self {
             Target::Chat(_, id) => format!("chat {id}"),
-            Target::NewWork => "new-workspace".into(),
+            Target::NewWork(_) => "new-workspace".into(),
             Target::Terminal(_, id) => format!("terminal {id}"),
             Target::Test => "test".into(),
         }
@@ -435,7 +436,7 @@ impl Target {
 
     /// Whether the words show in a field as they come.
     fn field(&self) -> bool {
-        matches!(self, Target::Chat(..) | Target::NewWork)
+        matches!(self, Target::Chat(..) | Target::NewWork(_))
     }
 }
 

@@ -107,6 +107,11 @@ impl Start {
         matches!(self.state, State::Underway(_))
     }
 
+    /// Whether nothing is there of it: what it was made of is all there is.
+    pub fn unmade(&self) -> bool {
+        !matches!(self.state, State::Made(_))
+    }
+
     pub fn failed(&self) -> Option<&str> {
         match &self.state {
             State::Failed(reason) => Some(reason),

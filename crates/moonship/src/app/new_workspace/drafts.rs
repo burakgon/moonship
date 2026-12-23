@@ -1,0 +1,577 @@
+//! What is written for new work and not started, for each project apart: the
+//! words, the pictures and files that go with them, and who was chosen for
+//! them by hand. The words outlive the window, in a file for each project;
+//! the rest stays for as long as the window is open.
+use crate::app::kept;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const KIND: &str = "drafts";
+
+/// Parts the words of several drafts in the file of their project.
+const PART: char = '\u{1e}';
+
+/// Said on the page while an earlier draft of its project waits under the
+/// one on it.
+const EARLIER: &str = "Your earlier draft is kept, and comes back once this one is started or cleared.";
+
+/// Later than this whoever chose a project of another computer has gone on
+/// with something else.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A project: its computer's name, and its folder there, empty where the
+/// page has no project yet.
+pub type Of = (String, String);
+
+/// What was written for one piece of work, as it was left.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub words: String,
+    /// The pictures and files with them, by their paths.
+    pub files: Vec<String>,
+    /// The profile chosen by hand, and whether it opens as a chat, where
+    /// that was.
+    pub profile: Option<String>,
+    pub form: Option<bool>,
+}
+
+impl Draft {
+    fn nothing(&self) -> bool {
+        self.words.trim().is_empty() && self.files.is_empty()
+    }
+}
+
+/// What waits for the page of a project.
+#[derive(Default)]
+struct Shelf {
+    /// Each by its number, the last written last: that comes first.
+    drafts: Vec<(u64, Draft)>,
+    /// Their words as the file has them.
+    file: String,
+    /// Why the file could not be read, where it could not: it is never
+    /// written over, and the page says so.
+    unread: Option<String>,
+}
+
+/// The draft that is on the page.
+struct Page {
+    of: Of,
+    id: u64,
+    words: String,
+    came: Option<Came>,
+}
+
+/// A draft that came onto the page with its project, as the heading was
+/// changed: left as it came, it stays that project's.
+struct Came {
+    /// As the project has it, and as the page shows it: with who was chosen
+    /// there by hand before there was a word.
+    was: Draft,
+    shown: Draft,
+    hand: Draft,
+}
+
+#[derive(Default)]
+pub struct Drafts {
+    shelves: HashMap<Of, Shelf>,
+    page: Option<Page>,
+    /// Words that went from one project to another: the first one's file
+    /// has them until the second one's does.
+    moved: Vec<(Of, Of)>,
+    /// Projects whose file could not be written: it is tried again with
+    /// what happens next on the page.
+    unwritten: Vec<Of>,
+    /// The words of work that is not made yet, or could not be: their
+    /// project's file has them until it is.
+    going: Vec<(Of, String)>,
+    /// The draft the next page goes on with, where that is this project's.
+    carried: Option<(Of, u64, Instant)>,
+    /// A window of before kept one draft for all projects. Whether its file
+    /// was looked for, and the project that has the words of it now.
+    looked: bool,
+    before: Option<Of>,
+    count: u64,
+}
+
+fn file_of(of: &Of) -> Option<PathBuf> {
+    kept::path(KIND, &["new work", &of.0, &of.1])
+}
+
+fn file_before() -> Option<PathBuf> {
+    kept::path(KIND, &["new workspace"])
+}
+
+/// The words of a file, none where there is none. One that is there and
+/// cannot be read is not taken for none.
+fn words_of(path: Option<&Path>) -> Result<String, String> {
+    let bytes = path.map_or(Ok(None), kept::read)?;
+    bytes.map_or(Ok(String::new()), |bytes| String::from_utf8(bytes).map_err(|_| "they are not text".to_owned()))
+}
+
+impl Drafts {
+    /// The page of a project opens, with what was written last for it.
+    pub fn open(&mut self, computer: &str, root: &str) -> Draft {
+        let of = (computer.to_owned(), root.to_owned());
+        self.load(&of);
+        let carried = self.carried.take().filter(|(to, _, since)| *to == of && since.elapsed() < PATIENCE);
+        let brought = carried.and_then(|(_, id, _)| {
+            self.shelves.iter_mut().find_map(|(from, shelf)| {
+                let at = shelf.drafts.iter().position(|(known, _)| *known == id)?;
+                Some((from.clone(), shelf.drafts.remove(at)))
+            })
+        });
+        let (id, draft) = match brought {
+            Some((from, draft)) => {
+                self.moves(from, &of);
+                draft
+            }
+            None => self.last_of(&of),
+        };
+        self.page = Some(Page { of: of.clone(), id, words: draft.words.clone(), came: None });
+        self.write(&of);
+        draft
+    }
+
+    /// The page of a project comes back with the words of a start that came
+    /// to nothing: the last written there.
+    pub fn again(&mut self, computer: &str, root: &str, words: &str) {
+        let of = (computer.to_owned(), root.to_owned());
+        self.load(&of);
+        self.count += 1;
+        self.page = Some(Page { of: of.clone(), id: self.count, words: words.to_owned(), came: None });
+        self.write(&of);
+    }
+
+    /// The page says `now`, and its heading may name another project: what
+    /// was written goes along with it. Where nothing was, or what came with
+    /// the last project is as it came, that stays there, and what the new
+    /// one has is what the page goes on with.
+    pub fn follow(&mut self, computer: &str, root: &str, now: impl FnOnce() -> Draft) -> Option<Draft> {
+        if self.page.as_ref().is_none_or(|page| page.of.0 == computer && page.of.1 == root) {
+            return None;
+        }
+        let now = now();
+        let mut page = self.page.take()?;
+        let of = (computer.to_owned(), root.to_owned());
+        self.load(&of);
+        let left = page.came.take().filter(|came| came.shown == now);
+        if left.is_none() && !now.nothing() {
+            self.page = Some(Page { of: of.clone(), id: page.id, words: now.words, came: None });
+            self.moves(page.of, &of);
+            self.write(&of);
+            return None;
+        }
+        let hand = match left {
+            Some(came) => {
+                self.lay(&page.of, page.id, came.was);
+                came.hand
+            }
+            None => Draft { words: String::new(), files: Vec::new(), ..now },
+        };
+        self.write(&page.of);
+        let (id, was) = self.last_of(&of);
+        let shown = Draft { profile: was.profile.clone().or_else(|| hand.profile.clone()), form: was.form.or(hand.form), ..was.clone() };
+        let came = (!was.nothing()).then(|| Came { was, shown: shown.clone(), hand });
+        self.page = Some(Page { of: of.clone(), id, words: shown.words.clone(), came });
+        self.write(&of);
+        Some(shown)
+    }
+
+    /// Keeps the words as the page has them, as typing does.
+    pub fn keep(&mut self, words: &str) {
+        let Some(page) = &mut self.page else { return };
+        let mut unwritten = std::mem::take(&mut self.unwritten);
+        if page.words != words {
+            page.words = words.to_owned();
+            unwritten.push(page.of.clone());
+        }
+        for of in unwritten {
+            self.write(&of);
+        }
+    }
+
+    /// The page is put away: what is on it is there the next time its
+    /// project's opens.
+    pub fn close(&mut self, now: Draft) {
+        let Some(page) = self.page.take() else { return };
+        self.lay(&page.of, page.id, now);
+        self.write(&page.of);
+    }
+
+    /// What is on the page goes on on the next one, that of a project of
+    /// another computer; what came with its own project stays there.
+    pub fn carry(&mut self, computer: &str, root: &str, now: &Draft) {
+        self.carried = self
+            .page
+            .as_ref()
+            .filter(|page| page.came.as_ref().is_none_or(|came| came.shown != *now))
+            .map(|page| ((computer.to_owned(), root.to_owned()), page.id, Instant::now()));
+    }
+
+    /// The page's work is on its way: what was written for it is no draft
+    /// any more, and stays in the file until it is made.
+    pub fn sent(&mut self) {
+        let Some(page) = self.page.take() else { return };
+        if !page.words.trim().is_empty() {
+            self.going.push((page.of.clone(), page.words));
+        }
+        self.write(&page.of);
+    }
+
+    /// The words of all that is on its way, or could not be made.
+    pub fn going(&mut self, now: Vec<(Of, String)>) {
+        if self.going == now {
+            return;
+        }
+        let was = std::mem::replace(&mut self.going, now);
+        let mut all: Vec<Of> = was.iter().chain(&self.going).map(|(of, _)| of.clone()).collect();
+        all.sort();
+        all.dedup();
+        for of in all {
+            self.load(&of);
+            self.write(&of);
+        }
+    }
+
+    /// The draft on the page, by its project and its number, which it keeps
+    /// while it goes to others: what comes late for it is known by that.
+    pub fn on_page(&self) -> Option<(Of, u64)> {
+        self.page.as_ref().map(|page| (page.of.clone(), page.id))
+    }
+
+    /// Pictures and files asked for on a page that is not there any more:
+    /// they are with its words the next time.
+    pub fn add_files(&mut self, (of, id): (Of, u64), files: &[String]) {
+        let there = self.shelves.values_mut().flat_map(|shelf| &mut shelf.drafts).find(|(known, _)| *known == id);
+        match there {
+            Some((_, draft)) => draft.files.extend(files.iter().cloned()),
+            None => self.lay(&of, id, Draft { files: files.to_vec(), ..Draft::default() }),
+        }
+    }
+
+    /// What the page says of what was written before, and whether something
+    /// is wrong with it.
+    pub fn says(&self) -> Option<(String, bool)> {
+        let shelf = self.shelves.get(&self.page.as_ref()?.of)?;
+        if let Some(why) = &shelf.unread {
+            return Some((format!("The words written here last time could not be read ({why}): what you write now is not kept until they can be."), true));
+        }
+        shelf.drafts.iter().any(|(_, draft)| !draft.nothing()).then(|| (EARLIER.to_owned(), false))
+    }
+
+    /// Reads what a project's file has, once: one that could not be read is
+    /// tried again each time.
+    fn load(&mut self, of: &Of) {
+        if self.shelves.get(of).is_some_and(|shelf| shelf.unread.is_none()) {
+            return;
+        }
+        let mut shelf = Shelf::default();
+        match words_of(file_of(of).as_deref()) {
+            Ok(words) => shelf.file = words,
+            Err(why) => shelf.unread = Some(why),
+        }
+        let mut read: Vec<String> = shelf.file.rsplit(PART).filter(|words| !words.trim().is_empty()).map(str::to_owned).collect();
+        // The one draft of a window of before is of the project whose page
+        // opens first.
+        if !std::mem::replace(&mut self.looked, true) {
+            match words_of(file_before().as_deref()) {
+                Ok(words) if words.trim().is_empty() => {}
+                Ok(words) => {
+                    read.push(words);
+                    self.before = Some(of.clone());
+                }
+                Err(why) => shelf.unread = shelf.unread.or(Some(why)),
+            }
+        }
+        for words in read {
+            self.count += 1;
+            shelf.drafts.push((self.count, Draft { words, ..Draft::default() }));
+        }
+        // Written here while the file could not be read.
+        shelf.drafts.extend(self.shelves.remove(of).into_iter().flat_map(|shelf| shelf.drafts));
+        self.shelves.insert(of.clone(), shelf);
+    }
+
+    /// What was written last for a project, or a new draft.
+    fn last_of(&mut self, of: &Of) -> (u64, Draft) {
+        self.shelves.get_mut(of).and_then(|shelf| shelf.drafts.pop()).unwrap_or_else(|| {
+            self.count += 1;
+            (self.count, Draft::default())
+        })
+    }
+
+    /// Puts a draft over the others of its project. One without words is
+    /// only kept for who was chosen, where there is no other.
+    fn lay(&mut self, of: &Of, id: u64, draft: Draft) {
+        let drafts = &mut self.shelves.entry(of.clone()).or_default().drafts;
+        drafts.retain(|(_, known)| !known.nothing());
+        if !draft.nothing() || drafts.is_empty() && (draft.profile.is_some() || draft.form.is_some()) {
+            drafts.push((id, draft));
+        }
+    }
+
+    fn moves(&mut self, from: Of, to: &Of) {
+        if from != *to {
+            self.moved.push((from, to.clone()));
+        }
+    }
+
+    /// Writes a project's file where it says something else, and then the
+    /// files of those whose words went on to it.
+    fn write(&mut self, of: &Of) {
+        let page = self.page.iter().filter(|page| page.of == *of).map(|page| page.words.as_str());
+        let there = self.shelves.get(of).into_iter().flat_map(|shelf| shelf.drafts.iter().rev()).map(|(_, draft)| draft.words.as_str());
+        let going = self.going.iter().filter(|(to, _)| to == of).map(|(_, words)| words.as_str());
+        let words: Vec<String> = page.chain(there).chain(going).filter(|words| !words.trim().is_empty()).map(|words| words.replace(PART, " ")).collect();
+        let words = words.join(&PART.to_string());
+        let Some(shelf) = self.shelves.get_mut(of).filter(|shelf| shelf.unread.is_none()) else { return };
+        if words != shelf.file {
+            let Some(path) = file_of(of) else { return };
+            if kept::put(&path, words.as_bytes()).is_err() {
+                self.unwritten.push(of.clone());
+                return;
+            }
+            shelf.file = words;
+        }
+        if self.before.take_if(|before| *before == *of).is_some()
+            && let Some(before) = file_before()
+        {
+            let _ = kept::put(&before, &[]);
+        }
+        let (here, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.moved).into_iter().partition(|(_, to)| to == of);
+        self.moved = rest;
+        for (from, _) in here {
+            self.write(&from);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for what a test keeps.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("moonship-drafts-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+            Self(folder)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            kept::TESTS.with(|t| *t.borrow_mut() = None);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn words(words: &str) -> Draft {
+        Draft { words: words.into(), ..Draft::default() }
+    }
+
+    /// The words of a project's next page in a window opened now.
+    fn next(root: &str) -> String {
+        Drafts::default().open("local", root).words
+    }
+
+    fn earlier(drafts: &Drafts) -> bool {
+        drafts.says() == Some((EARLIER.to_owned(), false))
+    }
+
+    #[test]
+    fn each_project_keeps_what_was_written_for_it_and_so_does_the_next_window() {
+        let _home = Home::new("each");
+        let mut drafts = Drafts::default();
+        assert_eq!(drafts.open("local", "/work/orbit"), Draft::default());
+        drafts.keep("Fix the scroll");
+        drafts.close(Draft { files: vec!["/tmp/a.png".into()], profile: Some("codex".into()), form: Some(false), ..words("Fix the scroll") });
+        assert_eq!(drafts.open("local", "/work/atlas"), Draft::default(), "the words of one project are no other's");
+        drafts.keep("Write the guide");
+        // The same folder on another computer is another project.
+        drafts.close(words("Write the guide"));
+        assert_eq!(drafts.open("studio", "/work/orbit"), Draft::default());
+        drafts.close(Draft::default());
+        // In this window all of it is there again, in the next one the words.
+        let there = drafts.open("local", "/work/orbit");
+        assert_eq!((there.words.as_str(), there.files.len(), there.profile.as_deref(), there.form), ("Fix the scroll", 1, Some("codex"), Some(false)));
+        assert_eq!((next("/work/orbit"), next("/work/atlas")), ("Fix the scroll".into(), "Write the guide".into()));
+        // What was cleared, and what was started and made, is no draft.
+        drafts.keep("");
+        assert_eq!(next("/work/orbit"), "");
+        drafts.close(Draft::default());
+        drafts.open("local", "/work/atlas");
+        drafts.sent();
+        assert_eq!(next("/work/atlas"), "Write the guide", "until it is made its words are kept");
+        drafts.going(vec![]);
+        assert_eq!(next("/work/atlas"), "");
+    }
+
+    #[test]
+    fn what_was_written_goes_along_with_the_heading_and_the_other_projects_own_waits_under_it() {
+        let _home = Home::new("along");
+        let mut drafts = Drafts::default();
+        drafts.open("local", "/work/atlas");
+        drafts.close(words("Write the guide"));
+        drafts.open("local", "/work/orbit");
+        drafts.keep("Fix the scroll");
+        assert!(!earlier(&drafts));
+        assert_eq!(drafts.follow("local", "/work/orbit", || unreachable!()), None);
+        assert_eq!(drafts.follow("local", "/work/atlas", || words("Fix the scroll")), None, "the page goes on with its words");
+        assert!(earlier(&drafts));
+        assert_eq!((next("/work/orbit"), next("/work/atlas")), (String::new(), "Fix the scroll".into()));
+        // Started, the one that waited is there the next time; so it is once
+        // the words over it are cleared.
+        let mut started = Drafts::default();
+        assert_eq!(started.open("local", "/work/atlas").words, "Fix the scroll");
+        assert!(earlier(&started));
+        started.sent();
+        started.going(vec![]);
+        assert_eq!(started.open("local", "/work/atlas").words, "Write the guide");
+        assert!(!earlier(&started));
+        started.keep("Write the guide\u{1e}again");
+        assert_eq!(next("/work/atlas"), "Write the guide again");
+        // The page put away and opened again has the last written.
+        drafts.close(words("Fix the scroll"));
+        assert_eq!(drafts.open("local", "/work/atlas").words, "Fix the scroll");
+        drafts.keep("");
+        drafts.close(Draft { profile: Some("codex".into()), ..Draft::default() });
+        assert_eq!(drafts.open("local", "/work/atlas"), words("Write the guide"));
+    }
+
+    #[test]
+    fn a_draft_that_came_with_its_project_stays_there_unless_it_is_written_on() {
+        let _home = Home::new("came");
+        let mut drafts = Drafts::default();
+        for (root, said) in [("/work/atlas", "Write the guide"), ("/work/lumen", "Count the frames")] {
+            drafts.open("local", root);
+            drafts.close(words(said));
+        }
+        // With nothing written, the heading shows what each project has;
+        // who was chosen by hand stays chosen on the page, and goes to none
+        // of them.
+        drafts.open("local", "/work/orbit");
+        let codex = || Draft { profile: Some("codex".into()), ..Draft::default() };
+        let atlas = drafts.follow("local", "/work/atlas", codex).unwrap();
+        assert_eq!(atlas, Draft { profile: Some("codex".into()), ..words("Write the guide") });
+        let lumen = drafts.follow("local", "/work/lumen", || atlas).unwrap();
+        assert_eq!(lumen, Draft { profile: Some("codex".into()), ..words("Count the frames") });
+        assert_eq!(drafts.follow("local", "/work/orbit", || lumen), Some(codex()));
+        assert_eq!(drafts.shelves[&("local".to_owned(), "/work/atlas".to_owned())].drafts.last().unwrap().1, words("Write the guide"));
+        assert_eq!((next("/work/atlas"), next("/work/lumen"), next("/work/orbit")), ("Write the guide".into(), "Count the frames".into(), String::new()));
+        // Written on, it goes along.
+        drafts.follow("local", "/work/lumen", Draft::default);
+        assert_eq!(drafts.follow("local", "/work/orbit", || words("Count the frames twice")), None);
+        assert_eq!((next("/work/lumen"), next("/work/orbit")), (String::new(), "Count the frames twice".into()));
+    }
+
+    #[test]
+    fn the_one_draft_of_a_window_of_before_goes_to_the_first_page_and_is_read_once() {
+        let _home = Home::new("before");
+        let before = file_before().unwrap();
+        kept::put(&before, b"Written for any project").unwrap();
+        let mut drafts = Drafts::default();
+        assert_eq!(drafts.open("local", "/work/orbit").words, "Written for any project");
+        assert_eq!(kept::read(&before), Ok(None), "its file goes once the project's own has the words");
+        assert_eq!((next("/work/orbit"), next("/work/atlas")), ("Written for any project".into(), String::new()));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_said_and_never_written_over() {
+        let _home = Home::new("unread");
+        let file = file_of(&("local".into(), "/work/orbit".into())).unwrap();
+        kept::put(&file, b"Half \xff a word").unwrap();
+        let mut drafts = Drafts::default();
+        assert_eq!(drafts.open("local", "/work/orbit"), Draft::default());
+        assert_eq!(drafts.says(), Some(("The words written here last time could not be read (they are not text): what you write now is not kept until they can be.".into(), true)));
+        drafts.keep("New words");
+        // Words that go there are kept where they were written.
+        drafts.close(words("New words"));
+        drafts.open("local", "/work/atlas");
+        drafts.keep("Write the guide");
+        assert_eq!(drafts.follow("local", "/work/orbit", || words("Write the guide")), None);
+        assert_eq!((kept::get(&file).unwrap(), next("/work/atlas")), (b"Half \xff a word".to_vec(), "Write the guide".into()));
+        // Read again with the next page there, under what was written since.
+        drafts.close(words("Write the guide"));
+        kept::put(&file, b"Half a word").unwrap();
+        assert_eq!(drafts.open("local", "/work/orbit").words, "Write the guide");
+        assert!(earlier(&drafts));
+        let mut window = Drafts::default();
+        for said in ["Write the guide", "New words", "Half a word"] {
+            assert_eq!(window.open("local", "/work/orbit").words, said);
+            window.sent();
+            window.going(vec![]);
+        }
+        assert_eq!(next("/work/atlas"), "", "they went on to a file that has them");
+    }
+
+    #[test]
+    fn work_that_could_not_be_made_comes_back_over_what_was_written_since() {
+        let _home = Home::new("again");
+        let mut drafts = Drafts::default();
+        let orbit = || ("local".to_owned(), "/work/orbit".to_owned());
+        drafts.open("local", "/work/orbit");
+        drafts.keep("Fix the scroll");
+        drafts.sent();
+        drafts.open("local", "/work/orbit");
+        drafts.keep("Then the wheel");
+        drafts.close(words("Then the wheel"));
+        // A window that ends before the first is made has both.
+        assert_eq!(next("/work/orbit"), "Then the wheel");
+        drafts.going(vec![(orbit(), "Fix the scroll".into())]);
+        drafts.again("local", "/work/orbit", "Fix the scroll");
+        drafts.going(vec![]);
+        assert!(earlier(&drafts));
+        assert_eq!(next("/work/orbit"), "Fix the scroll");
+        // Left, it is there the next time, and so is the other after it.
+        drafts.close(words("Fix the scroll"));
+        assert_eq!(drafts.open("local", "/work/orbit").words, "Fix the scroll");
+        drafts.keep("");
+        drafts.close(Draft::default());
+        assert_eq!(drafts.open("local", "/work/orbit").words, "Then the wheel");
+    }
+
+    #[test]
+    fn what_was_written_goes_to_a_project_of_another_computer_and_to_no_other_page() {
+        let _home = Home::new("carried");
+        let mut drafts = Drafts::default();
+        drafts.open("local", "/work/orbit");
+        drafts.keep("Fix the scroll");
+        let (_, id) = drafts.on_page().unwrap();
+        drafts.carry("studio", "/srv/ingest", &words("Fix the scroll"));
+        drafts.close(words("Fix the scroll"));
+        assert_eq!(drafts.open("studio", "/srv/ingest").words, "Fix the scroll");
+        assert_eq!((drafts.on_page(), next("/work/orbit")), (Some((("studio".into(), "/srv/ingest".into()), id)), String::new()));
+        // Another page came instead: they stay where they were written.
+        drafts.carry("local", "/work/atlas", &words("Fix the scroll"));
+        drafts.close(words("Fix the scroll"));
+        assert_eq!(drafts.open("local", "/work/lumen"), Draft::default());
+        drafts.close(Draft::default());
+        assert_eq!(drafts.open("local", "/work/atlas"), Draft::default());
+        drafts.close(Draft::default());
+        assert_eq!(drafts.open("studio", "/srv/ingest").words, "Fix the scroll");
+    }
+
+    #[test]
+    fn files_that_come_late_are_with_the_words_they_were_asked_for() {
+        let _home = Home::new("files");
+        let mut drafts = Drafts::default();
+        drafts.open("local", "/work/orbit");
+        let asked = drafts.on_page().unwrap();
+        drafts.close(words("Fix the scroll"));
+        drafts.open("local", "/work/atlas");
+        let empty = drafts.on_page().unwrap();
+        drafts.close(Draft::default());
+        drafts.add_files(asked, &["/tmp/a.png".into()]);
+        drafts.add_files(empty, &["/tmp/b.png".into()]);
+        assert_eq!(drafts.open("local", "/work/orbit"), Draft { files: vec!["/tmp/a.png".into()], ..words("Fix the scroll") });
+        drafts.close(Draft::default());
+        assert_eq!(drafts.open("local", "/work/atlas").files, ["/tmp/b.png"]);
+    }
+}

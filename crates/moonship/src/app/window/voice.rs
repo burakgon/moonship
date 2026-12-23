@@ -556,7 +556,7 @@ impl Viewer {
             return None;
         }
         if self.writes() {
-            return Some(talking::Target::NewWork);
+            return self.starting.draft().map(talking::Target::NewWork);
         }
         // A pull request or a file beside the chat that has the keys.
         if self.pull_page.is_some() && self.pull_focus
@@ -593,7 +593,7 @@ impl Viewer {
     /// The field a microphone at a point belongs to.
     fn voice_target_at(&self, x: f64, y: f64) -> Option<talking::Target> {
         if self.writes() {
-            return Some(talking::Target::NewWork);
+            return self.starting.draft().map(talking::Target::NewWork);
         }
         let bar = self.bar.as_ref()?;
         let shown = bar.panes().iter().find(|s| s.part.contains(x, y) && self.talks.covers(&self.connection, bar, s.id))?;
@@ -764,7 +764,7 @@ impl Viewer {
                     composer.keep();
                 }
             }
-            talking::Target::NewWork => self.starting.keep(),
+            talking::Target::NewWork(_) => self.starting.keep(),
             _ => {}
         }
         view.request_frame();
@@ -774,7 +774,7 @@ impl Viewer {
     fn voice_editor(&mut self, target: &talking::Target) -> Option<&mut Editor> {
         match target {
             talking::Target::Chat(route, id) => self.talks.hears_in(route, *id),
-            talking::Target::NewWork => self.starting.card_mut().map(|card| &mut card.composer.editor),
+            talking::Target::NewWork(draft) => self.starting.card_with(*draft).map(|card| &mut card.composer.editor),
             talking::Target::Terminal(..) | talking::Target::Test => None,
         }
     }
@@ -822,7 +822,7 @@ impl Viewer {
             self.voice.lost(now);
             return;
         }
-        if matches!(target, talking::Target::NewWork) {
+        if matches!(target, talking::Target::NewWork(_)) {
             self.starting.keep();
             if then_return && in_front {
                 // Held as it starts the work whichever key sends.
