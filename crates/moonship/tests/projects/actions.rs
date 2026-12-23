@@ -52,6 +52,28 @@ fn an_action_is_found_by_its_id_alone_and_only_what_was_allowed_runs_as_a_worksp
     assert!(ran.contains(r#""exit":0"#) && repo.join("ran-B").exists() && !repo.join("ran-L").exists(), "{ran}");
 }
 
+/// A folder reached through a link, as all below /tmp and /var is on a Mac,
+/// is the project a window shows by its real path.
+#[test]
+fn what_is_kept_through_a_link_to_the_folder_is_the_projects() {
+    let host = Host::new();
+    let repo = host.repo();
+    host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let link = host.0.join("link");
+    std::os::unix::fs::symlink(&repo, &link).unwrap();
+    let (folder, link) = (repo.to_str().unwrap(), link.to_str().unwrap());
+    host.ok(&["projects", "actions", link, "add", "Test", "pwd > ran"]);
+    let list = host.ok(&["projects", "actions", folder]);
+    assert!(list.contains(r#""name":"Test""#), "{list}");
+    assert_eq!(host.ok(&["projects", "actions", link]), list);
+    let ran = host.ok(&["projects", "actions", link, "run", "Test", "--wait"]);
+    assert!(ran.contains(r#""exit":0"#), "{ran}");
+    assert_eq!(std::fs::read_to_string(repo.join("ran")).unwrap().trim(), folder);
+    host.ok(&["projects", "setup", link, "--set", "make ready"]);
+    let setup = host.ok(&["projects", "setup", folder]);
+    assert!(setup.contains("make ready"), "{setup}");
+}
+
 #[test]
 fn allow_takes_the_action_as_it_was_shown_and_nothing_written_since() {
     let host = Host::new();

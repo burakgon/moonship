@@ -462,7 +462,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             granted_here(&stream, remote, "setup-access")?;
         }
         if !remote {
-            let root = setup_root(folder)?;
+            let root = setup_root(asked::real(folder).as_deref().unwrap_or(folder))?;
             return if change.is_empty() {
                 let all = setup::load();
                 Ok(setup::state(&root, all.get(&root)).map_or_else(|| "{}".to_owned(), |s| s.json()))
@@ -610,6 +610,8 @@ fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &
             told => told,
         }
     };
+    let real = asked::real(folder);
+    let folder = real.as_deref().unwrap_or(folder);
     let root = setup_root(folder)?;
     match change {
         [] => Ok(actions::answer(&root)),

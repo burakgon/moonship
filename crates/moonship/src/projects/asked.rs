@@ -63,14 +63,18 @@ pub(super) fn root(folder: &str) -> Result<String, String> {
     if !folder.starts_with('/') || folder.chars().any(char::is_control) {
         return Err("Name a project by its folder on that computer.".into());
     }
-    // As the list has it: its real path, without `.` or a link in it.
-    if let Ok(real) = std::path::Path::new(folder).canonicalize()
-        && real.is_dir()
-        && let Some(real) = real.to_str()
-    {
-        return super::setup_root(real);
+    match real(folder) {
+        Some(real) => super::setup_root(&real),
+        None => Ok(folder.trim_end_matches('/').to_owned()),
     }
-    Ok(folder.trim_end_matches('/').to_owned())
+}
+
+/// A folder of this computer as the list has it: its real path, without `.`
+/// or a link in it. What is kept under another name of it no window finds.
+pub(super) fn real(folder: &str) -> Option<String> {
+    let path = std::path::Path::new(folder);
+    let real = path.canonicalize().ok().filter(|real| path.is_absolute() && real.is_dir())?;
+    real.to_str().map(str::to_owned)
 }
 
 /// Answers `args` where they are this part's: on this computer, or after
