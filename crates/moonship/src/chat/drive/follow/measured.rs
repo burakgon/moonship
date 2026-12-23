@@ -1,6 +1,6 @@
-//! What Moonship's mod in Claude Code tells ([`super::line`]): how full the
-//! context is, after each turn, and what fills it, as a client looks at it;
-//! and what became of what it was asked.
+//! What Moonship's mod in Claude Code tells ([`super::line`]): how much the
+//! context holds and takes, after each turn, and what fills it, as a client
+//! looks at it; and what became of what it was asked.
 use super::line::Said;
 use super::*;
 use crate::chat::drive::claude::context;
@@ -10,9 +10,9 @@ const LOOKS: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Default)]
 pub(super) struct Measured {
-    /// The tokens the last answer was given over, and the room there is.
-    room: Option<J>,
-    /// What it was asked for that, as after another conversation was opened.
+    /// How much it takes, which the transcript does not tell.
+    window: Option<f64>,
+    /// The number it was asked with for both.
     asked: Option<u64>,
     /// The looks at what fills it, each by the number it was asked with and
     /// its key.
@@ -31,10 +31,10 @@ impl Follow {
         for said in self.line.hear() {
             match said {
                 Said::Here => self.measured_anew(),
-                Said::Context(context) => self.measured.room = room(&context),
+                Said::Context(context) => self.filled(&context),
                 Said::Answer(n, said) => {
                     if self.measured.asked.take_if(|asked| *asked == n).is_some() {
-                        self.measured.room = said.as_ref().ok().and_then(room);
+                        self.filled(&said.unwrap_or_default());
                     } else if let Some(at) = self.measured.looks.iter().position(|(look, _)| *look == n) {
                         let key = self.measured.looks.remove(at).1;
                         let told = said.as_ref().ok().and_then(|context| context.get("breakdown"));
@@ -55,10 +55,18 @@ impl Follow {
         self.tell_state();
     }
 
-    /// Asks how full the context is: told after each turn by itself.
+    /// Asks how full the context is, as another conversation was opened or
+    /// another model chosen, which may take more: told after each turn by
+    /// itself.
     pub(super) fn measured_anew(&mut self) {
-        self.measured.room = None;
         self.measured.asked = self.line.ask(J::obj().with("do", "context"), LOOKS);
+    }
+
+    /// The mod's `context`: without tokens before the first answer, and from
+    /// a compaction to the next one. What that left the transcript tells.
+    fn filled(&mut self, context: &J) {
+        self.reader.used = context.num("tokens").or(self.reader.used);
+        self.measured.window = context.num("window").filter(|window| *window > 0.0).or(self.measured.window);
     }
 
     /// A look at what fills it, answered by its `key`.
@@ -76,19 +84,11 @@ impl Follow {
         }
     }
 
-    /// How full the context is: as the mod measured it, else as the
-    /// transcript tells where it was compacted, whose size is known.
+    /// How full the context is, where it is known how much it takes: from the
+    /// mod, else from where Claude Code compacted it by itself.
     pub(super) fn room(&self) -> Option<J> {
-        if self.line.can("context") {
-            return self.measured.room.clone();
-        }
-        let (used, of) = (self.reader.used?, self.reader.room?);
-        (used <= of).then(|| J::obj().with("used", used).with("of", of))
+        let used = self.reader.used?;
+        let of = self.measured.window.or_else(|| self.reader.room.filter(|room| used <= *room))?;
+        Some(J::obj().with("used", used).with("of", of))
     }
-}
-
-/// None before the first answer, whose request tells it.
-fn room(context: &J) -> Option<J> {
-    let (used, of) = (context.num("tokens")?, context.num("window").filter(|of| *of > 0.0)?);
-    Some(J::obj().with("used", used).with("of", of))
 }

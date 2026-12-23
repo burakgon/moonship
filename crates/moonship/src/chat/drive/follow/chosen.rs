@@ -2,9 +2,8 @@
 //! Terminal: the model, how hard it thinks, what Claude Code may do unasked,
 //! and Compact. Claude Code's own program takes each as from a person's keys
 //! ([`super::typed`]), one at a time, while it is quiet; Compact by Moonship's
-//! mod where that is there. What holds is read
-//! from what it writes down and from what stands beside its prompt: a person
-//! chooses there as well.
+//! mod where that is there. What holds is read from what it writes down and
+//! from what stands beside its prompt: a person chooses there as well.
 use super::typed::{Choice, Compact, Pick, Round};
 use super::way::Way;
 use super::*;
@@ -184,7 +183,7 @@ impl Follow {
         let id = request.str("id").unwrap_or_default();
         let value = request.str("value").unwrap_or_default().to_owned();
         let what = match (what, id) {
-            ("compact", _) => What::Compact(request.str("about").unwrap_or_default().to_owned()),
+            ("compact", _) => What::Compact(request.str("words").unwrap_or_default().to_owned()),
             (_, "model") => What::Model(value.clone()),
             (_, "effort") => What::Effort(value.clone()),
             (_, "mode") => What::Mode(value.clone()),
@@ -262,12 +261,12 @@ impl Follow {
             }
             What::Effort(level) => Box::new(Choice::new(Pick::Effort(level.clone()))),
             What::Mode(mode) => Box::new(Round::new(mode)),
-            What::Compact(about) => {
+            What::Compact(words) => {
                 let mut asks = J::obj().with("do", "compact");
-                if !about.trim().is_empty() {
-                    asks.set("about", about.trim());
+                if !words.trim().is_empty() {
+                    asks.set("words", words.trim());
                 }
-                let keys = Compact::new(about).map(|keys| Box::new(keys) as Box<dyn Errand>);
+                let keys = Compact::new(words).map(|keys| Box::new(keys) as Box<dyn Errand>);
                 return Way::new(&self.line, asks, keys, now);
             }
         };
@@ -282,6 +281,7 @@ impl Follow {
                 let model = row.and_then(|m| m.str("resolvedModel")).unwrap_or(value).to_owned();
                 self.reader.takes(&model);
                 self.reader.requested = Some(model);
+                self.measured_anew();
             }
             What::Effort(level) => self.reader.effort = Some(level.clone()),
             What::Mode(mode) => self.reader.mode = Some(mode.clone()),

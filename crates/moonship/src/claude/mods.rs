@@ -8,8 +8,8 @@
 //! nothing of it into Claude Code's: that it is there is the yes. The Core
 //! names the folder to the programs of its Terminals, in the variable Claude
 //! Code has for that, so that a Claude Code started anywhere else never sees
-//! it. Claude Code writes a file for the writers of mods beside it, which
-//! goes with the folder.
+//! it. One that runs loads it anew as its files change. Claude Code writes
+//! files for the writers of mods beside it, which go with the folder.
 use crate::agents::Skill;
 use crate::hooks;
 use std::path::{Path, PathBuf};

@@ -432,7 +432,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $context = sub {
         my $answers = 0;
         if (open my $rows, '<', $file) { while (<$rows>) { $answers++ if /"type":"assistant"/; $answers = 0 if /"isCompactSummary":true/ } }
-        return { window => 200000, ($answers ? (tokens => 20000 + 1000 * $answers) : ()) };
+        return { window => ($model == 4 ? 200000 : 1000000), ($answers ? (tokens => 20000 + 1000 * $answers) : ()) };
     };
     my ($modded) = -e "$ENV{HOME}/no-mods" || !$ENV{MOONSHIP_EXE} ? () : grep { -e "$_/hooks/register.js" } split /:/, $ENV{CLAUDE_CODE_PLUGIN_DIRS} // '';
     if ($modded) {
@@ -460,7 +460,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         return $answers->(error => 'session.load: refused by a hook') if $told_to{forbidden};
         return $answers->(error => 'a turn is running') if $working && $menu eq '' && !$ask;
         return $answers->(error => 'a turn, a dialog or another machine holds the conversation') if $working || $menu ne '' || $ask || $picker || $sure || $list;
-        if ($asked->{do} eq 'compact') { logged('mod compacts', $asked->{about} // ''); $answers->(ok => {}); return $compacts->() }
+        if ($asked->{do} eq 'compact') { logged('mod compacts', $asked->{words} // ''); $answers->(ok => {}); return $compacts->() }
         my $to = $asked->{id} // sprintf('%08x-3333-4333-8333-%012x', $$, int(Time::HiRes::time() * 1000));
         return $answers->(error => "no conversation $to") if $asked->{id} && !-e "$home/projects/stand-in/$to.jsonl";
         logged('mod shows', $asked->{id} // 'a new one');
@@ -659,6 +659,20 @@ unless (grep { $_ eq '-p' } @ARGV) {
             }
             waitpid $child, 0;
             $say->('nested'); next;
+        }
+        # Another one that an agent starts below this one to try it: with a
+        # session and a mod of its own, which logs what it is asked.
+        if ($line eq 'another') {
+            my $child = fork() // die "fork: $!";
+            if (!$child) {
+                $entry->($$, kind => 'interactive', sessionId => sprintf('%08x-6666-4666-8666-%012x', $$, time));
+                require IPC::Open2;
+                IPC::Open2::open2(my $asked, my $says, $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
+                syswrite $says, $json->encode({ can => ['show', 'compact', 'context'] }) . "\n";
+                while (<$asked>) { s/\s+$//; logged('another asked', $_) }
+                require POSIX; POSIX::_exit(0);
+            }
+            $say->('another'); next;
         }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }

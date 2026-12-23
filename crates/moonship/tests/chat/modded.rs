@@ -52,7 +52,7 @@ fn the_mod_begins_a_new_conversation_and_compacts_with_what_to_keep() {
     let ms = modded();
     let (id, mut client, _) = said(&ms, &[]);
     there(&mut client);
-    client.ask(r#"{"do":"compact","about":"the tests"}"#);
+    client.ask(r#"{"do":"compact","words":"the tests"}"#);
     logged_once(&ms, "mod compacts the tests");
     client.until(|l| l.contains(r#""kind":"compact""#) || l.contains("compacted"));
     let answer = client.ask(r#"{"do":"clear"}"#);
@@ -76,12 +76,23 @@ fn the_chat_tells_how_full_the_context_is_after_each_answer_and_what_fills_it() 
     client.until(|l| holds(l, 23000));
     let looked = client.ask(r#"{"do":"look","at":"context"}"#);
     assert!(looked.contains(r#""used":4000,"of":200000,"kinds":[{"name":"System prompt","tokens":3000}"#) && looked.contains(r#""files":[{"path":""#), "{looked}");
+    // Compacted it holds less at once: the mod tells of it after the next
+    // answer.
+    client.ask(r#"{"do":"compact"}"#);
+    client.until(|l| holds(l, 900));
     // Another conversation: its own, and none before its first answer.
     let lines = client.ask_lines(r#"{"do":"clear"}"#);
     let last = lines.iter().rfind(|l| l.contains(r#""state":{"#)).unwrap();
     assert!(!last.contains(r#""context":{"used""#), "{last}");
     say(&ms, &id, "first there", "answered", 2);
     client.until(|l| holds(l, 21000));
+    // Another model takes more.
+    let more = |l: &str| l.contains(r#""context":{"used":21000,"of":1000000}"#);
+    let lines = client.ask_lines(r#"{"do":"option","id":"model","value":"default"}"#);
+    assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:#?}");
+    if !lines.iter().any(|l| more(l)) {
+        client.until(more);
+    }
 }
 
 /// An organisation can forbid a mod each thing, and its program can end: the
@@ -105,7 +116,7 @@ fn what_the_mod_may_not_do_is_done_with_the_keys() {
     // Without it the context is not known any more.
     let last = lines.iter().rfind(|l| l.contains(r#""can":["#)).unwrap_or_else(|| panic!("{lines:#?}"));
     assert!(!last.contains(r#""context""#), "{last}");
-    client.ask(r#"{"do":"compact","about":"by hand"}"#);
+    client.ask(r#"{"do":"compact","words":"by hand"}"#);
     logged_once(&ms, "compact by hand");
 }
 
@@ -131,6 +142,29 @@ fn only_a_claude_code_started_after_the_yes_has_the_mod_and_the_others_go_back_b
     if !first.join("\n").contains(r#""context""#) {
         there(&mut client);
     }
+}
+
+/// An agent may start another Claude Code below the one of the Terminal, to
+/// try it: with a mod of its own, which the chat of this one never asks.
+#[test]
+fn the_mod_of_another_claude_code_below_this_one_is_never_asked() {
+    let ms = modded();
+    // The one of the Terminal has none, as where it was switched off there.
+    std::fs::write(ms.dir.join("home/no-mods"), "").unwrap();
+    let id = claude_terminal(&ms);
+    say(&ms, &id, "another", "another", 1);
+    let lines = || std::fs::read_dir(ms.dir.join("run/claude")).into_iter().flatten().count();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while lines() == 0 {
+        assert!(Instant::now() < deadline, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    boxed(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let told = [first, client.ask_lines(r#"{"do":"clear"}"#)].concat();
+    assert!(told.last().unwrap().contains(r#""ok":true"#) && !told.join("\n").contains(r#""context""#), "{told:#?}");
+    // Its keys began the new one.
+    assert!(sessions(&ms).last().unwrap().contains("-2222-") && !log(&ms).contains("another asked"), "{}", log(&ms));
 }
 
 /// The program the mod holds open is spoken with by Moonship's own reader of

@@ -100,7 +100,7 @@ fn what_a_person_types_meanwhile_is_neither_lost_nor_taken_for_a_choice() {
             let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
             raced += usize::from(typed_meanwhile(&ms, &id, &format!("{option}{round}x"), after, arrived, || {
                 if option == "compact" {
-                    return client.ask(r#"{"do":"compact","about":"the tests"}"#).contains(r#""ok":true"#).then_some(true);
+                    return client.ask(r#"{"do":"compact","words":"the tests"}"#).contains(r#""ok":true"#).then_some(true);
                 }
                 took(&choose(&mut client, option, value)).then_some(true)
             }));
@@ -202,7 +202,7 @@ fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
     let (id, mut client) = opened(&ms);
     ms.ok(&["write", &id, "half a thought"]);
     shows(&ms, &id, "❯ half a thought");
-    let answer = client.ask("{\"do\":\"compact\",\"about\":\"the plan,\\nand the names\"}");
+    let answer = client.ask("{\"do\":\"compact\",\"words\":\"the plan,\\nand the names\"}");
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     client.until(|l| l.contains("The conversation was compacted."));
     assert!(log(&ms).contains("compact the plan, and the names\n"), "{}", log(&ms));

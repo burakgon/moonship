@@ -218,9 +218,12 @@ impl Line {
     }
 }
 
-/// Whether process `pid` was begun by `top`, or by one it began.
+/// Whether process `pid` was begun by the Claude Code of process `top`, or by
+/// one it began: but not by another Claude Code below it, as an agent starts
+/// one, whose mod is that one's own.
 fn below(pid: sys::Pid, top: sys::Pid) -> bool {
-    std::iter::successors(sys::parent(pid), |pid| sys::parent(*pid).filter(|up| *up > 1)).take(8).any(|up| up == top)
+    let up = std::iter::successors(sys::parent(pid), |pid| sys::parent(*pid).filter(|up| *up > 1)).take(8);
+    up.take_while(|up| *up == top || crate::claude::session(*up).is_none()).any(|up| up == top)
 }
 
 /// Most of them of the mod's own text, in a stand-in for Claude Code
@@ -346,7 +349,7 @@ mod tests {
         code.asks(r#"{"do":"show"}"#, 9000.);
         assert_eq!(code.next().text(), r#"{"loads":{"messages":[]}}"#);
         code.answer().unwrap();
-        code.asks(r#"{"do":"compact","about":"the tests"}"#, 9000.);
+        code.asks(r#"{"do":"compact","words":"the tests"}"#, 9000.);
         assert_eq!(code.next().text(), r#"{"compacts":{"instructions":"the tests"}}"#);
         code.answer().unwrap();
         // One that takes its time is told as it began; that it failed is
@@ -417,6 +420,15 @@ mod tests {
         assert_eq!(code.next().text(), r#"{"sent":"meanwhile"}"#);
         code.does(r#"{"does":"send","text":"a notice","origin":{"kind":"task"}}"#);
         assert_eq!(code.next().text(), r#"{"sent":"a notice"}"#);
+    }
+
+    #[test]
+    fn a_claude_code_that_a_program_runs_opens_no_line() {
+        let Some(mut code) = Code::begin(Some("/opt/moonship")) else { return };
+        code.does(r#"{"does":"start","isInteractive":false}"#);
+        assert_eq!(code.next().text(), r#"{"started":true}"#);
+        code.does(r#"{"does":"measure"}"#);
+        assert_eq!(code.next().text(), r#"{"did":"measure"}"#);
     }
 
     #[test]

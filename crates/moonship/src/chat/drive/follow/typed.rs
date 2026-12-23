@@ -109,9 +109,9 @@ pub(super) struct Compact(Line);
 
 impl Compact {
     /// None where what to keep is longer than a line it takes.
-    pub(super) fn new(about: &str) -> Option<Compact> {
-        let about = pasted(about).split_whitespace().collect::<Vec<_>>().join(" ");
-        let line = format!("/compact {about}").trim_end().to_owned();
+    pub(super) fn new(words: &str) -> Option<Compact> {
+        let words = pasted(words).split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = format!("/compact {words}").trim_end().to_owned();
         (line.chars().count() <= LINE).then(|| Compact(Line::new(line)))
     }
 }

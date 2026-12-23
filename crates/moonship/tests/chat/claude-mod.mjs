@@ -98,7 +98,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const { does, ...what } = JSON.parse(line);
     switch (does) {
         case "is": Object.assign(now, what, "turn" in what ? { turn: Date.now() + what.turn } : {}); print({ did: does }); break;
-        case "start": await hooks.get("session.start")($, { cwd: "/" }, async () => print({ started: true })); break;
+        case "start": await hooks.get("session.start")($, { cwd: "/", surface: null, isInteractive: true, ...what }, async () => print({ started: true })); break;
         case "measure": await hooks.get("session.measure")($, { context: context(), changed: ["context"] }, async (e) => ({ changed: e.changed })); print({ did: does }); break;
         case "send": void hooks.get("prompt.submit")($, what, async (e) => print({ sent: e.text })); break;
         case "line": says({ stream: "stdout", text: what.text }); break;

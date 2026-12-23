@@ -65,7 +65,7 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON
   object a line. The mod says `{"can":["show","compact","context"]}` first and `{"context":{"tokens","window"}}` after each
-  turn; it is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `about`,
+  turn; it is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
   or `"do":"context"` with `"whole":true` for what fills it, and answers `{"n":1,"ok":…}` or `{"n":1,"error":WHY}`. What it
   hears of after `until` it does not do.
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options

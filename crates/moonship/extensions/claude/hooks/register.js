@@ -11,10 +11,11 @@
 let line;
 
 export function register(on) {
-    // Once for each Claude Code, however many conversations it shows.
+    // Once for each Claude Code, however many conversations it shows. One
+    // that a program runs has no Terminal to show them in.
     on("session.start", async ($, e, next) => {
         const started = await next(e);
-        void talk($).catch(() => {});
+        if (e.isInteractive !== false) void talk($).catch(() => {});
         return started;
     });
     // After each turn, and never asked for: the numbers alone.
@@ -69,7 +70,7 @@ async function act($, ask) {
     switch (ask.do) {
         // The conversation `id`, or a new one.
         case "show": return idle(ask, $, () => $.session.load(ask.id ? { id: ask.id } : { messages: [] }));
-        case "compact": return idle(ask, $, () => begun($, $.session.compact(ask.about ? { instructions: ask.about } : {})));
+        case "compact": return idle(ask, $, () => begun($, $.session.compact(ask.words ? { instructions: ask.words } : {})));
         case "context": return context(await $.session.usage(ask.whole ? { breakdown: "summary" } : undefined));
         default: throw new Error("unknown");
     }
