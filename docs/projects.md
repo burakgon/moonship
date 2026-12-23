@@ -591,8 +591,10 @@ moonship projects remove FOLDER [--look | KEY]
   on what the person said, `at` counts the messages from 0 and `spots` says in
   bytes where in `line` the words stand. `--in FOLDER`, given as often as
   needed, keeps to conversations of those folders. It reads the newest first,
-  for some 2.5 seconds, and answers what it found with `"read":N,"of":M`:
-  where N is below M, `--from N` goes on from there. `"agents"` names those
+  for some 2.5 seconds once it has listed them, and answers what it found with
+  `"read":N,"of":M`: where N is below M, `--from N` goes on from there. Each
+  time it reads one further at least; an earlier Moonship that needs long to
+  list them may read none, and is asked again from there. `"agents"` names those
   whose conversations are looked through, `{"name","title"}`: one with
   `"needs":"sqlite3"` could not be read for want of it, and of one with
   `"chats":true` only the chats had here are. A computer whose answer has no

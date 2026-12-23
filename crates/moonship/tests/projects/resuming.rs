@@ -319,6 +319,24 @@ fn what_was_said_is_found_whoever_the_agent_was_and_no_conversation_twice() {
     assert!(host.ok(&["projects", "conversations", "--with", "backoff"]).ends_with(r#"{"name":"antigravity","title":"Antigravity"},{"name":"gemini","title":"Gemini CLI","chats":true}]}"#));
 }
 
+/// A large database of OpenCode's, or a cold disk, can take longer to list
+/// than an ask reads for: what is listed is read all the same, at once.
+#[test]
+fn a_list_that_takes_long_leaves_a_search_its_time_to_read() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap();
+    claude_conversation(&host.0, orbit, ONE, "Which backoff for the bridge?", "The bridge", 1_797_000_900_000);
+    chat_journal(&host.0, orbit, GEMINI, "gemini", "g-1", &[(true, "Review the retry change"), (false, "The backoff doubles.")], 1_797_000_500_000, "");
+    opencode_made::run(&host.0.join(".local/share/opencode"), SECOND);
+    host.install("bin/sqlite3", "#!/bin/sh\necho asked >> \"$HOME/sqlite3\"\ncase \"$*\" in *sqlite_master*) sleep 3 ;; esac\nPATH=/usr/bin:/bin exec sqlite3 \"$@\"\n");
+    let answer = host.ok(&["projects", "conversations", "--with", "backoff"]);
+    assert_eq!(found(&answer), ["claude · The bridge · you · Which backoff for the bridge?", "gemini · Review the retry change · it · The backoff doubles."]);
+    assert!(answer.starts_with(r#"{"version":1,"read":2,"of":2,"#) && answer.ends_with(&format!("{LOOKED}}}")), "{answer}");
+    assert!(host.0.join("sqlite3").exists());
+}
+
 #[test]
 fn without_sqlite3_opencodes_conversations_are_said_to_need_it() {
     let host = Host::new();

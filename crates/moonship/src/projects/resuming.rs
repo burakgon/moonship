@@ -19,9 +19,10 @@ pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
 
 /// `projects conversations --with WORDS [--in FOLDER]… [--from N]`: those
 /// whose messages have the words, newest first, each with the messages
-/// that have them; read for a few seconds at most, from the `N`th, and told
-/// with how far it read of how many, so that the asker asks on from there,
-/// and with whose conversations it read.
+/// that have them; read for a few seconds once they are listed, from the
+/// `N`th, and told with how far it read of how many, at least one further,
+/// so that the asker asks on from there; and with whose conversations it
+/// read.
 pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String, String> {
     const USE: &str = "Use projects conversations --with WORDS [--in FOLDER]... [--from N].";
     let [words, rest @ ..] = args else { return Err(USE.into()) };
@@ -38,9 +39,8 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
     }
     let (held, others) = held(&mut stream)?;
     let chats: Vec<&str> = crate::chat::agents().into_iter().filter(|agent| crate::chat::resumes_as_chat(agent)).collect();
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(2500);
     let words = conversations::said::Words::of(words);
-    let searched = conversations::said::search(&others, &words, &folders, from, until);
+    let searched = conversations::said::search(&others, &words, &folders, from, std::time::Duration::from_millis(2500));
     let told: Vec<String> = searched.found.iter().map(|(c, hits)| conversations::said::json(c, chats.contains(&c.agent), terminal_of(&held, c.agent, &c.id), hits)).collect();
     let agents = conversations::looked_through(&others, searched.unread);
     Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}],"agents":{}}}"#, searched.read, searched.of, told.join(","), agents.text()))

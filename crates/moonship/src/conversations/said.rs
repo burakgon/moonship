@@ -274,8 +274,9 @@ fn keep(file: &Path, len: u64, modified: Option<SystemTime>, messages: Vec<Messa
 
 /// The conversations here whose messages have every word, newest first:
 /// those in `folders` alone if any is named; from the `from`th of the list,
-/// until `until` or until `FOUND` are found.
-pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usize, until: Instant) -> Searched {
+/// for as long as `time` or until `FOUND` are found. Listing them is not of
+/// that time: on a slow disk, or with a large database, it may take longer.
+pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usize, time: Duration) -> Searched {
     // A newer search here stops this one: the words were typed on.
     static NEWEST: AtomicU64 = AtomicU64::new(0);
     let mine = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
@@ -285,12 +286,13 @@ pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usi
         let mut memo = super::memo();
         (super::all_in(&homes, &crate::chat::journal::folders(), &mut memo), memo.unread)
     };
-    let mut searched = search_in(&homes, all, words, folders, from, until, newer);
+    let mut searched = search_in(&homes, all, words, folders, from, Instant::now() + time, newer);
     searched.unread |= unread;
     searched
 }
 
-/// The same, of these conversations of the agents in `homes`.
+/// The same, of these conversations of the agents in `homes`, until `until`:
+/// the first is read however late it is.
 fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[String], from: usize, until: Instant, newer: impl Fn() -> bool) -> Searched {
     let within = |folder: &str| folders.is_empty() || folders.iter().any(|here| folder == here || folder.strip_prefix(here.as_str()).is_some_and(|rest| rest.starts_with('/')));
     let all: Vec<Conversation> = all.into_iter().filter(|c| within(&c.folder)).collect();
@@ -305,7 +307,7 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
     let mut shared: HashMap<&Path, Option<Messages>> = HashMap::new();
     let first = Instant::now() + FIRST;
     while searched.read < searched.of {
-        if Instant::now() >= until || searched.found.len() >= FOUND || newer() {
+        if searched.read > from && Instant::now() >= until || searched.found.len() >= FOUND || newer() {
             break;
         }
         let at = searched.read;
@@ -663,6 +665,24 @@ mod tests {
         };
         let searched = search_in(&homes, all, &Words::of("socket"), &[], 0, Instant::now() + Duration::from_secs(20), gone);
         assert_eq!((searched.read, searched.found.len()), (2, 2));
+    }
+
+    /// Where a slow computer leaves an ask no time, its first conversation is
+    /// read all the same: each ask gets on, and those after it reach the end.
+    #[test]
+    fn an_ask_with_no_time_left_still_reads_one_conversation() {
+        let home = Made::new("late");
+        let one = |id: &str, words: &str| {
+            let file = home.0.join(format!("{id}.jsonl"));
+            std::fs::write(&file, format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"{words}\"}}}}\n")).unwrap();
+            Conversation { agent: "codex", id: id.into(), title: "T".into(), folder: "/".into(), used: 5, running: false, profile: String::new(), file, journal: None }
+        };
+        let all = vec![one("a", "Fix the queue"), one("b", "Draw the picker"), one("c", "And the queue?")];
+        let ask = |from: usize| {
+            let searched = search_in(&[], all.clone(), &Words::of("queue"), &[], from, Instant::now(), || false);
+            (searched.read, searched.of, searched.found.iter().map(|(c, _)| c.id.clone()).collect::<String>())
+        };
+        assert_eq!([0, 1, 2, 3].map(ask), [(1, 3, "a".to_owned()), (2, 3, String::new()), (3, 3, "c".to_owned()), (3, 3, String::new())]);
     }
 
     /// Who said the words, in which conversation, as each line found says.
