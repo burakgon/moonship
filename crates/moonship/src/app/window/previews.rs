@@ -80,7 +80,15 @@ impl Viewer {
     pub(super) fn read_servers(&self, view: View) -> Servers {
         let unavailable = self.connection.stale().then_some("This computer is offline");
         let waker = view.waker();
-        Servers::new(self.connection.clone(), unavailable, move || waker.wake())
+        let tens = self.bar.as_ref().map(|bar| bar.projects.tens()).unwrap_or_default();
+        Servers::new(self.connection.clone(), unavailable, move || waker.wake()).among(tens)
+    }
+
+    /// The port of the development server an address is of: of one on
+    /// another computer the port it has there, not its forward's here.
+    pub(super) fn server_port(&self, address: &str) -> Option<u16> {
+        let (_, port, _) = development_link(address)?;
+        Some(self.forwards.behind(port).unwrap_or(port))
     }
 
     /// A link to a server of another computer in front opens here: in

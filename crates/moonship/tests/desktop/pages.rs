@@ -173,7 +173,7 @@ fn a_page_closed_by_mistake_is_offered_again_and_comes_back_where_it_was() {
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty());
     let line = offer(&mut app).unwrap();
-    assert!(line.ends_with(" Closed “Flight Plan” | Undo"), "{line}");
+    assert!(line.ends_with(" Closed “Flight Plan · 5173” | Undo"), "{line}");
     // The notice hides nothing of the bar at the window's bottom.
     let place = |line: &str| line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect::<Vec<i32>>();
     let (notice, scene) = (place(&line), app.scene());

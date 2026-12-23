@@ -1670,6 +1670,46 @@ pub fn address(text: &str) -> Option<String> {
     None
 }
 
+/// The port of an address a program printed.
+pub fn port(url: &str) -> Option<u16> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    match host.rsplit_once(':').map(|(_, port)| port) {
+        Some(port) if !port.ends_with(']') => port.parse().ok(),
+        _ => Some(if scheme == "https" { 443 } else { 80 }),
+    }
+}
+
+/// The ports a program that ended named as it said that another listens
+/// there already: "listen EADDRINUSE: address already in use :::3000",
+/// "Port 3000 is already in use". Empty where it said so and named none, as
+/// Django does; none where it said nothing of it.
+pub fn in_use(text: &str) -> Option<Vec<u16>> {
+    let mut named = None::<Vec<u16>>;
+    for line in text.lines() {
+        let line = line.to_ascii_lowercase();
+        let says = ["eaddrinuse", "addrinuse", "address already in use", "address in use", "connection in use"].iter().any(|words| line.contains(words))
+            || ["already in use", "is in use", "already allocated"].iter().any(|words| line.contains(words)) && line.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "port");
+        if !says {
+            continue;
+        }
+        let named = named.get_or_insert_default();
+        let mut at = 0;
+        while let Some(start) = line[at..].find(|c: char| c.is_ascii_digit()).map(|n| at + n) {
+            let end = line[start..].find(|c: char| !c.is_ascii_digit()).map_or(line.len(), |n| start + n);
+            // Neither the number of an error, a date nor a process.
+            let port = [":", "port ", "port=", ", "].iter().any(|before| line[..start].ends_with(before));
+            if let Some(n) = line[start..end].parse::<u16>().ok().filter(|n| port && (*n >= 1024 || matches!(n, 80 | 443)))
+                && !named.contains(&n)
+            {
+                named.push(n);
+            }
+            at = end;
+        }
+    }
+    named
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1816,6 +1856,35 @@ mod tests {
         assert_eq!(said("$ API=http://localh\nost:9000/ pnpm dev\n  pnpm wait http://loc\nalhost:9001/\n  ➜  Local:   http://localhost:5173/\n").as_deref(), Some("http://localhost:5173/"));
         assert_eq!(said("  ➜  Local:   http://localhost:5173/\n").as_deref(), Some("http://localhost:5173/"));
         assert_eq!(after_command("$ pnpm d", "pnpm dev"), "$ pnpm d");
+        for (url, at) in [("http://localhost:5173/", Some(5173)), ("http://localhost:21340", Some(21340)), ("https://127.0.0.1:8443/a:1?b=:2", Some(8443)), ("http://[::1]:3000/", Some(3000)), ("http://orbit.localhost/", Some(80)), ("https://[::1]/", Some(443)), ("http://localhost:x/", None), ("localhost:5173", None)] {
+            assert_eq!(port(url), at, "{url}");
+        }
+    }
+
+    /// What servers say as another program listens where they would, and
+    /// the port they name with it, if any.
+    #[test]
+    fn an_ended_server_says_the_port_that_was_in_use() {
+        for (says, ports) in [
+            ("Error: listen EADDRINUSE: address already in use :::21340\n    at Server.setupListenHandle [as _listen2] (node:net:1872:16)", vec![21340]),
+            ("Error: listen EADDRINUSE: address already in use 127.0.0.1:21340", vec![21340]),
+            ("Error: Port 5173 is already in use", vec![5173]),
+            ("Address already in use - bind(2) for \"127.0.0.1\" port 3000 (Errno::EADDRINUSE)", vec![3000]),
+            ("ERROR:    [Errno 48] error while attempting to bind on address ('127.0.0.1', 8000): address already in use", vec![8000]),
+            ("[2026-12-23 10:20:30 +0300] [12345] [ERROR] Connection in use: ('0.0.0.0', 8000)", vec![8000]),
+            ("listen tcp :8080: bind: address already in use\nexit status 1", vec![8080]),
+            ("Address already in use\nPort 5000 is in use by another program. Either identify and stop that program, or start the server with a different port.", vec![5000]),
+            ("Bind for 0.0.0.0:3000 failed: port is already allocated", vec![3000]),
+            ("bind() to 0.0.0.0:80 failed (48: Address already in use)", vec![80]),
+            ("Error: That port is already in use.", vec![]),
+            ("OSError: [Errno 98] Address already in use", vec![]),
+            ("Error: Os { code: 48, kind: AddrInUse, message: \"Address already in use\" }", vec![]),
+        ] {
+            assert_eq!(in_use(says), Some(ports), "{says}");
+        }
+        for other in ["", "error TS2322: 21340 is not assignable", "The name of this import is already in use", "Local: http://localhost:21340/", "Port 21340 is free"] {
+            assert_eq!(in_use(other), None, "{other}");
+        }
     }
 
     #[test]

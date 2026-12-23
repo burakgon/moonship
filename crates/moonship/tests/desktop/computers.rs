@@ -675,7 +675,7 @@ fn an_address_said_once_another_computer_is_in_front_is_opened_on_neither_and_ke
     assert_eq!(app.ask("links").trim(), "ok");
     choose_computer(&mut app, THIS);
     see(&mut app, "active-computer local ");
-    button(&mut app, " Serve running");
+    button(&mut app, " Serve running 4321");
     assert!(app.menu_from("button actions.run").iter().any(|item| item == "Open localhost:4321/"), "{}", app.scene());
 }
 

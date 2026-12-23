@@ -44,6 +44,8 @@ const LABEL_TAB: f64 = 152.;
 const FIELD: f64 = 340.;
 /// What the two places new work goes to mean.
 const GOES_IN: &str = "The project’s own folder is shared by everything open in it. A new branch gets a folder of its own. The other can still be chosen as it starts.";
+/// What the tick under the variables says.
+const PORTS: &str = "Give each workspace ports of its own";
 /// A colour of the tile, as the Sidebar has them.
 const COLORS: [&str; 8] = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "Pink", "Yellow"];
 
@@ -1215,6 +1217,28 @@ impl ProjectsPage {
         form.y += form.px(CONTROL + 8.);
         let hidden = if hides { "Hidden ones show as dots until their eye, here and on every other screen; one that looks like a key is hidden until you untick it." } else { "A value that looks like a key is shown as dots until its eye." };
         form.words(&format!("{hidden} Where a profile sets the same name, the profile’s value wins. Paste NAME=value lines into a name to add them all."), Ink::Secondary, Style::Note, 3);
+        self.ports_parts(form);
+    }
+
+    /// Whether each workspace has ports of its own, under the variables, one
+    /// of which may say `PORT` itself.
+    fn ports_parts(&self, form: &mut Form) {
+        let Some((section, told)) = self.section().and_then(|section| Some((section, section.told.get(self.root()?)?))) else { return };
+        form.caption("Ports");
+        let Some(on) = told.ports else {
+            let name = if section.connection.name() == "local" { "this computer" } else { section.connection.name() };
+            return form.words(&format!("Update Moonship on {name} to give each workspace ports of its own."), Ink::Secondary, Style::Note, 2);
+        };
+        let r = Rect { x: form.x, y: form.y, width: (wide(Style::Quiet, PORTS, form.scale) + form.px(34.)).min(form.w), height: form.px(CONTROL) };
+        form.push(Part::Check(Spot::Switch("ports"), on, PORTS.into()), r);
+        if let Some(state) = self.state_of("ports") {
+            form.push(state, Rect { x: r.x + r.width + form.px(10.), width: card::saved_wide(form.scale), ..r });
+        }
+        form.y += form.px(CONTROL + 2.);
+        form.words("Ten for each, the first as PORT and MOONSHIP_PORT. A PORT set here wins. The project’s own folder gets none: 3000 and 5173 stay there.", Ink::Secondary, Style::Note, 3);
+        if let Some((_, why)) = self.refused.as_ref().filter(|(key, _)| key == "ports") {
+            form.words(why, Ink::Blocked, Style::Note, 2);
+        }
     }
 
     fn add_parts(&self, section: &Section, form: &mut Form) {
@@ -2565,6 +2589,7 @@ impl ProjectsPage {
                     let what = match spot {
                         Spot::SetupOn => "setup-runs".to_owned(),
                         Spot::Hide(at) => format!("hidden-{at}"),
+                        Spot::Switch(key) => (*key).to_owned(),
                         _ => "check".to_owned(),
                     };
                     let _ = writeln!(out, "projects-check {what} {r} {}{}{hidden} | {words}", if *on { "on" } else { "off" }, focused(spot));

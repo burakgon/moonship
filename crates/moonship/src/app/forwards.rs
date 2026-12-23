@@ -250,6 +250,11 @@ impl Forwards {
             .find(|t| t.port.matches(route, server))
             .map(|t| t.port.clone())
     }
+    /// The port on its own computer of the server behind a forward's port
+    /// here.
+    pub fn behind(&self, local: u16) -> Option<u16> {
+        self.0.iter().find(|t| t.port.local == local).map(|t| t.port.server.port)
+    }
     pub fn start(
         &mut self,
         route: &Connection,

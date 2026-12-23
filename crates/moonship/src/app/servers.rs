@@ -8,6 +8,8 @@ const READ_ERROR: &str = "Could not read servers";
 #[derive(Default)]
 pub struct Servers {
     rows: Vec<Server>,
+    /// The workspaces with ports of their own, by the first of their ten.
+    tens: Vec<(u16, String)>,
     pending: Option<mpsc::Receiver<Report>>,
     error: Option<&'static str>,
     pub route: Connection,
@@ -57,6 +59,17 @@ impl Servers {
         }
     }
 
+    /// The same, with the workspaces whose servers they may be.
+    pub fn among(self, tens: Vec<(u16, String)>) -> Self {
+        Self { tens, ..self }
+    }
+
+    /// The workspace a server is of, by its port.
+    pub fn workspace(&self, server: &Server) -> Option<&str> {
+        let its = |first: u16| server.port.checked_sub(first).is_some_and(|n| n < crate::projects::ports::TEN);
+        self.tens.iter().find(|(first, _)| its(*first)).map(|(_, name)| name.as_str())
+    }
+
     pub fn poll(&mut self) -> bool {
         let Some(pending) = &self.pending else {
             return false;
@@ -97,7 +110,7 @@ impl Servers {
             .iter()
             .enumerate()
             .filter_map(|(index, row)| {
-                let name = search::fold(&format!("{} localhost:{} {} {}", row.runtime, row.port, row.endpoint(), self.route.name()));
+                let name = search::fold(&format!("{} localhost:{} {} {} {}", row.runtime, row.port, row.endpoint(), self.workspace(row).unwrap_or_default(), self.route.name()));
                 query
                     .split_whitespace()
                     .all(|word| name.contains(word))
@@ -157,6 +170,17 @@ mod tests {
         assert!(servers.matches("python 1200").is_empty());
         assert!(servers.matches("ssh").is_empty());
         assert!(servers.matches("example.org:3000").is_empty());
+    }
+
+    /// Two workspaces of one project run the same server: each is found by
+    /// its workspace, whose ten ports it listens on one of.
+    #[test]
+    fn a_server_is_known_by_the_workspace_whose_port_it_has() {
+        let rows = parse(b"p1\ncnode\ntIPv4\nn*:3000\nn*:21340\nn*:21359\nn*:21360\n");
+        let servers = Servers { rows, ..Servers::default() }.among(vec![(21340, "retry-backoff".into()), (21350, "status-page".into())]);
+        assert_eq!(servers.rows.iter().map(|row| servers.workspace(row)).collect::<Vec<_>>(), [None, Some("retry-backoff"), Some("status-page"), None]);
+        assert_eq!(servers.matches("status"), vec![2]);
+        assert_eq!(servers.matches("node"), vec![0, 1, 2, 3]);
     }
 
     #[test]

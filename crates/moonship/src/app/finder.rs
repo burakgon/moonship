@@ -1211,7 +1211,8 @@ impl Finder {
                 let servers = self.servers.as_ref().and_then(|servers| Some((servers.row(at)?, servers.route.name())));
                 let (name, aside, end) = servers.map_or_else(Default::default, |(server, computer)| {
                     let end = if computer == "local" { String::new() } else { computer.to_owned() };
-                    (format!("localhost:{}", server.port), server.runtime, end)
+                    let of = self.servers.as_ref().and_then(|servers| servers.workspace(server));
+                    (format!("localhost:{}", server.port), of.map_or_else(|| server.runtime.to_owned(), |of| format!("{of} · {}", server.runtime)), end)
                 });
                 Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), ink: None, state: None }
             }

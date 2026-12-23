@@ -47,8 +47,11 @@ enum Done {
     /// `of` is the name of the Terminal's computer: another has one of the
     /// same number.
     Output { of: String, terminal: u32, words: String, choose: bool },
-    /// The address a server said, once.
-    Address { of: String, terminal: u32, url: String },
+    /// The address a server said, once, and whether its page opens.
+    Address { of: String, terminal: u32, url: String, opens: bool },
+    /// What a Terminal prints could not be read: its computer may only be
+    /// out of reach for now.
+    Unread { of: String, terminal: u32 },
     /// What a computer answered for the Edit Actions page; after a
     /// refusal, what it says now. `changes` where more than the list was
     /// asked for.
@@ -66,8 +69,10 @@ pub(super) struct Desk {
     /// The editor used last, by its id.
     favourite: Option<&'static str>,
     jobs: Vec<mpsc::Receiver<Done>>,
-    /// The failed action in front, as its bar says it (0.31).
+    /// The failed action in front, as its bar says it (0.31), and as the
+    /// line over what it printed does where a port was in use.
     pub(super) failure: super::failure_bar::Failure,
+    pub(super) port_line: super::port_line::PortLine,
     /// Runs this window started whose server's address it opens once said:
     /// by computer, workspace and action, until their Terminal is known.
     wanted: Vec<(String, String, String, Instant)>,
@@ -148,12 +153,15 @@ impl Viewer {
             }
             // With another computer in front it opens nothing: the action's
             // menu has it once its own is in front again.
-            Done::Address { of, terminal, url } => {
+            Done::Address { of, terminal, url, opens } => {
                 let here = of == self.connection.name();
                 self.desk.addresses.insert((of, terminal), url.clone());
-                if here {
+                if here && opens {
                     self.address_said(view, terminal, &url);
                 }
+            }
+            Done::Unread { of, terminal } => {
+                self.desk.watched.remove(&(of, terminal));
             }
             Done::Page { of, answer, now, changes } => {
                 if let Ok(body) = &answer
@@ -208,7 +216,7 @@ impl Viewer {
         favourite.or_else(|| fits.next())
     }
 
-    fn found_action(&self, workspace: &str, id: &str) -> Option<(Workspace, Action)> {
+    pub(super) fn found_action(&self, workspace: &str, id: &str) -> Option<(Workspace, Action)> {
         let bar = self.bar.as_ref()?;
         let ws = bar.projects.find(workspace)?;
         let action = bar.projects.actions.as_ref()?.get(&ws.root)?.by_id(id)?;
@@ -293,7 +301,7 @@ impl Viewer {
     }
 
     /// A Terminal of the computer in front, among those of every computer.
-    fn numbered(&self, terminal: u32) -> (String, u32) {
+    pub(super) fn numbered(&self, terminal: u32) -> (String, u32) {
         (self.connection.name().to_owned(), terminal)
     }
 
@@ -528,11 +536,10 @@ impl Viewer {
     }
 
     /// Starts to look for the address of each run this window started
-    /// that opens its address, once its Terminal is known.
+    /// that opens its address, once its Terminal is known; then for those of
+    /// the other runs of the workspace in front, whose button and menu say
+    /// them.
     fn watch_addresses(&mut self, view: View) {
-        if self.desk.wanted.is_empty() {
-            return;
-        }
         let now = Instant::now();
         let wanted = std::mem::take(&mut self.desk.wanted);
         for (of, workspace, id, since) in wanted {
@@ -553,30 +560,76 @@ impl Viewer {
                 self.desk.wanted.push((of, workspace, id, since));
                 continue;
             }
-            let route = self.connection.clone();
-            let (tx, rx) = mpsc::channel();
-            let waker = view.waker();
-            let spawned = std::thread::Builder::new().name("action-address".into()).spawn(move || {
-                let start = Instant::now();
-                let mut look = 0u32;
-                while start.elapsed() < LOOKS_FOR {
-                    std::thread::sleep(Duration::from_millis(if look < 20 { 500 } else { 1500 }));
-                    // Now and then the history too: a server that printed
-                    // much may have scrolled its address off.
-                    let Some(rows) = read_rows(&route, terminal, look % 6 == 5) else { return };
-                    let shown = rows.join("\n");
-                    if let Some(url) = crate::projects::actions::address(crate::projects::actions::after_command(&shown, &action.command)) {
-                        if tx.send(Done::Address { of, terminal, url }).is_ok() {
-                            waker.wake();
-                        }
-                        return;
-                    }
-                    look += 1;
-                }
+            self.look_for_address(view, terminal, &action, true);
+        }
+        let of = self.connection.name().to_owned();
+        let others: Vec<(u32, Action)> = self.bar.as_ref().filter(|_| !self.connection.stale() && !self.connection.disconnected()).and_then(|bar| {
+            let (ws, actions) = bar.front_actions()?;
+            let runs = actions.runnable().filter_map(|action| match bar.action_state(ws, &action.id) {
+                State::Running(terminal) => Some((terminal, action)),
+                _ => None,
             });
-            if spawned.is_ok() {
-                self.desk.jobs.push(rx);
+            Some(runs.filter(|(terminal, _)| !self.desk.watched.contains(&(of.clone(), *terminal))).map(|(terminal, action)| (terminal, action.clone())).collect())
+        }).unwrap_or_default();
+        for (terminal, action) in others {
+            self.desk.watched.insert((of.clone(), terminal));
+            self.look_for_address(view, terminal, &action, false);
+        }
+        self.tell_listening(view, &of);
+    }
+
+    /// Looks for the address in what a running action prints, on a thread
+    /// of its own. `opens` where its page opens as it is said: this window
+    /// started that one just now. Another may have said it long ago.
+    fn look_for_address(&mut self, view: View, terminal: u32, action: &Action, opens: bool) {
+        let (route, command) = (self.connection.clone(), action.command.clone());
+        let (tx, rx) = mpsc::channel();
+        let waker = view.waker();
+        let spawned = std::thread::Builder::new().name("action-address".into()).spawn(move || {
+            let start = Instant::now();
+            let mut look = 0u32;
+            while start.elapsed() < LOOKS_FOR {
+                let first = !opens && look == 0;
+                if !first {
+                    std::thread::sleep(Duration::from_millis(if look < 20 { 500 } else { 1500 }));
+                }
+                // Now and then the history too: a server that printed
+                // much may have scrolled its address off.
+                let Some(rows) = read_rows(&route, terminal, first || look % 6 == 5) else {
+                    std::thread::sleep(Duration::from_secs(2));
+                    if tx.send(Done::Unread { of: route.name().to_owned(), terminal }).is_ok() {
+                        waker.wake();
+                    }
+                    return;
+                };
+                let shown = rows.join("\n");
+                if let Some(url) = crate::projects::actions::address(crate::projects::actions::after_command(&shown, &command)) {
+                    if tx.send(Done::Address { of: route.name().to_owned(), terminal, url, opens }).is_ok() {
+                        waker.wake();
+                    }
+                    return;
+                }
+                look += 1;
             }
+        });
+        if spawned.is_ok() {
+            self.desk.jobs.push(rx);
+        }
+    }
+
+    /// Tells the button above the tabs the ports the servers of the
+    /// computer in front said, and forgets what Terminals said that are
+    /// gone: their numbers may come again.
+    fn tell_listening(&mut self, view: View, of: &str) {
+        let Some(bar) = self.bar.as_mut().filter(|bar| bar.projects.ready) else { return };
+        let gone = |(name, terminal): &(String, u32)| name == of && bar.terminal_facts(*terminal).is_none();
+        self.desk.watched.retain(|at| !gone(at));
+        self.desk.addresses.retain(|at, _| !gone(at));
+        self.desk.port_line.away.retain(|at| !gone(at));
+        let ports = self.desk.addresses.iter().filter(|((name, _), _)| name == of).filter_map(|((_, terminal), url)| Some((*terminal, crate::projects::actions::port(url)?))).collect();
+        if bar.set_listening(ports) {
+            self.place();
+            view.request_frame();
         }
     }
 

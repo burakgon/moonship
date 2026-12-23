@@ -10,7 +10,7 @@ const COMMAND: usize = 1 << 20;
 
 /// A key as a keyboard sends it, down and up: its code, what is held, and
 /// what it types alone.
-fn key(app: &mut App, code: u16, held: usize, alone: &str) {
+pub(super) fn key(app: &mut App, code: u16, held: usize, alone: &str) {
     let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
     let (typed, shifted) = (hex(alone), hex(&alone.to_uppercase()));
     for kind in ["down", "up"] {

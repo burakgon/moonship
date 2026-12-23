@@ -1,7 +1,8 @@
 //! The two quiet controls at the end of the strip: the project's action
 //! used last, with a caret for the others, and Open In, with the editor
 //! used last and a caret for the rest. Each says its name; the action's
-//! has a mark only for how it stands: running, failed or done. Where their
+//! has a mark only for how it stands: running, failed or done, and the port
+//! its server said it listens on. Where their
 //! names would leave the tabs too little room, both fold into one "…" with
 //! both menus, which still tells how the action stands. They fold before
 //! Chat | Terminal goes.
@@ -41,11 +42,29 @@ impl Bar {
         Some((action, self.action_state(ws, &action.id)))
     }
 
+    /// The port the server of a running action said it listens on.
+    fn listens(&self, state: State) -> Option<u16> {
+        match state {
+            State::Running(terminal) => self.listening.get(&terminal).copied(),
+            _ => None,
+        }
+    }
+
+    /// Tells the ports that servers said, by their Terminals: whether that
+    /// changes what the button says, which is then to be placed anew.
+    pub fn set_listening(&mut self, ports: HashMap<u32, u16>) -> bool {
+        let changed = self.listening != ports;
+        self.listening = ports;
+        self.measured &= !changed;
+        changed
+    }
+
     /// The texts the controls are measured by.
     pub(super) fn action_texts(&self) -> Vec<(Style, String)> {
         let mut texts = vec![(STYLE, ADD.to_owned())];
         if let Some((_, actions)) = self.front_actions() {
-            texts.extend(actions.list.iter().flat_map(|a| [(STYLE, a.name.clone()), (STYLE, format!("{} running", a.name)), (STYLE, format!("{} failed", a.name))]));
+            texts.extend(actions.list.iter().flat_map(|a| [(STYLE, a.name.clone()), (STYLE, format!("{} running", a.name)), (STYLE, at_port(a, ANY)), (STYLE, format!("{} failed", a.name))]));
+            texts.extend(self.button_action().and_then(|(a, state)| Some((STYLE, at_port(a, self.listens(state)?)))));
         }
         texts.extend(self.editor.map(|name| (STYLE, format!("Open in {name}"))));
         texts
@@ -55,7 +74,7 @@ impl Bar {
     /// stands, or "Add Action…"; "Open in" the editor used last. None where
     /// there is none.
     fn shown_actions(&self) -> (Option<String>, Option<String>) {
-        let action = self.front_actions().map(|_| self.button_action().map_or_else(|| ADD.to_owned(), |(action, state)| run_name(action, state)));
+        let action = self.front_actions().map(|_| self.button_action().map_or_else(|| ADD.to_owned(), |(action, state)| run_name(action, state, self.listens(state))));
         (action, self.editor.map(|name| format!("Open in {name}")))
     }
 
@@ -65,13 +84,13 @@ impl Bar {
         self.px(PAD + if marked { MARK } else { 0. }) + self.wide(STYLE, name) + self.px(4.)
     }
 
-    /// The widest the action's button gets: running or failed, with its
-    /// mark, or waiting, without one.
+    /// The widest the action's button gets: running, at a port or failed,
+    /// with its mark, or waiting, without one.
     fn run_widest(&self) -> i32 {
         match self.button_action() {
             Some((action, _)) => {
                 let marked = |words: String| self.named_wide(&words, true);
-                self.named_wide(&action.name, false).max(marked(format!("{} running", action.name))).max(marked(format!("{} failed", action.name)))
+                self.named_wide(&action.name, false).max(marked(format!("{} running", action.name))).max(marked(at_port(action, ANY))).max(marked(format!("{} failed", action.name)))
             }
             None => self.named_wide(ADD, false),
         }
@@ -131,10 +150,12 @@ impl Bar {
         self.place_of(Button::Folded).and_then(|_| self.page_alone())
     }
 
-    /// The mark before the action's name: how it stands, where it runs,
-    /// failed or did its work; none while it waits to be run.
+    /// The mark before the action's name: how it stands, where it runs, its
+    /// server is up, it failed or did its work; none while it waits to be
+    /// run.
     fn run_mark(&self) -> Option<(Icon, usize)> {
         match self.button_action()?.1 {
+            state if self.listens(state).is_some() => Some((Icon::Play, 3)),
             State::Running(_) => Some((Icon::Spinner(self.spin), 1)),
             State::Failed(..) => Some((Icon::Problem, 4)),
             State::Done(_) => Some((Icon::Complete, 3)),
@@ -149,9 +170,9 @@ impl Bar {
         self.lay_out_main();
     }
 
-    /// Whether a running action's arc turns.
+    /// Whether a running action's arc turns: until its server is up.
     pub(super) fn actions_turn(&self) -> bool {
-        self.tabs.actions.iter().any(|(button, _)| matches!(button, Button::Run | Button::Folded)) && self.button_action().is_some_and(|(_, state)| state.running())
+        self.tabs.actions.iter().any(|(button, _)| matches!(button, Button::Run | Button::Folded)) && self.button_action().is_some_and(|(_, state)| state.running() && self.listens(state).is_none())
     }
 
     /// One of them, with its caret drawn as one control: a face where the
@@ -176,7 +197,7 @@ impl Bar {
             }
             Button::Run => {
                 let (name, state) = match self.button_action() {
-                    Some((action, state)) => (run_name(action, state), state),
+                    Some((action, state)) => (run_name(action, state, self.listens(state)), state),
                     // "Add Action…" promises no run: no mark.
                     None => (ADD.to_owned(), State::Idle),
                 };
@@ -190,8 +211,7 @@ impl Bar {
             }
             Button::Folded => {
                 let (icon, tone) = match self.button_action().map(|(_, state)| state) {
-                    Some(State::Running(_)) => (Icon::Spinner(self.spin), Some(c.status[1])),
-                    Some(State::Failed(..)) => (Icon::Problem, Some(c.status[4])),
+                    Some(State::Running(_) | State::Failed(..)) => self.run_mark().map_or((Icon::More, None), |(icon, tone)| (icon, Some(c.status[tone]))),
                     _ => (Icon::More, None),
                 };
                 p.sized(r, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, tone.unwrap_or(ink));
@@ -211,12 +231,20 @@ impl Bar {
     pub(super) fn action_words(&self, button: Button) -> String {
         match button {
             Button::Run => match self.button_action() {
-                Some((action, state)) => format!(" {} {}", action.name, state.words()),
+                Some((action, state)) => format!(" {} {}{}", action.name, state.words(), self.listens(state).map(|port| format!(" {port}")).unwrap_or_default()),
                 None => format!(" {ADD}"),
             },
             Button::OpenIn => self.editor.map(|name| format!(" {name}")).unwrap_or_default(),
-            Button::Folded => self.button_action().map(|(action, state)| format!(" {} {}", action.name, state.words())).unwrap_or_default(),
+            Button::Folded => self.button_action().map(|(action, state)| format!(" {} {}{}", action.name, state.words(), self.listens(state).map(|port| format!(" {port}")).unwrap_or_default())).unwrap_or_default(),
             _ => String::new(),
+        }
+    }
+
+    /// "Dev is running", and on what port once its server said it.
+    fn runs_at(&self, action: &Action, state: State) -> String {
+        match self.listens(state) {
+            Some(port) => format!("{} is running on port {port}", action.name),
+            None => format!("{} is running", action.name),
         }
     }
 
@@ -225,7 +253,7 @@ impl Bar {
         use crate::app::{menus::Command, shortcuts::hint};
         match button {
             Button::Run => Some(match self.button_action() {
-                Some((action, State::Running(_))) => format!("{} is running: press to see it, restart or stop it", action.name),
+                Some((action, state @ State::Running(_))) => format!("{}: press to see it, restart or stop it", self.runs_at(action, state)),
                 Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}): press to run it again", action.name),
                 Some((action, _)) => hint(&format!("Run {}", action.name), Command::RunAction),
                 None => "Add the commands this project runs: dev, test, lint, build".into(),
@@ -236,7 +264,7 @@ impl Bar {
             Button::Folded => {
                 let holds = if self.page_folded().is_some() { "This page, actions and Open In" } else { "Actions and Open In" };
                 Some(match self.button_action() {
-                    Some((action, State::Running(_))) => format!("{} is running · {holds}", action.name),
+                    Some((action, state @ State::Running(_))) => format!("{} · {holds}", self.runs_at(action, state)),
                     Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · {holds}", action.name),
                     Some((action, _)) => format!("{} · {holds}", hint(&format!("Run {}", action.name), Command::RunAction)),
                     None => holds.into(),
@@ -250,12 +278,21 @@ impl Bar {
 /// What the button says while the project has no action.
 pub(super) const ADD: &str = "Add Action…";
 
+/// A port as wide as any.
+const ANY: u16 = 20000;
+
+/// "Dev · 21340": an action whose server listens there.
+fn at_port(action: &Action, port: u16) -> String {
+    format!("{} · {port}", action.name)
+}
+
 /// What the Run button says as its action stands: its name, and that it
-/// runs or failed (0.31).
-fn run_name(action: &Action, state: State) -> String {
-    match state {
-        State::Running(_) => format!("{} running", action.name),
-        State::Failed(..) => format!("{} failed", action.name),
+/// runs, where its server listens, or that it failed (0.31).
+fn run_name(action: &Action, state: State, listens: Option<u16>) -> String {
+    match (state, listens) {
+        (State::Running(_), Some(port)) => at_port(action, port),
+        (State::Running(_), None) => format!("{} running", action.name),
+        (State::Failed(..), _) => format!("{} failed", action.name),
         _ => action.name.clone(),
     }
 }

@@ -195,6 +195,9 @@ pub struct Told {
     /// computer keeps neither (before 0.31).
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
+    /// Each of its workspaces has ports of its own: none where its computer
+    /// is an earlier one that gives none.
+    pub ports: Option<bool>,
 }
 
 /// What a project is on disk, as its computer reads it.
@@ -935,8 +938,9 @@ impl ProjectsPage {
                         if self.refused.as_ref().is_some_and(|(refused, _)| *refused == key) {
                             self.refused = None;
                         }
-                        // Pinned or archived: every list is read again.
-                        self.relist |= key == "pinned" || key == "archived";
+                        // Pinned or archived, or its workspaces have ports
+                        // or none: every list is read again.
+                        self.relist |= matches!(key.as_str(), "pinned" | "archived" | "ports");
                         self.saved = Some((key, Instant::now()));
                         let waker = waker.clone();
                         let _ = std::thread::Builder::new().name("projects-saved".into()).spawn(move || {
@@ -1575,6 +1579,11 @@ impl ProjectsPage {
                 let on = if key == "cleanup-merged" { told.merged.unwrap_or(all.merged()) } else { told.auto.unwrap_or(all.auto()) };
                 self.change(Some(root), key, vec![on_off(!on)], key.into(), waker);
             }
+            "ports" => {
+                let Some(root) = self.root().map(str::to_owned) else { return };
+                let Some(on) = section.told.get(&root).and_then(|told| told.ports) else { return };
+                self.change(Some(root), key, vec![on_off(!on)], key.into(), waker);
+            }
             "add:by-owner" => self.adding.by_owner = Some(!self.adding.by_owner.unwrap_or(all.by_owner)),
             "add:github" => self.adding.github = !self.adding.github,
             _ => {}
@@ -1903,6 +1912,7 @@ fn read_told(body: &str) -> Option<(Told, All)> {
         hides: flag(body, &value, "hides") == Some(true),
         pinned: flag(body, &value, "pinned"),
         archived: flag(body, &value, "archived"),
+        ports: flag(body, &value, "ports"),
     };
     Some((told, all))
 }

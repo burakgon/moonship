@@ -2,28 +2,73 @@
 //! of its tests failed where its output says so, its exit code; then
 //! "Ask Claude Code to Fix It" with a caret for the other agents, and "Run
 //! again" in the same tab. It stands while the action's Terminal is the
-//! one in front and the action's last run there failed.
+//! one in front and the action's last run there failed, but where a line
+//! over the output says that its port is in use.
 use super::*;
 use crate::app::actions::{Action, State};
 use crate::app::card::{Paint, tint};
 use crate::app::icons::Icon;
 use crate::app::projects::Workspace;
 use crate::app::look::{self as the, State as Face};
+use super::port_line::Taken;
 
 /// How high the bar is, in points.
 const HIGH: f64 = 40.;
 
-/// What the bar knows of the failure in front: its Terminal, and how many
-/// tests failed of how many, once its output was read.
+/// What the bar knows of the failure in front: its Terminal, by its
+/// computer, and what its output says, once that was read.
 #[derive(Default)]
 pub(super) struct Failure {
-    terminal: u32,
-    counted: Option<(u32, u32)>,
-    reading: Option<mpsc::Receiver<Option<(u32, u32)>>>,
+    pub(super) of: (String, u32),
+    read: Option<Read>,
+    reading: Option<mpsc::Receiver<Read>>,
     /// Where the pointer rests on the bar.
     over: Option<(f64, f64)>,
     /// The button a press began on.
     pressed: Option<Part>,
+}
+
+/// What the output of a failed action says.
+struct Read {
+    /// How many tests failed of how many.
+    counted: Option<(u32, u32)>,
+    /// That a port was in use: who has it is still asked.
+    asks: bool,
+    taken: Option<Taken>,
+}
+
+impl Failure {
+    /// Whether the bar waits until it is known if a line over the output
+    /// says what helps.
+    fn waits(&self) -> bool {
+        self.reading.is_some() && self.read.as_ref().is_none_or(|read| read.asks)
+    }
+
+    fn counted(&self) -> Option<(u32, u32)> {
+        self.read.as_ref()?.counted
+    }
+
+    /// The port it could not have, and who has it.
+    pub(super) fn taken(&self) -> Option<&Taken> {
+        self.read.as_ref()?.taken.as_ref()
+    }
+
+    /// Takes in what the thread that reads the output has found: whether
+    /// there was something new.
+    fn hears(&mut self) -> bool {
+        let Some(rx) = &self.reading else { return false };
+        let ended = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => true,
+            Ok(read) => !self.read.insert(read).asks,
+        };
+        if ended {
+            self.reading = None;
+        } else {
+            self.hears();
+        }
+        true
+    }
 }
 
 /// What can be pressed on the bar.
@@ -61,7 +106,20 @@ impl Viewer {
         })
     }
 
+    /// The workspace and the action whose last run, in Terminal `id`,
+    /// failed.
+    pub(super) fn failed_run(&self, id: u32) -> Option<(Workspace, Action)> {
+        let bar = self.bar.as_ref()?;
+        let ws = bar.projects.workspace(id)?;
+        let failed = |action: &&Action| matches!(bar.action_state(ws, &action.id), State::Failed(terminal, _) if terminal == id);
+        let action = bar.projects.actions.as_ref()?.get(&ws.root)?.list.iter().find(failed)?;
+        Some((ws.clone(), action.clone()))
+    }
+
     fn failure_placed(&self, action: &Action) -> Option<Placed> {
+        if self.desk.failure.waits() || self.port_line_stands() {
+            return None;
+        }
         let pane = self.panes.get(self.focused)?;
         let scale = self.glyphs.scale;
         let p = |n: f64| (n * scale).round() as i32;
@@ -91,25 +149,25 @@ impl Viewer {
         format!("Ask {} to Fix It", self.agent_here().unwrap_or_else(|| "the Agent".into()))
     }
 
-    /// Reads how many tests failed once for each failure in front.
-    fn count_failure(&mut self, view: View, terminal: u32) {
-        let failure = &mut self.desk.failure;
-        if failure.terminal == terminal && (failure.counted.is_some() || failure.reading.is_some()) {
-            if let Some(rx) = &failure.reading
-                && let Ok(counted) = rx.try_recv()
-            {
-                failure.counted = counted.or(Some((0, 0)));
-                failure.reading = None;
-                view.request_frame();
-            }
+    /// Reads the output once for each failure in front: how many tests
+    /// failed, and whether a port was in use, and who has it.
+    fn read_output(&mut self, view: View, workspace: String, command: String, terminal: u32) {
+        let of = self.numbered(terminal);
+        if self.desk.failure.of == of {
             return;
         }
-        *failure = Failure { terminal, ..Failure::default() };
+        self.desk.failure = Failure { of, ..Failure::default() };
         let (tx, rx) = mpsc::channel();
         let (route, waker) = (self.connection.clone(), view.waker());
-        let spawned = std::thread::Builder::new().name("failure-count".into()).spawn(move || {
-            let counted = super::actions::read_rows(&route, terminal, true).and_then(|rows| tests_failed(&rows));
-            if tx.send(counted).is_ok() {
+        let spawned = std::thread::Builder::new().name("failure-output".into()).spawn(move || {
+            let rows = super::actions::read_rows(&route, terminal, true).unwrap_or_default();
+            let counted = tests_failed(&rows);
+            let named = crate::projects::actions::in_use(crate::projects::actions::after_command(&rows.join("\n"), &command));
+            let _ = tx.send(Read { counted, asks: named.is_some(), taken: None });
+            waker.wake();
+            if let Some(named) = named {
+                let taken = Taken::ask(&route, &workspace, &named, terminal);
+                let _ = tx.send(Read { counted, asks: false, taken });
                 waker.wake();
             }
         });
@@ -119,6 +177,7 @@ impl Viewer {
     }
 
     pub(super) fn draw_failure_bar(&self, over: &mut Vec<Mark<'_>>) {
+        self.draw_port_line(over);
         let Some((_, action, _, code)) = self.failed_in_front() else { return };
         let Some(at) = self.failure_placed(&action) else { return };
         let theme = &self.theme;
@@ -131,7 +190,7 @@ impl Viewer {
         let title = format!("{} failed", action.name);
         let title_w = (Style::Heading.wide(&title) * p.scale).ceil() as i32;
         p.text(Rect { x, width: title_w + p.px(4.), ..at.bar }, &title, Style::Heading, Align::Start, bad);
-        let said = match self.desk.failure.counted.filter(|(_, all)| *all > 0) {
+        let said = match self.desk.failure.counted().filter(|(_, all)| *all > 0) {
             Some((failed, all)) => format!("{failed} of {all} · exit {code}"),
             None => format!("exit {code}"),
         };
@@ -149,14 +208,21 @@ impl Viewer {
     /// let go over the bar are the Terminal's. What stands over the bar has
     /// the event before it.
     pub(super) fn failure_bar_input(&mut self, view: View, event: &Event) -> bool {
-        if matches!(event, Event::Frame | Event::Wake)
-            && let Some((_, _, terminal, _)) = self.failed_in_front()
-        {
-            self.count_failure(view, terminal);
+        if matches!(event, Event::Frame | Event::Wake) {
+            if let Some((ws, action, terminal, _)) = self.failed_in_front() {
+                self.read_output(view, ws.id, action.command, terminal);
+            }
+            if self.desk.failure.hears() {
+                view.request_frame();
+            }
+            self.tend_port_line(view);
         }
         let Event::Mouse(m) = event else { return false };
         if self.pressed.is_some() || self.held.is_some() {
             return false;
+        }
+        if self.port_line_input(view, m) {
+            return true;
         }
         let Some((ws, action, _, _)) = self.failed_in_front() else { return false };
         let Some(at) = self.failure_placed(&action) else { return false };
@@ -191,9 +257,10 @@ impl Viewer {
 
     /// The bar in the window's scene.
     pub(super) fn describe_failure_bar(&self) -> String {
-        let Some((_, action, _, code)) = self.failed_in_front() else { return String::new() };
-        let Some(at) = self.failure_placed(&action) else { return String::new() };
-        let counted = self.desk.failure.counted.filter(|(_, all)| *all > 0).map_or_else(String::new, |(f, a)| format!(" {f} of {a}"));
+        let line = self.describe_port_line();
+        let Some((_, action, _, code)) = self.failed_in_front() else { return line };
+        let Some(at) = self.failure_placed(&action) else { return line };
+        let counted = self.desk.failure.counted().filter(|(_, all)| *all > 0).map_or_else(String::new, |(f, a)| format!(" {f} of {a}"));
         format!(
             "failure-bar {} {} failed{counted} exit {code}\nfailure-button ask {} {}\nfailure-button others {}\nfailure-button again {} Run again\n",
             at.bar,

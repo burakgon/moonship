@@ -85,11 +85,7 @@ impl Viewer {
 
     /// A page has its place: its title, and in front if it comes there.
     pub(super) fn page_placed(&mut self, view: View, number: u32, key: u32, front: bool) {
-        if let Ok(title) = self.browser(view, &format!("title {number}"))
-            && let Some(bar) = &mut self.bar
-        {
-            bar.browsers.set_title(number, &title);
-        }
+        self.read_title(view, number);
         self.ask_page_state(view, number);
         if front {
             self.comes_in_front(view, key);
@@ -97,6 +93,17 @@ impl Viewer {
             self.place();
         }
         view.request_frame();
+    }
+
+    /// Takes in what a page is called, and the port of the development
+    /// server it is of, which tells the pages of two workspaces apart.
+    pub(super) fn read_title(&mut self, view: View, number: u32) {
+        let Ok(title) = self.browser(view, &format!("title {number}")) else { return };
+        let address = self.browser(view, &format!("address {number}")).unwrap_or_default();
+        let port = self.server_port(&address);
+        if let Some(bar) = &mut self.bar {
+            bar.browsers.set_title(number, &title, port);
+        }
     }
 
     /// A page, or what was beside one, comes in front without a press: while
@@ -133,10 +140,8 @@ impl Viewer {
                 self.place_page(view, number, opener, opening);
             }
             told::TITLE => {
-                if let Ok(title) = self.browser(view, &format!("title {number}"))
-                    && let Some(bar) = &mut self.bar
-                {
-                    bar.browsers.set_title(number, &title);
+                self.read_title(view, number);
+                if let Some(bar) = &mut self.bar {
                     bar.lay_out(self.size, self.glyphs.scale);
                     view.request_frame();
                 }
@@ -570,6 +575,7 @@ impl StandIn {
                 None => String::new(),
             },
             ["title", n] => self.page(n).map(|page| page.title.clone()).unwrap_or_default(),
+            ["address", n] => self.page(n).map(|page| page.address.clone()).unwrap_or_default(),
             ["origin", n] => self.page(n).map(|page| page.origin.clone()).unwrap_or_default(),
             ["activity", n] => self.page(n).map(|page| {
                 let ids: Vec<_> = page.agents.iter().map(u32::to_string).collect();

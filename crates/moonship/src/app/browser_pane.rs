@@ -40,6 +40,9 @@ struct Page {
     side: Option<Side>,
     share: f64,
     title: String,
+    /// The port of the development server it is of, which its title ends
+    /// with.
+    port: Option<u16>,
     /// The Terminals of agents working with it now.
     agents: Vec<u32>,
     recording: bool,
@@ -266,6 +269,7 @@ impl Browsers {
             side: None,
             share: 0.5,
             title: "New Page".into(),
+            port: None,
             agents: Vec::new(),
             recording: false,
             used: 0,
@@ -419,9 +423,20 @@ impl Browsers {
         self.by_key(key).map(|p| p.title.as_str())
     }
 
-    pub fn set_title(&mut self, number: u32, title: &str) {
+    /// The port a page's title ends with.
+    pub fn port(&self, key: u32) -> Option<u16> {
+        self.by_key(key)?.port
+    }
+
+    /// A page's title: of a development server it says the port too, unless
+    /// it does so itself, as one that goes by its address.
+    pub fn set_title(&mut self, number: u32, title: &str, port: Option<u16>) {
         if let Some(page) = self.get_mut(number) {
             page.title = clean(title);
+            page.port = port.filter(|port| !page.title.split(|c: char| !c.is_ascii_digit()).any(|said| said.parse() == Ok(*port)));
+            if let Some(port) = page.port {
+                page.title.push_str(&format!(" · {port}"));
+            }
         }
     }
 
@@ -746,10 +761,29 @@ mod tests {
         // Told again, it stays where it is.
         assert_eq!(browsers.open(700, 9, None, Dock::Beside(9), |_| false), key);
         assert_eq!(browsers.host(key), None);
-        browsers.set_title(700, "\u{202e}\nDocs\t");
+        browsers.set_title(700, "\u{202e}\nDocs\t", None);
         assert_eq!(browsers.title(key), Some("Docs"));
-        browsers.set_title(700, "  ");
+        browsers.set_title(700, "  ", None);
         assert_eq!(browsers.title(key), Some("New Page"));
+    }
+
+    /// The pages of two workspaces of one project have the same title: the
+    /// port each is served at tells them apart.
+    #[test]
+    fn a_page_of_a_development_server_says_its_port_once() {
+        let mut browsers = pages(&[700]);
+        let key = browsers.key(700).unwrap();
+        for (title, port, says, ends) in [
+            ("orbit", Some(21340), "orbit · 21340", Some(21340)),
+            ("  ", Some(21340), "New Page · 21340", Some(21340)),
+            ("localhost:21340", Some(21340), "localhost:21340", None),
+            ("Port 21340 is up", Some(21340), "Port 21340 is up", None),
+            ("Room 121340", Some(21340), "Room 121340 · 21340", Some(21340)),
+            ("Docs", None, "Docs", None),
+        ] {
+            browsers.set_title(700, title, port);
+            assert_eq!((browsers.title(key), browsers.port(key)), (Some(says), ends), "{title}");
+        }
     }
 
     #[test]

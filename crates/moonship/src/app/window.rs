@@ -24,6 +24,7 @@ mod given;
 mod new_work;
 mod dropping;
 mod failure_bar;
+mod port_line;
 mod find_card;
 mod finding;
 mod agent_picker;

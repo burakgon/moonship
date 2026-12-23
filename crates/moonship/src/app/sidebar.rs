@@ -427,20 +427,22 @@ impl std::fmt::Display for Rect {
 }
 
 /// A Terminal the Main area shows: the line over it, where it is one of
-/// several, and the room for its cells.
+/// several, the one under that where it is noticed, and the room for its
+/// cells.
 #[derive(Debug, Clone, Copy)]
 pub struct Shown {
     pub id: u32,
     pub header: Rect,
+    pub notice: Rect,
     pub room: Rect,
     /// All of its part of the Main area.
     pub(super) part: Rect,
 }
 
 impl Shown {
-    /// Its part of the Main area under the line over it.
+    /// Its part of the Main area under the lines over it.
     pub(super) fn under_line(&self) -> Rect {
-        let line = self.header.height;
+        let line = self.header.height + self.notice.height;
         Rect { y: self.part.y + line, height: self.part.height - line, ..self.part }
     }
 }
@@ -560,6 +562,11 @@ pub struct Bar {
     pointer: Option<(f64, f64)>,
     /// The step of its turn a working Agent's arc is drawn at.
     spin: u8,
+    /// The ports the servers of running actions said they listen on, by
+    /// their Terminals.
+    listening: HashMap<u32, u16>,
+    /// The Terminal over whose cells a line says that a port is in use.
+    noticed: Option<u32>,
     /// The user's home folder, as the system finds it: through any link on
     /// the way, as a program's folder is told.
     home: String,
@@ -656,6 +663,8 @@ impl Bar {
             drag: None,
             pointer: None,
             spin: 0,
+            listening: HashMap::new(),
+            noticed: None,
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             covered: Cell::new(false),
@@ -1809,6 +1818,13 @@ impl Bar {
         &self.shown
     }
 
+    /// Keeps room for a line over the cells of a Terminal, where it is more
+    /// than three such lines high, or for none: whether that is another than
+    /// before.
+    pub fn line_over(&mut self, id: Option<u32>) -> bool {
+        std::mem::replace(&mut self.noticed, id) != id
+    }
+
     /// The Panes of the tab that holds one of them, in their order.
     pub fn split_of(&self, id: u32) -> Vec<u32> {
         self.groups().into_iter().find(|(_, ids)| ids.contains(&id)).map(|(_, ids)| ids).unwrap_or_default()
@@ -1931,15 +1947,19 @@ impl Bar {
             .into_iter()
             .map(|(id, rect)| {
                 let header = Rect { height: if several { px(size::HEADER).min(rect.height) } else { 0 }, ..rect };
+                let under = rect.y + header.height;
+                let line = px(super::page::NOTICE);
+                let line = if self.noticed == Some(id) && rect.height - header.height > 3 * line { line } else { 0 };
+                let notice = Rect { y: under, height: line, ..rect };
                 let top = px(if several { 8.0 } else { size::MAIN_TOP });
-                let (x, y) = (rect.x + px(size::MAIN_X), rect.y + header.height + top);
+                let (x, y) = (rect.x + px(size::MAIN_X), under + line + top);
                 let room = Rect {
                     x,
                     y,
                     width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1),
                     height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1),
                 };
-                Shown { id, header, room, part: rect }
+                Shown { id, header, notice, room, part: rect }
             })
             .collect();
         self.dividers = dividers;
@@ -2491,12 +2511,11 @@ impl Bar {
         let x = line.x + self.px(32.);
         let end = self.draw_page_marks(key, line, more.x - self.px(4.), theme, marks).min(more.x - self.px(6.));
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
-        let mut p = Paint { marks, scale: self.scale };
-        let title = self.name(key);
         let who = self.page_agents(key);
-        let wide = self.wide(Style::Helper, &title);
-        p.text(Rect { x, width: (end - x).min(wide + 1), ..line }, &title, Style::Helper, Align::Start, ink);
+        let wide = self.wide(Style::Helper, &self.name(key));
+        self.draw_page_title(key, Rect { x, width: (end - x).min(wide + 1), ..line }, Style::Helper, ink, marks);
         if !who.is_empty() && x + wide + self.px(6.) < end {
+            let mut p = Paint { marks, scale: self.scale };
             let at = x + wide + self.px(6.);
             p.text(Rect { x: at, width: end - at, ..line }, &who, Style::Helper, Align::Start, theme.chrome.tertiary);
         }
@@ -2794,7 +2813,7 @@ mod tests {
         let mut bar = window(&[1, 2], size);
         let (key, front) = bar.open_page(700, 1, Opening::Tab);
         assert!(front);
-        bar.browsers.set_title(700, "Orbit · Flight control");
+        bar.browsers.set_title(700, "Orbit · Flight control", None);
         bar.lay_out(size, 1.0);
         (bar, key)
     }
@@ -3044,7 +3063,7 @@ mod tests {
         changed(&bar, "its checks");
         bar.open_page(700, 1, Opening::Tab);
         changed(&bar, "a page");
-        bar.browsers.set_title(700, "Docs");
+        bar.browsers.set_title(700, "Docs", None);
         changed(&bar, "a page's title");
         bar.leaving.insert("orbit".into());
         changed(&bar, "a workspace on its way out");

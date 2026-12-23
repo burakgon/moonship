@@ -1970,6 +1970,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     actionResult = page ? tabName(page) : "New Page";
     return actionResult.c_str();
   }
+  if (op == "address") {
+    actionResult = page ? page->address : "";
+    return actionResult.c_str();
+  }
   if (op == "origin") {
     actionResult = page ? page->origin : "";
     return actionResult.c_str();

@@ -52,7 +52,7 @@ pub(super) fn git_in(folder: &Path, home: &Path, args: &[&str]) -> String {
 
 /// A repository with three files and a shell in it, and somebody who can
 /// commit.
-fn repository(host: &Client, name: &str) -> PathBuf {
+pub(super) fn repository(host: &Client, name: &str) -> PathBuf {
     let folder = host.0.join(name);
     std::fs::create_dir_all(folder.join("src")).unwrap();
     std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();

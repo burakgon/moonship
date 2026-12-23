@@ -61,6 +61,8 @@ mod opening;
 mod over_settings;
 #[path = "pages.rs"]
 mod pages;
+#[path = "ports.rs"]
+mod ports;
 #[path = "page_keys.rs"]
 mod page_keys;
 #[path = "parity.rs"]

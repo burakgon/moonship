@@ -126,6 +126,7 @@ struct Directory {
     last_start: Option<super::new_tab::LastStart>,
     actions: Option<HashMap<String, super::actions::Actions>>,
     pulls: bool,
+    ports: Option<HashMap<String, u16>>,
     marks: HashMap<String, Mark>,
     missing: HashSet<String>,
     pinned: HashSet<String>,
@@ -365,6 +366,7 @@ fn decode(body: &str) -> Option<Directory> {
         actions: says("actions").then(|| list.iter().filter_map(|v| super::actions::of_row(body, v)).collect()),
         // Since 0.29: its workspaces' pull requests, and a writer.
         pulls: says("pullRequests"),
+        ports: says("ports").then(|| list.iter().filter_map(|v| Some((text(v, "folder")?, u16::try_from(number(body, v.get("port")?)?).ok()?))).collect()),
         agents,
         marks,
         missing,
@@ -465,6 +467,10 @@ pub struct Projects {
     /// The computer shows its workspaces' pull requests, and has an agent
     /// write a commit message or a pull request: since 0.29.
     pub pulls: bool,
+    /// The first of the ten ports of each workspace with a folder of its
+    /// own, by that folder: none from an earlier computer, which gives no
+    /// ports.
+    pub ports: Option<HashMap<String, u16>>,
     /// The computer opens temp projects, and lists them.
     pub temps: bool,
     by_terminal: HashMap<u32, usize>,
@@ -617,6 +623,13 @@ impl Projects {
     /// from holds these, and never a temp project.
     pub fn saved(&self) -> impl Iterator<Item = &Workspace> {
         self.workspaces.iter().filter(|ws| !ws.temp)
+    }
+
+    /// The first of the ten ports of each workspace that has them, and what
+    /// it is called: of those that share a folder the one it belongs to.
+    pub fn tens(&self) -> Vec<(u16, String)> {
+        let Some(ports) = &self.ports else { return vec![] };
+        self.saved().filter(|ws| ws.own).filter_map(|ws| Some((*ports.get(&ws.folder)?, ws.name.clone()))).collect()
     }
 
     /// Each project once, in the order of the list. A temp project is none.
@@ -811,6 +824,7 @@ impl Projects {
         self.profiles = rows.profiles;
         self.versions = rows.versions;
         self.pulls = rows.pulls;
+        self.ports = rows.ports;
         self.temps = rows.temps;
         self.last_start = rows.last_start;
         self.actions = rows.actions;

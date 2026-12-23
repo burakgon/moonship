@@ -517,10 +517,10 @@ impl Bar {
             };
             let who = self.page_agents(key);
             let wide = if who.is_empty() { end - x } else { self.wide(Style::Tab, &title).min(end - x) + 1 };
-            let mut p = Paint { marks, scale: self.scale };
-            p.text(Rect { x, width: wide, ..r }, &title, Style::Tab, Align::Start, ink);
+            self.draw_page_title(key, Rect { x, width: wide, ..r }, Style::Tab, ink, marks);
             let at = x + wide + self.px(5.);
             if !who.is_empty() && at < end {
+                let mut p = Paint { marks, scale: self.scale };
                 p.text(Rect { x: at, width: end - at, ..r }, &who, Style::Tab, Align::Start, theme.chrome.tertiary);
             }
             return;

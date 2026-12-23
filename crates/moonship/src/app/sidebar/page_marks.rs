@@ -226,6 +226,26 @@ impl Bar {
         }
     }
 
+    /// Draws what a page is called: where `r` has no room for all of it, its
+    /// title is cut and the port of its server stays.
+    pub(super) fn draw_page_title(&self, key: u32, r: Rect, style: Style, ink: Rgb, marks: &mut Vec<Mark<'_>>) {
+        let title = self.name(key);
+        let mut p = Paint { marks, scale: self.scale };
+        let wide = |words: &str| (style.wide(words) * self.scale).ceil() as i32;
+        if let Some(port) = self.browsers.port(key).map(|port| format!(" · {port}"))
+            && wide(&title) > r.width
+            && let Some(name) = title.strip_suffix(&port)
+        {
+            let name = crate::app::page::cut(style, name, r.width - wide(&port), self.scale);
+            if !name.is_empty() {
+                let at = wide(&name);
+                p.text(Rect { width: at + 1, ..r }, &name, style, Align::Start, ink);
+                return p.text(Rect { x: r.x + at, width: r.width - at, ..r }, &port, style, Align::Start, ink);
+            }
+        }
+        p.text(r, &title, style, Align::Start, ink);
+    }
+
     /// The pages with tabs of their own, and their tabs.
     fn page_tabs(&self) -> Vec<(u32, Rect)> {
         self.browsers.keys().filter(|&key| self.browsers.host(key).is_none()).filter_map(|key| Some((key, self.tab_rect(key)?))).collect()

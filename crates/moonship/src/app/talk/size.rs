@@ -98,7 +98,7 @@ mod tests {
         let part = Rect { x: 0, y: 0, width: width * 2, height: 1600 };
         let header = Rect { height: if line { 56 } else { 0 }, ..part };
         let (scale, _size) = grown(2.);
-        Frame::of(&Shown { id: 1, header, room: part, part }, (2., scale), |_, _| 100., |_| 0.)
+        Frame::of(&Shown { id: 1, header, notice: Rect::default(), room: part, part }, (2., scale), |_, _| 100., |_| 0.)
     }
 
     #[test]

@@ -1863,6 +1863,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     actionResult = title;
     return actionResult.UTF8String;
   }
+  if ([op isEqual:@"address"]) {
+    actionResult = page.address ?: @"";
+    return actionResult.UTF8String;
+  }
   if ([op isEqual:@"origin"]) {
     actionResult = page.origin ?: @"";
     return actionResult.UTF8String;

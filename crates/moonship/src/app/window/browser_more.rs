@@ -617,11 +617,7 @@ impl Viewer {
             bar.browsers.renumber(page, number);
         }
         self.ask_page_state(view, number);
-        if let Ok(title) = self.browser(view, &format!("title {number}"))
-            && let Some(bar) = &mut self.bar
-        {
-            bar.browsers.set_title(number, &title);
-        }
+        self.read_title(view, number);
         self.place();
         view.request_frame();
     }
