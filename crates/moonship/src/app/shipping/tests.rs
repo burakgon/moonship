@@ -45,7 +45,7 @@ fn work(here: State, there: Option<State>) -> Work {
     let front = Front {
         connection: Connection::default(),
         id: ID.into(),
-        terminal: 1,
+        terminal: Some(1),
         folder: "/orbit".into(),
         leaves: true,
         pulse: Pulse::default(),

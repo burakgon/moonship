@@ -43,8 +43,8 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The page gives way to a Terminal: what is written on it stays for the
-    /// next time.
+    /// The page gives way to a Terminal, or to a tab of the browser: what is
+    /// written on it stays for the next time.
     pub(super) fn page_gives_way(&mut self, view: View) {
         if self.starting.writing() {
             self.put_card_away(view);
@@ -53,7 +53,7 @@ impl Viewer {
 
     /// A Terminal in the project's own folder, or in the work's that was
     /// chosen on the page, in place of the page.
-    fn tab_from_page(&mut self, view: View) {
+    pub(super) fn tab_from_page(&mut self, view: View) {
         let Some(id) = self.bar.as_ref().and_then(Bar::tabs_go_to).map(|ws| ws.id.clone()) else {
             self.page_gives_way(view);
             return self.handle(view, Event::Command(Command::NewTerminal as isize));
@@ -74,7 +74,6 @@ impl Viewer {
         if next == page {
             self.write_on(view);
         } else if let Some(&id) = ids.get(next) {
-            self.page_gives_way(view);
             self.look_at(view, id);
         } else {
             let key = documents[next - ids.len()].key;

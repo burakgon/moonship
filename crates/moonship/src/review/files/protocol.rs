@@ -7,10 +7,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 pub const REQUEST_LIMIT: usize = MAX + 8192;
 
+/// Whose files a call is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The folder a Terminal works in, as long as it is still that one.
+    Terminal(u32, Key),
+    /// A saved workspace's own, which needs no Terminal. A host that does
+    /// not know it takes no call of Terminal 0.
+    Workspace([u8; 16]),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
-    terminal: u32,
-    folder: Key,
+    place: Place,
     source: Option<(Key, String)>,
     update: Option<(Key, String)>,
     /// A 0.29 call, with the key of the project it is about.
@@ -18,15 +27,28 @@ pub struct Call {
 }
 impl Call {
     pub fn list(terminal: u32, folder: &str) -> Self {
+        Self::of(Place::Terminal(terminal, sys::sha256(folder.as_bytes())))
+    }
+    /// None for the id of an older host, which is not its own.
+    pub fn workspace(id: &str) -> Option<Self> {
+        if !crate::projects::valid_id(id) {
+            return None;
+        }
+        let mut bytes = [0; 16];
+        for (byte, digits) in bytes.iter_mut().zip(id.as_bytes().as_chunks::<2>().0) {
+            *byte = u8::from_str_radix(str::from_utf8(digits).ok()?, 16).ok()?;
+        }
+        Some(Self::of(Place::Workspace(bytes)))
+    }
+    fn of(place: Place) -> Self {
         Self {
-            terminal,
-            folder: sys::sha256(folder.as_bytes()),
+            place,
             source: None,
             update: None,
             act: None,
         }
     }
-    /// A 0.29 call about the project `project` of the Terminal's folder.
+    /// A 0.29 call about the project `project` of the call's folder.
     pub fn act(mut self, project: Key, act: manage::Act) -> Self {
         (self.source, self.update, self.act) = (None, None, Some((project, act)));
         self
@@ -45,18 +67,20 @@ impl Call {
         self
     }
     pub fn write(&self, w: &mut Writer) {
+        match &self.place {
+            Place::Terminal(id, folder) => w.u32(*id).bytes(folder),
+            Place::Workspace(id) => w.u32(0).bytes(id),
+        };
         if let Some((key, act)) = &self.act {
-            w.u32(self.terminal).bytes(&self.folder).u32(3).bytes(key);
+            w.u32(3).bytes(key);
             act.write(w);
             return;
         }
-        w.u32(self.terminal)
-            .bytes(&self.folder)
-            .u32(if self.update.is_some() {
-                2
-            } else {
-                self.source.is_some() as u32
-            });
+        w.u32(if self.update.is_some() {
+            2
+        } else {
+            self.source.is_some() as u32
+        });
         if let Some((key, path)) = &self.source {
             w.bytes(key).str(path);
         }
@@ -65,19 +89,15 @@ impl Call {
         }
     }
     pub fn read(r: &mut Reader<'_>) -> Option<Self> {
-        let terminal = r.u32()?;
-        let folder = r.bytes()?.try_into().ok()?;
+        let place = match r.u32()? {
+            0 => Place::Workspace(r.bytes()?.try_into().ok()?),
+            id => Place::Terminal(id, r.bytes()?.try_into().ok()?),
+        };
         let tag = r.u32()?;
-        if tag > 3 || terminal == 0 {
+        if tag > 3 {
             return None;
         }
-        let mut call = Self {
-            terminal,
-            folder,
-            source: None,
-            update: None,
-            act: None,
-        };
+        let mut call = Self::of(place);
         if tag == 3 {
             let key = r.bytes()?.try_into().ok()?;
             call.act = Some((key, manage::Act::read(r)?));
@@ -248,8 +268,13 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     if n >= 4 {
         return Err(Issue::Busy);
     }
-    let folder = super::super::transport::terminal_folder(&mut core, call.terminal, call.folder)
-        .map_err(|_| Issue::Changed)?;
+    let folder = match call.place {
+        Place::Terminal(id, folder) => super::super::transport::terminal_folder(&mut core, id, folder).map_err(|_| Issue::Changed)?,
+        Place::Workspace(id) => {
+            let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+            crate::projects::saved_folder(&mut core, &id).map_err(|_| Issue::Changed)?
+        }
+    };
     call.perform(Path::new(&folder))
 }
 pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {

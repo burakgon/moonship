@@ -4,6 +4,7 @@
 //! project's changes and files.
 use super::*;
 use crate::app::projects::Workspace;
+use crate::review::files::Call;
 
 /// The page, as the list, the strip and the panel see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,23 @@ pub struct Page {
     pub of: Option<String>,
     /// A file, a diff or a pull request of the project is in front of it.
     pub behind: bool,
+}
+
+/// Where files are read: in the folder a Terminal works in, or in a saved
+/// workspace's own, where no Terminal stands in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stand {
+    /// None is 0.
+    pub terminal: u32,
+    pub workspace: Option<String>,
+    pub folder: String,
+}
+
+impl Stand {
+    /// What its computer is asked for its files by.
+    pub fn call(&self) -> Call {
+        self.workspace.as_deref().and_then(Call::workspace).unwrap_or_else(|| Call::list(self.terminal, &self.folder))
+    }
 }
 
 impl Bar {
@@ -51,6 +69,46 @@ impl Bar {
         match &self.new_work {
             Some(_) => self.workspace_terminal(self.workspace_in_front()?),
             None => self.focus(),
+        }
+    }
+
+    /// Where the files of the panel are read: in the folder of the Terminal
+    /// keys go to; beside the page new work is written on in its project's
+    /// own, through a Terminal that stands there, if one does.
+    pub fn files_in_front(&self) -> Option<Stand> {
+        if self.new_work.is_none() {
+            return self.focus().map(|id| self.stands_at(id)).filter(|at| !at.folder.is_empty());
+        }
+        let ws = self.workspace_in_front()?;
+        let through = ws.terminals.iter().copied().filter(|&id| self.works_in(id) == Some(ws.folder.as_str())).min();
+        Some(through.map_or_else(|| Self::stands_in(ws), |id| self.stands_at(id)))
+    }
+
+    /// Where Terminal `id` works.
+    pub fn stands_at(&self, id: u32) -> Stand {
+        Stand { terminal: id, workspace: None, folder: self.works_in(id).unwrap_or_default().to_owned() }
+    }
+
+    /// A workspace's own folder, with no Terminal of it asked.
+    pub fn stands_in(ws: &Workspace) -> Stand {
+        Stand { terminal: 0, workspace: Some(ws.id.clone()), folder: ws.folder.clone() }
+    }
+
+    /// Whether files can still be read there: its Terminal works in that
+    /// folder as before, or its workspace is still kept.
+    pub fn stands(&self, at: &Stand) -> bool {
+        match &at.workspace {
+            Some(id) => self.keeps(id),
+            None => self.has_terminal(at.terminal) && self.works_in(at.terminal).unwrap_or_default() == at.folder,
+        }
+    }
+
+    /// The branch of the workspace in front, as far as its computer has
+    /// told.
+    pub fn branch_in_front(&self) -> Option<&str> {
+        match &self.new_work {
+            Some(_) => self.workspace_in_front().filter(|_| self.projects.ready).map(|ws| ws.branch.as_str()),
+            None => self.projects.branch(self.focus()?),
         }
     }
 

@@ -33,7 +33,8 @@ pub(super) fn read(source: &Source, root: &str) -> Option<Changes> {
     if c.retired() || c.stale() {
         return None;
     }
-    let request = review::Call::list(source.terminal, &source.folder);
+    let at = &source.at;
+    let request = at.workspace.as_deref().and_then(review::Call::workspace).unwrap_or_else(|| review::Call::list(at.terminal, &at.folder));
     let review::Answer::Files(list) = review::run(c.stream(false).ok()?, c.remote(), request).ok()? else {
         return None;
     };

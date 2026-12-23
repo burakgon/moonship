@@ -76,12 +76,14 @@ impl Viewer {
     /// looked at last.
     pub(super) fn add_to_chat(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
-        let focus = bar.focus();
+        let focus = bar.terminal_in_front();
         let found: Result<(Quote, u32), &str> = if let Some(changes) = &self.changes {
             let near = focus.unwrap_or(changes.home.terminal);
             changes.chat_quote().map(|(from, text)| (Quote { from, text, code: Some("diff".into()) }, near)).ok_or("Select lines of the diff to add them to a chat.")
         } else if let Some(f) = self.files.as_ref().filter(|f| !f.terminal_focus) {
             f.chat_quote().map(|(from, text, code)| (Quote { from, text, code: Some(code) }, f.id)).ok_or("Select something in the file to add it to a chat.")
+        } else if self.starting.writing() {
+            Err("Select something to add it to a chat.")
         } else if let Some(key) = bar.browsers.selection() {
             let (page, near) = (bar.browsers.page(key), bar.browsers.opener(key).or(focus));
             match (page, near) {

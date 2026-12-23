@@ -60,6 +60,10 @@ impl Viewer {
         };
         self.sync_browser_profiles(view);
         let number = self.browser(view, &words)?.trim().parse::<u32>().map_err(|_| String::from("The browser did not open the page."))?;
+        // One that comes by itself waits behind new work that is written.
+        if !matches!(opening, Opening::Agent { .. }) {
+            self.page_gives_way(view);
+        }
         self.place_page(view, number, opener, opening);
         Ok(number)
     }
@@ -88,11 +92,18 @@ impl Viewer {
         }
         self.ask_page_state(view, number);
         if front {
-            self.look_at(view, key);
+            self.comes_in_front(view, key);
         } else {
             self.place();
         }
         view.request_frame();
+    }
+
+    /// A page, or what was beside one, comes in front without a press: while
+    /// new work is written it does so behind that, and takes no keys.
+    fn comes_in_front(&mut self, view: View, key: u32) {
+        let keys = !self.starting.writing();
+        self.select(view, key, keys);
     }
 
     /// What the browser told of a page.
@@ -199,10 +210,10 @@ impl Viewer {
                 Dock::Tab(_) => at.and_then(|at| order.get(at + 1).or(at.checked_sub(1).and_then(|before| order.get(before))).copied()),
             };
             match next.filter(|&id| bar.has_terminal(id)) {
-                Some(id) => self.look_at(view, id),
+                Some(id) => self.comes_in_front(view, id),
                 None => {
                     if let Some(id) = bar.focus() {
-                        self.look_at(view, id);
+                        self.comes_in_front(view, id);
                     } else {
                         self.show(view);
                     }

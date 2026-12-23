@@ -268,7 +268,7 @@ impl Viewer {
             view.request_frame();
             return false;
         }
-        let id = source.unwrap().terminal;
+        let id = source.unwrap().at.terminal;
         let panel = panel.unwrap();
         let scale = self.glyphs.scale;
         let l = Layout::new(panel, scale, &self.explorer);

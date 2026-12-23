@@ -124,7 +124,7 @@ impl Manage {
         self.told = None;
     }
     pub(super) fn can_undo(&self, source: &Source) -> bool {
-        self.undo.iter().any(|(s, _)| s.same_folder(&source.computer, &source.folder))
+        self.undo.iter().any(|(s, _)| s.same_folder(&source.computer, &source.at.folder))
     }
     /// The press ended without carrying anything.
     pub(super) fn release(&mut self) {
@@ -306,7 +306,7 @@ impl Viewer {
         if tree.manage.work.is_some() {
             return;
         }
-        let Some(i) = tree.manage.undo.iter().rposition(|(s, _)| s.same_folder(&source.computer, &source.folder)) else {
+        let Some(i) = tree.manage.undo.iter().rposition(|(s, _)| s.same_folder(&source.computer, &source.at.folder)) else {
             tree.manage.told = Some(Told { words: "Nothing to undo".into(), undo: false, at: Instant::now() });
             view.request_frame();
             return;
@@ -323,7 +323,7 @@ impl Viewer {
             return;
         }
         let computer = source.computer.clone();
-        let call = Call::list(source.terminal, &source.folder);
+        let call = source.at.call();
         let key = catalog.project;
         let sent = acts.clone();
         let (tx, rx) = mpsc::channel();
@@ -409,7 +409,7 @@ impl Viewer {
             Err(_) => vec![Err(Issue::Unknown); work.acts.len()],
         };
         let Some(work) = tree.manage.work.take() else { return };
-        let here = tree.source.as_ref().is_some_and(|s| s.same_folder(&work.source.computer, &work.source.folder));
+        let here = tree.source.as_ref().is_some_and(|s| s.same_folder(&work.source.computer, &work.source.at.folder));
         let mut done = vec![];
         let mut first_issue = None;
         let mut moved = vec![];
@@ -514,8 +514,8 @@ impl Viewer {
         }
         let new_file = matches!(work.op, Op::New(false)) && first_issue.is_none();
         let made = tree.manage.choose.first().cloned();
-        let terminal = work.source.terminal;
-        let (route, folder) = (work.source.computer.clone(), work.source.folder.clone());
+        let terminal = work.source.at.terminal;
+        let (route, folder) = (work.source.computer.clone(), work.source.at.folder.clone());
         for (from, to) in moved {
             self.files_moved(view, &route, &folder, &from, &to);
         }
@@ -693,7 +693,7 @@ impl Viewer {
         let Some(row) = tree.cursor.as_ref().and_then(|c| tree.rows.iter().find(|r| &r.path == c)).cloned() else { return true };
         if row.folder {
             tree.toggle(view, &row.path, None);
-        } else if let Some(id) = tree.source.as_ref().map(|s| s.terminal) {
+        } else if let Some(id) = tree.source.as_ref().map(|s| s.at.terminal) {
             tree.focused = keep;
             self.open_file(view, id, row.path, 1);
         }

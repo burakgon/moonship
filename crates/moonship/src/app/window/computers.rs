@@ -956,6 +956,7 @@ impl Viewer {
         if self.machine_blocked() || route.stale() {
             return;
         }
+        self.page_gives_way(view);
         if self.connection.same(route) {
             if self.bar.as_ref().is_some_and(|b| b.ids().contains(&id)) {
                 if let Some(bar) = &mut self.bar {
@@ -1201,7 +1202,7 @@ impl Viewer {
     /// The pages make room for what has the keys beside them.
     pub(super) fn leave_pages(&mut self, view: View) {
         self.close_middle(view);
-        self.leave_new_work(view, &Action::Computers);
+        self.page_gives_way(view);
     }
 
     /// Add Project, on one computer: never on another while that one has

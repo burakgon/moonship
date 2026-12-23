@@ -84,7 +84,7 @@ impl Viewer {
     /// What the one Agent that words would go to is called.
     pub(super) fn agent_here(&self) -> Option<String> {
         let bar = self.bar.as_ref()?;
-        let &[(id, _)] = self.agents_beside(bar.focus()?).as_slice() else { return None };
+        let &[(id, _)] = self.agents_beside(bar.terminal_in_front()?).as_slice() else { return None };
         let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::offered(facts.agent()));
         Some(known.map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned()))
     }

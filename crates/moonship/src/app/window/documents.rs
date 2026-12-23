@@ -397,10 +397,7 @@ impl Viewer {
         }
     }
 
-    pub(super) fn return_to_file(&mut self, view: View, id: u32, path: &str, line: usize, within: Option<&Within>) -> bool {
-        let Some(folder) = self.bar.as_ref().and_then(|b| b.works_in(id)) else {
-            return false;
-        };
+    pub(super) fn return_to_file(&mut self, view: View, folder: &str, path: &str, line: usize, within: Option<&Within>) -> bool {
         let Some(key) = self
             .editors
             .parked
@@ -483,7 +480,7 @@ impl Viewer {
             && self
                 .bar
                 .as_ref()
-                .is_some_and(|b| b.has_terminal(f.id) && b.works_in(f.id) == Some(f.folder.as_str()))
+                .is_some_and(|b| b.stands(&f.stand()))
     }
 
     /// The strip's split button puts the file in front beside the Terminal,

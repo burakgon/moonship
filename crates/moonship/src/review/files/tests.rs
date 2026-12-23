@@ -261,6 +261,23 @@ fn file_protocol_rejects_ambiguous_operations_and_mismatched_content() {
     receiver.join().unwrap();
 }
 #[test]
+fn a_saved_workspace_is_asked_for_its_files_by_its_id_and_an_id_of_an_older_host_is_not() {
+    let by = Call::workspace("0123456789abcdef0123456789abcdef").unwrap();
+    let open = by.clone().open([9; 32], "a b/ç");
+    let act = by.clone().act([1; 32], Act::Folder { path: "src".into(), hidden: false });
+    for call in [&by, &open, &open.clone().save([4; 32], "next".into()), &act] {
+        let wire = Request::Document(Box::new(call.clone())).encode();
+        assert_eq!(Request::decode(&wire[4..]), Some(Request::Document(Box::new(call.clone()))));
+        for end in 4..wire.len() {
+            assert!(Request::decode(&wire[4..end]).is_none())
+        }
+    }
+    assert!(Call::workspace("orbit").is_none());
+    // Terminal 0 with the key of a folder is no call: a host reads there
+    // only what it knows by its id.
+    assert!(Request::decode(&Request::Document(Box::new(Call::list(0, "/orbit"))).encode()[4..]).is_none());
+}
+#[test]
 fn bridge_round_trip_uses_live_terminal_and_one_stream_per_request() {
     use crate::{
         layout::{Node, Sidebar},

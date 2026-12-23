@@ -23,7 +23,7 @@ use super::{
     connection::Connection,
     menus::Command,
     question::{Question, Tone, Words},
-    sidebar::Rect,
+    sidebar::{Rect, Stand},
 };
 use crate::review::files::{self, Answer, Call, Catalog, Document, Issue};
 use desktop::window::View;
@@ -224,6 +224,8 @@ pub struct Files {
     pub connection: Connection,
     pub folder: String,
     pub id: u32,
+    /// The saved workspace it is read in, where no Terminal is: `id` is 0.
+    workspace: Option<String>,
     pub attached: bool,
     pub saved: bool,
     /// The editor a file opens in on this computer, and whether there are
@@ -313,14 +315,13 @@ pub struct Files {
 impl Files {
     pub fn open(
         view: View,
-        id: u32,
-        folder: String,
+        at: Stand,
         connection: Connection,
         (path, line): (String, usize),
         tree: Option<Arc<Catalog>>,
         within: Option<Within>,
     ) -> Self {
-        let mut this=Self::empty(id,folder,connection);
+        let mut this=Self::at(at,connection);
         this.within = within;
         this.opening = Some(Opening::new(view, path, line));
         if let Some(catalog)=tree {
@@ -331,8 +332,14 @@ impl Files {
         this
     }
 
+    #[cfg(test)]
     fn empty(id:u32,folder:String,connection:Connection)->Self {
-        let call = Call::list(id, &folder);
+        Self::at(Stand { terminal: id, workspace: None, folder }, connection)
+    }
+
+    fn at(at:Stand,connection:Connection)->Self {
+        let call = at.call();
+        let Stand { terminal: id, workspace, folder } = at;
         Self {
             tab: 0,
             split: None,
@@ -342,6 +349,7 @@ impl Files {
             connection,
             folder,
             id,
+            workspace,
             attached: true,
             saved: false,
             open_in: None,
@@ -394,6 +402,11 @@ impl Files {
         }
     }
 
+    /// Where it is read.
+    pub fn stand(&self) -> Stand {
+        Stand { terminal: self.id, workspace: self.workspace.clone(), folder: self.folder.clone() }
+    }
+
     /// Over its text, what a menu there offers: whether some of it is
     /// chosen to copy, and whether a note can be written on its lines.
     pub fn menu_at(&self, x: f64, y: f64) -> Option<(bool, bool)> {
@@ -431,7 +444,7 @@ impl Files {
         }
         self.keep_edits(None, true);
         let editor = self.editor.take();
-        let mut previous=Box::new(Self::empty(self.id,self.folder.clone(),self.connection.clone()));
+        let mut previous=Box::new(Self::at(self.stand(),self.connection.clone()));
         previous.unsaved = self.unsaved.take();
         previous.holder = std::mem::replace(&mut self.holder, Arc::new(()));
         self.watch = unsaved::Watch::default();

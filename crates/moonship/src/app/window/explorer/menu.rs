@@ -234,7 +234,7 @@ impl Viewer {
         {
             return true;
         }
-        let id = target.source.terminal;
+        let id = target.source.at.terminal;
         let first = target.paths.first().cloned();
         let full = Path::new(&target.catalog.root).join(first.as_deref().unwrap_or(""));
         match what {

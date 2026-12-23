@@ -34,25 +34,23 @@ const LONGEST: Duration = Duration::from_secs(600);
 #[derive(Clone)]
 struct Source {
     computer: Connection,
-    terminal: u32,
-    folder: String,
+    at: sidebar::Stand,
     branch: Option<String>,
 }
 impl Source {
     fn same_folder(&self, computer: &Connection, folder: &str) -> bool {
-        computer.same(&self.computer) && self.folder == folder
+        computer.same(&self.computer) && self.at.folder == folder
     }
 
     fn current(&self, computer: &Connection, bar: &Bar) -> bool {
         computer.same(&self.computer)
             && !computer.retired()
             && !computer.stale()
-            && bar.focus() == Some(self.terminal)
             && self
                 .branch
                 .as_deref()
-                .is_none_or(|name| bar.projects.branch(self.terminal) == Some(name))
-            && bar.works_in(self.terminal) == Some(self.folder.as_str())
+                .is_none_or(|name| bar.branch_in_front() == Some(name))
+            && bar.files_in_front().as_ref() == Some(&self.at)
     }
 }
 
@@ -230,7 +228,7 @@ impl Explorer {
 
     pub(super) fn catalog(&self, computer: &Connection, bar: &Bar, id: u32) -> Option<Arc<Catalog>> {
         let source = self.source.as_ref()?;
-        if source.terminal != id || !source.current(computer, bar) {
+        if source.at.terminal != id || !source.current(computer, bar) {
             return None;
         }
         self.catalog.clone()
@@ -256,7 +254,7 @@ impl Explorer {
             return false;
         };
         let (Some(catalog), Some(source)) = (&self.catalog, &self.source) else { return false };
-        if source.terminal != terminal || self.pressed.is_some() || self.menu.is_some() || self.filter.is_some() || self.manage.busy() {
+        if source.at.terminal != terminal || self.pressed.is_some() || self.menu.is_some() || self.filter.is_some() || self.manage.busy() {
             return false;
         }
         let Some(inside) = Path::new(folder).strip_prefix(&catalog.root).ok().and_then(Path::to_str).filter(|inside| !inside.is_empty()) else { return false };
@@ -317,7 +315,7 @@ impl Explorer {
         let Some(source) = &self.source else { return };
         let computer = source.computer.clone();
         let hidden = self.hidden;
-        let list = Call::list(source.terminal, &source.folder);
+        let list = source.at.call();
         let (tx, rx) = mpsc::channel();
         if !quiet {
             self.error = None;
@@ -371,7 +369,7 @@ impl Explorer {
             return;
         }
         let computer = source.computer.clone();
-        let call = Call::list(source.terminal, &source.folder).act(catalog.project, Act::Folder { path: path.to_owned(), hidden: self.hidden });
+        let call = source.at.call().act(catalog.project, Act::Folder { path: path.to_owned(), hidden: self.hidden });
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("explorer-folder".into()).spawn(move || {
             let result = computer.stream(false).map_err(|_| Issue::Offline).and_then(|s| files::run(s, computer.remote(), call));
@@ -516,11 +514,12 @@ impl Explorer {
             self.pending = None;
             return;
         }
-        let Some((terminal, folder)) = bar.focus().and_then(|id| Some((id, bar.works_in(id)?))) else {
+        let Some(at) = bar.files_in_front() else {
             self.leave();
             return;
         };
-        let branch = bar.projects.branch(terminal);
+        let folder = at.folder.as_str();
+        let branch = bar.branch_in_front();
         if let Some(source) = &mut self.source
             && source.same_folder(computer, folder)
         {
@@ -548,10 +547,10 @@ impl Explorer {
                 }
                 source.branch = branch.map(str::to_owned);
             }
-            if source.terminal != terminal {
+            if source.at != at {
                 // File operations still carry the new terminal, the live
                 // directory and the host's project and revision keys.
-                source.terminal = terminal;
+                source.at = at.clone();
                 self.filter = None;
                 self.menu = None;
                 self.hover = None;
@@ -568,8 +567,7 @@ impl Explorer {
             }
             self.source = Some(Source {
                 computer: computer.clone(),
-                terminal,
-                folder: folder.to_owned(),
+                at: at.clone(),
                 branch: branch.map(str::to_owned),
             });
         }
@@ -972,7 +970,7 @@ impl Explorer {
             .catalog
             .as_ref()
             .map(|c| c.root.as_str())
-            .or_else(|| self.source.as_ref().map(|s| s.folder.as_str()));
+            .or_else(|| self.source.as_ref().map(|s| s.at.folder.as_str()));
         let name = folder
             .and_then(|f| Path::new(f).file_name()?.to_str())
             .unwrap_or("Files");
@@ -1117,7 +1115,7 @@ impl Viewer {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
                 shown = true;
                 self.explorer.sync(bar, &self.connection, view);
-                let temp = bar.focus().and_then(|id| Some((id, bar.workspace_of(id).filter(|ws| ws.temp)?.folder.as_str())));
+                let temp = bar.files_in_front().and_then(|at| Some((at.terminal, bar.workspace_in_front().filter(|ws| ws.temp)?.folder.as_str())));
                 if self.explorer.show_temp_folder(view, temp, panel, self.glyphs.scale) {
                     view.request_frame();
                 }
@@ -1258,7 +1256,7 @@ impl Viewer {
             .source
             .as_ref()
             .filter(|source| source.current(&self.connection, bar))
-            .map(|s| s.terminal);
+            .map(|s| s.at.terminal);
         if tree.manage.naming() && matches!(m.kind, MouseKind::Down | MouseKind::Up | MouseKind::Dragged) && self.name_mouse(view, m, &layout) {
             return true;
         }

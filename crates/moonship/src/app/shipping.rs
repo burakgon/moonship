@@ -39,9 +39,9 @@ const PATIENCE: Duration = Duration::from_millis(300);
 pub struct Front {
     pub connection: Connection,
     pub id: String,
-    /// Where a computer from before 0.17 is asked: a Terminal, and the
-    /// folder it works in.
-    pub terminal: u32,
+    /// Where a computer from before 0.17 is asked: a Terminal, if one of
+    /// the workspace is open, and the folder it works in.
+    pub terminal: Option<u32>,
     pub folder: String,
     /// It can be deleted. A project's own folder stays.
     pub leaves: bool,
@@ -736,7 +736,10 @@ impl Work {
             let told = if before { Err(projects::UNKNOWN.into()) } else { ask(&connection, &id, look) };
             let answer = match told {
                 Ok(state) => Ok(Answer { state, older: false }),
-                Err(reason) if reason == projects::UNKNOWN => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
+                Err(reason) if reason == projects::UNKNOWN => match terminal {
+                    Some(terminal) => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
+                    None => Err(UPDATE.into()),
+                },
                 Err(reason) => Err(reason),
             };
             if tx.send(answer).is_ok() {

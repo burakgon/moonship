@@ -287,6 +287,15 @@ impl Home {
         let call = Call::workspace(&ws.id).filter(|_| !older).unwrap_or_else(|| Call::list(terminal, bar.works_in(terminal).unwrap_or_default()));
         Some(Home { terminal, workspace: ws.id.clone(), folder: ws.folder.clone(), call })
     }
+
+    /// The workspace in front, by a Terminal in it where one is open.
+    pub fn in_front(bar: &Bar, older: bool) -> Option<Home> {
+        if let Some(terminal) = bar.terminal_in_front() {
+            return Home::of(bar, terminal, older);
+        }
+        let ws = bar.workspace_in_front()?;
+        Some(Home { terminal: 0, workspace: ws.id.clone(), folder: ws.folder.clone(), call: Call::workspace(&ws.id)? })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

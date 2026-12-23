@@ -20,7 +20,7 @@ mod page_marks;
 mod zoomed;
 mod frame;
 pub use frame::{Control, Frame};
-pub use new_work::Page;
+pub use new_work::{Page, Stand};
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};

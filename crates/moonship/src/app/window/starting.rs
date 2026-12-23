@@ -461,9 +461,10 @@ impl Viewer {
         if !over && !self.writes() {
             return self.before_page(view, event);
         }
-        // The panel beside the page has its own, and what the list and the
-        // panel over a narrow window have of Esc comes before the page's.
-        if !over && self.for_panel(event) {
+        // The panel beside the page has its own, and so have the forms it
+        // opens; and what the list and the panel over a narrow window have
+        // of Esc comes before the page's.
+        if !over && (self.pull_request.is_some() || self.shipping.switching() || self.for_panel(event)) {
             return false;
         }
         if let Event::Key(key) = event

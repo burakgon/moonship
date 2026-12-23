@@ -1712,7 +1712,7 @@ impl Viewer {
     /// the first file that changed.
     fn open_review(&mut self, view: View, what: Option<super::changes::Shown>, name: &str) {
         let Some(bar) = &self.bar else { return };
-        let Some(home) = bar.focus().and_then(|id| Home::of(bar, id, self.shipping.older())) else { return };
+        let Some(home) = Home::in_front(bar, self.shipping.older()) else { return };
         let looks = self.shipping.told().looks;
         self.leave_document();
         if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
@@ -1807,7 +1807,7 @@ impl Viewer {
             view.request_frame();
             return;
         }
-        let id = self.bar.as_ref().and_then(Bar::focus).unwrap_or(changes.home.terminal);
+        let id = self.bar.as_ref().and_then(Bar::terminal_in_front).unwrap_or(changes.home.terminal);
         match outcome {
             Outcome::Stay => {
                 let split = changes.split;
@@ -2532,9 +2532,7 @@ impl Viewer {
                         MouseKind::Up if mouse.clicks == 2 => self.start_rename(view, Named::Tab(id)),
                         MouseKind::Up => {
                             // A pull request in front goes behind its tab,
-                            // with what was written in it (0.31), and the
-                            // page new work is written on goes with its own.
-                            self.page_gives_way(view);
+                            // with what was written in it (0.31).
                             self.park_pull();
                             self.look_at(view, id);
                         }
@@ -3462,6 +3460,9 @@ impl Viewer {
 
     /// Another shell in the workspace in front, in its own folder.
     fn new_tab(&mut self, view: View) {
+        if self.starting.writing() {
+            return self.tab_from_page(view);
+        }
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
             && let Some(workspace) = bar.selection().and_then(|id| bar.workspace_id(id)).map(str::to_owned)
         {
@@ -3538,8 +3539,9 @@ impl Viewer {
     }
 
     /// Shows a Terminal's row, its keys going to it; the Core keeps where
-    /// the user looked.
+    /// the user looked. The page new work is written on gives way to it.
     fn look_at(&mut self, view: View, id: u32) {
+        self.page_gives_way(view);
         self.select(view, id, true);
     }
 

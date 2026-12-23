@@ -22,12 +22,12 @@ impl Viewer {
         if !bar.projects.ready && bar.projects.error.is_none() {
             return None;
         }
-        let (terminal, ws) = (bar.focus()?, bar.workspace_in_front()?);
+        let (terminal, ws) = (bar.terminal_in_front(), bar.workspace_in_front()?);
         Some(Front {
             connection: self.connection.clone(),
             id: ws.id.clone(),
             terminal,
-            folder: bar.works_in(terminal).unwrap_or_default().to_owned(),
+            folder: terminal.and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned(),
             // A temp project leaves by itself, with its last tab.
             leaves: !ws.main() && !ws.temp,
             pulse: bar.pulse(ws, self.panes.iter().filter_map(|pane| Some((pane.id, pane.row()?)))),
@@ -87,8 +87,8 @@ impl Viewer {
             changes.set_staging(view, staging);
         }
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some()) {
-            let folder = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default();
-            self.explorer.follow(view, &self.connection, folder, told.looks);
+            let folder = bar.files_in_front().map(|at| at.folder).unwrap_or_default();
+            self.explorer.follow(view, &self.connection, &folder, told.looks);
         }
         let pill = self.shipping.pill();
         if let Some(bar) = &mut self.bar
@@ -241,9 +241,9 @@ impl Viewer {
             }
             Pressed::Commit(commit, web, under) => self.commit_menu(view, commit, web, under),
             Pressed::Hand(text) => {
-                if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                    self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
-                }
+                // With no agent there, a new one is offered.
+                let id = self.bar.as_ref().and_then(Bar::terminal_in_front).unwrap_or(0);
+                self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
             }
         }
         view.request_frame();
@@ -438,7 +438,8 @@ impl Viewer {
     /// The turns of the chat in front that a diff can be of: each with what
     /// it is called and how many files it changed.
     fn chat_turns(&self) -> Vec<(Shown, String, String)> {
-        let Some(id) = self.bar.as_ref().and_then(Bar::focus) else { return Vec::new() };
+        // Behind the page new work is written on there is none in front.
+        let Some(id) = self.bar.as_ref().and_then(Bar::focus).filter(|_| !self.starting.writing()) else { return Vec::new() };
         self.talks
             .turns_of(&self.connection, id)
             .into_iter()
@@ -579,7 +580,7 @@ impl Viewer {
     /// The file itself, as it is on disk; one in conflict at the first of
     /// Git's markers.
     pub(super) fn open_changed_file(&mut self, view: View, path: String) {
-        let front = self.bar.as_ref().and_then(|bar| Some((bar.focus()?, bar.workspace_in_front()?.id.clone())));
+        let front = self.bar.as_ref().and_then(|bar| Some((bar.terminal_in_front().unwrap_or(0), bar.workspace_in_front()?.id.clone())));
         if let Some((id, workspace)) = front {
             let torn = matches!(self.shipping.row_of(&path), Some((Opens::File, _)));
             self.open_file_of(view, &workspace, id, path, if torn { FIRST } else { 1 });

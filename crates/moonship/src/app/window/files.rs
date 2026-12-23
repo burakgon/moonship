@@ -23,7 +23,9 @@ impl Viewer {
 
     /// A file of the project Terminal `id` is in.
     pub(super) fn open_file(&mut self, view: View, id: u32, path: String, line: usize) {
-        self.open_within(view, id, path, line, None);
+        let Some(bar) = &self.bar else { return };
+        let at = if id == 0 { bar.files_in_front().unwrap_or_default() } else { bar.stands_at(id) };
+        self.open_within(view, at, path, line, None);
     }
 
     /// A file of a workspace, by its path there. It opens through a Terminal
@@ -33,21 +35,24 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.find(workspace) else { return self.open_file(view, id, path, line) };
         let stands = |id: &u32| bar.works_in(*id).is_some_and(|folder| std::path::Path::new(folder).starts_with(&ws.folder));
-        let through = if stands(&id) { id } else { ws.terminals.iter().copied().find(stands).unwrap_or(id) };
+        let through = if stands(&id) { Some(id) } else { ws.terminals.iter().copied().find(stands) };
+        let at = match through {
+            None if id == 0 => Bar::stands_in(ws),
+            _ => bar.stands_at(through.unwrap_or(id)),
+        };
         let within = Within(ws.folder.clone());
-        self.open_within(view, through, path, line, Some(within));
+        self.open_within(view, at, path, line, Some(within));
     }
 
-    fn open_within(&mut self, view: View, id: u32, path: String, line: usize, within: Option<Within>) {
+    fn open_within(&mut self, view: View, at: sidebar::Stand, path: String, line: usize, within: Option<Within>) {
         self.unveil();
-        if self.return_to_file(view, id, &path, line, within.as_ref()) {
+        if self.return_to_file(view, &at.folder, &path, line, within.as_ref()) {
             return;
         }
         let Some(bar) = &self.bar else { return };
-        let folder = bar.works_in(id).unwrap_or_default().to_owned();
-        let tree = self.explorer.catalog(&self.connection, bar, id);
+        let tree = self.explorer.catalog(&self.connection, bar, at.terminal);
         if let Some(f) = &mut self.files {
-            if f.id == id && f.folder == folder && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) {
+            if f.stand() == at && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) {
                 match tree {
                     Some(catalog) => f.select(view, catalog, &path, line),
                     None => f.select_own(view, path, line),
@@ -64,8 +69,7 @@ impl Viewer {
         }
         self.files = Some(Box::new(Files::open(
             view,
-            id,
-            folder,
+            at,
             self.connection.clone(),
             (path, line),
             tree,
@@ -106,7 +110,7 @@ impl Viewer {
             && self
                 .bar
                 .as_ref()
-                .is_some_and(|bar| bar.has_terminal(f.id) && bar.works_in(f.id).unwrap_or_default() == f.folder);
+                .is_some_and(|bar| bar.stands(&f.stand()));
         let (result, handled) = match event {
             Event::Wake => (f.wake(view, &mut self.recent_files), false),
             Event::Close => (f.command(Command::Quit as isize), true),
