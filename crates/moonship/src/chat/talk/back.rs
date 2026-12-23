@@ -404,7 +404,7 @@ fn went_text(message: &J, files: Option<&Files>) -> String {
     let mut text = format!("Went back to before {quoted}.");
     match files {
         Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
-        Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(files.stayed.len(), "file"), list(&files.stayed))),
+        Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as {}: {}.", count(files.stayed.len(), "file"), if files.stayed.len() == 1 { "it is" } else { "they are" }, list(&files.stayed))),
         None => text.push_str(" The files stay as they are."),
     }
     if files.is_some_and(|f| f.new_left) {

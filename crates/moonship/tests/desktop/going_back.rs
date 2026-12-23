@@ -195,7 +195,8 @@ fn the_files_go_back_where_that_is_ticked_and_what_was_changed_since_stays() {
         }
     }
     there.app.click("takeback keep");
-    see(&mut there.app, "Went back to before “writes notes.txt turned”. The files were taken back too, but for 1 file that stayed as it is: new.txt.");
+    // As it is wrapped in the conversation.
+    until(|| there.app.scene().replace('⏎', " ").contains("Went back to before “writes notes.txt turned”. The files were taken back too, but for 1 file that stayed as it is: new.txt."));
     assert_eq!(files(), ["as committed\n", "mine since\n"]);
     undo(&mut there.app);
     see(&mut there.app, "1 file +1 −0");

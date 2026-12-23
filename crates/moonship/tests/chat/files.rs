@@ -205,7 +205,7 @@ fn the_files_of_turns_in_a_terminal_go_back_with_them_and_come_again_with_undo()
     let (mut client, first) = Client::reach(&ms, &id);
     let first = told(&mut client, first.join("\n"), "writes notes.txt three", |turn| card(turn, 1, 1, 1));
     let (lines, answer) = back(&mut client, &message(&first, "writes b.txt two"));
-    assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too, but for 1 file that stayed as they are: b.txt."), "{lines}\n{answer}");
+    assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too, but for 1 file that stayed as it is: b.txt."), "{lines}\n{answer}");
     assert_eq!(files(&ms, &ALL), "one | two and mine | as committed | mine");
     let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
     assert!(undone.contains(r#""ok":true"#), "{undone}");
