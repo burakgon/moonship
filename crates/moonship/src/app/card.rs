@@ -58,6 +58,10 @@ impl Paint<'_, '_> {
         let (x, y) = (self.px(h), self.px(v));
         Rect { x: rect.x + x, y: rect.y + y, width: (rect.width - 2 * x).max(0), height: (rect.height - 2 * y).max(0) }
     }
+    /// The clip that what is painted now is under.
+    pub fn clip(&self) -> Option<Rect> {
+        self.marks.iter().rev().find_map(|mark| if let Mark::Clip(clip) = mark { Some(*clip) } else { None }).flatten()
+    }
     pub fn fill(&mut self, rect: Rect, radius: f64, color: Rgba) {
         self.marks.push(filled(rect, radius, self.scale, color));
     }

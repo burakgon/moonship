@@ -418,6 +418,13 @@ impl Rect {
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= f64::from(self.x) && y >= f64::from(self.y) && x < f64::from(self.x + self.width) && y < f64::from(self.y + self.height)
     }
+
+    /// The part of it inside `by`.
+    pub fn within(self, by: Self) -> Self {
+        let (x, y) = (self.x.max(by.x), self.y.max(by.y));
+        let (right, bottom) = ((self.x + self.width).min(by.x + by.width), (self.y + self.height).min(by.y + by.height));
+        Self { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
+    }
 }
 
 impl std::fmt::Display for Rect {

@@ -604,7 +604,10 @@ impl Editor {
             width: p.px(1.5).max(1),
             height: p.px(self.look.style.font().0 + 4.5).min(a.line),
         };
-        p.marks.push(super::renderer::Mark::Clip(Some(a.r)));
+        // On a page that scrolls it stays inside the page, and what is
+        // painted after it does too.
+        let page = p.clip();
+        p.marks.push(super::renderer::Mark::Clip(Some(page.map_or(a.r, |page| a.r.within(page)))));
         let first = top.floor() as usize;
         let focus = l.row(pos);
         for (i, row) in l
@@ -685,7 +688,7 @@ impl Editor {
                 );
             }
         }
-        p.marks.push(super::renderer::Mark::Clip(None));
+        p.marks.push(super::renderer::Mark::Clip(page));
         let max = l.rows.len() as f64 - a.page();
         if max > 0. {
             let h = ((a.r.height as f64 * a.page() / l.rows.len() as f64).round() as i32)
@@ -730,6 +733,26 @@ mod tests {
         assert_eq!(at(MouseKind::Dragged, 3, 1, "th"), "three four");
         assert_eq!(at(MouseKind::Dragged, 3, 2, "f"), "three four\nfive six");
         assert_eq!(at(MouseKind::Dragged, 3, 0, "o"), "one two\nthree four");
+    }
+    /// On a page higher than its window the field, and what stands under it,
+    /// ran over the line at the window's foot.
+    #[test]
+    fn a_field_on_a_page_that_scrolls_is_kept_in_it_with_all_that_is_painted_after() {
+        use crate::app::renderer::Mark;
+        let editor = Editor::new("one\ntwo\nthree".into());
+        let at = Rect { x: 10, y: 0, width: 200, height: 200 };
+        let own = editor.area(at, 1.).r;
+        let clips = |page: Option<Rect>| {
+            let mut marks: Vec<_> = page.map(|page| Mark::Clip(Some(page))).into_iter().collect();
+            editor.draw_focused(&mut Paint { marks: &mut marks, scale: 1. }, at, &crate::app::theme::DARK, "", true);
+            marks.iter().filter_map(|mark| if let Mark::Clip(clip) = mark { Some(*clip) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(clips(None), [Some(own), None]);
+        let page = Rect { x: 0, y: 20, width: 300, height: 60 };
+        assert_eq!(clips(Some(page)), [Some(page), Some(Rect { y: 20, height: 60, ..own }), Some(page)]);
+        // Scrolled out of sight, nothing of it shows.
+        let above = Rect { y: 400, ..page };
+        assert_eq!(clips(Some(above))[1].map(|clip| clip.height), Some(0));
     }
     #[test]
     fn wraps_graphemes_keeps_all_bytes_and_includes_empty_rows() {

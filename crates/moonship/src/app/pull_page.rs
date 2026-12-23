@@ -2556,7 +2556,7 @@ impl Draw<'_> {
         let caret = editor.draw_focused(&mut Paint { marks: &mut self.marks, scale: self.scale }, r, self.theme, placeholder, focused);
         for mark in &mut self.marks[from..] {
             if let Mark::Clip(clip) = mark {
-                *clip = Some(clip.map_or(body, |clip| within(clip, body)));
+                *clip = Some(clip.map_or(body, |clip| clip.within(body)));
             }
         }
         caret
@@ -2623,13 +2623,6 @@ fn cut_end(style: Style, text: &str, room: f64) -> String {
         kept.pop();
     }
     format!("{}…", kept.trim_end())
-}
-
-/// The part of `r` inside `by`.
-fn within(r: Rect, by: Rect) -> Rect {
-    let (x, y) = (r.x.max(by.x), r.y.max(by.y));
-    let (right, bottom) = ((r.x + r.width).min(by.x + by.width), (r.y + r.height).min(by.y + by.height));
-    Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
 }
 
 fn state_ink(state: &str, theme: &Theme) -> Rgb {

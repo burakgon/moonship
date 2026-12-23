@@ -606,14 +606,17 @@ impl TextField {
                 p.fill(pos, 0., tint(chrome.status[1], 255))
             }
         }
-        p.marks.push(Mark::Clip(Some(field)));
+        // On a page that scrolls it stays inside the page, and what is
+        // painted after it does too.
+        let page = p.clip();
+        p.marks.push(Mark::Clip(Some(page.map_or(field, |page| field.within(page)))));
         let width = measure(&v[start..], scale);
         let line = Rect {
             width: if focused || width <= field.width { width + px(5.) } else { field.width },
             ..field
         };
         p.text(line, &v[start..], style, Align::Start, chrome.label);
-        p.marks.push(Mark::Clip(None));
+        p.marks.push(Mark::Clip(page));
         focused.then_some(pos)
     }
 }
@@ -916,6 +919,22 @@ mod tests {
     }
 
     const LONG: &str = "/opt/homebrew/bin/çalıştır new-session 👩🏽‍💻 -A -s main --folder ~/Developer";
+
+    /// What stood under a field on a page that scrolls ran over the page's
+    /// edge, and so did the field's own words.
+    #[test]
+    fn a_field_on_a_page_that_scrolls_is_kept_in_it_with_all_that_is_painted_after() {
+        let field = TextField::new("main".into(), false);
+        let at = Rect { x: 10, y: 10, width: 200, height: 40 };
+        let clips = |page: Option<Rect>| {
+            let mut marks: Vec<_> = page.map(|page| Mark::Clip(Some(page))).into_iter().collect();
+            field.paint(&mut Paint { marks: &mut marks, scale: 1. }, &super::super::theme::DARK, at, false, "");
+            marks.iter().filter_map(|mark| if let Mark::Clip(clip) = mark { Some(*clip) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(clips(None), [Some(at), None]);
+        let page = Rect { x: 0, y: 30, width: 300, height: 400 };
+        assert_eq!(clips(Some(page)), [Some(page), Some(Rect { y: 30, height: 20, ..at }), Some(page)]);
+    }
 
     fn place(room: i32) -> Place {
         Place { x: 40, room, style: Style::Heading }
