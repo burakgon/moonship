@@ -530,18 +530,49 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
         assert!(r[1] >= card[1] && r[1] + r[3] <= card[1] + card[3], "{row} out of {card:?}");
     }
     maybe_save_frame(&mut app, &host.0, "fixed");
-    // ↓ chooses the next model at once: the chat takes it, and the picker
-    // stays, with the efforts of that model as the chat tells them.
+    // ↓ only shows the next model: the chat keeps the one it has, and Esc
+    // leaves it so.
+    let (held, had) = (column(&mut app, "model"), chip.split(" | ").next().unwrap_or_default().to_owned());
     send_key(&mut app, DOWN, 0);
-    until(|| model_chip(&mut app).starts_with("Haiku 5.5 | "));
+    app.still();
+    assert_eq!(column(&mut app, "model"), held, "{}", app.scene());
+    assert!(model_chip(&mut app).starts_with(&had), "{had}: {}", model_chip(&mut app));
+    see(&mut app, "\npicker-lit model Haiku 5.5\n");
+    maybe_save_frame(&mut app, &host.0, "fixed-shown");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    app.still();
+    assert!(model_chip(&mut app).starts_with(&had), "{had}: {}", model_chip(&mut app));
+    // Return takes the one shown, and the picker goes.
+    app.click("talk-dock model");
     see(&mut app, "\nagent-picker fixed ");
-    until(|| !column(&mut app, "effort").iter().any(|effort| effort.trim_start_matches('*') == "Max"));
-    // → goes to the efforts, ← back; a press on an effort is the last
-    // step: the chat takes it, and the picker goes.
+    assert_eq!(column(&mut app, "model"), held);
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-lit model Haiku 5.5\n");
+    send_key(&mut app, RETURN, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    until(|| model_chip(&mut app).starts_with("Haiku 5.5 | "));
+    // A press on a model is the first step: the chat takes it, and the
+    // picker stays, with the efforts of that model as the chat tells them.
+    app.click("talk-dock model");
+    see(&mut app, "\nagent-picker fixed ");
+    let most = |app: &mut App| column(app, "effort").iter().any(|effort| effort.trim_start_matches('*') == "Max");
+    until(|| !most(&mut app));
+    app.click("picker-model 0");
+    until(|| most(&mut app));
+    app.click("picker-model 1");
+    until(|| model_chip(&mut app).starts_with("Haiku 5.5 | ") && !most(&mut app));
+    see(&mut app, "\nagent-picker fixed ");
+    // → goes to the efforts, ← back, and what was shown in the column left
+    // is shown no more; a press on an effort is the last step: the chat
+    // takes it, and the picker goes.
     send_key(&mut app, RIGHT, 0);
     see(&mut app, "\npicker-keys effort\n");
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-lit effort ");
     send_key(&mut app, LEFT, 0);
     see(&mut app, "\npicker-keys model\n");
+    assert!(!app.scene().contains("\npicker-lit "), "{}", app.scene());
     let high = column(&mut app, "effort").iter().position(|effort| effort.trim_start_matches('*') == "High").unwrap_or_else(|| panic!("{}", app.scene()));
     app.click(&format!("picker-effort {high}"));
     until(|| !app.scene().contains("\nagent-picker "));

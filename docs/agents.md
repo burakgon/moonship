@@ -77,7 +77,7 @@ Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on L
 
 Nothing more is typed at a start. Arguments, variables, another program and another sign-in belong to a profile, which you set up once: **Edit Profile…** opens the one that is lit on the Agents page, and **New Profile…** makes another. To start the same agent in two ways, make two profiles of it: they can share one sign-in, and one plan.
 
-The same picker opens from the chip in the field of the **New Work** page, and from the model chip of a chat that runs, where it changes that chat’s model and effort. An agent on another computer starts by what is set up on that computer. From a shell, one start can still take words of its own: `moonship open -- agent:claude@work --arguments '--add-dir ../shared'`.
+The same picker opens from the chip in the field of the **New Work** page, and from the model chip of a chat that runs, where it changes that chat’s model and effort: ↑ and ↓ only show another, Return takes the one shown, and Esc leaves the chat as it was. An agent on another computer starts by what is set up on that computer. From a shell, one start can still take words of its own: `moonship open -- agent:claude@work --arguments '--add-dir ../shared'`.
 
 ### Profiles
 

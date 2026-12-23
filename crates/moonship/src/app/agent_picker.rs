@@ -29,9 +29,11 @@
 //!   `Viewer::hold_agent_picker(view, id, chip)` opens it above the chip,
 //!   with the models and efforts the chat itself offers (`Held`, read anew
 //!   from the chat each time it is drawn or pressed). A choice comes back
-//!   as `Outcome::Talk`, which goes to the chat as its menu's did; a model
-//!   leaves it open, an effort closes it. It goes for good once that chat
-//!   is not the one in front.
+//!   as `Outcome::Talk`, which goes to the chat as its menu's did; a press
+//!   on a model leaves it open, on an effort closes it. The arrows only show
+//!   what Return takes, which closes it too; by Esc or a press outside the
+//!   chat is told nothing. It goes for good once that chat is not the one in
+//!   front.
 //!
 //! Nothing is typed in it but what is looked for. Wide, a line under the
 //! model and effort says what else the profile starts with, its arguments
@@ -661,6 +663,9 @@ pub struct AgentPicker {
     /// which it has back once the tick is taken off; none where it has.
     ticked: Option<(String, Option<(String, String)>)>,
     column: Column,
+    /// In *fixed*, the value the arrows show in the column they move in,
+    /// until Return takes it: the chat is told nothing before.
+    lit: Option<String>,
     find: TextField,
     /// What typing found, and the one Return takes.
     found: Vec<Found>,
@@ -830,6 +835,7 @@ impl AgentPicker {
             effort: String::new(),
             ticked: None,
             column: Column::Agent,
+            lit: None,
             find: TextField::default(),
             found: vec![],
             found_at: 0,
@@ -2014,15 +2020,30 @@ impl AgentPicker {
         }
     }
 
+    /// Which value of its column the arrows are on: in *fixed* the one they
+    /// show, as long as the chat offers it, else the one that holds.
+    fn keys_on<'a>(&self, choices: impl IntoIterator<Item = &'a Choice>) -> Option<usize> {
+        let mut holds = None;
+        for (at, choice) in choices.into_iter().enumerate() {
+            if self.lit.as_ref() == Some(&choice.value) {
+                return Some(at);
+            }
+            if choice.holds {
+                holds = Some(at);
+            }
+        }
+        holds
+    }
+
     /// ↑ or ↓ in the column that has the highlight: what it reaches is
-    /// chosen at once.
+    /// chosen at once; of a chat that runs it is only shown.
     fn step(&mut self, by: isize) -> Outcome {
         if self.use_ == Use::Fixed {
-            let at = usize::from(self.column == Column::Effort);
-            let choices = self.held_choices(at);
-            let now = choices.iter().position(|choice| choice.holds).unwrap_or(0) as isize;
-            let Some(choice) = choices.get((now + by).clamp(0, choices.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
-            return self.talk(at, choice.value.clone(), false);
+            let choices = self.held_choices(usize::from(self.column == Column::Effort));
+            // On none, where the chat has one it does not offer: the first.
+            let to = self.keys_on(&choices).map_or(0, |at| at.saturating_add_signed(by).min(choices.len() - 1));
+            self.lit = choices.get(to).map(|choice| choice.value.clone());
+            return Outcome::Stay;
         }
         // On a door, ↑ goes back to the last row of the column it is under,
         // or from "Agents…" to "New Profile…", and from "Edit Profile…" to
@@ -2132,20 +2153,20 @@ impl AgentPicker {
     }
 
     /// Scrolls the middle, where it scrolls, so that what the keys are on
-    /// is in sight whole: the row highlighted, the value that holds in the
-    /// column the arrows move in, or the door they are on.
+    /// is in sight whole: the row highlighted, the value they are on in the
+    /// column they move in, or the door.
     fn reveal(&self, size: (usize, usize), scale: f64) {
         let layout = self.lay_out(size, scale);
         let Some(band) = layout.band else { return };
-        let holding = |choices: &[(Choice, Rect)]| choices.iter().find(|(choice, _)| choice.holds).map(|(_, r)| *r);
+        let on = |choices: &[(Choice, Rect)]| self.keys_on(choices.iter().map(|(choice, _)| choice)).map(|at| choices[at].1);
         let target = match (self.door, self.column) {
             (Some(Door::New), _) => layout.add,
             (Some(Door::Agents), _) => layout.agents,
             (Some(Door::Default), _) => layout.tick,
             (Some(Door::Edit), _) => layout.starts,
             (_, Column::Agent) => layout.rows.iter().find(|(row, _)| *row == self.at).map(|(_, r)| *r),
-            (_, Column::Model) => holding(&layout.models),
-            (_, Column::Effort) => holding(&layout.efforts),
+            (_, Column::Model) => on(&layout.models),
+            (_, Column::Effort) => on(&layout.efforts),
         };
         let Some(r) = target else { return };
         let by = if r.y < band.y {
@@ -2251,8 +2272,9 @@ impl AgentPicker {
         }
     }
 
-    /// The keys of *fixed*: ↑ ↓ choose in the column that has the
-    /// highlight, → ← go between the columns, Return and Esc close.
+    /// The keys of *fixed*: ↑ ↓ show another value in the column that has
+    /// the highlight, Return takes the one shown and closes, → ← go between
+    /// the columns and leave it, and so does Esc, which closes.
     fn key_held(&mut self, key: &desktop::window::Key) -> Outcome {
         const RETURN: u16 = 0x24;
         const ENTER: u16 = 0x4c;
@@ -2267,12 +2289,18 @@ impl AgentPicker {
             (DOWN, 0) => self.step(1),
             (LEFT | RIGHT, 0) => {
                 let columns = self.columns_in_use();
-                if let Some(&to) = columns.get(usize::from(key.code == RIGHT)).filter(|_| columns.len() > 1) {
+                if let Some(&to) = columns.get(usize::from(key.code == RIGHT)).filter(|to| columns.len() > 1 && **to != self.column) {
                     self.column = to;
+                    self.lit = None;
                 }
                 Outcome::Stay
             }
-            (RETURN | ENTER | ESCAPE, _) if !key.repeat => Outcome::Close,
+            (RETURN | ENTER, _) if !key.repeat => match self.lit.take().map(|value| self.talk(usize::from(self.column == Column::Effort), value, true)) {
+                Some(told @ Outcome::Talk(..)) => told,
+                // None shown, or one the chat has or no longer offers.
+                _ => Outcome::Close,
+            },
+            (ESCAPE, _) if !key.repeat => Outcome::Close,
             _ => Outcome::Stay,
         }
     }
@@ -2298,11 +2326,13 @@ impl AgentPicker {
             MouseKind::Down if mouse.button == 0 && self.use_ == Use::Fixed => match part {
                 Some(Part::Model(value)) => {
                     self.column = Column::Model;
+                    self.lit = None;
                     let last = !self.effort_open();
                     self.talk(0, value, last)
                 }
                 Some(Part::Effort(value)) => {
                     self.column = Column::Effort;
+                    self.lit = None;
                     self.talk(1, value, true)
                 }
                 // On or off at once; the menu stays.
@@ -2528,7 +2558,7 @@ impl AgentPicker {
             for (choice, r) in choices {
                 let part = if column == Column::Model { Part::Model(choice.value.clone()) } else { Part::Effort(choice.value.clone()) };
                 let fixed = column == Column::Effort && layout.efforts_fixed;
-                draw_option(p, theme, *r, choice, self.column == column && self.door.is_none() && !fixed, self.hover.as_ref() == Some(&part) && !fixed);
+                draw_option(p, theme, *r, choice, choice.holds && self.column == column && self.door.is_none() && !fixed, self.hover.as_ref() == Some(&part) && !fixed);
             }
         }
         // What the profile starts with besides: its arguments as they are
@@ -2595,9 +2625,10 @@ impl AgentPicker {
             heading(p, effort, "Effort");
         }
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
-            for (choice, r) in choices {
+            let on = self.keys_on(choices.iter().map(|(choice, _)| choice)).filter(|_| self.column == column);
+            for (at, (choice, r)) in choices.iter().enumerate() {
                 let part = if column == Column::Model { Part::Model(choice.value.clone()) } else { Part::Effort(choice.value.clone()) };
-                draw_option(p, theme, *r, choice, self.column == column, self.hover.as_ref() == Some(&part));
+                draw_option(p, theme, *r, choice, on == Some(at), self.hover.as_ref() == Some(&part));
             }
         }
         // Thinking, a switch with its key beside it, under a rule.
@@ -2969,7 +3000,11 @@ impl AgentPicker {
         let (terminal, agent, account) = held.as_ref().map(|held| (held.terminal, held.agent, held.account.as_str())).unwrap_or_default();
         let mut out = format!("agent-picker fixed {} {}\n", layout.card, self.connection.name());
         out += &format!("picker-held {terminal} {} | {account} | {}\n", agent.map_or("-", Agent::title), self.plan().unwrap_or_default());
-        out += &format!("picker-keys {}\n", if self.column == Column::Effort { "effort" } else { "model" });
+        let (keys, choices) = if self.column == Column::Effort { ("effort", &layout.efforts) } else { ("model", &layout.models) };
+        out += &format!("picker-keys {keys}\n");
+        if let Some((shown, _)) = self.keys_on(choices.iter().map(|(choice, _)| choice)).map(|at| &choices[at]).filter(|(choice, _)| self.lit.as_ref() == Some(&choice.value)) {
+            out += &format!("picker-lit {keys} {}\n", shown.name);
+        }
         if let Some(band) = layout.band {
             out += &format!("picker-scroll {} {band} of {}\n", layout.scrolled, layout.most);
         }
@@ -3188,17 +3223,17 @@ fn draw_key(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, end: i32, words: &str
 }
 
 /// A value of the model or effort column: the one that holds with a tick, as
-/// in a menu, on the hover's colour, or the tab's while the arrows move in it.
+/// in a menu, on the hover's colour; the one the arrows are on on the tab's.
 fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, keys: bool, hover: bool) {
     let c = &theme.chrome;
     // What is said of it under its name, where the row is that high.
     let under = !choice.about.is_empty() && r.height > p.px(OPTION);
     let name_line = if under { Rect { y: r.y + p.px((OPTION_TWO - 17.) / 2.), height: p.px(17.), ..r } } else { r };
-    if choice.holds {
+    if keys || choice.holds || hover {
         p.fill(r, 8., if keys { c.tab } else { c.hover });
+    }
+    if choice.holds {
         p.sized(Rect { x: r.x + r.width - p.px(10. + 14.), width: p.px(14.), ..name_line }, Icon::Check, 14., c.secondary);
-    } else if hover {
-        p.fill(r, 8., c.hover);
     }
     let x = r.x + p.px(10.);
     let room = r.width - p.px(10. + if choice.holds { 30. } else { 10. });
@@ -3461,6 +3496,83 @@ mod tests {
         let none = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"opus","locked":true,"choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"mode","value":"plan","choices":[{"id":"plan","name":"Plan"}]}]}"#).unwrap();
         assert!(Held::of(3, &none, None, String::new(), None, None).is_none());
         assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None, None).is_none());
+    }
+
+    /// A chat that has a list of `models`, the one it has by its place, and
+    /// two efforts; the picker over it, its keys in the models.
+    fn over_a_chat(has: &str, models: usize) -> (AgentPicker, impl Fn(&str, usize) -> Held) {
+        let told = |has: &str, models: usize| {
+            let choices: Vec<String> = (0..models).map(|n| format!(r#"{{"id":"m{n}","name":"Model {n}"}}"#)).collect();
+            let state = format!(r#"{{"options":[{{"id":"model","value":"{has}","choices":[{}]}},{{"id":"effort","value":"high","choices":[{{"id":"low","name":"Low"}},{{"id":"high","name":"High"}}]}}]}}"#, choices.join(","));
+            Held::of(3, &crate::chat::js::J::parse(&state).unwrap(), Some(Agent::Claude), String::new(), None, None).unwrap()
+        };
+        let mut picker = AgentPicker::new(Connection::default(), Offers::default(), Use::Fixed, Rect { x: 300, y: 500, width: 200, height: 40 });
+        picker.column = Column::Model;
+        *picker.held.get_mut() = Some(told(has, models));
+        (picker, told)
+    }
+
+    #[test]
+    fn the_arrows_only_show_a_chats_values_return_takes_the_one_shown_and_esc_tells_the_chat_nothing() {
+        const RETURN: u16 = 0x24;
+        const ESCAPE: u16 = 0x35;
+        const LEFT: u16 = 0x7b;
+        const RIGHT: u16 = 0x7c;
+        const DOWN: u16 = 0x7d;
+        const UP: u16 = 0x7e;
+        let press = |picker: &mut AgentPicker, codes: &[u16]| {
+            let mut last = Outcome::Stay;
+            for (at, code) in codes.iter().enumerate() {
+                last = picker.key_held(&desktop::window::Key { kind: Some(KeyKind::Down), code: *code, ..Default::default() });
+                assert!(at + 1 == codes.len() || matches!(last, Outcome::Stay), "{codes:?} at {at}");
+            }
+            last
+        };
+        let shown = |picker: &AgentPicker| picker.describe((1280, 1600), 1.).lines().find_map(|line| line.strip_prefix("picker-lit ")).map(str::to_owned);
+        // Past two models, and Esc: the chat has the one it had, and the
+        // window has nothing to tell it.
+        let (mut picker, _) = over_a_chat("m1", 6);
+        assert!(matches!(press(&mut picker, &[DOWN, DOWN]), Outcome::Stay));
+        assert_eq!(shown(&picker).as_deref(), Some("model Model 3"));
+        assert!(picker.describe((1280, 1600), 1.).contains(" chosen Model 1\n"));
+        assert!(matches!(press(&mut picker, &[ESCAPE]), Outcome::Close));
+        // Return takes the last of them alone.
+        let taken = |outcome: Outcome| if let Outcome::Talk(option, value, true) = outcome { format!("{option} {value}") } else { "nothing".into() };
+        let (mut picker, _) = over_a_chat("m1", 6);
+        assert_eq!(taken(press(&mut picker, &[DOWN, DOWN, RETURN])), "model m3");
+        let (mut picker, _) = over_a_chat("m1", 6);
+        assert_eq!(taken(press(&mut picker, &[RIGHT, UP, RETURN])), "effort low");
+        // Nothing shown, the one it has gone back to, or a column left: it
+        // closes, and the chat is told nothing.
+        for codes in [&[RETURN][..], &[DOWN, UP, RETURN], &[DOWN, RIGHT, RETURN], &[DOWN, RIGHT, LEFT, RETURN]] {
+            let (mut picker, _) = over_a_chat("m1", 6);
+            assert!(matches!(press(&mut picker, codes), Outcome::Close), "{codes:?}");
+        }
+        // At either end it stays; from a model the list does not have it
+        // goes to the first.
+        let (mut picker, _) = over_a_chat("m1", 3);
+        press(&mut picker, &[DOWN, DOWN, DOWN, DOWN]);
+        assert_eq!(shown(&picker).as_deref(), Some("model Model 2"));
+        press(&mut picker, &[UP, UP, UP, UP, UP]);
+        assert_eq!(shown(&picker).as_deref(), Some("model Model 0"));
+        let (mut picker, _) = over_a_chat("another", 3);
+        press(&mut picker, &[DOWN]);
+        assert_eq!(shown(&picker).as_deref(), Some("model Model 0"));
+        // The chat offers it no more: the keys are on the one it has, and
+        // Return tells it nothing.
+        let (mut picker, told) = over_a_chat("m1", 6);
+        press(&mut picker, &[DOWN, DOWN, DOWN]);
+        picker.held_now(told("m1", 3));
+        assert_eq!(shown(&picker), None);
+        assert!(matches!(press(&mut picker, &[RETURN]), Outcome::Close));
+        // What is shown is in sight, also in a list too long for its place.
+        let (mut picker, _) = over_a_chat("m1", 40);
+        let size = (1280, 560);
+        press(&mut picker, &[DOWN; 30]);
+        picker.reveal(size, 1.);
+        let layout = picker.lay_out(size, 1.);
+        let (band, row) = (layout.band.expect("it scrolls"), layout.models[31].1);
+        assert!(row.y >= band.y && row.y + row.height <= band.y + band.height, "{row} in {band}");
     }
 
     // Codex offline or newly installed tells its chat no models: the chip
