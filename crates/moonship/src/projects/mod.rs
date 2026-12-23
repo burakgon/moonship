@@ -247,7 +247,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         where a project's folder moved to, or use
                                         NEW; one that may be another repository
                                         asks first
-  remove FOLDER                         take a project out of Moonship; its files stay
+  remove FOLDER [--look | KEY]          take a project out of Moonship: its rows and
+                                        settings, once its tabs are closed; --look
+                                        shows all that goes, and the key shown closes
+                                        the tabs too. Its files stay
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.

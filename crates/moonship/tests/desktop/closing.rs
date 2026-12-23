@@ -392,7 +392,7 @@ fn what_was_written_in_a_closed_chat_is_in_the_drafts_of_its_project() {
     app.ask("commit half a thought");
     until(|| written(&app.scene()).as_deref() == Some("half a thought"));
     let count = |host: &Client| kept(host, "parked").matches("half a thought").count();
-    app.ask("command 7");
+    close_at_work(&mut app);
     until(|| tabs(&mut app).0 == ["1"]);
     assert_eq!(toasts(&mut app), ["Closed “Fix login”. What you wrote is in the project’s drafts. | Undo"]);
     assert_eq!(count(&host), 1);
@@ -400,7 +400,7 @@ fn what_was_written_in_a_closed_chat_is_in_the_drafts_of_its_project() {
     until(|| written(&app.scene()).as_deref() == Some("half a thought"));
     assert_eq!(count(&host), 0);
     // For good: there alone, also for a chat that is opened again later.
-    app.ask("command 7");
+    close_at_work(&mut app);
     until(|| !lives(&host, &id));
     until(|| toasts(&mut app).is_empty() && !kept(&host, "drafts").contains("half a thought"));
     assert_eq!(count(&host), 1);
@@ -410,6 +410,8 @@ fn what_was_written_in_a_closed_chat_is_in_the_drafts_of_its_project() {
     host.ok(&["rename", &id, "Empty"]);
     until(|| tabs(&mut app).0 == ["1", &id]);
     app.click(&format!("button {id}.close"));
+    see(&mut app, "\nclose card ");
+    app.click("close confirm");
     until(|| toasts(&mut app) == ["Closed “Empty” | Undo"]);
 }
 
@@ -486,6 +488,8 @@ fn what_an_earlier_window_kept_of_a_chat_goes_to_the_drafts_too() {
     let mut app = open(&host);
     until(|| tabs(&mut app) == (vec![id.clone(), shell.clone()], shell.clone()));
     app.click(&format!("button {id}.close"));
+    see(&mut app, "\nclose card ");
+    app.click("close confirm");
     until(|| toasts(&mut app).iter().any(|line| line.contains(". What you wrote is in the project’s drafts. | Undo")));
     assert_eq!(kept(&host, "parked").matches("from before").count(), 1);
     until(|| !lives(&host, &id) && !kept(&host, "drafts").contains("from before"));
@@ -509,13 +513,15 @@ fn words_that_cannot_be_put_aside_are_named_before_the_chat_closes() {
     // Its folder is taken by a file.
     let _ = std::fs::remove_dir_all(host.0.join("state/parked"));
     std::fs::write(host.0.join("state/parked"), "").unwrap();
-    app.ask("command 7");
-    see(&mut app, " Close “Fix login”?\n");
-    assert!(app.scene().contains("\nclose-says Lost What you wrote there and did not send is lost.\n"), "{}", app.scene());
+    let lost = "\nclose-says Lost What you wrote there and did not send is lost.\n";
+    close_at_work(&mut app);
+    see(&mut app, lost);
     app.click("close cancel");
     until(|| !app.scene().contains("\nclose card "));
     assert!(tabs(&mut app).0 == ["1", &id] && toasts(&mut app).is_empty(), "{}", app.scene());
     close_at_work(&mut app);
+    see(&mut app, lost);
+    app.click("close confirm");
     until(|| tabs(&mut app).0 == ["1"]);
     assert_eq!(toasts(&mut app), ["Closed “Fix login” | Undo"]);
     app.ask("command 60");

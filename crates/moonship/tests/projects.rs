@@ -506,6 +506,9 @@ mod bridge;
 #[path = "projects/deletion.rs"]
 mod deletion;
 
+#[path = "projects/leaving.rs"]
+mod leaving;
+
 #[path = "projects/cleanup.rs"]
 mod cleanup;
 
