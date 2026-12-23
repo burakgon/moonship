@@ -96,6 +96,16 @@ fn news(host: &Client, title: &str, terminal: &str) {
     host.ok(&["list", "notify", "checks", title, "test failed", &orbit(host), terminal, PULL, title]);
 }
 
+/// Opens the only news that is not read from the bell, once its list has it:
+/// the number at the bell is there before.
+#[track_caller]
+fn press_in_bell(app: &mut App, title: &str) {
+    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
+    app.click("button bell");
+    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(&format!("unread | {title} |"))));
+    app.click("bell-row 0");
+}
+
 #[test]
 fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
     let host = Client::new();
@@ -106,9 +116,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
     app.back_to("local.Atlas");
     see(&mut app, &format!("\npane {atlas} "));
     news(&host, "Checks failed", &chat);
-    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
-    app.click("button bell");
-    app.click("bell-row 0");
+    press_in_bell(&mut app, "Checks failed");
     in_its_tab(&mut app);
 }
 
@@ -143,9 +151,7 @@ fn a_pull_request_comes_in_front_of_an_open_file_or_diff() {
     };
     let bell = |app: &mut App, title: &str| {
         news(&host, title, &chat);
-        until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
-        app.click("button bell");
-        app.click("bell-row 0");
+        press_in_bell(app, title);
     };
     let system = |app: &mut App, title: &str| {
         app.ask("focus out");
@@ -203,9 +209,7 @@ fn news_of_a_pull_request_of_a_workspace_with_nothing_open_starts_nothing() {
     host.ok(&["close", &chat]);
     until(|| !app.scene().contains("\nagent local.2 ") && !host.ok(&["layout"]).lines().any(|line| line == "tab 1" || line == "tab 2"));
     news(&host, "Checks failed", "0");
-    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
-    app.click("button bell");
-    app.click("bell-row 0");
+    press_in_bell(&mut app, "Checks failed");
     see(&mut app, "\npr check-0 ");
     app.still();
     assert!(app.scene().contains("\npr page ") && app.row("local.Orbit").is_some_and(|row| row.terminal == "0"), "{}", app.scene());

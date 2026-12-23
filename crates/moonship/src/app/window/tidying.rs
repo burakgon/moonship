@@ -740,6 +740,10 @@ impl Viewer {
             self.toast_failed(view, reason);
             view.request_frame();
         }
+        // Taken in before they are asked for again: what was posted while an
+        // answer was on its way is asked for as that comes, for nothing else
+        // may wake the window for it.
+        let came = if self.tidying.notices.computer == self.connection.name() { self.tidying.notices.take() } else { None };
         if let Some(bar) = &mut self.bar {
             let (revision, _) = bar.notices();
             self.tidying.notices.tend(&self.connection, revision, &view.waker());
@@ -752,7 +756,7 @@ impl Viewer {
             self.player.take_own();
         }
         // Drawn anew only when an answer came: never a frame for nothing.
-        let Some(ring) = self.tidying.notices.take() else { return self.close_bell_without_list() };
+        let Some(ring) = came else { return self.close_bell_without_list() };
         // The kinds the Sidebar's count leaves out, as this list has them.
         let more = self.tidying.notices.list.iter().filter(|n| !n.read && !crate::notifications::FIRST_KINDS.contains(&n.kind)).count();
         if let Some(bar) = &mut self.bar {
