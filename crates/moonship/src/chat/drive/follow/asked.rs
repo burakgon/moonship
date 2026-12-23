@@ -4,7 +4,7 @@
 use super::{Follow, HELD, SHOWS, pasted, shows};
 use crate::chat::drive::asks::{self, Asks, Question};
 use crate::chat::drive::claude::{allow_card, choice_id};
-use crate::chat::drive::{Driver, Event};
+use crate::chat::drive::{Driver, Event, plan_file};
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
 
@@ -13,8 +13,6 @@ const LOOK: Duration = Duration::from_millis(15);
 /// Claude Code drops a Return that comes too soon after a paste into one of
 /// its dialogs: some at 30 ms, none from 60 ms on.
 const PASTED: Duration = Duration::from_millis(150);
-/// The longest plan a chat shows, in bytes.
-const PLAN: u64 = 256 << 10;
 const ELSE: &str = "The Terminal asks something else now.";
 const UNSENT: &str = "There is an unsent answer in the Terminal.";
 
@@ -100,7 +98,11 @@ impl Follow {
             }
             Asks::Plan(asked, _) => {
                 // It stands in the conversation, over the card.
-                self.events.extend(plan.as_deref().map(|plan| Event::Set(self.reader.planned(plan))));
+                let planned = plan.as_deref().map(|plan| self.reader.planned(plan));
+                if let Some(id) = planned.as_ref().and_then(|planned| planned.str("id")) {
+                    card.set("plan", id);
+                }
+                self.events.extend(planned.map(Event::Set));
                 let mut choices: Vec<J> = asked.choices.iter().enumerate().map(|(k, choice)| one(k + 1, &choice.name).with(if k == 0 { "main" } else { "standing" }, true)).collect();
                 choices.push(one(choices.len() + 1, "Keep Planning").with("no", true));
                 card = allow_card(card, "ExitPlanMode", &J::obj(), None, None, &self.told.folder);
@@ -133,11 +135,10 @@ impl Follow {
     /// The plan Claude Code asks to start on, from the file it keeps it in,
     /// if that is the one whose rows the screen shows.
     fn plan(&self, shown: &[String]) -> Option<String> {
-        let path = self.reader.plan.as_ref().filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= PLAN))?;
-        let plan = std::fs::read_to_string(path).ok()?;
+        let plan = plan_file(self.reader.plan.as_deref()?)?;
         let whole = plain(&plan);
         let (there, rows) = shown.iter().map(|row| plain(row)).filter(|row| !row.is_empty()).fold((0, 0), |(there, rows), row| (there + usize::from(whole.contains(&row)), rows + 1));
-        (rows > 0 && there * 4 >= rows * 3).then(|| plan.trim().to_owned())
+        (rows > 0 && there * 4 >= rows * 3).then_some(plan)
     }
 
     /// A client's answer to the dialog of the card: the numbers of its

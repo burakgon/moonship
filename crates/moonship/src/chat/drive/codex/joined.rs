@@ -193,6 +193,8 @@ pub struct Joined {
     open: HashMap<String, Open>,
     /// The last plan, if nothing came after it.
     planned: bool,
+    /// Its id in the chat.
+    plan: String,
     /// What Codex's reviewer said of each step it judged, by the step,
     /// until the step's end.
     reviews: HashMap<String, J>,
@@ -341,6 +343,7 @@ impl Joined {
             trouble: false,
             open: HashMap::new(),
             planned: false,
+            plan: String::new(),
             reviews: HashMap::new(),
             patches: HashMap::new(),
             planning: false,
@@ -960,6 +963,9 @@ impl Joined {
             return self.person(item, turn);
         }
         self.planned = item.str("type") == Some("plan");
+        if self.planned {
+            self.plan = items::id(id);
+        }
         self.compacting &= item.str("type") != Some("contextCompaction");
         let mut shown = items::item(item, true, &self.folder);
         if let (Some(shown), Some(review)) = (shown.as_mut(), self.reviews.remove(id)) {
@@ -1383,6 +1389,7 @@ impl Joined {
             .with("kind", "ask")
             .with("of", "allow")
             .with("title", "Implement this plan?")
+            .with("plan", self.plan.as_str())
             .with("choices", J::Arr(vec![J::obj().with("id", "implement").with("name", "Implement").with("main", true), J::obj().with("id", "keep").with("name", "Keep Planning").with("no", true)]))
             .with("state", "open");
         self.asks.insert(item.str("id").unwrap_or_default().to_owned(), Ask { request: None, method: String::new(), params: J::Null, item: item.clone() });

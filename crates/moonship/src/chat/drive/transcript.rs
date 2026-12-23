@@ -472,7 +472,7 @@ impl Transcript {
         plan.trim().hash(&mut hash);
         let same = format!("planned-{:016x}", hash.finish());
         let before = self.plans.iter().filter(|id| id.starts_with(&same)).count();
-        let item = J::obj().with("id", format!("{same}-{before}")).with("kind", "text").with("text", plan.trim());
+        let item = super::plan_text(&format!("{same}-{before}"), plan.trim());
         match self.turn_id() {
             Some(turn) => item.with("turn", turn),
             None => item,

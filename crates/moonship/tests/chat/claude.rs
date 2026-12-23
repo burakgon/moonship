@@ -243,7 +243,9 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
     let card = lines.last().unwrap();
     assert!(card.contains(r#""title":"Start on this plan?""#) && !card.contains("why") && !card.contains("standing"), "{card}");
     let plan = r#"{"id":"planned-toolu_p","kind":"text","#;
-    assert!(lines.iter().any(|l| l.contains(plan) && l.contains(r#""text":"1. Measure\n2. Compare""#)), "{}", lines.join("\n"));
+    assert!(lines.iter().any(|l| l.contains(plan) && l.contains(r#""text":"1. Measure\n2. Compare","plan":true"#)), "{}", lines.join("\n"));
+    // The card names it.
+    assert!(card.contains(r#""plan":"planned-toolu_p""#), "{card}");
     let ask = field(card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let log = logged(&ms, r#""toolUseID":"toolu_p""#);

@@ -236,6 +236,56 @@ pub fn questions(agent: &str, params: &J) -> Option<Vec<(String, Vec<String>)>> 
     (!asked.is_empty()).then_some(asked)
 }
 
+/// The plan an agent asks to start on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// As the agent wrote it.
+    Text(String),
+    /// Only the file it keeps it in, as it names it.
+    File(String),
+}
+
+/// The plan a permission request is about, where it asks to start on one.
+/// Gemini CLI names its file in the title and says no more
+/// (`exit-plan-mode.ts`); Kimi Code gives it after the way to its file, the
+/// first of two texts (`acp-server/src/convert.ts`); Qwen Code as the
+/// call's input and content (`permissionUtils.ts`). Any other may ask by
+/// ACP's own kind of a call that leaves a mode, with the plan as its
+/// content: that is a plan only where the agent says that it plans.
+pub fn plan(agent: &str, call: &J, planning: bool) -> Option<Plan> {
+    let title = call.str("title").unwrap_or_default();
+    let texts: Vec<&str> = call.arr("content").iter().filter_map(|part| part.get("content").unwrap_or(part).str("text")).filter(|text| !text.trim().is_empty()).collect();
+    let text = match agent {
+        "gemini" => return title.strip_prefix("Requesting plan approval for: ").map(|path| Plan::File(path.trim().to_owned())),
+        "kimi" if title == "ExitPlanMode" && texts.len() > 1 => texts[0].strip_prefix("Plan saved to: ").and_then(|rest| rest.split_once("\n\n")).map_or(texts[0], |(_, plan)| plan),
+        _ if call.str("kind") == Some("switch_mode") => {
+            let tool = call.get("_meta").and_then(|meta| meta.str("toolName"));
+            let leaves = tool == Some("exit_plan_mode");
+            if tool.is_some() && !leaves {
+                return None;
+            }
+            let given = call.get("rawInput").and_then(|input| input.str("plan")).filter(|plan| !plan.trim().is_empty());
+            given.or_else(|| texts.first().copied().filter(|_| leaves || planning))?
+        }
+        _ => return None,
+    };
+    Some(Plan::Text(text.trim().to_owned()))
+}
+
+/// The file of a plan that Gemini CLI names. It puts the folder of its plans
+/// before what the model called the file, also before a whole path and one
+/// from the project's folder, though it opens the right one itself.
+pub fn plan_at(named: &str, folder: &str) -> std::path::PathBuf {
+    let twice = named.match_indices('/').skip(1).flat_map(|(at, _)| {
+        let (plans, rest) = named.split_at(at);
+        let there = [rest.to_owned(), format!("{}{rest}", folder.trim_end_matches('/'))];
+        there.into_iter().filter(move |path| path.strip_prefix(plans).is_some_and(|name| name.starts_with('/')))
+    });
+    let named = std::path::PathBuf::from(named);
+    let whole = named.is_file();
+    twice.map(std::path::PathBuf::from).find(|path| !whole && path.is_file()).unwrap_or(named)
+}
+
 /// Whether the agent takes pictures with a prompt: Cline keeps only a
 /// prompt's text (cline-dialect.ts `dropsPromptImages`).
 pub fn takes_pictures(agent: &str) -> bool {
@@ -312,6 +362,50 @@ mod tests {
         assert_eq!(shell("gemini", "completed", r#""text""#), None);
         let auggie = J::parse(r#"{"status":"failed","content":[{"type":"content","content":{"type":"text","text":"x\n\nCommand exited with code 9"}}]}"#).unwrap();
         assert_eq!(super::shell("auggie", &auggie), Some(Shell { out: "x".into(), exit: Some(9) }));
+    }
+
+    #[test]
+    fn a_question_about_a_plan_is_known_by_what_each_agent_sends() {
+        let plan = |agent: &str, call: &str, planning: bool| plan(agent, &J::parse(call).unwrap(), planning);
+        let text = |words: &str| Some(Plan::Text(words.to_owned()));
+        // Gemini CLI: the file, never what another call is about.
+        assert_eq!(plan("gemini", r#"{"title":"Requesting plan approval for: /h/plans/a b.md","kind":"other","content":[]}"#, true), Some(Plan::File("/h/plans/a b.md".into())));
+        assert_eq!(plan("gemini", r#"{"title":"Writing to plan.md","kind":"edit","content":[]}"#, true), None);
+        // Kimi Code: with the way to its file or without.
+        let kimi = |first: &str| format!(r#"{{"title":"ExitPlanMode","content":[{{"type":"content","content":{{"type":"text","text":"{first}"}}}},{{"type":"content","content":{{"type":"text","text":"Requesting approval to Presenting plan and exiting plan mode"}}}}]}}"#);
+        assert_eq!(plan("kimi", &kimi(r"Plan saved to: /h/p.md\n\n# One\n\nTwo\n"), false), text("# One\n\nTwo"));
+        assert_eq!(plan("kimi", &kimi("Just this"), false), text("Just this"));
+        assert_eq!(plan("kimi", r#"{"title":"ExitPlanMode","content":[{"type":"content","content":{"type":"text","text":"Requesting approval"}}]}"#, true), None);
+        assert_eq!(plan("kimi", &kimi("ls").replace("ExitPlanMode", "Bash"), true), None);
+        // Qwen Code: its input, or what it shows of it; not on its way in.
+        let qwen = |tool: &str, input: &str| format!(r#"{{"title":"Plan:","kind":"switch_mode","content":[{{"type":"content","content":{{"type":"text","text":"Shown"}}}}],"rawInput":{input},"_meta":{{"toolName":"{tool}"}}}}"#);
+        assert_eq!(plan("qwen", &qwen("exit_plan_mode", r#"{"plan":" - Given\n"}"#), false), text("- Given"));
+        assert_eq!(plan("qwen", &qwen("exit_plan_mode", "{}"), false), text("Shown"));
+        assert_eq!(plan("qwen", &qwen("enter_plan_mode", "{}"), true), None);
+        // Any other: the content of a call that leaves the mode it says it
+        // is in.
+        let droid = r#"{"title":"Ready to code?","kind":"switch_mode","content":[{"type":"text","text":"Do it"}]}"#;
+        assert_eq!((plan("droid", droid, true), plan("droid", droid, false)), (text("Do it"), None));
+        assert_eq!(plan("droid", &droid.replace("switch_mode", "execute"), true), None);
+    }
+
+    #[test]
+    fn the_file_of_a_plan_is_found_where_its_folder_is_named_twice() {
+        let folder = std::env::temp_dir().join(format!("ms-plan-at-{}", std::process::id()));
+        let plans = folder.join("docs/plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        std::fs::write(plans.join("a.md"), "One").unwrap();
+        let (at, plans, file) = (folder.display().to_string(), plans.display().to_string(), plans.join("a.md"));
+        let of = |named: &str| plan_at(named, &at);
+        assert_eq!(of(&format!("{plans}/a.md")), file);
+        assert_eq!(of(&format!("{plans}{plans}/a.md")), file);
+        assert_eq!(of(&format!("{plans}/docs/plans/a.md")), file);
+        // Not there, or not in the folder of its plans: as it was named.
+        std::fs::write(folder.join("b.md"), "Two").unwrap();
+        for named in [format!("{plans}/none.md"), format!("{plans}{at}/b.md"), format!("{plans}/b.md"), "a.md".to_owned(), String::new()] {
+            assert_eq!(of(&named), std::path::PathBuf::from(&named));
+        }
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

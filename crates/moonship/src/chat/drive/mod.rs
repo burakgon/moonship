@@ -235,6 +235,23 @@ impl Gate {
 /// What a card says when the agent gave only part of what it asks to do.
 pub const PARTIAL: &str = "The agent does not say more.";
 
+/// A plan an agent asks to start on, as a text of the conversation: it
+/// stands over the card that asks, which names it in `plan`.
+fn plan_text(id: &str, plan: &str) -> J {
+    J::obj().with("id", id).with("kind", "text").with("text", plan).with("plan", true)
+}
+
+/// The longest plan in a file that a chat shows, in bytes.
+const PLAN: u64 = 256 << 10;
+
+/// The plan an agent keeps in a file, if a chat can show it whole.
+fn plan_file(path: &std::path::Path) -> Option<String> {
+    std::fs::metadata(path).ok().filter(|meta| meta.is_file() && meta.len() <= PLAN)?;
+    let plan = std::fs::read_to_string(path).ok()?;
+    let plan = plan.trim();
+    (!plan.is_empty()).then(|| plan.to_owned())
+}
+
 use super::js::J;
 use super::talk::Back;
 use std::os::fd::RawFd;

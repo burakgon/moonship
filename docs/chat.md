@@ -231,8 +231,10 @@ goes to Pi with them as one. Without it they go by their path. While Pi works or
 `model` and `effort` in `options` say `"why":"Once it is quiet."` and take no choice.
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
-and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
-variables go along, and its words, but OpenCode's. `moonship chat --agent NAME --resume ID` goes on with one of their
+and so on), each read in its own dialect (its command output, sign-in, limits, questions, plans); a profile's program, home and
+variables go along, and its words, but OpenCode's. Qwen Code and Kimi Code give the plan they ask to start on with the
+question, as any agent may in a call of kind `switch_mode` while it says that its mode is `plan`; Gemini CLI names the file it
+keeps it in, read where that is a plain file of at most 256 KB. `moonship chat --agent NAME --resume ID` goes on with one of their
 conversations (`session/load`, or `session/resume` where the agent loads none). They are chats only when started as
 one: typed into a shell, each stays a Terminal, and they have no `form terminal`; signed out, a note says to sign in
 in a Terminal. Moonship says to them that it follows the protocol's sub-agents (`clientCapabilities.subagents`, 0.38):
@@ -476,10 +478,11 @@ has no `turn`; a message sent into a running turn has it.
             says "Claude Code shows this in the Terminal." with the action `terminal`.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
             What a person gave along with a no, or wrote as what to change in a plan, is one too, after its card.
-    text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams. A plan it asks
-                                                    to start on is one, right before its card. A fence of `mermaid` or
-                                                    `math` and a formula in it are text like any other here: the client
-                                                    draws them, or shows them as they are (ADR-0054)
+    text    {"text","open"?,"plan"?}                the agent's words, Markdown. `open` while it streams. A plan it asks
+                                                    to start on is one, right before its card, with `"plan":true` (0.38).
+                                                    A fence of `mermaid` or `math` and a formula in it are text like any
+                                                    other here: the client draws them, or shows them as they are
+                                                    (ADR-0054)
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
             failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?,"pictures"?}
@@ -520,7 +523,7 @@ has no `turn`; a message sent into a running turn has it.
             run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an
             edit, with the reviewer's words in `out`. A line the person ran with `!` in a Codex chat is a `run` step
             `"by":"you"` with no `turn`, on its own line as in a Pi chat. A thought of Pi's and of Codex's has its `ms`.
-    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,
+    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"plan"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "number"?,"count"?,"skip"?:"stop","action"?:{"id","name"},
@@ -529,7 +532,10 @@ has no `turn`; a message sent into a running turn has it.
             is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
-            for the row of the list only.
+            for the row of the list only. `plan` (0.38) is the id of the `text` that is the plan it asks to start on, not
+            there where that cannot be shown: `what` is then the file it is in, where the agent names one. While the ask
+            is open a client takes notes on the lines of that text, counted from 1. They wait with the client and go
+            as the answer's `words`, with a yes as with a no, before what else goes there.
             A conversation that goes on in its Terminal (`follows`) asks there, too. Answered there, a card ends
             `answered` by "Terminal", with the `choice` or `answers` where the agent tells them. Codex's and
             Antigravity's cards are answered at their own server, which takes the first answer from wherever it comes;

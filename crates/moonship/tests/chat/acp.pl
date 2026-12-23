@@ -22,10 +22,11 @@ my $names;
 sub update { out({ method => 'session/update', params => { sessionId => $_[1] // $session, update => $_[0] } }) }
 sub chunk { update({ sessionUpdate => 'agent_message_chunk', content => { type => 'text', text => $_ } }) for @_ }
 sub permission {
-    my ($call, $of) = @_;
+    my ($call, $of, @options) = @_;
+    @options = (['allow', 'Allow', 'allow_once'], ['deny', 'Deny', 'reject_once']) unless @options;
     my $id = '' . ++$asked;
     out({ id => $id, method => 'session/request_permission', params => { sessionId => $of // $session, toolCall => $call,
-        options => [{ optionId => 'allow', name => 'Allow', kind => 'allow_once' }, { optionId => 'deny', name => 'Deny', kind => 'reject_once' }] } });
+        options => [map { { optionId => $_->[0], name => $_->[1], kind => $_->[2] } } @options] } });
     while (defined(my $in = take())) {
         if (defined $in->{id} && !defined $in->{method} && "$in->{id}" eq $id) {
             logged('answer', $json->encode($in->{result}));
@@ -119,6 +120,35 @@ while (defined(my $in = take())) {
                 }
             }
             chunk('It is back.');
+        } elsif ($word eq 'plan') {
+            # The plan to start on, what follows the word, as each program's public source sends it: Qwen Code
+            # 0.31.0 as the call's content and input, Kimi Code 2.11.0 behind its file's path, Gemini CLI 0.74.1
+            # only that path, in the title.
+            my ($plan) = $text =~ /^plan (.*)/s;
+            my ($name) = $0 =~ m{([^/]+)$};
+            my $file = "$ENV{HOME}/plans/plan.md";
+            my $said = sub { { type => 'content', content => { type => 'text', text => $_[0] } } };
+            my ($call, @options);
+            if ($name eq 'qwen') {
+                $call = { toolCallId => 'call_p', status => 'pending', title => 'Plan:', kind => 'switch_mode', locations => [], content => [$said->($plan)],
+                    rawInput => { plan => $plan }, _meta => { toolName => 'exit_plan_mode' } };
+                @options = (['restore_previous', 'Yes, restore previous mode (default)', 'allow_once'], ['proceed_always', 'Yes, and auto-accept edits', 'allow_always'],
+                    ['proceed_once', 'Yes, and manually approve edits', 'allow_once'], ['cancel', 'No, keep planning (esc)', 'reject_once']);
+            } elsif ($name eq 'kimi') {
+                my $shown = $said->("Plan saved to: $file\n\n$plan");
+                update({ sessionUpdate => 'tool_call', toolCallId => '1:call_p', title => 'Presenting plan and exiting plan mode', kind => 'other', status => 'in_progress', rawInput => {}, content => [$shown, $said->('{}')] });
+                $call = { toolCallId => '1:call_p', title => 'ExitPlanMode', content => [$shown, $said->('Requesting approval to Presenting plan and exiting plan mode')] };
+                @options = (['plan_approve', 'Approve', 'allow_once'], ['plan_revise', 'Revise', 'reject_once'], ['plan_reject_and_exit', 'Reject and Exit', 'reject_once']);
+            } else {
+                $call = { toolCallId => 'call_p', status => 'pending', title => "Requesting plan approval for: $file", kind => 'other', locations => [], content => [] };
+                update({ sessionUpdate => 'tool_call', %$call });
+                @options = (['proceed_once', 'Allow', 'allow_once'], ['cancel', 'Reject', 'reject_once']);
+            }
+            my $chosen = permission($call, undef, @options)->{optionId} // '';
+            my $yes = $chosen =~ /^(restore_previous|proceed_|plan_approve)/;
+            update({ sessionUpdate => 'tool_call_update', toolCallId => $call->{toolCallId}, status => $yes || $name eq 'kimi' ? 'completed' : 'failed', content => [$said->($yes ? 'User approved.' : 'Plan mode remains active.')] });
+            chunk($yes ? 'Building it.' : 'What should change?') unless $name eq 'qwen' && !$yes;
+            out({ id => $id, result => { stopReason => 'end_turn' } });
         } elsif ($word eq 'wait') {
             chunk('Working');
             my $call = { toolCallId => 'call_w', title => 'sleep 60', kind => 'execute', status => 'pending', rawInput => { command => 'sleep 60' } };

@@ -1148,7 +1148,10 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     let before = client.until(|l| l.contains("Start on this plan?")).join("\n");
     let (first, asked) = card(&mut client, &before, "Start on this plan?");
     let whole = plan.trim().replace('\n', "\\n");
-    let at = before.find(&format!(r#""text":"{whole}""#)).unwrap_or_else(|| panic!("{before}"));
+    let at = before.find(&format!(r#""text":"{whole}","plan":true"#)).unwrap_or_else(|| panic!("{before}"));
+    // The card names it.
+    let planned = before[..at].rsplit_once(r#"{"id":""#).unwrap().1.split('"').next().unwrap();
+    assert!(planned.starts_with("planned-") && asked.contains(&format!(r#""plan":"{planned}""#)), "{asked}");
     assert!(at < before.find("Start on this plan?").unwrap() && !asked.contains("why"), "{before}");
     let choices = r#""choices":[{"id":"1","name":"Yes, and use auto mode","main":true},{"id":"2","name":"Yes, manually approve edits","standing":true},{"id":"3","name":"Keep Planning","no":true}]"#;
     assert!(asked.contains(choices) && asked.contains(r#""action":{"id":"terminal","name":"Show Terminal"}"#), "{asked}");
@@ -1195,7 +1198,7 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     // of what cannot be read.
     ms.ok(&["write", &id, "plan parts other\r"]);
     let lines = client.until(|l| l.contains("Start on this plan?")).join("\n");
-    assert!(lines.contains(r#""choices":[]"#) && ids(&lines).is_empty(), "{lines}");
+    assert!(lines.contains(r#""choices":[]"#) && !lines.contains(r#""plan":"#) && ids(&lines).is_empty(), "{lines}");
 }
 
 pub(super) fn logged_once(ms: &Moonship, line: &str) {

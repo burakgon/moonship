@@ -10,7 +10,7 @@ mod parity;
 pub(super) use parity::context;
 
 use super::process::Process;
-use super::{Driver, Event, Message};
+use super::{Driver, Event, Message, plan_text};
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use std::collections::HashMap;
@@ -999,11 +999,12 @@ impl Claude {
         }
     }
 
-    /// The plan Claude asks to start on, as words it says.
-    fn planned(&mut self, id: &str, input: &J) {
-        if let Some(plan) = input.str("plan").map(str::trim).filter(|plan| !plan.is_empty()) {
-            self.events.push(Event::Set(J::obj().with("id", format!("planned-{id}")).with("kind", "text").with("text", plan)));
-        }
+    /// The plan Claude asks to start on, as words it says: their id.
+    fn planned(&mut self, id: &str, input: &J) -> Option<String> {
+        let plan = input.str("plan").map(str::trim).filter(|plan| !plan.is_empty())?;
+        let id = format!("planned-{id}");
+        self.events.push(Event::Set(plan_text(&id, plan)));
+        Some(id)
     }
 
     fn tool_use(&mut self, block: &J, inside: Option<String>) {
@@ -1016,7 +1017,10 @@ impl Claude {
         match name.as_str() {
             // Questions arrive as cards, and whether to start on a plan.
             "AskUserQuestion" => return,
-            "ExitPlanMode" => return self.planned(&id, &input),
+            "ExitPlanMode" => {
+                self.planned(&id, &input);
+                return;
+            }
             "TodoWrite" => {
                 let steps: Vec<J> = input
                     .arr("todos")
@@ -1065,8 +1069,10 @@ impl Claude {
         if tool == "AskUserQuestion" {
             item = choose_card(item, &input);
         } else {
-            if tool == "ExitPlanMode" {
-                self.planned(request.str("tool_use_id").unwrap_or(&request_id), &input);
+            if tool == "ExitPlanMode"
+                && let Some(plan) = self.planned(request.str("tool_use_id").unwrap_or(&request_id), &input)
+            {
+                item.set("plan", plan);
             }
             item = allow_card(item, &tool, &input, request.str("display_name"), request.str("description"), &self.folder);
             let mut choices = vec![J::obj().with("id", "allow").with("name", if tool == "ExitPlanMode" { "Yes, Go Ahead" } else { "Allow" }).with("main", true)];

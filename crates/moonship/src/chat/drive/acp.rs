@@ -718,6 +718,32 @@ impl Acp {
         if let Some(step) = call.str("toolCallId") {
             item.set("step", step);
         }
+        if let Some(plan) = dialect::plan(self.who.name(), &call, self.planning()) {
+            item.set("title", "Start on this plan?");
+            let text = match &plan {
+                dialect::Plan::Text(text) => Some(text.clone()),
+                dialect::Plan::File(named) => super::plan_file(&dialect::plan_at(named, &self.folder)),
+            };
+            match (text, plan) {
+                // It stands in the conversation, over the card, also where a
+                // sub-agent asks: in that one's step it would be out of sight.
+                (Some(text), _) => {
+                    let planned = format!("planned-{}-{}-{own}", self.nonce, self.runs);
+                    self.events.push(Event::Set(super::plan_text(&planned, &text)));
+                    item.set("plan", planned);
+                }
+                (None, dialect::Plan::File(named)) => {
+                    item.set("what", named);
+                    item.set("partial", super::PARTIAL);
+                }
+                (None, dialect::Plan::Text(_)) => {}
+            }
+            item.set("choices", choices(&params));
+            let item = self.whose(session, item);
+            self.asks.insert(key, (id.clone(), item.clone()));
+            self.events.push(Event::Set(item));
+            return;
+        }
         let input = call.get("rawInput").cloned().unwrap_or_default();
         // The command itself: ACP names it in rawInput, agy as its title.
         let whole = command_of(&input).map(str::to_owned);
@@ -760,25 +786,16 @@ impl Acp {
         if let Some(why) = input.str("toolSummary").or_else(|| input.str("description")) {
             item.set("why", why);
         }
-        // The agent's own answers, in its words, their ids unchanged.
-        let choices: Vec<J> = params
-            .arr("options")
-            .iter()
-            .map(|o| {
-                let mut c = J::obj().with("id", o.str("optionId").unwrap_or_default()).with("name", o.str("name").unwrap_or_default());
-                match o.str("kind") {
-                    Some("allow_once") => c.set("main", true),
-                    Some("allow_always") => c.set("standing", true),
-                    Some("reject_once" | "reject_always") => c.set("no", true),
-                    _ => {}
-                }
-                c
-            })
-            .collect();
-        item.set("choices", J::Arr(choices));
+        item.set("choices", choices(&params));
         let item = self.whose(session, item);
         self.asks.insert(key, (id.clone(), item.clone()));
         self.events.push(Event::Set(item));
+    }
+
+    /// Whether the agent said last that it plans.
+    fn planning(&self) -> bool {
+        let said = self.said_mode.as_deref().or_else(|| self.modes.str("currentModeId")).or_else(|| self.config_of("mode")?.str("currentValue"));
+        said == Some("plan")
     }
 
     /// The turn is over. Its sub-agents may work on, and what they ask stays
@@ -869,6 +886,22 @@ fn diff(part: &J, folder: &str) -> (String, String) {
 fn diff_of(call: &J, folder: &str) -> Option<String> {
     let diffs: Vec<String> = call.arr("content").iter().filter(|c| c.str("type") == Some("diff")).map(|c| diff(c, folder).1).collect();
     (!diffs.is_empty()).then(|| diffs.concat())
+}
+
+/// The agent's own answers to what it asks, in its words, their ids
+/// unchanged.
+fn choices(params: &J) -> J {
+    let choice = |o: &J| {
+        let mut c = J::obj().with("id", o.str("optionId").unwrap_or_default()).with("name", o.str("name").unwrap_or_default());
+        match o.str("kind") {
+            Some("allow_once") => c.set("main", true),
+            Some("allow_always") => c.set("standing", true),
+            Some("reject_once" | "reject_always") => c.set("no", true),
+            _ => {}
+        }
+        c
+    };
+    J::Arr(params.arr("options").iter().map(choice).collect())
 }
 
 /// The command a tool call runs, as agents name it in its input.

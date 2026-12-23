@@ -276,7 +276,8 @@ pub fn id(id: &str) -> String {
 pub fn item(item: &J, done: bool, folder: &str) -> Option<J> {
     let words = |key: &str| item.str(key).unwrap_or_default().to_owned();
     let mut out = match item.str("type")? {
-        "agentMessage" | "plan" => J::obj().with("kind", "text").with("text", words("text")),
+        "agentMessage" => J::obj().with("kind", "text").with("text", words("text")),
+        "plan" => J::obj().with("kind", "text").with("text", words("text")).with("plan", true),
         "reasoning" => {
             let of = |key: &str| item.arr(key).iter().filter_map(J::as_str).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
             let text = Some(of("summary")).filter(|t| !t.is_empty()).unwrap_or_else(|| of("content"));

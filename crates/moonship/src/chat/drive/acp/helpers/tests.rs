@@ -216,6 +216,21 @@ fn what_a_sub_agent_asks_says_whose_it_is_and_outlives_the_turn() {
     assert!(a.act(&step, "stop").is_err());
 }
 
+/// The plan a sub-agent asks to start on is seen before it is answered: whole
+/// over its card, which says whose it is.
+#[test]
+fn a_plan_of_a_sub_agent_stands_in_the_conversation_over_its_card() {
+    let mut a = at_work();
+    names(&mut a, "root", "c1", r#","title":"Planner","state":{"state":"running"}"#);
+    a.events();
+    a.line(r##"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"c1","toolCall":{"toolCallId":"call_1","kind":"switch_mode","title":"Plan:","rawInput":{"plan":"# One\n\n1. Two"}},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"##);
+    let told: Vec<J> = a.events().into_iter().filter_map(|event| if let Event::Set(item) = event { Some(item) } else { None }).collect();
+    let [.., plan, card] = &told[..] else { panic!("{told:?}") };
+    assert_eq!((plan.str("kind"), plan.str("text"), plan.flag("plan"), plan.get("in")), (Some("text"), Some("# One\n\n1. Two"), true, None));
+    assert_eq!((card.str("title"), card.str("plan"), card.str("why")), (Some("Start on this plan?"), plan.str("id"), Some("For a sub-agent: Planner")));
+    assert!(card.str("in").is_some() && a.asks.len() == 1);
+}
+
 #[test]
 fn what_a_loaded_conversation_tells_of_sub_agents_is_what_was() {
     for replay in [false, true] {

@@ -258,8 +258,12 @@ fn a_plan_is_begun_from_here_and_a_mode_keeps_how_much_codex_thinks() {
     // Kept, with words: they go on with the plan, and its question in the
     // Terminal closes with one Esc.
     send(&mut client, "plan it");
-    let (ask, shown) = card(&mut client);
-    assert!(shown.contains(r#""title":"Implement this plan?","choices":[{"id":"implement","name":"Implement","main":true},{"id":"keep","name":"Keep Planning","no":true}]"#), "{shown}");
+    let told = client.until(|l| l.contains(r#""kind":"ask""#)).join("\n");
+    // The card names the plan it asks about, which says that it is one.
+    let (ask, shown) = told.rsplit_once(r#"{"id":"implement-"#).map(|(_, card)| (format!("implement-{}", card.split('"').next().unwrap()), card)).unwrap();
+    let plan = told.split(r#"{"id":""#).find(|item| item.contains(r##""text":"# Plan\n- One\n- Two\n","plan":true"##)).and_then(|item| item.split('"').next()).unwrap_or_else(|| panic!("{told}"));
+    let choices = r#""choices":[{"id":"implement","name":"Implement","main":true},{"id":"keep","name":"Keep Planning","no":true}]"#;
+    assert!(shown.contains(&format!(r#""title":"Implement this plan?","plan":"{plan}",{choices}"#)), "{shown}");
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "Implement this plan?"));
     answer(&mut client, &ask, r#""choice":"keep","words":"Shorter""#);
     assert!(turn(&mut client, "done").contains("You said: Shorter"));
