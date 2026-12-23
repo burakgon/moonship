@@ -158,7 +158,7 @@ impl Start {
 
     /// The agent it starts, by name: empty for a Terminal only.
     fn agent(&self) -> String {
-        new_workspace::agent_title(self.order.agent.trim_start_matches("chat:")).unwrap_or_default().to_owned()
+        agent_of(&self.order.agent).to_owned()
     }
 
     pub fn row(&self) -> Row {
@@ -179,6 +179,13 @@ impl Start {
         let (folder, agent) = (self.order.folder().to_owned(), self.agent());
         (self.order.task && !folder.is_empty() && !agent.is_empty()).then_some(Landed { terminal, folder, agent })
     }
+}
+
+/// What the agent is called that a start's first word opens, in a Terminal
+/// or as a chat, under whichever profile: empty for a Terminal only.
+fn agent_of(word: &str) -> &'static str {
+    let word = word.strip_prefix("chat:").or_else(|| word.strip_prefix("agent:")).unwrap_or(word);
+    new_workspace::agent_title(word.split('@').next().unwrap_or_default()).unwrap_or_default()
 }
 
 /// The names to try for a workspace the computer does not name itself.
@@ -308,6 +315,15 @@ mod tests {
         assert_eq!(names("Login", &used).next().unwrap(), "Login 2");
         assert_eq!(names("Search", &used).take(3).collect::<Vec<_>>(), ["Search", "Search 2", "Search 3"]);
         assert_eq!(names("Search", &used).count(), 20, "it gives up in the end");
+    }
+
+    #[test]
+    fn a_start_names_its_agent_under_every_profile_and_a_terminal_only_names_none() {
+        for word in ["agent:claude", "agent:claude@work", "chat:claude", "chat:claude@work", "claude"] {
+            assert_eq!(agent_of(word), "Claude Code", "{word}");
+        }
+        assert_eq!((agent_of("agent:codex"), agent_of("chat:antigravity@x"), agent_of("agy")), ("Codex", "Antigravity", "Antigravity"));
+        assert_eq!((agent_of(""), agent_of("zsh")), ("", ""));
     }
 
     #[test]
