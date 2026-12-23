@@ -4,7 +4,7 @@
 //! it. What an agent has built in is listed for Claude Code alone, whose
 //! program tells it.
 
-use super::{FILES, about, field, front, homely, leads_out, read, repository, shown};
+use super::{FILES, about, field, front, homely, leads_out, plain, read, repository, shown};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use std::path::{Path, PathBuf};
@@ -294,8 +294,9 @@ pub fn list(agent: &str, folder: &str, leads: Leads<'_>, told: &J) -> Result<J, 
                 continue;
             }
             let mut row = J::obj().with("name", name).with("about", about(&fields, body)).with("kind", kind).with("path", path.display().to_string()).with("shown", shown(&path, folder));
-            for what in ["model", "tools"] {
-                if let Some(said) = field(&fields, what) {
+            let tools = field(&fields, "tools").map(unbracketed);
+            for (what, said) in [("model", field(&fields, "model")), ("tools", tools.as_deref())] {
+                if let Some(said) = said.filter(|said| !said.is_empty()) {
                     row.set(what, said);
                 }
             }
@@ -329,6 +330,15 @@ pub fn list(agent: &str, folder: &str, leads: Leads<'_>, told: &J) -> Result<J, 
         answer.set("why", why);
     }
     Ok(answer)
+}
+
+/// What a file lists in brackets, `["Read", Grep]`, on one line as what it
+/// lists below a name.
+fn unbracketed(value: &str) -> String {
+    match value.strip_prefix('[').and_then(|list| list.strip_suffix(']')) {
+        Some(list) => list.split(',').map(plain).filter(|one| !one.is_empty()).collect::<Vec<_>>().join(", "),
+        None => value.to_owned(),
+    }
 }
 
 const UNKNOWN: &str = "This agent defines no sub-agents Moonship knows.";

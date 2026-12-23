@@ -400,7 +400,8 @@ fn change_file(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf], ch
 
 /// The front matter of a Markdown file: `name: value` lines between the
 /// first two `---`, and what follows. A value that goes on under its name,
-/// as a list or as words over more lines, is told on one line.
+/// as a list or as words over more lines, is told on one line; one in
+/// brackets as it stands there.
 fn front(text: &str) -> (Vec<(String, String)>, &str) {
     let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else { return (Vec::new(), text) };
     let Some(end) = rest.find("\n---") else { return (Vec::new(), text) };
@@ -427,13 +428,9 @@ fn front(text: &str) -> (Vec<(String, String)>, &str) {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
         words = !value.is_empty();
-        let value = match value.strip_prefix('[').and_then(|list| list.strip_suffix(']')) {
-            Some(list) => list.split(',').map(plain).filter(|one| !one.is_empty()).collect::<Vec<_>>().join(", "),
-            // How the words below are to be broken.
-            None if value.starts_with(['|', '>']) => String::new(),
-            None => value.to_owned(),
-        };
-        fields.push((name.trim().to_owned(), value));
+        // How the words below are to be broken.
+        let value = if value.starts_with(['|', '>']) { "" } else { value };
+        fields.push((name.trim().to_owned(), value.to_owned()));
     }
     // Quotes stand around the whole of a value, on whichever lines it is.
     for (_, value) in &mut fields {
@@ -445,7 +442,9 @@ fn front(text: &str) -> (Vec<(String, String)>, &str) {
 
 /// A value without the quotes around it.
 fn plain(value: &str) -> &str {
-    value.trim().trim_matches('"').trim_matches('\'').trim()
+    let value = value.trim();
+    let quoted = ['"', '\''].into_iter().find_map(|quote| Some((quote, value.strip_prefix(quote)?)));
+    quoted.map_or(value, |(quote, rest)| rest.strip_suffix(quote).unwrap_or(rest).trim())
 }
 
 fn field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -848,6 +847,21 @@ mod tests {
         assert!(of("description").starts_with("Begins and goes on and goes on ") && of("tools").starts_with("Read, Read, "));
         assert!(of("description").len() < 10_000 && of("tools").len() < 10_000, "{} {}", of("description").len(), of("tools").len());
         assert_eq!((of("name"), of("model"), body), ("long", "opus", "You are.\n"));
+    }
+
+    #[test]
+    fn what_goes_after_a_command_is_told_as_its_file_says_it() {
+        let base = lab("hints");
+        let commands_in = base.join(".claude/commands");
+        std::fs::create_dir_all(&commands_in).unwrap();
+        for (name, hint) in [("fix", "[issue-number]"), ("review", "[pr-number] [priority]"), ("say", "one of 'a' or 'b'"), ("tag", "add [name] | remove [name]"), ("test", "\"[pattern]\"")] {
+            std::fs::write(commands_in.join(name).with_extension("md"), format!("---\ndescription: One\nargument-hint: {hint}\n---\nDo it.\n")).unwrap();
+        }
+        let homes = Homes { claude: None, codex: None, managed: base.join("none") };
+        let told: Vec<(String, String)> = commands("claude", &base.display().to_string(), &homes).iter().map(|c| (c.str("name").unwrap().to_owned(), c.str("hint").unwrap().to_owned())).collect();
+        let told: Vec<(&str, &str)> = told.iter().map(|(name, hint)| (name.as_str(), hint.as_str())).collect();
+        assert_eq!(told, [("/fix", "[issue-number]"), ("/review", "[pr-number] [priority]"), ("/say", "one of 'a' or 'b'"), ("/tag", "add [name] | remove [name]"), ("/test", "[pattern]")]);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
