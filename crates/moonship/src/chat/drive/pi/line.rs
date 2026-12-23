@@ -288,6 +288,45 @@ mod tests {
             Some(pi)
         }
 
+        /// One in a folder with so many files that they are kept only after
+        /// `seconds`: `began` in its folder has a line for each time that
+        /// begins, `log` for each it is done.
+        fn holding(name: &str, seconds: &str) -> Option<Pi> {
+            let exe = PathBuf::from("/tmp").join(format!("ms-pi-{name}-{}", std::process::id())).join("moonship");
+            let pi = Pi::begin(name, &[("MOONSHIP_EXE", exe.to_str().unwrap())])?;
+            let (began, log) = (pi.dir.join("began"), pi.dir.join("log"));
+            std::fs::write(&exe, format!("#!/bin/sh\necho >> {}\nsleep {seconds}\necho \"$@ $PWD\" >> {}\nexit 1\n", began.display(), log.display())).unwrap();
+            std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            Some(pi)
+        }
+
+        /// Until a message is held for the `times`th time.
+        fn holds(&self, times: usize) {
+            let until = Instant::now() + Duration::from_secs(10);
+            while std::fs::read_to_string(self.dir.join("began")).unwrap_or_default().lines().count() < times {
+                assert!(Instant::now() < until, "nothing is held");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// Until `count` messages went in since the last of `said` was looked
+        /// at: each with the way it went into a turn that went on.
+        fn went(&mut self, count: usize) -> Vec<(String, Option<String>)> {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                self.does(r#"{"do":"look"}"#);
+                let went: Vec<_> = self.said.iter().filter_map(|said| Some((said.str("message")?.to_owned(), said.str("into").map(str::to_owned)))).collect();
+                if went.len() >= count {
+                    let lost: Vec<&J> = self.said.iter().filter(|said| said.get("shown").is_some() || said.get("lost").is_some()).collect();
+                    assert!(lost.is_empty(), "{lost:?}");
+                    self.said.clear();
+                    return went;
+                }
+                assert!(Instant::now() < until, "{:?}", self.said);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
         fn read(&mut self, key: &str) -> J {
             loop {
                 let mut line = String::new();
@@ -520,22 +559,62 @@ mod tests {
 
     #[test]
     fn a_message_that_begins_a_turn_waits_until_the_files_are_kept() {
-        let dir = PathBuf::from("/tmp").join(format!("ms-pi-exe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (exe, log) = (dir.join("moonship"), dir.join("log"));
-        std::fs::write(&exe, format!("#!/bin/sh\nsleep 0.1\necho \"$@ $PWD\" >> {}\nexit 1\n", log.display())).unwrap();
-        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        if let Some(mut pi) = Pi::begin("hold", &[("MOONSHIP_EXE", exe.to_str().unwrap())]) {
-            let (session, _) = pi.hello();
-            pi.says("one");
-            // In a run nothing is held: its files were kept as it began.
-            pi.does(r#"{"do":"run","on":true}"#);
-            pi.does(r#"{"do":"say","text":"two","open":true}"#);
-            let kept = std::fs::read_to_string(&log).unwrap();
-            let folder = pi.dir.canonicalize().unwrap();
-            assert_eq!(kept, format!("chat keep pi {session} {}\n", folder.display()));
+        let Some(mut pi) = Pi::holding("hold", "0.1") else { return };
+        let (session, _) = pi.hello();
+        pi.says("one");
+        // In a run nothing is held: its files were kept as it began.
+        pi.does(r#"{"do":"run","on":true}"#);
+        pi.does(r#"{"do":"say","text":"two","open":true}"#);
+        let kept = std::fs::read_to_string(pi.dir.join("log")).unwrap();
+        let folder = pi.dir.canonicalize().unwrap();
+        assert_eq!(kept, format!("chat keep pi {session} {}\n", folder.display()));
+    }
+
+    #[test]
+    fn what_comes_while_a_message_is_held_goes_into_the_turn_that_one_begins() {
+        let Some(mut pi) = Pi::holding("follows", "0.3") else { return };
+        pi.hello();
+        let went = |words: [&str; 3]| [(words[0].to_owned(), None), (words[1].to_owned(), Some("steer".to_owned())), (words[2].to_owned(), Some("steer".to_owned()))];
+        // The chat's own, and two lines typed there: Pi's main loop has the
+        // first of them in its hands as the second comes.
+        std::fs::write(pi.dir.join("a.png"), b"abc").unwrap();
+        let send = format!(r#"{{"do":"send","text":"look here","pictures":[{{"path":"{}","type":"image/png"}}]}}"#, pi.dir.join("a.png").display());
+        let n = pi.line.ask(J::parse(&send).unwrap(), LONG).unwrap();
+        pi.holds(1);
+        pi.does(r#"{"do":"enter","text":"by hand"}"#);
+        pi.does(r#"{"do":"enter","text":"and again"}"#);
+        // The chat hears that it is in once its turn goes on, and not before.
+        pi.until(|heard| matches!(heard, Heard::Answer(its, Ok(_)) if *its == n));
+        pi.does(r#"{"do":"look"}"#);
+        assert!(pi.said.iter().any(|said| said.str("message") == Some("look here")), "{:?}", pi.said);
+        assert_eq!(pi.went(3), went(["look here", "by hand", "and again"]));
+        // After a summary Pi gives on what was typed meanwhile, past its main
+        // loop, which is free for the next.
+        pi.does(r#"{"do":"run","on":false}"#);
+        pi.does(r#"{"do":"flush","texts":["one","two"]}"#);
+        pi.holds(2);
+        pi.does(r#"{"do":"enter","text":"three"}"#);
+        assert_eq!(pi.went(3), went(["one", "two", "three"]));
+        assert_eq!(std::fs::read_to_string(pi.dir.join("log")).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn a_message_pi_refuses_keeps_the_next_for_a_moment_only() {
+        let Some(mut pi) = Pi::begin("refuses", &[]) else { return };
+        pi.hello();
+        pi.does(r#"{"do":"sign","out":true}"#);
+        pi.does(r#"{"do":"enter","text":"one"}"#);
+        let began = Instant::now();
+        while !pi.said.iter().any(|said| said.str("shown") == Some("No API key found for lab.")) {
+            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", pi.said);
+            pi.does(r#"{"do":"look"}"#);
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        pi.said.clear();
+        pi.does(r#"{"do":"sign","out":false}"#);
+        let began = Instant::now();
+        pi.does(r#"{"do":"enter","text":"two"}"#);
+        assert_eq!(pi.went(1), [("two".to_owned(), None)]);
+        assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
     }
 
     #[test]

@@ -9,6 +9,8 @@
 # Where Moonship's extension is in its folder as it begins, or as /reload is typed, it speaks what
 # that one does (extensions/pi-v1.js). `pi-will` in the home says what it does of what is asked
 # over that line: `cancel`, `deaf` (nothing, and no answer), `gone` (the line ends), `slow`.
+# `pi-holds` says for how many seconds that extension holds a message that begins a turn, until the files
+# are kept; `pi-runs` tells what it held, and into which turn each message went.
 use strict;
 use warnings;
 use Cwd qw(getcwd);
@@ -105,10 +107,14 @@ sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$home/.local/state") . '/mo
 # summary; and the messages that wait for its next step.
 my ($model, $level) = ($models[0], 'medium');
 my ($does, $until, $answers, $about, @steered) = ('', 0, '');
+my ($loaded, $runs, $busy, @held, @typed) = (0, 0, 0);
 sub answered { my ($text, $why) = @_; entry({ type => 'message', message => { role => 'assistant', content => [{ type => 'text', text => $text }], stopReason => $why, provider => $model->{provider}, model => $model->{id}, usage => { input => 1000, output => 200, cacheRead => 0, cacheWrite => 0, cost => { total => 0.25 } } } }) }
+sub words { my ($content) = @_; return (split /\n/, join '', map { $_->{text} // '' } @$content)[0] // '' }
 sub begins {
-    my ($content) = @_;
+    my ($content, $goes) = @_;
     my $text = join '', map { $_->{text} // '' } @$content;
+    $runs++ if !$goes;
+    noted('pi-runs', "$runs " . words($content));
     return writes($text, $1, $2) if $text =~ /^writes (\S+) (.+)$/;
     entry({ type => 'message', message => { role => 'user', content => $content } });
     report() if @{ [grep { written($_) } @rows] } == 1;
@@ -134,7 +140,40 @@ sub writes {
     status('done');
     tells();
 }
-sub message { my ($content) = @_; $does ? push @steered, $content : begins($content) }
+# A message goes into the turn that goes on, or waits for the end of the summary. A quiet Pi takes it, and the
+# extension holds it until the files are kept, one at a time: Pi would refuse the next as the turn of the first
+# has begun by then (agent-session.js), so the extension gives those that came meanwhile into that. $then is
+# done once it went in.
+sub message {
+    my ($content, $then, $typed) = @_;
+    my $for = 0;
+    if ($loaded && open my $in, '<', "$home/pi-holds") { $for = <$in> }
+    if (!$does && ($for > 0 || @held)) {
+        noted('pi-runs', 'holds ' . words($content));
+        return push @held, { content => $content, then => $then, typed => $typed, until => time + $for };
+    }
+    $does ? push @steered, $content : begins($content);
+    $then->() if $then;
+}
+sub lets_go {
+    my ($first, @others) = splice @held;
+    begins($first->{content});
+    push @steered, map { $_->{content} } @others;
+    for (grep { $_ } map { $_->{then} } $first, @others) { $_->() }
+    # Its main loop waits for the end of the turn that a line typed there began. Free again it goes on with
+    # those typed meanwhile, which go into the turn too.
+    push @steered, splice @typed if !$first->{typed};
+    $busy = $first->{typed};
+}
+# Return in its prompt: into the turn or behind the summary; else its main loop takes one at a time, and what is
+# typed until that one's turn is over is the next.
+sub enters {
+    my ($content) = @_;
+    return push @steered, $content if $does;
+    return push @typed, $content if $busy;
+    $busy = 1;
+    message($content, undef, 1);
+}
 sub compacts {
     ($about) = @_;
     my $users = grep { written($_) } path();
@@ -144,6 +183,7 @@ sub compacts {
     return;
 }
 sub ends {
+    my $goes = $does eq 'answers';
     if ($does eq 'compacts') {
         $does = '';
         if ($about =~ /fail/) {
@@ -159,12 +199,12 @@ sub ends {
         status('done') unless @steered;
     }
     tells();
-    begins(shift @steered) if @steered;
+    if (@steered) { $goes ? begins(shift @steered, 1) : message(shift @steered) }
     draw();
 }
 
 # Moonship's extension.
-my ($loaded, $why, $line, $heard, $goes) = (0, 'startup');
+my ($why, $line, $heard, $goes) = ('startup');
 sub load {
     ($why) = @_;
     # One of another's by that name is not it.
@@ -204,8 +244,8 @@ sub hears {
         return undef $line if $will =~ /gone/ && $ask->{do} ne 'models';
         select undef, undef, undef, 0.6 if $will =~ /slow/ && $ask->{do} ne 'models';
         my ($done, $error) = $will =~ /cancel/ && $ask->{do} =~ /back|undo|new|model$|thinking/ ? (undef, 'cancelled') : acts($ask);
-        # One that began anew answered nobody: its line is the next one's.
-        next if $ask->{do} eq 'new' && !defined $error;
+        # One that began anew answered nobody: its line is the next one's. A message is answered as it goes in.
+        next if $ask->{do} =~ /^(new|send)$/ && !defined $error;
         say({ n => $ask->{n}, defined $error ? (error => $error) : (ok => $done) });
         tells();
     }
@@ -219,7 +259,7 @@ sub acts {
     if ($do eq 'send') {
         my @pictures = map { my ($path, $type) = ($_->{path}, $_->{type}); open my $in, '<:raw', $path or return (undef, "$path: $!"); local $/; { type => 'image', data => b64(<$in>), mimeType => $type } } @{ $ask->{pictures} };
         # Pi says behind the words what became of a picture's size.
-        message([{ type => 'text', text => $ask->{text} . "\n\n[Image: original 4000x3000, displayed at 2000x1500.]" }, @pictures]);
+        message([{ type => 'text', text => $ask->{text} . "\n\n[Image: original 4000x3000, displayed at 2000x1500.]" }, @pictures], sub { say({ n => $ask->{n}, ok => undef }); tells() });
         return draw();
     }
     return (undef, 'working') if $does;
@@ -276,7 +316,8 @@ sub thinks {
 sub anew {
     my ($reason) = @_;
     answered('', 'aborted') if $does eq 'answers';
-    ($does, @steered) = ('');
+    ($does, $busy, @steered) = ('', 0);
+    @held = @typed = ();
     my $next = sprintf('0197a4c2-5b1e-7c3d-8e4f-%012x', $$ * 1000 + int(time) % 1000);
     my $into = "$dir/2026-12-19T09-10-00-000Z_$next.jsonl";
     if ($line) {
@@ -345,7 +386,7 @@ sub entered {
         status('blocked');
         return shown('Allow it?');
     }
-    message([{ type => 'text', text => $text }]);
+    enters([{ type => 'text', text => $text }]);
     draw();
 }
 
@@ -365,12 +406,15 @@ load('startup');
 my ($pasting, $in) = (0, '');
 while (1) {
     my $wait = $does ? $until - time : 1;
+    $wait = $held[0]{until} - time if @held && $held[0]{until} - time < $wait;
     $wait = 0 if $wait < 0;
     my $most = $loaded && !$line ? 0.05 : 1;
     $wait = $most if $wait > $most;
     my @ready = IO::Select->new(\*STDIN, $line // ())->can_read($wait);
     comes();
     ends() if $does && time >= $until;
+    lets_go() if @held && time >= $held[0]{until};
+    if ($busy && !$does && !@held) { $busy = 0; enters(shift @typed) if @typed }
     for my $from (@ready) {
         if ($line && $from == $line) { hears(); next }
         next if $from != \*STDIN;

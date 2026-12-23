@@ -16,6 +16,14 @@ import { join } from "node:path";
 
 // The rows of this file's own in a conversation: Pi writes down no going back.
 const ROW = "moonship";
+// How long Pi may take, in milliseconds, to begin the turn of a message that
+// is no longer held here: it says to no extension that it refused one.
+const BEGINS = 2000;
+// How often what is waited for is looked at, and how long before the chat
+// gives up on an answer it has it.
+const [STEP, SPARE] = [20, 1000];
+
+const wait = (time) => new Promise((done) => setTimeout(done, time));
 
 export default function moonship(pi) {
     const runtime = process.env.MOONSHIP_RUNTIME_DIR;
@@ -26,6 +34,9 @@ export default function moonship(pi) {
     const asked = new Map();
     let ctx, why, line, coming, watcher, command, begins, goes;
     let [over, moves, count] = [false, false, 0];
+    // Messages held here, when the last of them went on to its turn, and the
+    // end of the one before.
+    let [held, left, before] = [0, 0, Promise.resolve()];
 
     const say = (what) => {
         line?.write(`${JSON.stringify(what)}\n`);
@@ -106,6 +117,9 @@ export default function moonship(pi) {
     // for a while does nothing late.
     const late = (ask) => !(Date.now() < ask.until);
 
+    // Whether a message is on its way to its turn.
+    const underWay = (now) => held > 0 || (now.isIdle() && Date.now() - left < BEGINS);
+
     function may(ask, within) {
         if (late(ask)) throw new Error("late");
         if (!within.isIdle()) throw new Error("working");
@@ -140,13 +154,18 @@ export default function moonship(pi) {
         }
     }
 
-    // A message with pictures: into the run, where one goes on.
+    // A message with pictures: into the run, where one goes on; else answered
+    // once its own does, for what the chat sends next to go into that.
     async function send(ask) {
         const pictures = await Promise.all(ask.pictures.map(async ({ path, type }) => ({ type: "image", data: (await readFile(path)).toString("base64"), mimeType: type })));
         if (late(ask)) throw new Error("late");
         if (!ctx.isIdle() && !ctx.signal) throw new Error("compacting");
-        pi.sendUserMessage([{ type: "text", text: ask.text }, ...pictures], { deliverAs: "steer", expandPromptTemplates: true });
+        give(ask.text, pictures);
+        do await wait(STEP);
+        while (underWay(ctx) && Date.now() < ask.until - SPARE);
     }
+
+    const give = (text, pictures) => pi.sendUserMessage([{ type: "text", text }, ...pictures], { deliverAs: "steer", expandPromptTemplates: true });
 
     // Answered as it begins: a summary takes its time, and Pi itself tells
     // the Terminal what becomes of it.
@@ -195,7 +214,7 @@ export default function moonship(pi) {
             // Pi goes to before a message: a row of ours after it stands for it.
             if (back && written(tree.getEntry(tree.getLeafId()))) pi.appendEntry(ROW, { did: "stands" });
             const from = tree.getLeafId();
-            await show(back ? before(tree, target) : target, within);
+            await show(back ? above(tree, target) : target, within);
             if (late(ask)) {
                 await show(tree.getEntry(from), within);
                 throw new Error("late");
@@ -219,7 +238,7 @@ export default function moonship(pi) {
 
     // What to show for the conversation up to before `message`: the row it
     // follows, or the message itself where that is one too, or none.
-    function before(tree, message) {
+    function above(tree, message) {
         const row = message.parentId ? tree.getEntry(message.parentId) : undefined;
         return row && !written(row) ? row : message;
     }
@@ -263,6 +282,7 @@ export default function moonship(pi) {
     });
     for (const event of ["agent_start", "agent_settled"]) {
         pi.on(event, () => {
+            left = 0;
             connect();
             tell();
         });
@@ -273,11 +293,40 @@ export default function moonship(pi) {
     });
     // Files go back with the conversation as they were before the message
     // that changed them: one that begins a turn waits until they are kept.
-    pi.on("input", async (_, now) => {
-        if (now.mode !== "tui" || !now.isIdle() || !process.env.MOONSHIP_EXE) return;
-        await new Promise((done) => {
+    const keep = (now) =>
+        process.env.MOONSHIP_EXE &&
+        new Promise((done) => {
             execFile(process.env.MOONSHIP_EXE, ["chat", "keep", "pi", now.sessionManager.getSessionId()], { cwd: now.cwd, timeout: 6000 }, () => done());
         });
+    // One at a time: Pi takes a message in while it is quiet, looks again once
+    // this is done with it, and throws it away where a turn has begun by then.
+    // So one that comes meanwhile waits for that turn, and is given into it.
+    pi.on("input", async (message, now) => {
+        // Pi knows of the turn already, or another extension sent it.
+        if (now.mode !== "tui" || message.streamingBehavior || (!now.isIdle() && message.source !== "interactive")) return;
+        const mine = before;
+        let done;
+        before = new Promise((through) => {
+            done = through;
+        });
+        held += 1;
+        try {
+            await mine;
+            while (!now.signal && (!now.isIdle() || Date.now() - left < BEGINS)) await wait(STEP);
+            if (!now.signal) await keep(now);
+            // Summed up by hand meanwhile: it comes after that.
+            while (!now.signal && !now.isIdle()) await wait(STEP);
+            if (now.signal) {
+                give(message.text, message.images ?? []);
+                return { action: "handled" };
+            }
+            left = Date.now();
+        } catch {
+            // Loaded anew meanwhile: Pi goes on with it by itself.
+        } finally {
+            held -= 1;
+            done();
+        }
     });
     pi.on("session_shutdown", async (event) => {
         over = true;

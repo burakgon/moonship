@@ -565,6 +565,16 @@ fn without_the_extension_a_command_is_not_typed_into_a_prompt_with_words_in_it()
     assert!(first.contains("You said: anew") && !first.contains("You said: one"), "{first}");
 }
 
+/// The first of a picture of 4 by 2, which says what it is.
+const SHOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAAA=";
+
+/// A picture for a message to come, by its number.
+fn shot(client: &mut Client) -> String {
+    let given = field(&client.ask(r#"{"do":"file","name":"the shot.png","type":"image/png","bytes":29}"#), "file").unwrap();
+    assert!(client.ask(&format!(r#"{{"do":"part","file":"{given}","data":"{SHOT}"}}"#)).contains(r#""ok":true"#));
+    given
+}
+
 /// A message with a picture goes whole to a Pi whose model sees them, as one,
 /// and stands in the chat as it was written; without the extension it goes by
 /// its path, as before.
@@ -575,10 +585,7 @@ fn a_picture_goes_whole_into_pi_with_the_extension_and_by_its_path_without_it() 
         let id = pi(&ms, &["one"]);
         let (mut client, first) = chat(&ms, &id);
         assert_eq!(first.contains(r#""can":["images","queue""#), extension, "{first}");
-        let given = field(&client.ask(r#"{"do":"file","name":"the shot.png","type":"image/png","bytes":29}"#), "file").unwrap();
-        // The first of a picture of 4 by 2, which says what it is.
-        let bytes = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAAA=";
-        assert!(client.ask(&format!(r#"{{"do":"part","file":"{given}","data":"{bytes}"}}"#)).contains(r#""ok":true"#));
+        let given = shot(&mut client);
         let answer = client.ask(&format!(r#"{{"do":"send","text":"look at it","files":["{given}"],"when":"now"}}"#));
         let sent = field(&answer, "id").unwrap_or_else(|| panic!("{answer}"));
         let turned = client.until(|l| l.contains("You said: look at it")).join("\n");
@@ -587,7 +594,7 @@ fn a_picture_goes_whole_into_pi_with_the_extension_and_by_its_path_without_it() 
         assert_eq!(shown.contains(r#""text":"look at it","files":[{"name":"the shot.png","#), extension, "{shown}");
         quiet(&mut client);
         let said = file(&ms, FIRST);
-        assert_eq!(said.contains(&format!(r#""data":"{bytes}""#)), extension, "{said}");
+        assert_eq!(said.contains(&format!(r#""data":"{SHOT}""#)), extension, "{said}");
         assert_eq!(said.matches("look at it").count(), 2, "said once, and answered: {said}");
         // Read again it is the same one.
         let (mut other, again) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
@@ -600,6 +607,51 @@ fn a_picture_goes_whole_into_pi_with_the_extension_and_by_its_path_without_it() 
         assert_eq!(heard(&ms, FIRST).len(), 4);
         assert!(!noted(&ms, "pi-asked").contains("send next"));
     }
+}
+
+/// How many seconds the stand-in's extension holds a message that begins a
+/// turn until the files are kept, as in a folder with a great many.
+fn holds(ms: &Moonship, seconds: &str) {
+    std::fs::write(ms.dir.join("home/pi-holds"), seconds).unwrap();
+}
+
+/// A message that begins a turn is held until the files are kept. What is
+/// sent right after it, or typed in Pi itself, came to a quiet Pi and finds a
+/// turn: it goes into that one, once, and is not lost. So after a summary, of
+/// which Pi gives on what was typed meanwhile, and in a quiet Pi.
+#[test]
+fn what_follows_a_message_pi_still_holds_goes_into_the_turn_that_one_begins() {
+    let ms = lab(true);
+    let id = pi(&ms, &["one", "two"]);
+    let (mut client, _) = chat(&ms, &id);
+    let mut keys = Keys::of(&ms, &id);
+    holds(&ms, "0.5");
+    for (n, (summed_up, picture)) in [(true, true), (false, true), (true, false)].into_iter().enumerate() {
+        let given = if picture { format!(r#","files":["{}"]"#, shot(&mut client)) } else { String::new() };
+        if summed_up {
+            let answer = client.ask(r#"{"do":"compact","words":"slowly"}"#);
+            assert!(answer.contains(r#""ok":true"#), "{answer}");
+        }
+        client.say(&format!(r#"{{"key":"k-first-{n}","do":"send","text":"first {n}"{given},"when":"now"}}"#));
+        client.say(&format!(r#"{{"key":"k-sent-{n}","do":"send","text":"sent {n}","when":"now"}}"#));
+        until(|| noted(&ms, "pi-runs").contains(&format!("holds first {n}\n")));
+        keys.types(&format!("typed {n}"));
+        let wanted = ["first", "sent", "typed"].map(|words| format!("{words} {n}"));
+        until(|| {
+            let heard = heard(&ms, FIRST);
+            wanted.iter().all(|words| heard.iter().any(|said| said.starts_with(words.as_str())))
+        });
+        until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
+        // Each once, and the one that began the turn first: what Pi says of a
+        // picture stands under its words.
+        let heard = heard(&ms, FIRST);
+        let now: Vec<&str> = heard.iter().filter_map(|said| said.split(r"\n").next()).filter(|said| said.ends_with(&format!(" {n}"))).collect();
+        assert!(now.len() == 3 && now[0] == wanted[0], "{heard:?}");
+        let runs = noted(&ms, "pi-runs");
+        let of = |words: &str| runs.lines().filter(|line| !line.starts_with("holds")).find_map(|line| line.strip_suffix(words)).unwrap_or_default().trim().to_owned();
+        assert!(!of(&wanted[0]).is_empty() && wanted.iter().all(|words| of(words) == of(&wanted[0])), "{runs}");
+    }
+    assert!(!page(&mut client).contains(r#""state":"failed""#));
 }
 
 /// Moonship stopped while it went back: Pi finishes, and whoever reads the

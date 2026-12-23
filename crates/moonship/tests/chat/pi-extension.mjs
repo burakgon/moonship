@@ -59,7 +59,13 @@ let session = new Session();
 let model = MODELS[0];
 let level = "medium";
 let [running, compacting, holdsCompacting] = [false, false, undefined];
+let [signedOut, loops] = [false, false];
+const [typed, queued] = [[], []];
 let bound;
+
+const wait = (time) => new Promise((done) => setTimeout(done, time));
+const show = (error) => print({ shown: error.message });
+const textOf = (parts) => parts.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 
 // One round of the extension: a new session or a reload makes another, and
 // nothing of the one before may be used any more.
@@ -114,7 +120,7 @@ function bind() {
         appendEntry: (customType, data) => { alive(); session.add({ type: "custom", customType, data }); },
         sendUserMessage: (content, options) => {
             alive();
-            void prompt(content, options).catch((error) => print({ shown: error.message }));
+            void prompt(content, options).catch(show);
         },
     };
     factory(pi);
@@ -125,19 +131,70 @@ async function emit(type, event = {}) {
     for (const handler of bound.handlers.get(type) ?? []) await handler({ type, ...event }, bound.ctx);
 }
 
+// What the extensions make of a message: whether it is still Pi's. Only one that
+// came while a turn went on says what its sender gave it for that.
+async function taken(parts, options) {
+    const images = parts.filter((part) => part.type === "image");
+    const event = { text: textOf(parts), images: images.length ? images : undefined, source: options.source ?? "extension", streamingBehavior: running ? options.deliverAs : undefined };
+    const { handlers, ctx } = bound;
+    for (const handler of handlers.get("input") ?? []) {
+        try {
+            if ((await handler({ type: "input", ...event }, ctx))?.action === "handled") return false;
+        } catch (error) {
+            show(error);
+        }
+    }
+    return true;
+}
+
+function add(parts, into) {
+    session.add({ type: "message", message: { role: "user", content: parts } });
+    print({ message: textOf(parts), pictures: parts.filter((part) => part.type === "image").map((part) => `${part.mimeType} ${part.data}`), into });
+}
+
+// As Pi's own `prompt`: once the extensions are done with a message it looks
+// whether a turn goes on, and throws away one without a way into that; in a
+// conversation that was left nobody sees it. Whether it began a turn.
 async function prompt(content, options = {}) {
     const parts = typeof content === "string" ? [{ type: "text", text: content }] : content;
-    const text = parts.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+    const text = textOf(parts);
     if (options.expandPromptTemplates && text.startsWith("/")) {
         const [name, ...rest] = text.slice(1).split(" ");
         const command = bound.commands.get(name);
-        if (command) return command.handler(rest.join(" "), bound.commandCtx);
+        if (command) {
+            await command.handler(rest.join(" "), bound.commandCtx);
+            return false;
+        }
     }
     if (compacting) throw new Error("Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.");
-    await emit("input", { text, source: options.source ?? "extension" });
-    if (running && !options.deliverAs) throw new Error("Agent is already processing.");
-    session.add({ type: "message", message: { role: "user", content: parts } });
-    print({ message: text, pictures: parts.filter((part) => part.type === "image").map((part) => `${part.mimeType} ${part.data}`), into: running ? options.deliverAs : undefined });
+    const its = session;
+    if (!(await taken(parts, options))) return false;
+    if (its !== session) {
+        print({ lost: text });
+        return false;
+    }
+    if (running) {
+        if (!options.deliverAs) throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
+        add(parts, options.deliverAs);
+        return false;
+    }
+    if (signedOut) throw new Error("No API key found for lab.");
+    running = true;
+    await emit("agent_start");
+    add(parts);
+    for (const one of queued.splice(0)) add(one, "steer");
+    return true;
+}
+
+// Pi's main loop: one message at a time, and the turn it began to its end.
+// What is typed meanwhile it gives on without a way into a turn.
+async function mainLoop() {
+    if (loops) return;
+    loops = true;
+    while (typed.length) {
+        if (await prompt(typed.shift(), { source: "interactive" }).catch(show)) while (running) await wait(5);
+    }
+    loops = false;
 }
 
 async function navigate(id) {
@@ -155,6 +212,11 @@ async function navigate(id) {
 }
 
 async function replace(reason, next = new Session()) {
+    await emit("session_before_switch", { reason });
+    if (running) {
+        running = false;
+        await emit("agent_settled");
+    }
     await emit("session_shutdown", { reason, targetSessionFile: next.file });
     bound.round.over = true;
     session = next;
@@ -180,8 +242,10 @@ async function compact(about) {
 const DOES = {
     // The person says something, and the model answers.
     async say({ text, open }) {
+        const was = running;
         await prompt([{ type: "text", text }], { source: "interactive", deliverAs: "steer" });
         const user = session.leaf;
+        running = was;
         if (!open) {
             session.add({ type: "message", message: { role: "assistant", content: [{ type: "text", text: `${text}, done` }], stopReason: "stop", usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 1, cost: { total: 0.25 } } } });
             await emit("turn_end");
@@ -190,6 +254,31 @@ const DOES = {
         return { user };
     },
     async type({ text }) { editor = text; },
+    // Return in Pi's prompt: into the turn that goes on, or to its main loop.
+    async enter({ text }) {
+        const parts = [{ type: "text", text }];
+        if (running) return void prompt(parts, { source: "interactive", deliverAs: "steer" }).catch(show);
+        typed.push(parts);
+        void mainLoop();
+    },
+    // What was typed during a summary, as Pi gives it on after that: the first
+    // begins a turn, and the others go beside it.
+    async flush({ texts }) {
+        const [first, ...rest] = texts.map((text) => [{ type: "text", text }]);
+        const way = { source: "interactive", deliverAs: "steer" };
+        void prompt(first, way).catch(show);
+        void (async () => {
+            for (const one of rest) {
+                if (!(await taken(one, way))) continue;
+                if (running) add(one, "steer");
+                else queued.push(one);
+            }
+        })();
+    },
+    async sign({ out }) { signedOut = out; },
+    // /compact and /new, typed there.
+    async summary() { void compact().catch(show); },
+    async leave() { void replace("new"); },
     async run({ on }) { running = on; if (on) await emit("agent_start"); else await emit("agent_settled"); },
     async tree({ id }) { await navigate(id); },
     async note({ text }) { return { id: session.add({ type: "custom_message", customType: "other", content: text, display: true }) }; },
