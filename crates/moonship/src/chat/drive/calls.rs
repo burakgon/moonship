@@ -103,12 +103,23 @@ impl Calls {
     pub fn heard(&mut self) -> Vec<(u64, Came)> {
         let mut bytes = [0; 256];
         while self.woken.read(&mut bytes).is_ok_and(|n| n == bytes.len()) {}
-        self.came.try_iter().collect()
+        let came: Vec<(u64, Came)> = self.came.try_iter().collect();
+        came.iter().for_each(|(id, came)| self.over(*id, came));
+        came
     }
 
     /// Waits for what comes next, until `until`.
     pub fn wait(&mut self, until: Instant) -> Option<(u64, Came)> {
-        self.came.recv_timeout(until.saturating_duration_since(Instant::now())).ok()
+        let (id, came) = self.came.recv_timeout(until.saturating_duration_since(Instant::now())).ok()?;
+        self.over(id, &came);
+        Some((id, came))
+    }
+
+    /// A stream that ended is let go of: its connection stays open else.
+    fn over(&mut self, id: u64, came: &Came) {
+        if matches!(came, Came::Over(_)) {
+            self.streams.remove(&id);
+        }
     }
 
     fn begin(&mut self, method: &str, request: &J, streams: bool) -> u64 {
@@ -382,6 +393,9 @@ mod tests {
             three.get_mut().write_all(&first[..first.len() - 5]).unwrap();
             // Nothing more comes; the client's end is heard.
             assert_eq!(three.read(&mut [0; 8]).unwrap_or(0), 0);
+            let mut ended = BufReader::new(server.accept().unwrap().0);
+            read(&mut ended);
+            ended.get_mut().write_all(&chunked(&enveloped(2, "{}"), 512)).unwrap();
         });
         let mut calls = Calls::new(place).unwrap();
         let until = Instant::now() + Duration::from_secs(10);
@@ -394,6 +408,10 @@ mod tests {
         assert!(calls.heard().is_empty());
         calls.end(three);
         assert_eq!(calls.wait(until), Some((three, Came::Over(Err(Failed::Lost)))));
+        // One the server ends is let go of, too.
+        let ended = calls.stream("Go", &J::obj());
+        assert_eq!(calls.wait(until), Some((ended, Came::Over(Ok(J::Null)))));
+        assert!(calls.streams.is_empty());
         serve.join().unwrap();
         // Nobody is there any more; a program another test starts just now
         // may hold the place a moment longer.

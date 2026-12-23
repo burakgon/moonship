@@ -470,7 +470,8 @@ has no `turn`; a message sent into a running turn has it.
             sub-agent said last or why it failed ("Codex’s server stopped in the middle of this turn."). As that server
             is there again it is asked how each stands that worked, and a step ends once it answers, however late; those
             of one that stays away for 20 seconds end `failed`. Antigravity tells one step for all that it began, done
-            once each of them is. A sub-agent's own sub-agents are not told.
+            once each of them is; one whose stream breaks is listened to again after 0.5, 1, 2 and 4 seconds, and then
+            counts as done. A sub-agent's own sub-agents are not told.
             One goes on while a Codex in its Terminal goes back or begins a new conversation, as a command it left running
             does: its step stays, or stands above the new conversation. Before the message that gave it its work, or an
             earlier one, that Codex does not go back meanwhile ("It works now: stop it first."); in a chat of Codex's own

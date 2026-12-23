@@ -29,8 +29,10 @@ const PASS: &str = "x-codeium-csrf-token";
 /// those.
 const FIRST: usize = 60;
 const PAGE: usize = 120;
-/// How many sub-agents are listened to, the last of them.
+/// How many sub-agents are listened to, the last of them, and how often one
+/// is listened to again whose stream broke.
 const KIN: usize = 16;
+const TIMES: u32 = 4;
 
 const GONE: &str = "Antigravity’s server does not answer.";
 const OTHER: &str = "This version of Antigravity shows its conversation in the Terminal only.";
@@ -114,6 +116,14 @@ struct Kin {
     stream: u64,
 }
 
+/// A sub-agent's stream that broke: how often, one time after another, and
+/// when it is opened again.
+#[derive(Debug)]
+struct Broken {
+    times: u32,
+    again: Instant,
+}
+
 #[derive(Debug)]
 pub struct Joined {
     watch: Watch,
@@ -143,6 +153,7 @@ pub struct Joined {
     helped: HashMap<String, helpers::Helped>,
     /// Sub-agents its steps name, not listened to yet.
     found: Vec<(String, String)>,
+    broken: HashMap<String, Broken>,
     out: Outbox<()>,
     /// Every model, as its steps name it and as a person reads it.
     models: HashMap<String, String>,
@@ -184,6 +195,7 @@ impl Joined {
             parents: HashMap::new(),
             helped: HashMap::new(),
             found: Vec::new(),
+            broken: HashMap::new(),
             out: Outbox::new(),
             models: HashMap::new(),
             model: String::new(),
@@ -236,6 +248,7 @@ impl Joined {
         self.pending = HashMap::from([(models, For::Models), (commands, For::Commands)]);
         self.away = None;
         self.found.extend(self.kin.drain().map(|(id, kin)| (id, kin.name)));
+        self.broken.clear();
         self.trajectory = state.str("trajectoryId").unwrap_or_default().to_owned();
         self.cut(&state);
         for state in before.iter().rev() {
@@ -276,13 +289,10 @@ impl Joined {
         if let Some(kin) = self.kin.iter().find(|(_, kin)| kin.stream == id).map(|(kin, _)| kin.clone()) {
             match came {
                 Came::Next(answer) => self.beside(&kin, answer.get("update").unwrap_or(&J::Null)),
-                // Its connection went: it is listened to again.
-                Came::Over(Err(Failed::Lost | Failed::Unreached)) => {
-                    let name = self.kin.remove(&kin).map(|kin| kin.name).unwrap_or_default();
-                    self.found.push((kin, name));
-                }
+                Came::Over(Err(Failed::Lost | Failed::Unreached)) => self.broke(kin, Instant::now()),
                 Came::Over(_) => {
                     self.kin.remove(&kin);
+                    self.broken.remove(&kin);
                     self.helper_is(&kin, false, None);
                 }
             }
@@ -354,7 +364,7 @@ impl Joined {
         if update.flag("fullyIdle") {
             self.settle();
         }
-        self.listen();
+        self.listen(Instant::now());
     }
 
     /// Forgets the steps that are no longer in the conversation: it was
@@ -579,14 +589,30 @@ impl Joined {
         self.set(item);
     }
 
+    /// The connection of a sub-agent's stream went, but not the server's: it
+    /// is listened to again, after twice as long each time, and no more
+    /// where that goes on.
+    fn broke(&mut self, kid: String, now: Instant) {
+        let name = self.kin.remove(&kid).map(|kin| kin.name).unwrap_or_default();
+        // One that held for a while broke for the first time.
+        let times = self.broken.get(&kid).filter(|broken| now < broken.again + AWAY).map_or(0, |broken| broken.times);
+        if times == TIMES {
+            self.broken.remove(&kid);
+            return self.helper_is(&kid, false, None);
+        }
+        self.broken.insert(kid.clone(), Broken { times: times + 1, again: now + AGAIN * (1 << times) });
+        self.found.push((kid, name));
+    }
+
     /// Listens to the sub-agents that were begun, the last of them: what
     /// they ask is asked here, too.
-    fn listen(&mut self) {
+    fn listen(&mut self, now: Instant) {
         let Some(calls) = self.calls.as_mut() else { return };
         let mut found = std::mem::take(&mut self.found);
         let mut seen = HashSet::new();
         found.reverse();
         found.retain(|(id, _)| *id != self.told.session && !self.kin.contains_key(id) && seen.insert(id.clone()));
+        (self.found, found) = found.into_iter().partition(|(id, _)| self.broken.get(id).is_some_and(|broken| now < broken.again));
         found.truncate(KIN);
         let mut left = Vec::new();
         // Those that work stay the longest.
@@ -631,7 +657,7 @@ impl Joined {
         if update.flag("fullyIdle") {
             self.unasked(Some(id));
         }
-        self.listen();
+        self.listen(Instant::now());
     }
 
     /// Gives the server what waits for it.
@@ -792,7 +818,8 @@ impl Driver for Joined {
     }
 
     fn wake(&self) -> Option<Instant> {
-        [Some(self.watch.wake()), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
+        let again = self.found.iter().filter(|_| self.calls.is_some()).filter_map(|(id, _)| self.broken.get(id)).map(|broken| broken.again).min();
+        [Some(self.watch.wake()), self.away.map(|(_, next)| next), self.out.wake(), again].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -811,7 +838,7 @@ impl Driver for Joined {
             }
         }
         self.events.extend(self.out.late(GONE, now));
-        self.listen();
+        self.listen(now);
         self.tell_state();
     }
 

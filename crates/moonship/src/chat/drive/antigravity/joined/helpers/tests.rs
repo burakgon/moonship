@@ -1,9 +1,11 @@
 use super::*;
 use crate::chat::drive::{Driver, Event};
 use crate::chat::drive::antigravity::joined::Kin;
-use crate::chat::drive::calls::{Came, Failed};
+use crate::chat::drive::calls::{Came, Calls, Failed, Place};
 use crate::chat::drive::watch::{Told, Watch};
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 const RUNS: &str = "CASCADE_RUN_STATUS_RUNNING";
 const IDLE: &str = "CASCADE_RUN_STATUS_IDLE";
@@ -107,4 +109,55 @@ fn a_step_that_was_wound_back_does_not_come_back_as_its_sub_agent_ends() {
     goes(&mut j, 1, "");
     is(&mut j, "a", IDLE, "NO_TOOL_CALL");
     assert_eq!((said(&mut j), at_work(&mut j)), (vec!["gone s1".to_owned()], None));
+}
+
+/// A server that ends each stream as it is opened, without a word: where it
+/// is, and how many were opened.
+fn breaks() -> (u16, Arc<AtomicUsize>) {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (port, opened) = (server.local_addr().unwrap().port(), Arc::new(AtomicUsize::new(0)));
+    let count = opened.clone();
+    std::thread::spawn(move || {
+        for client in server.incoming() {
+            count.fetch_add(1, Ordering::Relaxed);
+            drop(client);
+        }
+    });
+    (port, opened)
+}
+
+#[test]
+fn a_sub_agent_whose_stream_breaks_is_listened_to_again_ever_later_and_soon_no_more() {
+    let (port, opened) = breaks();
+    let mut j = joined();
+    j.watch.clients(1);
+    // The calls count their streams from the first on: only "a" has one.
+    j.kin.remove("b");
+    j.found.clear();
+    j.calls = Some(Calls::new(Place { port, service: "s", pass: ("X-Pass", String::new()) }).unwrap());
+    is(&mut j, "a", RUNS, "UNSPECIFIED");
+    said(&mut j);
+    j.came(1, Came::Over(Err(Failed::Lost)));
+    let until = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < until {
+        j.ready(0);
+        j.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let first = opened.load(Ordering::Relaxed);
+    assert!((1..=2).contains(&first), "opened {first} times in a moment");
+    assert_eq!((said(&mut j), at_work(&mut j)), (Vec::new(), Some(1.0)));
+    // However long that goes on.
+    for _ in 0..20 {
+        let ends = Instant::now() + Duration::from_secs(5);
+        while j.kin.contains_key("a") {
+            assert!(Instant::now() < ends);
+            j.ready(0);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        j.tick(Instant::now() + Duration::from_secs(60));
+    }
+    let all = opened.load(Ordering::Relaxed);
+    assert!(all <= 6, "opened {all} times");
+    assert_eq!((said(&mut j), at_work(&mut j)), (vec!["s1 Asked a sub-agent done 1000".to_owned()], None));
 }
