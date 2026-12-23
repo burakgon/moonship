@@ -119,6 +119,9 @@ pub struct Plans {
     /// The store read last, by the name of its chat, and its edition then:
     /// what it held, and whether nothing may be written there.
     store: Option<(String, PathBuf)>,
+    /// That of the conversation before this one, where notes wait whose
+    /// answer is on its way still.
+    before: Option<PathBuf>,
     seen: Option<u64>,
     shut: bool,
     notes: Vec<Note>,
@@ -722,6 +725,29 @@ impl Talk {
         if !went.is_empty() {
             let _ = self.change_notes(|book| sent(book, &went));
         }
+        self.settle_before(words, sent);
+    }
+
+    /// The answer `words` was refused, and the chat goes on as another since
+    /// it went: the notes it has leave their plan. Whether there are any.
+    pub(super) fn notes_left(&mut self, words: &str) -> bool {
+        self.settle_before(words, moved)
+    }
+
+    /// Does with the notes that went with `words` what is to be done, in the
+    /// store of the conversation before this one. Whether any wait there.
+    fn settle_before(&mut self, words: &str, settle: fn(&mut Book, &[u64])) -> bool {
+        self.plans.before.as_ref().is_some_and(|place| {
+            line_notes::with(place, |book| {
+                let went: Vec<u64> = book.notes.iter().filter(|note| note.open() && line_notes::went_with(note, words)).map(|note| note.id).collect();
+                if went.is_empty() || book.newer || book.unreadable {
+                    return false;
+                }
+                settle(book, &went);
+                book.touch();
+                true
+            })
+        })
     }
 
     /// What goes with an answer to `ask`: its notes, and then `words`; or why
@@ -910,18 +936,31 @@ impl Talk {
     }
 
     /// The chat goes on as another, or closes: all that was written on its
-    /// plans and not sent goes into its field, as it is kept now.
-    pub(super) fn leave_plans(&mut self) {
+    /// plans and not sent goes into its field, as it is kept now, but what
+    /// the conversation shows as said. What went with an answer on its way
+    /// stays on its plan if the chat `hears` yet what became of that.
+    pub(super) fn leave_plans(&mut self, hears: bool) {
         self.end_note();
+        let mut before = self.plans.before.take();
         if self.plans.store.is_some() && !self.plans.shut {
             self.read_notes_of_store();
             let (notes, drafts) = (self.plans.waiting(), self.plans.drafts.iter().filter(|draft| !draft.resolved));
-            let field: Vec<Which> = notes.map(|note| (note.id, false)).chain(drafts.map(|draft| (draft.id, true))).collect();
-            if !field.is_empty() {
-                self.settle_notes(Fates { field, ..Fates::default() });
+            let mut fates = Fates::default();
+            for (note, id) in notes.map(|note| (note, (note.id, false))).chain(drafts.map(|draft| (draft, (draft.id, true)))) {
+                let ask = &of(note).ask;
+                if self.was_said(note, self.conv.get(ask).map(|item| &item.j)) {
+                    fates.sent.push(id);
+                } else if hears && self.is_answering(ask) {
+                    before = self.plans.store.as_ref().map(|(_, place)| place.clone());
+                } else {
+                    fates.field.push(id);
+                }
+            }
+            if !fates.none() {
+                self.settle_notes(fates);
             }
         }
-        self.plans = Plans { turn: self.plans.turn + 1, ..Plans::new(self.plans.own.as_deref()) };
+        self.plans = Plans { turn: self.plans.turn + 1, before, ..Plans::new(self.plans.own.as_deref()) };
     }
 
     /// Takes the notes from the store they were read from last, whatever the
@@ -1177,7 +1216,7 @@ impl Plans {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use super::super::asking::tests::heard::{hears, refused, tells};
     use super::super::line::Heard;
     use super::*;
@@ -1187,10 +1226,10 @@ mod tests {
     const READ: &str = "My notes on your plan. The quoted lines are the plan's.\n\n1. Line 3\n> 1. Read it\nTwice.";
 
     /// A folder of the test's own for all that is kept.
-    struct Folder(PathBuf);
+    pub struct Folder(PathBuf);
 
     impl Folder {
-        fn new(of: &str) -> Folder {
+        pub fn new(of: &str) -> Folder {
             let folder = std::env::temp_dir().join(format!("ms-plan-notes-{of}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
@@ -1210,8 +1249,14 @@ mod tests {
     }
 
     /// A window's chat whose agent asks about the plan `p1`, by the card `a`.
-    fn chat() -> Talk {
-        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c1"), false);
+    pub fn chat() -> Talk {
+        asked_in("c1", false)
+    }
+
+    /// The chat of its own `name`, or that of the Terminal that shows the
+    /// conversation `name`.
+    fn asked_in(name: &str, followed: bool) -> Talk {
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some(name), followed);
         hears(&mut talk, &[r#"{"hello":1,"epoch":"e1","chat":"c"}"#.into(), PLAN.into(), r#"{"n":1,"ready":true}"#.into()]);
         hears(&mut talk, &tells("a", &asks("p1"), "open"));
         talk.follow_notes();
@@ -1225,7 +1270,7 @@ mod tests {
         assert!(talk.note_insert(words));
     }
 
-    fn notes(talk: &mut Talk, line: usize, words: &str) {
+    pub fn notes(talk: &mut Talk, line: usize, words: &str) {
         types(talk, line, words);
         assert!(talk.keep_note(), "{:?}", talk.plans.writing);
     }
@@ -1243,7 +1288,7 @@ mod tests {
 
     /// Each note by its words and what became of it; and the field with what
     /// it says.
-    fn holds(talk: &Talk) -> (Vec<(&str, &str)>, &str, &str) {
+    pub fn holds(talk: &Talk) -> (Vec<(&str, &str)>, &str, &str) {
         let of = |note: &Note| if note.resolved { "moved" } else if note.sent > 0 { "sent" } else { "waits" };
         (talk.plans.notes.iter().map(|note| (note.body.as_str(), of(note))).collect(), talk.composer.text(), talk.composer.warning.as_deref().unwrap_or_default())
     }
@@ -1614,9 +1659,36 @@ mod tests {
         let _folder = Folder::new("changed");
         let talk = &mut chat();
         notes(talk, 3, "Twice.");
-        talk.leave_plans();
+        talk.leave_plans(true);
         assert_eq!(talk.composer.text(), "Line 3\n> 1. Read it\nTwice.");
         assert!(talk.plans.notes.is_empty());
+    }
+
+    /// The Terminal may show another conversation before the chat hears what
+    /// became of its answer: the notes that went with it are sent, and where
+    /// it was refused after all they are in the field, all as it went. They
+    /// wait on their plan no more in either.
+    #[test]
+    fn notes_on_their_way_as_the_terminal_shows_another_conversation_are_there_once() {
+        for told in ["shown", "taken", "refused"] {
+            let _folder = Folder::new(&format!("another-{told}"));
+            let talk = &mut asked_in("old", true);
+            notes(talk, 3, "Twice.");
+            talk.composer.set("And be quick.");
+            talk.allow("no");
+            let (key, _, words) = gave(talk).unwrap();
+            if told == "shown" {
+                hears(talk, &[J::obj().with("set", J::Arr(vec![J::obj().with("id", "u9").with("kind", "user").with("text", words.as_str())])).text()]);
+            }
+            talk.shows_there("new");
+            talk.follow_notes();
+            assert_eq!(holds(talk), (vec![], "", ""), "{told}");
+            hears(talk, &[if told == "refused" { refused(&key, "The Terminal asks something else now.") } else { format!(r#"{{"re":"{key}","ok":true}}"#) }]);
+            talk.follow_notes();
+            assert_eq!((holds(talk).0, talk.composer.text()), (vec![], if told == "refused" { words.as_str() } else { "" }), "{told}");
+            let before = &mut asked_in("old", true);
+            assert_eq!(holds(before), (vec![("Twice.", if told == "refused" { "moved" } else { "sent" })], "", ""), "{told}");
+        }
     }
 
     /// Only a plan that is asked about, by a card with a no, takes notes.

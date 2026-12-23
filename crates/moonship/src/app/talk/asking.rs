@@ -366,8 +366,10 @@ impl Talk {
             return self.not_answered(ask, why);
         }
         self.composer.warning = Some(why);
-        // Never dropped: after what stands in the field, if anything.
-        let Some(words) = words else { return };
+        // Never dropped: after what stands in the field, if anything. Notes
+        // whose plan the chat left since come with them, all as it went.
+        let all = request.str("words").filter(|all| self.notes_left(all));
+        let Some(words) = all.or(words) else { return };
         let its_own = self.asking.as_ref().is_some_and(|a| a.ask == ask);
         if !its_own {
             self.no_answer();

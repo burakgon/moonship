@@ -22,6 +22,8 @@ pub struct Written {
     drafts: Vec<J>,
     /// The same as the project's list has them.
     aside: Vec<J>,
+    /// The chat has it no more.
+    let_go: bool,
 }
 
 impl Written {
@@ -124,7 +126,7 @@ impl Talks {
                 None => written_there(route, name, &Composer::new(Some(name))),
             };
             let project = into(id).map(|root| super::drafts_of(route, bar, &root));
-            (!drafts.is_empty()).then(|| Written { terminal: id, name: name.to_owned(), project, drafts, aside: Vec::new() })
+            (!drafts.is_empty()).then(|| Written { terminal: id, name: name.to_owned(), project, drafts, aside: Vec::new(), let_go: false })
         };
         closing.iter().filter_map(of).collect()
     }
@@ -134,6 +136,7 @@ impl Talks {
         for gone in written.iter_mut().filter(|gone| gone.is_aside()) {
             if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == gone.terminal && t.route.same(route)) {
                 if gone.is_all(talk.written()) {
+                    gone.let_go = true;
                     talk.composer.clear();
                     talk.composer.keep();
                     talk.forget_asks();
@@ -143,6 +146,7 @@ impl Talks {
             }
             let mut composer = Composer::new(Some(&gone.name));
             if gone.is_all(written_there(route, &gone.name, &composer)) {
+                gone.let_go = true;
                 composer.clear();
                 composer.keep();
                 composer.asks_path().map(std::fs::remove_file);
@@ -151,11 +155,18 @@ impl Talks {
         }
     }
 
-    /// The chats did not end after all: what was written in them is in their
-    /// fields again, where nothing was written since. It stays in the drafts
-    /// too unless that is `sure`.
+    /// The chats did not end after all: what they let go of is in their
+    /// fields again, where nothing was written since; one that did not has
+    /// all of it still, where it was written. It stays in the drafts too
+    /// unless that is `sure`.
     pub fn give_back(&mut self, route: &Connection, written: &mut [Written], sure: bool) {
         for back in written.iter_mut().filter(|back| back.is_aside()) {
+            if !back.let_go {
+                if sure {
+                    back.take_back();
+                }
+                continue;
+            }
             let give = |composer: &mut Composer| {
                 let empty = composer.empty() && composer.editing.is_none();
                 if empty {
@@ -190,7 +201,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&own);
         crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(own.clone()));
         let words = |text: &str| J::obj().with("text", text);
-        let closes = |chat: &str, drafts: Vec<J>| Written { terminal: 1, name: chat.into(), project: Some(("studio".into(), "/work/orbit".into())), drafts, aside: Vec::new() };
+        let closes = |chat: &str, drafts: Vec<J>| Written { terminal: 1, name: chat.into(), project: Some(("studio".into(), "/work/orbit".into())), drafts, aside: Vec::new(), let_go: false };
         let there = || Parked::of("studio", "/work/orbit").drafts.iter().map(|d| d.str("text").unwrap_or_default().to_owned()).collect::<Vec<_>>();
         put_aside(&mut [closes("a", vec![words("one"), words("two")])]).unwrap();
         let mut again = [closes("a", vec![words("one"), words("three")])];
@@ -202,5 +213,32 @@ mod tests {
         take_back(&mut again);
         assert_eq!(there(), ["two", "one"]);
         let _ = std::fs::remove_dir_all(own);
+    }
+
+    /// A tab is back, as its computer went out of reach or did not end it:
+    /// what waits on a plan there is on its lines, or in the field where the
+    /// chat had let go of it, and never in both.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tab_that_did_not_close_has_what_was_written_in_it_once() {
+        use super::super::plan_notes::tests::{Folder, chat, holds, notes};
+        for let_go in [false, true] {
+            let _folder = Folder::new(&format!("not-closed-{let_go}"));
+            let mut talk = chat();
+            notes(&mut talk, 3, "Twice.");
+            let (route, project) = (talk.route.clone(), Some(("studio".into(), "/work/orbit".into())));
+            let mut written = [Written { terminal: talk.terminal, name: "c1".into(), project, drafts: talk.written(), aside: Vec::new(), let_go: false }];
+            let mut talks = Talks::default();
+            talks.talks.get_mut().push(talk);
+            put_aside(&mut written).unwrap();
+            if let_go {
+                talks.forget_written(&route, &mut written);
+            }
+            talks.give_back(&route, &mut written, false);
+            let there = if let_go { (vec![("Twice.", "moved")], "Line 3\n> 1. Read it\nTwice.", "") } else { (vec![("Twice.", "waits")], "", "") };
+            assert_eq!(holds(&talks.talks.get_mut()[0]), there);
+            // It may have ended all the same: the drafts have it too.
+            assert_eq!(Parked::of("studio", "/work/orbit").drafts.len(), 1);
+        }
     }
 }

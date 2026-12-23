@@ -333,7 +333,7 @@ impl Talks {
             t.route.same(route) && !bar.closes(t.terminal) && !if t.followed { !chat } else { chat || !talk }
         }) {
             // Its field takes the notes along that wait on a plan.
-            t.leave_plans();
+            t.leave_plans(false);
             gone.push((t.route.clone(), t.terminal, t.session.clone().filter(|_| t.followed), t.let_go_of_asks()));
         }
         left_asks(&mut self.asks_left, gone);

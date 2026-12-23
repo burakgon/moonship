@@ -1537,7 +1537,7 @@ impl Talk {
     /// field is that one's, as kept for it (0.30.2). Words written for the
     /// one before are never lost with it: put aside, or here.
     pub fn conversation_changed(&mut self) {
-        self.leave_plans();
+        self.leave_plans(true);
         let mut next = Composer::new(self.session.as_deref());
         next.project = self.composer.project.clone();
         next.return_waits = self.composer.return_waits;
