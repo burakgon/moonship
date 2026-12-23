@@ -2636,9 +2636,11 @@ mod tests {
         let tip = |card: &NewWorkspace, bar: &Bar, r: Rect| card.tip(f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2), bar, room());
         let form = card.form(&bar, room());
         assert_eq!(tip(&card, &bar, form.card.plus).as_deref(), Some("Attach pictures or files"));
-        // The branch's whole name, which a narrow half cuts.
+        // The branch's whole name, which a narrow half cuts, and the key
+        // that opens its details.
         let details = form.card.halves[1].details.unwrap();
-        assert_eq!(tip(&card, &bar, details), Some(format!("{} from main: its name, where it starts and what runs first", card.branch_shown())));
+        let key = super::super::shortcuts::label(super::super::menus::Command::UseSelectionForFind);
+        assert_eq!(tip(&card, &bar, details), Some(format!("{} from main: its name, where it starts and what runs first ({key})", card.branch_shown())));
         // Who is at work in the folder stands in the place of what happens
         // to the files: the tip has that.
         assert_eq!(tip(&card, &bar, form.card.halves[0].rect), None);

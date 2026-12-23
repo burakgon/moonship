@@ -1,6 +1,6 @@
-//! Pictures of the page new work is written on, in each of its states, dark
-//! and light, with what the seam says of each beside it. Made by hand, on
-//! a Mac as on Linux, to be looked at.
+//! Pictures of the page new work is written on, in each of its states and
+//! in every theme, with what the seam says of each beside it. Made by hand,
+//! on a Mac as on Linux, to be looked at.
 use super::foot::plan;
 use super::starting::{
     AGENT, ESCAPE, HeldCore, READING, RETURN, WAITING, as_designed, atlas, card_files, chip, close_picker, first_run, git, half, halves, note_of, on_a_branch, options, pick, picker, place, signed_in,
@@ -9,7 +9,7 @@ use super::starting::{
 use super::*;
 
 /// Where they go and which are asked for: all, or those whose name has one
-/// of the words of MOONSHIP_PAGE_ONLY.
+/// of the words of `PAGE_ONLY`.
 struct Pictures {
     folder: std::path::PathBuf,
     only: Option<String>,
@@ -25,10 +25,10 @@ impl Pictures {
             return;
         }
         app.still();
-        for theme in ["dark", "light"] {
+        for theme in ["oled", "dark", "light"] {
             // The look of the computer comes back a moment later and
             // chooses its own theme: the theme is chosen after it.
-            app.ask(&format!("appearance {theme}"));
+            app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
             std::thread::sleep(std::time::Duration::from_millis(500));
             app.ask(&format!("theme {theme}"));
             std::thread::sleep(std::time::Duration::from_millis(300));
@@ -64,11 +64,13 @@ fn page(app: &mut App) {
     until(|| !app.scene().contains(" reading\n"));
 }
 
+/// The page's pictures, into the folder that `PAGE_PICTURES` names: none in
+/// a suite.
 #[test]
-#[ignore = "pictures, made by hand: MOONSHIP_PAGE_PICTURES=<folder> cargo test --test bridges -- --ignored pictures_of_the_page"]
+#[ignore]
 fn pictures_of_the_page_of_new_work() {
-    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
-    let pictures = Pictures { folder: folder.into(), only: std::env::var("MOONSHIP_PAGE_ONLY").ok() };
+    let folder = std::env::var("PAGE_PICTURES").expect("PAGE_PICTURES");
+    let pictures = Pictures { folder: folder.into(), only: std::env::var("PAGE_ONLY").ok() };
     std::fs::create_dir_all(&pictures.folder).unwrap();
     // As it is first seen, and what a press on each part of it brings.
     let host = Client::new();
@@ -80,10 +82,6 @@ fn pictures_of_the_page_of_new_work() {
     see(&mut app, "\nship-file 1 ");
     pictures.take(&mut app, "panel");
     app.click("button panel");
-    app.click("chip project");
-    until(|| !app.menu().is_empty());
-    pictures.take(&mut app, "projects");
-    app.ask(ESCAPE);
     picker(&mut app);
     std::thread::sleep(std::time::Duration::from_millis(600));
     pictures.take(&mut app, "agents");
@@ -106,7 +104,7 @@ fn pictures_of_the_page_of_new_work() {
     until(|| card_files(&mut app).len() == 2);
     pictures.take(&mut app, "files");
     for _ in 0..2 {
-        app.click("new-unfile");
+        app.click("new-unfile 0");
     }
     app.ask("select-all");
     app.ask("commit The retry test sleeps for two seconds and still fails on a busy machine. Make it wait for the server to say that the upload ended, as the log does, and take the sleep out. Leave the time limit as it is, and say in the test why it waits. Then look for the other tests that sleep, and tell me which of them have the same trouble before you change them, with the file and the line of each, and how long each of them sleeps today.");
