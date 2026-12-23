@@ -4,7 +4,7 @@
 use super::claude::{quiet, send};
 use super::doors;
 use super::follow::say;
-use super::joined::{anew, codex_terminal, joined, talks, turn};
+use super::joined::{anew, codex_terminal, joined, log, talks, turn};
 use super::own::{chat, logs, program, server, stand_in};
 use super::setup::process;
 use super::*;
@@ -328,6 +328,23 @@ fn a_sub_agent_whose_end_nobody_told_is_over_once_it_is_stopped() {
     let told = client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#)).join("\n");
     let over = item(&told, &step).unwrap_or_else(|| panic!("at work: {told}"));
     assert!(over.contains(r#""state":"done""#) && !told.contains("did not take it"), "{told}");
+}
+
+/// Codex takes a while to begin a conversation: a sub-agent of the one that
+/// was left ends in it.
+#[test]
+fn a_sub_agent_that_ends_while_a_conversation_is_begun_says_so() {
+    let ms = agents();
+    stand_in(&ms);
+    let mut client = chat(&ms, &["--first", "hello"]).1;
+    turn(&mut client, "done");
+    let (step, _) = helped(&mut client);
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+    doors::told(&ms, "codex-start-late", "1.5");
+    client.say(r#"{"key":"again","do":"send","text":"again"}"#);
+    waits_until(|| log(&ms).matches("thread/start ").count() == 2);
+    end_them(&ms);
+    ends(&mut client, &step, "done");
 }
 
 /// Looked for for a while, its server is not there: nobody works for it.

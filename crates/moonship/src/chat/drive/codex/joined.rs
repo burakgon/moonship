@@ -1650,6 +1650,7 @@ impl Joined {
         self.not_shown(GONE.into(), false);
         self.socket = None;
         self.pending.clear();
+        self.early.clear();
         self.changing = 0;
         self.here = self.turn.take().filter(|turn| turn.told).map(|turn| turn.id).or(self.here.take());
         self.events.extend(self.out.lost());
@@ -1924,6 +1925,7 @@ impl Driver for Joined {
     }
 
     fn ready(&mut self, _fd: std::os::fd::RawFd) {
+        self.hear_early();
         for message in self.heard() {
             self.hear(&message);
         }
@@ -1950,6 +1952,8 @@ impl Driver for Joined {
     }
 
     fn tick(&mut self, now: Instant) {
+        // Also what came as a conversation was begun, or could not be opened.
+        self.hear_early();
         if let Holder::Terminal { watch, .. } = &mut self.holder {
             if watch.left(now) && !self.out.under_way() && self.holds.is_empty() && self.shows.is_none() {
                 self.over = true;

@@ -9,7 +9,8 @@
 # or one that takes no settings for one conversation (codex-no-config).
 # Troubles of a server that was started again: codex-restores: it has open what it had; codex-unread: a conversation
 # that is no sub-agent's cannot be read; codex-reads-late, codex-turns-late: the seconds until it says what one is, or
-# which turns a sub-agent's has. codex-mute: how a sub-agent's turn ended is told to nobody.
+# which turns a sub-agent's has. codex-start-late: the seconds until a conversation is begun; codex-mute: how a
+# sub-agent's turn ended is told to nobody.
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
 # is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
@@ -338,8 +339,10 @@ sub hear {
         my $t = begun(undef, cwd => $params->{cwd} // getcwd());
         $t->{model} = $params->{model} if defined $params->{model};
         $client->{joined}{ $t->{id} } = 1;
-        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
-        return note($t, 'thread/started', thread => thread_of($t));
+        return late('codex-start-late', sub {
+            $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
+            note($t, 'thread/started', thread => thread_of($t));
+        });
     }
     # A conversation is on the disk from its first turn on.
     my $t = $threads{ $params->{threadId} // '' };
