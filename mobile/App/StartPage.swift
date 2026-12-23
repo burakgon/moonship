@@ -635,7 +635,7 @@ struct StartChipWords: Equatable {
             [model, now.canChat && !now.chat ? String(localized: "Terminal") : nil]
             .compactMap { $0 }.joined(separator: " · ").nilIfEmpty
         branches = now.git
-        folder = now.place == .folder
+        folder = now.place == .folder || now.place == .row
         place =
             switch now.place {
             case .main:
@@ -643,6 +643,7 @@ struct StartChipWords: Equatable {
                     ?? String(localized: "New branch")
             case .from(let branch): String(localized: "New branch · from \(BranchWords.from(branch))")
             case .folder: String(localized: "In the project’s folder")
+            case .row: ReviewSource.visible(now.row?.name ?? "")
             }
     }
 }

@@ -20,10 +20,16 @@ private final class ListCasesMarker {}
         var layout = Sidebar()
         var folded = Set<String>()
         var said = [String]()
+        /// What is pressed there, and what that opens.
+        var presses = [(what: String, which: String, opens: String)]()
+
+        func catalog() throws -> ProjectCatalog {
+            try ProjectCatalog(
+                reading: JSONSerialization.data(withJSONObject: ["version": 1, "workspaces": workspaces, "agents": []]))
+        }
 
         func page(search: String = "") throws -> ListPage {
-            let catalog = try ProjectCatalog(
-                reading: JSONSerialization.data(withJSONObject: ["version": 1, "workspaces": workspaces, "agents": []]))
+            let catalog = try catalog()
             let positions = Dictionary(uniqueKeysWithValues: layout.ordered.enumerated().map { ($1, $0) })
             let computer = ListComputer(
                 rows: catalog.workspaces.map { Projects.row($0, positions: positions) }, facts: facts, layout: layout,
@@ -86,11 +92,12 @@ private final class ListCasesMarker {}
             case "folded": made.folded.insert("/code/" + fields[1])
             case "front": made.layout.focus = id
             case "row": made.said.append(fields.dropFirst().map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t"))
-            // What a press there opens is no row.
-            case "press": break
+            case "press": made.presses.append((fields[1], fields[2], fields[4].isEmpty ? fields[3] : fields[3] + " " + fields[4]))
             default: Issue.record("Unknown line: \(line)")
             }
         }
+        // A Helper stands under the one that opened it, not among the tabs.
+        made.layout.rows.removeAll { row in made.layout.parents.keys.contains { row.ids == [$0] } }
         made.layout.clock = clock
         return made
     }
@@ -138,6 +145,47 @@ private final class ListCasesMarker {}
         default: "helper"
         }
         return (["\(row.deep)", kind] + words).map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t")
+    }
+
+    /// What a press opens, as the cases tell it, by the app's own ways in a
+    /// window with that computer: a page of new work, a tab, or neither.
+    private static func opens(_ what: String, _ which: String, _ made: Case) throws -> String {
+        let page = try made.page()
+        let first = page.rows.first { $0.kind == .project && page.entries[$0.entry].project == which }?.entry
+        let fleet = Fleet(windows: ProfileWindows())
+        let host = fleet.add(Profile(name: "Studio", endpoint: .init(host: "private.invalid", user: "me")))
+        defer { fleet.shutdown() }
+        host.state = .online
+        fleet.focused = host.id
+        (host.layout, host.facts) = (made.layout, made.facts)
+        for id in made.layout.ordered { host.terminals[id] = Terminal(id: id, host: host) }
+        host.projects.take(try made.catalog(), on: host)
+        switch what {
+        case "project":
+            guard let first, let item = host.projects.group(of: page.entries[first].root)?.primary else { return "none" }
+            fleet.openPage(of: item, on: host)
+        case "fold": return first.map(page.folds) == true ? "fold " + which : "none"
+        case "sign":
+            guard let first, made.folded.contains(page.entries[first].root), case .tab(let id, _) = page.sum(first).wants
+            else { return "none" }
+            fleet.select(host, id)
+        case "task":
+            let row = page.rows.first { $0.kind == .task && page.entries[$0.entry].row.workspace?.id.word == which }
+            guard let row else { return "none" }
+            fleet.open(page.entries[row.entry].row, on: host)
+        default:
+            let there = page.rows.contains { row in
+                switch row.kind {
+                case .agent(let n): what == "agent" && "\(page.entries[row.entry].agents[n].id)" == which
+                case .helper(let n): what == "helper" && "\(page.entries[row.entry].helpers[n].id)" == which
+                default: false
+                }
+            }
+            return there ? "tab " + which : "none"
+        }
+        guard fleet.newWork else { return "tab \(host.selected ?? 0)" }
+        guard let source = fleet.startDraft.source else { return "none" }
+        return fleet.startDraft.place == .row ? "folder " + source.id.word : "page " + source.project
     }
 
     /// What the app says in words of its own: in the phone's language.
@@ -205,11 +253,17 @@ private final class ListCasesMarker {}
     @Test func theListShowsWhatTheCasesSay() throws {
         let cases = try Self.cases()
         #expect(cases.count > 5)
+        var pressed = 0
         for (name, lines) in cases {
             let made = Self.make(lines)
             let page = try made.page()
             let shown = page.rows.map { Self.told($0, page, folded: made.folded) }
             #expect(shown == made.said.map(Self.local), "\(name)")
+            pressed += made.presses.count
+            for press in made.presses {
+                #expect(try Self.opens(press.what, press.which, made) == press.opens, "\(name): \(press.what) \(press.which)")
+            }
         }
+        #expect(pressed > 10)
     }
 }

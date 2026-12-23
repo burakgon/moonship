@@ -1611,25 +1611,108 @@ import Testing
         #expect(StartNow(fleet).source?.id.word == "orbit" && draft.source?.id.word == "orbit")
     }
 
-    @Test func aFolderOpenedForNewWorkGoesOnThereAndOneBesideItDoesNot() throws {
+    @Test func aFolderThatIsOpenedIsThePageOfItsProjectAndNewWorkThatWaitedForItTakesItsWordsAlong() throws {
         let (fleet, host) = try window()
         let draft = fleet.startDraft
         let notes = try item("notes", on: host)
-        fleet.startWork(on: host, in: try item("orbit", on: host))
-        draft.words = "Fix it"
-        // From the list's menu, beside the page.
+        // From the list: its page, and nothing is written for it yet.
         fleet.panel = .addProject(host.id)
         fleet.added(notes, on: host)
-        #expect(fleet.panel == nil && draft.source?.id.word == "orbit")
-        // From the page's own.
+        #expect(fleet.panel == nil && fleet.newWork && draft.source?.id.word == "notes" && !draft.typing)
+        // Beside the page of another project: what is written there stays with that one.
+        fleet.startWork(on: host, in: try item("orbit", on: host))
+        draft.words = "Fix it"
+        fleet.panel = .addProject(host.id)
+        fleet.added(notes, on: host)
+        #expect(fleet.panel == nil && draft.source?.id.word == "notes" && draft.words.isEmpty)
+        fleet.openPage(of: try item("orbit", on: host), on: host)
+        #expect(draft.words == "Fix it")
+        // From the page's own menu.
         fleet.openFolder(on: host)
         fleet.added(notes, on: host)
         #expect(draft.source?.id.word == "notes" && draft.words == "Fix it")
+        // Where the projects are kept, that place stays in front.
+        fleet.leaveNewWork()
+        fleet.homeTab = .more
+        fleet.panel = .addProject(host.id)
+        fleet.added(notes, on: host)
+        #expect(fleet.panel == nil && !fleet.newWork && fleet.homeTab == .more)
+        fleet.openFolder(on: host)
+        fleet.homeTab = .agents
+        fleet.openPage(of: notes, on: host)
         // Its panel was closed before the computer had saved it.
         fleet.openFolder(on: host)
         fleet.panel = nil
         fleet.added(try item("orbit", on: host), on: host)
         #expect(draft.source?.id.word == "notes")
+    }
+
+    /// A press on a name goes to that project's page, whatever stands in the
+    /// field: each project keeps its words. A work without a tab is the same
+    /// page with the folder chosen that this work has.
+    @Test func aPressInTheListIsAPageAndEachProjectKeepsItsWords() throws {
+        let (fleet, host) = try window()
+        let draft = fleet.startDraft
+        let (orbit, retry, notes) = (
+            try item("orbit", on: host), try item("retry", on: host), try item("notes", on: host)
+        )
+        fleet.openPage(of: orbit, on: host)
+        #expect(fleet.newWork && !draft.typing && draft.source == orbit && draft.place == nil)
+        draft.words = "Fix it"
+        fleet.openPage(of: notes, on: host)
+        #expect(draft.source == notes && draft.words.isEmpty)
+        // A work of the first project: its words are there, for that work's folder now.
+        fleet.openPage(at: retry, on: host)
+        #expect(draft.words == "Fix it" && draft.source == retry && draft.place == .row)
+        var now = StartNow(fleet)
+        #expect(now.place == .row && now.row == retry)
+        var order = try #require(now.order)
+        #expect(order.source == retry && order.place == .row && order.ask.place == .row)
+        // Kept while the app is closed, with the folder.
+        let kept = StartDraft()
+        draft.settle()
+        kept.put(start(draft.ask, on: host, in: retry))
+        #expect(kept.place == .row && kept.row == retry)
+        // Its cross: the project's two places again.
+        draft.place = nil
+        now = StartNow(fleet)
+        #expect(now.row == nil && now.place == .main)
+        // The project's own name leaves the folder of that work too.
+        fleet.openPage(at: retry, on: host)
+        fleet.openPage(of: orbit, on: host)
+        now = StartNow(fleet)
+        #expect(draft.words == "Fix it" && draft.place == nil && now.row == nil && now.source == orbit)
+        // The work is gone from its computer meanwhile: its folder is no choice any more.
+        fleet.openPage(at: retry, on: host)
+        host.projects.take(try list([row("orbit", root: "/w/orbit", branch: "main")]), on: host)
+        now = StartNow(fleet)
+        order = try #require(now.order)
+        #expect(now.row == nil && now.source?.id.word == "orbit" && order.place == .main && draft.words == "Fix it")
+    }
+
+    /// A row that shares the project's own folder has that folder for its
+    /// place; the project's own row is the page as its name opens it.
+    @Test func aWorkInTheProjectsOwnFolderIsThePageAtThatFolder() throws {
+        let (fleet, host) = try window()
+        host.projects.take(
+            try list([
+                row("orbit", root: "/w/orbit", branch: "main", shared: true),
+                row("measure", root: "/w/orbit", branch: "main", name: "Measure the frames", shared: true),
+            ]), on: host)
+        fleet.openPage(at: try item("measure", on: host), on: host)
+        #expect(fleet.startDraft.place == .folder && StartNow(fleet).place == .folder)
+        fleet.openPage(at: try item("orbit", on: host), on: host)
+        #expect(fleet.startDraft.place == nil)
+    }
+
+    /// "New Workspace from Here…" asks for a branch: from the row's own, or
+    /// from the project's where it stands in the project's folder.
+    @Test func newWorkFromARowGoesOnFromItsBranch() throws {
+        let (fleet, host) = try window()
+        fleet.startBranch(from: try item("retry", on: host), on: host)
+        #expect(fleet.startDraft.place == .from("topic") && fleet.startDraft.typing)
+        fleet.startBranch(from: try item("orbit", on: host), on: host)
+        #expect(fleet.startDraft.place == .main)
     }
 
     /// While a start is waited for, the page is about what was sent, not

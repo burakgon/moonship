@@ -149,7 +149,7 @@ private struct ProjectLine: View {
             type.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
         Button {
-            fleet.startWork(on: host, in: primary)
+            fleet.openPage(of: primary, on: host)
         } label: {
             layout {
                 if let tile = host.projects.tile(root: primary.root) {
@@ -166,7 +166,7 @@ private struct ProjectLine: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Starts new work in it")
+        .accessibilityHint("Opens its page for new work")
         .accessibilityIdentifier("project-" + name)
         .listRowInsets(EdgeInsets(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
         .listRowSeparator(.hidden)

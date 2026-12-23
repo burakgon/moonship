@@ -490,10 +490,12 @@ extension Fleet {
             select(host, terminal)
             return
         }
+        // No tab is there to go to, and none is opened unasked.
         guard let item = row.workspace else { return }
-        openProject(item, on: host)
+        openPage(at: item, on: host)
     }
 
+    /// A Terminal in a workspace's folder, as "New Tab" asks for one.
     func openProject(_ item: ProjectWorkspace, on host: Computer) {
         openWorkspace(on: host, of: item.id.word) { try await $0.openProject(item.id) }
     }

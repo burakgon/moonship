@@ -1,12 +1,14 @@
 import MoonshipBridge
 import SwiftUI
 
-/// Where a new workspace starts: a new branch from the project's default
-/// one, a new branch from another, or the project's own folder.
+/// Where new work goes: a new branch from the project's default one, a new
+/// branch from another, the project's own folder, or the folder an earlier
+/// work has, that of the row its page was opened from.
 enum StartPlace: Hashable, Codable {
     case main
     case from(String)
     case folder
+    case row
 }
 
 /// What is asked of new work, whole: the words, what goes with them, and
@@ -994,11 +996,18 @@ struct StartNow {
     }
     /// The computer lets several workspaces use the project's own folder.
     var sharesFolder: Bool { computer?.projects.catalog?.named == true && home != nil }
+    /// The work whose folder is chosen, as long as the computer has it.
+    var row: ProjectWorkspace? {
+        guard draft.place == .row, let row = draft.row, let source, source.id.key == row.id.key else { return nil }
+        return source
+    }
     /// As chosen here, else where the project's last new workspace was,
     /// else a new branch from the default one.
     var place: StartPlace {
+        if row != nil { return .row }
         guard git else { return .folder }
-        let place = draft.place ?? last.place ?? .main
+        let chosen = draft.place == .row ? nil : draft.place
+        let place = chosen ?? last.place ?? .main
         return place == .folder && !sharesFolder ? .main : place
     }
 
@@ -1051,7 +1060,7 @@ struct StartNow {
         ask.agent = agent
         ask.model = draft.agent == agent ? draft.model : nil
         if canChat { ask.chat = chat }
-        ask.place = git ? place : nil
+        ask.place = git || row != nil ? place : nil
         var order = StartOrder(
             computer: computer.id, source: place == .folder ? home ?? source : source, ask: ask, agent: agent,
             chat: chat, place: place, tasks: tasks)
@@ -1105,12 +1114,16 @@ extension Fleet {
         panel = .addProject(host.id)
     }
 
-    /// A folder is a project now, and its panel closes. New work that waited
-    /// for it goes on in it; words written for another project stay there.
+    /// A folder is a project now, and its panel closes: its page opens. New
+    /// work that waited for it takes its words along; words written for
+    /// another project stay with that one. In the place where projects are
+    /// kept it is a row there, and no more.
     func added(_ item: ProjectWorkspace?, on host: Computer) {
         guard stands(.addProject(host.id)) else { return }
-        if newWork, let item, startDraft.empty || startDraft.awaitsFolder { startDraft.move(to: item, on: host.id) }
+        let waits = newWork && startDraft.awaitsFolder
         close(.addProject(host.id))
+        guard let item, homeTab.holdsWork else { return }
+        if waits { startDraft.move(to: item, on: host.id) } else { openPage(of: item, on: host) }
     }
 
     /// Its page is in sight: in a place that holds the work, beside the list or over it.
@@ -1147,16 +1160,47 @@ extension Fleet {
         }
     }
 
-    /// New work in a project of a computer: that of `item`, the row it is
-    /// opened from, else the one something is being written for there, else
-    /// the one in front. What is written for another project waits there.
+    /// New work in a project of a computer: that of `item`, else the one
+    /// something is being written for there, else the one in front. What is
+    /// written for another project waits there.
     func startWork(on host: Computer, in item: ProjectWorkspace? = nil) {
+        turnNewWork(to: item, on: host)
+        openNewWork()
+    }
+
+    /// The same, on a new branch that goes on from `item`'s own, or from the
+    /// project's where `item` has none of its own.
+    func startBranch(from item: ProjectWorkspace, on host: Computer) {
+        turnNewWork(to: item, on: host)
+        startDraft.place = startDraft.row == nil || item.branch.isEmpty ? .main : .from(item.branch)
+        openNewWork()
+    }
+
+    /// The page of `item`'s project, as a press on its name opens it: nothing
+    /// starts, and the keyboard waits for the field to be pressed. A computer
+    /// that is away is reached meanwhile.
+    func openPage(of item: ProjectWorkspace, on host: Computer) {
+        turnNewWork(to: item, on: host)
+        openNewWork(keyboard: false)
+        if !host.online { reconnect(host) }
+    }
+
+    /// The same page, with the folder chosen that the work `item` has.
+    func openPage(at item: ProjectWorkspace, on host: Computer) {
+        openPage(of: item, on: host)
+        if startDraft.row != nil {
+            startDraft.place = .row
+        } else if host.projects.group(of: item.root)?.primary?.id != item.id {
+            startDraft.place = .folder
+        }
+    }
+
+    private func turnNewWork(to item: ProjectWorkspace?, on host: Computer) {
         startDraft.settle()
         startDraft.turn(to: item, on: host.id)
         if item != nil || startDraft.empty || startDraft.source == nil {
             startDraft.choose(item ?? host.projects.start(beside: host.selected), on: host.id)
         }
-        openNewWork()
     }
 
     /// Goes on with one of the project's conversations instead. Where the
@@ -1473,14 +1517,14 @@ extension Fleet {
         let named = !host.projects.older
         let task = try await firstTask(order, on: host)
         var key: Data?
-        if order.place != .folder && order.source.isGit {
+        if order.place != .folder && order.place != .row && order.source.isGit {
             let project = try await bridge.workspaces(in: order.source, named: named)
             let base: WorkspaceBase? =
                 switch order.place {
                 case .main: project.bases.first(where: \.main) ?? project.bases.first
                 case .from(let branch):
                     project.bases.first { $0.name == branch && !$0.remote } ?? project.bases.first { $0.name == branch }
-                case .folder: nil
+                case .folder, .row: nil
                 }
             guard let base else {
                 if project.bases.isEmpty && named {

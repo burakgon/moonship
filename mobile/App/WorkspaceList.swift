@@ -880,14 +880,23 @@ struct WorkspaceList: View {
 
     /// Whether a row is of what the work beside the list shows: an agent's
     /// or a Helper's for itself, a workspace's for all else there, and a
-    /// folded project's for all of it. On the phone's page none is.
+    /// folded project's for all of it; the page of new work is its project's,
+    /// or of the work whose folder it goes on in. On the phone's page none is.
     private func inFront(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool = false) -> Bool {
         guard beside, fleet.expanded else { return false }
         let entry = page.entries[row.entry]
-        // The page of new work is of no row but its own start's.
         if fleet.newWork || entry.start != nil {
-            guard fleet.newWork, let start = entry.start else { return false }
-            return start === fleet.startDraft.sent || start === fleet.startDraft.again
+            let draft = fleet.startDraft
+            guard fleet.newWork, draft.computer == host.id else { return false }
+            if let start = entry.start, row.kind == .task { return start === draft.sent || start === draft.again }
+            guard draft.sent == nil, draft.again == nil, draft.source?.root.utf8.elementsEqual(entry.root.utf8) == true
+            else { return false }
+            let work = draft.place == .row ? draft.row?.id : nil
+            switch row.kind {
+            case .project: return work == nil || folded
+            case .task: return work != nil && entry.row.workspace?.id == work
+            default: return false
+            }
         }
         guard host === fleet.current, let focus = host.selected else { return false }
         let own = { (entry: ListEntry) in
@@ -951,13 +960,12 @@ struct WorkspaceList: View {
         let acts = host.online && entry.own && entry.start == nil
         return HStack(spacing: 0) {
             Button {
-                if !host.online {
+                // Its page, whatever of it is open and whatever is under it.
+                if let item = host.projects.group(of: entry.root)?.primary ?? entry.start?.order.source {
+                    fleet.openPage(of: item, on: host)
+                } else if !host.online {
                     fleet.connect(host)
-                } else if let wants = sum?.wants {
-                    fleet.select(host, wants)
-                } else if !entry.own {
-                    fold()
-                } else if entry.row.terminals.isEmpty && entry.row.workspace == nil {
+                } else if entry.row.terminals.isEmpty {
                     fleet.show(host)
                 } else {
                     fleet.open(entry.row, on: host)
@@ -986,7 +994,7 @@ struct WorkspaceList: View {
                                 .frame(minWidth: 20 * size.signs, minHeight: 18 * size.signs)
                                 .background(Ink.chip, in: .capsule).padding(.trailing, 8)
                         }
-                        if host.online { StatusGlyph(state: .init(sum.state), size: size.sign) }
+                        if host.online, sum.wants == nil { StatusGlyph(state: .init(sum.state), size: size.sign) }
                     }
                 }
                 .padding(.leading, size.inside).padding(.trailing, folds ? 0 : size.inside)
@@ -1010,6 +1018,7 @@ struct WorkspaceList: View {
                     }
                 }
             }
+            if host.online, let sum, let wants = sum.wants { sign(sum, wants, of: entry, on: host) }
             if folds {
                 Button(action: fold) {
                     // At the end of the row, over the signs of the rows under it.
@@ -1031,6 +1040,31 @@ struct WorkspaceList: View {
         .padding(.top, 6)
         .padding(.horizontal, size.outside)
         .modifier(DeletionQuestion(host: host, item: entry.own ? entry.row.workspace : nil, asked: asked(host, entry)))
+    }
+
+    /// The sign of a folded project that tells of one that wants the person,
+    /// a button of its own to that one. It stands where the sign stands that
+    /// is no button; what is around it that can be pressed is wider.
+    private func sign(_ sum: ListSum, _ wants: ListSum.Wants, of entry: ListEntry, on host: Computer) -> some View {
+        let wide = max(44, size.sign)
+        let name = switch wants {
+        case .tab(_, let name): name
+        case .start(let start): ReviewSource.visible(start.name)
+        }
+        return Button {
+            switch wants {
+            case .tab(let id, _): fleet.select(host, id)
+            case .start(let start): fleet.open(start)
+            }
+        } label: {
+            StatusGlyph(state: .init(sum.state), size: size.sign)
+                .frame(width: wide, height: size.heading, alignment: .trailing).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, size.sign - wide)
+        .accessibilityLabel("Go to \(name)")
+        .accessibilityValue(Text(verbatim: sum.state.spoken ?? ""))
+        .accessibilityIdentifier("sign-" + entry.project)
     }
 
     /// A row under a project: at the left who, at the right how it goes. One
@@ -1340,7 +1374,7 @@ struct WorkspaceList: View {
                 Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
                 if host.projects.canStart(in: item) {
                     Button("New Workspace from Here…", systemImage: "arrow.triangle.branch") {
-                        fleet.startWork(on: host, in: item)
+                        fleet.startBranch(from: item, on: host)
                     }
                 }
             }

@@ -407,11 +407,17 @@ struct ListEntry: Identifiable {
 
 /// What a folded project tells in its heading.
 struct ListSum {
+    /// The one its sign tells of: an agent, or a start that failed.
+    enum Wants {
+        case tab(TerminalID, name: String)
+        case start(Starting)
+    }
     var agents = 0
     var state = WorkspaceState.quiet
     var inferred = false
-    /// Where a press goes: to the one that wants the person.
-    var wants: TerminalID?
+    /// Where a press on the sign goes: to the one that wants the person. One
+    /// that works, or waits for its plan, wants nobody.
+    var wants: Wants?
 }
 
 /// The rows the list shows, from the top down.
@@ -660,13 +666,15 @@ struct ListPage {
         for entry in project(first) {
             sum.agents += entry.agents.count
             let all =
-                entry.agents.map { ($0.id, $0.state, $0.inferred) } + entry.helpers.map { ($0.id, $0.state, $0.inferred) }
-            for (id, state, inferred) in all where state > sum.state {
+                entry.agents.map { ($0.id, $0.name, $0.state, $0.inferred) }
+                + entry.helpers.map { ($0.id, $0.name, $0.state, $0.inferred) }
+            for (id, name, state, inferred) in all where state > sum.state {
                 (sum.state, sum.inferred) = (state, inferred)
-                sum.wants = state == .working ? nil : id
+                sum.wants = state == .working || state == .plan ? nil : .tab(id, name: name)
             }
             if entry.agents.isEmpty && entry.state > sum.state {
                 (sum.state, sum.inferred) = (entry.state, entry.inferred)
+                sum.wants = entry.state == .failed ? entry.start.map(ListSum.Wants.start) : nil
             }
         }
         return sum
