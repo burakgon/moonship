@@ -1168,7 +1168,7 @@ impl Viewer {
             Offer::ProjectFlag(computer, root, key, on) => self.project_flag(view, &computer, &root, key, on),
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
-            Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
+            Offer::AddProjectOn(computer) => self.add_project_on(view, computer),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
             Offer::ProjectDefault(section, root, key, value) => self.project_default(view, section, &root, key, &value),
             Offer::ProjectMore(word) => self.project_more(view, word),

@@ -328,8 +328,8 @@ pub enum Action {
     Add { computer: String, project: String },
     /// The settings of the project of a workspace, by its id (0.30).
     ProjectSettings(String),
-    /// Add Project, on the computer in front (0.30).
-    AddProject,
+    /// Add Project, on one computer (0.30).
+    AddProject(String),
     /// A scheduled task's row: its last run's conversation (0.31).
     Task(usize),
     /// The bar's "can work": whether to go on with the account that can
@@ -613,10 +613,8 @@ impl List {
         let name = |group: usize| Some(self.groups.get(group)?.name.clone());
         Some(match kind {
             Kind::Computer(group) => Action::Computer(name(group)?),
-            // On the computer in front, "+" adds a project by any of its
-            // three ways (0.30); on another, it starts work there.
-            Kind::Start(group) if self.groups.get(group)?.name == self.active => Action::AddProject,
-            Kind::Start(group) => Action::Start(name(group)?),
+            // "+" adds a project to its computer by any of its three ways.
+            Kind::Start(group) => Action::AddProject(name(group)?),
             Kind::Folder(group) => Action::Folder(name(group)?),
             Kind::Task(_, task) => Action::Task(task),
             Kind::Fold(..) => {
@@ -1562,8 +1560,7 @@ impl Bar {
         if let Some(place) = self.place_at(x, y) {
             return Some(Cow::Owned(match place.kind {
                 Kind::Start(at) if self.temp_sign(at) => self.sign_tip(at),
-                Kind::Start(at) if self.list.groups[at].name == self.list.active => format!("Add a project to {}{}", self.list.groups[at].title(), self.temp_hint(at)),
-                Kind::Start(at) => format!("New workspace on {}{}", self.list.groups[at].title(), self.temp_hint(at)),
+                Kind::Start(at) => format!("Add a project to {}{}", self.list.groups[at].title(), self.temp_hint(at)),
                 Kind::Temp(..) => {
                     let (_, entry) = self.list.entry(place.kind)?;
                     format!("{} · Temp project · {}", entry.name, entry.folder)
@@ -2987,6 +2984,12 @@ mod tests {
             .collect();
         assert_eq!(order, ["local", "local.orbit", "local.atlas", "studio", "studio.ingest", "attic"]);
         assert!(scene.contains("computer-new studio ") && !scene.contains("computer-new attic "));
+        // The "+" of each adds a project to that one.
+        for (computer, title) in [("local", bar.list.groups[0].title().to_owned()), ("studio", "studio".to_owned())] {
+            let (x, y) = middle(&bar, &format!("computer-new {computer}")).unwrap();
+            assert_eq!(bar.list_action_at(x, y), Some(Action::AddProject(computer.into())));
+            assert_eq!(bar.list_tip(x, y), Some(format!("Add a project to {title}").into()));
+        }
         // The same number on two computers is two places.
         let rows: Vec<_> = (0..3).map(|n| bar.row_action(n).unwrap()).collect();
         assert_eq!(rows[0], Action::Open { computer: "local".into(), workspace: "id-orbit".into(), terminal: Some(1) });

@@ -82,6 +82,8 @@ pub(super) enum Then {
     Resume(String),
     Work(String),
     Folder,
+    /// Add Project there.
+    AddProject,
     /// A temp project in its home.
     Temp,
     /// A shell in a folder of this computer.
@@ -1115,7 +1117,7 @@ impl Viewer {
             Action::ProjectSettings(workspace) => self.open_project_of(view, &workspace),
             Action::Task(index) => self.open_task_row(view, index),
             Action::CanWork => self.handle(view, Event::Command(Command::ContinueConversation as isize)),
-            Action::AddProject => self.handle(view, Event::Command(Command::AddProject as isize)),
+            Action::AddProject(computer) => self.add_project_on(view, computer),
             Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
             Action::Awake => self.open_awake(view),
             Action::Notice => self.open_notice(view),
@@ -1195,6 +1197,16 @@ impl Viewer {
         self.leave_new_work(view, &Action::Computers);
     }
 
+    /// Add Project, on one computer: never on another while that one has
+    /// yet to answer.
+    pub(super) fn add_project_on(&mut self, view: View, computer: String) {
+        if computer == self.connection.name() || self.fleet.ready(&computer) {
+            self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer));
+        } else {
+            self.go_to_computer(view, computer, Then::AddProject);
+        }
+    }
+
     /// Goes to a computer, connecting to it first if it has to.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
         if name != self.connection.name() {
@@ -1228,6 +1240,7 @@ impl Viewer {
             Then::Resume(workspace) => self.resume_workspace(view, &workspace),
             Then::Work(workspace) => self.workspace_page(view, &workspace),
             Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
+            Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.open_temp(view, "~".into()),
             Then::Shell(folder) => self.open_folder(view, &folder),
         }

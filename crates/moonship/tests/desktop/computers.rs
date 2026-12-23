@@ -336,6 +336,34 @@ fn a_project_of_another_computer_opens_its_page_there_and_starts_nothing() {
     assert!(!offline(&mut app), "{}", app.scene());
 }
 
+/// Add Project is in front, for the computer of that name.
+#[track_caller]
+fn adds_to(app: &mut App, computer: &str) {
+    let on = format!("A folder, a repository to clone, or a new project, on {computer}.");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-") && line.ends_with(&on)));
+}
+
+/// The "+" beside a computer's name adds a project to that computer, whether
+/// it is the one in front, and starts no work.
+#[test]
+fn the_plus_beside_a_computer_adds_a_project_there() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("local.Atlas");
+    see(&mut app, "\npane 2 ");
+    for (computer, called) in [("studio", "studio"), ("local", THIS)] {
+        app.click(&format!("computer-new {computer}"));
+        adds_to(&mut app, called);
+        assert!(page_of(&mut app).is_none(), "{}", app.scene());
+        app.click("setting close");
+        see(&mut app, "\npane 2 ");
+        assert!(app.scene().contains("active-computer local "), "{}", app.scene());
+    }
+    for host in [&pair.here, &pair.there] {
+        assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+    }
+}
+
 #[test]
 fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
     let pair = Pair::new();
@@ -345,10 +373,16 @@ fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
     pair.here.ok(&["shutdown"]);
     until(|| app.row("local.Orbit").is_none());
     app.click("computer-new local");
-    until(|| app.scene().contains("new-workspace page ") && app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
-    send_key(&mut app, 0x35, 0);
-    app.click("workspace local.Orbit");
-    see(&mut app, "active-computer local ");
+    adds_to(&mut app, THIS);
+    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
+    assert!(app.scene().contains("active-computer local "), "{}", app.scene());
+    app.click("setting close");
+    // No tab of it is open: its page, and a shell once one is asked for.
+    app.back_to("local.Orbit");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    assert!(!pair.here.ok(&["layout"]).contains("tab "));
+    app.menu_of("workspace local.Orbit");
+    app.choose("New Tab");
     until(|| pair.here.ok(&["layout"]).matches("tab ").count() == 1);
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 2);
 }

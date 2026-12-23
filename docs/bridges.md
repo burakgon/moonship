@@ -50,8 +50,9 @@ into the other by itself.
 
 Each computer has a heading in the list. A green dot means it is connected.
 
-- Choose a workspace under it to go there. The **+** on the heading starts a
-  new one on that computer.
+- Choose an agent or a task under it to go there, or a project to start work in
+  it. The **+** on the heading [adds a project](projects.md#add-a-project) to
+  that computer.
 - **Connect** stands on the heading while the computer is not connected.
   Moonship never dials an address by itself just because you opened the list.
 - Choose the heading to fold its workspaces away. An agent that waits there
