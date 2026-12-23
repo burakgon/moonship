@@ -76,7 +76,14 @@ final class ChatDrawing: Identifiable {
     @ObservationIgnored fileprivate var asked: Colors?
     /// When it was last to be seen.
     @ObservationIgnored fileprivate var used: CFTimeInterval = 0
-    @ObservationIgnored private var pictures: [(by: CGFloat, scale: CGFloat, picture: UIImage)] = []
+    @ObservationIgnored private var pictures: [(by: CGFloat, scale: CGFloat, picture: UIImage)] = [] {
+        didSet { ChatDrawings.shared.painted += pixels - Self.pixels(oldValue) }
+    }
+    /// How many pixels its pictures have.
+    fileprivate var pixels: CGFloat { Self.pixels(pictures) }
+    private static func pixels(_ pictures: [(by: CGFloat, scale: CGFloat, picture: UIImage)]) -> CGFloat {
+        pictures.reduce(0) { $0 + $1.picture.size.width * $1.picture.size.height * pow($1.picture.scale, 2) }
+    }
 
     fileprivate init(_ what: What, _ text: String, why: Why?) {
         self.what = what
@@ -115,13 +122,20 @@ final class ChatDrawing: Identifiable {
         drawn = drawn?.room
     }
 
-    /// A picture of a formula to stand among words, in their own colour.
+    /// Lets go of its pictures: what shows one holds it itself.
+    fileprivate func spare() { pictures = [] }
+
+    /// A picture of a formula to stand among words, in their own colour. A
+    /// very large one has fewer pixels a point.
     func picture(by: CGFloat, scale: CGFloat) -> UIImage? {
         guard let drawn else { return nil }
         if let made = pictures.first(where: { $0.by == by && $0.scale == scale }) { return made.picture }
-        let picture = drawn.picture(by: by, scale: scale)
+        let size = CGSize(width: drawn.size.width * by, height: drawn.size.height * by)
+        let picture = drawn.picture(by: by, scale: min(scale, Drawing.finest(size)))
             .withRenderingMode(drawn.plain ? .alwaysTemplate : .alwaysOriginal)
-        pictures = pictures.suffix(3) + [(by, scale, picture)]
+        // In the words of an answer and in a heading, a table or a quote.
+        pictures = pictures.suffix(1) + [(by, scale, picture)]
+        ChatDrawings.shared.spare()
         return picture
     }
 
@@ -154,6 +168,8 @@ final class ChatDrawing: Identifiable {
     /// How many pictures are kept, how much there is to paint in all of them,
     /// and of how many texts it is known what came of them.
     private static let most = (ones: 600, weight: 60_000, texts: 6000)
+    /// The most pixels all pictures that are kept have together.
+    static let pixels: CGFloat = 48_000_000
     /// How many formulas are drawn at once: they take no time.
     private static let together = 32
 
@@ -175,6 +191,8 @@ final class ChatDrawing: Identifiable {
     private var last = 0
     private var under: Int?
     private var noted: [ChatDrawing]?
+    /// The pixels of all pictures that are kept.
+    fileprivate(set) var painted: CGFloat = 0
 
     /// The diagram or the formula of a text. A new one is drawn in these
     /// colours.
@@ -264,6 +282,19 @@ final class ChatDrawing: Identifiable {
         }
         guard kept.count > Self.most.texts else { return }
         for (key, _) in kept.sorted(by: { $0.value.used < $1.value.used }).prefix(kept.count / 3) { kept[key] = nil }
+    }
+
+    /// The pictures of those not seen for longest go, once all have too many
+    /// pixels: half of them, so that this is seldom.
+    fileprivate func spare() {
+        guard painted > Self.pixels else { return }
+        // Counted anew: some went with those that are kept no more.
+        painted = kept.values.reduce(0) { $0 + $1.pixels }
+        guard painted > Self.pixels else { return }
+        for one in kept.values.sorted(by: { $0.used < $1.used }) {
+            one.spare()
+            if painted <= Self.pixels / 2 { break }
+        }
     }
 }
 

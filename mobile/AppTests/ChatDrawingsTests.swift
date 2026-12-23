@@ -161,6 +161,84 @@ import UIKit
         }
     }
 
+    /// However large a formula says it is, its picture is one that memory bears.
+    @Test func aFormulasPictureIsNoLargerThanMemoryBears() async throws {
+        for rule in ["\\rule{100em}{100em}", "\\rule{1em}{500em}", "\\rule{500em}{1em}"] {
+            let one = try await drawn(.block, rule)
+            let picture = try #require(one.picture(by: 17 / Drawing.points, scale: 3)?.cgImage)
+            #expect(max(picture.width, picture.height) <= 8001, "\(rule): \(picture.width) × \(picture.height)")
+            #expect(picture.width * picture.height <= 10_010_000, "\(rule): \(picture.width) × \(picture.height)")
+        }
+        // Nor is it higher than any is among words.
+        let tall = try await drawn(.line, "\\rule{1em}{500em}")
+        guard case .paragraph(let spans)? = ChatMarkdown.blocks("x \\(\(tall.text)\\)").first else { return }
+        let line = ChatSpans.words(
+            spans, theme: .light, size: 17, formulas: [tall.text: tall], room: 300, scale: 3)
+        let picture = try #require(ImageRenderer(content: line.text).cgImage)
+        #expect(picture.height <= 2440, "\(picture.height)")
+    }
+
+    /// Nor do those of an answer take more room together, however many it has: they are smaller then. A usual one's are
+    /// as large as its words.
+    @Test func theDrawingsOfAnAnswerShareTheRoomThatMemoryBears() {
+        #expect(Drawing.share(of: 300 * 330 * 50) == 1)
+        for count in [2, 60, 2600] {
+            let room = CGFloat(count) * 1700 * 1700
+            let share = Drawing.share(of: room)
+            #expect(room * share * share <= 5_300_000 && room * share * share > 2_500_000, "\(count): \(share)")
+        }
+        // One more seldom has them all painted anew.
+        #expect(Set((1...2600).map { Drawing.share(of: CGFloat($0) * 1700 * 1700) }).count < 16)
+    }
+
+    /// The pixels that the system holds of what is painted under a layer: a diagram's are not its layer's contents.
+    private func held(_ layer: CALayer) -> CGFloat {
+        let painted = layer.contents != nil || "\(type(of: layer))".hasSuffix("DrawingLayer")
+        let own = painted ? layer.bounds.width * layer.bounds.height * pow(layer.contentsScale, 2) : 0
+        return (layer.sublayers ?? []).reduce(own) { $0 + held($1) }
+    }
+
+    /// An answer full of very large ones: each of them is smaller, wherever it stands, and its row as high as it was
+    /// measured.
+    @Test(arguments: ["alone", "among words", "diagrams"])
+    func whatIsHeldOfAnAnswerFullOfLargeDrawingsHasItsBounds(_ kind: String) async throws {
+        let salt = Int.random(in: 100_000..<1_000_000)
+        let texts = (0..<(kind == "diagrams" ? 24 : 8)).map { n in
+            switch kind {
+            case "alone": "\\rule{100em}{\(n + 50).\(salt)em}"
+            case "among words": "\\rule{20em}{\(n + 141).\(salt)em}"
+            default:
+                """
+                %%{init: {"flowchart": {"rankSpacing": 3000}}}%%
+                flowchart TD
+                  a\(n)\(salt) --> b & c & d & e & f & g
+                """
+            }
+        }
+        let (what, words): (ChatDrawing.What, String) =
+            switch kind {
+            case "alone": (.block, texts.map { "$$\($0)$$" }.joined(separator: "\n\n"))
+            case "among words": (.line, texts.map { "Word \\(\($0)\\)" }.joined(separator: " "))
+            default: (.diagram, texts.map { fence($0) }.joined(separator: "\n\n"))
+            }
+        let chat = try await ScriptedChat()
+        defer { chat.end() }
+        try await chat.appear()
+        try write([answer("a", "So:\n\n" + words)], in: chat)
+        try await chat.until { chat.feed.items.contains { $0.id == "a" } }
+        let ones = texts.map { ChatDrawings.shared.one(what, $0, in: dark) }
+        try await until { ones.allSatisfy { $0.drawn != nil } }
+        let list = try #require(self.list(chat.field?.window))
+        try await until { list.collection.contentSize.height > 1000 }
+        try await Task.sleep(for: .milliseconds(600))
+        let pixels = held(list.collection.layer)
+        #expect(pixels > 5_000_000 && pixels < 50_000_000, "\(pixels)")
+        #expect(ChatDrawings.shared.painted <= ChatDrawings.pixels, "\(ChatDrawings.shared.painted)")
+        for case let cell as ChatListCell in list.collection.visibleCells {
+            #expect(abs(cell.frame.height - cell.height(width: cell.bounds.width)) < 1)
+        }
+    }
+
     /// A paragraph of very many formulas shows all of itself.
     @Test func aParagraphIsAsLongAsItsWordsHoweverManyFormulasItHas() async throws {
         let one = try await drawn(.line, "x")

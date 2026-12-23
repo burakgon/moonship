@@ -94,9 +94,11 @@ struct ChatDiagram: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
+    @Environment(\.chatWidth) private var width
+    @Environment(\.chatInset) private var inset
+    @Environment(\.drawingShare) private var share
     @ScaledMetric(relativeTo: .body) private var size = ChatType.text
-    /// The highest one is among the words of a chat.
-    private static let highest: CGFloat = 2400
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
         let colors = ChatDrawing.Colors(theme, contrast: contrast)
@@ -141,7 +143,9 @@ struct ChatDiagram: View {
     }
 
     private func picture(_ one: ChatDrawing, _ drawn: Drawing) -> some View {
-        let by = min(size / Drawing.points, Self.highest / drawn.size.height)
+        // It is as wide as the card at most: that is what a share is of.
+        let room = share < 1 ? ChatType.room(width, measure: measure, inset: inset + 24) : .infinity
+        let by = drawn.fit(size, room: room) * share
         return Button {
             look?.at = one
         } label: {
@@ -182,6 +186,7 @@ struct ChatFormula: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var scale
+    @Environment(\.drawingShare) private var share
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @ScaledMetric(relativeTo: .body) private var size = ChatType.text
 
@@ -192,7 +197,7 @@ struct ChatFormula: View {
             let colors = ChatDrawing.Colors(theme, contrast: contrast)
             let one = ChatDrawings.shared.one(.block, text, in: colors)
             VStack(alignment: .leading, spacing: 0) {
-                if let picture = one.picture(by: size / Drawing.points, scale: scale) {
+                if let drawn = one.drawn, let picture = one.picture(by: drawn.fit(size) * share, scale: scale) {
                     formula(Image(uiImage: picture))
                 } else if written == nil {
                     ChatCode(lang: "math", text: text, said: said, drawing: one)
@@ -277,7 +282,7 @@ private struct ChatDrawingPage: View {
     @concurrent private static func large(_ drawn: Drawing, on ground: UInt32) async -> UIImage {
         let around: CGFloat = 16
         let (width, height) = (drawn.size.width + 2 * around, drawn.size.height + 2 * around)
-        let by = min(3, 8000 / max(width, height), (10_000_000 / (width * height)).squareRoot())
+        let by = min(3, Drawing.finest(CGSize(width: width, height: height)))
         return drawn.picture(by: by, scale: 1, ground: ground, around: around)
     }
 

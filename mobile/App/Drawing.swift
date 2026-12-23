@@ -30,6 +30,11 @@ struct Drawing: @unchecked Sendable {
     }
 
     static let points: CGFloat = 14
+    /// The highest one is among the words of a chat.
+    static let highest: CGFloat = 2400
+    /// The most pixels a picture of one has, and how much room all of an
+    /// answer take together, in points across and down.
+    static let most: (pixels: CGFloat, room: CGFloat) = (10_000_000, 5_300_000)
 
     /// What it is: "flowchart", "sequence" and so on, or "formula".
     let kind: String
@@ -200,11 +205,33 @@ struct Drawing: @unchecked Sendable {
         }
     }
 
+    /// How much larger or smaller it is among words of so many points: no
+    /// higher than any is, and no wider than its room.
+    func fit(_ points: CGFloat, room: CGFloat = .infinity) -> CGFloat {
+        min(points / Self.points, room / size.width, Self.highest / size.height)
+    }
+
+    /// The most pixels a point has in a picture of this size.
+    static func finest(_ size: CGSize) -> CGFloat {
+        min(8000 / max(size.width, size.height), (most.pixels / (size.width * size.height)).squareRoot())
+    }
+
+    /// How much smaller those of an answer are that would take so much room
+    /// together: 1 for any that is meant to be read. In steps, so that one
+    /// more does not have each of them painted anew.
+    static func share(of room: CGFloat) -> CGFloat {
+        var share: CGFloat = 1
+        while room * share * share > most.room { share *= 0.7 }
+        return share
+    }
+
     /// A picture of it `by` times as large, of so many pixels a point; with
     /// a ground, as much of that `around` it.
     func picture(by: CGFloat, scale: CGFloat, ground: UInt32? = nil, around: CGFloat = 0) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
+        // Four bytes a pixel: none of its colours needs more.
+        format.preferredRange = .standard
         format.opaque = ground != nil
         let whole = CGSize(width: (size.width + 2 * around) * by, height: (size.height + 2 * around) * by)
         return UIGraphicsImageRenderer(size: whole, format: format).image { renderer in

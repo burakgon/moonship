@@ -8,6 +8,51 @@ struct ChatMarkdownView: View {
     var said: String?
     /// Where each of them stands in a plan, whose lines take notes.
     var places = [MarkdownPlace]()
+    @Environment(\.theme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.chatWidth) private var width
+    @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
+    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+
+    var body: some View {
+        ChatBlocks(blocks: blocks, said: said, places: places).environment(\.drawingShare, share)
+    }
+
+    /// How much smaller all that is drawn in it is than its words ask for:
+    /// every place counts, with the most room it may take there.
+    private var share: CGFloat {
+        let drawings = look == nil ? [] : blocks.flatMap(\.drawings)
+        guard !drawings.isEmpty else { return 1 }
+        let colors = ChatDrawing.Colors(theme, contrast: contrast)
+        let column = ChatType.room(width, measure: measure)
+        let rooms = drawings.map { drawing -> CGFloat in
+            guard let drawn = ChatDrawings.shared.one(drawing.what, drawing.text, in: colors).drawn else { return 0 }
+            let (wide, high) = (drawn.size.width, drawn.size.height)
+            switch drawing.what {
+            case .diagram:
+                let by = drawn.fit(text, room: column)
+                return wide * by * high * by
+            case .block:
+                let by = drawn.fit(text)
+                return wide * by * high * by
+            case .line:
+                // As in the largest heading; and its line is as high as it
+                // is, however narrow that is.
+                let by = drawn.fit(
+                    text * ChatType.heading(1) / ChatType.text, room: max(column, ChatSpans.widestFormula))
+                return max(wide, high) * by * high * by
+            }
+        }
+        return Drawing.share(of: rooms.reduce(0, +))
+    }
+}
+
+/// The blocks of an answer, or of what stands within one of them.
+private struct ChatBlocks: View {
+    let blocks: [MarkdownBlock]
+    var said: String?
+    var places = [MarkdownPlace]()
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatType.between) {
@@ -81,6 +126,13 @@ enum ChatType {
     /// The reading column at the standard text size: lines of about seventy
     /// characters, centred on a wide screen. It grows with the text.
     static let measure: CGFloat = 600
+
+    static func heading(_ level: Int) -> CGFloat { [22, 20, 18, 17, 17, 17][min(5, max(0, level - 1))] }
+
+    /// What a formula in a line may take of it, in a chat of this width.
+    static func room(_ width: CGFloat, measure: CGFloat, inset: CGFloat = 0) -> CGFloat {
+        max(80, min(measure, width > 0 ? width : 375) - 2 * Measure.edge - inset)
+    }
 }
 
 struct ChatBlockView: View {
@@ -91,19 +143,19 @@ struct ChatBlockView: View {
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
     @Environment(\.displayScale) private var scale
+    @Environment(\.drawingShare) private var share
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @ScaledMetric(relativeTo: .body) private var text = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
-    /// What a formula in a line may take of it.
-    private var room: CGFloat { max(80, min(measure, width > 0 ? width : 375) - 2 * Measure.edge - inset) }
+    private var room: CGFloat { ChatType.room(width, measure: measure, inset: inset) }
 
     var body: some View {
         switch block {
         case .paragraph(let spans):
             ChatFormulas(spans: spans) { formulas in
                 let words = ChatSpans.words(
-                    spans, theme: theme, size: text, formulas: formulas, room: room, scale: scale)
+                    spans, theme: theme, size: text, formulas: formulas, room: room, share: share, scale: scale)
                 words.text.chatFont(size: ChatType.text)
                     .lineSpacing(ChatType.leading).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -114,8 +166,8 @@ struct ChatBlockView: View {
                 // The runs carry the font, so the heading's size and weight go into them.
                 let words = ChatSpans.words(
                     spans, theme: theme,
-                    size: [22, 20, 18, 17, 17, 17][min(5, max(0, level - 1))] * text / ChatType.text,
-                    weight: .semibold, formulas: formulas, room: room, scale: scale)
+                    size: ChatType.heading(level) * text / ChatType.text,
+                    weight: .semibold, formulas: formulas, room: room, share: share, scale: scale)
                 words.text.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
                     .accessibilityAddTraits(.isHeader)
@@ -132,7 +184,7 @@ struct ChatBlockView: View {
         case .quote(let blocks):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Ink.rule).frame(width: 3)
-                ChatMarkdownView(blocks: blocks, said: said, places: place?.blocks ?? []).foregroundStyle(Ink.secondary)
+                ChatBlocks(blocks: blocks, said: said, places: place?.blocks ?? []).foregroundStyle(Ink.secondary)
                     .environment(\.chatInset, inset + 13)
             }
         case .list(let ordered, let start, let items):
@@ -148,7 +200,7 @@ struct ChatBlockView: View {
                                         ?? (ordered ? "\(start + index)." : "•")))
                             // Over the ground of a line with a note.
                             .zIndex(1)
-                        ChatMarkdownView(blocks: items[index].blocks, places: place?.items[index].blocks ?? [])
+                        ChatBlocks(blocks: items[index].blocks, places: place?.items[index].blocks ?? [])
                             .environment(\.chatInset, inset + ChatType.mark * text / ChatType.text + 8)
                     }
                 }
@@ -182,6 +234,8 @@ struct ChatBlockView: View {
 extension EnvironmentValues {
     /// How far in from the column's edge the words of a quote or a list stand.
     @Entry var chatInset: CGFloat = 0
+    /// How much smaller all that is drawn in an answer is than its words ask for.
+    @Entry var drawingShare: CGFloat = 1
 }
 
 enum ChatSpans {
@@ -216,10 +270,11 @@ enum ChatSpans {
     }
 
     /// The same with the formulas that are drawn among them, in the words'
-    /// own colour and on their line, none wider than `room`.
+    /// own colour and on their line, none wider than `room`, and all by
+    /// `share` smaller.
     @MainActor static func words(
         _ spans: [MarkdownSpan], theme: Theme, size: CGFloat, weight: Font.Weight = .regular,
-        formulas: [String: ChatDrawing], room: CGFloat, scale: CGFloat
+        formulas: [String: ChatDrawing], room: CGFloat, share: CGFloat = 1, scale: CGFloat
     ) -> Words {
         guard !formulas.isEmpty else {
             let words = attributed(spans, theme: theme, size: size, weight: weight)
@@ -230,7 +285,7 @@ enum ChatSpans {
         var links = [(words: String, url: URL)]()
         for span in spans {
             if let formula = span.formula, let one = formulas[formula], let drawn = one.drawn,
-                case let by = min(size / Drawing.points, room / drawn.size.width),
+                case let by = drawn.fit(size, room: room) * share,
                 let picture = one.picture(by: by, scale: scale)
             {
                 parts.append(Text(Image(uiImage: picture)).baselineOffset((drawn.base - drawn.size.height) * by))
@@ -265,14 +320,14 @@ enum ChatSpans {
     /// The width of the longest word of a cell, at most 180 points; of a
     /// formula that is drawn, all of it.
     @MainActor static func longestWord(
-        _ spans: [MarkdownSpan], size: CGFloat = 15, formulas: [String: ChatDrawing] = [:]
+        _ spans: [MarkdownSpan], size: CGFloat = 15, formulas: [String: ChatDrawing] = [:], share: CGFloat = 1
     ) -> CGFloat {
         let font = UIFont.systemFont(ofSize: size, weight: .regular)
         let drawn = spans.map { $0.formula.flatMap { formulas[$0]?.drawn } }
         let words = zip(spans, drawn).flatMap { $1 == nil ? $0.text.split(whereSeparator: \.isWhitespace) : [] }
         let widest = words.map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        let formula = drawn.compactMap { $0.map { $0.size.width * size / Drawing.points } }.max() ?? 0
-        return max(min(180, ceil(widest) + 1), min(widestFormula, ceil(formula)))
+        let wide = drawn.compactMap(\.self).map { $0.size.width * $0.fit(size, room: widestFormula) * share }
+        return max(min(180, ceil(widest) + 1), ceil(wide.max() ?? 0))
     }
 
     /// The widest a formula in a table is.
@@ -337,6 +392,7 @@ struct ChatTable: View {
     var said: String?
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var scale
+    @Environment(\.drawingShare) private var share
     @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
 
     private func alignment(_ column: Int) -> Alignment {
@@ -350,7 +406,7 @@ struct ChatTable: View {
     private func widths(_ formulas: [String: ChatDrawing]) -> [CGFloat] {
         head.indices.map { column in
             ([head[column]] + rows.map { $0.indices.contains(column) ? $0[column] : [] })
-                .map { ChatSpans.longestWord($0, size: cell, formulas: formulas) }.max() ?? 40
+                .map { ChatSpans.longestWord($0, size: cell, formulas: formulas, share: share) }.max() ?? 40
         }
     }
 
@@ -359,7 +415,7 @@ struct ChatTable: View {
     ) -> ChatSpans.Words {
         ChatSpans.words(
             spans, theme: theme, size: cell, weight: weight, formulas: formulas, room: ChatSpans.widestFormula,
-            scale: scale)
+            share: share, scale: scale)
     }
 
     var body: some View {
@@ -410,6 +466,28 @@ extension MarkdownBlock {
         default: false
         }
     }
+
+    /// What of it is drawn, place by place.
+    fileprivate var drawings: [(what: ChatDrawing.What, text: String)] {
+        switch self {
+        case .paragraph(let spans), .heading(_, let spans): spans.compactMap(\.drawing)
+        case .table(_, let head, let rows): (head + rows.joined()).flatMap { $0.compactMap(\.drawing) }
+        case .formula(let text, _): [(.block, text)]
+        case .code(let lang, let text, false):
+            switch lang.lowercased() {
+            case "mermaid": [(.diagram, text)]
+            case "math": [(.block, text)]
+            default: []
+            }
+        case .quote(let blocks): blocks.flatMap(\.drawings)
+        case .list(_, _, let items): items.flatMap { $0.blocks.flatMap(\.drawings) }
+        case .code, .rule: []
+        }
+    }
+}
+
+extension MarkdownSpan {
+    fileprivate var drawing: (what: ChatDrawing.What, text: String)? { formula.map { (.line, $0) } }
 }
 
 /// Who said it, said before the words to VoiceOver, as Messages does. Words
