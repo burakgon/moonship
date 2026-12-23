@@ -67,8 +67,7 @@ impl Line {
                 self.at = At::In;
                 Next::Type(format!("\x1b[200~{}\x1b[201~\r", self.line).into_bytes())
             }
-            // It keeps one such line: a second would take its place.
-            (At::Looks, Stands::Words) if prompt(screen).is_some_and(|prompt| prompt.stashed) => Next::Never(open::unsent()),
+            (At::Looks, Stands::Words) if prompt(screen).is_some_and(|prompt| prompt.stays()) => Next::Never(open::unsent()),
             (At::Looks, Stands::Words) => {
                 (self.at, self.looks) = (At::Aside, 0);
                 Next::Type(b"\x13".to_vec())

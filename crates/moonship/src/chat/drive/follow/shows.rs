@@ -143,9 +143,9 @@ impl Follow {
             look = self.screen();
         }
         match look.as_ref().map(prompt::prompt) {
-            // It keeps one line that was put aside: this one would have no
-            // place. The mod leaves them where they are.
-            Ok(Some(prompt)) if !prompt.draft.is_empty() && prompt.stashed && !self.line.can("show") => Err(open::unsent()),
+            // Its command has no other way in than over them. The mod leaves
+            // them where they are.
+            Ok(Some(prompt)) if prompt.stays() && !self.line.can("show") => Err(open::unsent()),
             Ok(Some(prompt)) if prompt.works => Err(open::works()),
             Ok(None) => Err(open::asks()),
             _ => Ok(()),

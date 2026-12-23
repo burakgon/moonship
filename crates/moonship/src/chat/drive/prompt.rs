@@ -6,15 +6,34 @@ use vt::{Attrs, Screen};
 
 pub mod models;
 
+/// What the line a message is typed on begins with. Older versions draw `>`
+/// where `❯` stands, and `!` stands there once the line is to go to the
+/// shell.
+const SIGNS: [char; 3] = ['❯', '>', '!'];
+
 /// The line a message is typed on.
 #[derive(Debug, PartialEq)]
 pub struct Prompt {
-    /// What is typed there; empty when it shows only its dim suggestion.
+    /// What is typed there; empty when it shows only its dim suggestion. A
+    /// line for the shell has its `!`, also with nothing behind it: whatever
+    /// came in there would be run.
     pub draft: String,
     /// Words typed earlier are put aside already (Ctrl+S).
     pub stashed: bool,
     /// An answer runs: the sign before the line is dim then.
     pub works: bool,
+}
+
+impl Prompt {
+    /// Whether what is typed there has to stay where it is as a command goes
+    /// in: Claude Code keeps one line that was put aside, whose place it
+    /// would take, and brings a command or a line for the shell back only
+    /// once it is asked to.
+    pub fn stays(&self) -> bool {
+        let first = self.draft.split_whitespace().next().unwrap_or_default();
+        let command = first.starts_with('!') || first.strip_prefix('/').is_some_and(|name| !name.contains('/'));
+        command || self.stashed && !first.is_empty()
+    }
 }
 
 /// What Claude Code asks, with its numbered answers.
@@ -172,17 +191,18 @@ fn rules(screen: &Screen) -> Option<(usize, usize)> {
     let rows = screen.size().1 as usize;
     let below = (0..rows).rev().find(|&at| rule(screen, at))?;
     let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at) || named(screen, at))?;
-    // Older versions draw `>` where `❯` stands.
-    (above + 1 < below && row(screen, above + 1, 0).0.starts_with(['❯', '>'])).then_some((above, below))
+    (above + 1 < below && row(screen, above + 1, 0).0.starts_with(SIGNS)).then_some((above, below))
 }
 
 /// The line a message is typed on, if the screen shows it: `❯` between two
 /// rules, at the bottom. A picker, a pager or a question has none.
 pub fn prompt(screen: &Screen) -> Option<Prompt> {
     let (above, below) = rules(screen)?;
-    let draft: Vec<String> = (above + 1..below).map(|at| row(screen, at, 2).1.trim().to_owned()).filter(|t| !t.is_empty()).collect();
+    let first = row(screen, above + 1, 0);
+    let words = (above + 1..below).map(|at| row(screen, at, 2).1.trim().to_owned()).filter(|t| !t.is_empty());
+    let draft: Vec<String> = first.0.starts_with('!').then(|| "!".to_owned()).into_iter().chain(words).collect();
     let stashed = above > 0 && row(screen, above - 1, 0).0.contains("draft stashed");
-    let works = !row(screen, above + 1, 0).1.starts_with(['❯', '>']) || under(screen, below).contains("esc to interrupt");
+    let works = !first.1.starts_with(SIGNS) || under(screen, below).contains("esc to interrupt");
     Some(Prompt { draft: draft.join("\n"), stashed, works })
 }
 
@@ -373,6 +393,15 @@ mod tests {
         // While it works the sign is dim; what is typed is not.
         let working = screen(&[&rule, "\x1b[2m❯\u{a0}\x1b[0m[Pasted text #1 +60 lines]", &rule]);
         assert_eq!(prompt(&working), Some(Prompt { draft: "[Pasted text #1 +60 lines]".into(), stashed: false, works: true }));
+        // A line for the shell, the sign another, and one with nothing in it.
+        let shell = |line: &str| prompt(&screen(&["\x1b[2m◐ medium · /effort", &rule, line, &rule, "  \x1b[95m! for shell mode"]));
+        assert_eq!(shell("\x1b[95m!\u{a0}\x1b[0mls -la"), Some(Prompt { draft: "!\nls -la".into(), stashed: false, works: false }));
+        assert_eq!(shell("\x1b[95m!"), Some(Prompt { draft: "!".into(), stashed: false, works: false }));
+        // What Claude Code would not bring back stays there; a path does.
+        for (line, stashed, stays) in [("❯ half a thought", false, false), ("❯ half a thought", true, true), ("❯ ", true, false), ("❯ /hel", false, true), ("❯ /model haiku", false, true), ("❯  /x", false, true), ("❯ /usr/bin is a path", false, false), ("\x1b[95m!\u{a0}\x1b[0mls", false, true), ("\x1b[95m!", false, true)] {
+            let over = if stashed { "\x1b[2m◐ medium · /effort · draft stashed" } else { "\x1b[2m◐ medium · /effort" };
+            assert_eq!(prompt(&screen(&[over, &rule, line, &rule])).map(|prompt| prompt.stays()), Some(stays), "{line}");
+        }
         // A picker has none.
         let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
         assert_eq!(prompt(&picker), None);

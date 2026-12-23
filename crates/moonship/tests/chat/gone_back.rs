@@ -415,7 +415,45 @@ fn nothing_goes_back_while_claude_code_works_asks_or_keeps_words_aside() {
     assert!(sessions(&ms).is_empty() && transcripts(&ms) == 1, "{}", log(&ms));
 }
 
-/// Behind a summary too: the copy has what came before it.
+/// A command half typed there, and a line for the shell, with `!` where the
+/// sign stands, Claude Code does not bring back by itself once they were put
+/// aside: a going back leaves them where they are and says so. For a message
+/// of the chat's they are put aside, and stay so until Ctrl+S. With nothing
+/// behind its `!` that line cannot be, and what is typed there would be run:
+/// nothing is.
+#[test]
+fn a_line_that_claude_code_would_not_bring_back_stays_and_nothing_of_moonships_is_run_in_it() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second", "the third"]);
+    let third = message(&first, "the third");
+    for (typed, shown) in [("/hel", "❯ /hel"), ("!ls -la", "! ls -la")] {
+        ms.ok(&["write", &id, typed]);
+        shows(&ms, &id, shown);
+        let answer = back(&mut client, &third).pop().unwrap();
+        assert!(answer.contains(r#""error":"There is unsent text in the Terminal's own prompt.","offer":"terminal""#), "{answer}");
+        shows(&ms, &id, shown);
+        client.ask(&format!(r#"{{"do":"send","text":"over {}"}}"#, &typed[1..3]));
+        client.until(|l| l.contains(&format!("Terminal answer to: over {}", &typed[1..3])));
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("draft stashed")) && !rows.iter().any(|r| r.trim() == shown));
+        ms.ok(&["write", &id, "\x13"]);
+        shows(&ms, &id, shown);
+        ms.ok(&["write", &id, "\x15"]);
+    }
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim_end() == "!"));
+    let answer = back(&mut client, &third).pop().unwrap();
+    assert!(answer.contains(r#""error":"There is unsent text in the Terminal's own prompt.","offer":"terminal""#), "{answer}");
+    client.ask(r#"{"do":"send","text":"not in the shell"}"#);
+    client.until(|l| l.contains(r#""text":"not in the shell""#) && l.contains(r#""why":"There is unsent text in the Terminal's own prompt.""#));
+    // A path is words like any others.
+    ms.ok(&["write", &id, "\x7f/usr/bin is a path"]);
+    shows(&ms, &id, "❯ /usr/bin is a path");
+    let answer = back(&mut client, &third).pop().unwrap();
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    shows(&ms, &id, "❯ /usr/bin is a path");
+    let log = log(&ms);
+    assert!(!log.contains("shell ") && sessions(&ms).len() == 1, "{log}");
+}
+
 /// Stopped in its shell, as Ctrl-Z stops it, nothing is typed for it there,
 /// whatever the shell shows by then, and the reason is its own.
 #[test]

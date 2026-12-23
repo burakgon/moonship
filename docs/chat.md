@@ -69,8 +69,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   is there, else with its keys: `/resume ID`, `/clear`, `/compact`. The model and the effort are chosen in its list of
   `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet: an
   option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
-  a command and stands there again. A Claude Code of before 2.1.336 does not go back, nor does a session in the background:
-  which one it shows the program in the Terminal alone knows.
+  a command and stands there again. One that Claude Code brings back only with Ctrl+S, a command half typed (`/hel`) or a
+  line for the shell (`! ls`), stays where it is, and nothing is typed over it. A Claude Code of before 2.1.336 does not
+  go back, nor does a session in the background: which one it shows the program in the Terminal alone knows.
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON
@@ -474,7 +475,8 @@ has no `turn`; a message sent into a running turn has it.
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
             gets it pasted into its prompt, what
-            was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
+            was typed there put aside first and back after, a command half typed or a line for the shell once
+            Ctrl+S is pressed there; held while it asks. It is `sent` once the prompt
             lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
             else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)

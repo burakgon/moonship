@@ -72,7 +72,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     require MIME::Base64;
     # The pictures pasted with what is typed, and how many there were ever.
     my ($marked, @pictures) = (0);
-    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, undef, 0, 0, 0, undef, 0);
+    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh, $shell) = ('', 0, '', undef, 0, '', 0, 0, undef, 0, 0, 0, undef, 0, 0);
     my @dialog;
     # Its list of models, the one in force and how hard it thinks; what the
     # list asks once more; and what it was told to do of itself: `warm` asks
@@ -255,7 +255,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     };
     my $beside = sub { my $says = "◐ $efforts[$effort] · /effort" . ($stash ne '' ? ' · draft stashed' : ''); (' ' x ($cols - 2 - length $says)) . "\e[2m$says\e[0m" };
     my %named = (default => '⏸ manual mode', acceptEdits => '⏵⏵ accept edits', plan => '⏸ plan mode', auto => '⏵⏵ auto mode', bypassPermissions => '⏵⏵ bypass permissions', dontAsk => "⏵⏵ don't ask");
-    my $under = sub { "  \e[37m$named{$mode} on\e[2m" . ($working ? ' · esc to interrupt' : ' · ? for shortcuts · ← for agents') . "\e[0m" };
+    my $under = sub { $shell ? "  \e[95m! for shell mode\e[0m" : "  \e[37m$named{$mode} on\e[2m" . ($working ? ' · esc to interrupt' : ' · ? for shortcuts · ← for agents') . "\e[0m" };
     my $draw = sub {
         return unless $box;
         my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
@@ -278,7 +278,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             ? (map({ $_ eq '─' ? "\e[34m" . ('─' x $cols) . "\e[0m" : $_ eq '╌' ? $dashes : $_ } @dialog[0 .. $#dialog - 1]), @answers[0 .. $#answers - 1], "\e[2m$dialog[-1]\e[0m")
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
-            : ($beside->(), $upper, ($working ? "\e[2m❯ \e[0m" : '❯ ') . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, $under->());
+            : ($beside->(), $upper, ($shell ? "\e[95m! \e[0m" : $working ? "\e[2m❯ \e[0m" : '❯ ') . ($typed eq '' && !$shell ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, $under->());
         # Of a dialog higher than the screen it shows the end, and its keys
         # whole, over as many rows as they need: right over them, in its own,
         # how much is above.
@@ -315,8 +315,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print "\e]7501;state=clear\e\\"; $title->('claude agents'); $draw->();
     };
     my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
-    # What was put aside comes back once a message or a command went.
-    my $back = sub { ($typed, $stash) = ($stash, '') if $stash ne '' };
+    # What was put aside comes back once a message or a command went; a line
+    # for the shell and one that would be a command only with Ctrl+S.
+    my $brings = sub { return if $stash eq ''; ($typed, $stash) = ($stash, ''); $shell = $typed =~ s/^!// };
+    my $back = sub { $brings->() if $stash !~ m{^\s*(?:!|/[^/\s]*(?:\s|$))} };
     my $chose = sub { my $words = "❯ /model\n  ⎿  $_[0] $models[$model][0]"; utf8::encode($words); $back->(); $draw->(); $say->($words) };
     my $kept = sub { $chose->('Kept model as') };
     my $takes = sub {
@@ -576,7 +578,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
             next;
         }
         # Ctrl+S puts what is typed aside, and brings it back.
-        if ($key eq "\x13") { logged('stash'); if ($typed ne '') { ($stash, $typed) = ($typed, '') } elsif ($stash ne '') { ($typed, $stash) = ($stash, '') } $draw->(); next }
+        if ($key eq "\x13") { logged('stash'); if ($typed ne '') { ($stash, $typed, $shell) = ($shell ? "!$typed" : $typed, '', 0) } elsif (!$shell) { $brings->() } $draw->(); next }
+        # `!` first has the line go to the shell, and stands where the sign
+        # was. It stays there with nothing behind it, whatever takes the
+        # words away, until it is taken away itself.
+        if ($key eq '!' && $typed eq '' && !$shell) { $shell = 1; $draw->(); next }
+        if ($key eq "\x7f") { if ($typed ne '') { chop $typed } else { $shell = 0 } $draw->(); next }
+        if ($shell && $key =~ /[\r\n]/) { logged('shell', $typed); ($typed, $shell) = ('', 0); $draw->(); next }
         if ($key eq "\x15") { $typed = ''; $draw->(); next }
         if ($key !~ /[\r\n]/) { $typed .= $key; $draw->(); next }
         # Told `deaf`, one Return does nothing: the words stay.
