@@ -10,14 +10,14 @@ use super::*;
 
 /// The id of the last answer in `lines` that says `words`, which Fork under
 /// it names.
-fn answer(lines: &str, words: &str) -> String {
+pub(super) fn answer(lines: &str, words: &str) -> String {
     let at = lines.rfind(&format!(r#""text":"{words}""#)).unwrap_or_else(|| panic!("no {words}: {lines}"));
     let from = lines[..at].rfind(r#"{"id":""#).unwrap() + 7;
     lines[from..].split('"').next().unwrap().to_owned()
 }
 
 /// The record of Claude Code's that an answer is, by its id.
-fn record(answer: &str) -> &str {
+pub(super) fn record(answer: &str) -> &str {
     answer.strip_prefix("r-").and_then(|id| id.split('.').next()).unwrap_or_else(|| panic!("{answer}"))
 }
 
@@ -41,7 +41,7 @@ fn answered(client: &mut Client, words: &str) -> String {
 }
 
 /// The arguments Claude Code's `n`th copy was begun with.
-fn copy(ms: &Moonship, n: usize) -> String {
+pub(super) fn copy(ms: &Moonship, n: usize) -> String {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let log = log(ms);
@@ -54,7 +54,7 @@ fn copy(ms: &Moonship, n: usize) -> String {
 }
 
 /// Where that copy goes on from: the conversation, and the record of it.
-fn cut(arguments: &str) -> (&str, &str) {
+pub(super) fn cut(arguments: &str) -> (&str, &str) {
     let after = |flag: &str| arguments.split_once(flag).and_then(|(_, rest)| rest.split_whitespace().next()).unwrap_or_else(|| panic!("no {flag}: {arguments}"));
     (after("--resume "), after("--resume-session-at "))
 }
@@ -116,7 +116,7 @@ fn an_earlier_answer_is_forked_while_the_terminal_works_and_goes_on_with_its_mod
     if !lines.contains("Running sleep 30") {
         lines += &client.until(|l| l.contains("Running sleep 30")).join("\n");
     }
-    assert!(lines.contains(r#""can":["images","queue","steer","fork","side","stop","move","draft","fork-check","status","memory","agents","rules"]"#), "{lines}");
+    assert!(lines.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","stop","move","draft","fork-check","status","memory","agents","rules"]"#), "{lines}");
     let chat = field(&lines, "chat").unwrap();
     let open = client.ask(r#"{"do":"fork-check","at":"toolu_run"}"#);
     assert!(open.contains(r#""error":"That answer is not whole yet: wait for the turn to end.""#), "{open}");

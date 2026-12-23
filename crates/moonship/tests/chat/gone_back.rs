@@ -2,6 +2,7 @@
 //! Code's that goes on in its Terminal: its own program there opens a copy
 //! up to before the message, and the conversation it was stays whole.
 use super::claude::log;
+use super::copies::{answer, copy, cut, goes_on, record};
 use super::doors::{last_message, rounds, typed_meanwhile};
 use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
 use super::*;
@@ -118,6 +119,43 @@ fn a_message_after_a_going_back_goes_on_in_the_copy_and_undo_is_over() {
         let again = again.join("\n");
         assert!(again.contains("another third") && !again.contains(r#""text":"the third""#) && !again.contains(r#""id":"undo""#), "{again}");
     }
+}
+
+/// Fork goes on from a conversation that has the answer's own record: one
+/// that stands in both, one given in the copy since, and one that came back
+/// with Undo. What was gone back from is in none of the copies' items.
+#[test]
+fn a_conversation_gone_back_in_is_forked_from_one_that_has_the_answer() {
+    let ms = agents();
+    let (_, mut client, first) = said(&ms, &["the second", "the third"]);
+    let chat = field(&first, "chat").unwrap();
+    let mut n = 0;
+    let mut forked = |client: &mut Client, lines: &str, words: &str| {
+        let at = answer(lines, &format!("Terminal answer to: {words}"));
+        let may = client.ask(&format!(r#"{{"do":"fork-check","at":"{at}"}}"#));
+        assert!(may.contains(r#""ok":true"#), "{words}: {may}");
+        let (_copy, told) = goes_on(&ms, "chat:claude", &chat, &at, &[]);
+        let begun = copy(&ms, n);
+        n += 1;
+        let (of, from) = cut(&begun);
+        assert_eq!(from, record(&at), "{words}: {begun}");
+        assert!(std::fs::read_to_string(transcript(&ms, of)).unwrap().contains(from), "{words} is not in {of}: {begun}");
+        told
+    };
+    back(&mut client, &message(&first, "the third"));
+    let told = forked(&mut client, &first, "the second");
+    assert!(told.contains("Terminal answer to: the second") && !told.contains(r#""text":"the third""#) && !told.contains("Terminal answer to: the third"), "{told}");
+    // Undone, what came back is there to be forked, from the one it was.
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let told = forked(&mut client, &undone, "the third");
+    assert!(told.contains("Terminal answer to: the third") && told.contains("the second"), "{told}");
+    // Gone back again, and on in the copy.
+    back(&mut client, &message(&undone, "the third"));
+    client.ask(r#"{"do":"send","text":"another third"}"#);
+    let mut since = client.until(|l| l.contains("Terminal answer to: another third")).join("\n");
+    since += &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
+    let told = forked(&mut client, &since, "another third");
+    assert!(told.contains("Terminal answer to: another third") && !told.contains("Terminal answer to: the third"), "{told}");
 }
 
 #[test]
