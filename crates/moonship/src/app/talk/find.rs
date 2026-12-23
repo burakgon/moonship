@@ -29,13 +29,14 @@ pub struct Find {
     version: u64,
 }
 
-/// An item's words, the change they are of, and how many matches they have:
-/// none where they were not looked through for what is looked for now.
+/// An item's words, the change they are of, how many matches they have and
+/// which of those is the one Search found: none where they were not looked
+/// through for what is looked for now.
 #[derive(Debug)]
 struct Text {
     rev: u64,
     words: String,
-    hits: Option<usize>,
+    hits: Option<(usize, Option<usize>)>,
 }
 
 impl Find {
@@ -64,36 +65,31 @@ impl Find {
         if new {
             self.texts.values_mut().for_each(|text| text.hits = None);
         }
+        // The match Search found, in the last message that has it.
+        let mut there = None;
         for item in &conv.items {
             let read = || Text { rev: item.rev, words: words(item), hits: None };
             let text = self.texts.entry(item.id.clone()).or_insert_with(read);
             if text.rev != item.rev {
                 *text = read();
             }
-            let n = *text.hits.get_or_insert_with(|| places(&text.words, &self.query).len());
+            // Once for each item, however many matches it has and however
+            // many older ones come after it.
+            let (n, sought) = *text.hits.get_or_insert_with(|| {
+                let places = places(&text.words, &self.query);
+                (places.len(), self.sought.as_ref().and_then(|(before, on)| known(&text.words, &places, before, on)))
+            });
+            there = sought.map(|k| self.hits.len() + k).or(there);
             self.hits.extend((0..n).map(|k| (item.id.clone(), k)));
         }
         let had = self.at.take().filter(|_| !new);
         self.at = kept.and_then(|hit| self.hits.iter().position(|h| *h == hit)).or_else(|| self.hits.len().checked_sub(1));
         self.comes |= had.is_none() && self.at.is_some();
-        if let Some(at) = self.there() {
+        if self.sought.is_some() && there.is_some() {
             self.sought = None;
-            (self.at, self.comes) = (Some(at), true);
+            (self.at, self.comes) = (there, true);
         }
         new
-    }
-
-    /// The match Search found: the last with those letters about it.
-    fn there(&self) -> Option<usize> {
-        let (before, on) = self.sought.as_ref()?;
-        self.hits.iter().enumerate().rev().find_map(|(at, (id, n))| {
-            let words = &self.texts.get(id)?.words;
-            let (from, _) = *places(words, &self.query).get(*n)?;
-            let line = words[..from].rfind('\n').map_or(0, |end| end + 1)..words[from..].find('\n').map_or(words.len(), |end| from + end);
-            // A list is shown without the figures it was written with.
-            let shown = alone(&words[line.start..from]);
-            ((shown.ends_with(before) || before.ends_with(&shown)) && alone(&words[from..line.end]).starts_with(on)).then_some(at)
-        })
     }
 
     /// Whether older messages may have what is looked for: none held has, or
@@ -138,10 +134,32 @@ impl Find {
     }
 }
 
-/// The letters and figures of a line alone, as a chat shows it and as it was
-/// written.
-fn alone(line: &str) -> String {
-    letters::folded(line).chars().filter(|c| c.is_alphanumeric()).collect()
+/// The letters and figures of these words alone, the same as a chat shows
+/// them and as they were written; and where each line ends.
+fn alone(words: &str) -> String {
+    letters::folded(words).chars().filter(|c| c.is_alphanumeric() || *c == '\n').collect()
+}
+
+/// Which of these places in `words` Search found: the last with the letters
+/// `before` before it on its line and `on` from it on. A log pasted as one
+/// message may have the words on each of its thousands of lines: its letters
+/// are read once, and of them only as many compared for each place as are
+/// sought.
+fn known(words: &str, places: &[(usize, usize)], before: &str, on: &str) -> Option<usize> {
+    // Where among the letters each place begins.
+    let mut begins = Vec::with_capacity(places.len());
+    let (mut read, mut from) = (String::with_capacity(words.len()), 0);
+    for &(at, _) in places {
+        read += &alone(&words[from..at]);
+        begins.push(read.len());
+        from = at;
+    }
+    read += &alone(&words[from..]);
+    begins.iter().rposition(|&at| {
+        // A list is shown without the figures it was written with.
+        let mut line = read[..at].chars().rev().take_while(|c| *c != '\n').zip(before.chars().rev());
+        read[at..].starts_with(on) && line.all(|(shown, written)| shown == written)
+    })
 }
 
 /// An item's words as the chat shows them, opened.
@@ -371,5 +389,66 @@ mod tests {
         find.comes = false;
         find.refresh(&c);
         assert!(!find.seeks() && find.comes && find.current() == Some(&("i1".to_owned(), 0)));
+    }
+
+    /// Which match of `text` is shown where Search found one with `before`
+    /// before it and `on` from it on: none where none is that one.
+    fn gone_to(text: &str, before: &str, on: &str, typed: &str) -> Option<usize> {
+        let c = conversation(&[&format!(r#"{{"set":[{{"id":"i1","kind":"user","text":{}}}]}}"#, crate::json::quoted(text))]);
+        let mut find = Find::default();
+        find.begin(before, on);
+        find.look(&c, typed);
+        find.current().map(|(_, n)| *n).filter(|_| !find.seeks())
+    }
+
+    #[test]
+    fn a_match_search_found_is_the_one_with_those_letters_about_it_on_its_line() {
+        assert_eq!(gone_to("error, error 7, error 71", "error, ", "error 7,", "error"), Some(1));
+        // The line above is not before it, nor the next one after it.
+        assert_eq!(gone_to("red\nerror 7", "a red ", "error 7", "error"), Some(0));
+        assert_eq!(gone_to("blue error\n7", "red ", "error 7", "error"), None);
+        assert_eq!(gone_to("red error\n7", "red ", "error 7", "error"), None);
+        assert_eq!(gone_to("a blue error 7", "red ", "error 7", "error"), None);
+        // Whatever stands between the letters, with marks or without, in
+        // letters of one byte and of more.
+        assert_eq!(gone_to("hata\n  - İŞÇİ → «Çözüm»: bağlantı\nçözüm", "işçi ", "çözüm bag", "cozum"), Some(0));
+        assert_eq!(gone_to("s\u{327}ey: c\u{327}özüm yok; şey, çözüm var", "şey ", "çözüm yok", "çözüm"), Some(0));
+        assert_eq!(gone_to("接続エラー、再試行。\nエラー", "接続", "エラー再試行", "エラー"), Some(0));
+        assert_eq!(gone_to("---- red ----\n---- 7", "", "---- 7", "--"), Some(4));
+    }
+
+    /// A log pasted as one message has the words on each of its thousands of
+    /// lines, and Search shows the first: the farthest from the last match.
+    /// The window waits for none of it, in letters of one byte or of more, on
+    /// lines or on one, nor again with each page of older messages while the
+    /// match is in none.
+    #[test]
+    fn a_match_far_up_a_long_message_holds_the_window_up_no_longer_than_its_words_are_long() {
+        let english = |k: usize| format!("14:03:22 [worker-{k}] error: connection to 10.0.3.17:5432 refused");
+        let turkish = |k: usize| format!("14:03:22 [işçi-{k}] hata: bağlantı kurulamadı, çözüm için yeniden");
+        let log = |line: &dyn Fn(usize) -> String, end: &str| (0..).map(|k| line(k) + end).scan(0, |size, line| (std::mem::replace(size, *size + line.len()) < 200_000).then_some(line)).collect::<String>();
+        let begun = std::time::Instant::now();
+        let soon = |what: &str| assert!(begun.elapsed() < std::time::Duration::from_secs(4), "{what}: {:?}", begun.elapsed());
+        for (what, text, before, on, typed) in [
+            ("lines", log(&english, "\n"), "14:03:22 [worker-0] ", "error: connection", "error"),
+            ("Turkish", log(&turkish, "\n"), "14:03:22 [işçi-0] hata: bağlantı kurulamadı, ", "çözüm için", "cozum"),
+            ("one line", log(&english, " "), "14:03:22 [worker-0] ", "error: connection", "error"),
+        ] {
+            assert_eq!(gone_to(&text, before, on, typed), Some(0), "{what}");
+            soon(what);
+        }
+        let mut c = conversation(&[&format!(r#"{{"set":[{{"id":"z","kind":"user","text":{}}}]}}"#, crate::json::quoted(&log(&english, "\n")))]);
+        let mut find = Find::default();
+        find.begin("the very first ", "error");
+        find.look(&c, "error");
+        soon("in none");
+        for page in (0..40).rev() {
+            assert!(find.seeks());
+            let words = if page == 0 { "The very first error" } else { "an error, and words about it" };
+            c.older(&J::parse(&format!(r#"{{"items":[{{"id":"p{page:02}","kind":"user","text":"{words}"}}],"more":true}}"#)).unwrap());
+            find.refresh(&c);
+            soon("older pages");
+        }
+        assert_eq!((find.current(), find.seeks()), (Some(&("p00".to_owned(), 0)), false));
     }
 }
