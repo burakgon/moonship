@@ -89,6 +89,8 @@ case $target in
     exit 0
     ;;
 esac
-cp "$build/$target/release/moonship-draw" "$out/moonship-draw"
-cp "$root/draw/NOTICES.txt" "$out/LICENSE-moonship-draw.txt"
+# For everyone to run and to read: what was built once, for one person
+# alone by that day's umask, is copied from then on.
+install -m 755 "$build/$target/release/moonship-draw" "$out/moonship-draw"
+install -m 644 "$root/draw/NOTICES.txt" "$out/LICENSE-moonship-draw.txt"
 ls -l "$out/moonship-draw"

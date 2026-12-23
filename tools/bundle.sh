@@ -21,7 +21,8 @@ gone=$2/.bundle-gone.$$
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(dirname "$0")/../Cargo.toml" | head -n 1)
 trap 'rm -rf "$made" "$gone"' EXIT
 mkdir -p "$made/Moonship.app/Contents/MacOS" "$made/Moonship.app/Contents/Resources"
-cp "$binary" "$made/Moonship.app/Contents/MacOS/moonship"
+# For everyone to run, whatever the umask was that it was built with.
+install -m 755 "$binary" "$made/Moonship.app/Contents/MacOS/moonship"
 # The icon, made from its Icon Composer source: Assets.car keeps its layers
 # for macOS to draw in Liquid Glass in every appearance, and Moonship.icns is
 # the flat fallback. actool hands the work to an ibtoold that outlives it and

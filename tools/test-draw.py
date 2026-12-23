@@ -38,6 +38,8 @@ def main():
     target = Path(sys.argv[1]).resolve()
     program = target / "Contents/Helpers/moonship-draw" if target.suffix == ".app" else target
     assert program.is_file(), f"no helper at {program}"
+    # An app stands where everyone of a Mac may open it.
+    assert target.suffix != ".app" or program.stat().st_mode & 0o777 == 0o755, "not for everyone to run"
     # Nothing of this computer's environment: the window starts it so.
     proc = subprocess.Popen([str(program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={}, cwd="/")
     # One that hangs is no longer waited for.
