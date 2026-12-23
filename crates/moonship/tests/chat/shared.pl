@@ -287,7 +287,14 @@ sub acts {
         begins($child, [{ type => 'text', text => $rest }], undef);
         return $end->();
     }
-    if ($word eq 'plan') { $planned = 1; says($t, "# Plan\n- One\n- Two\n", 'plan'); return ended($t, 'completed') }
+    if ($word eq 'plan') {
+        # `plan with words`: those are one message with it, which ends after it.
+        my $around = $rest eq 'with words' && started($t, { type => 'agentMessage', text => '' });
+        grows($t, $around, 'So I would do it.') if $around;
+        $planned = 1; says($t, "# Plan\n- One\n- Two\n", 'plan');
+        if ($around) { done($t, $around); shown("• $around->{text}") if $t == $thread }
+        return ended($t, 'completed');
+    }
     if ($word eq 'fail') { return ended($t, 'failed', 'The model is at capacity.') }
     if ($word eq 'look') { done($t, { type => 'imageView', id => uuid(), path => $rest }); return $end->() }
     says($t, "You said: $text");

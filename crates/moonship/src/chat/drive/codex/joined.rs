@@ -962,9 +962,12 @@ impl Joined {
             self.planned = false;
             return self.person(item, turn);
         }
-        self.planned = item.str("type") == Some("plan");
-        if self.planned {
-            self.plan = items::id(id);
+        match item.str("type") {
+            Some("plan") => (self.planned, self.plan) = (true, items::id(id)),
+            // The words around a plan and the plan are one message, which
+            // ends after it: those that come later begin first.
+            Some("agentMessage") => {}
+            _ => self.planned = false,
         }
         self.compacting &= item.str("type") != Some("contextCompaction");
         let mut shown = items::item(item, true, &self.folder);

@@ -268,8 +268,9 @@ fn a_plan_is_begun_from_here_and_a_mode_keeps_how_much_codex_thinks() {
     answer(&mut client, &ask, r#""choice":"keep","words":"Shorter""#);
     assert!(turn(&mut client, "done").contains("You said: Shorter"));
     assert_eq!(log(&ms).lines().filter(|l| l.starts_with("esc")).collect::<Vec<_>>(), ["esc plan"], "{}", log(&ms));
-    // Begun: in the mode that does it, thinking as much as before.
-    send(&mut client, "plan again");
+    // Begun, one with words around it too: in the mode that does it,
+    // thinking as much as before.
+    send(&mut client, "plan with words");
     let (ask, _) = card(&mut client);
     answer(&mut client, &ask, r#""choice":"implement""#);
     let begun = turn(&mut client, "done");
