@@ -1245,6 +1245,9 @@ impl Core {
                 }
                 self.respond(client, Request::Write { id, bytes })
             }
+            // As a Core of before the gate answers: what it is asked for then
+            // goes in as it did, or not at all, with words that say so.
+            Request::Gate { .. } => Reply::Failed { reason: "malformed request".into() },
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some() && !self.who_asks(client).person() {
                     return Reply::Failed { reason: crate::consult::BY_COMMAND.into() };

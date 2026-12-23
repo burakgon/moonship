@@ -28,6 +28,8 @@ mod talk;
 pub mod checkpoint;
 mod turns;
 mod unsent;
+#[allow(dead_code)]
+mod went;
 mod brief;
 mod copy;
 /// What a message, and a draft's words or quotes, may say (0.29: the

@@ -211,6 +211,15 @@ pub enum Request {
     /// otherwise, with words that end in `BEHIND`: what would be typed then
     /// lands on its shell's command line, or in another program.
     WriteFor { id: u32, pid: i32, bytes: Vec<u8> },
+    /// The gate of Terminal `id`, whose agent is process `pid`, `shut` by
+    /// this connection or opened by it again. While it is shut only what
+    /// this connection writes goes in: what anyone else writes is taken,
+    /// kept in its order and passed on once the gate is open. Refused as a
+    /// `WriteFor` is, and while another connection has it shut. The Core
+    /// opens it by itself (`core::gate`), and writes nothing more for this
+    /// connection then until it has said that it is open. A Core of before
+    /// answers `Failed`.
+    Gate { id: u32, pid: i32, shut: bool },
     /// Who process `pid` is, as this computer's Core places it: asked by
     /// a Bridge of this computer for the peer of its own socket, before a
     /// request only a person makes goes to another computer. Answered
@@ -535,6 +544,7 @@ impl Request {
     pub const WRITE_FOR_TAG: u8 = 67;
     pub const WHO_TAG: u8 = 68;
     pub const CORE_VERSION_TAG: u8 = 69;
+    pub const GATE_TAG: u8 = 70;
     pub const VOICE_TAG: u8 = 75;
     pub const HEAR_TAG: u8 = 140;
     pub const HEAR_SOUND_TAG: u8 = 141;
@@ -597,6 +607,7 @@ impl Request {
             Request::Held { id, pid, mark } => w.tag(Self::HELD_TAG).u32(*id).u32(*pid).u64(*mark),
             Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
             Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
+            Request::Gate { id, pid, shut } => w.tag(Self::GATE_TAG).u32(*id).u32(*pid as u32).u32(u32::from(*shut)),
             Request::Who { pid } => w.tag(Self::WHO_TAG).u32(*pid),
             Request::CoreVersion => w.tag(Self::CORE_VERSION_TAG),
             Request::Voice { words, payload } => w.tag(Self::VOICE_TAG).strs(words).bytes(payload),
@@ -754,6 +765,7 @@ impl Request {
             Self::HELD_TAG => Request::Held { id: r.u32()?, pid: r.u32()?, mark: r.u64()? },
             Self::LIST_TAG => Request::List(r.strs()?),
             Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
+            Self::GATE_TAG => Request::Gate { id: r.u32()?, pid: r.u32()? as i32, shut: r.u32()? != 0 },
             Self::WHO_TAG => Request::Who { pid: r.u32()? },
             Self::CORE_VERSION_TAG => Request::CoreVersion,
             Self::VOICE_TAG => Request::Voice { words: r.strs()?, payload: r.bytes()?.to_vec() },
@@ -1271,6 +1283,7 @@ mod tests {
             (66, Request::Held { id: 7, pid: 4242, mark: 99 }),
             (130, Request::List(vec!["snooze".into(), "0123456789abcdef0123456789abcdef".into(), "1766400000".into()])),
             (67, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
+            (70, Request::Gate { id: 7, pid: 4242, shut: true }),
             (69, Request::CoreVersion),
             (75, Request::Voice { words: vec!["hear".into(), "openai".into(), "gpt-transcribe".into(), "tr".into()], payload: b"RIFF".to_vec() }),
             (140, Request::Hear(vec!["listen".into(), "large-v3-turbo".into(), "auto".into(), "0".into()])),

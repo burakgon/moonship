@@ -1323,6 +1323,8 @@ impl Talk {
                 let _ = self.journal.append(&change.text(), true);
             }
             Event::Answer(key, result) => self.later.answer(&key, result),
+            // The program's own, which asked for it (`host::takeback`).
+            Event::Copied(_) | Event::Opened(_) => {}
         }
         self.next(driver);
     }

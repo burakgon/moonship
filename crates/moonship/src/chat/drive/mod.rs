@@ -4,6 +4,8 @@
 //! file beside this one.
 
 pub mod acp;
+#[allow(dead_code)]
+pub mod alone;
 pub mod antigravity;
 pub mod asks;
 pub mod back;
@@ -15,6 +17,8 @@ pub mod follow;
 pub mod helper;
 pub mod join;
 pub mod dialect;
+#[allow(dead_code)]
+pub mod open;
 pub mod pi;
 pub mod prompt;
 pub mod setup;
@@ -282,6 +286,17 @@ pub enum Event {
     /// The answer to a request of a panel's that the driver took to answer
     /// later (`Driver::asks`, 0.29): its key, and what it says or why not.
     Answer(String, Result<J, String>),
+    /// The copy that `Driver::open` goes on with is made, and is this
+    /// conversation of the agent's: it is on the disk that one goes back to
+    /// it before the agent's program is asked to open it, which the driver
+    /// does in a later `tick`.
+    #[allow(dead_code)]
+    Copied(String),
+    /// What `Driver::open` began is over: the agent's program shows this
+    /// conversation now, and the driver follows it; or it shows what it
+    /// showed before, for this.
+    #[allow(dead_code)]
+    Opened(Result<String, open::Refusal>),
 }
 
 /// A user message on its way to the agent.
@@ -478,6 +493,30 @@ pub trait Driver {
     /// `session`, `begun` and `fork` as they were.
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         Err("This agent cannot go back in a conversation.".into())
+    }
+    /// Whether it can have the agent's own program, whose conversation it
+    /// follows in a Terminal, show another one: a copy up to before a
+    /// message, the one before again, a new one. The state's `can` then has
+    /// `open::BACK` for the first two and `clear` for the last.
+    #[allow(dead_code)]
+    fn opens(&self) -> bool {
+        false
+    }
+    /// Has the agent's own program show `what`, begun here and over with one
+    /// `Event::Opened`, `open::MOST` later at most. What it cannot do now is
+    /// said at once, with nothing changed. Nothing else is asked of the
+    /// driver meanwhile: the program keeps the messages that are sent, and
+    /// gives them on once it is over.
+    #[allow(dead_code)]
+    fn open(&mut self, _what: open::Open) -> Result<(), open::Refusal> {
+        Err("This agent cannot go back in a conversation.".into())
+    }
+    /// Whether `what` (`option` or `compact`) goes through the agent's own
+    /// program in its Terminal, which takes a moment: asked by `asks` then,
+    /// with its request, and answered once it is done.
+    #[allow(dead_code)]
+    fn takes_a_moment(&self, _what: &str) -> bool {
+        false
     }
 }
 

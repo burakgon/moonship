@@ -372,6 +372,8 @@ pub const TABLE: &[Line] = &[
     line(CONSULT, &["in-chat"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["start"], 1, Need::Person("start a Helper")),
     line(AGENT_TAB, &[], 0, Need::Person("open an agent tab")),
+    // The gate of a Terminal: while it is shut nothing a person types goes in.
+    line(Request::GATE_TAG, &[], 0, Need::Person("hold back what is typed in a Terminal")),
     // Hearing is a person's: their microphone, and models that can fill a
     // disk. Every word of it, listing too.
     line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
@@ -481,6 +483,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
             }],
         ),
         Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
+        Request::Gate { .. } => (Request::GATE_TAG, Vec::new()),
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
         Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
@@ -865,6 +868,7 @@ mod tests {
             Request::LegacyConsult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
             Request::Consult(crate::consult::Call::InChat { terminal: 2, call: Box::new(crate::consult::Call::Say { task: true, text: "x".into(), key: "k".into() }) }),
             Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/p".into(), agent: crate::agents::Agent::Claude, options: crate::launch::Options { browser: false, questions: false, review: false }, key: "ab".repeat(16) }),
+            Request::Gate { id: 7, pid: 4242, shut: true },
         ];
         for request in kinds {
             let tag = request.encode()[4];
@@ -887,6 +891,17 @@ mod tests {
         }
         // Held whole on the way to another computer, to be read there first.
         assert!(gated(Request::VOICE_TAG));
+    }
+
+    /// Nothing a person types goes in while a Terminal's gate is shut: no
+    /// program in a Terminal shuts one, nor opens one.
+    #[test]
+    fn a_program_is_refused_the_gate_of_a_terminal() {
+        for shut in [true, false] {
+            let request = Request::Gate { id: 7, pid: 4242, shut };
+            let refused = for_program(&request, Who::Program(Some(3))).unwrap_err();
+            assert_eq!(refused, "Moonship cannot tell a person from a program inside a Terminal, so nothing there can hold back what is typed in a Terminal. Use the App, or a shell outside Moonship.");
+        }
     }
 
     #[test]

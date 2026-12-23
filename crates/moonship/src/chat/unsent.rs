@@ -25,24 +25,58 @@ const MOST: usize = 50;
 /// journal is after its tab closed.
 const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
-/// The person's state folder's, beside the journals of the chats in
+/// Where what outlives a chat of a Terminal is kept of `session` of `agent`:
+/// `<state>/chats/<kind>/<agent>-<session>.json`; nothing for a name that is
+/// not one. The person's state folder's, beside the journals of the chats in
 /// Terminals, wherever this program keeps its own: a chat in a Terminal is
 /// told no `MOONSHIP_RESTORE`, a follower the window started may be. The
-/// one keeps them and the other, a chat its conversation is resumed in,
-/// takes them: both find them here.
-fn folder() -> Option<PathBuf> {
-    let state = crate::restore::path_of(None, std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref());
-    Some(state?.parent()?.join("chats").join("unsent"))
-}
-
-/// Where those of `session` of `agent` are kept; nothing for a name that is
-/// not one.
-fn path(agent: &str, session: &str) -> Option<PathBuf> {
+/// one keeps it and the other, a chat its conversation is resumed in, takes
+/// it: both find it here.
+pub(super) fn place(kind: &str, agent: &str, session: &str) -> Option<PathBuf> {
     let named = |s: &str| !s.is_empty() && s.len() <= 128 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !named(agent) || !named(session) {
         return None;
     }
-    Some(folder()?.join(format!("{agent}-{session}.json")))
+    Some(state()?.join("chats").join(kind).join(format!("{agent}-{session}.json")))
+}
+
+#[cfg(not(test))]
+fn state() -> Option<PathBuf> {
+    let file = crate::restore::path_of(None, std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
+    file.parent().map(std::path::Path::to_path_buf)
+}
+
+/// One of their own for the tests of this program's parts: none of them
+/// reads or writes the person's.
+#[cfg(test)]
+fn state() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("moonship-state-{}", std::process::id())))
+}
+
+fn path(agent: &str, session: &str) -> Option<PathBuf> {
+    place("unsent", agent, session)
+}
+
+/// Writes `text` at `path`, for its owner alone, whole or not at all:
+/// beside it, then put in its place.
+pub(super) fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let folder = path.parent().ok_or("no folder to keep it in")?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())?;
+    forget_old(folder);
+    let beside = path.with_extension(format!("{}.part", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&beside)
+        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&beside, path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&beside);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 /// What is kept at `path`: nothing where there is no list.
@@ -61,28 +95,11 @@ pub fn keep(agent: &str, session: &str, items: Vec<J>) -> Result<(), String> {
         return Ok(());
     }
     let path = path(agent, session).ok_or("this conversation has no name to keep them by")?;
-    let folder = path.parent().ok_or("no folder to keep them in")?;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())?;
-    forget_old(folder);
     let mut kept = read(&path);
     kept.retain(|k| !items.iter().any(|item| item.str("id") == k.str("id")));
     kept.extend(items);
     let kept = kept.split_off(kept.len().saturating_sub(MOST));
-    // Whole or not at all: written beside it, then put in its place.
-    let beside = path.with_extension(format!("{}.part", std::process::id()));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&beside)
-        .and_then(|mut file| file.write_all(J::Arr(kept).text().as_bytes()).and_then(|()| file.sync_all()))
-        .and_then(|()| std::fs::rename(&beside, &path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&beside);
-        return Err(e.to_string());
-    }
-    Ok(())
+    write(&path, &J::Arr(kept).text())
 }
 
 /// What is kept for the conversation `session` of `agent`, and what chats

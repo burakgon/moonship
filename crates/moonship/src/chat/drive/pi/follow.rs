@@ -412,7 +412,7 @@ impl Follow {
                     return self.next_at(now);
                 }
                 // The Core is out of reach for a moment: asked again.
-                Wrote::Not => {
+                Wrote::Not | Wrote::Older => {
                     self.out[0].at = self.again(worked(now, began));
                     return;
                 }

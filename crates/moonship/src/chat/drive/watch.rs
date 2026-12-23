@@ -97,6 +97,9 @@ pub enum Wrote {
     Behind(String),
     /// The Terminal could not be written to.
     Not,
+    /// The Core is of before the gate, and shuts none ([`Watch::shut`]).
+    #[allow(dead_code)]
+    Older,
 }
 
 impl Wrote {
@@ -107,6 +110,7 @@ impl Wrote {
             Wrote::Elsewhere => Err(Fault::Failed(super::ELSEWHERE.into())),
             Wrote::Behind(words) => Err(Fault::Behind(words)),
             Wrote::Not => Err(Fault::Failed("The Terminal could not be written to.".into())),
+            Wrote::Older => Err(Fault::Failed(crate::who::OLDER.into())),
         }
     }
 }
@@ -126,6 +130,9 @@ pub enum Unmet {
 pub struct Watch {
     pub terminal: u32,
     core: Option<UnixStream>,
+    /// This connection has the Terminal's gate shut.
+    #[allow(dead_code)]
+    shut: bool,
     /// How the Core is reached anew once its connection broke.
     reach: fn() -> Option<UnixStream>,
     /// When the Core is asked next, and the pause after that ask.
@@ -178,7 +185,7 @@ impl Watch {
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
+        Watch { terminal, core, shut: false, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -272,6 +279,43 @@ impl Watch {
                 Wrote::Not
             }
         }
+    }
+
+    /// Shuts the Terminal's gate, if `there` holds as for [`Watch::write`]:
+    /// from now on what anyone else types there is kept in its order, and
+    /// passed on once the gate is open (`core::gate`). It says nothing of
+    /// what was typed right before, which the screen shows 40 ms later. The
+    /// Core opens it by itself a second and a half after what was written
+    /// last through it.
+    #[allow(dead_code)]
+    pub fn shut(&mut self, there: impl Fn(&Told) -> bool) -> Wrote {
+        self.gate(true, there)
+    }
+
+    /// Opens the gate again: what was kept goes on, in its order. Nothing to
+    /// do where it is open.
+    #[allow(dead_code)]
+    pub fn let_go(&mut self) {
+        if std::mem::take(&mut self.shut) {
+            let _ = self.gate(false, |_| true);
+        }
+    }
+
+    /// Writes while the gate is shut, as `write` does, and not at all once
+    /// it is not: the Core opened it, or its connection was lost, and what
+    /// goes in now lands among the person's keys.
+    #[allow(dead_code)]
+    pub fn write_alone(&mut self, bytes: &[u8], there: impl Fn(&Told) -> bool) -> Wrote {
+        if !self.shut || self.core.is_none() {
+            self.shut = false;
+            return Wrote::Not;
+        }
+        self.write(bytes, there)
+    }
+
+    #[allow(dead_code)]
+    fn gate(&mut self, _shut: bool, _there: impl Fn(&Told) -> bool) -> Wrote {
+        Wrote::Older
     }
 
     /// Whether the agent of the Terminal's conversation has it in front

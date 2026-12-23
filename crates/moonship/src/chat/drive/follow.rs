@@ -564,7 +564,7 @@ impl Follow {
                 Wrote::Behind(_) => return self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
                 Wrote::Elsewhere => return self.fail(ELSEWHERE, now),
                 // The Core is out of reach for a moment: asked again.
-                Wrote::Not => {
+                Wrote::Not | Wrote::Older => {
                     self.out[0].at = self.watch.after(worked(now, began));
                     return;
                 }
