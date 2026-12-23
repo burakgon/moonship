@@ -2,6 +2,8 @@
 //! its folders (ADR 0036), and kept from what runs in another's or goes on
 //! for others, as the server that every Codex of a person shares does.
 use super::settings;
+use crate::agents::Agent;
+use crate::profiles::{self, Profile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::process::Command;
@@ -62,6 +64,29 @@ pub(crate) fn withhold(command: &mut Command, given: &[String]) {
         }
     }
     command.env_remove(GIVEN);
+}
+
+/// The profiles whose agent's commands go without the variables that a
+/// project gives, by these `names`, where it is opened in a Terminal: those
+/// of Codex, but one that runs them by itself.
+pub(crate) fn withheld_from(names: &[&str]) -> Vec<String> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    profiles::read().offered(&[Agent::Codex]).iter().filter(|profile| withholds(profile, names)).map(Profile::id).collect()
+}
+
+fn withholds(profile: &Profile, names: &[&str]) -> bool {
+    // What the profile says itself is not the project's.
+    let own: Vec<(String, String)> = std::env::var("HOME").map(|home| ("HOME".to_owned(), home)).into_iter().chain(profile.variables()).collect();
+    let has = |name: &str| own.iter().any(|(known, _)| known == name);
+    let given: Vec<&str> = names.iter().copied().filter(|name| !has(name)).collect();
+    // The server in a home that the project names is no other project's.
+    if given.is_empty() || given.contains(&"CODEX_HOME") {
+        return false;
+    }
+    let words = crate::settings::words(&profile.arguments).unwrap_or_default();
+    crate::codex::start::shares(&words, |name| has(name) || given.contains(&name), profiles::kept_by(Agent::Codex, &own).as_deref())
 }
 
 /// The names under which a program that runs the commands of several

@@ -42,11 +42,14 @@ impl<T> Asked<T> {
 
 /// What the project's settings say of a new branch's name: its pattern,
 /// the person's name on GitHub for `{user}`, and whether its computer
-/// takes a branch's whole name and a commit to start from (0.31).
+/// takes a branch's whole name and a commit to start from (0.31); and the
+/// profiles whose agent's commands go without the project's variables in a
+/// Terminal: none where it has no variables, or its computer does not say.
 pub(crate) struct Rules {
     pub(super) pattern: String,
     pub(super) user: String,
     pub(super) naming: bool,
+    pub(super) withheld: Vec<String>,
 }
 
 /// An open pull request, as `issues pulls` tells it.
@@ -71,7 +74,8 @@ fn parse_rules(body: &str) -> Result<Rules, String> {
     let j = J::parse(body).ok_or("The project's settings could not be read.")?;
     let all = j.get("all");
     let pattern = j.str("branch").or_else(|| all.and_then(|all| all.str("branch"))).or_else(|| j.get("defaults").and_then(|d| d.str("branch"))).unwrap_or(crate::projects::settings::BRANCH);
-    Ok(Rules { pattern: pattern.to_owned(), user: j.str("user").unwrap_or_default().to_owned(), naming: j.flag("naming") })
+    let withheld = j.arr("withheldFrom").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+    Ok(Rules { pattern: pattern.to_owned(), user: j.str("user").unwrap_or_default().to_owned(), naming: j.flag("naming"), withheld })
 }
 
 fn parse_pulls(body: &str) -> Result<Vec<Pull>, String> {
@@ -182,24 +186,34 @@ fn ago(now: u64, then: u64) -> String {
 }
 
 impl NewWorkspace {
-    /// Asks the project's computer what its settings say of names.
+    /// Asks the project's computer what its settings say of names and of
+    /// variables. What they said before holds until it answers.
     pub(super) fn read_rules(&mut self) {
-        let Some(root) = self.source.as_ref().filter(|source| source.git).map(|source| source.root.clone()) else { return };
-        if matches!(self.rules, Asked::Asking(_)) {
-            return;
-        }
-        self.rules = self.ask(vec!["settings".into(), root]).map_or(Asked::Not, Asked::Asking);
+        let Some(root) = self.source.as_ref().map(|source| source.root.clone()) else { return };
+        self.rules_anew = self.ask(vec!["settings".into(), root]).map_or(Asked::Not, Asked::Asking);
     }
 
     /// What was asked of one project is not another's.
     pub(super) fn forget_asked(&mut self) {
-        (self.rules, self.pulls, self.commits) = (Asked::Not, Asked::Not, Asked::Not);
+        (self.rules, self.rules_anew, self.pulls, self.commits) = (Asked::Not, Asked::Not, Asked::Not, Asked::Not);
         self.branch_name = TextField::default();
     }
 
     /// Takes what came of what was asked; whether something did.
     pub(super) fn poll_asked(&mut self) -> bool {
-        poll(&mut self.rules, parse_rules) | poll(&mut self.pulls, parse_pulls) | poll(&mut self.commits, parse_commits)
+        let rules = poll(&mut self.rules_anew, parse_rules);
+        if rules {
+            self.rules = std::mem::replace(&mut self.rules_anew, Asked::Not);
+        }
+        rules | poll(&mut self.pulls, parse_pulls) | poll(&mut self.commits, parse_commits)
+    }
+
+    /// Whether the commands of the agent chosen go without the project's
+    /// variables as it starts here, and would have them in a chat. A Codex
+    /// told an effort runs them by itself, and has them.
+    pub(super) fn withheld(&self) -> bool {
+        let told = matches!(self.rules.got(), Some(Ok(rules)) if rules.withheld.contains(&self.profile));
+        told && self.form_shown() == Some(false) && self.choice.effort.is_empty()
     }
 
     /// Whether the project's computer takes a branch's whole name and a

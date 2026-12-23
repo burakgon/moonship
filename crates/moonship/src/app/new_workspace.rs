@@ -419,6 +419,7 @@ pub struct NewWorkspace {
     /// What the project's settings say of names, and the lists Start From
     /// offers, as its computer told them, of the project they were asked of.
     rules: options::Asked<options::Rules>,
+    rules_anew: options::Asked<options::Rules>,
     pulls: options::Asked<Vec<options::Pull>>,
     commits: options::Asked<Vec<options::Commit>>,
     /// Where a branch would start, kept while the work goes into a folder
@@ -545,6 +546,7 @@ impl NewWorkspace {
             name: TextField::default(),
             branch_name: TextField::default(),
             rules: options::Asked::Not,
+            rules_anew: options::Asked::Not,
             pulls: options::Asked::Not,
             commits: options::Asked::Not,
             kept_from: Place::Fresh,
@@ -684,6 +686,8 @@ impl NewWorkspace {
             _ => None,
         };
         self.profiles = Some(now);
+        // Its computer may say something else of one with other arguments.
+        self.stale_setup = true;
         let Some((model, effort)) = follows else { return false };
         self.choice = Choice { model, effort, ..Default::default() };
         true
@@ -1241,6 +1245,9 @@ impl NewWorkspace {
         }
         if let Some(says) = self.falls() {
             return Note::plain(says, Some(Icon::Clock));
+        }
+        if self.withheld() {
+            return Note::plain("Codex’s commands in a Terminal go without this project’s variables. In a chat they have them.", Some(Icon::Prompt));
         }
         // Why a new branch is the one place there is.
         let beside = self.source.as_ref().filter(|source| source.beside && self.branch_there())?;
@@ -2058,6 +2065,7 @@ mod tests {
             name: TextField::default(),
             branch_name: TextField::default(),
             rules: options::Asked::Not,
+            rules_anew: options::Asked::Not,
             pulls: options::Asked::Not,
             commits: options::Asked::Not,
             kept_from: Place::Fresh,
@@ -2413,7 +2421,7 @@ mod tests {
     #[test]
     fn the_details_open_on_a_new_branch_with_the_keys_in_its_name_and_go_again() {
         let (bar, mut card) = (bar(), opened());
-        card.rules = options::Asked::Got(Ok(options::Rules { pattern: "ms/{name}".into(), user: String::new(), naming: true }));
+        card.rules = options::Asked::Got(Ok(options::Rules { pattern: "ms/{name}".into(), user: String::new(), naming: true, withheld: vec![] }));
         // From the project's folder too: a new branch is chosen then.
         card.turn_details(&bar, room());
         assert_eq!((card.place.clone(), card.options, card.focus), (Place::Fresh, true, Part::Branch));
@@ -2553,6 +2561,39 @@ mod tests {
         card.connection.keep("codex", None, None);
         card.profiles.as_mut().unwrap()[0].fallback.clear();
         assert_eq!(card.note(&bar), None);
+    }
+
+    #[test]
+    fn codex_in_a_terminal_says_that_its_commands_go_without_the_projects_variables_after_what_comes_first() {
+        let (bar, mut card) = (bar(), opened());
+        let of = |id: &str, agent: Agent, title: &str, fallback: &str| Profile { id: id.into(), agent, title: title.into(), fallback: fallback.into(), ..Profile::default() };
+        card.profiles = Some(vec![of("claude", Agent::Claude, "Claude Code", ""), of("codex", Agent::Codex, "Codex", "claude"), of("codex@alone", Agent::Codex, "Codex · Alone", "")]);
+        card.chat_agents.push("codex".into());
+        card.take_profile("codex".into());
+        card.chat = false;
+        assert_eq!(card.note(&bar), None, "its settings are not read yet");
+        card.rules = options::Asked::Got(Ok(options::Rules { pattern: "ms/{name}".into(), user: String::new(), naming: true, withheld: vec!["codex".into()] }));
+        let says = Note::plain("Codex’s commands in a Terminal go without this project’s variables. In a chat they have them.", Some(Icon::Prompt));
+        assert_eq!(card.note(&bar), says);
+        assert!(card.ready());
+        // Told an effort, it runs them by itself.
+        card.choice.effort = "high".into();
+        assert_eq!(card.note(&bar), None);
+        card.choice.effort.clear();
+        card.chat = true;
+        assert_eq!(card.note(&bar), None);
+        card.chat = false;
+        for other in ["claude", "codex@alone", ""] {
+            card.take_profile(other.into());
+            assert_eq!(card.note(&bar), None, "{other}");
+        }
+        card.take_profile("codex".into());
+        // Where another starts instead, that is what there is to say.
+        let window = crate::usage::Window { kind: crate::usage::Kind::FiveHours, scope: String::new(), used: 100., resets: Some(new_tab_now() + 1200), binds: true };
+        card.connection.keep("codex", Some(Told::Left(crate::usage::Usage { windows: vec![window], ..Default::default() }, Some(0))), None);
+        assert!(card.note(&bar).is_some_and(|note| note.says.ends_with(" Claude Code starts instead.")));
+        card.profiles.as_mut().unwrap()[1].fallback.clear();
+        assert_eq!(card.note(&bar), says);
     }
 
     fn new_tab_now() -> u64 {

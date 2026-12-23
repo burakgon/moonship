@@ -92,6 +92,16 @@ pub(crate) fn apart(command: &mut Command, words: &[String], folder: &Path) {
     variables::withhold(command, &given);
 }
 
+/// Whether a Codex that its program is started for with `words`, in a
+/// Terminal, runs its commands at the server it shares, as things stand:
+/// `has` tells whether it has a variable, and `home` is the folder it keeps
+/// its own in.
+pub(crate) fn shares(words: &[String], has: impl Fn(&str) -> bool, home: Option<&Path>) -> bool {
+    let Runs::Shared { starts, .. } = runs(words, has) else { return false };
+    let listens = |home: &Path| super::socket(&home.join(super::SOCKET)).is_some_and(|path| UnixStream::connect(path).is_ok());
+    starts.or_else(|| said_to_start(home?)) != Some(false) || home.is_some_and(listens)
+}
+
 /// Prepares `command`, run in `folder`, which may start the server that all
 /// share, as Codex's own update does: nothing of the project goes there.
 pub(crate) fn shared(command: &mut Command, folder: &Path) {
@@ -308,6 +318,25 @@ mod tests {
         assert_eq!(read(&["--oss"], &[]), "shared, not by name");
         assert_eq!(read(&["--oss"], &["CODEX_OSS_PORT"]), "alone");
         assert_eq!(read(&[], &["CODEX_EXEC_SERVER_URL"]), "alone");
+    }
+
+    #[test]
+    fn a_codex_shares_its_server_unless_its_words_or_the_persons_settings_keep_it_by_itself() {
+        let home = std::env::temp_dir().join(format!("ms-codex-shares-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("app-server-control")).unwrap();
+        let shares = |words: &[&str]| shares(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>(), |_| false, Some(&home));
+        assert!(shares(&[]) && shares(&["-m", "gpt-6"]) && shares(&["--add-dir", "/x"]));
+        for words in [&["--no-daemon"][..], &["-c", "model_reasoning_effort=\"high\""], &["-p", "deep"], &["--disable", "daemon_auto_start"]] {
+            assert!(!shares(words), "{words:?}");
+        }
+        std::fs::write(home.join("config.toml"), "[features]\ndaemon_auto_start = false\n").unwrap();
+        assert!(!shares(&[]) && shares(&["--enable", "daemon_auto_start"]));
+        // One that runs already is joined all the same.
+        let listens = std::os::unix::net::UnixListener::bind(home.join(crate::codex::SOCKET)).unwrap();
+        assert!(shares(&[]) && !shares(&["--no-daemon"]));
+        drop(listens);
+        assert!(!shares(&[]), "nobody holds its socket any more");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

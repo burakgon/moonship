@@ -107,7 +107,9 @@ The card asks three things: what is to be done, who does it, and where.
   the account’s own arguments: new work starts with those and adds none of its
   own. Where the plan is nearly used up the chip says what is left, such as
   “19% left”. Where it is used up, the card says until when, and who starts
-  instead.
+  instead. Where Codex would open in a terminal and its commands go [without
+  the project’s variables](#codex-its-ports-and-its-variables), the card says
+  that too.
 - **Where it goes.** The two places stand at the foot of the card, each with
   what happens to your files. **Project Folder** is the project’s own folder,
   with your files as they are: “On main, with your 3 uncommitted files”. Work
@@ -286,7 +288,7 @@ commands of another there:
 |---|---|---|
 | In a chat | It has them | It has them |
 | In a terminal | It does not have them | It is told them in words, or the `PORT` you set |
-| In a terminal, by itself: `--no-daemon` among the arguments of its profile | It has them, and no chat beside it | It is told them in words, or the `PORT` you set |
+| In a terminal, by itself: with an effort chosen, or `--no-daemon` among the arguments of its profile | It has them, and no chat beside it | It is told them in words, or the `PORT` you set |
 
 If you type `codex` yourself in a project’s shell while no other runs, the
 server starts with what that shell has, the project’s variables and the

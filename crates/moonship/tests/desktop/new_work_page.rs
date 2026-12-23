@@ -301,3 +301,62 @@ fn an_agent_that_waits_in_the_projects_folder_is_said_on_the_page() {
     until(|| half(&mut app, "folder") == "Project Folder | On main, in your own files");
     assert!(!half_is(&mut app, "folder", "busy") && chip(&mut app, "project") == "Orbit", "{}", app.scene());
 }
+
+/// Codex's commands in a Terminal go without the variables of the project:
+/// the page says so where all of that is chosen, and nowhere else.
+#[test]
+fn codex_in_a_terminal_is_said_to_go_without_the_projects_variables_there_alone() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[codex@alone]\nname = Alone\narguments = --no-daemon\n").unwrap();
+    let mut app = orbit(&host);
+    terminal_in(&host, "Atlas", "Shell");
+    let set = |project: &str, key: &str, value: &str| host.ok(&["projects", "settings", host.0.join(project).to_str().unwrap(), key, value]);
+    let says = Some(("plain".to_owned(), "Codex’s commands in a Terminal go without this project’s variables. In a chat they have them.".to_owned()));
+    set("Orbit", "branch", "work/{name}");
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    app.ask("commit Read the table");
+    pick(&mut app, "agent", "Codex");
+    pick(&mut app, "agent", "In a Terminal");
+    pick(&mut app, "place", "own");
+    // Its settings are read by now, and it has no variables.
+    until(|| place(&mut app) == "New Branch | work/read-the-table from main");
+    assert_eq!(note_of(&mut app), None, "{}", app.scene());
+    app.ask(ESCAPE);
+    set("Orbit", "variable", "API_URL=https://orbit.example.invalid");
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    until(|| note_of(&mut app) == says);
+    for (other, back) in [("As a Chat", "In a Terminal"), ("Claude Code", "Codex"), ("Codex · Alone", "Codex"), ("Terminal only", "Codex")] {
+        pick(&mut app, "agent", other);
+        assert_eq!(note_of(&mut app), None, "{other}: {}", app.scene());
+        pick(&mut app, "agent", back);
+        assert_eq!(note_of(&mut app), says, "{back}: {}", app.scene());
+    }
+    // Another project has none, until it has: also one without Git.
+    app.click("chip project");
+    app.choose("Atlas");
+    until(|| page_of(&mut app).as_deref() == Some("Atlas"));
+    assert_eq!((note_of(&mut app), chip(&mut app, "agent").as_str()), (None, "Codex"), "{}", app.scene());
+    app.ask(ESCAPE);
+    set("Atlas", "variable", "TOKEN=x");
+    page_of_row(&mut app, "local.Atlas", "Atlas");
+    until(|| note_of(&mut app) == says);
+    // Set up to run them by itself while the page is there, it has them.
+    host.ok(&["profiles", "set", "codex", "arguments", "--no-daemon"]);
+    let (x, y) = app.center_of("chip agent");
+    let mut at = 0;
+    until(|| {
+        at = 1 - at;
+        app.ask(&format!("mouse move 0 {} {y}", x + at));
+        note_of(&mut app).is_none()
+    });
+    host.ok(&["profiles", "set", "codex", "arguments", ""]);
+    until(|| {
+        at = 1 - at;
+        app.ask(&format!("mouse move 0 {} {y}", x + at));
+        note_of(&mut app) == says
+    });
+    // It starts as ever.
+    app.ask(RETURN);
+    until(|| app.row("local.Read_the_table").is_some_and(|row| row.front));
+}

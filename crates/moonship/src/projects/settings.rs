@@ -672,6 +672,16 @@ pub fn json(store: &Store, root: &str) -> String {
     )
 }
 
+/// The same, with what only this computer as it is now can tell: the
+/// profiles whose agent's commands go without the project's variables in a
+/// Terminal.
+fn answer(store: &Store, root: &str) -> String {
+    let names: Vec<&str> = store.projects.get(root).iter().flat_map(|project| &project.variables).map(|(name, _)| name.as_str()).collect();
+    let from = super::variables::withheld_from(&names).iter().map(|id| quoted(id)).collect::<Vec<_>>().join(",");
+    let told = json(store, root);
+    format!(r#"{},"withheldFrom":[{from}]}}"#, told.strip_suffix('}').unwrap_or(&told))
+}
+
 /// What holds for all projects, and Moonship's own, as members.
 fn all_json(store: &Store) -> String {
     let all = &store.all;
@@ -834,8 +844,8 @@ pub fn command(args: &[&str]) -> Result<String, String> {
     match args {
         ["all"] => Ok(all_answer(&load())),
         ["all", key, value] => update(|all| change_all(all, key, value).map(|()| all_answer(all))),
-        [root] => Ok(json(&load(), root)),
-        [root, key, value @ ..] if !value.is_empty() => update(|all| change(all, root, key, value).map(|()| json(all, root))),
+        [root] => Ok(answer(&load(), root)),
+        [root, key, value @ ..] if !value.is_empty() => update(|all| change(all, root, key, value).map(|()| answer(all, root))),
         _ => Err(USAGE.into()),
     }
 }

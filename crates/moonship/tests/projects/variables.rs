@@ -34,6 +34,37 @@ fn a_terminal_opened_from_a_terminal_of_another_project_has_none_of_that_ones_va
     }
 }
 
+/// The windows and the phones say it where Codex is chosen for new work.
+#[test]
+fn a_projects_settings_tell_whose_commands_go_without_its_variables_in_a_terminal() {
+    let host = Host::new();
+    let orbit = host.0.join("orbit");
+    project(&host, &orbit, &[]);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    let profiles = |text: &str| std::fs::write(host.0.join("config/profiles"), text).unwrap();
+    let told = |args: &[&str]| {
+        let said = host.ok(&[&["projects", "settings", orbit.to_str().unwrap()], args].concat());
+        said.split_once(r#""withheldFrom":["#).unwrap_or_else(|| panic!("{said}")).1.split_once(']').unwrap().0.replace('"', "")
+    };
+    // It has none yet.
+    assert_eq!(told(&[]), "");
+    assert_eq!(told(&["variable", "API_URL=of-orbit"]), "codex");
+    // One that runs its commands by itself has them, and so has one that
+    // says them all itself. Those of no other agent go without any.
+    profiles("[claude@work]\narguments = --chrome\n\n[codex@alone]\narguments = --no-daemon\n\n[codex@deep]\narguments = -c model_reasoning_effort=high\n\n[codex@own]\nenvironment = API_URL=its-own\n\n[codex@work]\nhome = ~/.codex-work\narguments = --add-dir /tmp\n");
+    assert_eq!(told(&[]), "codex,codex@work");
+    assert_eq!(told(&["variable", "ONLY_ORBITS=x"]), "codex,codex@own,codex@work");
+    // Where the person has Codex start no server, each has them, until one
+    // runs all the same.
+    std::fs::create_dir_all(host.0.join(".codex")).unwrap();
+    std::fs::write(host.0.join(".codex/config.toml"), "[features]\ndaemon_auto_start = false\n").unwrap();
+    assert_eq!(told(&[]), "codex@work");
+    // The project names the home of its Codex: the server there is its own.
+    assert_eq!(told(&["variable", "CODEX_HOME=/tmp/of-orbit"]), "codex@work");
+    profiles("");
+    assert_eq!(told(&[]), "");
+}
+
 /// An action that no Terminal runs, asked for from another project's.
 #[test]
 fn an_action_before_a_workspace_is_deleted_has_its_own_projects_variables_and_no_others() {
