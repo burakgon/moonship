@@ -21,14 +21,37 @@ fn window(host: &Client, names: &[&str]) -> App {
     app
 }
 
-/// The window on a computer, this high: it has its size, which would end
-/// what is held if it came later.
-fn shown(host: &Client, height: u32) -> App {
+/// The window on a computer, this high.
+fn shown(host: &Client, height: i32) -> App {
+    sized(host, 1280, height)
+}
+
+/// The window once it has this size, which would end what is held if it
+/// came later: the bar at its bottom is as wide and stands as low. And once
+/// its projects were read: their rows stand there before that, as the
+/// Terminals tell of them, and are not to be moved yet.
+fn sized(host: &Client, width: i32, height: i32) -> App {
     let mut app = App::start(host, &["app", "--control"]);
-    app.ask(&format!("resize 1280 {height}"));
-    until(|| app.scene().contains("\npane 1 ") && app.place_of("card window")[2] > 1000);
+    app.ask(&format!("resize {width} {height}"));
+    until(|| {
+        let scene = app.scene();
+        let foot = scene.lines().find_map(|line| line.strip_prefix("foot bar "));
+        let [_, y, wide, high] = foot.map_or([0; 4], |foot| foot.split(' ').map(|n| n.parse().unwrap()).collect::<Vec<i32>>().try_into().unwrap());
+        scene.contains("\npane 1 ") && scene.contains("\nprojects-ready\n") && (1..=3).any(|scale| [wide, y + high] == [scale * width, scale * height])
+    });
     app.still();
     app
+}
+
+/// Waits until the projects of another computer were read, by the menu of
+/// one of them.
+fn known(app: &mut App, project: &str) {
+    until(|| {
+        app.menu_of(&format!("workspace {project}"));
+        let moves = moves(app);
+        send_key(app, ESCAPE, 0);
+        !moves.is_empty()
+    });
 }
 
 /// The headings of a computer's list and the workspaces under them, from the
@@ -422,6 +445,7 @@ fn another_computers_projects_are_moved_there_and_one_that_goes_in_the_middle_of
     for computer in ["local", "studio"] {
         stands(&mut app, computer, "Orbit Atlas Notes");
     }
+    known(&mut app, "studio.Orbit");
     let end = drag(&mut app, "workspace studio.Notes", "workspace studio.Orbit", 0.1);
     assert!(landing(&mut app).is_some(), "{}", app.scene());
     let_go(&mut app, end);
@@ -457,6 +481,7 @@ fn a_computer_of_before_keeps_no_order_and_a_press_says_what_would_give_it_one()
     projects(&pair.there, &["Orbit", "Atlas"]);
     let mut app = shown(&pair.here, 800);
     stands(&mut app, "studio", "Orbit Atlas");
+    known(&mut app, "studio.Orbit");
     let end = drag(&mut app, "workspace studio.Atlas", "workspace studio.Orbit", 0.1);
     assert!(!app.scene().contains("\nlist-drag "), "{}", app.scene());
     let_go(&mut app, end);
@@ -526,10 +551,7 @@ fn the_keys_move_what_the_lit_row_is_of_by_one() {
 fn in_a_narrow_window_it_is_dragged_in_the_list_over_the_work() {
     let host = Client::new();
     projects(&host, &["Orbit", "Atlas", "Notes"]);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 460 560");
-    until(|| app.scene().contains("\npane 1 ") && app.place_of("card window")[2] < 920);
-    app.still();
+    let mut app = sized(&host, 460, 560);
     assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
     app.click("button sidebar");
     stands(&mut app, "local", "Orbit Atlas Notes");
