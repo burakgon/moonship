@@ -1910,6 +1910,11 @@ impl Talk {
             self.put(item);
         } else if driver.blocked() {
             // It waits for the agent, which may not start yet: it asks.
+            // For nothing else, where it is the only one: not for the word
+            // of the person that a turn which failed has the others wait for.
+            if !waiting {
+                self.held = None;
+            }
             item.set("state", "waiting");
             self.put(item);
             driver.waiting();
@@ -2481,9 +2486,14 @@ mod tests {
         /// A choice takes a moment, as in a Terminal: the keys asked.
         moment: bool,
         asked: Vec<String>,
+        /// Its last program still ends.
+        leaves: bool,
     }
 
     impl Driver for Taker {
+        fn blocked(&self) -> bool {
+            self.leaves
+        }
         fn takes_a_moment(&self, _what: &str) -> bool {
             self.moment
         }
@@ -2951,6 +2961,22 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert!(t.state().get("held").is_none());
+    }
+
+    /// The person's message is none of what a failed turn holds, also where
+    /// it waits a moment for the agent's last program to end.
+    #[test]
+    fn a_message_sent_after_a_failed_turn_waits_for_the_agent_alone() {
+        let (mut t, mut d) = (talk("leaves"), Taker { turns: true, ..Taker::default() });
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        d.leaves = true;
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"again"}"#), &mut d);
+        t.next(&mut d);
+        assert_eq!((d.sent.len(), t.queue().len(), t.state().get("held")), (1, 1, None));
+        d.leaves = false;
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "again"]);
     }
 
     /// The restart's hold is about what waited then (0.29): once the person
