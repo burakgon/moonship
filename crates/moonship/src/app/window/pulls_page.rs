@@ -41,7 +41,7 @@ impl Viewer {
         self.tend_pull_begun(view);
         if let Some(projects) = self.pulls_projects() {
             let connection = self.connection.clone();
-            let free = self.key && self.pulls_row_shown();
+            let free = self.key && self.pulls_row_stands();
             self.pulls.tend(&view.waker(), &connection, projects, free);
             // The page waited for them.
             if self.pulls_page.as_mut().is_some_and(|page| std::mem::take(&mut page.waits)) {
@@ -69,10 +69,10 @@ impl Viewer {
         }
     }
 
-    /// Whether the Sidebar shows its row of pull requests, as "Sidebar
-    /// rows" in Settings › General says.
-    fn pulls_row_shown(&self) -> bool {
-        self.bar.as_ref().is_none_or(|bar| bar.named.shown[crate::app::sidebar::named::Page::PullRequests as usize])
+    /// Whether the Sidebar has its row of pull requests: GitHub is asked for
+    /// the list only for a row that stands, or for the page.
+    fn pulls_row_stands(&self) -> bool {
+        self.bar.as_ref().is_none_or(|bar| bar.named.stands(crate::app::sidebar::named::Page::PullRequests))
     }
 
     /// What the Sidebar's row of pull requests says of them: "2 need you",

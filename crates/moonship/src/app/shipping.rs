@@ -1256,6 +1256,11 @@ impl Shipping {
         self.works.first_mut().filter(|_| self.front)
     }
 
+    /// Whether the branch in front has a pull request, as far as it is read.
+    pub fn has_pull(&self) -> bool {
+        self.work().is_some_and(|work| work.pull().is_some())
+    }
+
     /// Follows the workspace in front: takes what came in, and asks for
     /// what is due. Whether there is something else to show.
     pub fn tend(&mut self, view: View, front: Option<Front>, now: Instant) -> bool {

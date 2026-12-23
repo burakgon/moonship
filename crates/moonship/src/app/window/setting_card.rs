@@ -132,6 +132,9 @@ impl Viewer {
         let mut card = SettingsScreen::new();
         card.problems(&self.problems);
         card.read_skill(view.waker());
+        if let Some(bar) = &self.bar {
+            card.used = bar.named.used;
+        }
         self.screen = Some(card);
         self.forget_pointer(view);
         view.request_frame();
@@ -277,6 +280,7 @@ impl Viewer {
             Outcome::Stay => {}
             Outcome::Close => self.close_settings(view, false),
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
+            Outcome::Stands(page) => self.page_used(view, page),
             Outcome::Agents => self.ask_about_agents(view),
             Outcome::Play => self.play_alert(alerts::Sound::Done),
             Outcome::File => self.open_settings_file(view),

@@ -683,6 +683,7 @@ impl Bar {
         self.list.go_on_from(&mut old.list);
         self.update = old.update.take();
         self.foot.on = old.foot.on;
+        (self.named.shown, self.named.used) = (old.named.shown, old.named.used);
     }
 
     pub fn read_notes(&mut self) {

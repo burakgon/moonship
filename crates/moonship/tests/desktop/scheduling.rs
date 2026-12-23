@@ -154,7 +154,12 @@ fn each_named_row_under_the_list_opens_its_page_lit_and_esc_closes_it() {
     let host = Client::new();
     orbit(&host);
     let mut app = window(&host);
-    for (button, page) in [("button pull-requests", "\npulls page "), ("button tasks", "\ntasks page ")] {
+    for (button, command, page) in [("button pull-requests", 121, "\npulls page "), ("button tasks", 400, "\ntasks page ")] {
+        // A row stands from the first use of its page on.
+        app.ask(&format!("command {command}"));
+        see(&mut app, page);
+        app.ask("key down 35 0 1b 1b 1b"); // Esc
+        until(|| !app.scene().contains(page));
         app.click(button);
         see(&mut app, page);
         // The row of the page open is lit (0.30).

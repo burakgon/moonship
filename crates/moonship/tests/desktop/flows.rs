@@ -33,6 +33,8 @@ mod keys;
 mod list;
 #[path = "menus.rs"]
 mod menus;
+#[path = "named_rows.rs"]
+mod named_rows;
 #[path = "opening.rs"]
 mod opening;
 #[path = "over_settings.rs"]

@@ -2,7 +2,9 @@
 //! named rows, Pull requests and Scheduled tasks, each an icon and its name
 //! with what its number means in words at its right; then the foot's line,
 //! Settings with its gear at the left and the computer in front at the
-//! right. The bell stands in the head. Nothing of the list is ever drawn
+//! right. A named row stands from the first use of its page on, until the
+//! person hides it; before that the page is in the menu bar's Go and in
+//! Search. The bell stands in the head. Nothing of the list is ever drawn
 //! under any of them: the list has its box, and ends above them.
 use super::list::Action;
 use super::*;
@@ -82,8 +84,11 @@ impl Page {
 /// What the named rows show, as the window tells it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
-    /// Which stand, as the settings say: in `Page::ALL`'s order.
+    /// Which the person did not hide, as the settings say: in `Page::ALL`'s
+    /// order.
     pub shown: [bool; 2],
+    /// Whose page was used here before, in the same order.
+    pub used: [bool; 2],
     /// The page open now: its row is lit.
     pub open: Option<Page>,
     /// What each says at its right, in `Page::ALL`'s order, and whether in
@@ -105,11 +110,17 @@ pub enum Tone {
 
 impl Default for Rows {
     fn default() -> Self {
-        Rows { shown: [true; 2], open: None, words: Default::default() }
+        Rows { shown: [true; 2], used: [false; 2], open: None, words: Default::default() }
     }
 }
 
 impl Rows {
+    /// Whether a page's row stands: it was used, and is not hidden by hand,
+    /// which holds whatever is used after.
+    pub fn stands(&self, page: Page) -> bool {
+        self.used[page as usize] && self.shown[page as usize]
+    }
+
     /// Tells what a row says at its right: whether that changes it.
     pub fn tell(&mut self, page: Page, words: String, waits: bool) -> bool {
         self.tell_in(page, words, if waits { Tone::Waits } else { Tone::Plain })
@@ -123,6 +134,48 @@ impl Rows {
         }
         *said = (words, tone);
         true
+    }
+}
+
+/// Where the pages used are kept, beside what else the list keeps: a line
+/// for each, by its word.
+fn used_path() -> Option<std::path::PathBuf> {
+    crate::restore::path().map(|path| path.with_file_name("pages-used"))
+}
+
+fn used_in(kept: &str) -> [bool; 2] {
+    Page::ALL.map(|page| kept.lines().any(|line| line.trim() == page.word()))
+}
+
+/// What is kept once `page` was used too: a line more, and every other as
+/// it was, also one of a page this version has not; none where it is there.
+fn used_with(kept: &str, page: Page) -> Option<String> {
+    let lines = kept.lines().map(str::trim).filter(|line| !line.is_empty());
+    (!used_in(kept)[page as usize]).then(|| lines.chain([page.word()]).map(|line| format!("{line}\n")).collect())
+}
+
+fn kept_used() -> String {
+    let kept = used_path().and_then(|path| crate::notifications::read_limited(&path, 4096)).unwrap_or_default();
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
+/// The pages used before, in `Page::ALL`'s order. The tests never read the
+/// person's own.
+pub fn used() -> [bool; 2] {
+    if cfg!(test) { [false; 2] } else { used_in(&kept_used()) }
+}
+
+/// Keeps for good that a page was used: nothing takes it back. Another
+/// window of this computer may have kept the other meanwhile.
+pub fn keep_used(page: Page) {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(path) = used_path()
+        && let Some(lines) = used_with(&kept_used(), page)
+        && let Err(reason) = crate::restore::write(&path, lines.as_bytes())
+    {
+        eprintln!("moonship: {}: {reason}", path.display());
     }
 }
 
@@ -168,7 +221,7 @@ impl Bar {
         if (self.size.1 as f64) < LOWEST * self.scale {
             return Vec::new();
         }
-        Page::ALL.into_iter().filter(|page| self.named.shown[*page as usize]).collect()
+        Page::ALL.into_iter().filter(|page| self.named.stands(*page)).collect()
     }
 
     /// The foot's line, right over the bar or the window's bottom.
@@ -375,7 +428,8 @@ impl Bar {
         if above {
             marks.push(filled(Rect { x: self.px(10.), y: top, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
         }
-        if below {
+        // The rule is that line itself where nothing stands between the two.
+        if below && bottom < self.fixed_top() {
             marks.push(filled(Rect { x: self.px(10.), y: bottom - line, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
         }
         marks.push(filled(self.rule(), 0., self.scale, c.edge));
@@ -400,4 +454,33 @@ fn name_cuts(name: &str) -> Vec<String> {
         }
     }
     cuts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_used_is_kept_once_beside_every_line_that_is_there() {
+        for (kept, used) in [("", [false, false]), ("tasks\n", [false, true]), ("pull-requests\ntasks\n", [true, true]), ("pull\nTasks \u{fffd}\n", [false, false])] {
+            assert_eq!(used_in(kept), used, "{kept:?}");
+        }
+        assert_eq!(used_with("", Page::Tasks).as_deref(), Some("tasks\n"));
+        // A line of a page this version has not stays.
+        assert_eq!(used_with("tasks\nboards", Page::PullRequests).as_deref(), Some("tasks\nboards\npull-requests\n"));
+        assert_eq!(used_with("tasks\nboards\n", Page::Tasks), None);
+    }
+
+    #[test]
+    fn a_row_stands_once_its_page_was_used_and_never_while_it_is_hidden() {
+        let mut rows = Rows::default();
+        let stand = |rows: &Rows| Page::ALL.map(|page| rows.stands(page));
+        assert_eq!(stand(&rows), [false, false]);
+        rows.used = [false, true];
+        assert_eq!(stand(&rows), [false, true]);
+        rows.shown = [true, false];
+        assert_eq!(stand(&rows), [false, false]);
+        rows.used = [true, true];
+        assert_eq!(stand(&rows), [true, false]);
+    }
 }

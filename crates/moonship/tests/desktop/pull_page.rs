@@ -9,7 +9,7 @@ use std::path::Path;
 
 const COMMAND_RETURN: &str = "key down 24 100000 0d 0d 0d";
 
-const GH: &str = r#"#!/bin/sh
+pub(super) const GH: &str = r#"#!/bin/sh
 case "$1 $2" in
     "auth status") exit 0 ;;
     "api --hostname")
@@ -44,7 +44,7 @@ fn git(folder: &Path, home: &Path, args: &[&str]) -> String {
 
 /// A branch at GitHub with an open pull request: a check of it failed, a
 /// reviewer asked something on a line.
-fn at_github(host: &Client) {
+pub(super) fn at_github(host: &Client) {
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();

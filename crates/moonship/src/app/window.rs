@@ -32,6 +32,7 @@ mod middle;
 mod bar_account;
 mod pull_tabs;
 mod pulls_page;
+mod named_rows;
 mod of_message;
 mod projects_page;
 mod usage_popover;
@@ -449,6 +450,7 @@ fn open(
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar;
         bar.named.shown = settings.sidebar_rows;
+        bar.named.used = super::sidebar::named::used();
         bar
     });
     for kind in ["notes", "forms"] {
@@ -1514,6 +1516,7 @@ impl Handler for Viewer {
         }
         self.count_waiting();
         self.clear_attended();
+        self.tend_named_rows(view);
     }
 }
 

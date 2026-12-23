@@ -21,7 +21,7 @@ use super::{
     page::{self, Head},
     renderer::{Align, Mark},
     rings::{AFTER, RINGS, WAYS, after_words, quiet_words, ring_name},
-    sidebar::Rect,
+    sidebar::{Rect, named::Page as NamedPage},
     text_field::{TextField, visible},
     theme::{self, Theme, scale},
     updater::Mode,
@@ -187,6 +187,9 @@ pub enum Outcome {
     /// A service's key to forget, by its place in `voice::HEARS`, once
     /// the person said so.
     VoiceForget(u8),
+    /// A row under the list, turned on: it stands at once, also where its
+    /// page was never used.
+    Stands(NamedPage),
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -566,7 +569,7 @@ impl Row {
             Row::Sounds => "Sounds",
             Row::Awake => "Keep awake",
             Row::AwakeScreen => "Let the screen sleep",
-            Row::Sidebar(at) => crate::app::sidebar::named::Page::ALL.get(usize::from(at)).map_or("", |page| page.name()),
+            Row::Sidebar(at) => NamedPage::ALL.get(usize::from(at)).map_or("", |page| page.name()),
             Row::AgentUpdates => "Look for agent updates",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
@@ -692,7 +695,12 @@ impl Row {
             Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
             Row::Awake => format!("{} does not sleep while an agent works; with Always, also while a window or a phone is open on it.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
             Row::AwakeScreen => "Off, the screen stays on too while it is kept awake.".into(),
-            Row::Sidebar(_) => "Stands under the list in the Sidebar. Hide from Sidebar in its right-click menu hides it too.".into(),
+            Row::Sidebar(at) if settings.sidebar_rows.get(usize::from(at)) == Some(&false) => "Hidden until you turn it on here.".into(),
+            Row::Sidebar(at) => match NamedPage::ALL.get(usize::from(at))? {
+                NamedPage::PullRequests => "Comes under the list once a workspace has a pull request, or you open its page.",
+                NamedPage::Tasks => "Comes under the list once there is a task, or you open its page.",
+            }
+            .into(),
             Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
@@ -729,12 +737,12 @@ impl Row {
 
     /// The line said under it in its section: how things stand, where the
     /// row has a state of its own (who hears and what each needs, the
-    /// microphone's test, the language heard). Every other line is said
-    /// in its menu, under its choices, or once under its group, or is
-    /// only found by Search.
+    /// microphone's test, the language heard, when a row under the list
+    /// comes). Every other line is said in its menu, under its choices, or
+    /// once under its group, or is only found by Search.
     fn state_line(self, settings: &Settings) -> Option<String> {
         match self {
-            Row::Hears(_) | Row::Microphone | Row::Language => self.line(settings),
+            Row::Hears(_) | Row::Microphone | Row::Language | Row::Sidebar(_) => self.line(settings),
             _ => None,
         }
     }
@@ -1378,6 +1386,9 @@ pub struct SettingsScreen {
     reading: Option<mpsc::Receiver<agents::SetUp>>,
     /// The field kept last, for Saved beside it, and when.
     saved: Option<(Part, Instant)>,
+    /// Whose page was used before, of those with a row under the list, as
+    /// the window knows it: its switch is on where the row stands.
+    pub used: [bool; 2],
     /// The section shown while nothing is searched for.
     section: Section,
     /// What is searched for, and the result the keys are on.
@@ -1486,6 +1497,7 @@ impl SettingsScreen {
             skill: None,
             reading: None,
             saved: None,
+            used: [false; 2],
             section: Section::numbered(LAST.load(Ordering::Relaxed)),
             query: TextField::new(String::new(), false),
             hit: 0,
@@ -2628,12 +2640,13 @@ impl SettingsScreen {
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake(awake) => write("awake", awake.word().into()),
             Part::AwakeScreen => write("awake-screen", if settings.awake_screen { "sleep" } else { "on" }.into()),
+            // Off is hidden by hand; on, no longer, and it stands at once.
             Part::Sidebar(at) => {
-                let mut rows = settings.sidebar_rows;
-                if let Some(row) = rows.get_mut(usize::from(at)) {
-                    *row = !*row;
-                }
-                write("sidebar-rows", settings::sidebar_rows_value(rows))
+                let Some(page) = NamedPage::ALL.get(usize::from(at)).copied() else { return Answer::default() };
+                let (on, mut rows) = (!self.row_stands(at, settings), settings.sidebar_rows);
+                rows[page as usize] = on;
+                let writes = if rows == settings.sidebar_rows { Vec::new() } else { vec![("sidebar-rows", settings::sidebar_rows_value(rows))] };
+                Answer { writes, then: if on { Outcome::Stands(page) } else { Outcome::Stay } }
             }
             Part::AgentUpdates => write("agent-updates", if settings.agent_updates { "off" } else { "check" }.into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
@@ -3160,7 +3173,7 @@ impl SettingsScreen {
                     Part::Git(row) => row.on(&settings.git),
                     Part::Bar => settings.bar,
                     Part::AwakeScreen => !settings.awake_screen,
-                    Part::Sidebar(at) => settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true),
+                    Part::Sidebar(at) => self.row_stands(at, settings),
                     Part::AgentUpdates => settings.agent_updates,
                     Part::PullWatch => settings.pull_watch,
                     Part::GoOn => settings.go_on,
@@ -3201,6 +3214,13 @@ impl SettingsScreen {
             _ => {}
         }
         None
+    }
+
+    /// Whether a row under the list stands there, by its place: its page
+    /// was used, and it is not hidden by hand.
+    fn row_stands(&self, at: u8, settings: &Settings) -> bool {
+        let at = usize::from(at);
+        self.used.get(at) == Some(&true) && settings.sidebar_rows.get(at) == Some(&true)
     }
 
     /// Whether who hears, by its place, hears now.
@@ -3310,7 +3330,7 @@ impl SettingsScreen {
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake(awake) if now.settings.awake == awake => "on".into(),
                 Part::AwakeScreen => (if now.settings.awake_screen { "off" } else { "on" }).into(),
-                Part::Sidebar(at) => (if now.settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true) { "on" } else { "off" }).into(),
+                Part::Sidebar(at) => (if self.row_stands(at, now.settings) { "on" } else { "off" }).into(),
                 Part::AgentUpdates => (if now.settings.agent_updates { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::Git(row) => row.value(&now.settings.git),
@@ -3746,6 +3766,39 @@ mod tests {
         assert_eq!((font[0].0.as_str(), font[0].1), (settings::SYSTEM_FONT, true));
     }
 
+    /// The switch of a row under the list is on where the row stands. Off
+    /// writes that it is hidden; on takes that back where it was, and has
+    /// the row stand at once. Neither says anything of the other row.
+    #[test]
+    fn a_rows_switch_is_on_where_the_row_stands_and_settles_nothing_of_the_other() {
+        let size = (1360, 850);
+        let mut card = on(Section::General);
+        // Whose page was used, what the settings show, and which is pressed;
+        // whether it was on, what is written, and whether it is to stand.
+        for (used, shown, at, was, written, then) in [
+            ([false, false], [true, true], 1, false, None, Outcome::Stands(NamedPage::Tasks)),
+            ([false, true], [true, true], 1, true, Some("pull-requests"), Outcome::Stay),
+            ([false, true], [true, false], 1, false, Some("pull-requests tasks"), Outcome::Stands(NamedPage::Tasks)),
+            ([false, true], [false, true], 0, false, Some("pull-requests tasks"), Outcome::Stands(NamedPage::PullRequests)),
+            ([true, false], [true, false], 0, true, Some("none"), Outcome::Stay),
+        ] {
+            let settings = Settings { sidebar_rows: shown, ..Settings::default() };
+            let now = now(&settings);
+            card.used = used;
+            let row = settings::SIDEBAR_ROWS[usize::from(at)];
+            let said = card.describe(&now, size, 1.);
+            let line = said.lines().find(|line| line.starts_with(&format!("setting sidebar-{row} "))).unwrap();
+            assert!(line.ends_with(if was { " on" } else { " off" }), "{line}");
+            let form = card.form(&now, size, 1.);
+            let answer = card.press(Part::Sidebar(at), &form, &now);
+            assert_eq!((answer.writes, answer.then), (written.map(|value| ("sidebar-rows", value.to_owned())).into_iter().collect(), then), "{used:?} {shown:?} {at}");
+        }
+        let line = |shown, at| Row::Sidebar(at).line(&Settings { sidebar_rows: shown, ..Settings::default() }).unwrap();
+        assert_eq!(line([true, false], 1), "Hidden until you turn it on here.");
+        assert_eq!(line([true, false], 0), "Comes under the list once a workspace has a pull request, or you open its page.");
+        assert_eq!(line([false, true], 1), "Comes under the list once there is a task, or you open its page.");
+    }
+
     #[test]
     fn every_choice_says_in_a_line_what_it_does() {
         // A choice of each table, each with a line of its own.
@@ -3784,7 +3837,7 @@ mod tests {
         for (section, _) in SECTIONS.into_iter().filter(|(section, _)| !section.page()) {
             let form = on(section).form(&now(&settings), (1360, 3000), 1.);
             for laid in &form.rows {
-                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::Microphone | Row::Language), "{:?}", laid.row);
+                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::Microphone | Row::Language | Row::Sidebar(_)), "{:?}", laid.row);
             }
             for (_, row, lines) in &form.feet {
                 assert!(row.foots() && lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ") == row.line(&settings).unwrap(), "{row:?}");
