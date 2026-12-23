@@ -225,7 +225,7 @@ impl Viewer {
         };
         let Some(bar) = self.bar.as_ref() else { return true };
         if !target.source.current(&self.connection, bar)
-            || self.blocking_dialog()
+            || self.chrome_blocked()
             || !self
                 .explorer
                 .catalog

@@ -555,7 +555,7 @@ impl Viewer {
         if self.voice_covered() {
             return None;
         }
-        if self.starting.writing() {
+        if self.writes() {
             return Some(talking::Target::NewWork);
         }
         // A pull request or a file beside the chat that has the keys.
@@ -580,18 +580,19 @@ impl Viewer {
     }
 
     /// Whether a card, a sheet or a page covers the fields words go in, and
-    /// talking's controls with them. New Work has a field of its own.
+    /// talking's controls with them. The page new work is written on has a
+    /// field of its own.
     fn voice_covered(&self) -> bool {
         self.card_in_front()
             || self.desk.page.is_some()
             || self.usage_popover.is_some()
             || self.middle_open()
-            || !self.starting.writing() && self.bar.as_ref().is_some_and(Bar::file_replaces_terminal)
+            || !self.writes() && self.bar.as_ref().is_some_and(Bar::file_replaces_terminal)
     }
 
     /// The field a microphone at a point belongs to.
     fn voice_target_at(&self, x: f64, y: f64) -> Option<talking::Target> {
-        if self.starting.writing() {
+        if self.writes() {
             return Some(talking::Target::NewWork);
         }
         let bar = self.bar.as_ref()?;

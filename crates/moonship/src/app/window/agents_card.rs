@@ -388,10 +388,11 @@ impl Viewer {
         }
         self.set_aside();
         let Some(bar) = &self.bar else { return };
-        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        let workspace = bar.tabs_go_to().cloned();
         let (_, start, env) = self.connection.shell(&self.settings);
         let argv = vec![format!("{}{}", crate::versions::UPDATE, ids.join(","))];
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
+        self.page_gives_way(view);
         let updates = label.strip_prefix("Update ").unwrap_or_default().to_owned();
         let answer = self.begin_opening_update(view, label, updates);
         self.opening_for(&request);

@@ -15,10 +15,12 @@ pub use moves::{THERE, To};
 mod actions;
 mod closing;
 pub use closing::Stood;
+mod new_work;
 mod page_marks;
 mod zoomed;
 mod frame;
 pub use frame::{Control, Frame};
+pub use new_work::Page;
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -575,9 +577,12 @@ pub struct Bar {
     pub frame: Option<Frame>,
     /// Where something lies over those buttons, as drawn.
     frame_covered: RefCell<Vec<Rect>>,
-    /// Whether the Main area shows the page new work is written on: the
-    /// strip has its one tab, and the list lights "New Work".
-    pub new_work: bool,
+    /// The page new work is written on, while it is in the Main area, and
+    /// whether the panel was opened beside it. What was docked beside the
+    /// Terminals as it came keeps its room there.
+    new_work: Option<Page>,
+    page_panel: bool,
+    docked_behind: Option<u16>,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -656,7 +661,9 @@ impl Bar {
             pressed: Cell::new(None),
             frame: None,
             frame_covered: RefCell::new(Vec::new()),
-            new_work: false,
+            new_work: None,
+            page_panel: false,
+            docked_behind: None,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -871,9 +878,14 @@ impl Bar {
     /// The card everything is worked on in: between the list and the panel,
     /// a margin in from the window's edges.
     pub(super) fn card(&self) -> Rect {
+        self.card_beside(self.panel_beside())
+    }
+
+    /// The card with this panel at its right, or none.
+    fn card_beside(&self, panel: Option<Rect>) -> Rect {
         let edge = self.px(size::EDGE);
         let x = if self.beside() { self.side() } else { edge };
-        let end = self.panel_beside().map_or(self.size.0 as i32, |panel| panel.x) - edge;
+        let end = panel.map_or(self.size.0 as i32, |panel| panel.x) - edge;
         Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
     }
 
@@ -881,10 +893,7 @@ impl Bar {
     /// place with the right panel put away, as a page and the panel never
     /// stand together.
     pub fn middle(&self) -> Rect {
-        let edge = self.px(size::EDGE);
-        let x = if self.beside() { self.side() } else { edge };
-        let end = self.size.0 as i32 - edge;
-        Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
+        self.card_beside(None)
     }
 
     /// Where what stands above the bar at the window's bottom ends, in
@@ -896,7 +905,10 @@ impl Bar {
 
     /// What the card shows its Panes in: all of it under the strip.
     pub fn main_area(&self) -> Rect {
-        let card = self.card();
+        self.under_strip(self.card())
+    }
+
+    fn under_strip(&self, card: Rect) -> Rect {
         let strip = self.px(size::STRIP).min(card.height / 2);
         Rect { y: card.y + strip, height: card.height - strip, ..card }
     }
@@ -917,6 +929,7 @@ impl Bar {
         found(&self.tabs.actions)
             .or_else(|| found(&self.sections()))
             .or_else(|| self.page_mark_at(x, y))
+            .or_else(|| self.new_work_tab().filter(|r| r.contains(x, y)).map(|_| Button::NewWorkspace))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
             .or_else(|| self.unzoom_button().filter(|(rect, _)| rect.contains(x, y)).map(|_| Button::Unzoom))
@@ -1020,9 +1033,10 @@ impl Bar {
         if button == Button::OpenFolder { "Open a Project Folder…" } else { "New Work…" }
     }
 
-    /// Whether there is nothing open on this computer.
+    /// Whether there is nothing open on this computer: a file in front of
+    /// the page new work is written on is that page's.
     pub fn nothing(&self) -> bool {
-        self.shown.is_empty() && self.browsers.slots.is_empty() && !self.documents.iter().any(|document| document.active)
+        self.shown.is_empty() && self.browsers.slots.is_empty() && (self.new_work.is_some() || !self.documents.iter().any(|document| document.active))
     }
 
     /// The pointer is at a pixel of the window, or where none of this minds
@@ -1043,8 +1057,8 @@ impl Bar {
             at(&|x, y| self.tab_at(x, y)),
             at(&|x, y| self.header_at(x, y)),
             // The Pane it is in, which shows its cross.
-            at(&|x, y| self.shown.iter().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)),
-            at(&|x, y| self.browsers.slots.iter().find(|slot| slot.grabbed(x, y, self.scale)).map(|slot| slot.page)),
+            at(&|x, y| self.panes_in_sight().iter().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)),
+            at(&|x, y| self.pages_in_sight().iter().find(|slot| slot.grabbed(x, y, self.scale)).map(|slot| slot.page)),
             self.pointer.and_then(|(x, y)| self.divider_at(x, y)).map(|divider| (divider.id, divider.across())),
             self.pointer.is_some_and(|(x, y)| self.panel_grip(x, y) || self.file_divider().is_some_and(|r| r.contains(x, y))),
         )
@@ -1082,6 +1096,9 @@ impl Bar {
 
     /// The divider at a pixel of the window, or a few points from it.
     pub fn divider_at(&self, x: f64, y: f64) -> Option<Divider> {
+        if self.new_work.is_some() {
+            return None;
+        }
         let reach = (3.0 * self.scale).round() as i32;
         self.dividers
             .iter()
@@ -1095,7 +1112,7 @@ impl Bar {
     /// The Pane whose line is at a pixel of the window: by it, it is
     /// dragged out of its Split.
     pub fn header_at(&self, x: f64, y: f64) -> Option<u32> {
-        if self.owns(x) || self.panel_covers(x) {
+        if self.owns(x) || self.panel_covers(x) || self.new_work.is_some() {
             return None;
         }
         let page = || self.browsers.slots.iter().find(|slot| slot.header().is_some_and(|line| line.contains(x, y))).map(|slot| slot.key);
@@ -1262,8 +1279,9 @@ impl Bar {
         if let Some((at, _)) = self.tab_slot(drag, (x, y)) {
             return Some(Drop::Tab { at });
         }
-        // Several Panes have no one place beside another.
-        if drag.whole && self.split_of(drag.id).len() > 1 {
+        // Several Panes have no one place beside another, and those behind
+        // the page new work is written on are out of sight.
+        if drag.whole && self.split_of(drag.id).len() > 1 || self.new_work.is_some() {
             return None;
         }
         // A page stands beside a Terminal, never beside another page.
@@ -1862,10 +1880,15 @@ impl Bar {
     }
 
     /// What the Main area shows Panes in: all of it, but for a file docked
-    /// beside them.
+    /// beside them. Behind the page new work is written on they stay as they
+    /// were: it has a panel of its own.
     fn panes_area(&self) -> Rect {
-        let area = self.main_area();
-        match self.file_dock() {
+        let area = self.under_strip(self.card_beside(self.panel_beside_work()));
+        let dock = match self.docked_behind {
+            Some(share) => self.dock(area, share),
+            None => self.file_dock(),
+        };
+        match dock {
             Some(file) => Rect { width: file.x - area.x - self.px(1.0).max(1), ..area },
             None => area,
         }
@@ -2173,16 +2196,6 @@ impl Bar {
         self.sidebar.helper_chats.iter().any(|(terminal, _)| *terminal == id)
     }
 
-    /// Whether the Main area shows the page new work is written on.
-    /// Whether that moves anything.
-    pub fn show_new_work(&mut self, shown: bool) -> bool {
-        let changed = std::mem::replace(&mut self.new_work, shown) != shown;
-        if changed {
-            self.arrange_tabs();
-        }
-        changed
-    }
-
     /// The form the Pane in front shows, where it has two: a chat or not.
     /// Whether that moves anything.
     pub fn show_form(&mut self, form: Option<bool>) -> bool {
@@ -2362,6 +2375,10 @@ impl Bar {
         if self.panel_over().is_none() {
             self.panel_marks(theme, &mut marks);
         }
+        // Nothing of the Terminals shows beside the page over them.
+        if self.new_work.is_some() {
+            return marks;
+        }
         for shown in &self.shown {
             self.header_marks(shown, theme, &mut marks);
         }
@@ -2495,7 +2512,7 @@ impl Bar {
                     let width = (line.more.x - line.title.x - self.px(8.)).min(self.px(260.)).max(least.min(line.more.x - line.title.x));
                     return Some((Rect { width, ..line.title }, Style::Tab));
                 }
-                let line = self.shown.iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
+                let line = self.panes_in_sight().iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
                 if let Some(shown) = line {
                     let r = shown.header;
                     let x = r.x + self.px(26.);
@@ -2534,13 +2551,14 @@ impl Bar {
         let c = &theme.chrome;
         let focus = self.selection();
         let mut marks = Vec::new();
-        if self.shown.len() + self.browsers.slots.len() > 1 {
+        let covered = self.new_work.is_some();
+        if self.shown.len() + self.browsers.slots.len() > 1 && !covered {
             for shown in self.shown.iter().filter(|shown| focus != Some(shown.id)) {
                 marks.push(filled(shown.part, 0., self.scale, tint(c.window, c.dim)));
             }
         }
         // Over the fading: as clear as the one keys go to.
-        if let Some(shown) = self.shown.iter().find(|shown| self.pointer.is_some_and(|(x, y)| shown.part.contains(x, y)))
+        if let Some(shown) = self.shown.iter().find(|shown| self.pointer.is_some_and(|(x, y)| shown.part.contains(x, y))).filter(|_| !covered)
             && let Some(r) = self.pane_close(shown)
         {
             self.button_mark(Button::Close(shown.id), r, 13., theme, &mut marks);

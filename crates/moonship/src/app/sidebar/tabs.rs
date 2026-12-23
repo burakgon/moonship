@@ -23,7 +23,7 @@ pub(super) struct Strip {
     pub actions: Vec<(Button, Rect)>,
     /// The tabs there was no room for, and Helpers that are done.
     more: Vec<Tab>,
-    /// The one tab of the page new work is written on.
+    /// The tab of the page new work is written on, after its project's.
     new: Option<Rect>,
 }
 
@@ -69,13 +69,20 @@ impl Bar {
     /// Those that are done come apart.
     pub(super) fn workspace_tabs(&self) -> (Vec<Vec<u32>>, Vec<u32>) {
         let (mut tabs, mut done) = (Vec::new(), Vec::new());
-        let Some(front) = self.selection() else { return (tabs, done) };
-        let root = if self.browsers.page(front).is_some() { front } else { self.sidebar.helpers.root(front) };
-        let known = self.workspace_id(root).is_some();
+        // Beside the page new work is written on stand its project's.
+        let front = self.selection().filter(|_| self.new_work.is_none());
+        let root = front.map(|front| if self.browsers.page(front).is_some() { front } else { self.sidebar.helpers.root(front) });
+        let workspace = match &self.new_work {
+            Some(page) => page.of.as_deref(),
+            None => root.and_then(|root| self.workspace_id(root)),
+        };
         for (_, ids) in self.groups() {
             // Until the listing names its workspace, a new Terminal's tab
             // stands alone.
-            let here = if known { ids.iter().any(|&id| self.same_workspace(root, id)) } else { ids.contains(&root) };
+            let here = match workspace {
+                Some(_) => ids.iter().any(|&id| self.workspace_id(id) == workspace),
+                None => root.is_some_and(|root| ids.contains(&root)),
+            };
             if !here {
                 continue;
             }
@@ -114,42 +121,13 @@ impl Bar {
         Rect { height: self.px(size::STRIP).min(card.height), ..card }
     }
 
-    /// The strip over the page new work is written on: its one tab, which
-    /// nothing closes; how what it starts opens, where the agent can be
-    /// both; and the panel's button.
-    fn arrange_new_work(&mut self) {
-        let mut strip = Strip::default();
-        let bounds = self.strip();
-        let px = |n: f64| self.px(n);
-        let side = px(size::TAB);
-        let y = px(size::LINE) - side / 2;
-        let square = |x: i32| Rect { x, y, width: side, height: side };
-        let mut x = bounds.x + px(8.);
-        if !self.beside() {
-            strip.actions.push((Button::Sidebar, self.toggle()));
-            x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
-        }
-        let mut end = bounds.x + bounds.width - px(8.) - self.frame_end_room();
-        end -= side;
-        strip.actions.push((Button::Panel, square(end)));
-        end -= px(GAP);
-        // Chat | Terminal by their names, or not at all.
-        if self.form.is_some() && end - x >= self.forms_wide() + px(140.) {
-            end = self.place_forms(&mut strip, end, y) - px(GAP);
-        }
-        let width = (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(end - x).max(side);
-        strip.new = Some(Rect { x, y, width, height: side });
-        self.tabs = strip;
-    }
-
     /// How wide Chat | Terminal is, as one control.
     fn forms_wide(&self) -> i32 {
         FORMS.map(|(_, name)| self.wide(FORM_STYLE, name) + self.px(20.)).iter().sum::<i32>() + 2 * self.px(FORM_PAD)
     }
 
     /// Chat | Terminal as one control whose right edge is `end`, a segment
-    /// for each, the same over the page of new work and over a
-    /// conversation; where its left edge is.
+    /// for each; where its left edge is.
     fn place_forms(&self, strip: &mut Strip, end: i32, y: i32) -> i32 {
         let (pad, side) = (self.px(FORM_PAD), self.px(size::TAB));
         let mut end = end - pad;
@@ -171,9 +149,6 @@ impl Bar {
     }
 
     pub(super) fn arrange_tabs(&mut self) {
-        if self.new_work {
-            return self.arrange_new_work();
-        }
         let mut strip = Strip::default();
         let bounds = self.strip();
         let px = |n: f64| self.px(n);
@@ -187,8 +162,19 @@ impl Bar {
         }
         let mut end = bounds.x + bounds.width - px(8.) - self.frame_end_room();
         let (tabs, done) = self.workspace_tabs();
-        let panes = !tabs.is_empty();
-        if self.panel_fits() || panes {
+        // The page new work is written on stands after its project's tabs,
+        // and before what opens another. What else the strip has is for a
+        // conversation: beside the page is the panel's button alone.
+        let page = self.new_work.is_some();
+        let panes = !tabs.is_empty() && !page;
+        let adds = if page { self.workspace_in_front().is_some() } else { panes };
+        if page {
+            if adds {
+                end -= side;
+                strip.actions.push((Button::Panel, square(end)));
+                end -= px(GAP);
+            }
+        } else if self.panel_fits() || panes {
             // What the panel's button tells never takes the room of a tab,
             // beside the buttons that open and split one.
             let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + (1 + i32::from(panes)) * (side + px(GAP));
@@ -206,7 +192,7 @@ impl Bar {
         let more = self.more_wide(tabs.len() + done.len());
         let one_tab = px(LEAST + GAP) + more + px(GAP) + side;
         let folded = if panes { self.folded_room() } else { 0 };
-        let forms = self.form.is_some() && end - x - folded - self.forms_wide() - px(GAP) >= one_tab;
+        let forms = !page && self.form.is_some() && end - x - folded - self.forms_wide() - px(GAP) >= one_tab;
         if panes {
             let keep = if forms { self.forms_wide() + px(GAP) } else { 0 };
             end = self.place_actions(&mut strip, x + keep, end, y);
@@ -223,8 +209,11 @@ impl Bar {
             strip.actions.push((Button::PageMenu(key), square(end)));
             end -= px(GAP);
         }
-        // What opens another stays in reach, however many there are.
-        let room = end - x - side - px(GAP);
+        // What opens another stays in reach, however many there are, and so
+        // does the page's own tab.
+        let mut room = end - x - side - px(GAP);
+        let new = page.then(|| (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(room + px(GAP)).max(side));
+        room -= new.map_or(0, |new| new + px(GAP));
         let who = |tab: &Tab| match tab {
             Tab::Panes(ids) if ids.len() == 1 && self.browsers.page(ids[0]).is_some() => {
                 let who = self.page_agents(ids[0]);
@@ -236,6 +225,10 @@ impl Bar {
         };
         let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
         let fits = |space: i32| {
+            // Beside the page's own tab a tab reads, or it is one press away.
+            if page && space < px(LEAST) {
+                return 0;
+            }
             let at = |least: f64| (space / px(least + GAP)).max(1) as usize;
             at(READS).max(at(LEAST).min(FEW))
         };
@@ -260,8 +253,12 @@ impl Bar {
             strip.actions.push((Button::More, Rect { width, ..square(x) }));
             x += width + px(GAP);
         }
+        if let Some(width) = new {
+            strip.new = Some(Rect { x, y, width, height: side });
+            x += width + px(GAP);
+        }
         // Nothing opens beside nothing: an empty window has its own buttons.
-        if panes {
+        if adds {
             strip.actions.push((Button::Add, square(x)));
         }
         self.tabs = strip;
@@ -344,8 +341,7 @@ impl Bar {
     /// that it is one and that nothing of it is saved; or less of that,
     /// where there is less room.
     fn temp_words(&self) -> Vec<String> {
-        let front = self.selection().and_then(|id| self.workspace_id(id));
-        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.temp && Some(ws.id.as_str()) == front) else { return Vec::new() };
+        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.temp && self.shows(&ws.id)) else { return Vec::new() };
         vec![format!("{} · Temp · not saved", ws.name), "Temp · not saved".to_owned()]
     }
 
@@ -364,9 +360,21 @@ impl Bar {
     /// Whether a tab is of what the card shows.
     fn tab_in_front(&self, tab: &Tab) -> bool {
         match tab {
-            Tab::Panes(ids) => !self.file_replaces_terminal() && self.selection().is_some_and(|id| ids.contains(&id)),
+            Tab::Panes(ids) => self.new_work.is_none() && !self.file_replaces_terminal() && self.selection().is_some_and(|id| ids.contains(&id)),
             Tab::File(key) => self.document(*key).is_some_and(|document| document.active),
         }
+    }
+
+    /// The tab of the page new work is written on: a press on it gives its
+    /// words the keys.
+    pub(super) fn new_work_tab(&self) -> Option<Rect> {
+        self.tabs.new
+    }
+
+    /// Whether that page is what the card shows, with nothing of its
+    /// project before it.
+    fn new_work_in_front(&self) -> bool {
+        self.new_work.as_ref().is_some_and(|page| !page.behind)
     }
 
     fn item_at(&self, x: f64, y: f64) -> Option<&Item> {
@@ -545,11 +553,16 @@ impl Bar {
             marks.push(filled(Rect { y: bounds.y + bounds.height - line, height: line, ..bounds }, 0., self.scale, c.rule));
         }
         if let Some(r) = self.tabs.new {
+            let front = self.new_work_in_front();
+            let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
             let mut p = Paint { marks, scale: self.scale };
-            p.fill(r, 8., c.tab);
-            p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, Icon::Pencil, 14., c.label);
+            if front || over {
+                p.fill(r, 8., if front { c.tab } else { c.hover });
+            }
+            let ink = if front || over { c.label } else { c.secondary };
+            p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, Icon::Pencil, 14., ink);
             let x = r.x + p.px(32.);
-            p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, NEW, Style::Tab, Align::Start, c.label);
+            p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, NEW, Style::Tab, Align::Start, ink);
         }
         let pointed = self.pointer.and_then(|(x, y)| self.item_at(x, y)).map(|item| item.rect);
         for item in &self.tabs.items {
@@ -636,7 +649,8 @@ impl Bar {
             let _ = writeln!(out, "temp-note strip {r} {said}");
         }
         if let Some(r) = self.tabs.new {
-            let _ = writeln!(out, "tab-new page {r} front {NEW}");
+            let front = if self.new_work_in_front() { "front" } else { "back" };
+            let _ = writeln!(out, "tab-new page {r} {front} {NEW}");
         }
         for item in &self.tabs.items {
             let Tab::Panes(ids) = &item.tab else { continue };

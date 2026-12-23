@@ -175,7 +175,7 @@ impl Viewer {
         // On a fresh profile the project list can arrive after the user
         // entered Settings or opened a picker. Let the first shell finish
         // behind that screen without taking its text, shortcuts or IME.
-        if self.blocking_dialog() {
+        if self.blocking_dialog() || self.starting.writing() {
             return false;
         }
         self.project_actions.opening.is_some()
@@ -435,7 +435,7 @@ impl Viewer {
     /// says it, leaving an opening under way as it is; behind Settings or
     /// another card that place is hidden, and a notice over all says it.
     pub(in super::super) fn tell_failure(&mut self, view: View, message: &str) {
-        if self.blocking_dialog() {
+        if self.blocking_dialog() || self.starting.writing() {
             return self.toast_failed(view, message);
         }
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());

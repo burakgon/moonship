@@ -168,7 +168,7 @@ impl Viewer {
     /// panel, no card or page in front, no document but one beside it that
     /// left them there, no search over it.
     pub(super) fn pane_has_keys(&self) -> bool {
-        let covered = self.tool_in_front() || self.middle_open();
+        let covered = self.starting.writing() || self.tool_in_front() || self.middle_open();
         let document = self.has_dialog() && !self.for_terminal(&Event::Key(native::Key::default()));
         !self.panel_has_keys()
             && !covered
@@ -177,7 +177,7 @@ impl Viewer {
     }
 
     pub(super) fn shipping_input(&mut self, view: View, event: &Event) -> bool {
-        if self.tool_in_front() || self.pressed.is_some() || self.held.is_some() {
+        if self.card_in_front() || self.pressed.is_some() || self.held.is_some() {
             return false;
         }
         // A command passes the message by, whether it comes from a menu or

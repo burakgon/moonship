@@ -42,7 +42,8 @@ impl Bar {
     /// The page in front that is a tab of its own, or zoomed: it has no line
     /// of its own over it, so that its menu is in the strip.
     pub(super) fn page_alone(&self) -> Option<u32> {
-        self.browsers.selection().filter(|&key| (self.browsers.host(key).is_none() || self.zoomed_page() == Some(key)) && !self.file_replaces_terminal())
+        let shows = |key: u32| self.browsers.host(key).is_none() || self.zoomed_page() == Some(key);
+        self.browsers.selection().filter(|&key| shows(key) && self.new_work.is_none() && !self.file_replaces_terminal())
     }
 
     /// The room a page's marks take on its tab, with the gap before them.

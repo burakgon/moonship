@@ -1498,10 +1498,6 @@ impl Bar {
     /// a Helper stands for itself; its workspace's does for everything else
     /// there, as a page or a shell, and a folded project's for all of it.
     pub(super) fn in_front(&self, kind: Kind) -> bool {
-        // The page new work is written on is in front of them all.
-        if self.new_work {
-            return false;
-        }
         if matches!(kind, Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
             return false;
         }
@@ -1509,17 +1505,31 @@ impl Bar {
         if group.name != self.list.active {
             return false;
         }
-        let Some(focus) = self.selection() else { return false };
-        let shown = self.workspace_id(focus);
+        // The page new work is written on lights the row it is of, and none
+        // of an agent there.
+        let focus = self.selection().filter(|_| self.new_work.is_none());
         match kind {
-            Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| helper.terminal == focus),
-            Kind::Agent(_, _, at) => entry.agents.get(at).is_some_and(|agent| agent.terminal == focus),
+            Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| focus == Some(helper.terminal)),
+            Kind::Agent(_, _, at) => entry.agents.get(at).is_some_and(|agent| focus == Some(agent.terminal)),
             Kind::Project(_, first) if self.list.away(&group.name, &entry.root) => {
-                group.block(first).iter().any(|entry| shown == Some(entry.workspace.as_str()))
+                group.block(first).iter().any(|entry| self.shows(&entry.workspace))
             }
             Kind::Project(..) if !entry.own => false,
-            _ => !entry.has_row(focus) && shown == Some(entry.workspace.as_str()),
+            _ => !focus.is_some_and(|focus| entry.has_row(focus)) && self.shows(&entry.workspace),
         }
+    }
+
+    /// Whether what is in front is in a row's workspace, whichever row of it
+    /// is lit: not one of its Helpers, which has a row of its own.
+    fn holds_front(&self, entry: &Entry) -> bool {
+        let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
+        self.shows(&entry.workspace) && (self.new_work.is_some() || self.selection().is_some_and(|id| !helps(id)))
+    }
+
+    /// Whether "New Work" itself is lit: its page is in front, and of no
+    /// project yet.
+    fn new_work_lit(&self) -> bool {
+        self.new_work.as_ref().is_some_and(|page| page.of.is_none())
     }
 
     pub(super) fn place_at(&self, x: f64, y: f64) -> Option<&Place> {
@@ -2123,7 +2133,7 @@ impl Bar {
             if self.chosen_marks(r, &action, over, theme, &mut p) {
                 continue;
             }
-            if action == Action::New && self.new_work {
+            if action == Action::New && self.new_work_lit() {
                 p.fill(r, 9., c.focus);
             } else if over {
                 p.fill(r, if r.width == r.height { 8. } else { 9. }, c.hover);
@@ -2223,7 +2233,7 @@ impl Bar {
                 _ => continue,
             };
             let _ = writeln!(out, "button {name} {rect} {text}");
-            if action == Action::New && self.new_work {
+            if action == Action::New && self.new_work_lit() {
                 let _ = writeln!(out, "new-workspace-lit sidebar {rect}");
             }
         }
@@ -2267,9 +2277,7 @@ impl Bar {
                     }
                     // In front is the workspace of what the Main area shows,
                     // whichever row of it is lit.
-                    let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
-                    let shows = !self.new_work && self.selection().is_some_and(|id| !helps(id) && self.workspace_id(id) == Some(entry.workspace.as_str()));
-                    let front = if group.name == self.list.active && shows { "front" } else { "back" };
+                    let front = if group.name == self.list.active && self.holds_front(entry) { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
                     let held = self.held_in(&entry.workspace);

@@ -21,6 +21,7 @@ mod projects;
 mod shipping;
 mod starting;
 mod given;
+mod new_work;
 mod dropping;
 mod failure_bar;
 mod find_card;
@@ -1457,6 +1458,7 @@ impl Handler for Viewer {
         self.temp_sees(view, &event);
         self.shifted = matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseKind::Down | MouseKind::Up) && m.modifiers & modifiers::SHIFT != 0);
         self.handle(view, event);
+        self.tell_page(view);
         self.settle_pages(view);
         self.tend_closing(view);
         if release {
@@ -1491,8 +1493,7 @@ impl Handler for Viewer {
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
             }
-            changed |= bar.show_new_work(self.starting.writing());
-            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.forms(&self.connection, bar, id)));
+            let form = bar.selection().and_then(|id| self.talks.forms(&self.connection, bar, id));
             changed |= bar.show_form(form);
             if changed {
                 view.request_frame();
@@ -1516,7 +1517,7 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
-        let covered = self.tool_in_front() || self.middle_open() || self.files.is_some() || self.changes.is_some();
+        let covered = self.starting.writing() || self.tool_in_front() || self.middle_open() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
             let behind = bar.peeking() || bar.panel_over().is_some();
             bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());
@@ -2050,7 +2051,7 @@ impl Viewer {
                 return;
             }
         }
-        if self.failure_bar_input(view, &event) {
+        if self.ends_at_page(view, &event) || self.failure_bar_input(view, &event) {
             return;
         }
         if !matches!(event, Event::Key(_)) && self.chat_input(view, &event) {
@@ -2490,6 +2491,7 @@ impl Viewer {
                 // A neutral press makes the parent key, but has no pane
                 // action of its own. Give its visible Terminal the keyboard.
                 if mouse.kind == MouseKind::Down
+                    && !self.starting.writing()
                     && matches!(target, None | Some(Pressed::BrowserDivider(_) | Pressed::Divider(_) | Pressed::Chrome | Pressed::Edge { .. }))
                     && let Some(bar) = &self.bar
                     && let Some(host) = bar.browsers.selection().and_then(|key| bar.browsers.host(key))
@@ -2521,7 +2523,7 @@ impl Viewer {
                                 for request in requests {
                                     let _ = self.requests.send((request, None));
                                 }
-                                if let Some(id) = selection {
+                                if let Some(id) = selection.filter(|_| !self.starting.writing()) {
                                     self.look_at(view, id);
                                 }
                             }
@@ -2530,7 +2532,9 @@ impl Viewer {
                         MouseKind::Up if mouse.clicks == 2 => self.start_rename(view, Named::Tab(id)),
                         MouseKind::Up => {
                             // A pull request in front goes behind its tab,
-                            // with what was written in it (0.31).
+                            // with what was written in it (0.31), and the
+                            // page new work is written on goes with its own.
+                            self.page_gives_way(view);
                             self.park_pull();
                             self.look_at(view, id);
                         }
@@ -3126,6 +3130,8 @@ impl Viewer {
                 Some(Pressed::Tab { id, at: (x, y), dragged: false, whole })
             }
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
+            // The Terminals are behind the page new work is written on.
+            Some(_) if self.starting.writing() => None,
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
             Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Tab { id, at: (x, y), dragged: false, whole: false }),
             Some(_) => self
@@ -3367,7 +3373,8 @@ impl Viewer {
     /// The same, as a chat or in a Terminal.
     fn open_agent_as(&mut self, view: View, agent: agents::Agent, chat: Option<bool>) {
         let Some(bar) = &self.bar else { return };
-        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        let workspace = bar.tabs_go_to().cloned();
+        self.page_gives_way(view);
         self.open_agent_in(view, workspace, agent, chat);
     }
 
@@ -3411,10 +3418,11 @@ impl Viewer {
     /// up.
     pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str)) {
         let Some(bar) = &self.bar else { return };
-        let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
+        let workspace = workspace.or_else(|| bar.tabs_go_to().cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
         let argv = super::new_tab::start_words(profile, chat, model, effort);
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
+        self.page_gives_way(view);
         self.set_aside();
         let answer = self.begin_opening(view, profile.title.clone(), false);
         self.opening_for(&request);
@@ -3901,6 +3909,9 @@ impl Viewer {
         if !ready && !waiting {
             return;
         }
+        // Nor is anything of the Terminals drawn behind the page new work is
+        // written on.
+        let hidden = waiting || self.starting.writing();
         let Some(drawable) = view.next_drawable() else {
             view.request_frame();
             return;
@@ -3923,7 +3934,7 @@ impl Viewer {
             .panes
             .iter()
             .zip(&lives)
-            .take(if waiting { 0 } else { self.panes.len() })
+            .take(if hidden { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
                 let focused = i == self.focused && keys;
@@ -3951,7 +3962,7 @@ impl Viewer {
             bar.lit.set(lit);
             bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.tasks_page.is_some());
         }
-        self.tell_chat_lines(waiting);
+        self.tell_chat_lines(hidden);
         let page = self.review_area();
         let reads = !self.panel_has_keys();
         let behind = self.behind();
@@ -3969,7 +3980,7 @@ impl Viewer {
         self.fade_lost(&mut over);
         self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
-            if !waiting {
+            if !hidden {
                 let keys = self.key && keys;
                 if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)
@@ -3979,11 +3990,11 @@ impl Viewer {
             }
             over.extend(bar.over(&self.theme));
             framed = over.len();
-            if !waiting {
+            if !hidden {
                 self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
         }
-        if waiting && !self.connection.disconnected() && let Some(bar) = &self.bar {
+        if waiting && !self.starting.writing() && !self.connection.disconnected() && let Some(bar) = &self.bar {
             let main = bar.main_area();
             over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, size: Size::USUAL, x: main.x,
                 y: main.y + main.height / 2, width: main.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
@@ -3991,7 +4002,7 @@ impl Viewer {
         // The scroll bars out, over their Terminals, in their text's color,
         // as macOS's overlay ones: drawn on while they fade.
         let mut fading = false;
-        for (pane, live) in self.panes.iter().zip(&lives) {
+        for (pane, live) in self.panes.iter().zip(&lives).take(views.len()) {
             if let Some(thumb) = pane.thumb(live, started) {
                 let [r, g, b] = self.theme.foreground;
                 let alpha = (f64::from(SCROLLER_ALPHA) * thumb.opacity).round() as u8;
@@ -4003,11 +4014,13 @@ impl Viewer {
             view.request_frame();
         }
         self.draw_voice(&mut over);
-        // New Work, over the chats, has a microphone of its own.
-        if self.starting.writing() {
+        // The page new work is written on has a microphone of its own.
+        if self.writes() {
             super::voice::hide();
         }
-        self.draw_failure_bar(&mut over);
+        if !self.starting.writing() {
+            self.draw_failure_bar(&mut over);
+        }
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()
             && let Some(caret) = bar.draw(&says, self.card_lit(), (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)
@@ -4055,7 +4068,7 @@ impl Viewer {
         if !middle {
             self.draw_pull_page(view, &mut over, pull_files);
         }
-        if self.screen.is_none() {
+        if self.screen.is_none() && self.writes() {
             self.draw_new_work(view, &mut over);
         }
         // The list of a narrow window lies over these as over the Terminals.

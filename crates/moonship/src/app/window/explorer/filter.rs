@@ -259,7 +259,7 @@ impl Viewer {
             .source
             .as_ref()
             .filter(|s| s.current(&self.connection, bar));
-        if self.blocking_dialog()
+        if self.chrome_blocked()
             || source.is_none()
             || panel.is_none()
             || matches!(event, Event::Close | Event::Open(_))

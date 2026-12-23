@@ -24,6 +24,7 @@ impl Viewer {
     pub(super) fn remember_location(&mut self) {
         let document = self.active_document();
         if !self.pressing()
+            && !self.starting.writing()
             && !self.tool_in_front()
             && self.files.as_ref().is_none_or(|f| f.path().is_some())
             && let Some(terminal) = self.bar.as_ref().and_then(Bar::selection)
@@ -107,7 +108,7 @@ impl Viewer {
     /// a question, the page new work is written on. A file or a review is a
     /// place of its own.
     pub(super) fn tool_in_front(&self) -> bool {
-        self.starting.writing() || self.card_in_front()
+        self.writes() || self.card_in_front()
     }
 
     /// Whether a card or a question is over the window: the page new work
@@ -131,13 +132,19 @@ impl Viewer {
     }
 
     pub(super) fn has_dialog(&self) -> bool {
-        self.tool_in_front() || self.middle_open() || self.changes.is_some() || self.files.is_some()
+        self.starting.writing() || self.card_in_front() || self.middle_open() || self.changes.is_some() || self.files.is_some()
     }
 
-    /// Whether the list and the strip are out of reach: behind a card, or
-    /// while a document has something to be decided first.
+    /// Whether what a Terminal shows is out of reach: behind the page new
+    /// work is written on, or with the list and the strip.
     pub(super) fn blocking_dialog(&self) -> bool {
-        self.tool_in_front()
+        self.writes() || self.chrome_blocked()
+    }
+
+    /// Whether the list, the strip and the panel are out of reach: behind a
+    /// card, or while a document has something to be decided first.
+    pub(super) fn chrome_blocked(&self) -> bool {
+        self.card_in_front()
             || self.files.as_ref().is_some_and(|file| !file.can_switch())
             || self.changes.as_ref().is_some_and(|changes| !changes.can_switch())
     }
@@ -209,8 +216,7 @@ impl Viewer {
     /// The list, the strip's buttons and the choice between the panel's
     /// sides: before anything the card shows gets the event.
     pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
-        let blocked = if self.starting.writing() { self.card_in_front() } else { self.blocking_dialog() };
-        if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || blocked {
+        if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || self.chrome_blocked() {
             self.held = None;
             return false;
         }
@@ -296,7 +302,6 @@ impl Viewer {
             Button::OpenFolder => Command::OpenFolder,
             Button::Unzoom => Command::ZoomPane,
             Button::Section(panel) => return self.show_panel(view, panel),
-            Button::Form(chat) if self.starting.writing() => return self.new_work_form(view, chat),
             Button::Form(chat) => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::selection) {
                     self.show_form(view, id, chat);
@@ -389,10 +394,11 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The user wants the panel, or not. From then on no rule decides it.
+    /// The user wants the panel, or not. From then on no rule decides it,
+    /// but on the page new work is written on, which begins without it.
     pub(super) fn decide_panel(&mut self, open: bool) {
         if let Some(bar) = &mut self.bar
-            && bar.panel_open.replace(open) != Some(open)
+            && bar.open_panel(open)
             && !self.control
         {
             native::remember(PANEL_HIDDEN, !open);

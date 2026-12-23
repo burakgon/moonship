@@ -31,10 +31,10 @@ impl Bar {
         self.zoomed.as_ref().map(|&(id, _)| id)
     }
 
-    /// The Pane zoomed, and the line over it, unless a document stands over
-    /// both.
+    /// The Pane zoomed, and the line over it, unless a document or the page
+    /// new work is written on stands over both.
     pub(super) fn zoom_line(&self) -> Option<(u32, Rect)> {
-        Some((self.zoomed_pane().filter(|_| !self.file_replaces_terminal())?, self.zoom_line))
+        Some((self.zoomed_pane().filter(|_| self.new_work.is_none() && !self.file_replaces_terminal())?, self.zoom_line))
     }
 
     /// Ends the zoom once another is in front, or its split is another; and

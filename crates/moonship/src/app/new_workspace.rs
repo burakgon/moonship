@@ -648,6 +648,17 @@ impl NewWorkspace {
         self
     }
 
+    /// The row of the list the page is of: the work whose folder was chosen
+    /// on it, else its project's own folder. None while it has no project.
+    pub fn row(&self, bar: &Bar) -> Option<String> {
+        if let Place::Work(work) = &self.place {
+            return Some(work.id.clone());
+        }
+        let source = self.source.as_ref()?;
+        let main = bar.projects.main(&source.root).filter(|_| !source.temp);
+        Some(main.map_or(&source.id, |ws| &ws.id).clone())
+    }
+
     /// With the folder of a piece of work that is there already as the
     /// place this goes to.
     pub fn with_work(mut self, work: Work) -> Self {

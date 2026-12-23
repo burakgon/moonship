@@ -61,8 +61,14 @@ impl Bar {
     }
 
     pub fn file_dock(&self) -> Option<Rect> {
-        let share = self.documents.iter().find(|d| d.active)?.split?;
-        let area = self.main_area();
+        // Nothing stands beside the page new work is written on.
+        let share = self.documents.iter().find(|d| d.active && self.new_work.is_none())?.split?;
+        self.dock(self.main_area(), share)
+    }
+
+    /// Where a file with this share of an area stands in it, where there is
+    /// room for both.
+    pub(super) fn dock(&self, area: Rect, share: u16) -> Option<Rect> {
         if (area.width as f64) < 620. * self.scale || (area.height as f64) < 195. * self.scale || self.focus().is_none()
         {
             return None;
@@ -91,15 +97,15 @@ impl Bar {
         self.documents.iter().any(|d| d.active) && self.file_dock().is_none()
     }
 
-    /// The Panes that can be seen and pressed: none where a document stands
-    /// over them.
+    /// The Panes that can be seen and pressed: none where a document or the
+    /// page new work is written on stands over them.
     pub(super) fn panes_in_sight(&self) -> &[Shown] {
-        if self.file_replaces_terminal() { &[] } else { &self.shown }
+        if self.new_work.is_some() || self.file_replaces_terminal() { &[] } else { &self.shown }
     }
 
     /// The browser pages among them.
     pub(super) fn pages_in_sight(&self) -> &[Slot] {
-        if self.file_replaces_terminal() { &[] } else { &self.browsers.slots }
+        if self.new_work.is_some() || self.file_replaces_terminal() { &[] } else { &self.browsers.slots }
     }
 
     pub fn open_documents(&self) -> &[Document] {

@@ -1,6 +1,6 @@
-//! From "New workspace" to its first Terminal: the page in the Main area
-//! new work is written on, the folder a new project is in, and those that
-//! are being made while the user goes on.
+//! From "New Work" to its first Terminal: the page in the Main area new
+//! work is written on, the folder a new project is in, and those that are
+//! being made while the user goes on.
 use super::*;
 use crate::app::{
     folders::{self, Folders},
@@ -83,12 +83,6 @@ impl Starting {
         self.folders.is_some()
     }
 
-    /// How what the page starts opens, where its agent can be both: what
-    /// the strip's control shows. None while there is no page.
-    pub(super) fn form(&self) -> Option<Option<bool>> {
-        self.card.as_ref().map(NewWorkspace::form_shown)
-    }
-
     pub(super) fn card(&self) -> Option<&NewWorkspace> {
         self.card.as_ref()
     }
@@ -96,6 +90,13 @@ impl Starting {
     /// The page, for talking to write on (voice, 0.29).
     pub(super) fn card_mut(&mut self) -> Option<&mut NewWorkspace> {
         self.card.as_mut()
+    }
+
+    /// The keys go to the page's words again.
+    pub(super) fn write_again(&mut self) {
+        if let Some(card) = &mut self.card {
+            card.write_again();
+        }
     }
 
     /// Keeps what the page says, as typing does.
@@ -163,12 +164,10 @@ impl Viewer {
     /// The page for the project in front, or the one used last. Where it
     /// is there, the keys go to its words again.
     pub(super) fn new_selected_workspace(&mut self, view: View) {
-        let Some(bar) = &self.bar else { return };
-        if let Some(card) = &mut self.starting.card {
-            card.write_again();
-            view.request_frame();
-            return;
+        if self.starting.writing() {
+            return self.write_on(view);
         }
+        let Some(bar) = &self.bar else { return };
         if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
             self.compose(view, Some(source), false);
         } else if bar.projects.ready {
@@ -251,11 +250,32 @@ impl Viewer {
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;
+        self.lay_page(view);
         view.request_frame();
     }
 
+    /// The page comes over what is in front, which waits under it, and has
+    /// the keys.
+    fn lay_page(&mut self, view: View) {
+        self.set_aside();
+        self.editors.lay_page();
+        self.shipping.let_go();
+        self.explorer.focused = false;
+        self.tell_page(view);
+    }
+
+    /// The page is not there any more: what was in front of it waits in its
+    /// tab, and what was under it is there again.
+    fn lift_page(&mut self, view: View) {
+        self.park_editor();
+        self.editors.lift_page();
+        self.shipping.let_go();
+        self.explorer.focused = false;
+        self.tell_page(view);
+    }
+
     /// Puts the card away. What is on it is there again the next time.
-    fn put_card_away(&mut self, view: View) {
+    pub(super) fn put_card_away(&mut self, view: View) {
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
@@ -271,6 +291,7 @@ impl Viewer {
             if let Some((draft, files, chosen)) = self.starting.aside.take() {
                 (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
             }
+            self.lift_page(view);
         }
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
@@ -368,7 +389,7 @@ impl Viewer {
     /// Where the page is, and how large: the Main area of the window.
     fn page_room(&self) -> Option<Room> {
         let bar = self.bar.as_ref()?;
-        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale, keys: self.agent_picker.is_none() })
+        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale, keys: self.agent_picker.is_none() && !self.panel_has_keys() })
     }
 
     /// Whether a point is on the page rather than on what lies beside it or
@@ -386,15 +407,16 @@ impl Viewer {
         }
     }
 
-    /// The control in the strip: how what the page starts opens.
-    pub(super) fn new_work_form(&mut self, view: View, chat: bool) {
+    /// Chat | Terminal on the page: how what it starts opens.
+    fn new_work_form(&mut self, view: View, chat: bool) {
         self.change_card(view, Change::Form(chat));
         view.request_frame();
     }
 
     /// The page, or the folders over it, get every event that is for what
     /// is in front; the Sidebar, the strip and the panel stay in reach
-    /// beside the page.
+    /// beside the page, and what of its project stands in front of it has
+    /// its own.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
         let taken = self.starting_event(view, event);
         self.starting.keep_words();
@@ -435,6 +457,24 @@ impl Viewer {
             self.put_card_away(view);
             return false;
         }
+        let over = self.starting.choosing();
+        if !over && !self.writes() {
+            return self.before_page(view, event);
+        }
+        // The panel beside the page has its own, and what the list and the
+        // panel over a narrow window have of Esc comes before the page's.
+        if !over && self.for_panel(event) {
+            return false;
+        }
+        if let Event::Key(key) = event
+            && !over
+            && key.kind == Some(KeyKind::Down)
+            && key.code == ESCAPE
+            && !key.composing
+            && self.bar.as_ref().is_some_and(|bar| bar.peeking() || bar.panel_over().is_some())
+        {
+            return self.let_go(view);
+        }
         let (size, scale) = (self.size, self.glyphs.scale);
         match event {
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Picture(_) | Event::Text(_) | Event::Drop { .. } | Event::Marked { .. } | Event::Scroll(_)
@@ -463,9 +503,8 @@ impl Viewer {
                     Some(Command::CloseTerminal) => {}
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
-                    // Beside the page the Sidebar and the panel come and go.
-                    Some(Command::ToggleSidebar | Command::ToggleInspector) if self.starting.folders.is_none() => return false,
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(command) if !over && let Some(done) = self.page_command(view, command) => return done,
                     Some(_) => {
                         self.starting.folders = None;
                         self.put_card_away(view);
@@ -523,10 +562,14 @@ impl Viewer {
                 {
                     card.input(view, &Event::Left, bar, room);
                 }
-                // The window's edges beside the page are dragged, and it is
-                // moved by its top, as with a workspace in front.
-                return self.chrome_input(view, event) || !matches!(self.target(mouse.x, mouse.y), Some(Pressed::Edge { .. } | Pressed::Chrome));
+                // The project's tabs are pressed and moved, the window's
+                // edges dragged, and it is moved by its top, as with a
+                // Terminal in front.
+                return self.chrome_input(view, event);
             }
+            return false;
+        }
+        if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) && self.page_takes_keys(view, event) {
             return true;
         }
         if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Moved) {
@@ -660,6 +703,7 @@ impl Viewer {
             return;
         }
         let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
+        self.lift_page(view);
         let mut order = card.order();
         // As a chat where the card says so and the computer can; a profile
         // in Moonship's words.
@@ -671,6 +715,7 @@ impl Viewer {
             let mut card = card;
             card.refused(super::finding::gone(&order.profile));
             self.starting.card = Some(card);
+            self.lay_page(view);
             view.request_frame();
             return;
         }
@@ -783,6 +828,7 @@ impl Viewer {
         }
         let kept = self.starting.aside.is_some().then(|| (KEPT_ASIDE.to_owned(), false));
         self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says).with_kept_note(kept));
+        self.lay_page(view);
         view.request_frame();
     }
 
@@ -981,7 +1027,7 @@ impl Viewer {
 
     pub(super) fn describe_starting(&self) -> String {
         let (size, scale) = (self.size, self.glyphs.scale);
-        let page = match (&self.bar, self.starting.card.as_ref().filter(|_| self.screen.is_none()), self.page_room()) {
+        let page = match (&self.bar, self.starting.card.as_ref().filter(|_| self.screen.is_none() && self.writes()), self.page_room()) {
             (Some(bar), Some(card), Some(room)) => card.describe(bar, room),
             _ => String::new(),
         };

@@ -32,7 +32,7 @@ pub(super) fn gives_way(event: &Event) -> bool {
 impl Viewer {
     /// The card of the Pane keys go to, laid out, if it has one.
     pub(super) fn find_bar(&self) -> Option<FindBar> {
-        let pane = self.panes.get(self.focused)?;
+        let pane = self.panes.get(self.focused).filter(|_| !self.starting.writing())?;
         let says = pane.says()?;
         Some(FindBar::new(self.card_area(pane), pane.card_low(), &says, self.glyphs.scale))
     }

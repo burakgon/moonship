@@ -18,6 +18,8 @@ pub(super) struct Editors {
     menu: Vec<u64>,
     resize: Option<(f64, i32)>,
     behind: Option<Behind>,
+    /// What was behind as the page new work is written on came over it.
+    under: Option<Behind>,
 }
 
 /// The document a tool or a command took the keyboard from.
@@ -52,6 +54,19 @@ impl Editors {
         {
             review.shelve();
         }
+    }
+
+    /// The page new work is written on comes over the Terminals: what was
+    /// set aside for it stays under it, apart from what is set aside while
+    /// it is there.
+    pub fn lay_page(&mut self) {
+        self.under = self.behind.take();
+    }
+
+    /// The page goes: what is under it is there again.
+    pub fn lift_page(&mut self) {
+        let under = self.under.take();
+        self.set_behind(under);
     }
 
     /// The notes of these reviews changed in the store: they read it again.
@@ -196,7 +211,6 @@ impl Viewer {
         {
             Vec::new()
         } else {
-            let folder = bar.focus().and_then(|id| bar.works_in(id));
             let workspace = bar.workspace_in_front().map(|ws| ws.id.as_str());
             let in_front = self.changes.is_some() || self.files.as_ref().is_some_and(|f| f.path().is_some());
             let behind = self.editors.behind.filter(|_| !in_front).map(|b| b.key);
@@ -204,7 +218,7 @@ impl Viewer {
                 .editors
                 .parked
                 .iter()
-                .filter(|f| f.connection.same(&self.connection) && Some(f.folder.as_str()) == folder)
+                .filter(|f| f.connection.same(&self.connection) && bar.has_file(f.id, &f.folder))
                 .filter_map(|f| entry(f, Some(f.tab) == behind))
                 .collect::<Vec<_>>();
             entries.extend(self.files.as_ref().and_then(|f| entry(f, true)));
@@ -326,7 +340,8 @@ impl Viewer {
     /// The document in front has closed. The one before it at this
     /// Terminal comes back, if it was not the Terminal itself.
     pub(super) fn document_closed(&mut self, closed: u64) {
-        let here = self.bar.as_ref().and_then(Bar::selection);
+        // In front of the page new work is written on, the page is.
+        let here = self.bar.as_ref().and_then(Bar::selection).filter(|_| !self.starting.writing());
         let before = self
             .trail
             .recent(|s| Some(s.terminal) == here && s.document != Some(closed))
@@ -339,7 +354,7 @@ impl Viewer {
     /// press or new terminal is still to be settled.
     pub(super) fn return_to_document(&mut self, view: View) {
         if self.editors.behind.is_none()
-            || self.tool_in_front()
+            || self.card_in_front()
             || self.pressing()
             || self.opening()
             || self.files.as_ref().is_some_and(|f| f.path().is_none())
@@ -437,9 +452,7 @@ impl Viewer {
             return;
         };
         let file = &self.editors.parked[index];
-        if !file.connection.same(&self.connection)
-            || bar.focus().and_then(|t| bar.works_in(t)) != Some(file.folder.as_str())
-        {
+        if !file.connection.same(&self.connection) || !bar.has_file(file.id, &file.folder) {
             return;
         }
         let mut next = self.editors.parked.remove(index).unwrap();
@@ -614,7 +627,7 @@ impl Viewer {
             }
             return true;
         }
-        if self.blocking_dialog() {
+        if self.chrome_blocked() {
             self.editors.pressed = None;
             return false;
         }

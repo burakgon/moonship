@@ -1212,7 +1212,7 @@ impl Viewer {
                 self.explorer.pressed = None;
             }
         }
-        if self.tool_in_front()
+        if self.card_in_front()
             || self.files.as_ref().is_some_and(|file| !file.alongside_tree())
             || self.changes.as_ref().is_some_and(|changes| !changes.can_switch())
             || self.pressed.is_some()

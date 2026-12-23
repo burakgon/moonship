@@ -72,6 +72,15 @@ impl Bar {
     }
 
     pub(super) fn panel_beside(&self) -> Option<Rect> {
+        match self.new_work {
+            Some(_) => (self.page_panel && self.panel_fits()).then(|| self.panel_column(self.panel_room())),
+            None => self.panel_beside_work(),
+        }
+    }
+
+    /// The panel beside the Terminals. The page new work is written on
+    /// begins without it, and has it open or closed for itself.
+    pub(super) fn panel_beside_work(&self) -> Option<Rect> {
         let panel = self.panel_column(self.panel_room());
         let open = self.panel_open.unwrap_or_else(|| {
             let left = self.panel_room() + self.px(CARD) - panel.width;
@@ -103,9 +112,24 @@ impl Bar {
         std::mem::replace(&mut self.panel_peeking, peeking) != peeking
     }
 
-    /// The workspace the panel is about: that of the Terminal keys go to.
+    /// Opens the panel or closes it, as the user wants it from now on: for
+    /// as long as the page new work is written on shows where that is in
+    /// front. Whether that is something to remember.
+    pub fn open_panel(&mut self, open: bool) -> bool {
+        if self.new_work.is_some() {
+            self.page_panel = open;
+            return false;
+        }
+        self.panel_open.replace(open) != Some(open)
+    }
+
+    /// The workspace the panel is about: that of the Terminal keys go to,
+    /// or the one new work is written for.
     pub fn workspace_in_front(&self) -> Option<&Workspace> {
-        self.workspace_of(self.focus()?)
+        match &self.new_work {
+            Some(page) => self.projects.find(page.of.as_deref()?),
+            None => self.workspace_of(self.focus()?),
+        }
     }
 
     pub fn workspace_of(&self, id: u32) -> Option<&Workspace> {

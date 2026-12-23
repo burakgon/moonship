@@ -271,12 +271,13 @@ impl Viewer {
         // A profile whose plan is used up starts its fallback, and says so.
         let start = self.fall_back(&self.connection.clone(), start);
         let Some(bar) = &self.bar else { return };
-        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        let workspace = bar.tabs_go_to().cloned();
         let (_, folder, env) = self.connection.shell(&self.settings);
         let Some(request) = self.agent_request(workspace, start.argv, folder, env) else { return };
         let form = self.agent_picker.as_ref().and_then(AgentPicker::form_chosen);
         self.keep_open_as(view, form);
         self.close_agent_picker(view);
+        self.page_gives_way(view);
         self.set_aside();
         let answer = self.begin_opening(view, start.title, false);
         self.opening_for(&request);

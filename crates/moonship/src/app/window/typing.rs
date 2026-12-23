@@ -72,13 +72,13 @@ impl Viewer {
             // actions over it.
             return screen.typing() || self.page_typing();
         }
-        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.pulls_page.is_some() || self.tidying.asks_until() || self.page_typing() {
+        if self.starting.choosing() || self.writes() && !self.panel_has_keys() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.pulls_page.is_some() || self.tidying.asks_until() || self.page_typing() {
             return true;
         }
-        if !self.blocking_dialog() && self.explorer.searching() {
+        if !self.chrome_blocked() && self.explorer.searching() {
             return true;
         }
-        if self.writing_message() && !self.tool_in_front() {
+        if self.writing_message() && !self.card_in_front() {
             return true;
         }
         if self.pull_has_keys() {
@@ -117,12 +117,13 @@ impl Viewer {
         if self.notes.is_some() {
             return self.confirmation.is_none();
         }
-        if self.explorer.focused && self.panel_has_keys() && !self.tool_in_front() {
+        if self.explorer.focused && self.panel_has_keys() && !self.card_in_front() {
             return true;
         }
         match self.file_with_keys() {
             Some(file) => file.reading(),
-            None => !self.tool_in_front()
+            None => !self.starting.writing()
+                && !self.tool_in_front()
                 && self.changes.is_none()
                 && self.panes.get(self.focused).is_some_and(Pane::copying),
         }

@@ -281,9 +281,7 @@ impl Bar {
     pub(super) fn describe_temp(&self, place: &Place, out: &mut String) {
         let Some((group, entry)) = self.list.entry(place.kind) else { return };
         let rect = place.rect;
-        let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
-        let shows = !self.new_work && self.selection().is_some_and(|id| !helps(id) && self.workspace_id(id) == Some(entry.workspace.as_str()));
-        let front = if group.name == self.list.active && shows { "front" } else { "back" };
+        let front = if group.name == self.list.active && self.holds_front(entry) { "front" } else { "back" };
         let name = entry.name.replace(char::is_whitespace, "_");
         let _ = writeln!(out, "temp {}.{name} {rect} {front} {} | {}", group.name, entry.terminal.unwrap_or(0), entry.folder);
         let _ = writeln!(out, "temp-end {}.{name} {rect} {} {}", group.name, entry.tabs, if entry.age.is_empty() { "-" } else { &entry.age });
