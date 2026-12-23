@@ -52,6 +52,10 @@ pub struct Told {
     pub reports: u64,
 }
 
+/// How long after the gate was shut the agent's screen shows what was typed
+/// right before.
+pub const SEEN: Duration = Duration::from_millis(40);
+
 /// How often words that wait for the agent to be in front again try: what
 /// the Core read of the Terminal is read anew no sooner.
 pub const BEHIND: Duration = Duration::from_secs(1);
@@ -97,8 +101,8 @@ pub enum Wrote {
     Behind(String),
     /// The Terminal could not be written to.
     Not,
-    /// The Core is of before the gate, and shuts none ([`Watch::shut`]).
-    #[allow(dead_code)]
+    /// The agent has the Terminal in front, and the Core is of before the
+    /// gate: it shut none ([`Watch::shut`]).
     Older,
 }
 
@@ -131,7 +135,6 @@ pub struct Watch {
     pub terminal: u32,
     core: Option<UnixStream>,
     /// This connection has the Terminal's gate shut.
-    #[allow(dead_code)]
     shut: bool,
     /// How the Core is reached anew once its connection broke.
     reach: fn() -> Option<UnixStream>,
@@ -206,7 +209,7 @@ impl Watch {
         if heard.is_some() {
             self.away = None;
         } else {
-            self.core = None;
+            self.lose();
             self.away.get_or_insert(now);
         }
         // Asked again soon for a client the Core answers; else each time a
@@ -228,94 +231,135 @@ impl Watch {
         reason.starts_with("no terminal ")
     }
 
+    /// The connection to the Core broke: the gate it had shut is open.
+    fn lose(&mut self) {
+        (self.core, self.shut) = (None, false);
+    }
+
+    /// The process of the agent the Terminal tells of, where `there` holds of
+    /// what the Core tells right now.
+    fn agent(&mut self, there: impl Fn(&Told) -> bool) -> Result<i32, Wrote> {
+        if self.core.is_none() {
+            self.core = (self.reach)();
+        }
+        let core = self.core.as_mut().ok_or(Wrote::Not)?;
+        match ask(core, self.terminal) {
+            Ok(Ok(told)) if there(&told) => Ok(told.pid),
+            Ok(_) => {
+                self.away = None;
+                Err(Wrote::Elsewhere)
+            }
+            Err(_) => {
+                self.lose();
+                Err(Wrote::Not)
+            }
+        }
+    }
+
+    /// Asks the Core for `request`, which it refuses in the words of
+    /// [`Wrote`]. None where it is of before such a request.
+    fn told(&mut self, request: &Request) -> Option<Wrote> {
+        let Some(core) = self.core.as_mut() else { return Some(Wrote::Not) };
+        let answer = crate::cli::exchange(core, request);
+        if answer.is_ok() {
+            self.away = None;
+        }
+        Some(match answer {
+            Ok(Reply::Failed { reason }) if reason == "malformed request" => return None,
+            Ok(Reply::Failed { reason }) if reason.ends_with(crate::wire::BEHIND) => Wrote::Behind(reason),
+            Ok(Reply::Failed { reason }) if reason == crate::wire::ELSEWHERE => Wrote::Elsewhere,
+            Ok(Reply::Failed { reason }) => {
+                // The Core opened the gate by itself.
+                if reason == crate::wire::OPENED {
+                    self.shut = false;
+                }
+                Wrote::Not
+            }
+            Ok(_) => Wrote::Yes,
+            Err(_) => {
+                self.lose();
+                Wrote::Not
+            }
+        })
+    }
+
     /// Writes into the Terminal, as keys typed there, if `there` holds of
     /// what the Core tells of it right before, and only while the agent it
     /// tells of has the Terminal in front: the Core refuses words for an
     /// agent stopped with Ctrl-Z, or behind another program, which would
     /// land on a shell's command line, and says so.
     pub fn write(&mut self, bytes: &[u8], there: impl Fn(&Told) -> bool) -> Wrote {
-        if self.core.is_none() {
-            self.core = (self.reach)();
-        }
-        let Some(core) = self.core.as_mut() else { return Wrote::Not };
-        let pid = match ask(core, self.terminal) {
-            Ok(Ok(told)) if there(&told) => told.pid,
-            Ok(_) => {
-                self.away = None;
-                return Wrote::Elsewhere;
-            }
-            Err(_) => {
-                self.core = None;
-                return Wrote::Not;
-            }
+        let pid = match self.agent(there) {
+            Ok(pid) => pid,
+            Err(wrote) => return wrote,
         };
-        let written = crate::cli::exchange(core, &Request::WriteFor { id: self.terminal, pid, bytes: bytes.to_vec() });
+        let words = Request::WriteFor { id: self.terminal, pid, bytes: bytes.to_vec() };
+        let had = self.shut;
+        let wrote = self.told(&words);
+        // The gate it had shut opened by itself meanwhile: this goes in all
+        // the same, among what others type, as without a gate.
+        if had && !self.shut && self.core.is_some() {
+            let _ = self.told(&Request::Gate { id: self.terminal, pid, shut: false });
+            return self.told(&words).unwrap_or(Wrote::Not);
+        }
         // A Core of before 0.29 knows no such request: the follower, on the
         // same computer, reads the agent's own terminal, where it has one.
-        let written = match written {
-            Ok(Reply::Failed { reason }) if reason == "malformed request" => {
-                self.away = None;
-                let stopped = crate::sys::process(pid).is_some_and(|agent| agent.tty.is_some() && agent.foreground != agent.group);
-                if stopped {
-                    return Wrote::Behind(crate::wire::behind("The agent", self.terminal));
-                }
-                if bytes.is_empty() {
-                    return Wrote::Yes;
-                }
-                crate::cli::exchange(core, &Request::Write { id: self.terminal, bytes: bytes.to_vec() })
-            }
-            written => written,
-        };
-        if written.is_ok() {
+        wrote.unwrap_or_else(|| {
             self.away = None;
-        }
-        match written {
-            Ok(Reply::Failed { reason }) if reason.ends_with(crate::wire::BEHIND) => Wrote::Behind(reason),
-            Ok(Reply::Failed { reason }) if reason == crate::wire::ELSEWHERE => Wrote::Elsewhere,
-            Ok(Reply::Failed { .. }) => Wrote::Not,
-            Ok(_) => Wrote::Yes,
-            Err(_) => {
-                self.core = None;
-                Wrote::Not
+            let stopped = crate::sys::process(pid).is_some_and(|agent| agent.tty.is_some() && agent.foreground != agent.group);
+            if stopped {
+                return Wrote::Behind(crate::wire::behind("The agent", self.terminal));
             }
-        }
+            if bytes.is_empty() {
+                return Wrote::Yes;
+            }
+            self.told(&Request::Write { id: self.terminal, bytes: bytes.to_vec() }).unwrap_or(Wrote::Not)
+        })
     }
 
     /// Shuts the Terminal's gate, if `there` holds as for [`Watch::write`]:
     /// from now on what anyone else types there is kept in its order, and
-    /// passed on once the gate is open (`core::gate`). It says nothing of
-    /// what was typed right before, which the screen shows 40 ms later. The
-    /// Core opens it by itself a second and a half after what was written
-    /// last through it.
-    #[allow(dead_code)]
+    /// passed on once the gate is open (`core::gate`). What was typed right
+    /// before stands on the agent's screen [`SEEN`] later. The Core opens it
+    /// by itself a second and a half after what was written last through it.
     pub fn shut(&mut self, there: impl Fn(&Told) -> bool) -> Wrote {
-        self.gate(true, there)
+        let pid = match self.agent(&there) {
+            Ok(pid) => pid,
+            Err(wrote) => return wrote,
+        };
+        let wrote = self.told(&Request::Gate { id: self.terminal, pid, shut: true });
+        self.shut = wrote == Some(Wrote::Yes);
+        wrote.unwrap_or_else(|| match self.front(there) {
+            Wrote::Yes => Wrote::Older,
+            other => other,
+        })
     }
 
     /// Opens the gate again: what was kept goes on, in its order. Nothing to
     /// do where it is open.
-    #[allow(dead_code)]
     pub fn let_go(&mut self) {
         if std::mem::take(&mut self.shut) {
-            let _ = self.gate(false, |_| true);
+            let _ = self.told(&Request::Gate { id: self.terminal, pid: 0, shut: false });
         }
     }
 
     /// Writes while the gate is shut, as `write` does, and not at all once
     /// it is not: the Core opened it, or its connection was lost, and what
-    /// goes in now lands among the person's keys.
+    /// goes in now lands among what others type.
     #[allow(dead_code)]
     pub fn write_alone(&mut self, bytes: &[u8], there: impl Fn(&Told) -> bool) -> Wrote {
-        if !self.shut || self.core.is_none() {
-            self.shut = false;
+        if !self.shut {
             return Wrote::Not;
         }
-        self.write(bytes, there)
-    }
-
-    #[allow(dead_code)]
-    fn gate(&mut self, _shut: bool, _there: impl Fn(&Told) -> bool) -> Wrote {
-        Wrote::Older
+        let pid = match self.agent(there) {
+            Ok(pid) => pid,
+            Err(wrote) => return wrote,
+        };
+        let wrote = self.told(&Request::WriteFor { id: self.terminal, pid, bytes: bytes.to_vec() }).unwrap_or(Wrote::Older);
+        if !self.shut {
+            let _ = self.told(&Request::Gate { id: self.terminal, pid, shut: false });
+        }
+        wrote
     }
 
     /// Whether the agent of the Terminal's conversation has it in front
@@ -339,7 +383,7 @@ impl Watch {
             Ok(Reply::Failed { reason }) => Err(Unmet::Refused(reason)),
             Ok(_) => Err(Unmet::Refused("This Moonship cannot show a Helper's conversation.".into())),
             Err(_) => {
-                self.core = None;
+                self.lose();
                 Err(Unmet::Unanswered)
             }
         }
@@ -385,6 +429,13 @@ impl Watch {
             Some(since) if since + self.alone_for > self.served => since + self.alone_for,
             _ => self.served + SLOWEST,
         }
+    }
+
+    /// When what the Core did not do now is asked for again: in a moment
+    /// where it answers, as while the gate is another's still, else as
+    /// [`Watch::after`].
+    pub fn soon(&self, now: Instant) -> Instant {
+        if self.core.is_some() { now + SEEN } else { self.after(now) }
     }
 
     /// When a step that waits for what the Core tells looks again: at the

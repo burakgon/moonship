@@ -5,6 +5,7 @@
 
 mod agent_tab;
 mod conversations;
+mod gate;
 mod line_editor;
 mod projects;
 mod list;
@@ -333,6 +334,12 @@ struct Core {
     /// The processes that took a scheduled task's turn, each with when it
     /// started: what they start, no person did.
     runs: BTreeMap<Pid, u64>,
+    /// The Terminals into which only one connection's words go now, with
+    /// what others wrote there meanwhile.
+    gates: BTreeMap<u32, gate::Gate>,
+    /// The connections whose gate opened by itself, with its Terminal, until
+    /// they say that they know.
+    opened: BTreeSet<(RawFd, u32)>,
 }
 
 impl Core {
@@ -982,6 +989,8 @@ impl Core {
             list: list::List::default(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
+            gates: BTreeMap::new(),
+            opened: BTreeSet::new(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -1080,6 +1089,7 @@ impl Core {
                 let _ = self.kq.after(ev.ident, GRACE);
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
+            (sys::EVFILT_TIMER, _) if ev.ident >= gate::TIMER => self.gate_timer((ev.ident - gate::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
             (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
@@ -1224,18 +1234,10 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             // Words for an agent go in only while it has its Terminal in
-            // front: the pty's foreground group is read here, in the turn
-            // that hands the bytes on.
+            // front.
             Request::WriteFor { id, pid, bytes } => {
-                let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
-                    return Reply::Failed { reason: format!("no terminal {id}") };
-                };
-                let Some(conversation) = self.layout.conversation(id).filter(|conversation| conversation.pid == pid) else {
-                    return Reply::Failed { reason: wire::ELSEWHERE.into() };
-                };
-                let title = crate::conversations::title(conversation.agent);
-                if !agent_in_front(t.pid, pid, title) {
-                    return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
+                if let Err(reason) = self.agent_there(id, pid) {
+                    return Reply::Failed { reason };
                 }
                 // With nothing to write it writes nothing, and answers
                 // whether it would: a follower asks so before it judges the
@@ -1245,26 +1247,12 @@ impl Core {
                 }
                 self.respond(client, Request::Write { id, bytes })
             }
-            // As a Core of before the gate answers: what it is asked for then
-            // goes in as it did, or not at all, with words that say so.
-            Request::Gate { .. } => Reply::Failed { reason: "malformed request".into() },
+            Request::Gate { id, pid, shut } => self.gate(client, id, pid, shut),
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some() && !self.who_asks(client).person() {
                     return Reply::Failed { reason: crate::consult::BY_COMMAND.into() };
                 }
-                // However much is written, in messages the link carries.
-                for piece in bytes.chunks(link::PIECE) {
-                    self.send_keeper(&ToKeeper::Input { id, bytes: piece.to_vec() });
-                }
-                if let Some(t) = self.terminals.get_mut(&id) {
-                    t.written = Some(Instant::now());
-                    t.line_at = bytes.iter().any(|&b| b == b'\r' || b == b'\n').then_some(t.received);
-                }
-                if self.layout.infer_answered(id) {
-                    self.changed.insert(id);
-                    self.keep_layout();
-                }
-                Reply::Done
+                self.type_in(client, id, bytes)
             }
             Request::Scrollback { id, top } => match self.terminals.get(&id) {
                 Some(t) => {
@@ -1389,10 +1377,15 @@ impl Core {
             Request::Focused { id, focused } => match self.terminals.get(&id) {
                 Some(t) => {
                     let told = (!t.ended).then(|| t.screen.modes().focus(focused)).flatten();
-                    if let Some(bytes) = told {
-                        self.send_keeper(&ToKeeper::Input { id, bytes: bytes.to_vec() });
+                    match told {
+                        // In its turn among the keys.
+                        Some(bytes) if self.gates.contains_key(&id) => self.type_in(client, id, bytes.to_vec()),
+                        Some(bytes) => {
+                            self.send_keeper(&ToKeeper::Input { id, bytes: bytes.to_vec() });
+                            Reply::Done
+                        }
+                        None => Reply::Done,
                     }
-                    Reply::Done
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
@@ -1768,6 +1761,7 @@ impl Core {
         self.listening.retain(|_, client| *client != fd);
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
+        self.gate_left(fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
@@ -2402,6 +2396,7 @@ impl Core {
     fn output_ended(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
+        self.gates.remove(&id);
         self.helper_over(id);
         if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
         self.memory_changed = true;
@@ -2692,6 +2687,7 @@ impl Core {
         if self.handoff.is_some() {
             return Some(Reply::Failed { reason: "a handoff is already under way".into() });
         }
+        self.open_gates();
         // Both states are checked before either process commits: a version
         // that refused only one would leave a new Keeper with an old Core.
         let state = self.state(Some(requester)).encode();
@@ -2706,6 +2702,7 @@ impl Core {
     /// The Keeper runs the new version: the Core follows it there.
     fn follow_keeper(&mut self) {
         let Some(requester) = self.handoff.take() else { return };
+        self.leave_gates();
         self.finish_finds();
         for (fd, _) in std::mem::take(&mut self.inboxes) {
             self.send(fd, &Reply::Done);
@@ -2852,6 +2849,7 @@ impl Core {
 
     /// Asks the Keeper to hang up every Terminal, and leaves.
     fn stop(&mut self) {
+        self.open_gates();
         self.keeping.end();
         self.keeper.outbox.push(&ToKeeper::Shutdown.encode());
         // Last words are written patiently, but never for ever.

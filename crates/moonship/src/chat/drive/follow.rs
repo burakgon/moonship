@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, Wrote, not_sent, worked};
+use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -67,6 +67,9 @@ struct Out {
 enum Step {
     /// Held while the Terminal asks something.
     Waits,
+    /// The Terminal's gate is shut for it: what stands in the prompt is
+    /// looked at.
+    Looks,
     /// What was typed there is being put aside.
     Stashes,
     /// Pasted; Return once the prompt shows it.
@@ -454,7 +457,12 @@ impl Follow {
     /// The message being typed waits, as it stands, for Claude Code to have
     /// the Terminal in front again; its client is told why once.
     fn behind(&mut self, words: String, now: Instant) {
+        self.watch.let_go();
         let Some(out) = self.out.front_mut() else { return };
+        // Nothing of it was typed: the prompt is looked at anew then.
+        if out.step == Step::Looks {
+            out.step = Step::Waits;
+        }
         out.at = now + BEHIND;
         out.until = out.until.max(now + SHOWS);
         if out.behind.as_ref().is_none_or(|(told, _)| *told != words) {
@@ -510,7 +518,9 @@ impl Follow {
 
     /// The message being typed, a step on: put aside what the person typed
     /// there, paste, Return once the prompt shows it, then wait for the
-    /// transcript to have it.
+    /// transcript to have it. What the person types meanwhile waits behind
+    /// the Terminal's gate, and goes on once the prompt has let the message
+    /// go: among its words it would be sent with them.
     fn typing(&mut self, now: Instant) {
         let Some(out) = self.out.front() else { return };
         if now < out.at {
@@ -554,21 +564,23 @@ impl Follow {
         }
         // Stopped with Ctrl-Z, Claude Code leaves the shell's prompt in view,
         // and behind another program that one's screen: whether it has the
-        // Terminal in front is asked before the screen is judged, with
-        // nothing written, and a message not typed yet waits for it as one
-        // refused as it is typed does.
+        // Terminal in front is asked as the gate is shut, before the screen
+        // is judged, and a message not typed yet waits for it as one refused
+        // as it is typed does.
         if step == Step::Waits {
             let pid = self.told.pid;
-            match self.watch.front(|told| told.pid == pid) {
-                Wrote::Yes => {}
-                Wrote::Behind(_) => return self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
-                Wrote::Elsewhere => return self.fail(ELSEWHERE, now),
-                // The Core is out of reach for a moment: asked again.
-                Wrote::Not | Wrote::Older => {
-                    self.out[0].at = self.watch.after(worked(now, began));
-                    return;
+            match self.watch.shut(|told| told.pid == pid) {
+                Wrote::Yes | Wrote::Older => {
+                    let out = &mut self.out[0];
+                    (out.step, out.until, out.at) = (Step::Looks, now + SHOWS, worked(now, began) + SEEN);
                 }
+                Wrote::Behind(_) => self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
+                Wrote::Elsewhere => self.fail(ELSEWHERE, now),
+                // The Core is out of reach for a moment, or something else
+                // is typed there now: asked again.
+                Wrote::Not => self.out[0].at = self.watch.soon(worked(now, began)),
             }
+            return;
         }
         let Ok(screen) = self.screen() else {
             self.out[0].at = self.watch.after(worked(now, began));
@@ -588,13 +600,13 @@ impl Follow {
         let out = &self.out[0];
         let words = out.words.clone();
         let result = match step {
-            Step::Waits if !shown.draft.is_empty() => {
+            Step::Looks if !shown.draft.is_empty() => {
                 if shown.stashed {
                     return self.fail("There is unsent text in the Terminal's own prompt.", now);
                 }
                 self.write(b"\x13").map(|()| (Step::Stashes, now + SHOWS))
             }
-            Step::Waits | Step::Stashes if shown.draft.is_empty() => {
+            Step::Looks | Step::Stashes if shown.draft.is_empty() => {
                 // Pasted as a person pastes: nothing in it acts as a key.
                 let takes = if out.files.is_empty() { SHOWS } else { READS };
                 self.write(&modes.paste(&words)).map(|()| (Step::Pastes, now + takes))
@@ -670,6 +682,7 @@ impl Follow {
     }
 
     fn next_out(&mut self, now: Instant) {
+        self.watch.let_go();
         self.out.pop_front();
         if let Some(next) = self.out.front_mut() {
             next.at = now;
@@ -910,12 +923,11 @@ impl Driver for Follow {
     /// A message not typed yet at all goes back: none of its words, nor a
     /// Ctrl-S for what stood in the prompt, was written.
     fn withdraw(&mut self, id: &str) -> bool {
-        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && out.step == Step::Waits) else { return false };
-        self.out.remove(at);
-        if at == 0
-            && let Some(next) = self.out.front_mut()
-        {
-            next.at = Instant::now();
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks)) else { return false };
+        if at == 0 {
+            self.next_out(Instant::now());
+        } else {
+            self.out.remove(at);
         }
         true
     }

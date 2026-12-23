@@ -17,12 +17,10 @@
 //! `signed` as it hears that the program has done it.
 
 use super::open::{self, Refusal};
-use super::watch::{Told, Watch, Wrote};
+use super::watch::{SEEN, Told, Watch, Wrote};
 use std::time::{Duration, Instant};
 use vt::Screen;
 
-/// How long after the gate was shut the screen shows what was typed before.
-const DRAWN: Duration = Duration::from_millis(40);
 /// Between two tries where the prompt was not ready: the keys go on in it.
 const AGAIN: Duration = Duration::from_millis(70);
 /// How long it is tried.
@@ -135,7 +133,7 @@ impl Alone {
             return match watch.shut(there) {
                 Wrote::Yes => {
                     self.shut = true;
-                    self.at = Instant::now() + DRAWN;
+                    self.at = Instant::now() + SEEN;
                     Went::On
                 }
                 // The Core is away for a moment, as for an update.

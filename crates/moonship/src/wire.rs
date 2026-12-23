@@ -80,6 +80,11 @@ pub const BEHIND: &str = " is stopped or behind another program: bring it to the
 /// A `WriteFor` whose conversation is not the one the Terminal tells of.
 pub const ELSEWHERE: &str = "The Terminal shows something else now.";
 
+/// A write of the connection that had a Terminal's gate shut, which the Core
+/// opened by itself since (`Request::Gate`): it would land among what others
+/// type.
+pub const OPENED: &str = "The gate of the Terminal is open again.";
+
 /// Why words for `agent`, a title such as Claude Code, are not typed in
 /// Terminal `id`: it is stopped, as Ctrl-Z stops it, or another program has
 /// the Terminal in front.

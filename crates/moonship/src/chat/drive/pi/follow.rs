@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, Wrote, not_sent, worked};
+use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -27,6 +27,9 @@ const LANDS: Duration = Duration::from_secs(20);
 enum Step {
     /// Held while Pi asks something.
     Waits,
+    /// The Terminal's gate is shut for it: whether the prompt is empty is
+    /// looked at.
+    Looks,
     /// Pasted; Return once the prompt shows it.
     Pastes,
     /// Return pressed: sent once the prompt is empty again.
@@ -180,10 +183,7 @@ impl Follow {
                 item.remove("by");
                 // Sent, wherever it was on its way.
                 if self.out.front().is_some_and(|o| o.id == id) {
-                    self.out.pop_front();
-                    if let Some(next) = self.out.front_mut() {
-                        next.at = Instant::now();
-                    }
+                    self.next_out(Instant::now());
                 }
             }
             self.events.push(Event::Set(item));
@@ -267,7 +267,12 @@ impl Follow {
     /// `!` waits no longer than [`LINE_MOST`] from its asking, and says so
     /// only if it does not run.
     fn behind(&mut self, words: String, now: Instant) {
+        self.watch.let_go();
         let Some(out) = self.out.front_mut() else { return };
+        // Nothing of it was typed: the prompt is looked at anew then.
+        if out.step == Step::Looks {
+            out.step = Step::Waits;
+        }
         out.at = now + BEHIND;
         out.until = out.until.max(now + SHOWS);
         if out.behind.as_ref().is_some_and(|(told, _)| *told == words) {
@@ -288,7 +293,7 @@ impl Follow {
     fn too_late(&mut self, now: Instant) -> bool {
         let Some(out) = self.out.front() else { return false };
         let pasted = out.step == Step::Pastes;
-        let why = if out.id.is_empty() && now >= out.since + LINE_MOST && (out.step == Step::Waits || out.behind.is_some()) {
+        let why = if out.id.is_empty() && now >= out.since + LINE_MOST && (matches!(out.step, Step::Waits | Step::Looks) || out.behind.is_some()) {
             match (out.behind.is_some(), pasted) {
                 (true, true) => "Pi was not in front, and it stands unsent in Pi's prompt.",
                 (true, false) => "Pi was not in front.",
@@ -312,9 +317,8 @@ impl Follow {
     }
 
     /// When the one being typed is looked at again after waiting for the
-    /// Core: a line run with `!` no later than its five seconds.
-    fn again(&self, now: Instant) -> Instant {
-        let at = self.watch.after(now);
+    /// Core, at `at`: a line run with `!` no later than its five seconds.
+    fn again(&self, at: Instant, now: Instant) -> Instant {
         // Never a time gone by: past its five seconds a line that is typed
         // already goes on at its own pace.
         let bound = self.out.front().filter(|out| out.id.is_empty()).map(|out| out.since + LINE_MOST).filter(|bound| *bound > now);
@@ -343,6 +347,7 @@ impl Follow {
                 self.failed(out, why);
             }
         }
+        self.watch.let_go();
         self.over = true;
     }
 
@@ -373,12 +378,12 @@ impl Follow {
 
     fn next_out(&mut self, now: Instant) {
         self.out.pop_front();
-        if let Some(next) = self.out.front_mut() {
-            next.at = now;
-        }
+        self.next_at(now);
     }
 
-    /// The message being typed, a step on.
+    /// The message being typed, a step on. What the person types meanwhile
+    /// waits behind the Terminal's gate, and goes on once the prompt has let
+    /// the message go: among its words it would be sent with them.
     fn typing(&mut self, now: Instant) {
         let Some(out) = self.out.front() else { return };
         if now < out.at {
@@ -392,34 +397,40 @@ impl Follow {
         // Held while it asks: the answer is the person's. Looked at again
         // once the Core has told more.
         if step == Step::Waits && self.told.status == "blocked" {
-            self.out[0].at = self.again(now);
+            self.out[0].at = self.again(self.watch.after(now), now);
             return;
         }
         // Stopped with Ctrl-Z, or behind another program, Pi leaves another
-        // screen in view: whether it has the Terminal in front is asked
-        // before the screen is judged, with nothing written, and what is
-        // not typed yet waits for it as what is refused as it is typed does.
+        // screen in view: whether it has the Terminal in front is asked as
+        // the gate is shut, before the screen is judged, and what is not
+        // typed yet waits for it as what is refused as it is typed does.
         if step == Step::Waits {
             let pid = self.told.pid;
-            match self.watch.front(|told| told.pid == pid) {
-                Wrote::Yes => {}
-                Wrote::Behind(_) => return self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
+            match self.watch.shut(|told| told.pid == pid) {
+                Wrote::Yes | Wrote::Older => {
+                    let out = &mut self.out[0];
+                    (out.step, out.until, out.at) = (Step::Looks, now + SHOWS, worked(now, began) + SEEN);
+                }
+                Wrote::Behind(_) => self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
                 Wrote::Elsewhere => {
                     let out = self.out.pop_front();
                     if let Some(out) = out {
                         self.failed(out, ELSEWHERE);
                     }
-                    return self.next_at(now);
+                    self.next_at(now);
                 }
-                // The Core is out of reach for a moment: asked again.
-                Wrote::Not | Wrote::Older => {
-                    self.out[0].at = self.again(worked(now, began));
-                    return;
+                // The Core is out of reach for a moment, or something else
+                // is typed there now: asked again.
+                Wrote::Not => {
+                    let now = worked(now, began);
+                    self.out[0].at = self.again(self.watch.soon(now), now);
                 }
             }
+            return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.again(worked(now, began));
+            let now = worked(now, began);
+            self.out[0].at = self.again(self.watch.after(now), now);
             return;
         };
         let draft = editor(&screen);
@@ -437,7 +448,7 @@ impl Follow {
                     self.out[0].at = worked(now, began) + STEP;
                 }
             }
-            Step::Waits => {
+            Step::Waits | Step::Looks => {
                 let modes = screen.modes();
                 let Some(draft) = draft.filter(|_| modes.bracketed_paste) else {
                     // Brought back to the front, it draws its prompt and sets
@@ -506,7 +517,10 @@ impl Follow {
         }
     }
 
+    /// The one being typed is over: what the person typed meanwhile goes on,
+    /// and the next is typed.
     fn next_at(&mut self, now: Instant) {
+        self.watch.let_go();
         if let Some(next) = self.out.front_mut() {
             next.at = now;
         }
@@ -663,13 +677,11 @@ impl Driver for Follow {
     /// A message not typed yet at all goes back: none of its words was
     /// written.
     fn withdraw(&mut self, id: &str) -> bool {
-        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && out.step == Step::Waits) else { return false };
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks)) else { return false };
         self.out.remove(at);
         self.expected.retain(|(expected, _, _)| expected != id);
-        if at == 0
-            && let Some(next) = self.out.front_mut()
-        {
-            next.at = Instant::now();
+        if at == 0 {
+            self.next_at(Instant::now());
         }
         true
     }
