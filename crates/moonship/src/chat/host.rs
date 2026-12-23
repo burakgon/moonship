@@ -368,7 +368,9 @@ impl Host {
             // its thread asks, and the conversation to go on in while the
             // turn before still runs: it may end with nothing else to come.
             let later = self.late.as_ref().filter(|late| late.asks() || late.waits()).map(|_| Instant::now() + Duration::from_millis(250));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("soon", soon), ("later", later)];
+            // It wants to end, and stays for files.
+            let stays = self.driver.over() && self.taking.writes();
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("soon", soon), ("later", later)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -425,7 +427,9 @@ impl Host {
             self.late_there(now);
             self.forms(now);
             self.settle();
-            if self.yielded || self.driver.over() {
+            // Never while files are being taken back: they are put back as
+            // they were first, and whoever asked is told.
+            if (self.yielded || self.driver.over()) && !self.taking.writes() {
                 return Ok(());
             }
             self.idle = if passed && n == 0 && !self.stirred && turned.elapsed() < HELD_BACK { self.idle + 1 } else { 0 };

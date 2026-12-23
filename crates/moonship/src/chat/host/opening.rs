@@ -13,9 +13,9 @@ use super::files::{Kept, Over};
 use super::takeback::{Later, Pending};
 use super::*;
 use crate::chat::checkpoint::Restored;
-use crate::chat::drive::Event;
 use crate::chat::drive::open::{self, Open, Refusal};
-use crate::chat::talk::{Back, Files};
+use crate::chat::drive::{ELSEWHERE, Event};
+use crate::chat::talk::{Back, Files, STAYED};
 use crate::chat::went::{self, Found, Went};
 
 /// How much longer it is waited for than the driver's own limit: that says
@@ -53,6 +53,8 @@ pub(super) struct Opens {
     /// The Terminal shows another conversation, at nobody's word here: what
     /// is kept of that one is looked for.
     look: bool,
+    /// It came to while files were taken back for the one before it.
+    elsewhere: bool,
 }
 
 impl Opens {
@@ -101,7 +103,7 @@ impl Host {
             }
         };
         self.driver.may_open(&before(&back))?;
-        let from = self.driver.conversation().ok_or(crate::chat::drive::ELSEWHERE)?;
+        let from = self.driver.conversation().ok_or(ELSEWHERE)?;
         let last = self.opens.went.clone().map(|went| Box::new(Went { first: None, ..went }));
         let went = Went { from: from.clone(), to: None, message: back.message.clone(), previous: back.previous.clone(), files: None, first: last };
         let agent = self.agent().0;
@@ -163,14 +165,25 @@ impl Host {
         self.talk.apply(Event::State(J::obj().with("going", going)), self.driver.as_mut());
     }
 
+    /// Whether the Terminal no longer shows the conversation that files were
+    /// taken back for, or a chat begins there.
+    fn elsewhere(&self) -> bool {
+        self.opens.elsewhere || self.yielded || self.driver.over()
+    }
+
     /// Asks the agent's program for it, the files done: over with `opened`.
+    /// It is asked nothing once it shows another one.
     pub(super) fn open_there(&mut self, fd: RawFd, key: &str, what: What) {
         let open = match &what {
             What::Back(back, _) => before(back),
             What::Undo(_) => Open::Again { session: self.opens.went.as_ref().map(|went| went.from.clone()).unwrap_or_default() },
             What::New => Open::New,
         };
-        self.opens.asked = Some(Asked { fd, key: key.to_owned(), what, until: Instant::now() + open::MOST + LONGER });
+        let asked = Asked { fd, key: key.to_owned(), what, until: Instant::now() + open::MOST + LONGER };
+        if self.elsewhere() {
+            return self.stays(asked, ELSEWHERE.into());
+        }
+        self.opens.asked = Some(asked);
         if let Err(refusal) = self.driver.open(open) {
             return self.opened(Err(refusal));
         }
@@ -233,7 +246,7 @@ impl Host {
             }
         };
         self.opens.first = None;
-        self.changed(true);
+        self.changed(Ok(()));
         self.answer_there(asked.fd, &asked.key, Ok(answer));
     }
 
@@ -261,8 +274,10 @@ impl Host {
     }
 
     /// Nothing changed in the end: what was kept for it goes, and what Undo
-    /// undid before it, it undoes again.
+    /// undid before it, it undoes again. In a conversation that is no longer
+    /// shown it does once that is, for which it stays on the disk.
     pub(super) fn stayed(&mut self) {
+        let why = if self.elsewhere() { ELSEWHERE } else { STAYED };
         if let Some(first) = self.opens.first.take() {
             let agent = self.agent().0;
             if let Some(went) = std::mem::replace(&mut self.opens.went, first) {
@@ -272,19 +287,25 @@ impl Host {
                 let _ = went.there(&agent);
             }
         }
-        self.changed(false);
+        if std::mem::take(&mut self.opens.elsewhere) {
+            self.opens.went = None;
+        }
+        self.changed(Err(why));
     }
 
     /// It is over: what was sent meanwhile goes, once its files are kept as
     /// before any message, or is not sent where the conversation it was
-    /// meant for did not come.
-    fn changed(&mut self, came: bool) {
+    /// meant for did not come, and says why.
+    fn changed(&mut self, came: Result<(), &str>) {
         self.talk.apply(Event::State(J::obj().with("going", J::Null)), self.driver.as_mut());
         if self.talk.changed(came) {
             self.taking.ahead(&mut self.talk);
             if !self.talk.gate {
                 self.talk.open_gate(self.driver.as_mut());
             }
+        }
+        if self.opens.look {
+            self.look_there();
         }
     }
 
@@ -299,10 +320,16 @@ impl Host {
         match event {
             Event::Copied(session) => self.copied_there(session),
             Event::Opened(result) => self.opened(result),
-            // Another one, and nobody here asked for it: typed there.
+            // Another one, and nobody here asked for it: typed there. Files
+            // that are taken back meanwhile are the one before's, and are
+            // put back by what is kept of it.
             Event::Session(session) if self.driver.follows() && self.opens.asked.is_none() && self.talk.head.str("session").is_some_and(|was| !was.is_empty() && was != session) => {
                 self.talk.apply(Event::Session(session.clone()), self.driver.as_mut());
-                self.opens.went = None;
+                if self.taking.busy() {
+                    self.opens.elsewhere = true;
+                } else {
+                    self.opens.went = None;
+                }
                 self.opens.look = true;
                 self.talk.another_began(&session);
             }
@@ -313,7 +340,7 @@ impl Host {
     /// After what the driver told was taken in: a message that went makes a
     /// going back final, typed in the Terminal too.
     pub(super) fn heard(&mut self) {
-        if std::mem::take(&mut self.opens.look) {
+        if self.opens.look && !self.taking.busy() {
             self.look_there();
         }
         if self.opens.asked.is_none() && !self.taking.busy() && self.opens.went.is_some() && (self.talk.rewound().is_none() || self.talk.followed()) {
@@ -342,6 +369,7 @@ impl Host {
         if !self.driver.opens() || self.opens.asked.is_some() || self.taking.busy() {
             return;
         }
+        self.opens.look = false;
         let Some(session) = self.driver.conversation() else { return };
         let agent = self.agent().0;
         match went::found(&agent, &session, self.driver.went_back()) {
@@ -375,8 +403,10 @@ impl Host {
 
     /// The files of a going back cut short are put back, or not, for why.
     pub(super) fn put_right(&mut self, went: &Went, result: &Result<Restored, String>) {
+        let came = if self.elsewhere() { Err(ELSEWHERE) } else { Ok(()) };
+        self.opens.elsewhere = false;
         self.cut_there(went, Some(result.as_ref().map_err(String::as_str)));
-        self.changed(true);
+        self.changed(came);
     }
 
     /// A going back was cut short, and it is said what became of its files:

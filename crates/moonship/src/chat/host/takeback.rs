@@ -112,6 +112,11 @@ impl Taking {
         self.later.is_some()
     }
 
+    /// Whether the thread that does it is at it, so that it will be over.
+    pub(super) fn writes(&self) -> bool {
+        self.busy() && self.owed()
+    }
+
     /// Whether the files of its turns are kept here.
     pub(super) fn keeps(&self) -> bool {
         self.turns.is_some() || self.there.is_some()

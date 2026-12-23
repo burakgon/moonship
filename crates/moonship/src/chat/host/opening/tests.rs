@@ -1,11 +1,12 @@
 use super::*;
 use crate::chat::checkpoint::Repo;
 use crate::chat::checkpoint::tests::Lab;
-use crate::chat::drive::Message;
+use crate::chat::drive::{ELSEWHERE, Message};
 use crate::chat::kept::{self, Stretch};
 use crate::chat::show::Show;
 use crate::chat::talk::Talk;
 use std::cell::RefCell;
+use std::io::BufRead;
 use std::rc::Rc;
 
 /// An agent's own program in a Terminal as its driver tells of it: it shows
@@ -18,6 +19,8 @@ struct Program {
     sent: Vec<String>,
     /// Why it cannot be asked now, known at once.
     refuses: Option<Refusal>,
+    /// It ended, or shows what another reader is for.
+    over: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,6 +45,12 @@ impl Driver for There {
     }
     fn events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.0.borrow_mut().events)
+    }
+    fn over(&self) -> bool {
+        self.0.borrow().over
+    }
+    fn wake(&self) -> Option<Instant> {
+        self.over().then(Instant::now)
     }
     fn send(&mut self, message: &Message) -> Result<bool, String> {
         self.0.borrow_mut().sent.push(message.text.to_owned());
@@ -93,6 +102,7 @@ fn read(session: &str, folder: &str, said: &[&str]) -> Read {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("7.sock");
     let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
     let head = J::obj().with("agent", "codex").with("name", "Codex").with("folder", folder).with("session", session);
     let talk = Talk::fleeting("0123456789abcdef0123456789abcdef", head, &dir.join("follow.jsonl")).unwrap();
     let there = There(Rc::new(RefCell::new(Program { session: session.to_owned(), ..Program::default() })));
@@ -142,6 +152,14 @@ impl Read {
     fn shows(&mut self, session: &str) {
         session.clone_into(&mut self.there.0.borrow_mut().session);
         self.tells(vec![Event::Session(session.into()), Event::Opened(Ok(session.into()))]);
+    }
+
+    /// Somebody opened `session` there, with `/clear` or `/resume`, which
+    /// has `said` in it.
+    fn by_hand(&mut self, session: &str, said: &[&str]) {
+        session.clone_into(&mut self.there.0.borrow_mut().session);
+        let items = said.iter().map(|item| Event::Set(J::parse(item).unwrap()));
+        self.tells([Event::Session(session.into())].into_iter().chain(items).collect());
     }
 
     fn ids(&self) -> Vec<String> {
@@ -734,6 +752,111 @@ fn the_files_go_back_first_and_are_put_back_where_the_conversation_does_not_foll
     read.files_done();
     read.shows(&old);
     assert_eq!((read.answer(&key).unwrap().str("session"), lab.read("src/a.rs").as_deref()), (Some(old.as_str()), Some(turned)));
+}
+
+/// Another conversation is opened in the Terminal by hand while files are
+/// taken back, or brought back by Undo: the program is asked nothing in that
+/// one, the files are put back as they were, and it is said why.
+#[test]
+fn another_conversation_opened_by_hand_while_files_go_back_leaves_all_as_it_was() {
+    let lab = Lab::new("there-hand");
+    let (old, new, third) = (name("hand-old"), name("hand-new"), name("hand-third"));
+    let (turned, gone) = ("fn a() { by the turn }\n", "fn a() {}\n");
+    let mut read = with_files(&lab, &old);
+    let key = read.ask(rewind("u-2").with("files", true));
+    let sent = read.ask(send("for what was to come"));
+    read.by_hand(&third, &[]);
+    read.files_done();
+    assert_eq!((read.answer(&key).and_then(|a| a.str("error").map(str::to_owned)).as_deref(), lab.read("src/a.rs").as_deref()), (Some(ELSEWHERE), Some(turned)));
+    assert_eq!(read.state_of(&sent), ("failed".to_owned(), Some(ELSEWHERE.to_owned())));
+    assert_eq!((read.there.0.borrow().asked.len(), read.going(), went::found("codex", &old, None)), (0, None, None));
+    // Undo in the copy, which keeps its way back for whoever shows it next.
+    let lab = Lab::new("there-hand-undo");
+    let mut read = with_files(&lab, &old);
+    read.ask(rewind("u-2").with("files", true));
+    read.files_done();
+    read.shows(&new);
+    let key = read.ask(undo());
+    read.by_hand(&third, &[]);
+    read.files_done();
+    assert_eq!((read.answer(&key).and_then(|a| a.str("error").map(str::to_owned)).as_deref(), lab.read("src/a.rs").as_deref()), (Some(ELSEWHERE), Some(gone)));
+    assert_eq!((read.there.0.borrow().asked.len(), read.going(), read.undoes()), (1, None, false));
+    let mut next = self::read(&new, lab.dir.to_str().unwrap(), &SAID[..3]);
+    assert!(next.undoes());
+    next.ask(undo());
+    next.files_done();
+    next.shows(&old);
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some(turned));
+}
+
+/// What is kept of the conversation that was opened by hand is looked for
+/// once the files are done: it was gone back in, and Undo is there.
+#[test]
+fn the_undo_of_a_conversation_opened_by_hand_while_files_go_back_is_there() {
+    let lab = Lab::new("there-hand-look");
+    let (old, new, other) = (name("hands-old"), name("hands-new"), name("hands-other"));
+    let said = [
+        r#"{"id":"v-1","kind":"user","text":"Four","state":"sent","by":"Terminal"}"#,
+        r#"{"id":"w-1","kind":"turn","began":4,"end":"done"}"#,
+        r#"{"id":"v-2","kind":"user","text":"Five","state":"sent","by":"Terminal"}"#,
+        r#"{"id":"w-2","kind":"turn","began":5,"end":"done"}"#,
+    ];
+    let mut first = read(&old, "", &said);
+    first.ask(rewind("v-2"));
+    first.shows(&new);
+    drop(first);
+    let mut read = with_files(&lab, &other);
+    read.ask(rewind("u-2").with("files", true));
+    read.by_hand(&new, &said[..2]);
+    read.files_done();
+    assert!(read.undoes());
+    let key = read.ask(undo());
+    assert_eq!(read.there.0.borrow().asked, [Open::Again { session: old.clone() }]);
+    read.shows(&old);
+    assert!(read.answer(&key).unwrap().flag("ok"));
+}
+
+/// The Terminal shows what another reader is for, or a chat begins in it,
+/// while files are taken back: this one ends once they are as they were and
+/// whoever asked was told.
+#[test]
+fn the_program_ends_only_once_files_that_go_back_are_as_they_were() {
+    for begins in [false, true] {
+        let lab = Lab::new(&format!("there-ends-{begins}"));
+        let old = name(&format!("ends-{begins}"));
+        let mut read = with_files(&lab, &old);
+        // They wait for those of the last turn, which are still being kept.
+        let kept = kept::read("codex", &old).stretches;
+        let mut open = kept.clone();
+        open.last_mut().unwrap().to = None;
+        kept::put("codex", &old, open);
+        let back = rewind("u-2").with("files", true);
+        let key = read.ask(back.clone());
+        let path = read.host.path.clone();
+        read.there.0.borrow_mut().over = !begins;
+        let (session, socket) = (old.clone(), path.clone());
+        let client = std::thread::spawn(move || {
+            let says = |lines: &str| {
+                let mut client = UnixStream::connect(&socket).unwrap();
+                client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                client.write_all(format!("{{\"hello\":1,\"app\":\"test\",\"last\":0}}\n{lines}").as_bytes()).unwrap();
+                let mut lines = std::io::BufReader::new(client).lines().map_while(Result::ok).filter_map(|line| J::parse(&line));
+                assert!(lines.next().is_some(), "it ended with the files under way");
+                lines
+            };
+            // Asked again on a line of its own: the answer comes there.
+            let yields = if begins { "{\"do\":\"yield\"}\n" } else { "" };
+            let mut asked = says(&format!("{}\n{yields}", back.with("key", key.as_str()).text()));
+            // Once another is heard, that was.
+            drop(says(""));
+            kept::put("codex", &session, kept);
+            asked.find(|line| line.str("re") == Some(key.as_str()))
+        });
+        read.host.run().unwrap();
+        let answer = client.join().unwrap().unwrap();
+        assert_eq!((answer.str("error"), lab.read("src/a.rs").as_deref()), (Some(ELSEWHERE), Some("fn a() { by the turn }\n")), "{begins}");
+        assert_eq!((read.there.0.borrow().asked.len(), went::found("codex", &old, None), path.exists()), (0, None, false), "{begins}");
+    }
 }
 
 /// The copy a going back opens keeps what is known of the files of the

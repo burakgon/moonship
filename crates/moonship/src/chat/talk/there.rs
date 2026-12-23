@@ -12,7 +12,7 @@ use crate::chat::drive::open::{self, Refusal};
 
 /// Why a message sent while the conversation was to change did not go: it
 /// was meant for what was to come, not for what stayed.
-const STAYED: &str = "The conversation stayed as it was, so this was not sent.";
+pub const STAYED: &str = "The conversation stayed as it was, so this was not sent.";
 
 /// What waited its turn as another conversation was asked for: its ids, and
 /// why it was held.
@@ -46,20 +46,20 @@ impl Talk {
     }
 
     /// It is over. A message sent meanwhile goes to the conversation that
-    /// came, whose going back it makes final; one that did not come was not
-    /// what it was meant for, and it is not sent. What waited before waits
-    /// on, and where nothing came for the reason it did. Whether one is to
-    /// go now.
-    pub fn changed(&mut self, came: bool) -> bool {
+    /// came, whose going back it makes final; where that did not come it was
+    /// not what the message was meant for, which is not sent and says why
+    /// (`Err`). What waited before waits on, and where nothing came for the
+    /// reason it did. Whether one is to go now.
+    pub fn changed(&mut self, came: Result<(), &str>) -> bool {
         let before = self.changing.take().unwrap_or_default();
         self.gate = false;
         let since: Vec<String> = self.queue().into_iter().filter(|id| !before.ids.contains(id)).collect();
-        if came {
+        let Err(why) = came else {
             if self.gated.is_some() || !since.is_empty() {
                 self.settle_back();
             }
             return self.gated.is_some();
-        }
+        };
         // One of those sent now meanwhile waits again.
         let goes = self.gated.take().and_then(|item| item.str("id").map(str::to_owned));
         let (again, sent): (Vec<String>, Vec<String>) = goes.into_iter().partition(|id| before.ids.contains(id));
@@ -67,7 +67,7 @@ impl Talk {
             self.user_state(id, "waiting", None);
         }
         for id in sent.iter().chain(&since) {
-            self.user_state(id, "failed", Some(STAYED));
+            self.user_state(id, "failed", Some(why));
         }
         self.held = before.held;
         false
@@ -76,7 +76,7 @@ impl Talk {
     /// The program ends with a message still waiting for it.
     pub fn not_changed(&mut self) {
         if self.changing.is_some() {
-            self.changed(false);
+            self.changed(Err(STAYED));
         }
     }
 

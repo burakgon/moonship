@@ -17,6 +17,7 @@ pub use back::{BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
 pub(crate) use back::copied;
 mod going_on;
 mod there;
+pub use there::STAYED;
 mod times;
 
 /// How long growth is gathered before it goes out.
