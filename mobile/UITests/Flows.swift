@@ -6234,6 +6234,107 @@ final class Flows: XCTestCase {
         capture("What it may do, one shut", fold: false)
     }
 
+    /// Notes on the lines of a plan go with the answer to it, stand under it
+    /// as sent, and the next plan has none (MS_TEST_CHAT_PLAY=plan).
+    func testNotesOnTheLinesOfAPlanGoWithItsAnswer() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "plan" else {
+            throw XCTSkip("Play an agent that asks about a plan in the fixture (MS_TEST_CHAT_PLAY=plan).")
+        }
+        try start()
+        openTab("Retries")
+        let deny = element("ask-deny")
+        XCTAssertTrue(deny.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(deny.label == "Keep Planning" && !element("ask-notes").exists, app.debugDescription)
+        /// What the reader sees of the chat: between its head and its card.
+        func show(_ words: XCUIElement) {
+            let feed = element("chat-feed")
+            for _ in 0..<8 {
+                let seen = feed.frame
+                if words.exists, words.frame.minY > seen.minY + 60, words.frame.maxY < deny.frame.minY - 170 { return }
+                let up = words.exists && words.frame.minY > seen.midY
+                let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.4))
+                from.press(
+                    forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: up ? -110 : 110)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
+        }
+        // A press on a step opens its line, among those around it.
+        let step = said("Retry on every error")
+        show(step)
+        step.tap()
+        let line = element("plan-line-6")
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(line.isSelected && !element("plan-line-7").isSelected, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Line 6"].exists, app.debugDescription)
+        let words = element("plan-note-field")
+        let keys = app.keyboards.firstMatch
+        XCTAssertTrue(keys.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(element("plan-note-save").isEnabled)
+        app.typeText("Only on 429 and 5xx.")
+        capture("A note on a line", fold: false)
+        XCTAssertTrue(line.isHittable && line.frame.maxY <= words.frame.minY, "The line stands over the field")
+        XCTAssertLessThanOrEqual(words.frame.maxY, keys.frame.minY, "The field stands over the keyboard")
+        button("plan-note-save").tap()
+        // It stands under its line, and the card leads with it.
+        let first = said("Your note · line 6 · not sent")
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(said("1 note goes with your answer").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(deny.label, "Keep Planning with 1 Note")
+        XCTAssertGreaterThan(first.frame.minY, step.frame.minY, "The note stands under its line")
+        capture("Under its line", fold: false)
+        // A second one, on more than one line: the first chosen, then the last.
+        let third = said("Up to ten tries")
+        show(third)
+        third.tap()
+        let last = element("plan-line-9")
+        XCTAssertTrue(last.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<3 where !last.isHittable { line.swipeUp(velocity: .slow) }
+        last.tap()
+        XCTAssertTrue(app.staticTexts["Lines 7–9"].waitForExistence(timeout: 5), app.debugDescription)
+        app.typeText("Five at most.")
+        capture("A note on three lines", fold: false)
+        button("plan-note-save").tap()
+        XCTAssertTrue(said("2 notes go with your answer").waitForExistence(timeout: 5), app.debugDescription)
+        // One is changed, deleted, and brought back.
+        show(first)
+        app.buttons.matching(identifier: "plan-note-edit").firstMatch.tap()
+        XCTAssertTrue(element("plan-note-remove").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(holds(words, "Only on 429 and 5xx."), words.debugDescription)
+        button("plan-note-remove").tap()
+        let undo = element("session-undo")
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(said("1 note goes with your answer").exists, app.debugDescription)
+        undo.tap()
+        XCTAssertTrue(said("2 notes go with your answer").waitForExistence(timeout: 5), app.debugDescription)
+        // A link in the plan is a link still, and its words can be chosen.
+        let lead = said("A failed request is tried again at once")
+        show(lead)
+        lead.press(forDuration: 1)
+        XCTAssertFalse(words.exists, app.debugDescription)
+        let copy = app.menuItems["Copy"].firstMatch.exists || app.buttons["Copy"].firstMatch.exists
+        capture("Its words can be chosen", fold: false)
+        XCTAssertTrue(copy, app.debugDescription)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+        capture("Two notes wait", fold: false)
+        // They go with the no that is for them.
+        XCTAssertEqual(deny.label, "Keep Planning with 2 Notes")
+        deny.tap()
+        let next = said("Up to five tries")
+        XCTAssertTrue(next.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(deny.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(deny.label == "Keep Planning" && !element("ask-notes").exists, app.debugDescription)
+        XCTAssertFalse((element("chat-field").value as? String ?? "").contains("429"), app.debugDescription)
+        capture("The next plan", fold: false)
+        // And stand under the old one, with nothing to press.
+        let sent = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH 'Your note · lines 7–9 · sent '")
+        ).firstMatch
+        for _ in 0..<6 where !(sent.exists && sent.isHittable) { element("chat-feed").swipeDown(velocity: .slow) }
+        XCTAssertTrue(sent.exists, app.debugDescription)
+        XCTAssertFalse(element("plan-note-edit").exists, app.debugDescription)
+        capture("Sent, under the old plan", fold: false)
+    }
+
     /// Opens one of the panels of the chat in front, from its "…".
     private func panel(_ words: String) {
         sessionMenu().tap()

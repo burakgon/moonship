@@ -75,12 +75,12 @@ struct TabAsked: Hashable {
 }
 
 extension Terminal {
-    /// Words or files in one of its fields, or messages that wait in its
-    /// chat, which nobody has yet: they go with the tab.
+    /// Words or files in one of its fields, notes on a plan, or messages that
+    /// wait in its chat, which nobody has yet: they go with the tab.
     var holdsWords: Bool {
         let chat = openChat?.writing ?? conversation.map(ChatWriting.of)
         return ChatAsk.words(unsent) != nil || ChatAsk.words(agent.body) != nil || chat?.holdsWords == true
-            || openChat?.queued.isEmpty == false
+            || chat?.plans.asked.isEmpty == false || openChat?.queued.isEmpty == false
     }
 }
 

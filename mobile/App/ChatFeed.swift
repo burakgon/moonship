@@ -79,6 +79,12 @@ final class ChatFeed {
     @ObservationIgnored var delivery: Task<Void, Never>?
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
+    /// The note that is written on a plan, kept with every change (`ChatPlans`).
+    var noting: PlanNote? {
+        didSet { if let noting, noting != oldValue { writing.plans.type(noting) } }
+    }
+    /// What is known of the cards that notes on plans wait for.
+    @ObservationIgnored var looked = PlansLooked()
     /// What was chosen and written for the agent's questions (0.31): kept
     /// with the conversation on this phone, so that leaving the chat, the
     /// background and a reconnect lose none of it.
@@ -256,15 +262,27 @@ final class ChatFeed {
     }
 
     /// Answers a card that asks to allow something. Words given with its no
-    /// leave the field; what was typed on since is the next message.
+    /// leave the field; what was typed on since is the next message. The
+    /// notes on a plan go with any answer to it.
     func answer(_ card: ChatItem, _ choice: String, words: String? = nil) async {
-        guard answering.insert(card.id).inserted else { return }
-        defer { answering.remove(card.id) }
+        let writing = writing
+        let plan = card["plan"]?.string
+        guard !answering.contains(card.id) else { return }
+        guard let told = PlanNote.message(plan.map { writing.plans.waiting(on: $0) } ?? [], with: words ?? "") else {
+            refused[card.id] = Self.tooMuch
+            return
+        }
+        answering.insert(card.id)
+        defer {
+            answering.remove(card.id)
+            followPlans()
+        }
         refused[card.id] = nil
         var line: [String: Any] = ["do": "answer", "ask": card.id, "choice": choice]
-        if let words { line["words"] = words }
+        if !told.isEmpty { line["words"] = told }
         do {
             try await session.request(line)
+            if plan != nil { writing.plans.went(with: told, for: card.id) }
             // The emptied field is told at once, or the computer's copy of
             // the draft brings the words back.
             let field = String(draft.drop(while: \.isWhitespace))
@@ -287,6 +305,7 @@ final class ChatFeed {
         // agent and its folder others.
         if let hello, session.hello?.chat != hello.chat {
             shelf.clear()
+            looked = PlansLooked()
             (commands, commandsRead) = ([], false)
             paths = nil
         }
@@ -303,6 +322,7 @@ final class ChatFeed {
         if ready { denied = false }
         if let told = session.draft { draftArrived(told) }
         if ready { followQuestion() }
+        followPlans()
         if fieldNote == ChatWriting.queued, asked == nil { fieldNote = nil }
         if met {
             draftsMet()
@@ -774,12 +794,13 @@ enum ChatShows: String, CaseIterable, Identifiable {
 /// The chat's own sheets.
 enum ChatSheet: Identifiable, Equatable {
     case panel(ChatPanel)
-    case about, running, continueWith, access, shows
+    case about, running, continueWith, access, shows, note
     var id: String {
         switch self {
         case .panel(let panel): "panel-" + panel.rawValue
         case .access: "access"
         case .shows: "shows"
+        case .note: "note"
         case .about: "about"
         case .running: "running"
         case .continueWith: "continue"

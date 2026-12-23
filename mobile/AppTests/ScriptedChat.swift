@@ -123,7 +123,9 @@ import Testing
             told = [what == "drop" ? dropped(id, at) : tell(id) { $0["text"] = line["text"] }]
         case "answer":
             guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
-            told = [unask(id, as: "answered")]
+            var given = line.filter { ["choice", "answers", "words"].contains($0.key) }
+            given["by"] = UIDevice.current.name
+            told = [unask(id, as: "answered", given)]
         case "file":
             clock += 1
             files["f\(clock)"] = 0
@@ -232,10 +234,16 @@ import Testing
         return try #require(feed.items.first { $0.id == id })
     }
 
-    /// It asks that no more: withdrawn, or answered elsewhere.
-    func withdraw(_ id: String, as state: String = "gone") {
-        let told = unask(id, as: state)
+    /// It asks that no more: withdrawn, or answered elsewhere, with what was given there.
+    func withdraw(_ id: String, as state: String = "gone", _ given: [String: Any]? = nil) {
+        let told = unask(id, as: state, given)
         if reached { say(told) }
+    }
+
+    /// The conversation goes on: what is before `id` is told no more.
+    func forget(before id: String) {
+        items = Array(items.drop { $0["id"] as? String != id })
+        open()
     }
 
     /// The chat's word to the last of what it was asked and has not
@@ -245,9 +253,12 @@ import Testing
         say(why.map { refusal(key, $0) } ?? line(["re": key]))
     }
 
-    private func unask(_ id: String, as state: String) -> String {
+    private func unask(_ id: String, as state: String, _ given: [String: Any]? = nil) -> String {
         asks.removeAll { $0 == id }
-        return tell(id) { $0["state"] = state }
+        return tell(id) {
+            $0["state"] = state
+            $0["answer"] = given
+        }
     }
 
     /// Its program keeps the draft one of them wrote, and tells all of it.
@@ -499,6 +510,22 @@ import Testing
         return input.offset(from: input.beginningOfDocument, to: at)
     }
 
+    /// Does what VoiceOver offers on the words that say this.
+    func act(_ name: String, on words: String, _ place: SourceLocation = #_sourceLocation) async throws {
+        Self.heard
+        func offered(_ element: NSObject) -> UIAccessibilityCustomAction? {
+            element.accessibilityCustomActions?.first { $0.name == name }
+        }
+        func found() -> UIAccessibilityCustomAction? {
+            Self.element(in: sight) { $0.accessibilityLabel?.contains(words) == true && offered($0) != nil }
+                .flatMap(offered)
+        }
+        try await until({ found() != nil }, place)
+        let action = try #require(found(), sourceLocation: place)
+        _ = action.actionHandler?(action)
+        try await Task.sleep(for: .milliseconds(60))
+    }
+
     /// Whether a control of that name is there and takes a press.
     func takes(_ id: String) -> Bool {
         Self.heard
@@ -561,8 +588,9 @@ import Testing
         fleet.shutdown()
         for entry in feed.outbox { ChatOutbox.forget(entry) }
         feed.writing.dropFiles()
-        for name in ["chat-draft-", "chat-untold-", "chat-answers-", "chat-outbox-", "chat-editing-", "questions-"] {
-            UserDefaults.standard.removeObject(forKey: name + chat)
+        for name in ["draft", "untold", "answers", "outbox", "editing", "plans"] {
+            UserDefaults.standard.removeObject(forKey: "chat-\(name)-" + chat)
         }
+        UserDefaults.standard.removeObject(forKey: "questions-" + chat)
     }
 }

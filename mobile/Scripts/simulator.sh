@@ -185,6 +185,13 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == helpers ]]; then
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/shut.jsonl")
     fixture rename "$played" "Cover screen"
 fi
+# MS_TEST_CHAT_PLAY=plan: an agent that asks to start on its plan, for notes
+# on the plan's lines.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == plan ]]; then
+    python3 -I "$round_chat" plan "$MS_TEST_DIR/plan.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/plan.jsonl")
+    fixture rename "$played" "Retries"
+fi
 # MS_TEST_SCENE=list: the scene of the window's pictures of 0.24, in place of
 # the three tabs: orbit with four agents in its tabs and a shell, a task with
 # two Helpers and one that failed; atlas with a task done; notes, a folder

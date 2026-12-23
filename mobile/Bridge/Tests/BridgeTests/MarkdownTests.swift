@@ -15,7 +15,7 @@ private struct Case: Sendable {
 private let cases = read("cases")
 private let drawn = read("drawn")
 
-private func read(_ name: String) -> [Case] {
+private func list(_ name: String) -> [[String: Any]] {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "crates/moonship/tests/markdown/cases.json")
@@ -23,7 +23,11 @@ private func read(_ name: String) -> [Case] {
         let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
         let list = root[name] as? [[String: Any]]
     else { return [] }
-    return list.compactMap { item in
+    return list
+}
+
+private func read(_ name: String) -> [Case] {
+    list(name).compactMap { item in
         guard let md = item["md"] as? String,
             let blocks = try? JSONSerialization.data(withJSONObject: item["blocks"] ?? [Any]())
         else { return nil }
@@ -87,9 +91,65 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
     }
 }
 
+/// Where each block was written, and what goes with the answer to a plan.
+private let lines = written("lines")
+private let notes = written("notes")
+
+private func written(_ name: String) -> [Data] {
+    list(name).compactMap { try? JSONSerialization.data(withJSONObject: $0) }
+}
+
+private func object(_ data: Data) throws -> [String: Any] {
+    try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+}
+
+private func json(_ place: MarkdownPlace, _ block: MarkdownBlock) -> [String: Any] {
+    var object: [String: Any] = ["from": place.from, "to": place.to]
+    switch block {
+    case .quote(let blocks): object["blocks"] = zip(place.blocks, blocks).map { json($0, $1) }
+    case .list(_, _, let items):
+        object["items"] = zip(place.items, items).map { place, item in
+            [
+                "from": place.from, "to": place.to,
+                "blocks": zip(place.blocks, item.blocks).map { json($0, $1) },
+            ] as [String: Any]
+        }
+    default: break
+    }
+    return object
+}
+
 @Suite struct ChatMarkdownCases {
     @Test func theSharedCasesAreThere() {
-        #expect(cases.count >= 100 && drawn.count >= 37)
+        #expect(cases.count >= 100 && drawn.count >= 37 && lines.count >= 15 && notes.count >= 4)
+    }
+
+    @Test(arguments: lines.indices)
+    func aBlockIsOnTheLinesItWasWrittenOn(_ index: Int) throws {
+        let item = try object(lines[index])
+        let md = try #require(item["md"] as? String)
+        let read = ChatMarkdown.placed(md)
+        #expect(read.blocks == ChatMarkdown.blocks(md) && read.blocks.count == read.places.count)
+        let have = NSArray(array: zip(read.places, read.blocks).map { json($0, $1) })
+        let want = NSArray(array: item["lines"] as? [Any] ?? [])
+        #expect(want == have, "\(item["name"] ?? "")\nwant \(want)\nhave \(have)")
+    }
+
+    @Test(arguments: notes.indices)
+    func theNotesOnAPlanGoWithItsAnswerAsWritten(_ index: Int) throws {
+        let item = try object(notes[index])
+        let md = try #require(item["md"] as? String)
+        let written = try (item["notes"] as? [[String: Any]] ?? []).map { note in
+            let from = try #require(note["from"] as? Int)
+            let to = try #require(note["to"] as? Int)
+            return try #require(
+                PlanNote(on: from...to, of: "p", saying: md, asked: "a", text: note["text"] as? String ?? ""))
+        }
+        #expect(PlanNote.message(written, with: item["words"] as? String ?? "") == item["message"] as? String)
+        // Each of them is found in it again, and no other.
+        let message = try #require(item["message"] as? String)
+        #expect(written.allSatisfy { $0.went(with: message) })
+        #expect(!written.contains { $0.went(with: "My notes on your plan.") })
     }
 
     @Test(arguments: cases.indices)

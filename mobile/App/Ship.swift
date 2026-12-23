@@ -243,7 +243,7 @@ extension Projects {
         let done = try await bridge.delete(plan)
         if plan.takesWords {
             shelf.forget(plan.workspace, on: profile)
-            for chat in chats { ChatWriting.of(chat).dropFiles() }
+            for chat in chats { ChatWriting.of(chat).forget() }
         }
         return done
     }

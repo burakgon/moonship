@@ -53,10 +53,15 @@ final class ChatWriting {
     static let differed = "Two versions of this draft differed: both stand here."
     /// And of a message that went from it while a card asks.
     static let queued = "It waits its turn: it goes once the question above is answered."
+    /// And of what was written for a plan that `by` answered.
+    static func answered(_ by: String) -> String { by + answered }
+    private static let answered = " answered it already. What you wrote for it is in the field."
 
     /// A note over the field, in the phone's language.
     static func note(_ note: String) -> LocalizedStringKey {
         switch note {
+        case _ where note.hasSuffix(answered):
+            "\(String(note.dropLast(answered.count))) answered it already. What you wrote for it is in the field."
         case moved: "This Terminal shows another conversation now: what you wrote for the one before stands here."
         case differed: "Two versions of this draft differed: both stand here."
         case queued: "It waits its turn: it goes once the question above is answered."
@@ -86,6 +91,9 @@ final class ChatWriting {
             UserDefaults.standard.set(editing.flatMap { try? Self.json.encode($0) }, forKey: Self.changed + chat)
         }
     }
+    /// Notes on the plans of the conversation, which go with the answers to
+    /// them, and what is typed of one.
+    var plans: PlanBook { didSet { if plans != oldValue { keepPlans() } } }
     /// The card the words were begun under (`ChatAsk.takes`): they are its
     /// answer, and no other's.
     var card: String? {
@@ -126,13 +134,17 @@ final class ChatWriting {
         editing = chat.flatMap { UserDefaults.standard.data(forKey: Self.changed + $0) }
             .flatMap { try? JSONDecoder().decode(ChatEditing.self, from: $0) }
         card = chat.flatMap { UserDefaults.standard.string(forKey: Self.answers + $0) }
+        let noted = chat.flatMap(Self.noted)
+        plans = noted?.book ?? PlanBook()
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
         let beside = chat.flatMap(Self.beside)
         let chosen = KeptFiles.read(beside?.files ?? [], for: Self.files + (chat ?? ""))
         attached = chosen.there
         missing = chosen.missing
-        home = beside?.home
+        home = beside?.home ?? noted?.home
+        // One that was being written as the app closed is there to be seen.
+        plans.resume()
     }
 
     /// What was written in more than one place, together in the field.
@@ -164,7 +176,13 @@ final class ChatWriting {
         let files: [KeptFile]
     }
 
-    static let files = "chat-files-"
+    /// The notes on its plans, and the computer their chat is on.
+    private struct Noted: Codable {
+        let home: UUID?
+        let book: PlanBook
+    }
+
+    static let files = "chat-files-", plans = "chat-plans-"
     private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-",
         changed = "chat-editing-"
     private static let json: JSONEncoder = {
@@ -204,17 +222,37 @@ final class ChatWriting {
         KeptFiles.hold([attached], for: Self.files + chat)
     }
 
+    private static func noted(_ chat: String) -> Noted? {
+        UserDefaults.standard.data(forKey: plans + chat).flatMap { try? JSONDecoder().decode(Noted.self, from: $0) }
+    }
+
+    private func keepPlans() {
+        guard let chat, !Self.pictured else { return }
+        let kept = plans == PlanBook() ? nil : try? Self.json.encode(Noted(home: home, book: plans))
+        UserDefaults.standard.set(kept, forKey: Self.plans + chat)
+    }
+
     /// They stand elsewhere now, or their workspace was deleted.
     func dropFiles() {
         attached = []
         missing = []
     }
 
-    /// The computer was removed: the files chosen for its chats go with it.
-    static func dropFiles(of computer: UUID) {
-        let chats = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(files) }
-            .map { String($0.dropFirst(files.count)) }
-        for chat in chats where beside(chat)?.home == computer { of(chat).dropFiles() }
+    /// Its workspace was deleted, and what was chosen and noted there with it.
+    func forget() {
+        dropFiles()
+        plans = PlanBook()
+    }
+
+    /// The computer was removed: the files chosen for its chats go with it,
+    /// and what was noted on plans there.
+    static func forget(of computer: UUID) {
+        let kept = UserDefaults.standard.dictionaryRepresentation().keys
+        func chats(_ key: String) -> [String] {
+            kept.filter { $0.hasPrefix(key) }.map { String($0.dropFirst(key.count)) }
+        }
+        for chat in chats(files) where beside(chat)?.home == computer { of(chat).dropFiles() }
+        for chat in chats(plans) where noted(chat)?.home == computer { of(chat).plans = PlanBook() }
     }
 
     // MARK: The computer's draft
@@ -273,8 +311,9 @@ extension ChatFeed {
         let before = writing
         var words = [before.text]
         if before.chat != nil {
-            // What was written for a question asked there, too.
+            // What was written for a question asked there, too, and on a plan.
             words.append(questions.leave(field: "").field)
+            words.append(leavePlans())
             if let editing { words.append(editing.before) }
             editing = nil
         }

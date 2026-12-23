@@ -196,7 +196,7 @@ struct RemovalQuestion: ViewModifier {
             switch answer {
             case .success:
                 // The fields went with their tabs, and what was chosen for them too.
-                for chat in chats { ChatWriting.of(chat).dropFiles() }
+                for chat in chats { ChatWriting.of(chat).forget() }
             case .failure(let why) where why.words == ProjectRemoval.changed:
                 // Nothing was done: it is asked anew, with what is there now,
                 // once the question before has gone.

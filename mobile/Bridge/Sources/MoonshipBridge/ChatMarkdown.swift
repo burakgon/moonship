@@ -56,20 +56,44 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case table(align: [String], head: [[MarkdownSpan]], rows: [[[MarkdownSpan]]])
 }
 
+/// On which lines of the text a block was written, or an item of a list:
+/// the first and the last, counted from 1 in the whole text, wherever it is.
+/// A blank line is no block's, and one at an item's end not the item's.
+public struct MarkdownPlace: Equatable, Sendable {
+    public let from: Int
+    public let to: Int
+    /// Those of the blocks in a quote, or in an item.
+    public var blocks = [MarkdownPlace]()
+    /// Those of a list's items.
+    public var items = [MarkdownPlace]()
+
+    public var lines: ClosedRange<Int> { from...to }
+}
+
 public enum ChatMarkdown {
     /// Quotes and lists together, and spans: deeper marks are text.
     static let deepest = 8
 
     /// `open`: the text still streams, and only its end is unfinished.
     public static func blocks(_ source: String, open: Bool = false) -> [MarkdownBlock] {
-        var lines = source.components(separatedBy: "\n").map { line in
-            line.hasSuffix("\r") ? String(line.dropLast()) : line
-        }
+        placed(source, open: open).blocks
+    }
+
+    /// The lines of a text, as they are counted and quoted.
+    public static func lines(_ source: String) -> [String] {
+        source.components(separatedBy: "\n").map { line in line.hasSuffix("\r") ? String(line.dropLast()) : line }
+    }
+
+    /// Its blocks, and for each of them its place in the text.
+    public static func placed(
+        _ source: String, open: Bool = false
+    ) -> (blocks: [MarkdownBlock], places: [MarkdownPlace]) {
+        var lines = lines(source)
         if open, let last = lines.last {
             let marks = last.trimmingCharacters(in: .whitespaces)
             if (1...2).contains(marks.count) && marks.allSatisfy({ "`~-*_+=".contains($0) }) { lines.removeLast() }
         }
-        return Blocks(lines: lines, open: open, depth: 0).read()
+        return Blocks(lines: lines, first: 1, open: open, depth: 0).read()
     }
 
     /// Its first words without their marks, in one line: for a row that says
@@ -164,13 +188,17 @@ private struct ListMark {
             number = Int(String(digits)) ?? 0
             length = digits.count + 1
         }
+        // Between the mark and the words, in columns: a tab goes on to the
+        // next multiple of four.
         let after = body.dropFirst(length)
-        let spaces = after.prefix { $0 == " " }.count
-        guard after.isEmpty || spaces > 0 else { return nil }
+        let blanks = after.prefix { $0 == " " || $0 == "\t" }
+        guard after.isEmpty || !blanks.isEmpty else { return nil }
+        let words = after.dropFirst(blanks.count)
+        let room = blanks.reduce(lead + length) { $0 + ($1 == " " ? 1 : 4 - $0 % 4) } - lead - length
+        let gap = words.isEmpty || room > 4 ? 1 : room
         indent = lead
-        let gap = after.count == spaces ? 1 : (spaces <= 4 ? spaces : 1)
         content = lead + length + gap
-        rest = after.count == spaces ? "" : String(after.dropFirst(gap))
+        rest = words.isEmpty ? "" : String(repeating: " ", count: room - gap) + String(words)
     }
 }
 
@@ -190,6 +218,9 @@ private struct Cell {
 
 private struct Blocks {
     let lines: [String]
+    /// The number of the first of them in the whole text: each of a quote or
+    /// an item is one line there.
+    let first: Int
     let open: Bool
     let depth: Int
 
@@ -231,9 +262,10 @@ private struct Blocks {
         return said.isEmpty ? nil : (.formula(text: said, written: whole), at + written.count)
     }
 
-    func read() -> [MarkdownBlock] {
+    func read() -> (blocks: [MarkdownBlock], places: [MarkdownPlace]) {
         var blocks = [MarkdownBlock]()
         var none = [0, 0]
+        var places = [MarkdownPlace]()
         var at = 0
         while at < lines.count {
             let line = lines[at]
@@ -242,6 +274,8 @@ private struct Blocks {
                 continue
             }
             let last = at == lines.count - 1
+            let from = first + at
+            var inside: MarkdownPlace?
             if let fence = fence(at) {
                 blocks.append(fence.block)
                 at = fence.next
@@ -260,11 +294,14 @@ private struct Blocks {
                     inner.append(rest)
                     at += 1
                 }
-                blocks.append(.quote(Blocks(lines: inner, open: open && at == lines.count, depth: depth + 1).read()))
+                let quote = Blocks(lines: inner, first: from, open: open && at == lines.count, depth: depth + 1).read()
+                blocks.append(.quote(quote.blocks))
+                inside = MarkdownPlace(from: from, to: first + at - 1, blocks: quote.places)
             } else if depth < ChatMarkdown.deepest, let mark = ListMark(line) {
                 let list = list(at, mark, &none)
                 blocks.append(list.block)
                 at = list.next
+                inside = list.place
             } else if let table = table(at) {
                 blocks.append(table.block)
                 at = table.next
@@ -276,8 +313,9 @@ private struct Blocks {
                 }
                 blocks.append(.paragraph(spans(Array(text.joined(separator: "\n")), end: at == lines.count)))
             }
+            places.append(inside ?? MarkdownPlace(from: from, to: first + at - 1))
         }
-        return blocks
+        return (blocks, places)
     }
 
     /// Inline spans; only the very end of the text is open.
@@ -359,11 +397,15 @@ private struct Blocks {
         return (.code(lang: lang, text: content.joined(separator: "\n"), open: open), next)
     }
 
-    private func list(_ start: Int, _ first: ListMark, _ none: inout [Int]) -> (block: MarkdownBlock, next: Int) {
+    private func list(
+        _ start: Int, _ head: ListMark, _ none: inout [Int]
+    ) -> (block: MarkdownBlock, place: MarkdownPlace, next: Int) {
         var items = [MarkdownItem]()
+        var places = [MarkdownPlace]()
         var at = start
-        var mark = first
+        var mark = head
         while true {
+            let from = first + at
             var own = [mark.rest]
             var text = !mark.rest.isEmpty
             at += 1
@@ -400,18 +442,20 @@ private struct Blocks {
                 check = box != "[ ]"
                 own[0] = String(own[0].dropFirst(own[0].count == 3 ? 3 : 4))
             }
-            let blocks = Blocks(lines: own, open: open && at == lines.count, depth: depth + 1).read()
-            items.append(MarkdownItem(check: check, blocks: blocks))
+            let inner = Blocks(lines: own, first: from, open: open && at == lines.count, depth: depth + 1).read()
+            items.append(MarkdownItem(check: check, blocks: inner.blocks))
+            places.append(MarkdownPlace(from: from, to: from + own.count - 1, blocks: inner.places))
             // The list goes on, past blank lines, while the next mark is of the same kind.
             var next = at
             while next < lines.count, isBlank(lines[next]) { next += 1 }
-            guard next < lines.count, let following = ListMark(lines[next]), following.ordered == first.ordered,
+            guard next < lines.count, let following = ListMark(lines[next]), following.ordered == head.ordered,
                 following.indent <= mark.indent || following.indent <= 3, !rule(lines[next])
             else { break }
             at = next
             mark = following
         }
-        return (.list(ordered: first.ordered, start: first.ordered ? first.number : 0, items: items), at)
+        let place = MarkdownPlace(from: first + start, to: places.last?.to ?? first + start, items: places)
+        return (.list(ordered: head.ordered, start: head.ordered ? head.number : 0, items: items), place, at)
     }
 
     private func startsBlock(_ at: Int, _ none: inout [Int]) -> Bool {

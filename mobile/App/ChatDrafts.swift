@@ -185,6 +185,7 @@ extension ChatFeed {
         draft = editing.before
         writing.card = editing.card
         typed()
+        followPlans()
     }
 
     /// The one being changed goes back as it was, and what stood in the

@@ -6,13 +6,23 @@ struct ChatMarkdownView: View {
     let blocks: [MarkdownBlock]
     /// Who said it, for VoiceOver at its first words: "Claude Code said, …".
     var said: String?
+    /// Where each of them stands in a plan, whose lines take notes.
+    var places = [MarkdownPlace]()
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatType.between) {
             ForEach(blocks.indices, id: \.self) { index in
-                ChatBlockView(block: blocks[index], said: index == 0 ? said : nil)
-                    // A heading stands nearer to what it heads than to what is over it.
-                    .padding(.top, index > 0 && blocks[index].isHeading ? 6 : 0)
+                let place = places.indices.contains(index) ? places[index] : nil
+                let block = ChatBlockView(block: blocks[index], said: index == 0 ? said : nil, place: place)
+                Group {
+                    if let place, !blocks[index].holdsBlocks {
+                        PlanBlock(lines: place.lines) { block }
+                    } else {
+                        block
+                    }
+                }
+                // A heading stands nearer to what it heads than to what is over it.
+                .padding(.top, index > 0 && blocks[index].isHeading ? 6 : 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,6 +86,7 @@ enum ChatType {
 struct ChatBlockView: View {
     let block: MarkdownBlock
     var said: String?
+    var place: MarkdownPlace?
     @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
@@ -121,7 +132,7 @@ struct ChatBlockView: View {
         case .quote(let blocks):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Ink.rule).frame(width: 3)
-                ChatMarkdownView(blocks: blocks, said: said).foregroundStyle(Ink.secondary)
+                ChatMarkdownView(blocks: blocks, said: said, places: place?.blocks ?? []).foregroundStyle(Ink.secondary)
                     .environment(\.chatInset, inset + 13)
             }
         case .list(let ordered, let start, let items):
@@ -135,7 +146,9 @@ struct ChatBlockView: View {
                                     name: index == 0 ? said : nil,
                                     words: check.map { String(localized: $0 ? "Done" : "Not done") }
                                         ?? (ordered ? "\(start + index)." : "•")))
-                        ChatMarkdownView(blocks: items[index].blocks)
+                            // Over the ground of a line with a note.
+                            .zIndex(1)
+                        ChatMarkdownView(blocks: items[index].blocks, places: place?.items[index].blocks ?? [])
                             .environment(\.chatInset, inset + ChatType.mark * text / ChatType.text + 8)
                     }
                 }
@@ -377,6 +390,14 @@ struct ChatTable: View {
 extension MarkdownBlock {
     var isHeading: Bool {
         if case .heading = self { true } else { false }
+    }
+
+    /// It is made of others: a quote or a list.
+    var holdsBlocks: Bool {
+        switch self {
+        case .quote, .list: true
+        default: false
+        }
     }
 }
 

@@ -124,6 +124,13 @@ the mode, the model and what it may do. What you write without a connection
 waits on the phone and is sent once. The computer, the desktop window and the
 phone show the same conversation, and the first answer counts.
 
+When an agent asks whether to start on its plan, tap a line of the plan and
+write what it should know about that; a tap on another line in the sheet
+takes those between along. The notes wait under their lines on this phone,
+also without a connection. The card says how many go with your answer and
+leads with **Keep Planning with 2 Notes**; a yes takes them along too. Where
+the plan was answered elsewhere first, what you wrote stands in the field.
+
 The pencil beside your last message, or **Edit from Here** where you hold any
 other, goes back to before it and puts its words into the field. **Undo** in
 the chat brings everything back until you send something. An agent in its own

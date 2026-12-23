@@ -329,8 +329,8 @@ enum ChatAsk {
 /// answers under them. Allow counts once the end of what is asked has been
 /// in view. What is written in the field goes along with Don't Allow, as
 /// "don't, do this instead". Whether to start on a plan is one press each
-/// way, its first the blue one. While the keyboard is up it folds to its
-/// first line.
+/// way, its first the blue one; the notes on its lines go with either. While
+/// the keyboard is up it folds to its first line.
 struct ChatApprovalCard: View {
     let item: ChatItem
     let feed: ChatFeed
@@ -394,17 +394,24 @@ struct ChatApprovalCard: View {
         }
     }
 
-    /// Whether to start on a plan: its no keeps planning, as every agent
-    /// names it.
+    /// Whether to start on a plan: it names the text it asks about. That of an
+    /// older program does not, and is told by its no, which keeps planning.
     static func plan(_ item: ChatItem) -> Bool {
         item["of"]?.string == "allow"
-            && (item["choices"]?.array ?? []).contains { $0["no"]?.bool == true && $0["name"]?.string == "Keep Planning" }
+            && (item["plan"]?.string != nil
+                || (item["choices"]?.array ?? []).contains {
+                    $0["no"]?.bool == true && $0["name"]?.string == "Keep Planning"
+                })
     }
+
+    /// The notes on its plan that wait: they go with any answer.
+    private var noted: Int { asked["plan"]?.string.map { feed.writing.plans.waiting(on: $0).count } ?? 0 }
 
     /// The steps of the plan it asks about, as numbered in its words.
     private var steps: Int {
         let planned =
-            asked["step"]?.string.flatMap { step in feed.items.first { $0.id == "planned-" + step } }
+            asked["plan"]?.string.flatMap { plan in feed.items.first { $0.id == plan } }
+            ?? asked["step"]?.string.flatMap { step in feed.items.first { $0.id == "planned-" + step } }
             ?? feed.items.last { $0.id.hasPrefix("planned-") }
         return (planned?.text ?? "").split(separator: "\n").filter { line in
             let trimmed = line.drop { $0 == " " }
@@ -516,11 +523,26 @@ struct ChatApprovalCard: View {
             trailing: trailing, folded: folded, unfold: unfold
         ) {
             if Self.plan(asked) {
-                // One press each way, the first the blue one, keeping planning last.
+                let count = no == nil ? 0 : noted
+                if count > 0 {
+                    Label(
+                        count == 1 ? "1 note goes with your answer" : "\(count) notes go with your answer",
+                        systemImage: "text.bubble"
+                    )
+                    .font(.subheadline).foregroundStyle(Ink.secondary).accessibilityIdentifier("ask-notes")
+                }
+                // One press each way, the first the blue one, keeping planning
+                // last. What notes are for is another plan: with any, that is
+                // the first.
                 VStack(spacing: Measure.gap) {
-                    if let main { stacked(main, id: "ask-allow", main: true) }
+                    if count > 0, let no {
+                        let name: LocalizedStringKey =
+                            count == 1 ? "Keep Planning with 1 Note" : "Keep Planning with \(count) Notes"
+                        stacked(no, id: "ask-deny", main: true, name: Text(name))
+                    }
+                    if let main { stacked(main, id: "ask-allow", main: count == 0) }
                     ForEach(Array(others.enumerated()), id: \.offset) { _, choice in stacked(choice, id: nil, main: false) }
-                    if let no { stacked(no, id: "ask-deny", main: false) }
+                    if count == 0, let no { stacked(no, id: "ask-deny", main: false) }
                 }
                 .buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
             } else {
@@ -587,11 +609,12 @@ struct ChatApprovalCard: View {
         feed.writing.holdsWords ? nil : KeyboardShortcut(.return, modifiers: .command)
     }
 
-    private func stacked(_ choice: ChatValue, id: String?, main: Bool) -> some View {
+    private func stacked(_ choice: ChatValue, id: String?, main: Bool, name: Text? = nil) -> some View {
         Button {
             press(choice)
         } label: {
-            Text(verbatim: name(choice)).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 30)
+            (name ?? Text(verbatim: self.name(choice))).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 30)
         }
         .buttonStyle(ProminentWhen(main: main))
         .identified(id)

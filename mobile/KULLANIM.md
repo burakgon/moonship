@@ -134,6 +134,14 @@ modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
 yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
 penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
+Ajan planına başlayıp başlamayacağını sorduğunda planın bir satırına dokunun
+ve ajanın bununla ilgili ne bilmesi gerektiğini yazın; açılan sayfada başka
+bir satıra dokununca aradakiler de seçilir. Notlar bu telefonda, satırlarının
+altında bekler; bağlantı gerekmez. Kart, yanıtınızla kaç notun gideceğini
+söyler ve başa **2 Notla Plana Devam Et** düğmesini koyar; onay verirseniz de
+notlar birlikte gider. Plan önce başka bir yerde yanıtlandıysa yazdıklarınız
+alanda durur.
+
 Son mesajınızın yanındaki kalem ya da basılı tuttuğunuz başka bir
 mesajınızdaki **Buradan Düzenle**, konuşmayı o mesajın öncesine döndürür ve
 sözlerini alana koyar. Yeni bir şey gönderene kadar sohbetteki **Geri Al**

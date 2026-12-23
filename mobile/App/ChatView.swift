@@ -162,7 +162,7 @@ struct ChatView: View {
     private var foot: some View {
         VStack(spacing: Measure.gap) {
             if let notice {
-                NoticeLine(Text(verbatim: notice.text), undo: nil)
+                NoticeLine(Text(verbatim: notice.text), undoID: "session-undo", undo: notice.undo)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
@@ -290,6 +290,8 @@ struct ChatRowView: View {
                     }
                 }
             }
+        case .text(let item, _) where item["plan"]?.bool == true:
+            ChatPlan(item: item, terminal: terminal, feed: feed)
         case .text(let item, _):
             ChatMarkdownView(
                 blocks: ChatMarkdown.blocks(item.text, open: item.open),

@@ -19,6 +19,8 @@
                  tells how full it is, and not what fills it
   shut FILE      a Claude Code whose choices cannot all be made: one says
                  why, and its models are not told yet
+  plan FILE      an agent that asks to start on a plan, and on another once
+                 that was answered
   transcripts HOME FOLDER
                  three past conversations of a project, as Claude Code writes
                  them under HOME/.claude/projects, for the New Workspace's band
@@ -392,6 +394,73 @@ def shut():
     ]
 
 
+PLANS = [
+    """# Steady the retries
+
+A failed request is tried again at once, ten times. It should wait longer each time, as \
+[the guide](https://example.com/retries) says.
+
+1. Read what a failed request leaves behind
+2. Retry on every error
+3. Up to ten tries
+   - the wait doubles after each
+   - a minute at most
+4. Log every try
+
+```sh
+cargo test -p orbit-net retry
+```
+
+| Error | Retried |
+| :--- | :--- |
+| 429 | yes |
+| 503 | yes |
+
+> The queue of requests stays as it is.""",
+    """# Steady the retries
+
+1. Read what a failed request leaves behind
+2. Retry on 429 and 5xx
+3. Up to five tries, the wait doubled after each
+4. Log every try""",
+]
+
+
+def plan():
+    """An agent asks to start on its plan. Whatever the answer to that is,
+    it has another a moment later."""
+    lines = [
+        {"agent": "claude", "name": "Claude Code", "session": "2d94c6e1-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, dict(MODES, value="plan", shown="Plan First", before="acceptEdits")],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 29000, "of": 200000},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Plan how the retries wait longer", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -84000},
+            {"id": "s1", "kind": "step", "turn": "t1", "verb": "read", "title": "Read", "what": "src/net/retry.rs",
+             "state": "done", "ms": 300},
+            {"id": "x1", "kind": "text", "turn": "t1", "text": "This is what I would do:"},
+        ]},
+    ]
+    for n, text in enumerate(PLANS, start=1):
+        lines.append({"after": 1200 if n > 1 else 0, "hold": True, "set": [
+            {"id": f"planned-{n}", "kind": "text", "turn": "t1", "text": text, "plan": True},
+            {"id": f"a{n}", "kind": "ask", "turn": "t1", "of": "allow", "title": "Start on this plan?",
+             "state": "open", "plan": f"planned-{n}", "choices": [
+                 {"id": "yes", "name": "Yes, Go Ahead", "main": True},
+                 {"id": "edits", "name": "Yes, and Accept Edits"},
+                 {"id": "no", "name": "Keep Planning", "no": True},
+             ]},
+        ]})
+    return lines + [
+        {"after": 600, "set": [{"id": "x2", "kind": "text", "turn": "t1", "text": "I start with the first step."}]},
+        {"after": 0, "end": "done"},
+    ]
+
+
 PAST = [
     ("4b1d6a52-0f3e-4c3a-9d6b-1e2f3a4b5c6d", "Fold the field's row on the cover screen", "Cover screen field"),
     ("8e2c7f10-5a6b-4d3c-8e9f-0a1b2c3d4e5f", "Measure how many chat lines the cover shows", "Chat lines on the cover"),
@@ -428,7 +497,7 @@ if __name__ == "__main__":
     which, path = sys.argv[1], sys.argv[2]
     lines = {
         "waiting": waiting, "limit": limit, "behind": behind, "cut": cut, "reading": reading, "helpers": helpers,
-        "shut": shut,
+        "shut": shut, "plan": plan,
     }[which]()
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(json.dumps(line) for line in lines) + "\n")

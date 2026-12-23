@@ -2028,3 +2028,21 @@
 "A new one is a file in %@: its name, when to use it, its tools, then what it is." = "Yenisi şu klasörde bir dosyadır: %@. Adı, ne zaman kullanılacağı, araçları, sonra da ne olduğu yazılır.";
 "New Sub-agent" = "Yeni Alt Ajan";
 "Made %@: press Open beside it to say what it does." = "%@ oluşturuldu: ne yapacağını yazmak için yanındaki Aç’a basın.";
+
+/* Notes on the lines of a plan: under them, their sheet, and the card that asks */
+"What should the agent know about this?" = "Ajan bununla ilgili ne bilmeli?";
+"Add Note" = "Not Ekle";
+"Lines %@–%@" = "Satır %@–%@";
+"Your note" = "Notunuz";
+"line %@" = "%@. satır";
+"lines %@–%@" = "%@–%@. satırlar";
+"not sent" = "gönderilmedi";
+"sent %@" = "gönderildi, %@";
+"moved to the field" = "alana taşındı";
+"Choose at most 400 lines for a note." = "Bir not için en çok 400 satır seçin.";
+"That is too much for one message. Shorten a note or choose fewer lines." = "Bu, tek mesaj için çok fazla. Bir notu kısaltın ya da daha az satır seçin.";
+"1 note goes with your answer" = "1 not yanıtınızla gider";
+"%lld notes go with your answer" = "%lld not yanıtınızla gider";
+"Keep Planning with 1 Note" = "1 Notla Plana Devam Et";
+"Keep Planning with %lld Notes" = "%lld Notla Plana Devam Et";
+"%@ answered it already. What you wrote for it is in the field." = "%@ zaten yanıtladı. Onun için yazdıklarınız alanda.";

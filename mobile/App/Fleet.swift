@@ -628,7 +628,7 @@ final class Fleet {
                 }
             }
             host.projects.shelf.forget(host.id)
-            ChatWriting.dropFiles(of: host.id)
+            ChatWriting.forget(of: host.id)
             Task { [id = host.id] in
                 do { try await FileShelf.forget(id) } catch {
                     notice = String(localized: "Drafts of its files couldn’t be deleted from this device.")

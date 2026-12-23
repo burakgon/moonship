@@ -93,12 +93,22 @@ struct SessionNotice: Equatable, Identifiable {
     let text: String
     /// The Terminal it is of.
     let terminal: ObjectIdentifier
+    /// Takes back what it says was done.
+    var undo: (() -> Void)?
+
+    static func == (one: SessionNotice, other: SessionNotice) -> Bool { one.id == other.id }
 }
 
 extension Fleet {
     /// Says it in the session of `terminal`.
-    func say(_ words: String, in terminal: Terminal) {
-        let notice = SessionNotice(text: words, terminal: ObjectIdentifier(terminal))
+    func say(_ words: String, in terminal: Terminal, undo: (() -> Void)? = nil) {
+        var notice = SessionNotice(text: words, terminal: ObjectIdentifier(terminal))
+        notice.undo = undo.map { undo in
+            { [weak self] in
+                self?.said = nil
+                undo()
+            }
+        }
         said = notice
         Task {
             try? await Task.sleep(for: NoticeLine.shown)
