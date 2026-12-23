@@ -150,6 +150,28 @@ fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conv
 }
 
 #[test]
+fn a_copy_of_a_chat_with_codex_begins_with_the_model_and_effort_chosen_there() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &["--model", "gpt-6.3-astra", "--effort", "high"]);
+    let from = field(&first.join("\n"), "chat").unwrap();
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    send(&mut client, "draw the frames");
+    let of = super::claude::turn_of(&turn(&mut client, "done"));
+    for (option, value) in [("model", "gpt-6-mini"), ("effort", "low")] {
+        assert!(client.ask(&format!(r#"{{"do":"option","id":"{option}","value":"{value}"}}"#)).contains(r#""ok":true"#));
+    }
+    let (_, mut copy, _) = chat(&ms, &["--from", &from, "--at", &of, "--as", "side"]);
+    send(&mut copy, "and these");
+    logs(&ms, "thread/fork ");
+    logs(&ms, r#""text":"and these""#);
+    let log = log(&ms);
+    let forked = log.split_once("thread/fork ").unwrap().1;
+    assert!(forked.lines().next().unwrap().contains("model=gpt-6-mini"), "{log}");
+    assert!(forked.lines().any(|line| line.starts_with("thread/settings/update ") && line.contains("effort=low")), "{log}");
+}
+
+#[test]
 fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with_the_next_turn() {
     let ms = agents();
     stand_in(&ms);

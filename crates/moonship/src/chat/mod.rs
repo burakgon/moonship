@@ -235,8 +235,10 @@ pub fn forks(agent: &str) -> bool {
     matches!(agent, "claude" | "codex")
 }
 
-/// The copy of another chat a new one begins as, if it does.
-fn copy_of(new: &New, chat: &str, folder: &mut String) -> Result<Option<copy::Copy>, String> {
+/// The copy of another chat a new one begins as, if it does. It goes on
+/// with the model and the effort that chat has, unless its start says
+/// others.
+fn copy_of(new: &mut New, chat: &str, folder: &mut String) -> Result<Option<copy::Copy>, String> {
     let Some((from, at, how)) = new.from.as_deref() else { return Ok(None) };
     if from.is_empty() || at.is_empty() {
         return Err("--from names a chat and --at an item of it.".into());
@@ -244,6 +246,9 @@ fn copy_of(new: &New, chat: &str, folder: &mut String) -> Result<Option<copy::Co
     let mut copy = copy::of(from, at, how.as_deref(), new.agent, chat, folder)?;
     if let Some(copy) = &mut copy {
         copy.draft = new.draft.clone().filter(|draft| !draft.trim().is_empty() && draft.len() <= talk::TEXT_MAX);
+        if new.model.is_none() && new.effort.is_none() {
+            (new.model, new.effort) = copy.chosen();
+        }
     }
     Ok(copy)
 }
@@ -537,11 +542,11 @@ fn program(start: Start) -> Result<(), String> {
             };
             (talk, driver)
         }
-        Start::New(new) if new.agent == "codex" => {
+        Start::New(mut new) if new.agent == "codex" => {
             let chat = journal::new_id()?;
             // A conversation of Codex's found again goes on here.
             let session = new.resume.clone().unwrap_or_default();
-            let copy = copy_of(&new, &chat, &mut folder)?;
+            let copy = copy_of(&mut new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "codex")
@@ -613,10 +618,10 @@ fn program(start: Start) -> Result<(), String> {
             }
             (talk, Box::new(pi))
         }
-        Start::New(new) if drive::acp::Acp::agent(new.agent).is_some() => {
+        Start::New(mut new) if drive::acp::Acp::agent(new.agent).is_some() => {
             let chat = journal::new_id()?;
             let session = new.resume.clone().unwrap_or_default();
-            let copy = copy_of(&new, &chat, &mut folder)?;
+            let copy = copy_of(&mut new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", new.agent)
@@ -668,7 +673,7 @@ fn program(start: Start) -> Result<(), String> {
             };
             // A copy of another chat up to an answer: what was said there,
             // and Claude's own copy of its conversation up to that answer.
-            let copy = copy_of(&new, &chat, &mut folder)?;
+            let copy = copy_of(&mut new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "claude")

@@ -291,6 +291,15 @@ sub hear {
     $t = undef if $t && $method eq 'thread/resume' && !@{ $t->{turns} } && !$client->{joined}{ $t->{id} };
     $t or return defined $id ? $not->(-32600, $method eq 'thread/resume' ? "no rollout found for thread id $params->{threadId}" : 'thread not found') : undef;
     if ($method eq 'thread/read') { return $ok->({ thread => thread_of($t) }) }
+    # A copy of it up to a turn is a conversation of its own, with Codex's
+    # own settings where none are said.
+    if ($method eq 'thread/fork') {
+        $next = uuid();
+        my $copy = begun(undef, cwd => $params->{cwd} // getcwd());
+        $copy->{model} = $params->{model} if defined $params->{model};
+        $client->{joined}{ $copy->{id} } = 1;
+        return $ok->({ thread => thread_of($copy), model => $copy->{model}, reasoningEffort => $copy->{effort}, collaborationMode => settings($copy)->{collaborationMode} });
+    }
     if ($method eq 'thread/name/set') { renamed($t, $params->{name}); return $ok->({}) }
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;

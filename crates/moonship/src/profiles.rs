@@ -855,8 +855,11 @@ impl Profile {
         let says = |flags: &[&str]| rest.iter().any(|word| flags.iter().any(|flag| word == flag || word.strip_prefix(flag).is_some_and(|more| more.starts_with('='))));
         // A conversation taken up again has its own: a chat's by the chat's
         // word, the agent's own program's by the words that pick one, which
-        // are each agent's own. Codex takes one up by a first word.
-        let taken_up = if chat { says(&["--resume"]) } else { says(picks(self.agent)) || self.agent == Agent::Codex && rest.first().is_some_and(|word| word == "resume" || word == "fork") };
+        // are each agent's own. Codex takes one up by a first word. A copy
+        // of a chat goes on as that chat; one another agent continues has
+        // nothing of it.
+        let continued = || rest.windows(2).any(|pair| pair[0] == "--as" && pair[1] == "continue");
+        let taken_up = if chat { says(&["--resume"]) || says(&["--from"]) && !continued() } else { says(picks(self.agent)) || self.agent == Agent::Codex && rest.first().is_some_and(|word| word == "resume" || word == "fork") };
         if taken_up || says(&["--model", "-m"]) { Vec::new() } else { self.flags(chat) }
     }
 
@@ -1970,6 +1973,12 @@ mod tests {
         let again = start(&["chat:claude@work", "--model", "fable", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]).unwrap().unwrap();
         assert_eq!(again.argv, ["chat:claude", "--model", "fable", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]);
         assert_eq!(start(&["chat:claude@work", "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"]).unwrap().unwrap().argv.len(), 3);
+        // So is a copy of a chat, which goes on with what was chosen there;
+        // what another agent continues starts as this profile says.
+        let copy = ["chat:claude@work", "--from", "0b9a6c1e", "--at", "i4"];
+        let went = |more: &[&str]| start(&[&copy[..], more].concat()).unwrap().unwrap().argv;
+        assert_eq!(went(&["--as", "side"]), ["chat:claude", "--from", "0b9a6c1e", "--at", "i4", "--as", "side"]);
+        assert_eq!(went(&["--as", "continue"]), ["chat:claude", "--model", "opus", "--effort", "low", "--from", "0b9a6c1e", "--at", "i4", "--as", "continue"]);
         let plain = start(&["chat:codex", "--model", "gpt-6"]).unwrap().unwrap();
         assert_eq!((plain.id.as_str(), plain.argv), ("codex", argv(&["chat:codex", "--model", "gpt-6"])));
         // Antigravity: the model and its level are kept apart and told as

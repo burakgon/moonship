@@ -31,6 +31,17 @@ impl Copy {
         self.from.str("as") == Some("side")
     }
 
+    /// The model and the effort chosen in the conversation it comes from,
+    /// where the same agent goes on. Its mode is not among them: a new chat
+    /// starts in the person's own (rule 7).
+    pub fn chosen(&self) -> (Option<String>, Option<String>) {
+        if self.from.str("as") == Some("continue") {
+            return (None, None);
+        }
+        let of = |id: &str| self.copied.head.str(id).filter(|value| !value.is_empty()).map(str::to_owned);
+        (of("model"), of("effort"))
+    }
+
     /// Into the head of the new chat.
     pub fn mark(&self, head: &mut J) {
         head.set("from", self.from.clone());

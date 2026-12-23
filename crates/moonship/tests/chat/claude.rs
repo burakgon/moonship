@@ -84,6 +84,66 @@ fn a_message_streams_back_as_items_and_its_turn_ends_done() {
     }
 }
 
+/// The id of the turn that `lines` tell of.
+pub(super) fn turn_of(lines: &str) -> String {
+    let turn = lines.split(r#"{"id":""#).find(|item| item.split('}').next().unwrap().contains(r#""kind":"turn""#)).unwrap_or_else(|| panic!("no turn: {lines}"));
+    turn.split('"').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_copy_of_a_chat_goes_on_with_the_model_and_effort_chosen_there_and_in_the_persons_own_mode() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    // The account it is of names a model of its own.
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/profiles"), "[claude]\nmodel = opus\neffort = high\n").unwrap();
+    let id = ms.open(&["chat:claude"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    let chat = field(&first, "chat").unwrap();
+    if !first.contains(r#""id":"model""#) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    send(&mut client, "hello there");
+    let turn = turn_of(&quiet(&mut client));
+    // Chosen in the chat: they are that conversation's, not the account's.
+    for (option, value) in [("model", "haiku"), ("effort", "low"), ("mode", "plan")] {
+        let answer = client.ask(&format!(r#"{{"do":"option","id":"{option}","value":"{value}"}}"#));
+        assert!(answer.contains(r#""ok":true"#), "{option}: {answer}");
+    }
+    // The answer, as Claude Code keeps it in its own record: what a copy
+    // goes on from.
+    let session = log(&ms).split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    let record = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let kept = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, format!("{kept}{{\"type\":\"assistant\",\"uuid\":\"a-1\",\"message\":{{\"content\":[]}}}}\n")).unwrap();
+    let copies = |log: &str| log.lines().filter(|line| line.starts_with("argv ") && line.contains("--fork-session")).map(str::to_owned).collect::<Vec<_>>();
+    let begun = |words: &[&str]| {
+        let before = copies(&log(&ms)).len();
+        ms.open(&[&["chat:claude"][..], words, &["--from", &chat, "--at", &turn]].concat());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let all = copies(&log(&ms));
+            if all.len() > before {
+                return all[before].clone();
+            }
+            assert!(Instant::now() < deadline, "no copy began {words:?}: {}", log(&ms));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let fork = begun(&[]);
+    assert!(fork.contains("--model haiku --effort low"), "{fork}");
+    // Its mode is a new chat's: the person's own.
+    assert!(!fork.contains("--permission-mode plan"), "{fork}");
+    // An earlier window says the agent's own choice of every copy whose
+    // account names a model.
+    let fork = begun(&["--model", ""]);
+    assert!(fork.contains("--model haiku --effort low"), "{fork}");
+    // Another said for the copy is the copy's.
+    let fork = begun(&["--model", "sonnet", "--effort", "max"]);
+    assert!(fork.contains("--model sonnet --effort max"), "{fork}");
+}
+
 #[test]
 fn the_idle_of_the_turn_before_does_not_end_the_next_one() {
     let (_ms, _, mut client) = claude_chat();

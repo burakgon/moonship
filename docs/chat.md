@@ -764,8 +764,10 @@ A chat begun as a copy of another of this computer, up to the end of a turn (0.2
 side question, beside the chat (what is said there does not go back); `--as continue` lets any agent go on with it,
 told what was said with its first message (the first message whole, the last four turns whole, each turn between in a
 line with the files it changed, at most 48 KB, and the files as they are now); `--as own` forks it into a workspace of its own, a new branch
-`ms/fork-…` at the turn's commit with its files laid over. `--draft TEXT` puts words in its field, unsent; `--first
-TEXT` sends them. Its hello has `"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.
+`ms/fork-…` at the turn's commit with its files laid over. A copy the same agent goes on with has the model and the
+effort chosen in that chat, unless its start says others; its mode is that of every new chat (rule 7), not that chat's.
+`--draft TEXT` puts words in its field, unsent; `--first TEXT` sends them. Its hello has
+`"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.
 Antigravity forks nothing: `--as continue` only. Its journal's `title` says where it comes from: "Fork of …",
 "Side question", "Continued: …". `moonship chat rewind ID MESSAGE [--files]`, `undo ID`, `turns ID` and `brief ID` do the
 same from a shell outside Moonship.

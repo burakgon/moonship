@@ -202,7 +202,10 @@ impl Viewer {
         let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()?.iter().find(|p| p.id == start.profile).cloned());
         let argv = match (&profile, start.argv.first()) {
             (_, Some(word)) if word.starts_with("chat:") => start.argv.clone(),
-            (Some(profile), _) if self.bar.as_ref().is_some_and(|bar| bar.projects.chat_agents.iter().any(|name| name == profile.agent.chat_name())) => crate::app::new_tab::start_words(profile, true, "", ""),
+            (Some(profile), _) if self.bar.as_ref().is_some_and(|bar| bar.projects.chat_agents.iter().any(|name| name == profile.agent.chat_name())) => {
+                let (model, effort) = start.choice(profile);
+                crate::app::new_tab::start_words(profile, true, &model, &effort)
+            }
             (Some(profile), _) => {
                 self.close_agent_picker(view);
                 self.talks.takeback_refused(&self.connection, id, &format!("{} has no chat here yet: choose an agent that has one.", profile.agent.title()));
@@ -253,9 +256,10 @@ impl Viewer {
                 return;
             }
         };
-        // The same agent, the account it runs with as well.
+        // The same agent, the account it runs with as well. The model and
+        // the effort are that chat's, which its copy reads by itself.
         let argv = match &profile {
-            Some(profile) if profile.agent.chat_name() == from.agent => crate::app::new_tab::start_words(profile, true, "", ""),
+            Some(profile) if profile.agent.chat_name() == from.agent => crate::app::new_tab::start_words(profile, true, &profile.model, &profile.effort),
             _ => vec![format!("chat:{}", from.agent)],
         };
         self.launch_from(view, terminal, argv, Some(from), way, words);

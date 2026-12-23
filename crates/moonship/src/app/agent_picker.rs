@@ -263,6 +263,18 @@ pub struct Start {
     pub argv: Vec<String>,
 }
 
+impl Start {
+    /// The model and the effort chosen for it, as `start_words` takes them
+    /// for `profile`: that one's own where none was.
+    pub fn choice(&self, profile: &Profile) -> (String, String) {
+        let said = |flag: &str| self.argv.iter().position(|word| word == flag).and_then(|at| self.argv.get(at + 1)).cloned();
+        match said("--model") {
+            Some(model) => (model, said("--effort").unwrap_or_default()),
+            None => (profile.model.clone(), profile.effort.clone()),
+        }
+    }
+}
+
 /// What the user did with it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
