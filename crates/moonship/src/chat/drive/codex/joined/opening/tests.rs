@@ -1,0 +1,66 @@
+use super::*;
+
+/// What Codex 0.179 draws at the bottom of its screen: `above` the prompt,
+/// the prompt with `words` in it (none: its dim suggestion and the hint),
+/// the cursor where they end.
+fn screen(cols: u16, above: &str, words: &str) -> Screen {
+    let mut screen = Screen::new(cols, 12);
+    let rows = if words.is_empty() { "› \x1b7\x1b[2mAsk Codex to do anything\x1b[22m\r\n\r\n\x1b[2m  ← for agents · ? for shortcuts\x1b[22m\x1b8".to_owned() } else { format!("› {}\x1b7\r\n\r\n\x1b[2m  gpt-6.3-astra high\x1b[22m\x1b8", words.replace('\n', "\r\n  ")) };
+    screen.feed(format!("• You said: hello\r\n{above}\r\n\r\n{rows}").as_bytes());
+    screen
+}
+
+#[test]
+fn what_stands_in_codexs_prompt_is_read_off_its_screen() {
+    assert_eq!(stands(&screen(60, "", "")), Stands::Empty);
+    for words in ["f", "fix the tests\nand the docs", "\n\nthe third line", &"long ".repeat(30)] {
+        assert_eq!(stands(&screen(60, "", words)), Stands::Words, "{words}");
+    }
+    assert_eq!(stands(&screen(60, "• Working (3s • esc to interrupt)", "")), Stands::Works);
+    // Said in an answer above, it says nothing of now.
+    let mut said = Screen::new(60, 12);
+    said.feed("• Press esc to interrupt it.\r\n\r\n\r\n\r\n\r\n\r\n› \x1b7\x1b[2mAsk Codex to do anything\x1b[22m\r\n\r\n\x1b[2m  ? for shortcuts\x1b[22m\x1b8".as_bytes());
+    assert_eq!(stands(&said), Stands::Empty);
+    // The cursor back at the beginning of words, and a list, which has none.
+    let mut home = screen(60, "", "fix the tests");
+    home.feed(b"\x1b[5;3H");
+    assert_eq!(stands(&home), Stands::Words);
+    let mut list = Screen::new(60, 12);
+    list.feed("  Implement this plan?\r\n\r\n› 1. Yes, implement this plan\r\n  2. No, stay in Plan mode\x1b[?25l".as_bytes());
+    assert_eq!(stands(&list), Stands::Other);
+    assert_eq!(stands(&Screen::new(60, 12)), Stands::Other);
+}
+
+/// The command goes in only into an empty prompt, in one write; left there,
+/// as Codex leaves it under an answer that runs, it is taken out once.
+#[test]
+fn a_command_goes_into_an_empty_prompt_alone_and_is_taken_out_where_codex_leaves_it() {
+    let resume = "/resume 0194b2f0-1a2b-71e3-adb7-0000c5000001";
+    let mut command = Command { words: resume.into(), typed: None, out: false, forks: None };
+    assert_eq!(command.next(&screen(60, "", "half a")), Next::Later(open::unsent()));
+    assert_eq!(command.next(&screen(60, "• Working (3s • esc to interrupt)", "")), Next::Later(open::works()));
+    assert_eq!(command.next(&screen(60, "", "")), Next::Type(format!("\x1b[200~{resume}\x1b[201~\r").into_bytes()));
+    // It is being taken: nothing else is typed, whatever stands there.
+    assert_eq!(command.next(&screen(60, "", resume)), Next::Wait);
+    let past = Instant::now().checked_sub(TAKES).unwrap();
+    command.typed = Some(past);
+    assert_eq!(command.next(&screen(60, "", "")), Next::Wait);
+    assert_eq!(command.next(&screen(60, "", &format!("{resume} and more"))), Next::Wait, "never with a person's words behind it");
+    // Also where a narrow Terminal breaks it.
+    let mut narrow = Screen::new(30, 12);
+    narrow.feed(format!("› {}\r\n  {}", &resume[..28], &resume[28..]).as_bytes());
+    assert_eq!(command.next(&narrow), Next::Type(vec![3]));
+    assert_eq!(command.next(&narrow), Next::Wait);
+    assert_eq!(command.next(&screen(60, "", "")), Next::Never(open::works()), "and never twice: on an empty prompt Ctrl+C ends Codex");
+}
+
+/// Where the server says nothing of it, a copy's own screen does.
+#[test]
+fn a_copy_says_on_its_screen_that_it_is_one() {
+    let mut command = Command { words: "/resume x".into(), typed: None, out: false, forks: Some(0) };
+    let before = screen(60, "• Thread forked from an older one", "");
+    assert!(matches!(command.next(&before), Next::Type(_)));
+    assert_eq!(command.next(&before), Next::Wait, "it said so before");
+    let after = screen(60, "• Thread forked from an older one\r\n• Thread forked from fix the tests", "");
+    assert_eq!(command.next(&after), Next::Done);
+}

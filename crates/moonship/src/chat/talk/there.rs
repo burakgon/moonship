@@ -93,7 +93,10 @@ impl Talk {
     /// The Terminal shows conversation `session` from here on, which is not
     /// a part of what stands before it: a message there is not gone back to.
     pub fn another_began(&mut self, session: &str) {
-        let id = format!("note-{}", session.get(..8).unwrap_or(session));
+        // An id that begins with its time is told from another by its end.
+        let timed = session.as_bytes().get(14) == Some(&b'7');
+        let part = if timed { session.rsplit('-').next() } else { session.get(..8) };
+        let id = format!("note-{}", part.unwrap_or(session));
         if !self.ids.contains_key(&id) {
             self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal."));
         }

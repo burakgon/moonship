@@ -1,0 +1,638 @@
+//! What the chat of a Terminal has the agent's own program there do: go
+//! back to before a message, undo that, begin a new conversation. Codex and
+//! its server are `shared.pl`, drawn as its 0.179 draws them, in a Terminal
+//! that loses what is typed while it changes.
+use super::claude::send;
+use super::follow::say;
+use super::joined::{codex_terminal, listed, log, logs, silent, talks, turn};
+use super::*;
+
+/// A Moonship whose stand-in tells what it was told and did, where a test
+/// fails.
+struct Lab(Moonship);
+
+impl std::ops::Deref for Lab {
+    type Target = Moonship;
+    fn deref(&self) -> &Moonship {
+        &self.0
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("{}", log(self));
+        }
+    }
+}
+
+fn lab() -> Lab {
+    Lab(agents())
+}
+
+/// The stand-in draws and takes keys as Codex's own program does.
+fn draws(ms: &Moonship) {
+    told(ms, "codex-draws", "");
+}
+
+/// Tells the stand-in something, by a file in its home.
+fn told(ms: &Moonship, name: &str, what: &str) {
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home").join(name), what).unwrap();
+}
+
+/// A Codex in a Terminal that was told `said` there, a client of its chat,
+/// and all that said at first.
+fn codex(ms: &Moonship, arguments: &[&str], said: &[&str]) -> (String, Client, String) {
+    draws(ms);
+    let id = codex_terminal(ms, arguments);
+    for words in said {
+        say(ms, &id, words, &format!("• You said: {words}"), 1);
+    }
+    talks(ms, &id);
+    let (client, first) = Client::reach(ms, &id);
+    (id, client, first.join("\n"))
+}
+
+/// The id of the last item of the person's in `lines` that says `words`.
+fn message(lines: &str, words: &str) -> String {
+    let at = lines.rfind(&format!(r#""text":"{words}","files""#)).unwrap_or_else(|| panic!("no {words}: {lines}"));
+    let from = lines[..at].rfind(r#"{"id":""#).unwrap() + 7;
+    lines[from..].split('"').next().unwrap().to_owned()
+}
+
+fn back(client: &mut Client, message: &str) -> (Vec<String>, String) {
+    let mut lines = client.ask_lines(&format!(r#"{{"do":"rewind","id":"{message}"}}"#));
+    let answer = lines.pop().unwrap();
+    (lines, answer)
+}
+
+/// What the stand-in was told in which conversation, in its order.
+fn heard(ms: &Moonship) -> Vec<(String, String)> {
+    log(ms).lines().filter_map(|line| line.strip_prefix("said ")?.split_once(' ').map(|(of, words)| (of.to_owned(), words.to_owned()))).collect()
+}
+
+/// The conversation the first thing was said in.
+fn began(ms: &Moonship) -> String {
+    heard(ms).swap_remove(0).0
+}
+
+/// Waits until Codex has written down what `session` is called.
+fn named(ms: &Moonship, session: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let names = || std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default();
+    while !names().contains(session) {
+        assert!(Instant::now() < deadline, "{}", names());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn shows(ms: &Moonship, id: &str, row: &str) {
+    ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.trim() == row));
+}
+
+/// Every reader of the chat of Terminal `id` that runs.
+fn readers(ms: &Moonship, id: &str) -> Vec<String> {
+    let found = Command::new("pgrep").args(["-f", &format!("^{} chat follow {id}$", ms.dir.join("moonship").display())]).output().unwrap();
+    String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect()
+}
+
+/// It ends at once, as with the computer or an update gone wrong.
+fn killed(ms: &Moonship, id: &str) {
+    for pid in readers(ms, id) {
+        assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+    }
+    while !readers(ms, id).is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+const WENT: &str = "Went back to before “two”. The files stay as they are.";
+
+/// Edit from Here on a message typed in the Terminal: Codex's own program
+/// opens a copy up to before it, with what was chosen; the old conversation
+/// stays whole, and Undo opens it again, with all that was said in it.
+#[test]
+fn a_codex_in_its_terminal_goes_back_to_before_a_message_and_undo_opens_the_old_one_again() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two", "three"]);
+    let old = began(&ms);
+    for (option, value) in [("model", "gpt-6-mini"), ("mode", "plan")] {
+        assert!(client.ask(&format!(r#"{{"do":"option","id":"{option}","value":"{value}"}}"#)).contains(r#""ok":true"#));
+    }
+    logs(&ms, r#""mode":"plan""#);
+    let (lines, answer) = back(&mut client, &message(&first, "two"));
+    let new = field(&answer, "session").unwrap();
+    assert!(answer.contains(r#""ok":true"#) && answer.contains(r#""text":"two""#) && new != old, "{answer}");
+    let lines = lines.join("\n");
+    assert!(lines.contains(r#""going":"back""#) && lines.contains(WENT) && lines.contains(r#""action":{"id":"undo""#), "{lines}");
+    // The Terminal shows it too, and Codex was asked for a copy with what
+    // was chosen here.
+    shows(&ms, &id, "› one");
+    ms.wait_for_screen(&id, |rows| !rows.iter().any(|r| r.contains("two") || r.contains("three")) && rows.iter().any(|r| r.contains("Thread forked from")));
+    let went = log(&ms);
+    let turn_one = went.lines().find_map(|line| line.strip_prefix(&format!("thread/fork {old} lastTurnId="))).unwrap().to_owned();
+    assert!(!turn_one.is_empty(), "{went}");
+    let chosen = went.lines().find(|line| line.starts_with(&format!("thread/settings/update {new} "))).unwrap();
+    assert!(chosen.contains(r#""mode":"plan""#) && chosen.contains("model=gpt-6-mini") && chosen.contains("approvalPolicy=on-request approvalsReviewer=user") && chosen.contains(r#"sandboxPolicy={"type":"workspaceWrite"}"#), "{chosen}");
+    assert_eq!(went.lines().filter(|line| line.starts_with("swaps ")).collect::<Vec<_>>(), [format!("swaps /resume {new}")]);
+    assert!(listed(&ms, &id));
+    // Undo: the old one again, and what went is told again.
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(r#""ok":true"#) && undone.contains(&format!(r#""session":"{old}""#)) && undone.contains(r#""going":"undo""#), "{undone}");
+    assert!(undone.contains("You said: two") && undone.contains(r#""text":"three""#), "{undone}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "• You said: three"));
+    assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo: a message went since."));
+    // And it goes on there, from here and from the Terminal.
+    send(&mut client, "four");
+    turn(&mut client, "done");
+    say(&ms, &id, "five", "• You said: five", 1);
+    client.until(|l| l.contains("You said: five"));
+    assert_eq!(heard(&ms).into_iter().map(|(of, words)| (of == old, words)).collect::<Vec<_>>(), ["one", "two", "three", "four", "five"].map(|words| (true, words.to_owned())));
+}
+
+/// A message sent from the chat goes on in the copy, and makes the going
+/// back final; one sent from here goes back and comes again with Undo as
+/// what it was.
+#[test]
+fn what_is_said_after_going_back_goes_on_in_the_copy_and_a_message_of_the_chat_comes_again_as_it_was() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    let old = began(&ms);
+    let (_, answer) = back(&mut client, &message(&first, "two"));
+    let new = field(&answer, "session").unwrap();
+    let sent = send(&mut client, "two, better");
+    let turned = turn(&mut client, "done");
+    assert!(turned.contains("You said: two, better") && client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"), "{turned}");
+    say(&ms, &id, "from there", "• You said: from there", 1);
+    client.until(|l| l.contains("You said: from there"));
+    // Back once more, in the copy, to a message of the chat's own.
+    let (_, answer) = back(&mut client, &sent);
+    let third = field(&answer, "session").unwrap();
+    assert!(answer.contains(r#""text":"two, better""#) && third != new && third != old, "{answer}");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let again = item(&undone, &sent).unwrap();
+    assert!(again.contains(r#""kind":"user""#) && again.contains(r#""text":"two, better""#) && again.contains(r#""state":"sent""#) && !again.contains(r#""by":"Terminal""#), "{again}");
+    assert!(undone.contains("You said: from there"), "{undone}");
+    // Undone in the Terminal's own way it is over, too: typed there after a
+    // going back, nothing is undone.
+    let (_, answer) = back(&mut client, &sent);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    say(&ms, &id, "typed after it", "• You said: typed after it", 1);
+    client.until(|l| l.contains("You said: typed after it"));
+    assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"));
+    let last = heard(&ms).pop().unwrap();
+    assert!(last.1 == "typed after it" && ![&old, &new, &third].contains(&&last.0), "{last:?}");
+}
+
+/// Before the first message there is nothing to copy: a new conversation is
+/// what comes before it, and Undo has the old one again. What is said in the
+/// new one, there or here, is shown.
+#[test]
+fn before_the_first_message_is_a_new_conversation_and_undo_has_the_old_one() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    let old = began(&ms);
+    for from_there in [true, false] {
+        let (lines, answer) = back(&mut client, &message(&first, "one"));
+        let new = field(&answer, "session").unwrap();
+        assert!(answer.contains(r#""text":"one""#) && new != old && lines.join("\n").contains("Went back to before “one”"), "{answer}");
+        ms.wait_for_screen(&id, |rows| !rows.iter().any(|r| r.contains("You said")));
+        // Codex tells it to nobody before something is said in it.
+        assert!(listed(&ms, &id));
+        let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+        assert!(undone.contains(&format!(r#""session":"{old}""#)) && undone.contains("You said: two"), "{undone}");
+        shows(&ms, &id, "• You said: two");
+        let (_, answer) = back(&mut client, &message(&first, "one"));
+        let new = field(&answer, "session").unwrap();
+        let shown = if from_there {
+            say(&ms, &id, "one, better", "• You said: one, better", 1);
+            client.until(|l| l.contains("You said: one, better")).join("\n") + &turn(&mut client, "done")
+        } else {
+            send(&mut client, "one, better");
+            turn(&mut client, "done")
+        };
+        assert_eq!(shown.matches(r#""end":"done""#).count(), 1, "{shown}");
+        assert_eq!(heard(&ms).pop().unwrap(), (new.clone(), "one, better".to_owned()));
+        assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"));
+        // The old one is whole: opened there by hand it is another chat's.
+        std::thread::sleep(Duration::from_millis(2100));
+        ms.ok(&["write", &id, &format!("/resume {old}\r")]);
+        assert!(client.ends());
+        shows(&ms, &id, "• You said: two");
+        client = Client::reach(&ms, &id).0;
+    }
+}
+
+/// New Conversation: Codex's own program begins one, and what was said
+/// before stays in sight above it, to be read and not to be gone back to.
+#[test]
+fn a_new_conversation_begins_in_the_terminal_with_what_was_said_above_it() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one"]);
+    let old = began(&ms);
+    let begun = client.ask_lines(r#"{"do":"clear"}"#).join("\n");
+    let new = field(begun.lines().last().unwrap(), "session").unwrap();
+    assert!(begun.contains(r#""going":"new""#) && begun.contains("A new conversation began in the Terminal.") && new != old && !begun.contains(r#""gone""#), "{begun}");
+    ms.wait_for_screen(&id, |rows| !rows.iter().any(|r| r.contains("You said")));
+    assert!(back(&mut client, &message(&first, "one")).1.contains("That message is in the conversation before this one."));
+    // A model chosen before anything was said is the new one's.
+    assert!(client.ask(r#"{"do":"option","id":"model","value":"gpt-6-mini"}"#).contains(r#""ok":true"#));
+    logs(&ms, &format!("thread/settings/update {new} model=gpt-6-mini"));
+    // The chat closed and opened again is of the new one, empty still.
+    drop(client);
+    killed(&ms, &id);
+    assert!(listed(&ms, &id));
+    let (mut client, first) = Client::reach(&ms, &id);
+    assert!(!first.join("\n").contains("You said"), "{first:?}");
+    let sent = send(&mut client, "anew");
+    let anew = turn(&mut client, "done");
+    assert!(anew.contains("You said: anew") && !anew.contains("You said: one"), "{anew}");
+    assert_eq!(heard(&ms).pop().unwrap(), (new.clone(), "anew".to_owned()));
+    // Its first message has nothing before it.
+    let (_, answer) = back(&mut client, &sent);
+    assert!(answer.contains(r#""text":"anew""#) && field(&answer, "session") != Some(new), "{answer}");
+    // Another begun there by hand is another chat's.
+    std::thread::sleep(Duration::from_millis(2100));
+    ms.ok(&["write", &id, "/clear\r"]);
+    assert!(client.ends());
+    silent(&ms, &id);
+}
+
+/// One started with options of its own tells nobody what it shows: the Core
+/// knows it from the chat, until the Terminal shows another.
+#[test]
+fn a_codex_that_does_not_tell_what_it_shows_is_known_by_what_its_chat_had_it_open() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &["--yolo"], &["one", "two"]);
+    let old = began(&ms);
+    // It has its name, which a copy has too: from its title nobody could say
+    // then which of the two it is.
+    named(&ms, &old);
+    let (_, answer) = back(&mut client, &message(&first, "two"));
+    let new = field(&answer, "session").unwrap();
+    named(&ms, &new);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(listed(&ms, &id));
+    send(&mut client, "two, better");
+    turn(&mut client, "done");
+    assert_eq!(heard(&ms).pop().unwrap(), (new, "two, better".to_owned()));
+    let undone = client.ask(r#"{"do":"clear"}"#);
+    assert!(undone.contains(r#""ok":true"#), "{undone}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(listed(&ms, &id), "though nothing was said in it");
+    say(&ms, &id, "another name", "• You said: another name", 1);
+    client.until(|l| l.contains("You said: another name"));
+    // Opened there by hand, it is not what the chat had it open any more.
+    std::thread::sleep(Duration::from_millis(2100));
+    ms.ok(&["write", &id, &format!("/resume {old}\r")]);
+    assert!(client.ends());
+    shows(&ms, &id, "• You said: two");
+    silent(&ms, &id);
+}
+
+/// What forbids it is said before anything changes, and the words and the
+/// button that go with it are the person's way on.
+#[test]
+fn a_codex_that_works_asks_or_holds_unsent_words_is_not_asked_to_go_back() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    let two = message(&first, "two");
+    ms.ok(&["write", &id, "half a sen"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "› half a sen"));
+    let (_, refused) = back(&mut client, &two);
+    assert!(refused.contains(r#""error":"There is unsent text in the Terminal's own prompt.""#) && refused.contains(r#""offer":"terminal""#), "{refused}");
+    ms.ok(&["write", &id, "tence\r"]);
+    client.until(|l| l.contains("You said: half a sentence"));
+    // An answer that runs, and a message read into it.
+    send(&mut client, "slow one");
+    client.until(|l| l.contains("word3"));
+    assert!(back(&mut client, &two).1.contains(r#""error":"It works now: stop it first.""#));
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""error":"It works now: stop it first.""#));
+    let steered = send(&mut client, "and this");
+    turn(&mut client, "done");
+    assert!(back(&mut client, &steered).1.contains(r#""error":"Go back to the message that began that turn.""#));
+    // A question.
+    send(&mut client, "approve cargo bench");
+    client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#));
+    assert!(back(&mut client, &two).1.contains(r#""error":"Answer what it asks first.""#));
+    ms.ok(&["write", &id, "y"]);
+    turn(&mut client, "done");
+    assert!(!log(&ms).contains("thread/fork") && !log(&ms).contains("swaps"), "{}", log(&ms));
+    // And then it goes.
+    let (_, answer) = back(&mut client, &two);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+}
+
+/// An answer that begins as the command goes in: Codex leaves the command in
+/// its prompt, from where it is taken out again, and the copy is put away.
+#[test]
+fn a_command_codex_does_not_take_is_taken_out_of_its_prompt_and_nothing_is_changed() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    told(&ms, "codex-refuses", "");
+    let asked = Instant::now();
+    let (lines, refused) = back(&mut client, &message(&first, "two"));
+    assert!(refused.contains(r#""error":"It works now: stop it first.""#) && !lines.join("\n").contains(r#""gone""#), "{refused}\n{lines:?}");
+    assert!(asked.elapsed() < Duration::from_secs(5), "{:?}", asked.elapsed());
+    let copy = log(&ms).lines().find_map(|l| l.strip_prefix("thread/settings/update ")?.split(' ').next().map(str::to_owned)).unwrap();
+    logs(&ms, &format!("ctrl-c /resume {copy}"));
+    logs(&ms, &format!("thread/archive {copy}"));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "› Ask Codex to do anything"));
+    say(&ms, &id, "three", "• You said: three", 1);
+    assert_eq!(heard(&ms).pop().unwrap(), (began(&ms), "three".to_owned()));
+    assert!(!log(&ms).contains("quits"));
+}
+
+/// With Codex's Goals off its server tells nobody that a program took a
+/// conversation up: what the program itself tells, and its screen, say it.
+#[test]
+fn without_the_servers_sign_the_terminal_itself_says_what_it_shows() {
+    for arguments in [&[][..], &["--yolo"][..]] {
+        let ms = lab();
+        told(&ms, "codex-no-goals", "");
+        let (_, mut client, first) = codex(&ms, arguments, &["one", "two"]);
+        let asked = Instant::now();
+        let (_, answer) = back(&mut client, &message(&first, "two"));
+        assert!(answer.contains(r#""ok":true"#) && asked.elapsed() < Duration::from_secs(2), "{answer} {:?}", asked.elapsed());
+        if arguments.is_empty() {
+            let undone = client.ask(r#"{"do":"undo"}"#);
+            assert!(undone.contains(r#""ok":true"#), "{undone}");
+        }
+    }
+}
+
+/// A copy whose turns Codex calls otherwise than those it copied: the chat
+/// shows each once, and one can be gone back to from there.
+#[test]
+fn a_copy_whose_turns_have_other_names_is_told_once_and_gone_back_in_too() {
+    let ms = lab();
+    told(&ms, "codex-new-ids", "");
+    let (_, mut client, first) = codex(&ms, &[], &["one", "two", "three"]);
+    let (lines, answer) = back(&mut client, &message(&first, "three"));
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    let page = client.ask(r#"{"do":"page","count":200}"#);
+    for (words, count) in [("You said: one", 1), ("You said: two", 1), ("You said: three", 0)] {
+        assert_eq!(page.matches(words).count(), count, "{words}: {page}");
+    }
+    assert!(page.contains("Went back to before “three”."), "{page}");
+    let (_, answer) = back(&mut client, &message(&lines.join("\n"), "two"));
+    assert!(answer.contains(r#""ok":true"#) && answer.contains(r#""text":"two""#), "{answer}");
+    let undone = client.ask(r#"{"do":"undo"}"#);
+    assert!(undone.contains(r#""ok":true"#), "{undone}");
+    let page = client.ask(r#"{"do":"page","count":200}"#);
+    for (words, count) in [("You said: one", 1), ("You said: two", 1), ("You said: three", 0)] {
+        assert_eq!(page.matches(words).count(), count, "{words}: {page}");
+    }
+}
+
+/// What a turn of the old conversation started and left running goes on:
+/// its server ends that a while after the last one has left it, so the chat
+/// stays there, with nobody at it too, for as long as something runs, and no
+/// longer.
+#[test]
+fn what_runs_in_the_old_conversation_goes_on_after_going_back() {
+    let ms = lab();
+    told(&ms, "codex-closes", "0.5");
+    draws(&ms);
+    let id = codex_terminal(&ms, &[]);
+    say(&ms, &id, "behind pnpm dev", "• Finished.", 1);
+    say(&ms, &id, "two", "• You said: two", 1);
+    talks(&ms, &id);
+    let mut reader = Follower::start(&ms, &id, 300);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    let first = first.join("\n");
+    let old = began(&ms);
+    assert!(first.contains(r#""id":"behind-1""#) && first.contains(r#""background":true"#), "{first}");
+    let (_, answer) = back(&mut client, &message(&first, "two"));
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    drop(client);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(reader.runs() && !log(&ms).contains(&format!("closed {old}")), "{}", log(&ms));
+    say(&ms, &id, "/ends", "it ended", 1);
+    reader.ended(Duration::from_secs(5));
+    logs(&ms, &format!("closed {old}"));
+}
+
+/// Moonship stopped between any two steps: whoever reads the conversation
+/// next says what is true of it, and nothing typed there is lost.
+#[test]
+fn a_going_back_that_moonship_stopped_in_is_told_by_the_next_reader() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    let old = began(&ms);
+    // As the copy is made: all is as it was.
+    told(&ms, "codex-fork-late", "0.6");
+    client.say(&format!(r#"{{"key":"k-1","do":"rewind","id":"{}"}}"#, message(&first, "two")));
+    logs(&ms, "thread/fork ");
+    killed(&ms, &id);
+    drop(client);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("Going back was cut short. The conversation is as it was.") && first.contains("You said: two"), "{first}");
+    assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"));
+    say(&ms, &id, "three", "• You said: three", 1);
+    let first = client.until(|l| l.contains("You said: three")).join("\n");
+    assert_eq!(heard(&ms).pop().unwrap(), (old.clone(), "three".to_owned()));
+    // As the command had gone in: Codex shows the copy, and the note with
+    // Undo is there.
+    told(&ms, "codex-fork-late", "0");
+    told(&ms, "codex-swap", "0.6");
+    client.say(&format!(r#"{{"key":"k-2","do":"rewind","id":"{}"}}"#, message(&first, "three")));
+    logs(&ms, "swaps /resume");
+    killed(&ms, &id);
+    drop(client);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Thread forked from")));
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("Went back to before “three”. The files stay as they are.") && !first.contains("cut short") && first.contains("You said: two"), "{first}");
+    told(&ms, "codex-swap", "0.06");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(&format!(r#""session":"{old}""#)) && undone.contains("You said: three"), "{undone}");
+    shows(&ms, &id, "• You said: three");
+}
+
+/// A phone that leaves in the middle: the computer finishes, and it finds
+/// the note, and its answer, as it comes back. Asked with the same key it is
+/// done once.
+#[test]
+fn a_phone_that_leaves_while_it_goes_back_finds_it_done() {
+    let ms = lab();
+    told(&ms, "codex-swap", "0.5");
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    let request = format!(r#"{{"key":"k-phone","do":"rewind","id":"{}"}}"#, message(&first, "two"));
+    client.say(&request);
+    logs(&ms, "thread/fork ");
+    drop(client);
+    let (mut client, first) = Client::reach(&ms, &id);
+    assert!(first.join("\n").contains(r#""going":"back""#), "{first:?}");
+    client.say(&request);
+    let lines = client.until(|l| l.contains(r#""re":"k-phone""#)).join("\n");
+    assert!(lines.contains(WENT) && lines.contains(r#""text":"two""#), "{lines}");
+    client.say(&request);
+    assert!(client.until(|l| l.contains(r#""re":"k-phone""#)).pop().unwrap().contains(r#""text":"two""#));
+    assert_eq!(log(&ms).matches("thread/fork ").count(), 1, "{}", log(&ms));
+    drop(client);
+    let (_, first) = Client::reach(&ms, &id);
+    assert!(first.join("\n").contains(WENT), "{first:?}");
+}
+
+/// What is sent from the chat while it changes is meant for what comes: it
+/// waits, and goes there, once.
+#[test]
+fn a_message_sent_while_it_goes_back_waits_and_goes_to_the_copy() {
+    let ms = lab();
+    told(&ms, "codex-swap", "0.4");
+    let (_, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    client.say(&format!(r#"{{"key":"k-back","do":"rewind","id":"{}"}}"#, message(&first, "two")));
+    client.until(|l| l.contains(r#""going":"back""#));
+    client.say(r#"{"key":"k-send","do":"send","text":"instead"}"#);
+    let lines = client.until(|l| l.contains("You said: instead")).join("\n");
+    let answer = lines.lines().find(|l| l.contains(r#""re":"k-back""#)).unwrap();
+    let new = field(answer, "session").unwrap();
+    assert_eq!(heard(&ms).into_iter().filter(|(_, words)| words == "instead").collect::<Vec<_>>(), [(new, "instead".to_owned())]);
+    turn(&mut client, "done");
+    assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"));
+}
+
+/// A program that takes the command and shows nothing of it: the person is
+/// told within ten seconds that nothing was changed, and should it still
+/// come, the way back is there.
+#[test]
+fn a_codex_that_does_not_come_to_show_the_copy_is_given_up_and_undo_is_there_should_it_still() {
+    let ms = lab();
+    told(&ms, "codex-swap", "11");
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    let asked = Instant::now();
+    let (lines, refused) = back(&mut client, &message(&first, "two"));
+    assert!(refused.contains(r#""error":"Codex did not go back. Nothing was changed.""#) && asked.elapsed() < Duration::from_millis(10_500), "{refused} {:?}", asked.elapsed());
+    assert!(!lines.join("\n").contains(r#""gone""#), "{lines:?}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Thread forked from")));
+    assert!(client.ends());
+    let (_, first) = Client::reach(&ms, &id);
+    assert!(first.join("\n").contains(WENT), "{first:?}");
+}
+
+/// A person at the keyboard of a window: each key a write of its own.
+struct Keys {
+    core: UnixStream,
+    terminal: u32,
+}
+
+impl Keys {
+    fn of(ms: &Moonship, id: &str) -> Keys {
+        let core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+        core.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        Keys { core, terminal: id.parse().unwrap() }
+    }
+
+    fn press(&mut self, key: &[u8]) {
+        let mut frame = (9 + key.len() as u32).to_le_bytes().to_vec();
+        frame.push(4);
+        frame.extend(self.terminal.to_le_bytes());
+        frame.extend((key.len() as u32).to_le_bytes());
+        frame.extend(key);
+        self.core.write_all(&frame).unwrap();
+        let mut length = [0; 4];
+        self.core.read_exact(&mut length).unwrap();
+        let mut answer = vec![0; u32::from_le_bytes(length) as usize];
+        self.core.read_exact(&mut answer).unwrap();
+        assert_eq!(answer, [3], "a key is taken whatever goes on there");
+    }
+
+    /// `words` and Return, letter by letter.
+    fn types(&mut self, words: &str) {
+        for letter in words.bytes().chain(*b"\r") {
+            self.press(&[letter]);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+}
+
+/// How many rounds of a race are run in each of its Terminals: some with
+/// every run of the tests, and hundreds by `MOONSHIP_RACES`.
+fn rounds() -> usize {
+    std::env::var("MOONSHIP_RACES").ok().and_then(|n| n.parse().ok()).unwrap_or(4)
+}
+
+/// The message that began the last turn of the conversation as the chat has
+/// it.
+fn last_message(client: &mut Client) -> String {
+    let page = client.ask(r#"{"do":"page","count":200}"#);
+    let of = |part: &&str| part.contains(r#""kind":"user""#) && !part.contains(r#""turn":""#) && part.contains(r#""state":"sent""#);
+    page.split(r#"{"id":""#).filter(of).last().unwrap_or_else(|| panic!("no message: {page}")).split('"').next().unwrap().to_owned()
+}
+
+/// Five messages, 0.1 s apart, typed in the Terminal while its chat `asks`
+/// for something, again until it is done or cannot be any more (`false`),
+/// from `after` they began: every one arrives, once and in its order, in one
+/// of the two conversations. Whether it was done while they were typed.
+fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, mut asks: impl FnMut() -> Option<bool>) -> bool {
+    let words: Vec<String> = (0..5).map(|n| format!("{name}{n}")).collect();
+    let mut keys = Keys::of(ms, id);
+    let typed = words.clone();
+    let types = std::thread::spawn(move || {
+        for words in typed {
+            keys.types(&words);
+            std::thread::sleep(Duration::from_millis(100).saturating_sub(Duration::from_millis(3 * words.len() as u64)));
+        }
+    });
+    std::thread::sleep(after);
+    let raced = loop {
+        match asks() {
+            Some(done) => break done && !types.is_finished(),
+            None if types.is_finished() => break false,
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    types.join().unwrap();
+    let arrived = || heard(ms).into_iter().map(|(_, words)| words).filter(|words| words.contains(name)).collect::<Vec<_>>();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while arrived().len() < words.len() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(arrived(), words, "each once, whole and in its order");
+    raced
+}
+
+/// Going back and Undo while a person goes on typing in the Terminal, whose
+/// program loses what comes as it changes: what they type waits for that
+/// moment, and arrives whole.
+#[test]
+fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_in_order() {
+    let races = |of: usize| {
+        let ms = lab();
+        let (id, mut client, _) = codex(&ms, &[], &["first", "second"]);
+        let mut raced = 0;
+        for round in 0..rounds() {
+            let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
+            let at_once = Duration::from_millis((round * 11 + of * 5) as u64 % 30);
+            let to = last_message(&mut client);
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("b{round}x"), after, || {
+                back(&mut client, &to).1.contains(r#""ok":true"#).then_some(true)
+            }));
+            // Quiet, then back once more, for Undo.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let to = last_message(&mut client);
+                let answer = back(&mut client, &to).1;
+                if answer.contains(r#""ok":true"#) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{answer}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("u{round}x"), at_once, || {
+                let answer = client.ask(r#"{"do":"undo"}"#);
+                // A message that arrived before it leaves nothing to undo.
+                if answer.contains("nothing to undo") { Some(false) } else { answer.contains(r#""ok":true"#).then_some(true) }
+            }));
+        }
+        raced
+    };
+    let terminals = 3;
+    let raced: usize = std::thread::scope(|threads| (0..terminals).map(|of| threads.spawn(move || races(of))).collect::<Vec<_>>().into_iter().map(|race| race.join().unwrap()).sum());
+    let all = terminals * rounds() * 2;
+    println!("{raced} of {all} were done while someone typed");
+    assert!(raced * 3 >= all, "{raced} of {all} raced");
+}

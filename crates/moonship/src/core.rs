@@ -523,6 +523,10 @@ impl Core {
             return;
         }
         let top = t.pid;
+        // What a chat had a Codex open holds until that tells for itself.
+        if self.codexes.get_mut(&id).is_some_and(|kept| kept.told(heard.pid)) {
+            self.find_codex(id);
+        }
         // The agent a chat runs in its Terminal form: the chat's (parity).
         if self.held_report(id, &heard, body) {
             return;
@@ -741,11 +745,18 @@ impl Core {
     fn find_codex(&mut self, id: u32) {
         let talks = self.layout.talks();
         let top = self.terminals.get(&id).filter(|_| self.has_codex(id)).map(|t| (t.pid, t.screen.title().to_owned()));
-        // One that tells knows best, also that it shows none now.
-        let top = top.filter(|_| !self.layout.resumes_by(id).any(|(pid, _)| sys::process(pid).is_some()));
+        let tells = self.layout.resumes_by(id).any(|(pid, _)| sys::process(pid).is_some());
         let shows = top.and_then(|(top, title)| {
             let kept = self.codexes.entry(id).or_default();
             kept.titled(&title);
+            // What its chat had it open, until it shows another.
+            if let Some((pid, session, folder)) = kept.opened() {
+                return Some(Untold { pid, session, folder });
+            }
+            // One that tells knows best, also that it shows none now.
+            if tells {
+                return None;
+            }
             let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
             let pid = Self::front_of(top).and_then(codex::in_front).filter(|&pid| codex::shares(pid))?;
             kept.look(pid, &others).map(|(session, folder)| Untold { pid, session, folder })
@@ -753,6 +764,19 @@ impl Core {
         let shows = shows.filter(|shown| self.hear_end(shown.pid));
         self.layout.show_untold(id, shows);
         self.layout_changed |= self.layout.talks() != talks;
+    }
+
+    /// The Codex in process `pid` of Terminal `id` was had to open `session`
+    /// from its chat ([`Request::Shows`]).
+    fn opened_there(&mut self, id: u32, pid: Pid, session: String, folder: String) -> Reply {
+        let front = || self.terminals.get(&id).and_then(|t| Self::front_of(t.pid)).and_then(codex::in_front) == Some(pid);
+        let its = self.has_codex(id) && sys::process(pid).is_some() && (self.layout.resume(id, pid).is_some() || self.layout.conversation(id).is_some_and(|shown| shown.pid == pid) || front());
+        if !its || !resume::uuid(&session) {
+            return Reply::Failed { reason: wire::ELSEWHERE.into() };
+        }
+        self.codexes.entry(id).or_default().opens(pid, session, folder);
+        self.find_codex(id);
+        Reply::Done
     }
 
     /// Finds which conversation the Antigravity in Terminal `id` shows, which
@@ -1248,6 +1272,7 @@ impl Core {
                 self.respond(client, Request::Write { id, bytes })
             }
             Request::Gate { id, pid, shut } => self.gate(client, id, pid, shut),
+            Request::Shows { id, pid, session, folder } => self.opened_there(id, pid, session, folder),
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some() && !self.who_asks(client).person() {
                     return Reply::Failed { reason: crate::consult::BY_COMMAND.into() };

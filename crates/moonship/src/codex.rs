@@ -202,6 +202,19 @@ pub struct Shown {
     last: Option<(String, String, SystemTime)>,
     /// How the names were when that was found under what its title said.
     names: Option<(SystemTime, u64)>,
+    /// The one its chat had it open last, until it shows another.
+    opened: Option<Opened>,
+}
+
+/// A conversation that the chat of a Codex had it open.
+#[derive(Debug)]
+struct Opened {
+    pid: sys::Pid,
+    session: String,
+    folder: String,
+    at: SystemTime,
+    /// It was seen on the disk, as one is that something was said in.
+    kept: bool,
 }
 
 impl Shown {
@@ -218,9 +231,42 @@ impl Shown {
             self.names = None;
             if named(said).is_none() {
                 (self.since, self.last) = (Some(now), None);
+                self.shows_another(now);
             }
         }
         other
+    }
+
+    /// Its chat had the Codex in process `pid` open `session`: its title and
+    /// its reports of that change may come a moment later than this.
+    pub fn opens(&mut self, pid: sys::Pid, session: String, folder: String) {
+        self.opened = Some(Opened { pid, session, folder, at: SystemTime::now(), kept: false });
+    }
+
+    /// Something its chat did not do shows another conversation.
+    fn shows_another(&mut self, now: SystemTime) -> bool {
+        self.opened.take_if(|opened| now.duration_since(opened.at).is_ok_and(|since| since > NAMING)).is_some()
+    }
+
+    /// The program `pid` told how to resume what it shows, or that it shows
+    /// none: whether what its chat had it open goes by that.
+    pub fn told(&mut self, pid: sys::Pid) -> bool {
+        self.opened.as_ref().is_some_and(|opened| opened.pid == pid) && self.shows_another(SystemTime::now())
+    }
+
+    /// What its chat had it open, with the process and the folder, while it
+    /// shows that. One begun there has no name before something is said in
+    /// it: a name with nothing of it on the disk is another's.
+    pub fn opened(&mut self) -> Option<(sys::Pid, String, String)> {
+        let has_name = named(&self.said).is_some();
+        self.opened.take_if(|opened| {
+            if has_name && !opened.kept {
+                opened.kept = home(opened.pid).zip(begun(&opened.session)).is_some_and(|(home, at)| records(&home, at).any(|(id, _)| id == opened.session));
+            }
+            let anothers = has_name && !opened.kept && opened.at.elapsed().is_ok_and(|since| since > NAMING);
+            anothers || sys::process(opened.pid).is_none()
+        });
+        self.opened.as_ref().map(|opened| (opened.pid, opened.session.clone(), opened.folder.clone()))
     }
 
     /// The conversation the Codex in process `pid` shows, and its folder.
@@ -402,5 +448,40 @@ mod tests {
         let three = kept.begun(NOW + 60_000, "2026/12/17", "/w/orbit");
         kept.name(&three, "hello");
         assert_eq!(kept.shows(&mut seen, title, 61_000, &[]).as_ref(), Some(&one));
+    }
+
+    /// What its chat had a Codex open is what it shows until its title, or
+    /// it itself, tells of another: its own word of that change comes a
+    /// moment late, and none of that is another.
+    #[test]
+    fn what_its_chat_had_it_open_holds_until_it_shows_another() {
+        let me = std::process::id() as sys::Pid;
+        let id = "01a2a390-faec-71e3-adb7-0003f4000005";
+        let opened = |seen: &mut Shown, ago: Duration| {
+            seen.opens(me, id.to_owned(), "/w/orbit".to_owned());
+            seen.opened.as_mut().unwrap().at = SystemTime::now() - ago;
+        };
+        let shows = |seen: &mut Shown| seen.opened().map(|(_, session, _)| session);
+        let (mut seen, late) = (Shown::default(), NAMING + Duration::from_secs(1));
+        seen.says("fix the tests | orbit", SystemTime::now());
+        opened(&mut seen, Duration::from_millis(100));
+        seen.says("orbit", SystemTime::now());
+        assert!(!seen.told(me) && shows(&mut seen).as_deref() == Some(id));
+        // With nothing said in it, for as long as that is so.
+        opened(&mut seen, late);
+        assert_eq!(shows(&mut seen).as_deref(), Some(id));
+        // A name, and no record of it: that is another's.
+        seen.says("hello | orbit", SystemTime::now());
+        assert_eq!(shows(&mut seen), None);
+        // Its title says none for a moment, or it tells: another.
+        opened(&mut seen, late);
+        seen.says("orbit", SystemTime::now());
+        assert_eq!(shows(&mut seen), None);
+        opened(&mut seen, late);
+        assert!(!seen.told(me + 1) && seen.told(me) && !seen.told(me));
+        assert_eq!(shows(&mut seen), None);
+        // The process went, whatever is said.
+        seen.opens(i32::MAX as sys::Pid, id.to_owned(), "/w/orbit".to_owned());
+        assert_eq!(shows(&mut seen), None);
     }
 }

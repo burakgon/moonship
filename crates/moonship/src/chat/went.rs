@@ -85,6 +85,15 @@ impl Went {
         Ok(())
     }
 
+    /// The agent's program did not open it in time: should it still, the
+    /// next reader of the copy has the way back. The files are as they were.
+    pub fn late(&self, agent: &str) {
+        self.over(agent);
+        if self.to.as_ref().is_some_and(|to| *to != self.from) {
+            let _ = Went { files: None, ..self.clone() }.copied(agent);
+        }
+    }
+
     /// It did not happen, is undone, or a message went since.
     pub fn over(&self, agent: &str) {
         forget(agent, &self.from);
@@ -157,6 +166,13 @@ mod tests {
         assert_eq!(found("pi", &new, None), None);
         went.over("codex");
         assert_eq!(found("codex", &new, None), None);
+        // Not opened in time, and then after all.
+        went.begins("codex").unwrap();
+        went.copied("codex").unwrap();
+        went.late("codex");
+        let as_it_is = Went { files: None, ..went.clone() };
+        assert_eq!((found("codex", &old, None), found("codex", &new, None)), (None, Some(Found::There(as_it_is))));
+        went.over("codex");
         // A name that leads elsewhere is none.
         assert_eq!(found("codex", "../../etc", None), None);
     }

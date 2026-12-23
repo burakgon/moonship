@@ -4,7 +4,6 @@
 //! file beside this one.
 
 pub mod acp;
-#[allow(dead_code)]
 pub mod alone;
 pub mod antigravity;
 pub mod asks;
@@ -291,13 +290,11 @@ pub enum Event {
     /// it before the agent's program is asked to open it, which the driver
     /// does in a later `tick`. An agent that goes back within the one
     /// conversation makes none, and says nothing here.
-    #[allow(dead_code)]
     Copied(String),
     /// What `Driver::open` began is over: the agent's program shows this
     /// conversation now, and the driver follows it, which may be the one it
     /// showed, gone back within; or it shows what it showed before, for
     /// this.
-    #[allow(dead_code)]
     Opened(Result<String, open::Refusal>),
 }
 

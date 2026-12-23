@@ -346,7 +346,6 @@ impl Watch {
     /// Writes while the gate is shut, as `write` does, and not at all once
     /// it is not: the Core opened it, or its connection was lost, and what
     /// goes in now lands among what others type.
-    #[allow(dead_code)]
     pub fn write_alone(&mut self, bytes: &[u8], there: impl Fn(&Told) -> bool) -> Wrote {
         if !self.shut {
             return Wrote::Not;
@@ -369,6 +368,13 @@ impl Watch {
     /// read here then.
     pub fn front(&mut self, there: impl Fn(&Told) -> bool) -> Wrote {
         self.write(&[], there)
+    }
+
+    /// Tells the Core that the program in process `pid` shows `session` now,
+    /// which works in `folder`: it hears that from the program late, or not
+    /// at all. One of before goes by what it finds itself.
+    pub fn shows(&mut self, pid: i32, session: &str, folder: &str) {
+        let _ = self.told(&Request::Shows { id: self.terminal, pid, session: session.into(), folder: folder.into() });
     }
 
     /// Asks the Core for the turns of a Helper, or for what the person does

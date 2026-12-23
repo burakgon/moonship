@@ -374,6 +374,9 @@ pub const TABLE: &[Line] = &[
     line(AGENT_TAB, &[], 0, Need::Person("open an agent tab")),
     // The gate of a Terminal: while it is shut nothing a person types goes in.
     line(Request::GATE_TAG, &[], 0, Need::Person("hold back what is typed in a Terminal")),
+    // Which conversation a Terminal shows, where its agent does not tell: a
+    // message of the person's goes there.
+    line(Request::SHOWS_TAG, &[], 0, Need::Person("say what a Terminal shows")),
     // Hearing is a person's: their microphone, and models that can fill a
     // disk. Every word of it, listing too.
     line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
@@ -484,6 +487,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         ),
         Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
         Request::Gate { .. } => (Request::GATE_TAG, Vec::new()),
+        Request::Shows { .. } => (Request::SHOWS_TAG, Vec::new()),
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
         Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
@@ -869,6 +873,7 @@ mod tests {
             Request::Consult(crate::consult::Call::InChat { terminal: 2, call: Box::new(crate::consult::Call::Say { task: true, text: "x".into(), key: "k".into() }) }),
             Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/p".into(), agent: crate::agents::Agent::Claude, options: crate::launch::Options { browser: false, questions: false, review: false }, key: "ab".repeat(16) }),
             Request::Gate { id: 7, pid: 4242, shut: true },
+            Request::Shows { id: 7, pid: 4242, session: "0194".into(), folder: "/p".into() },
         ];
         for request in kinds {
             let tag = request.encode()[4];

@@ -4,8 +4,11 @@
 //! answers or chooses in the chat is so for the others, too. It is the one
 //! a Codex in a Terminal has, shown as a chat without stopping it, or a
 //! chat's own (`own`), which Codex's own program joins in the Terminal when
-//! the person wants it there. Nothing is typed into a Terminal.
+//! the person wants it there. Nothing is typed into a Terminal but the
+//! command by which Codex's own program opens another conversation
+//! ([`opening`]).
 
+mod opening;
 mod parity;
 
 use super::items;
@@ -15,7 +18,7 @@ use crate::chat::drive::follow::said_with;
 use crate::chat::drive::join::{AGAIN, AWAY, BYTES, Elsewhere, ITEMS, JOIN, Outbox, READ, ask_there, only_there};
 use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
-use crate::chat::drive::{Driver, Event, Message};
+use crate::chat::drive::{Driver, Event, Message, open};
 use crate::chat::js::{self, J};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -74,6 +77,10 @@ enum For {
     Rest,
     /// A request of the chat's panels (0.29): its key, and what it was.
     Look(String, &'static str),
+    /// What still runs in a conversation that was left.
+    Runs(String),
+    /// A copy that was given up before it was made.
+    Unused,
 }
 
 /// What another conversation the server has open asks.
@@ -237,6 +244,20 @@ pub struct Joined {
     /// Its plan used up, and until when where Codex told it, as last told
     /// the chat.
     limit: Option<J>,
+    /// What the program in the Terminal is asked to show, until it does.
+    shows: Option<opening::Shows>,
+    /// Whether anything was said in the conversation, where the program
+    /// began it.
+    fresh: opening::Fresh,
+    /// The conversations the program was had to leave, the last one last,
+    /// and when it came to this one; whether what is here is of the one
+    /// before still, until this one is read.
+    earlier: Vec<String>,
+    came: Option<Instant>,
+    other: bool,
+    /// Those of them this stays on, each with when it is asked what runs in
+    /// it.
+    holds: HashMap<String, Instant>,
 }
 
 impl Joined {
@@ -340,6 +361,12 @@ impl Joined {
             fork: None,
             side: false,
             limit: None,
+            shows: None,
+            fresh: opening::Fresh::No,
+            earlier: Vec::new(),
+            came: None,
+            other: false,
+            holds: HashMap::new(),
         }
     }
 
@@ -417,13 +444,37 @@ impl Joined {
                 self.note(&id, "bad", own::LOST);
                 return self.ready(until);
             }
+            // Begun from its chat, and nothing was said in it yet.
+            Err(why) if self.own_ref().is_none() && why.contains("no rollout found") => {
+                self.fresh = opening::Fresh::Empty;
+                return self.ready(until);
+            }
             Err(why) => return Err(why),
         };
+        self.taken_up(&joined, until)?;
+        // What runs in those that were left is kept by whoever is on them.
+        for thread in self.holds.keys().cloned().collect::<Vec<_>>() {
+            let _ = self.exchange("thread/resume", J::obj().with("threadId", thread).with("excludeTurns", true), until);
+        }
+        self.read_in(begun, until)?;
+        self.call("model/list", J::obj(), For::Models);
+        self.join_kin(open.arr("data"), until);
+        self.back();
+        self.hear_early();
+        self.offer_plan();
+        self.give(Instant::now());
+        self.tell_state();
+        Ok(())
+    }
+
+    /// What the server told as this came to be on the conversation: what
+    /// Codex works with there, and whether it works.
+    fn taken_up(&mut self, joined: &J, until: Instant) -> Result<(), String> {
         let thread = joined.get("thread").cloned().unwrap_or_default();
         self.called(thread.str("name"));
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
-        self.chosen(&joined, joined.str("reasoningEffort"));
+        self.chosen(joined, joined.str("reasoningEffort"));
         // Plan First's own settings, left by a chat that ended in its turn:
         // what the person chose before holds again, and the thread takes it
         // back as the turn's end would have given it.
@@ -443,10 +494,21 @@ impl Joined {
             let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
             self.base = config.get("config").and_then(|config| config.get("model_reasoning_effort")).cloned().unwrap_or_default();
         }
+        Ok(())
+    }
+
+    /// A page of what the server lists of the conversation, from its end.
+    fn newest(&self, cursor: J) -> J {
+        self.thread().with("limit", PAGE).with("sortDirection", "desc").with("cursor", cursor)
+    }
+
+    /// Reads what was said in the conversation, as far as it is not here
+    /// yet, and says what is here and not in it.
+    fn read_in(&mut self, begun: Instant, until: Instant) -> Result<(), String> {
         let (mut items, mut cursor, before) = (Vec::new(), J::Null, self.read);
         let again = !self.over_turns.is_empty() || self.here.is_some();
         loop {
-            let page = self.exchange("thread/items/list", self.thread().with("limit", PAGE).with("sortDirection", "desc").with("cursor", cursor), until).map_err(|why| if why == GONE { why } else { OLD.into() })?;
+            let page = self.exchange("thread/items/list", self.newest(cursor), until).map_err(|why| if why == GONE { why } else { OLD.into() })?;
             // Joined again, what comes before the turns that had ended is here.
             let known = again && page.arr("data").iter().any(|entry| entry.str("turnId").is_some_and(|turn| self.over_turns.contains(turn)));
             items.extend(page.arr("data").iter().cloned());
@@ -455,32 +517,40 @@ impl Joined {
                 break;
             }
         }
-        if cursor != J::Null && !again {
+        let whole = cursor == J::Null;
+        if !whole && !again {
             self.note("earlier", "plain", "What was said before this is in the Terminal.");
         }
         // Their turns: how each ended.
         let first = items.last().and_then(|entry| entry.str("turnId")).map(str::to_owned);
         let (mut turns, mut cursor) = (Vec::new(), J::Null);
         loop {
-            let page = self.exchange("thread/turns/list", self.thread().with("limit", PAGE).with("itemsView", "notLoaded").with("sortDirection", "desc").with("cursor", cursor), until)?;
+            let page = self.exchange("thread/turns/list", self.newest(cursor).with("itemsView", "notLoaded"), until)?;
             turns.extend(page.arr("data").iter().cloned());
             cursor = page.get("nextCursor").cloned().unwrap_or_default();
             if cursor == J::Null || page.arr("data").iter().any(|turn| turn.str("id") == first.as_deref()) {
                 break;
             }
         }
-        self.history(&turns, items);
-        self.here = None;
-        self.call("model/list", J::obj(), For::Models);
-        self.join_kin(open.arr("data"), until);
-        self.back();
-        for message in std::mem::take(&mut self.early) {
-            self.hear(&message);
+        if again {
+            self.not_in_it(&turns, whole || self.other);
         }
-        self.offer_plan();
-        self.give(Instant::now());
-        self.tell_state();
+        self.history(&turns, items);
+        (self.here, self.other) = (None, false);
         Ok(())
+    }
+
+    /// Turns told here that the conversation has not, whose newest `turns`
+    /// are, go: those that came after the last it shares with what is here,
+    /// or all where it shares none and that is `certain`.
+    fn not_in_it(&mut self, turns: &[J], certain: bool) {
+        let ids: HashSet<&str> = turns.iter().filter_map(|turn| turn.str("id")).collect();
+        let shared = turns.iter().filter_map(|turn| turn.str("id")).find(|id| self.over_turns.contains(*id)).map(str::to_owned);
+        if shared.is_none() && !certain {
+            return;
+        }
+        let gone = self.over_turns.iter().filter(|id| !ids.contains(id.as_str()) && shared.as_ref().is_none_or(|shared| *id > shared)).cloned().collect();
+        self.taken_back(gone);
     }
 
     /// A chat's own, before its conversation begins: what Codex would
@@ -710,8 +780,12 @@ impl Joined {
             let (Some(id), Some(item)) = (entry.str("turnId"), entry.get("item")) else { continue };
             if self.over_turns.contains(id) && self.turn.as_ref().is_none_or(|turn| turn.id != id) {
                 // Told already, but for what went on past it.
-                if item.str("id").is_some_and(|id| self.open.contains_key(id)) && item.str("status") != Some("inProgress") {
+                let (known, runs) = (item.str("id").is_some_and(|id| self.open.contains_key(id)), item.str("status") == Some("inProgress"));
+                if known && !runs {
                     self.done(&item.clone(), id);
+                } else if !known && item.str("id").is_some_and(|i| behind.iter().any(|b| b == i)) {
+                    self.began(item.clone(), id);
+                    self.behind(Some(id));
                 }
                 continue;
             }
@@ -795,7 +869,11 @@ impl Joined {
             self.steered = Some(turn.to_owned());
         }
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
-            self.events.extend(told);
+            // In a turn that comes back it went with that: it comes whole.
+            match item.str("clientId").filter(|_| self.other).and_then(|uuid| self.out.whole(uuid)) {
+                Some(whole) => self.set(if opens { whole } else { whole.with("turn", named(turn)) }),
+                None => self.events.extend(told),
+            }
             if let Some(id) = item.str("clientId").and_then(|uuid| self.out.id(uuid)).filter(|_| opens) {
                 self.opened.insert(turn.to_owned(), id);
             }
@@ -933,9 +1011,25 @@ impl Joined {
             (id, Some(method)) => {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
+                if self.of_what_shows(&thread, method, &params, message) {
+                    return;
+                }
+                // What a conversation that was left started goes on, and is
+                // here still.
+                let item = params.str("itemId").or_else(|| params.get("item").and_then(|item| item.str("id")));
+                if matches!(method, "item/completed" | "item/commandExecution/outputDelta") && self.holds.contains_key(&thread) && item.is_some_and(|item| self.open.contains_key(item)) {
+                    // It may have been the last that ran there.
+                    if method == "item/completed" {
+                        self.holds.insert(thread, Instant::now());
+                    }
+                    return self.goes_on(method, &params);
+                }
                 if thread != self.session || thread.is_empty() {
                     self.began_there(method, &params);
                     return self.beside(thread, id, method, params);
+                }
+                if self.fresh != opening::Fresh::No {
+                    return self.of_fresh(method, &params);
                 }
                 match id {
                     Some(id) => self.asked(id, method, params, None),
@@ -1308,6 +1402,13 @@ impl Joined {
             (Some(For::Whose(beside)), None) => self.whose(beside, message.get("result").unwrap_or(&J::Null)),
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
             (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
+            (Some(For::Runs(thread)), _) => self.runs(&thread, message.get("result")),
+            (Some(For::Unused), None) => {
+                let copy = message.get("result").and_then(|made| made.get("thread")).and_then(|thread| thread.str("id")).map(str::to_owned);
+                if let Some(copy) = copy.filter(|copy| *copy != self.session) {
+                    self.put_away(&copy);
+                }
+            }
             (Some(For::Message(uuid)), None) => {
                 self.events.extend(self.out.taken(&uuid));
                 // A mode that went with it and changed nothing is never told.
@@ -1371,7 +1472,14 @@ impl Joined {
     /// begins with when it began.
     fn reverted(&mut self, kept: &J) {
         let newest = kept.arr("data").first().and_then(|turn| turn.str("id")).unwrap_or_default().to_owned();
-        let gone: Vec<String> = self.over_turns.iter().chain(self.turn.iter().map(|turn| &turn.id)).filter(|id| id.as_str() > newest.as_str()).cloned().collect();
+        let gone = self.over_turns.iter().chain(self.turn.iter().map(|turn| &turn.id)).filter(|id| id.as_str() > newest.as_str()).cloned().collect();
+        self.taken_back(gone);
+    }
+
+    /// The turns `gone` are not in the conversation any more, each with the
+    /// message it began with and all that came in it.
+    fn taken_back(&mut self, gone: Vec<String>) {
+        self.open.retain(|_, open| !gone.contains(&open.turn));
         let mut ids = Vec::new();
         for turn in &gone {
             self.over_turns.remove(turn);
@@ -1488,6 +1596,7 @@ impl Joined {
     /// The server went: what it was given and did not say it has may have
     /// arrived, and it is looked for again.
     fn lost(&mut self, now: Instant) {
+        self.not_shown(GONE.into(), false);
         self.socket = None;
         self.pending.clear();
         self.changing = 0;
@@ -1509,13 +1618,14 @@ impl Joined {
     /// chat's.
     fn look(&mut self, now: Instant) {
         let Holder::Terminal { watch, pid } = &mut self.holder else { return };
+        let pid = *pid;
         match watch.hear(now) {
-            Some(Ok(told)) if (told.pid, &told.session) == (*pid, &self.session) => {
+            Some(Ok(told)) if (told.pid, &told.session) == (pid, &self.session) => {
                 // As for a sub-agent.
                 let asks = told.status == "blocked" && self.asks.values().all(|ask| ask.request.is_none()) && self.away.is_none();
                 self.events.extend(self.elsewhere.tell(asks, ASKS, now));
             }
-            Some(_) => self.over = true,
+            Some(told) => self.over |= !self.catches_up(&told, now),
             None => {}
         }
     }
@@ -1526,16 +1636,17 @@ impl Joined {
         let own = self.own_ref().is_some();
         if own {
             can.push(J::from("terminal"));
-            can.extend(["rewind", "fork", "side"].map(J::from));
         }
+        can.extend([if own { "rewind" } else { open::BACK }, "fork", "side"].map(J::from));
         // What its panels ask of Codex's server (0.29).
         can.extend(["mcp", "shell", "review"].map(J::from));
-        if own && !self.active && !self.session.is_empty() {
+        let said = !self.session.is_empty() && self.fresh == opening::Fresh::No;
+        if !self.active && said {
             can.push(J::from("clear"));
         }
         if self.active {
             can.push(J::from("stop"));
-        } else if !self.session.is_empty() {
+        } else if said {
             can.push(J::from("compact"));
         }
         let phase = match self.active {
@@ -1707,13 +1818,30 @@ impl Driver for Joined {
         self.own_ref().is_none()
     }
 
-    /// What its Terminal shows now, not a moment ago.
+    fn opens(&self) -> bool {
+        self.own_ref().is_none()
+    }
+
+    fn conversation(&self) -> Option<String> {
+        self.own_ref().is_none().then(|| self.session.clone())
+    }
+
+    fn may_open(&mut self, what: &open::Open) -> Result<(), open::Refusal> {
+        self.may_show(what)
+    }
+
+    fn open(&mut self, what: open::Open) -> Result<(), open::Refusal> {
+        self.show(&what)
+    }
+
+    /// What its Terminal shows now, not a moment ago; also what it showed
+    /// before this had it show another.
     fn serves(&mut self, session: &str) -> bool {
         if self.own_ref().is_some() {
             return true;
         }
         self.look(Instant::now());
-        session == self.session && !self.over
+        !self.over && (session == self.session || self.earlier.iter().any(|earlier| earlier == session))
     }
 
     fn over(&self) -> bool {
@@ -1752,23 +1880,33 @@ impl Driver for Joined {
     }
 
     fn wake(&self) -> Option<Instant> {
+        let held = self.holds.values().min().copied().filter(|_| self.away.is_none());
         let watched = match &self.holder {
+            // Nobody is there, and it stays for what runs.
+            Holder::Terminal { watch, .. } if held.is_some() && watch.left(Instant::now()) => None,
             Holder::Terminal { watch, .. } => Some(watch.wake()),
             // While the server is looked for.
             Holder::Chat(own) => own.finding().then(|| Instant::now() + Duration::from_millis(20)),
         };
-        [watched, self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
+        let begins = match self.fresh {
+            opening::Fresh::Begins(at, _) if self.away.is_none() => Some(at),
+            _ => None,
+        };
+        [watched, held, begins, self.shows.as_ref().map(opening::Shows::wake), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
         if let Holder::Terminal { watch, .. } = &mut self.holder {
-            if watch.left(now) && !self.out.under_way() {
+            if watch.left(now) && !self.out.under_way() && self.holds.is_empty() && self.shows.is_none() {
                 self.over = true;
                 return;
             }
             if watch.due(now, false) {
                 self.look(now);
             }
+            self.go_on_showing(now);
+            self.join_begun(now);
+            self.ask_what_runs(now);
             if let Some((since, next)) = self.away.filter(|_| !self.over) {
                 if now >= since + AWAY {
                     self.over = true;
@@ -1981,6 +2119,15 @@ impl Driver for Joined {
             }
             _ => return Err("Codex has no such option.".into()),
         }
+        // Of one that nothing was said in yet the server tells this nothing.
+        if self.fresh != opening::Fresh::No {
+            for (what, kept) in [("model", &mut self.model), ("effort", &mut self.effort)] {
+                if let Some(chosen) = params.str(what) {
+                    *kept = chosen.to_owned();
+                }
+            }
+            self.tell_state();
+        }
         // A mode holds from now, for the next message too.
         let mode = id == "mode";
         self.call("thread/settings/update", params, if mode { For::Mode } else { For::Choice });
@@ -2015,8 +2162,9 @@ impl Driver for Joined {
                 Ok(())
             }
             // A chat's own begins another conversation at Codex's (0.29),
-            // as `/new` does there; what was said stays in sight.
-            "clear" if self.own_ref().is_none() => Err("It goes on in the Terminal: begin anew there.".into()),
+            // as `/new` does there; what was said stays in sight. One in a
+            // Terminal does so there (`open`).
+            "clear" if self.own_ref().is_none() => Err(open::in_the_terminal().why),
             "clear" if self.active => Err("Begin anew once it is quiet.".into()),
             "clear" => {
                 self.session.clear();

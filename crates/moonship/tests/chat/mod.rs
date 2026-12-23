@@ -8,6 +8,7 @@ mod agy;
 mod behind;
 mod care;
 mod claude;
+mod doors;
 mod earlier;
 mod follow;
 mod forms;

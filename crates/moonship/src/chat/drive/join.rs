@@ -126,6 +126,11 @@ impl<T: Clone> Outbox<T> {
         self.0.get(uuid).map(Out::id)
     }
 
+    /// One of these as the chat shows it once it went.
+    pub fn whole(&self, uuid: &str) -> Option<J> {
+        self.0.get(uuid).map(|out| out.item.clone().with("state", "sent"))
+    }
+
     /// A message is in the conversation: whether it is one of these, and
     /// what there is to tell of it.
     pub fn found(&mut self, uuid: &str) -> Option<Option<Event>> {

@@ -74,6 +74,7 @@ pub enum Next {
     /// These bytes, in one write.
     Type(Vec<u8>),
     /// What goes to the program another way goes now ([`Went::Now`]).
+    #[allow(dead_code)]
     Act,
     /// Nothing yet: the screen is read again, or the driver hears the sign.
     Wait,
@@ -98,7 +99,7 @@ pub enum Went {
 }
 
 /// Why the Terminal took nothing.
-fn unmet(wrote: Wrote) -> Refusal {
+pub fn unmet(wrote: Wrote) -> Refusal {
     Refusal::new(wrote.result().err().map_or_else(String::new, String::from))
 }
 
@@ -122,6 +123,11 @@ impl Alone {
     /// When it is to have its next turn.
     pub fn wake(&self) -> Instant {
         self.at
+    }
+
+    /// Whether anything went in.
+    pub fn typed(&self) -> bool {
+        self.began
     }
 
     /// Its turn at `now`, while the Terminal is `there` still.

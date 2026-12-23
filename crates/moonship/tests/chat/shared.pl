@@ -6,6 +6,11 @@
 # server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late).
+# With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
+# an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
+# is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
+# nothing is told of one taken up; codex-new-ids: a copy's turns get new ids; codex-fork-late: the seconds a copy
+# takes; codex-closes: the seconds after which the server closes a conversation nobody is on.
 use strict;
 use warnings;
 use Cwd;
@@ -43,12 +48,28 @@ my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
 my $there;
 # Told /new in a Terminal joined at the server: what is said next begins another.
 my $anew = 0;
+my $draws = !$daemon && !$joins && -e "$ENV{HOME}/codex-draws";
+# What its Terminal is at: another conversation is being shown, a paste, keys not read yet, the rows drawn over the cursor.
+my ($swaps, $pasting, $input, $up) = (0, 0, '', undef);
+sub told { my ($name, $else) = @_; open my $file, '<', "$ENV{HOME}/$name" or return $else; my $said = <$file>; return defined $said && $said =~ /([\d.]+)/ ? $1 : $else }
 
 sub ms { int(Time::HiRes::time() * 1000) }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 # An id says when it was made.
 sub uuid { my $at = ms(); sprintf '%08x-%04x-71e3-adb7-%06x%06x', $at >> 16, $at & 0xffff, $$ % 0x1000000, ++$count }
-sub shown { my ($text) = @_; $text =~ s/\n/\r\n/g; print "$text\r\n" }
+sub shown { my ($text) = @_; $text =~ s/\n/\r\n/g; undrawn(); print "$text\r\n"; drawn() }
+# Its prompt, under all it printed: words not sent stand in it, else a dim suggestion, with a hint under that.
+sub undrawn { return if !defined $up; print "\r", ($up ? "\e[${up}A" : ''), "\e[J"; $up = undef }
+sub drawn {
+    return if !$draws;
+    undrawn();
+    if (%asks || $planned == 2) { print "\r\n\xe2\x80\xba 1. Yes\r\n  2. No\e[?25l"; $up = 2; return }
+    my @rows = ('', $thread && $thread->{turn} ? ("\xe2\x80\xa2 Working (0s \xe2\x80\xa2 esc to interrupt)", '') : ());
+    my @words = split /\n/, $typed, -1;
+    @words = ('') if !@words;
+    print join("\r\n", @rows, "\xe2\x80\xba " . ($typed eq '' ? "\e[2mAsk Codex to do anything\e[22m" : join("\r\n  ", @words)), '', $typed eq '' ? "\e[2m  \xe2\x86\x90 for agents \xc2\xb7 ? for shortcuts\e[22m" : ''), "\e[2A\r\e[", 2 + length $words[-1], 'C', "\e[?25h";
+    $up = @rows + @words - 1;
+}
 sub status {
     my ($state) = @_;
     print "\e]7501;state=$state:app=codex\e\\";
@@ -105,12 +126,15 @@ sub give {
     $client->{sock}->blocking(0);
 }
 # Everyone hears of a conversation begun after they came, and of those they joined.
-sub hears { my ($client, $t) = @_; $client->{joined}{ $t->{id} } || $client->{since} <= $t->{n} }
+# Whether one works, 0.179 tells all.
+sub hears { my ($client, $t, $method) = @_; $client->{joined}{ $t->{id} } || $client->{since} <= $t->{n} || $draws && ($method // '') eq 'thread/status/changed' }
 sub note {
     my ($t, $method, %params) = @_;
-    give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t) } @clients;
+    give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t, $method) } @clients;
 }
-sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
+sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', $draws ? (approval => 'on-request', reviewer => 'user', sandbox => { type => 'workspaceWrite' }) : (), %more } }
+# Told all who are on a conversation as anyone takes it up.
+sub goal { my ($t) = @_; note($t, 'thread/goal/cleared') if $draws && !-e "$ENV{HOME}/codex-no-goals" }
 sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs rootTurnId) } }
 sub activity { my ($t) = @_; return { type => $t->{turn} ? 'active' : 'idle', $t->{turn} ? (activeFlags => []) : () } }
 
@@ -123,7 +147,7 @@ sub done {
 }
 sub grows { my ($t, $item, $more) = @_; $item->{text} .= $more; note($t, 'item/' . ($item->{type} eq 'plan' ? 'plan' : 'agentMessage') . '/delta', turnId => $t->{turn}{id}, itemId => $item->{id}, delta => $more) }
 sub says { my ($t, $text, $type) = @_; my $item = started($t, { type => $type // 'agentMessage', text => '' }); grows($t, $item, $_) for split /(?<= )/, $text; done($t, $item); shown("• $text") if $t == $thread }
-sub person { my ($t, $content, $uuid) = @_; my $item = started($t, { type => 'userMessage', clientId => $uuid, content => $content }); done($t, $item); shown('› ' . join ' ', map { $_->{text} // "[$_->{type}]" } @$content) if $t == $thread }
+sub person { my ($t, $content, $uuid) = @_; logged('said', $t->{id}, map { $_->{text} // '' } @$content) if $draws; my $item = started($t, { type => 'userMessage', clientId => $uuid, content => $content }); done($t, $item); shown('› ' . join ' ', map { $_->{text} // "[$_->{type}]" } @$content) if $t == $thread }
 sub ended {
     my ($t, $how, $why) = @_;
     my $turn = delete $t->{turn} or return;
@@ -136,6 +160,7 @@ sub ended {
     return if $t != $thread;
     if ($how eq 'completed' && $planned && $t->{mode} eq 'plan') { $planned = 2; shown('Implement this plan?') }
     status('done');
+    drawn();
 }
 sub begins {
     my ($t, $content, $uuid) = @_;
@@ -238,11 +263,12 @@ sub acts {
     says($t, "You said: $text");
     ended($t, 'completed');
 }
-sub settings { my ($t) = @_; return { model => $t->{model}, effort => $t->{effort}, collaborationMode => { mode => $t->{mode}, settings => { model => $t->{model}, reasoning_effort => $t->{effort} } } } }
+sub settings { my ($t) = @_; return { $t->{approval} ? (approvalPolicy => $t->{approval}, approvalsReviewer => $t->{reviewer}, sandboxPolicy => $t->{sandbox}) : (), model => $t->{model}, effort => $t->{effort}, collaborationMode => { mode => $t->{mode}, settings => { model => $t->{model}, reasoning_effort => $t->{effort} } } } }
 sub chosen {
     my ($t, $params) = @_;
     $t->{model} = $params->{model} if defined $params->{model};
     $t->{effort} = $params->{effort} if defined $params->{effort};
+    if ($draws) { $t->{ $_->[0] } = $params->{ $_->[1] } for grep { defined $params->{ $_->[1] } } ['approval', 'approvalPolicy'], ['reviewer', 'approvalsReviewer'], ['sandbox', 'sandboxPolicy'] }
     if (my $mode = $params->{collaborationMode}) { $t->{mode} = $mode->{mode}; $t->{effort} = $mode->{settings}{reasoning_effort} }
     note($t, 'thread/settings/updated', threadSettings => settings($t));
 }
@@ -255,7 +281,7 @@ sub page {
     my @page = @all[$at .. ($at + $limit - 1 > $#all ? $#all : $at + $limit - 1)];
     return { data => \@page, nextCursor => $at + $limit > $#all ? undef : '' . ($at + $limit) };
 }
-sub thread_of { my ($t) = @_; return { id => $t->{id}, cwd => $t->{cwd} // $ENV{PWD}, name => $t->{name}, status => activity($t), parentThreadId => $t->{parent}, agentNickname => $t->{nick}, source => 'vscode' } }
+sub thread_of { my ($t) = @_; return { id => $t->{id}, cwd => $t->{cwd} // $ENV{PWD}, name => $t->{name}, status => activity($t), parentThreadId => $t->{parent}, forkedFromId => $t->{from}, agentNickname => $t->{nick}, source => 'vscode' } }
 
 sub hear {
     my ($client, $in) = @_;
@@ -265,7 +291,7 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
@@ -294,16 +320,35 @@ sub hear {
     # A copy of it up to a turn is a conversation of its own, with Codex's
     # own settings where none are said.
     if ($method eq 'thread/fork') {
-        $next = uuid();
-        my $copy = begun(undef, cwd => $params->{cwd} // getcwd());
-        $copy->{model} = $params->{model} if defined $params->{model};
-        $client->{joined}{ $copy->{id} } = 1;
-        return $ok->({ thread => thread_of($copy), model => $copy->{model}, reasoningEffort => $copy->{effort}, collaborationMode => settings($copy)->{collaborationMode} });
+        my $upto = $params->{lastTurnId};
+        return $not->(-32600, "turn not found: $upto") if defined $upto && !grep { $_->{id} eq $upto } @{ $t->{turns} };
+        my $forks = sub {
+            $next = uuid();
+            my (@turns, %ids);
+            for my $turn (@{ $t->{turns} }) {
+                push @turns, { %$turn, -e "$ENV{HOME}/codex-new-ids" ? (id => uuid()) : () };
+                $ids{ $turn->{id} } = $turns[-1]{id};
+                last if defined $upto && $turn->{id} eq $upto;
+            }
+            my @items = map { { %$_, turnId => $ids{ $_->{turnId} } } } grep { $ids{ $_->{turnId} } } @{ $t->{items} };
+            my $copy = begun($t->{name}, cwd => $params->{cwd} // getcwd(), called => $t->{called}, turns => \@turns, items => \@items, from => $t->{id}, $t->{approval} ? (approval => $t->{approval}) : ());
+            name($copy, $t->{name}) if $draws && defined $t->{name};
+            $copy->{model} = $params->{model} if defined $params->{model};
+            $client->{joined}{ $copy->{id} } = 1;
+            $ok->({ thread => thread_of($copy), model => $copy->{model}, reasoningEffort => $copy->{effort}, %{ settings($copy) } });
+            note($copy, 'thread/started', thread => thread_of($copy)) if $draws;
+            goal($copy);
+        };
+        my $late = told('codex-fork-late', 0);
+        return $late ? after($late, $forks) : $forks->();
     }
+    if ($method eq 'thread/archive') { $t->{loaded} = 0; $t->{archived} = $yes; return $ok->({}) }
     if ($method eq 'thread/name/set') { renamed($t, $params->{name}); return $ok->({}) }
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;
-        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
+        $t->{loaded} = 1 if $draws;
+        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, %{ settings($t) } });
+        goal($t);
         # What goes on is told again, whole; and what waits for an answer.
         give($client, { method => 'item/started', params => { threadId => $t->{id}, turnId => $_->{turn}, item => $_->{item}, startedAtMs => $_->{began} } }) for grep { $_->{item}{type} ne 'commandExecution' } values %{ $t->{open} };
         give($client, { id => $_->{id}, method => $_->{method}, params => $_->{params} }) for grep { $_->{t} == $t } map { $asks{$_} } sort { $a <=> $b } keys %asks;
@@ -448,7 +493,7 @@ sub line {
     if ($line eq '/old') { $old = 1; return shown('older') }
     if ($line =~ m{^/blocked (\w+)}) { status($1 eq 'on' ? 'blocked:kind=permission' : 'done'); return shown("blocked $1") }
     if ($line =~ m{^/mode (\w+) (\w+)}) { chosen($thread, { collaborationMode => { mode => $1, settings => { reasoning_effort => $2 } } }); return shown("mode $1") }
-    if ($line eq '/ends') { my $open = $thread->{open}{'behind-1'}; done($thread, { %{ $open->{item} }, status => 'completed', aggregatedOutput => "served\n", exitCode => 0, durationMs => 5000 }); return shown('it ended') }
+    if ($line eq '/ends') { my ($t) = grep { $_->{open}{'behind-1'} } values %threads; my $open = $t->{open}{'behind-1'}; done($t, { %{ $open->{item} }, status => 'completed', aggregatedOutput => "served\n", exitCode => 0, durationMs => 5000 }); return shown('it ended') }
     if ($line =~ m{^/many (\d+)}) {
         # A long conversation: turns of four items each.
         for my $n (1 .. $1) {
@@ -472,6 +517,80 @@ sub reverts {
     @{ $t->{items} } = grep { $_->{turnId} ne $turn->{id} } @{ $t->{items} };
     note($t, $_) for @told;
 }
+# Another conversation in its Terminal, a moment after the command for it.
+sub swaps {
+    my ($line, $what, $then) = @_;
+    # Refused, its words stay in the prompt.
+    if ($thread && $thread->{turn} || unlink "$ENV{HOME}/codex-refuses") { $typed = $line; return shown("'/$what' is disabled while a task is in progress.") }
+    logged('swaps', $line);
+    $swaps = 1;
+    after(told('codex-swap', 0.06), sub {
+        ($swaps, $up) = (0, undef);
+        report('clear=1');
+        print "\e[2J\e[H";
+        $then->();
+        titled_anew();
+        titled('');
+        tells($thread) if @{ $thread->{turns} };
+        shown($_->{item}{type} eq 'userMessage' ? '› ' . join ' ', map { $_->{text} // '' } @{ $_->{item}{content} } : "• $_->{item}{text}") for grep { $_->{item}{type} =~ /^(userMessage|agentMessage)$/ } @{ $thread->{items} };
+        shown("• Thread forked from " . ($thread->{called} // 'one') . " ($thread->{from})") if $thread->{from};
+        status('idle');
+        drawn();
+        @{ $thread->{turns} } ? goal($thread) : note($thread, 'thread/started', thread => thread_of($thread));
+    });
+}
+sub typed_line {
+    my ($line) = @_;
+    if ($line =~ m{^/resume (\S+)$}) {
+        my $id = $1;
+        return shown("Already viewing $id") if $thread && $thread->{id} eq $id;
+        return shown("No saved session found with ID $id.") if !$threads{$id} || !@{ $threads{$id}{turns} };
+        return swaps($line, 'resume', sub { $thread = $threads{$id}; $thread->{loaded} = 1 });
+    }
+    if ($line eq '/clear') { return swaps($line, 'clear', sub { $next = uuid(); $thread = begun(undef) }) }
+    # The first message of one names it.
+    if ($thread && !@{ $thread->{turns} } && !defined $thread->{called} && $line !~ m{^/}) { my $t = $thread; $t->{called} = $line; titled(''); after(0.3, sub { name($t, $line) if !defined $t->{name} }) }
+    return line($line);
+}
+sub keys_of {
+    my ($keys) = @_;
+    # What comes while it changes reaches neither.
+    if ($swaps) { return logged('lost', $json->encode([$keys])) }
+    $input .= $keys;
+    while (length $input) {
+        if ($pasting) {
+            if ($input =~ s/^(.*?)\e\[201~//s) { $typed .= $1; $pasting = 0 } else { $typed .= $input; $input = '' }
+            next;
+        }
+        if ($input =~ s/^\e\[200~//) { $pasting = 1; next }
+        $input =~ s/^(.)//s;
+        my $key = $1;
+        if (%asks || $planned == 2 || $key eq "\e") { key($key); next }
+        if ($key eq "\x03") {
+            logged('ctrl-c', $typed eq '' ? 'quits' : $typed);
+            exit 0 if $typed eq '';
+            $typed = '';
+        } elsif ($key eq "\r") {
+            (my $line, $typed) = ($typed, '');
+            typed_line($line) if $line =~ /\S/;
+            if ($swaps) { logged('lost', $json->encode([$input])) if length $input; $input = '' }
+        } elsif ($key eq "\x7f") { chop $typed }
+        else { $typed .= $key }
+    }
+    drawn() if !$swaps;
+}
+# The server closes one nobody is on any more, and what runs in it ends.
+sub closes {
+    my $most = told('codex-closes', 0) or return;
+    for my $t (grep { $_->{loaded} && $_ != ($thread // 0) } values %threads) {
+        if (grep { $_->{joined}{ $t->{id} } } @clients) { delete $t->{alone}; next }
+        $t->{alone} //= Time::HiRes::time();
+        next if Time::HiRes::time() < $t->{alone} + $most;
+        logged('closed', $t->{id}, 'ended', sort keys %{ $t->{open} });
+        ($t->{loaded}, $t->{open}) = (0, {});
+        delete $t->{alone};
+    }
+}
 sub key {
     my ($key) = @_;
     if ($planned == 2 && $key eq "\e") { $planned = 0; logged('esc', 'plan'); print "\e[2J\e[H"; return shown('the plan stays') }
@@ -486,7 +605,7 @@ sub key {
 
 if ($daemon) { serve() }
 else {
-    system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
+    system 'stty', $draws ? 'raw' : '-icanon', '-echo', 'min', '1' if -t STDIN;
     opens() unless $alone || $joins;
 }
 $next = uuid();
@@ -498,11 +617,12 @@ status('idle');
 while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
     if ($daemon) { exit 0 if !-d $home; $wait = 1 if $wait > 1 }
+    if ($draws && told('codex-closes', 0)) { closes(); $wait = 0.05 if $wait > 0.05 }
     my $select = IO::Select->new($daemon ? () : \*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);
     for my $ready ($select->can_read($wait > 0 ? $wait : 0)) {
         if ($ready == \*STDIN) {
             sysread(STDIN, my $keys, 4096) or exit 0;
-            key($_) for split //, $keys;
+            if ($draws) { keys_of($keys) } else { key($_) for split //, $keys }
         } elsif ($listener && $ready == $listener) {
             my $sock = $listener->accept or next;
             $sock->blocking(0);

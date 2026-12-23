@@ -6,7 +6,7 @@ use super::follow::say;
 use super::*;
 
 /// A Terminal running Codex's own program, the stand-in.
-fn codex_terminal(ms: &Moonship, arguments: &[&str]) -> String {
+pub(super) fn codex_terminal(ms: &Moonship, arguments: &[&str]) -> String {
     write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
     let id = ms.open(&[&["codex"], arguments].concat());
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
@@ -33,7 +33,7 @@ pub(super) fn talks(ms: &Moonship, id: &str) {
 }
 
 /// Waits until it names it as one that shows no conversation.
-fn silent(ms: &Moonship, id: &str) {
+pub(super) fn silent(ms: &Moonship, id: &str) {
     listed_is(ms, id, false);
 }
 
@@ -45,12 +45,12 @@ fn listed_is(ms: &Moonship, id: &str, is: bool) {
     }
 }
 
-fn log(ms: &Moonship) -> String {
+pub(super) fn log(ms: &Moonship) -> String {
     std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default()
 }
 
 /// Waits until the stand-in logged a line with `wanted` in it.
-fn logs(ms: &Moonship, wanted: &str) {
+pub(super) fn logs(ms: &Moonship, wanted: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !log(ms).lines().any(|line| line.contains(wanted)) {
         assert!(Instant::now() < deadline, "no {wanted}:\n{}", log(ms));
@@ -86,7 +86,7 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     assert!(first.contains(r#""agent":"codex","name":"Codex","folder":"/"#), "{first}");
     assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","mcp","shell","review","compact","move","draft","status","memory","rules"]"#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","move","draft","fork-check","status","memory","rules"]"#), "{first}");
     // What is said there comes as it is said, word by word.
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");

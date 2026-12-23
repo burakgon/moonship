@@ -161,7 +161,12 @@ impl Host {
         };
         self.opens.asked = Some(Asked { fd, key: key.to_owned(), what, until: Instant::now() + open::MOST + LONGER });
         if let Err(refusal) = self.driver.open(open) {
-            self.opened(Err(refusal));
+            return self.opened(Err(refusal));
+        }
+        // The copy it made is kept before its next turn, in which the
+        // program is asked for it.
+        for event in self.driver.events() {
+            self.hear(event);
         }
     }
 
@@ -244,7 +249,7 @@ impl Host {
         if let Some(first) = self.opens.first.take() {
             let agent = self.agent().0;
             if let Some(went) = std::mem::replace(&mut self.opens.went, first) {
-                went.over(&agent);
+                went.late(&agent);
             }
             if let Some(went) = &self.opens.went {
                 let _ = went.there(&agent);
@@ -329,6 +334,8 @@ impl Host {
             Some(Found::There(went)) => {
                 let files = went.files.as_ref().map(|(before, to)| Files { before: before.clone(), to: to.clone(), ..Files::default() });
                 self.talk.note_of_back(&went.message, files.as_ref());
+                // The one it went back in is not one cut short.
+                let _ = went.there(&agent);
                 self.opens.went = Some(went);
             }
             Some(Found::Cut(went)) => {

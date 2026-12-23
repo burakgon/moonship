@@ -28,7 +28,6 @@ mod talk;
 pub mod checkpoint;
 mod turns;
 mod unsent;
-#[allow(dead_code)]
 mod went;
 mod brief;
 mod copy;
