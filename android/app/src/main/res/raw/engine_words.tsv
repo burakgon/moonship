@@ -1538,3 +1538,9 @@ its files were not kept when it ended.	bittiğinde dosyaları tutulmadı.
 What the last turn changed is still being kept, so nothing was taken back. Try again in a moment.	Son turun değiştirdikleri hâlâ tutuluyor, bu yüzden hiçbir şey geri alınmadı. Birazdan tekrar deneyin.
 Once it is quiet.	İşi bitince.
 Asking Claude Code for its models…	Claude Code’un modelleri soruluyor…
+A group needs a name.	Grubun bir adı olmalı.
+There is a group of that name.	Bu adda bir grup var.
+Enter a group name on one line, up to 512 bytes.	Grubun adını tek satırda, en çok 512 bayt olarak yazın.
+This group is not in the list any more. Refresh Projects.	Bu grup artık listede değil. Projeler’i yenileyin.
+A workspace stays in its project.	Bir çalışma alanı kendi projesinde kalır.
+Cannot read the order of your projects. Check your Moonship state folder and version.	Projelerinizin sırası okunamıyor. Moonship’in durum klasörünü ve sürümünü denetleyin.

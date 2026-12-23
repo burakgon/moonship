@@ -37,19 +37,34 @@ import Testing
         layout.pins = pins
         let positions = Dictionary(uniqueKeysWithValues: layout.ordered.enumerated().map { ($1, $0) })
         return ListComputer(
-            rows: catalog.workspaces.map { Projects.row($0, positions: positions) }, facts: facts, layout: layout)
+            rows: catalog.workspaces.map { Projects.row($0, positions: positions) }, groups: catalog.groups,
+            facts: facts, layout: layout)
+    }
+
+    /// The groups of a computer, as it tells them: each by its id, which is
+    /// its name in small letters, with its projects.
+    private func groups(_ told: (name: String, colour: String, projects: [String])...) -> String {
+        let all = told.map { group in
+            let projects = group.projects.map { #""/code/\#($0)""# }.joined(separator: ",")
+            return #"""
+                {"id":"\#(group.name.lowercased())","name":"\#(group.name)","color":"\#(group.colour)","projects":[\#(projects)]}
+                """#
+        }
+        return #""projectOrder":true,"groups":[\#(all.joined(separator: ","))],"#
     }
 
     private var four: [String] {
         [row("orbit", nil, [1]), row("orbit", "Flaky test", [2]), row("atlas", nil, [3]), row("lumen", nil, [4, 5]), row("kite", nil, [6])]
     }
 
-    /// The headings and rows from the top down: a project by its name, a
-    /// task as `w:`, an agent by its number, and the line of what is away.
+    /// The headings and rows from the top down: a group as `[Work]`, a
+    /// project by its name, a task as `w:`, an agent by its number, and the
+    /// line of what is away.
     private func stands(_ page: ListPage) -> String {
         page.rows.map { row in
             let entry = page.entries[row.entry]
             return switch row.kind {
+            case .group: "[\(entry.group?.name ?? "")]"
             case .project: entry.project
             case .task: "w:" + entry.name.replacingOccurrences(of: " ", with: "_")
             case .agent(let n): "a\(entry.agents[n].id)"
@@ -134,5 +149,127 @@ import Testing
         marking.flag(computer.host, "/shop", .pinned, false)
         try await computer.until { marking.said != nil }
         #expect(marking.said?.words == answer && marking.said?.undo == nil)
+    }
+
+    /// A group's heading stands before its first project, with its others
+    /// after it; on top of the list stands what is pinned, by itself.
+    @Test func aGroupStandsUnderItsHeading() throws {
+        let two = groups(("Work", "blue", ["orbit", "atlas"]), ("Side", "mauve", ["kite"]))
+        let page = ListPage(try computer(four, two).entries())
+        #expect(stands(page) == "[Work] orbit a1 w:Flaky_test atlas a3 lumen a4 a5 [Side] kite a6")
+        // The heading's project stands right under it, the next one apart.
+        #expect(page.rows.filter { $0.kind == .project }.map(\.close) == [true, false, false, true])
+        #expect(page.entries.map { $0.group?.colour } == ["blue", "blue", "blue", nil, nil])
+        // What is pinned is without a heading while it is, and back under it then.
+        var rows = four
+        rows[2] = row("atlas", nil, [3], #""pinned":true"#)
+        #expect(
+            stands(ListPage(try computer(rows, two, pins: [6]).entries()))
+                == "atlas a3 kite a6 [Work] orbit a1 w:Flaky_test lumen a4 a5")
+        // One of which nothing is shown has no heading: all archived, or left out by the filter.
+        rows = four
+        rows[4] = row("kite", nil, [6], #""archived":true"#)
+        #expect(
+            stands(ListPage(try computer(rows, two).entries()))
+                == "[Work] orbit a1 w:Flaky_test atlas a3 lumen a4 a5 archived:1")
+        #expect(
+            stands(ListPage(try computer(four, two, states: [3: "blocked"]).entries(), filter: .needsYou)) == "[Work] atlas a3")
+        // What is typed finds a group's projects by its name, and says no headings of groups.
+        #expect(stands(ListPage(try computer(four, two).entries(), search: CommandSearch("side"))) == "kite a6")
+    }
+
+    /// What a computer tells that cannot be: a folder no row has, a project in
+    /// two groups, a group of none, and one that does not read.
+    @Test func groupsAreReadAsFarAsTheyCanBe() throws {
+        let odd = #"""
+            "projectOrder":true,"groups":[7,{"id":"a","name":"A","color":"red","projects":["/code/gone","/code/atlas",3]},
+            {"id":"b","name":"B","projects":["/code/atlas","/code/lumen"]},{"id":"c","name":"C","color":"","projects":["/code/gone"]},
+            {"id":"b","name":"Again","color":"","projects":["/code/kite"]},{"id":"","name":"D","color":"","projects":["/code/kite"]}],
+            """#
+        let read = try computer(four, odd)
+        #expect(read.groups.map(\.name) == ["A", "B"] && read.groups.map(\.projects) == [["/code/atlas"], ["/code/lumen"]])
+        #expect(stands(ListPage(read.entries())) == "orbit a1 w:Flaky_test [A] atlas a3 [B] lumen a4 a5 kite a6")
+        // Without the word for the order there are none, whatever stands there.
+        #expect(try computer(four, odd.replacingOccurrences(of: "true", with: "1")).groups.isEmpty)
+    }
+
+    /// Folded, a group keeps in sight what needs the person, under its
+    /// project, and its heading tells of all that is in it.
+    @Test func aFoldedGroupKeepsInSightWhatNeedsThePerson() throws {
+        let one = groups(("Work", "blue", ["orbit", "atlas", "lumen"]))
+        let states: [TerminalID: String] = [1: "working", 2: "blocked", 5: "blocked"]
+        let entries = try computer(four, one, states: states).entries()
+        let page = ListPage(entries, folded: ["work"])
+        #expect(stands(page) == "[Work] orbit w:Flaky_test lumen a5 kite a6")
+        #expect(page.rows.filter { $0.kind == .project }.map(\.close) == [true, false, false])
+        let sum = page.sum(of: try #require(page.entries[0].group))
+        #expect(sum.agents == 5 && sum.state == .waiting)
+        if case .tab(let id, _)? = sum.wants { #expect(id == 2) } else { Issue.record("No way to the one that waits") }
+        // A project folded in it stays folded: its heading has the sign.
+        #expect(stands(ListPage(entries, folded: ["work", "/code/orbit"])) == "[Work] orbit lumen a5 kite a6")
+        // With nothing to ask, the heading stands alone.
+        let quiet = ListPage(try computer(four, one).entries(), folded: ["work"])
+        #expect(stands(quiet) == "[Work] kite a6")
+        // What stands on top, or was archived, is not told by the heading under which it does not stand.
+        var rows = four
+        rows[2] = row("atlas", nil, [3], #""pinned":true"#)
+        rows[3] = row("lumen", nil, [4, 5], #""archived":true"#)
+        let few = ListPage(try computer(rows, one, states: states).entries(), folded: ["work"])
+        #expect(stands(few) == "atlas a3 [Work] orbit w:Flaky_test kite a6 archived:1")
+        #expect(few.sum(of: try #require(few.entries.first { $0.project == "orbit" }?.group)).agents == 2)
+    }
+
+    /// What each thing is moved past: what stands beside it, as the list
+    /// shows it.
+    @Test func aThingMovesAmongWhatStandsBesideIt() throws {
+        let two = groups(("Work", "blue", ["orbit", "atlas"]), ("Side", "", ["kite"]))
+        func steps(_ thing: ListThing, _ page: ListPage) -> [String?] {
+            let steps = page.steps(of: thing)
+            return [steps.up, steps.down]
+        }
+        let more = four + [row("web", nil, [7]), row("web", "One", [8]), row("web", "Two", [9]), row("web", "Three", [10])]
+        let page = ListPage(try computer(more, two).entries())
+        #expect(stands(page).hasPrefix("[Work] orbit a1 w:Flaky_test atlas a3 lumen a4 a5 [Side] kite a6 web a7"))
+        // In a group, among its projects; else over a whole group, never into it.
+        #expect(steps(.project("/code/orbit"), page) == [nil, "/code/atlas"])
+        #expect(steps(.project("/code/atlas"), page) == ["/code/orbit", nil])
+        #expect(steps(.project("/code/kite"), page) == [nil, nil])
+        #expect(steps(.project("/code/lumen"), page) == ["work", "side"])
+        #expect(steps(.project("/code/web"), page) == ["side", nil])
+        #expect(steps(.group("work"), page) == [nil, "/code/lumen"])
+        #expect(steps(.group("side"), page) == ["/code/lumen", "/code/web"])
+        // A task among those of its project, the project's own folder never.
+        #expect(steps(.workspace("id-One"), page) == [nil, "id-Two"])
+        #expect(steps(.workspace("id-Two"), page) == ["id-One", "id-Three"])
+        #expect(steps(.workspace("id-web"), page) == [nil, nil])
+        #expect(steps(.workspace("id-Flaky test"), page) == [nil, nil])
+        #expect(steps(.project("/code/gone"), page) == [nil, nil])
+        // Folded, a group moves as before, and nothing in it does.
+        let folded = ListPage(try computer(more, two, states: [3: "blocked"]).entries(), folded: ["work"])
+        #expect(stands(folded).hasPrefix("[Work] atlas a3 lumen"))
+        #expect(steps(.group("work"), folded) == [nil, "/code/lumen"])
+        #expect(steps(.project("/code/atlas"), folded) == [nil, nil])
+        // Where less than all is shown, nothing moves.
+        #expect(steps(.group("side"), ListPage(try computer(more, two).entries(), filter: .working)) == [nil, nil])
+        #expect(
+            steps(.project("/code/web"), ListPage(try computer(more, two).entries(), search: CommandSearch("web"))) == [nil, nil])
+    }
+
+    @Test func whatIsPinnedMovesAmongThePinned() throws {
+        let one = groups(("Work", "blue", ["orbit", "atlas"]))
+        var rows = four + [row("web", nil, [7])]
+        for (at, name) in [(2, "atlas"), (3, "lumen"), (4, "kite")] {
+            rows[at] = row(name, nil, [TerminalID(at + 10)], #""pinned":true"#)
+        }
+        rows[0] = row("orbit", nil, [1], #""pinned":true"#)
+        rows[1] = row("orbit", "Flaky test", [2], #""pinned":true"#)
+        let page = ListPage(try computer(rows, one, pins: [14]).entries())
+        #expect(stands(page) == "kite a14 orbit a1 w:Flaky_test atlas a12 lumen a13 web a7")
+        // Of the same group, or of none.
+        #expect(page.steps(of: .project("/code/orbit")).up == nil && page.steps(of: .project("/code/orbit")).down == "/code/atlas")
+        #expect(page.steps(of: .project("/code/atlas")).down == nil && page.steps(of: .project("/code/lumen")).up == nil)
+        // Kite stands by its pinned Terminal, though it is pinned itself.
+        #expect(page.steps(of: .project("/code/kite")).down == nil)
+        #expect(page.steps(of: .project("/code/web")).up == nil)
     }
 }

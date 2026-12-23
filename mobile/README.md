@@ -54,6 +54,17 @@ Tap a project's name for its page, to start or go on there; nothing starts
 by the tap. The arrow at its right folds the project. The sign of a folded
 one goes to the agent that waits for you.
 
+The list stands in your order. Hold a project, a workspace or a group for
+**Move Up** and **Move Down**. **Move to Group** puts a project into a group
+or takes it out, and **New Group…** there makes one for it. A tap on a
+group's heading folds it, on this phone alone: under it stay the rows that
+need you. Hold the heading to rename the group, give it a colour or take it
+apart, which leaves its projects where they are. **Pin to Top** puts a
+project above every group, and **Archive** takes it out of the list into
+**Archived** at its end, with **Restore**. The computer keeps all of this for
+every window and phone; on an earlier Moonship it cannot, and the phone says
+to update it.
+
 A row has the agent's mark, its name and what it last said. At the right: a
 ring while it works, amber when it waits for you, a green check when it is
 done and unread, red when it failed. A Helper an agent opened hangs under

@@ -19,6 +19,8 @@ enum WorkspaceState: Int, Comparable {
     /// Its workspaces, in its order, each with its Terminals in the order
     /// of their tabs.
     var rows: [Projects.Row]
+    /// The groups a person put its projects in.
+    var groups: [ProjectGroup] = []
     var facts: [TerminalID: Facts]
     var layout: Sidebar
     /// The Terminal open here.
@@ -202,7 +204,8 @@ enum WorkspaceState: Int, Comparable {
     /// The workspaces in the order of the list: those of a project together,
     /// its own folder first. Pinned projects come before those that hold a
     /// pinned Terminal, and these before the rest, which stand as the
-    /// computer gave them. `now` is the computer's clock, where it told one.
+    /// computer gave them, those of a group together. `now` is the
+    /// computer's clock, where it told one.
     func entries(now: UInt64? = nil) -> [ListEntry] {
         let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
         var roots = [(root: String, rows: [Projects.Row])]()
@@ -219,6 +222,8 @@ enum WorkspaceState: Int, Comparable {
         var marks = [String: String]()
         var lifted = Set<String>()
         var archived = Set<String>()
+        let grouped = Dictionary(
+            groups.flatMap { group in group.projects.map { ($0, group) } }, uniquingKeysWith: { a, _ in a })
         for (root, rows) in roots {
             let items = rows.compactMap(\.workspace)
             if let hue = items.lazy.compactMap(\.colour).first.flatMap(ProjectHue.index) { hues[root] = hue }
@@ -245,10 +250,15 @@ enum WorkspaceState: Int, Comparable {
         }
         var entries = [ListEntry]()
         for (root, rows) in roots {
+            // What holds a pinned Terminal stands by the order of those,
+            // also where it is pinned itself.
+            let top: ListTop? =
+                rows.contains { pinned($0) != .max } ? .terminal : lifted.contains(root) ? .pinned : nil
             for (at, row) in rows.enumerated() {
                 // One folder stands for its project: any other is a row under it.
                 var entry = entry(row, hue: hues[root] ?? 0, letters: marks[root], own: at == 0 && Self.own(row), now: now)
                 (entry.lifted, entry.archived) = (lifted.contains(root), archived.contains(root))
+                (entry.top, entry.group) = (top, grouped[root])
                 entries.append(entry)
             }
         }
@@ -279,6 +289,7 @@ enum WorkspaceState: Int, Comparable {
                 state: start.failure == nil ? .working : .failed, inferred: false, wants: nil)
             let last = entries.lastIndex { $0.root == source.root }
             entry.archived = archived.contains(source.root)
+            (entry.top, entry.group) = (last.flatMap { entries[$0].top }, grouped[source.root])
             entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
         }
         return entries
@@ -440,6 +451,13 @@ struct ListEntry: Identifiable {
     var lifted = false
     /// Its project was archived: out of the list until those are shown.
     var archived = false
+    /// Why its project stands on top of the list, where it does.
+    var top: ListTop?
+    /// The group its project is in.
+    var group: ProjectGroup?
+    /// The group whose heading its project stands under. On top of the list
+    /// it stands by itself, and is back in its group without its pin.
+    var under: ProjectGroup? { top == nil ? group : nil }
     /// In the order of their tabs.
     var agents: [ListAgent]
     let helpers: [ListHelper]
@@ -463,7 +481,13 @@ struct ListEntry: Identifiable {
     var says: Bool { one.map(\.says) ?? (agents.isEmpty && state != .quiet) }
 }
 
-/// What a folded project tells in its heading.
+/// Why a project stands on top of its computer's list.
+enum ListTop {
+    /// It is pinned, or a Terminal in it is: by the order of those.
+    case pinned, terminal
+}
+
+/// What a folded project, or a folded group, tells in its heading.
 struct ListSum {
     /// The one its sign tells of: an agent, or a start that failed.
     enum Wants {
@@ -481,6 +505,8 @@ struct ListSum {
 /// The rows the list shows, from the top down.
 struct ListRow: Identifiable {
     enum Kind: Equatable {
+        /// The heading of a group, by the first workspace under it.
+        case group
         /// The heading of a project, by its first workspace.
         case project
         /// A workspace made for a task: its row, or its name over its agents.
@@ -500,6 +526,8 @@ struct ListRow: Identifiable {
     /// Put away: it stands under its project's Done or Snoozed line, or on
     /// the archived page.
     var away: PutAway? = nil
+    /// A project's heading right under its group's.
+    var close = false
 }
 
 extension ListRow.Kind {
@@ -540,11 +568,15 @@ enum ListShows: String, CaseIterable, Identifiable {
 struct ListPage {
     let entries: [ListEntry]
     let rows: [ListRow]
+    /// The projects and the groups folded here, by their folders and ids.
+    let folded: Set<String>
+    /// All there is, is shown: what stands beside another here is what it is
+    /// moved past.
+    let whole: Bool
 
-    /// `folded`: the folders of the projects folded here. What is typed in
-    /// the search finds projects, workspaces, agents and Helpers; while it
-    /// finds, nothing is folded. `computer` is the computer's name, which
-    /// finds all of it.
+    /// What is typed in the search finds projects, workspaces, agents and
+    /// Helpers; while it finds, nothing is folded, and no group has a
+    /// heading. `computer` is the computer's name, which finds all of it.
     /// `put`: how the computer put a row away, where it did (0.29); `opened`:
     /// the Done and Snoozed lines opened here, by `done-`/`snoozed-` and the
     /// project's folder, and the line of the archived projects by
@@ -556,119 +588,142 @@ struct ListPage {
         hideDone: Bool = false
     ) {
         self.entries = entries
+        self.folded = folded
+        whole = search.isEmpty && filter == .all
+        guard search.isEmpty else {
+            self.rows = Self.found(in: entries, search, computer: computer, found: found)
+            return
+        }
         var rows = [ListRow]()
         // What stands under the line of the archived projects, and how many
         // they are.
         var archived = (rows: [ListRow](), count: 0, first: 0)
+        // The groups whose heading stands.
+        var headed = Set<String>()
         var first = 0
         while first < entries.count {
             let end = Self.end(entries, first)
+            defer { first = end }
             let head = entries[first]
-            let heading = ListRow(kind: .project, entry: first, deep: 0, id: "p" + head.root)
-            if search.isEmpty {
-                if head.archived {
-                    // All that is in it, as it is out of the list with all
-                    // that is in it.
-                    var all = [heading]
-                    if !folded.contains(head.root) {
-                        for at in first..<end {
-                            all += Self.rows(of: entries[at], at).map { row in
-                                var row = row
-                                row.away = .archived
-                                return row
-                            }
-                        }
+            var heading = ListRow(kind: .project, entry: first, deep: 0, id: "p" + head.root)
+            var shown = [ListRow]()
+            var away: [PutAway: [ListRow]] = [:]
+            for at in first..<end {
+                for (row, put) in Self.marked(entries[at], at, put: put) {
+                    if filter == .archived || head.archived {
+                        if put == .archived { shown.append(row) }
+                    } else if let put {
+                        if put != .archived { away[put, default: []].append(row) }
+                    } else {
+                        shown.append(row)
                     }
-                    if filter == .archived { rows += all }
-                    if archived.count == 0 { archived.first = first }
-                    archived.rows += all
-                    archived.count += 1
-                    first = end
+                }
+            }
+            if head.archived, filter != .archived {
+                if archived.count == 0 { archived.first = first }
+                archived.rows += [heading] + (folded.contains(head.root) ? [] : shown)
+                archived.count += 1
+                continue
+            }
+            if filter != .all {
+                shown = Self.kept(shown, by: filter, in: entries)
+                if shown.isEmpty && away.isEmpty { continue }
+            }
+            if let group = head.under {
+                if headed.insert(group.id).inserted {
+                    rows.append(ListRow(kind: .group, entry: first, deep: 0, id: "g" + group.id))
+                }
+                heading.close = rows.last?.kind == .group
+                // Folded, it keeps in sight no more than what needs the
+                // person, each row under its project.
+                if folded.contains(group.id) {
+                    let asks = Self.kept(shown, by: .needsYou, in: entries)
+                    if !asks.isEmpty { rows += [heading] + (folded.contains(head.root) ? [] : asks) }
                     continue
                 }
-                var shown = [ListRow]()
-                var away: [PutAway: [ListRow]] = [:]
-                for at in first..<end {
-                    for (row, put) in Self.marked(entries[at], at, put: put) {
-                        let state = Self.state(of: row, entries[at])
-                        if filter == .archived {
-                            if put == .archived { shown.append(row) }
-                        } else if let put {
-                            if put != .archived { away[put, default: []].append(row) }
-                        } else if filter.shows(state) || row.kind == .task && entries[at].spreads {
-                            shown.append(row)
-                        }
-                    }
-                }
-                // A task's name with none of its agents under it says nothing.
-                shown = shown.enumerated().filter { n, row in
-                    guard filter != .all, filter != .archived, row.kind == .task, entries[row.entry].spreads else {
-                        return true
-                    }
-                    return shown.dropFirst(n + 1).first { $0.entry == row.entry } != nil
-                }.map(\.1)
-                let anything = !shown.isEmpty || !(away[.done] ?? []).isEmpty || !(away[.snoozed] ?? []).isEmpty
-                if filter == .all || anything && (filter != .archived || !shown.isEmpty) {
-                    rows.append(heading)
-                }
-                if !folded.contains(head.root) {
-                    rows += shown
-                    if filter != .archived {
-                        for kind in [PutAway.snoozed, .done] where !(hideDone && kind == .done) {
-                            let put = away[kind] ?? []
-                            let tasks = put.filter { $0.kind == .task || $0.kind.isAgent }.count
-                            guard tasks > 0 else { continue }
-                            let key = (kind == .done ? "done-" : "snoozed-") + head.root
-                            rows.append(ListRow(kind: .away(kind, tasks), entry: first, deep: 0, id: key))
-                            if opened.contains(key) { rows += put }
-                        }
-                    }
-                }
-            } else {
-                let whole =
-                    search.score(head.project, "\(computer) \(head.own ? head.aside : "") \(head.root)") != nil
-                var shown = [ListRow]()
-                for at in first..<end {
-                    let entry = entries[at]
-                    let all = Self.rows(of: entry, at)
-                    let named =
-                        !entry.own
-                        && search.score(entry.name, "\(computer) \(entry.aside) \(entry.row.branch) \(entry.row.folder)")
-                            != nil
-                    // A Terminal without a row of its own is found by its workspace's.
-                    let rowless = entry.row.terminals.contains { id in
-                        found(id) && !entry.agents.contains { $0.id == id } && !entry.helpers.contains { $0.id == id }
-                    }
-                    if whole || named || rowless && !entry.own {
-                        shown += all
-                        continue
-                    }
-                    let hits = all.filter { row in
-                        switch row.kind {
-                        case .agent(let n): Self.finds(entry.agents[n], search) || found(entry.agents[n].id)
-                        case .helper(let n): Self.finds(entry.helpers[n], search) || found(entry.helpers[n].id)
-                        // A task of one agent is that agent's row.
-                        case .task: entry.one.map { Self.finds($0, search) || found($0.id) } ?? false
-                        case .project, .away: false
-                        }
-                    }
-                    // The name of a task stands over the agents found in it.
-                    if let task = all.first, task.kind == .task, !hits.isEmpty, hits.first?.kind != .task {
-                        shown.append(task)
-                    }
-                    shown += hits
-                }
-                if whole || !shown.isEmpty { rows += [heading] + shown }
             }
-            first = end
+            rows.append(heading)
+            guard !folded.contains(head.root) else { continue }
+            rows += shown
+            for kind in [PutAway.snoozed, .done] where !(hideDone && kind == .done) {
+                let put = away[kind] ?? []
+                let tasks = put.filter { $0.kind == .task || $0.kind.isAgent }.count
+                guard tasks > 0 else { continue }
+                let key = (kind == .done ? "done-" : "snoozed-") + head.root
+                rows.append(ListRow(kind: .away(kind, tasks), entry: first, deep: 0, id: key))
+                if opened.contains(key) { rows += put }
+            }
         }
         // The archived projects, last: one line, until it is opened.
-        if archived.count > 0, search.isEmpty, filter == .all {
+        if archived.count > 0, filter == .all {
             let key = Self.archivedLine(computer)
             rows.append(ListRow(kind: .away(.archived, archived.count), entry: archived.first, deep: 0, id: key))
             if opened.contains(key) { rows += archived.rows }
         }
         self.rows = rows
+    }
+
+    /// The rows what is typed finds, each under its project.
+    private static func found(
+        in entries: [ListEntry], _ search: CommandSearch, computer: String, found: (TerminalID) -> Bool
+    ) -> [ListRow] {
+        var rows = [ListRow]()
+        var first = 0
+        while first < entries.count {
+            let end = Self.end(entries, first)
+            defer { first = end }
+            let head = entries[first]
+            // A project is found by where it is, too: its computer, its
+            // group, its branch and its folder.
+            let place = [computer, head.group?.name ?? "", head.own ? head.aside : "", head.root].joined(separator: " ")
+            let whole = search.score(head.project, place) != nil
+            var shown = [ListRow]()
+            for at in first..<end {
+                let entry = entries[at]
+                let all = Self.rows(of: entry, at)
+                let named =
+                    !entry.own
+                    && search.score(entry.name, "\(computer) \(entry.aside) \(entry.row.branch) \(entry.row.folder)")
+                        != nil
+                // A Terminal without a row of its own is found by its workspace's.
+                let rowless = entry.row.terminals.contains { id in
+                    found(id) && !entry.agents.contains { $0.id == id } && !entry.helpers.contains { $0.id == id }
+                }
+                if whole || named || rowless && !entry.own {
+                    shown += all
+                    continue
+                }
+                let hits = all.filter { row in
+                    switch row.kind {
+                    case .agent(let n): Self.finds(entry.agents[n], search) || found(entry.agents[n].id)
+                    case .helper(let n): Self.finds(entry.helpers[n], search) || found(entry.helpers[n].id)
+                    // A task of one agent is that agent's row.
+                    case .task: entry.one.map { Self.finds($0, search) || found($0.id) } ?? false
+                    case .group, .project, .away: false
+                    }
+                }
+                // The name of a task stands over the agents found in it.
+                if let task = all.first, task.kind == .task, !hits.isEmpty, hits.first?.kind != .task {
+                    shown.append(task)
+                }
+                shown += hits
+            }
+            if whole || !shown.isEmpty {
+                rows += [ListRow(kind: .project, entry: first, deep: 0, id: "p" + head.root)] + shown
+            }
+        }
+        return rows
+    }
+
+    /// Those of a project's rows that a filter keeps: a task's name over its
+    /// agents, too, where one of them is among them.
+    private static func kept(_ rows: [ListRow], by filter: ListShows, in entries: [ListEntry]) -> [ListRow] {
+        guard filter != .archived else { return rows }
+        let names = { (row: ListRow) in row.kind == .task && entries[row.entry].spreads }
+        let kept = rows.filter { names($0) || filter.shows(state(of: $0, entries[$0.entry])) }
+        return kept.enumerated().filter { n, row in
+            !names(row) || kept.dropFirst(n + 1).contains { $0.entry == row.entry }
+        }.map(\.element)
     }
 
     /// What a computer's line of its archived projects goes by among those
@@ -677,11 +732,12 @@ struct ListPage {
 
     /// The rows of a workspace, each with where it was put away: a task's
     /// mark holds for all its rows, an agent's in a project's own folder for
-    /// it and its Helpers.
+    /// it and its Helpers. An archived project is out of the list with all
+    /// that is in it.
     private static func marked(_ entry: ListEntry, _ at: Int, put: (MarkedRow) -> PutAway?) -> [(ListRow, PutAway?)] {
         let all = rows(of: entry, at)
-        if !entry.own {
-            let mark = entry.row.workspace.flatMap { put(.workspace($0.id.word)) }
+        if !entry.own || entry.archived {
+            let mark = entry.archived ? .archived : entry.row.workspace.flatMap { put(.workspace($0.id.word)) }
             return all.map { row in
                 var row = row
                 row.away = mark
@@ -754,9 +810,17 @@ struct ListPage {
     }
 
     /// All that goes on in a project, told as one.
-    func sum(_ first: Int) -> ListSum {
+    func sum(_ first: Int) -> ListSum { sum(of: project(first)) }
+
+    /// All that goes on under a group's heading, told as one. What stands on
+    /// top of the list tells it there, and what was archived nowhere.
+    func sum(of group: ProjectGroup) -> ListSum {
+        sum(of: entries.filter { $0.under?.id == group.id && !$0.archived })
+    }
+
+    private func sum(of entries: some Sequence<ListEntry>) -> ListSum {
         var sum = ListSum()
-        for entry in project(first) {
+        for entry in entries {
             sum.agents += entry.agents.count
             let all =
                 entry.agents.map { ($0.id, $0.name, $0.state, $0.inferred) }

@@ -150,12 +150,15 @@ extension UIApplication {
     /// The system asks something over a window, or its question is still on
     /// its way out. As that ends it puts away whatever is asked in its place
     /// by then: the next one would stand there, and its answers do nothing.
-    var isAsking: Bool {
-        connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { window in
+    var isAsking: Bool { question != nil }
+
+    /// The system's question that stands over a window.
+    var question: UIAlertController? {
+        connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).lazy.compactMap { window in
             var top = window.rootViewController
             while let next = top?.presentedViewController { top = next }
-            return top is UIAlertController
-        }
+            return top as? UIAlertController
+        }.first
     }
 }
 

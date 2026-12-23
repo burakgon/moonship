@@ -121,6 +121,8 @@ private final class ListCasesMarker {}
         }
         let words: [String]
         switch row.kind {
+        // No case has a group: `ArrangedListTests` has theirs.
+        case .group: return ["0", "group", entry.group?.name ?? "-"].joined(separator: "\t")
         case .project:
             let folded = folded.contains(entry.root)
             let sum = page.sum(row.entry)
@@ -217,6 +219,7 @@ private final class ListCasesMarker {}
             return page.rows.map { row in
                 let entry = page.entries[row.entry]
                 return switch row.kind {
+                case .group: "group " + (entry.group?.name ?? "")
                 case .project: "project " + entry.project
                 case .task: "task " + entry.name
                 case .agent(let n): "agent " + entry.agents[n].name

@@ -4796,6 +4796,107 @@ final class Flows: XCTestCase {
         capture("Its Terminal", fold: false)
     }
 
+    /// Holds a heading of the list and chooses in its menu, one word for
+    /// each menu on the way.
+    private func arrange(_ heading: String, _ words: String...) {
+        let row = button(heading)
+        row.press(forDuration: 1.2)
+        for word in words {
+            let item = menuButton(word)
+            XCTAssertTrue(item.exists, app.debugDescription)
+            item.tap()
+        }
+    }
+
+    /// Waits until these headings stand in the list from the top down.
+    private func stands(_ headings: String...) {
+        func tops() -> [CGFloat] {
+            headings.map { app.buttons[$0].firstMatch }.map { $0.exists ? $0.frame.minY : .infinity }
+        }
+        let limit = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < limit {
+            let tops = tops()
+            if !tops.contains(.infinity), tops == tops.sorted(), Set(tops).count == tops.count { return }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTFail("\(headings) stand at \(tops())\n" + app.debugDescription)
+    }
+
+    /// The list in a person's own order and groups, all of it by the menus
+    /// of its rows (MS_TEST_SCENE=list).
+    func testTheListIsArrangedFromItsMenus() throws {
+        _ = try startScene()
+        let notes = "workspace-row-notes", atlas = "workspace-row-atlas", orbit = "workspace-row-orbit"
+        // Folded, the three projects are in sight on every screen.
+        button("fold-orbit").tap()
+        stands(orbit, atlas, notes)
+        arrange(notes, "Move Up")
+        stands(orbit, notes, atlas)
+        arrange(notes, "Move Up")
+        stands(notes, orbit, atlas)
+
+        // A group of one, by the name that is asked for.
+        arrange(atlas, "Move to Group", "New Group…")
+        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["group-create"].firstMatch.isEnabled)
+        app.textFields.firstMatch.typeText("Side work")
+        capture("A new group's name", fold: false)
+        button("group-create").tap()
+        stands(notes, orbit, "group-Side work", atlas)
+        arrange(notes, "Move to Group", "Side work")
+        stands(orbit, "group-Side work", atlas, notes)
+        // In it, it moves among its own; the group among what stands by itself.
+        arrange(notes, "Move Up")
+        stands(orbit, "group-Side work", notes, atlas)
+        arrange("group-Side work", "Move Up")
+        stands("group-Side work", notes, atlas, orbit)
+        capture("Arranged", fold: false)
+
+        // The name of another one cannot be a new one's, and it is said there.
+        arrange(orbit, "Move to Group", "New Group…")
+        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
+        app.textFields.firstMatch.typeText("side WORK")
+        XCTAssertTrue(app.staticTexts["There is a group of that name."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["group-create"].firstMatch.isEnabled)
+        capture("A name another group has", fold: false)
+        app.buttons["Cancel"].firstMatch.tap()
+
+        // Folded, it tells what is in it; what needs nobody goes from sight.
+        button("group-Side work").tap()
+        XCTAssertTrue(app.buttons[atlas].firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        let group = button("group-Side work")
+        XCTAssertTrue((group.value as? String ?? "").hasPrefix("Folded, 1 agent"), group.debugDescription)
+        capture("The group folded", fold: false)
+        arrange("group-Side work", "Colour", "Green")
+        arrange("group-Side work", "Rename Group…")
+        XCTAssertTrue(element("group-rename").waitForExistence(timeout: 5), app.debugDescription)
+        app.textFields.firstMatch.typeText("s")
+        button("group-rename").tap()
+        XCTAssertTrue(app.buttons["group-Side works"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // Folded on this phone, whatever it is called.
+        XCTAssertFalse(app.buttons[atlas].exists)
+        arrange("group-Side works", "Show Group")
+        stands("group-Side works", notes, atlas, orbit)
+
+        // Pinned, a project stands over every group; archived, it leaves the
+        // list, with a way back.
+        arrange(atlas, "Pin to Top")
+        stands(atlas, "group-Side works", notes, orbit)
+        arrange(atlas, "Unpin")
+        stands("group-Side works", notes, atlas, orbit)
+        arrange(orbit, "Archive")
+        XCTAssertTrue(app.buttons[orbit].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["list-archived-line"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        button("list-undo").tap()
+        stands("group-Side works", notes, atlas, orbit)
+
+        // Apart, its projects stay where they stand.
+        arrange("group-Side works", "Take Group Apart")
+        XCTAssertTrue(app.buttons["group-Side works"].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+        stands(notes, atlas, orbit)
+        button("fold-orbit").tap()
+    }
+
     func testWorkspacesListOpensAWorkspaceAndTheEdgeSwipeComesBack() throws {
         try start(list: true)
         let rows = app.descendants(matching: .any).matching(

@@ -9,13 +9,18 @@ enum NameAsked: Hashable {
     case workspace(UUID, String)
     /// A project, by its folder.
     case project(UUID, String)
+    /// A group of the list, by its id.
+    case group(UUID, String)
+    /// A new group for a project, by the project's folder.
+    case newGroup(UUID, String)
     /// A session of an SSH computer, to go to or to make, and where.
     case session(UUID, Multiplexer)
 
     var computer: UUID {
         switch self {
         case .tab(let tab): tab.host
-        case .workspace(let host, _), .project(let host, _), .session(let host, _): host
+        case .workspace(let host, _), .project(let host, _), .group(let host, _), .newGroup(let host, _),
+            .session(let host, _): host
         }
     }
 
@@ -29,17 +34,27 @@ enum NameAsked: Hashable {
         case .tab: Text("Rename Tab")
         case .workspace: Text("Rename Workspace")
         case .project: Text("Rename Project")
+        case .group: Text("Rename Group")
+        case .newGroup: Text("New Group")
         case .session: Text("New Session")
         }
     }
 
-    fileprivate var confirm: Text { if case .session = self { Text("Open") } else { Text("Rename") } }
+    fileprivate var confirm: Text {
+        switch self {
+        case .session: Text("Open")
+        case .newGroup: Text("Create")
+        default: Text("Rename")
+        }
+    }
 
     fileprivate var confirmID: String {
         switch self {
         case .tab: "confirm-rename"
         case .workspace: "workspace-rename"
         case .project: "project-rename"
+        case .group: "group-rename"
+        case .newGroup: "group-create"
         case .session: "session-open"
         }
     }
@@ -49,7 +64,7 @@ enum NameAsked: Hashable {
     fileprivate func takes(_ name: String) -> Bool {
         switch self {
         case .tab: true
-        case .workspace: !name.allSatisfy(\.isWhitespace) && name.utf8.count <= 512
+        case .workspace, .group, .newGroup: !name.allSatisfy(\.isWhitespace) && name.utf8.count <= 512
         case .project: name.utf8.count <= 512
         case .session: Multiplexer.valid(name)
         }
@@ -57,9 +72,9 @@ enum NameAsked: Hashable {
 }
 
 /// Asks a name in the system's one-field alert, over whatever is in front:
-/// for a tab, from its menu, the session's "…" or its row, for a workspace
-/// or a project, and for a session. `Panel.name` holds what is asked, so
-/// that it is asked again after the app lock.
+/// for a tab, from its menu, the session's "…" or its row, for a workspace,
+/// a project or a group, and for a session. `Panel.name` holds what is
+/// asked, so that it is asked again after the app lock.
 struct NameQuestion: ViewModifier {
     /// Nothing else is shown over the window: a sheet that was in front is away.
     let ready: Bool
@@ -88,11 +103,15 @@ struct NameQuestion: ViewModifier {
     func body(content: Content) -> some View {
         let about = asked.wrappedValue ?? last
         let literal = if case .session = about { true } else { false }
+        let against = asked.wrappedValue.flatMap { asked in
+            fleet.objection(to: fleet.forms.asking == asked ? name : fleet.words(for: asked), for: asked)
+        }
         content
             .nameAlert(
                 about?.title ?? Text(verbatim: ""), item: asked, text: $name,
                 prompt: about.map { fleet.prompt($0) } ?? Text(verbatim: ""), confirm: about?.confirm ?? Text("Rename"),
-                confirmID: about?.confirmID, literal: literal, takes: { about?.takes($0) != false }
+                message: against.map { Text(verbatim: $0) }, confirmID: about?.confirmID, literal: literal,
+                takes: { about?.takes($0) != false && against == nil }
             ) { asked, name in
                 given = asked
                 fleet.answer(asked, name)
@@ -101,14 +120,22 @@ struct NameQuestion: ViewModifier {
                 // The field starts with the name it has; after the app lock,
                 // which only took the question away, and after a try that was
                 // refused, with what was written.
+                fleet.forms.asking = asked
                 if let asked {
                     (last, given) = (asked, nil)
-                    name = fleet.forms[asked.field] ?? fleet.name(of: asked)
+                    name = fleet.words(for: asked)
                 } else if let before, !fleet.locked, given != before {
                     fleet.forms[before.field] = nil
                 }
             }
             .onChange(of: name) { if let asked = asked.wrappedValue { fleet.forms[asked.field] = name } }
+            // The system's question takes no other words from here once it
+            // stands: they are given to itself.
+            .onChange(of: against) { _, against in
+                guard asked.wrappedValue != nil, let question = UIApplication.shared.question else { return }
+                question.message = against
+                if let against { AccessibilityNotification.Announcement(against).post() }
+            }
             .onChange(of: gone) { _, gone in
                 guard let gone else { return }
                 fleet.forms[gone.field] = nil
@@ -130,7 +157,9 @@ extension Fleet {
         switch asked {
         case .tab(let tab): return host.terminals[tab.id] != nil
         case .workspace(_, let id): return host.projects.catalog == nil || host.projects.row(of: id) != nil
-        case .project(_, let root): return host.projects.catalog == nil || host.projects.group(of: root) != nil
+        case .project(_, let root), .newGroup(_, let root):
+            return host.projects.catalog == nil || host.projects.group(of: root) != nil
+        case .group(_, let id): return host.projects.catalog?.groups.contains { $0.id == id } != false
         case .session: return true
         }
     }
@@ -142,8 +171,29 @@ extension Fleet {
         case .tab(let tab): return host.facts[tab.id]?.name ?? ""
         case .workspace(_, let id): return host.projects.row(of: id)?.workspace?.name ?? ""
         case .project(_, let root): return host.projects.group(of: root)?.name ?? ""
-        case .session: return ""
+        case .group(_, let id): return host.projects.catalog?.groups.first { $0.id == id }?.name ?? ""
+        case .newGroup, .session: return ""
         }
+    }
+
+    /// What its field starts with: what was written in it, else that name.
+    fileprivate func words(for asked: NameAsked) -> String { forms[asked.field] ?? name(of: asked) }
+
+    /// Why what is written cannot be the name, said while it is written:
+    /// another group has it, or the computer did not take it.
+    fileprivate func objection(to written: String, for asked: NameAsked) -> String? {
+        let but: String?
+        switch asked {
+        case .group(_, let id): but = id
+        case .newGroup: but = nil
+        default: return nil
+        }
+        let name = written.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let groups = computer(asked)?.projects.catalog?.groups ?? []
+        if groups.contains(where: { $0.id != but && $0.name.lowercased() == name }) {
+            return ChatWords.local(ArrangeIssue.taken)
+        }
+        return written == forms[asked.field] ? forms.refusal(of: asked.field) : nil
     }
 
     /// What it is called while its name is empty, or what is to be written.
@@ -153,7 +203,7 @@ extension Fleet {
             guard var facts = computer(asked)?.facts[tab.id] else { return Text(verbatim: "") }
             facts.name = ""
             return Text(verbatim: facts.displayName)
-        case .workspace: return Text("Name")
+        case .workspace, .group, .newGroup: return Text("Name")
         case .project(_, let root): return Text(verbatim: (root as NSString).lastPathComponent)
         case .session: return Text("Session name")
         }
@@ -183,8 +233,27 @@ extension Fleet {
                 case .project(_, let root):
                     defer { host.projects.refresh(on: host) }
                     _ = try await host.projectAnswer(["settings", root, "name", name]).get()
+                case .group(_, let id):
+                    try await host.projects.arrange(on: host) { ["groups", "rename", id, name] }
+                case .newGroup(_, let root):
+                    try await host.projects.arrange(on: host) { ["groups", "new", name, root] }
                 }
                 forms[asked.field] = nil
+            } catch let issue as ArrangeIssue {
+                let why = issue.words(computerName(host))
+                guard issue.isOfName else {
+                    forms[asked.field] = written
+                    notice = why
+                    return
+                }
+                // The question comes again with what was written, and why not:
+                // once the one before it is away, which would take it along,
+                // and the window has seen it go: else it would show no other.
+                forms.refuse(written, in: asked.field, why: why)
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(50))
+                } while UIApplication.shared.isAsking || forms.asking != nil
+                if panel == nil, notice == nil { panel = .name(asked) } else { notice = why }
             } catch {
                 forms[asked.field] = written
                 if case .project = asked, let why = error as? Refusal {

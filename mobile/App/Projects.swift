@@ -72,6 +72,9 @@ final class Projects {
     @ObservationIgnored private var last = [Data: TerminalID]()
     @ObservationIgnored private var legacy = false
     @ObservationIgnored private var refreshAfterSave = false
+    /// The last change of the list's order that was asked for: the next one
+    /// waits for it (`arrange(on:_:)`).
+    @ObservationIgnored var arranging: Task<ArrangeIssue?, Never>?
 
     func disconnect() {
         read?.cancel()
@@ -132,7 +135,10 @@ final class Projects {
         }
     }
 
-    func update(on host: Computer, _ change: (Bridge) async throws -> ProjectCatalog) async throws {
+    /// `animated`: what changed its place in the list goes there in sight.
+    func update(
+        on host: Computer, animated: Bool = false, _ change: (Bridge) async throws -> ProjectCatalog
+    ) async throws {
         guard !saving else { throw WorkspaceIssue.busy }
         guard host.canInteract, let bridge = host.bridge else { throw WorkspaceIssue.offline }
         read?.cancel()
@@ -148,7 +154,7 @@ final class Projects {
         }
         let catalog = try await change(bridge)
         guard host.bridge === bridge, host.canInteract else { throw WorkspaceIssue.check }
-        take(catalog, on: host)
+        withAnimation(animated ? .snappy : nil) { take(catalog, on: host) }
     }
 
     /// What the computer has, as it told it just now.

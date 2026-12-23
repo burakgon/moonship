@@ -22,17 +22,36 @@ final class FormWords {
     }
 
     private var fields = [Field: String]()
+    /// What a computer did not take of a field, and why.
+    private var refused = [Field: (words: String, why: String)]()
     /// The name and address of a computer that is there, as a sheet has them.
     @ObservationIgnored var computer: MorePages.Draft?
     /// The pages that one of More's opens over itself in a sheet.
     let pages = MorePages()
     /// What is chosen for a new tab, in the sheet that was opened for it last.
     var tab = TabChoice()
+    /// What the window asks a name for, once the question's field has the
+    /// words it starts with; nil once the window knows that it is away.
+    var asking: NameAsked?
 
     /// What stands in a field; nil where nothing was written in it.
     subscript(field: Field) -> String? {
         get { fields[field] }
-        set { fields[field] = newValue }
+        set {
+            fields[field] = newValue
+            if newValue == nil { refused[field] = nil }
+        }
+    }
+
+    /// Keeps in a field what the computer did not take, and why.
+    func refuse(_ words: String, in field: Field, why: String) {
+        fields[field] = words
+        refused[field] = (words, why)
+    }
+
+    /// Why what stands in a field was refused, until something else does.
+    func refusal(of field: Field) -> String? {
+        refused[field].flatMap { $0.words == fields[field] ? $0.why : nil }
     }
 
     func binding(_ field: Field) -> Binding<String> {

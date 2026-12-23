@@ -26,7 +26,8 @@ extension Computer {
         var titles = [TerminalID: String]()
         for id in layout.profiles.keys { titles[id] = profileTitle(of: id) }
         return ListComputer(
-            rows: rows, facts: facts, layout: layout, selected: selected, starts: projects.starts, names: names,
+            rows: rows, groups: projects.catalog?.groups ?? [], facts: facts, layout: layout, selected: selected,
+            starts: projects.starts, names: names,
             last: last, user: profile.endpoint.user, plain: plain, profiles: titles, now: clock())
     }
 
@@ -130,6 +131,8 @@ enum ProjectHue {
     static func fill(_ hue: Int, dark: Bool) -> Color {
         Color(rgb: values[hue % count].base).opacity(dark ? 0x2b / 255.0 : 0x22 / 255.0)
     }
+    /// The colour itself, as a dot has it.
+    static func dot(_ hue: Int) -> Color { Color(rgb: values[hue % count].base) }
     /// The hue of a colour a project chose (0.29): the same eight, in the
     /// same order, as a profile's.
     nonisolated static func index(_ colour: String) -> Int? { AgentProfile.colours.firstIndex(of: colour) }
@@ -187,6 +190,11 @@ struct ListMetrics {
     let scale: CGFloat
     var signs: CGFloat { min(scale, 1.5) }
     var heading: CGFloat { 40 * scale }
+    /// A group's heading: a plane over its projects, a little wider than the
+    /// rows under it.
+    var group: CGFloat { 42 * scale }
+    let groupOutside: CGFloat = 10
+    var dot: CGFloat { 11 * signs }
     var tile: CGFloat { 28 * signs }
     var project: CGFloat { 20 * scale }
     var branch: CGFloat { 15 * scale }
@@ -330,8 +338,8 @@ struct WorkspaceList: View {
     @State private var searching = false
     /// Its field has the keyboard.
     @FocusState private var typing: Bool
-    /// The projects folded on this phone: a line for each, its computer and
-    /// its folder there.
+    /// The projects and groups folded on this phone: a line for each, its
+    /// computer and its folder there, or its id.
     @AppStorage("folded-projects") private var foldedLines = ""
     @State private var seen = false
     /// What the list shows, kept; Done rows hidden or shown at each project's foot.
@@ -385,7 +393,7 @@ struct WorkspaceList: View {
         let all = fleet.computers.map { contents(of: $0, search, folded) }
         List {
             ForEach(all, id: \.host.id) { item in
-                if item.shown { rows(of: item, search, folded: folded) }
+                if item.shown { rows(of: item, search) }
             }
         }
         .listStyle(.plain)
@@ -502,14 +510,11 @@ struct WorkspaceList: View {
     /// One computer's rows: its heading where the list holds several, then
     /// its projects, or an SSH computer's shells and sessions; then the
     /// conversations what is typed finds.
-    @ViewBuilder private func rows(of item: Listed, _ search: CommandSearch, folded: [UUID: Set<String>]) -> some View {
+    @ViewBuilder private func rows(of item: Listed, _ search: CommandSearch) -> some View {
         let host = item.host
         if fleet.computers.count > 1 { heading(host, name: item.name).listLine() }
         if let page = item.page {
-            ForEach(page.rows) { row in
-                listed(row, of: page, on: host, folded: folded[host.id]?.contains(page.entries[row.entry].root) == true)
-                    .listLine()
-            }
+            ForEach(page.rows) { row in listed(row, of: page, on: host).listLine() }
             // An empty computer among several: the two ways to begin, under its name.
             if fleet.computers.count > 1, host.online, page.entries.isEmpty, search.isEmpty {
                 Button("Open Folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
@@ -829,14 +834,20 @@ struct WorkspaceList: View {
         .padding(.horizontal, size.outside + size.inside).padding(.top, 10)
     }
 
-    @ViewBuilder private func listed(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool) -> some View {
+    @ViewBuilder private func listed(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let entry = page.entries[row.entry]
+        let first = row.id == page.rows.first?.id && fleet.computers.count < 2
         switch row.kind {
+        case .group:
+            // Its plane sets it apart from the rows above it by itself.
+            if let group = entry.group {
+                self.group(group, row, of: page, on: host).padding(.top, first ? 0 : size.between / 2)
+            }
         case .project:
             // Apart from the rows above it, or from its computer's name.
-            project(row.entry, of: page, on: host, folded: folded)
+            project(row, of: page, on: host)
                 .opacity(entry.archived ? 0.7 : 1)
-                .padding(.top, row.entry == 0 && fleet.computers.count < 2 ? 0 : size.between)
+                .padding(.top, first || row.close ? 0 : size.between)
         case .task: task(entry, row, of: page, on: host)
         case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
         case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)
@@ -898,10 +909,17 @@ struct WorkspaceList: View {
     /// Whether a row is of what the work beside the list shows: an agent's
     /// or a Helper's for itself, a workspace's for all else there, and a
     /// folded project's for all of it; the page of new work is its project's,
-    /// or of the work whose folder it goes on in. On the phone's page none is.
-    private func inFront(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool = false) -> Bool {
+    /// or of the work whose folder it goes on in. A folded group's is of
+    /// what has no row under it. On the phone's page none is.
+    private func inFront(_ row: ListRow, of page: ListPage, on host: Computer) -> Bool {
         guard beside, fleet.expanded else { return false }
         let entry = page.entries[row.entry]
+        if row.kind == .group {
+            guard let group = entry.group, page.folded.contains(group.id) else { return false }
+            return page.entries.contains { $0.under?.id == group.id && !$0.archived && holdsFront($0, on: host) }
+                && !page.rows.contains { $0.kind != .group && inFront($0, of: page, on: host) }
+        }
+        let folded = row.kind == .project && page.folded.contains(entry.root)
         if fleet.newWork || entry.start != nil {
             let draft = fleet.startDraft
             guard fleet.newWork, draft.computer == host.id else { return false }
@@ -926,6 +944,19 @@ struct WorkspaceList: View {
         case .project where !entry.own: return false
         default: return !own(entry) && entry.row.terminals.contains(focus)
         }
+    }
+
+    /// Whether the work beside the list is anywhere in a workspace, or new
+    /// work of its project.
+    private func holdsFront(_ entry: ListEntry, on host: Computer) -> Bool {
+        guard fleet.newWork || entry.start != nil else {
+            return host === fleet.current && host.selected.map(entry.row.terminals.contains) == true
+        }
+        let draft = fleet.startDraft
+        guard fleet.newWork, draft.computer == host.id else { return false }
+        if let start = entry.start { return start === draft.sent || start === draft.again }
+        return draft.sent == nil && draft.again == nil
+            && draft.source?.root.utf8.elementsEqual(entry.root.utf8) == true
     }
 
     /// How a name is cut where it has no room: in its middle where another
@@ -957,11 +988,76 @@ struct WorkspaceList: View {
         }
     }
 
+    /// What arranges a computer's list, from the menus of its rows.
+    private func arranger(_ host: Computer) -> ListArranger {
+        ListArranger(host: host, fleet: fleet, marking: marking) {
+            contents(of: host, CommandSearch(query), query.isEmpty ? folded : [:]).page
+        }
+    }
+
+    /// A group's heading, over its projects: the arrow that folds them, its
+    /// colour and its name. Folded it says how many agents are there and the
+    /// state that asks most, as a project's does.
+    private func group(_ group: ProjectGroup, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+        let folded = page.folded.contains(group.id)
+        let sum = folded ? page.sum(of: group) : nil
+        let fold = { fold(group.id, on: host) }
+        var told = [folded ? String(localized: "Folded") : String(localized: "fold.open", defaultValue: "Open")]
+        if let sum, sum.agents > 0 { told.append(String(localized: "\(sum.agents) agents")) }
+        if let sum, host.online { told.append(sum.state.spoken ?? "") }
+        let signed = host.online && sum.map { $0.state != .quiet } == true
+        return HStack(spacing: 0) {
+            Button(action: fold) {
+                HStack(spacing: 0) {
+                    // Over the signs of the rows under it.
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(Ink.tertiary)
+                        .frame(width: size.column)
+                    GroupDot(colour: group.colour, size: size.dot).padding(.leading, 2)
+                    Text(verbatim: group.name).font(.system(size: size.name, weight: .semibold))
+                        .lineLimit(type.isAccessibilitySize ? 2 : 1).padding(.leading, size.gap).padding(.vertical, 4)
+                    Spacer(minLength: Measure.gap)
+                    if let sum, sum.agents > 0 {
+                        Text(verbatim: "\(sum.agents)").font(.system(size: size.line)).monospacedDigit()
+                            .foregroundStyle(Ink.secondary)
+                    }
+                    if signed, let sum, sum.wants == nil {
+                        StatusGlyph(state: .init(sum.state), size: size.helperSign).padding(.leading, Measure.gap)
+                    }
+                }
+                .padding(.leading, size.outside + size.inside - size.groupOutside)
+                .padding(.trailing, signed && sum?.wants != nil ? 0 : Measure.inset)
+                .frame(minHeight: size.group).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Group \(group.name)"))
+            .accessibilityValue(Text(verbatim: told.filter { !$0.isEmpty }.joined(separator: ", ")))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("group-" + group.name)
+            .accessibilityActions { GroupItems(group: group, page: page, arranger: arranger(host), flat: true, fold: fold) }
+            .contextMenu { GroupItems(group: group, page: page, arranger: arranger(host), fold: fold) }
+            if signed, let sum, let wants = sum.wants {
+                sign(sum, wants, of: group.name, on: host, size: size.helperSign, tall: size.group)
+                    .padding(.leading, Measure.gap).padding(.trailing, Measure.inset)
+            }
+        }
+        .background {
+            let plane = RoundedRectangle(cornerRadius: Measure.corner)
+            // Fainter beside the work, where the row in front has a face.
+            plane.fill(Plane.raised.laid).opacity(beside ? 0.6 : 1)
+            if inFront(row, of: page, on: host) { plane.fill(Color.primary.opacity(0.12)) }
+        }
+        .opacity(host.online ? 1 : 0.6)
+        .padding(.horizontal, size.groupOutside)
+    }
+
     /// A project's heading: its tile, name and branch, and the arrow that
     /// folds what is under it. Folded it says how many agents are there and
     /// the state that asks most.
-    private func project(_ first: Int, of page: ListPage, on host: Computer, folded: Bool) -> some View {
+    private func project(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+        let first = row.entry
         let entry = page.entries[first]
+        let folded = page.folded.contains(entry.root)
         let folds = page.folds(first)
         let sum = folded ? page.sum(first) : nil
         let branch = entry.own ? entry.aside : ""
@@ -974,7 +1070,7 @@ struct WorkspaceList: View {
         if let sum {
             told += [String(localized: "\(sum.agents) agents"), sum.state.spoken ?? ""]
         }
-        let acts = host.online && entry.own && entry.start == nil
+        let acts = host.online && entry.start == nil
         return HStack(spacing: 0) {
             Button {
                 // Its page, whatever of it is open and whatever is under it.
@@ -1023,10 +1119,10 @@ struct WorkspaceList: View {
             .accessibilityIdentifier("workspace-row-" + entry.project)
             .accessibilityActions {
                 if folds { Button(foldWord, action: fold) }
-                if acts { actions(entry, host) }
+                if acts { actions(entry, of: page, host, heading: true, flat: true) }
             }
             .contextMenu {
-                if acts { actions(entry, host) }
+                if acts { actions(entry, of: page, host, heading: true) }
                 if folds {
                     Section {
                         Button(
@@ -1035,7 +1131,9 @@ struct WorkspaceList: View {
                     }
                 }
             }
-            if host.online, let sum, let wants = sum.wants { sign(sum, wants, of: entry, on: host) }
+            if host.online, let sum, let wants = sum.wants {
+                sign(sum, wants, of: entry.project, on: host, size: size.sign, tall: size.heading)
+            }
             if folds {
                 Button(action: fold) {
                     // At the end of the row, over the signs of the rows under it.
@@ -1051,7 +1149,7 @@ struct WorkspaceList: View {
                 .accessibilityHidden(!Self.testing)
             }
         }
-        .face(inFront(ListRow(kind: .project, entry: first, deep: 0, id: ""), of: page, on: host, folded: folded))
+        .face(inFront(row, of: page, on: host))
         .opacity(host.online ? 1 : 0.6)
         // More room above a project than under it, before its rows.
         .padding(.top, 6)
@@ -1059,11 +1157,14 @@ struct WorkspaceList: View {
         .modifier(DeletionQuestion(host: host, item: entry.own ? entry.row.workspace : nil, asked: asked(host, entry)))
     }
 
-    /// The sign of a folded project that tells of one that wants the person,
-    /// a button of its own to that one. It stands where the sign stands that
-    /// is no button; what is around it that can be pressed is wider.
-    private func sign(_ sum: ListSum, _ wants: ListSum.Wants, of entry: ListEntry, on host: Computer) -> some View {
-        let wide = max(44, size.sign)
+    /// The sign of a folded project or group that tells of one that wants
+    /// the person, a button of its own to that one. It stands where the sign
+    /// stands that is no button; what is around it that can be pressed is
+    /// wider.
+    private func sign(
+        _ sum: ListSum, _ wants: ListSum.Wants, of heading: String, on host: Computer, size edge: CGFloat, tall: CGFloat
+    ) -> some View {
+        let wide = max(44, edge)
         let name = switch wants {
         case .tab(_, let name): name
         case .start(let start): ReviewSource.visible(start.name)
@@ -1074,14 +1175,14 @@ struct WorkspaceList: View {
             case .start(let start): fleet.open(start)
             }
         } label: {
-            StatusGlyph(state: .init(sum.state), size: size.sign)
-                .frame(width: wide, height: size.heading, alignment: .trailing).contentShape(.rect)
+            StatusGlyph(state: .init(sum.state), size: edge)
+                .frame(width: wide, height: tall, alignment: .trailing).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .padding(.leading, size.sign - wide)
+        .padding(.leading, edge - wide)
         .accessibilityLabel("Go to \(name)")
         .accessibilityValue(Text(verbatim: sum.state.spoken ?? ""))
-        .accessibilityIdentifier("sign-" + entry.project)
+        .accessibilityIdentifier("sign-" + heading)
     }
 
     /// A row under a project: at the left who, at the right how it goes. One
@@ -1195,8 +1296,8 @@ struct WorkspaceList: View {
         .filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
-        .accessibilityActions { menu(entry, host, grouped: false) }
-        .contextMenu { menu(entry, host) }
+        .accessibilityActions { menu(entry, of: page, host, grouped: false) }
+        .contextMenu { menu(entry, of: page, host) }
         .opacity(row.away == nil ? 1 : 0.7)
         .modifier(rowMarks(host, mark))
         .modifier(
@@ -1206,7 +1307,9 @@ struct WorkspaceList: View {
 
     /// A workspace's menu: how to put it away, the row itself, what starts
     /// from it, and taking it away; one on its way, trying it again.
-    @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer, grouped: Bool = true) -> some View {
+    @ViewBuilder private func menu(
+        _ entry: ListEntry, of page: ListPage, _ host: Computer, grouped: Bool = true
+    ) -> some View {
         if let start = entry.start {
             if start.failure != nil {
                 Button("Try Again…", systemImage: "arrow.counterclockwise") { fleet.open(start) }
@@ -1216,7 +1319,7 @@ struct WorkspaceList: View {
             if let row = marked(entry) {
                 RowMarkItems(host: host, row: row, marking: marking, grouped: grouped) { ask(host, row) }
             }
-            actions(entry, host, mute: marked(entry))
+            actions(entry, of: page, host, mute: marked(entry))
         }
     }
 
@@ -1363,32 +1466,36 @@ struct WorkspaceList: View {
         .contextMenu { tabMenu(host, id, mark: nil) }
     }
 
-    /// What a workspace's row offers past its marks: the row itself, what
-    /// starts from it, and taking it away.
+    /// What a workspace's row offers past its marks: the row itself, where
+    /// it stands, what starts from it, and taking it away. `heading`: of its
+    /// project; one whose own folder is not in the list has no more than the
+    /// first two. `flat`: as VoiceOver's actions, which have no menus.
     @ViewBuilder private func actions(
-        _ entry: ListEntry, _ host: Computer, mute: MarkedRow? = nil
+        _ entry: ListEntry, of page: ListPage, _ host: Computer, heading: Bool = false, mute: MarkedRow? = nil,
+        flat: Bool = false
     ) -> some View {
-        let row = entry.row
-        if let item = row.workspace {
+        if let item = entry.row.workspace {
+            let whole = !heading || entry.own
             Section {
-                let pinned = entry.pinned || entry.own && entry.lifted
-                if pinned || pinning(entry, host) != nil {
+                let pinned = heading && entry.lifted || whole && entry.pinned
+                let pin = pinning(entry, host, heading: heading)
+                if pinned || pin != nil {
                     Button(pinned ? "Unpin" : "Pin to Top", systemImage: pinned ? "pin.slash" : "pin") {
-                        if pinned { unpin(entry, host) } else { pinning(entry, host)?() }
+                        if pinned { unpin(entry, host, heading: heading) } else { pin?() }
                     }
                 }
-                if entry.own, entry.archived {
+                if heading, entry.archived {
                     Button("Restore", systemImage: "tray.and.arrow.up") {
                         marking.flag(host, entry.root, .archived, false, done: String(localized: "Restored to the list."))
                     }
-                } else if entry.own, host.projects.catalog?.arranges == true {
+                } else if heading, host.projects.catalog?.arranges == true {
                     Button("Archive", systemImage: "archivebox") {
                         marking.flag(
                             host, entry.root, .archived, true,
                             done: String(localized: "Archived. Its folder and Terminals stay as they are."))
                     }
                 }
-                if host.projects.catalog?.workspaceTasks == true {
+                if whole, host.projects.catalog?.workspaceTasks == true {
                     Button("Rename Workspace…", systemImage: "pencil") {
                         fleet.panel = .name(.workspace(host.id, item.id.word))
                     }
@@ -1396,25 +1503,31 @@ struct WorkspaceList: View {
                 if let mute, host.keepsList { MuteItem(host: host, row: mute, marking: marking) }
             }
             Section {
-                Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
-                if host.projects.canStart(in: item) {
-                    Button("New Workspace from Here…", systemImage: "arrow.triangle.branch") {
-                        fleet.startBranch(from: item, on: host)
-                    }
+                if !heading {
+                    StepItems(thing: .workspace(item.id.word), page: page, arranger: arranger(host))
+                } else if !entry.archived {
+                    GroupChoice(entry: entry, arranger: arranger(host), flat: flat)
+                    StepItems(thing: .project(entry.root), page: page, arranger: arranger(host))
                 }
             }
-            Section {
-                // Asked beside the row, with what goes and what stays.
-                if item.canDelete {
-                    Button("Delete…", systemImage: "trash", role: .destructive) {
-                        deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
+            if whole {
+                Section {
+                    Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
+                    if host.projects.canStart(in: item) {
+                        Button("New Workspace from Here…", systemImage: "arrow.triangle.branch") {
+                            fleet.startBranch(from: item, on: host)
+                        }
                     }
-                } else {
-                    Button(
-                        host.removesProject(item) ? "Remove from Moonship…" : "Remove from List…",
-                        systemImage: "minus.circle", role: .destructive
-                    ) {
-                        deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
+                }
+                Section {
+                    // Asked beside the row, with what goes and what stays.
+                    let delete = { deleting = RowAsk(host: host.id, row: .workspace(item.id.word)) }
+                    if item.canDelete {
+                        Button("Delete…", systemImage: "trash", role: .destructive, action: delete)
+                    } else {
+                        Button(
+                            host.removesProject(item) ? "Remove from Moonship…" : "Remove from List…",
+                            systemImage: "minus.circle", role: .destructive, action: delete)
                     }
                 }
             }
@@ -1425,16 +1538,18 @@ struct WorkspaceList: View {
 
     /// What puts a row before the others: a project itself, for every device
     /// of a computer that keeps that; else a Terminal that is open in it.
-    private func pinning(_ entry: ListEntry, _ host: Computer) -> (() -> Void)? {
-        if entry.own, host.projects.catalog?.arranges == true {
+    private func pinning(_ entry: ListEntry, _ host: Computer, heading: Bool) -> (() -> Void)? {
+        if heading, host.projects.catalog?.arranges == true {
             return { marking.flag(host, entry.root, .pinned, true) }
         }
+        guard !heading || entry.own else { return nil }
         return entry.row.terminals.first { host.terminals[$0] != nil }.map { id in { host.perform(.pin(id, true)) } }
     }
 
     /// Takes away all that puts a row there.
-    private func unpin(_ entry: ListEntry, _ host: Computer) {
-        if entry.own, entry.lifted { marking.flag(host, entry.root, .pinned, false) }
+    private func unpin(_ entry: ListEntry, _ host: Computer, heading: Bool) {
+        if heading, entry.lifted { marking.flag(host, entry.root, .pinned, false) }
+        guard !heading || entry.own else { return }
         for id in entry.row.terminals where host.layout.pins.contains(id) { host.perform(.pin(id, false)) }
     }
 

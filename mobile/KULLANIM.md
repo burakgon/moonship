@@ -59,6 +59,18 @@ Bir projenin adına dokununca sayfası açılır; orada yeni iş başlatır ya d
 kaldığınız yerden sürdürürsünüz. Dokunmak hiçbir şey başlatmaz. Sağındaki ok
 projeyi katlar. Katlanmış bir projenin işareti sizi bekleyen ajana götürür.
 
+Liste sizin sıranızla durur. Bir projeye, çalışma alanına ya da gruba uzun
+basınca **Yukarı Taşı** ve **Aşağı Taşı** çıkar. **Gruba Taşı** projeyi bir
+gruba koyar ya da grubundan çıkarır; oradaki **Yeni Grup…** ona yeni bir grup
+açar. Grubun başlığına dokununca grup yalnızca bu telefonda katlanır, altında
+sizi bekleyen satırlar kalır. Başlığa uzun basınca grubu yeniden
+adlandırabilir, ona renk verebilir ya da **Grubu Dağıt** ile dağıtabilirsiniz;
+projeleri yerinde kalır. **En Üste Sabitle** projeyi bütün grupların üstüne
+koyar. **Arşivle** onu listeden çıkarır, listenin sonundaki **Arşivlenenler**
+satırına koyar; **Geri Yükle** oradan geri getirir. Bunların hepsini bilgisayar
+bütün pencereler ve telefonlar için tutar. Eski bir Moonship bunu yapamaz;
+telefon onu güncellemenizi söyler.
+
 Bir satırda ajanın işareti, adı ve son söylediği yer alır. Sağda: çalışırken
 bir halka, sizi beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir
 onay, hata verdiyse kırmızı bir işaret. Bir ajanın açtığı Yardımcı onun

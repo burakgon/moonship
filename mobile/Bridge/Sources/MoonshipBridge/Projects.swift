@@ -154,10 +154,12 @@ public struct ProjectCatalog: ProjectResponse {
     /// The computer keeps the order a person gives its list, and tells every
     /// device of it at once, as of a project that is pinned or archived.
     public private(set) var arranges = false
+    /// The groups a person put its projects in, in the order of the list.
+    public private(set) var groups = [ProjectGroup]()
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
-        case actions, pullRequests, ports
+        case actions, pullRequests, ports, groups
         case arranges = "projectOrder"
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
@@ -187,6 +189,10 @@ public struct ProjectCatalog: ProjectResponse {
         pullRequests = (try? list.decodeIfPresent(Bool.self, forKey: .pullRequests)) == true
         ports = (try? list.decodeIfPresent(Bool.self, forKey: .ports)) == true
         arranges = (try? list.decodeIfPresent(Bool.self, forKey: .arranges)) == true
+        if arranges {
+            let told = (try? list.decode(Lossy<ProjectGroup>.self, forKey: .groups))?.items ?? []
+            groups = ProjectGroup.holding(told, of: workspaces)
+        }
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:
@@ -213,6 +219,46 @@ public struct ProjectCatalog: ProjectResponse {
                 }),
                 item.terminals.allSatisfy({ $0 != 0 && terminals.insert($0).inserted })
             else { throw BridgeFailure.malformed }
+        }
+    }
+}
+
+/// Some projects of one computer under a name of their own, as a person put
+/// them together in its list.
+public struct ProjectGroup: Identifiable, Sendable, Equatable, Decodable {
+    public let id, name: String
+    /// One of `AgentProfile.colours`; nil for none, or a word this app does
+    /// not know.
+    public let colour: String?
+    /// Its projects by their folders, in the order of the list.
+    public private(set) var projects: [String]
+
+    private enum Key: String, CodingKey {
+        case id, name, projects
+        case colour = "color"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let list = try decoder.container(keyedBy: Key.self)
+        id = try list.decode(String.self, forKey: .id)
+        name = try list.decode(String.self, forKey: .name)
+        colour = (try? list.decodeIfPresent(String.self, forKey: .colour)).flatMap {
+            AgentProfile.colours.contains($0) ? $0 : nil
+        }
+        projects = try list.decode(Lossy<String>.self, forKey: .projects).items
+        guard !id.isEmpty, id.utf8.count <= 256, !id.contains(where: \.isWhitespace), !name.isEmpty else {
+            throw BridgeFailure.malformed
+        }
+    }
+
+    /// Those that hold projects of the list, each project in one at most.
+    fileprivate static func holding(_ told: [ProjectGroup], of workspaces: [ProjectWorkspace]) -> [ProjectGroup] {
+        var free = Set(workspaces.map(\.root))
+        var ids = Set<String>()
+        return told.compactMap { group in
+            var group = group
+            group.projects.removeAll { free.remove($0) == nil }
+            return !group.projects.isEmpty && ids.insert(group.id).inserted ? group : nil
         }
     }
 }
@@ -393,6 +439,15 @@ extension Bridge {
 
     public func forgetProject(_ id: ProjectID) async throws -> ProjectCatalog {
         try await project("forget", id)
+    }
+
+    /// Moves something in the list, or changes its groups, in the words of
+    /// the computer's own command, `order …` or `groups …`: the list as it is
+    /// then. Without an answer it may have been done: it is not asked again,
+    /// the list is read.
+    public func arrangeProjects(_ words: [String]) async throws -> ProjectCatalog {
+        guard let operation = words.first else { throw WorkspaceIssue.invalid }
+        return try await project(operation, args: Array(words.dropFirst()))
     }
 
     public func openProject(_ id: ProjectID) async throws -> TerminalID {

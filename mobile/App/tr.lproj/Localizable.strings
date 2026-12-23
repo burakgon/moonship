@@ -1972,3 +1972,31 @@
 "Set up %@?" = "%@ için kurulum yapılsın mı?";
 "Moonship adds its extension to %@:" = "Moonship, %@ için kendi eklentisini ekler:";
 "%@ loads it with /reload, which Moonship types there now." = "%@ onu /reload ile yükler; Moonship bunu şimdi oraya yazar.";
+
+/* The list as a person arranges it: its groups, and what moves in it */
+"Group %@" = "%@ grubu";
+"Fold Group" = "Grubu Katla";
+"Show Group" = "Grubu Aç";
+"Move to Group" = "Gruba Taşı";
+"Move to Group %@" = "Şu Gruba Taşı: %@";
+"Move Out of Its Group" = "Grubundan Çıkar";
+"No Group" = "Grup Yok";
+"New Group…" = "Yeni Grup…";
+"New Group" = "Yeni Grup";
+"What is pinned stands above every group: unpin it first" = "Sabitlenen, bütün grupların üstünde durur: önce sabitlemeyi kaldırın";
+"Rename Group…" = "Yeniden Adlandır…";
+"Rename Group" = "Grubu Yeniden Adlandır";
+"Colour" = "Renk";
+"Colour: %@" = "Renk: %@";
+"Blue" = "Mavi";
+"Orange" = "Turuncu";
+"Purple" = "Mor";
+"Teal" = "Camgöbeği";
+"Red" = "Kırmızı";
+"Green" = "Yeşil";
+"Pink" = "Pembe";
+"Yellow" = "Sarı";
+"Take Group Apart" = "Grubu Dağıt";
+"Update Moonship on %@ to arrange its projects." = "Projelerini düzenlemek için %@ üzerindeki Moonship’i güncelleyin.";
+"%@ is not connected. Nothing was moved." = "%@ bağlı değil. Hiçbir şey taşınmadı.";
+"%@ did not answer. The list shows whether it was done." = "%@ yanıt vermedi. Yapılıp yapılmadığı listede görünür.";

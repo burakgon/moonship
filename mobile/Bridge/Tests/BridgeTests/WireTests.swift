@@ -387,6 +387,31 @@ private let sharedFolder = #"""
     #expect(try await catalog(absent).workspaces.count == 4)
 }
 
+/// How a person arranged the list stands beside its rows, for every device
+/// alike: a computer of before tells none of it.
+@Test @MainActor func theListsOrderAndGroupsAreRead() async throws {
+    let plain = try await catalog(sharedFolder)
+    #expect(!plain.arranges && plain.groups.isEmpty)
+    #expect(plain.workspaces.allSatisfy { !$0.isPinned && !$0.isArchived && $0.place == nil })
+    let arranged = sharedFolder
+        .replacingOccurrences(
+            of: #""sharedWorkspaces":true"#,
+            with: #"""
+                "sharedWorkspaces":true,"projectOrder":true,"groups":[
+                {"id":"5f","name":"İş","color":"teal","projects":["/gone","/Ay","/Ay"]},
+                {"id":"6a","name":"Again","color":"mauve","projects":["/Ay"]},{"id":"6b","name":"","projects":["/Ay"]}]
+                """#)
+        .replacingOccurrences(of: #""issue":"","shared":true"#, with: #""issue":"","shared":true,"pinned":true,"added":3"#)
+        .replacingOccurrences(of: #""terminals":[],"issue":"""#, with: #""terminals":[],"issue":"","archived":true,"pinned":0,"added":-1"#)
+    let list = try await catalog(arranged)
+    #expect(list.arranges && list.groups.map(\.name) == ["İş"])
+    let group = try #require(list.groups.first)
+    #expect(group.id == "5f" && group.colour == "teal" && group.projects == ["/Ay"])
+    #expect(list.workspaces.map(\.isPinned) == [true, false, true, true])
+    #expect(list.workspaces.map(\.isArchived) == [false, true, false, false])
+    #expect(list.workspaces.map(\.place) == [3, -1, 3, 3])
+}
+
 @Test @MainActor func aNewWorkspaceTellsItsNameOnlyToAComputerThatKeepsIt() async throws {
     let workspace = try #require(try await catalog(sharedFolder).workspaces.first)
     let base = Data(repeating: 2, count: 32)

@@ -32,6 +32,19 @@ enum Plane: ShapeStyle {
         }
     }
 
+    /// As much of the text's colour laid over whatever is there: for what
+    /// stands in the system's own column too, whose ground is no theme's.
+    var laid: some ShapeStyle { Laid(plane: self) }
+
+    private struct Laid: ShapeStyle {
+        let plane: Plane
+
+        func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
+            let share = plane.share(dark: environment.colorScheme == .dark)
+            return Color.primary.opacity(environment.colorSchemeContrast == .increased ? share * 1.5 : share)
+        }
+    }
+
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         environment.theme.planeResolved(
             self, contrast: environment.colorSchemeContrast,
