@@ -372,6 +372,19 @@ fn a_folder_opened_from_outside_is_a_project_whose_page_has_the_next_input() {
     }
 }
 
+/// A person gives a folder by the path they know, which may lead through a
+/// link: it is the project that the folder is.
+#[test]
+fn a_folder_opened_through_a_link_is_the_project_it_is() {
+    let host = Client::new();
+    given(&host, "code/Atlas");
+    std::os::unix::fs::symlink(host.0.join("code"), host.0.join("linked")).unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask(&format!("open-path {}", host.0.join("linked/Atlas").display()));
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") || app.scene().contains("Could not add this folder"));
+    assert_eq!(page_of(&mut app).as_deref(), Some("Atlas"), "{}", app.scene());
+}
+
 #[test]
 fn of_several_folders_opened_from_outside_each_is_a_project_and_the_last_one_has_the_page() {
     let host = Client::new();

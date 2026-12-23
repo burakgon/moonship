@@ -382,8 +382,12 @@ fn decode(body: &str) -> Option<Directory> {
 pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     let body = request(computer, &["add", path])?;
     let listed = decode(&body).map(|listing| listing.workspaces).unwrap_or_default();
+    // A computer keeps the folder itself, also where the path to it leads
+    // through a link.
+    let given = std::path::Path::new(path);
+    let folder = if computer.remote() { given.to_owned() } else { given.canonicalize().unwrap_or_else(|_| given.to_owned()) };
     // Of those that share a folder, the one it belongs to.
-    let owner = listed.into_iter().filter(|ws| !ws.temp && std::path::Path::new(path).starts_with(&ws.folder));
+    let owner = listed.into_iter().filter(|ws| !ws.temp && folder.starts_with(&ws.folder));
     owner.max_by_key(|ws| (ws.folder.len(), ws.own)).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
 }
 
