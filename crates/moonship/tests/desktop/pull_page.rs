@@ -344,6 +344,29 @@ fn close_tab_closes_a_pull_requests_tab_and_keeps_what_was_written_there() {
     until(|| app.scene().contains("\npr reply-0 ") && reply(&mut app).0 == "Half a thought");
 }
 
+/// Over the page of new work it closes the pull request alone, and that page
+/// is in front again with its words.
+#[test]
+fn close_tab_on_a_pull_request_over_new_work_leads_back_to_what_is_written() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1280 800");
+    let pull = app.scene().lines().find(|line| line.starts_with("pull-tab ")).unwrap().split(' ').take(2).collect::<Vec<_>>().join(" ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Fix the build");
+    let on_page = |app: &mut App| app.scene().contains("new-workspace page ") && super::starting::words(app) == "Fix the build";
+    until(|| on_page(&mut app));
+    app.click(&pull);
+    until(|| app.scene().contains("\npr reply-0 "));
+    assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
+    app.ask("command 7");
+    until(|| !app.scene().contains("\npull-tab "));
+    assert!(on_page(&mut app), "{}", app.scene());
+    app.ask("command 7");
+    until(|| !app.scene().contains("new-workspace page "));
+    see(&mut app, "\npane 1 ");
+}
+
 /// Orbit with a file of its own, a Terminal and pull request #128 in front,
 /// a reply begun there; the computer can talk.
 fn a_reply_begun(host: &Client, size: &str) -> App {
