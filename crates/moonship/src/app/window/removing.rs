@@ -123,7 +123,7 @@ fn take_out(route: &Connection, root: &str, plan: &Plan) -> Result<(), String> {
     match &plan.key {
         Some(key) => ask(&["remove", root, key]),
         None => match ask(&["remove", root]) {
-            // One of before 0.29 keeps nothing of a project but its rows.
+            // The earliest keep nothing of a project but its rows.
             Err(why) if why == crate::projects::UNKNOWN => plan.rows.iter().rev().try_for_each(|id| ask(&["forget", id])),
             done => done,
         },

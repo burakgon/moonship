@@ -101,8 +101,8 @@ fn a_workspace_of_an_earlier_computer_only_leaves_the_list_and_its_files_stay() 
     assert!(std::path::Path::new(folder).is_dir(), "{trees}");
 }
 
-/// It takes a project out only once its tabs are closed, and one of before
-/// 0.29 lets go of its rows one by one: the question says what can be done.
+/// It takes a project out only once its tabs are closed, and the earliest
+/// lets go of its rows one by one: the question says what can be done.
 #[test]
 fn a_project_leaves_an_earlier_computer_once_its_tabs_are_closed() {
     for version in ["0.26", "0.30"] {
