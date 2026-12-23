@@ -828,8 +828,9 @@ private struct ChooseLayout: Layout {
     let room: CGFloat
     /// To the field, where they stand beside each other.
     private static let under: CGFloat = 4
-    /// The width each needs there. On an upright phone they would be cut.
-    private static let least: CGFloat = 300
+    /// The width each needs there. A phone on its side has it, also in small
+    /// type, where the page is narrower; on an upright one they would be cut.
+    private static let least: CGFloat = 240
 
     /// Where each of them goes, and what it is offered there.
     private struct Plan {
