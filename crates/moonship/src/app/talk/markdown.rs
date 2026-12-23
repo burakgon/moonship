@@ -670,6 +670,12 @@ fn formulas(c: &[char], at: &[usize]) -> Vec<usize> {
     ends
 }
 
+/// How many letters stand for one at `i`: two where a mark takes the other's
+/// meaning, but never the line's end.
+fn escape(c: &[char], i: usize) -> usize {
+    if c[i] == '\\' && c.get(i + 1).is_some_and(|x| *x != '\n') { 2 } else { 1 }
+}
+
 /// Where the formula that `\(` at `i` begins ends.
 fn bracketed(c: &[char], i: usize, none: &mut usize) -> Option<usize> {
     if i < *none {
@@ -677,13 +683,10 @@ fn bracketed(c: &[char], i: usize, none: &mut usize) -> Option<usize> {
     }
     let mut j = i + 2;
     while j < c.len() && c[j] != '\n' {
-        if c[j] == '\\' {
-            if c.get(j + 1) == Some(&')') {
-                return c[i + 2..j].iter().any(|x| !x.is_whitespace()).then_some(j + 2);
-            }
-            j += 1;
+        if c[j] == '\\' && c.get(j + 1) == Some(&')') {
+            return c[i + 2..j].iter().any(|x| !x.is_whitespace()).then_some(j + 2);
         }
-        j += 1;
+        j += escape(c, j);
     }
     *none = j;
     None
@@ -698,7 +701,7 @@ fn signed(c: &[char], i: usize, none: &mut usize) -> Option<usize> {
     }
     let mut j = i + n;
     while j < c.len() && !matches!(c[j], '$' | '`' | '\n') {
-        j += if c[j] == '\\' && c.get(j + 1).is_some_and(|x| *x != '\n') { 2 } else { 1 };
+        j += escape(c, j);
     }
     if j >= c.len() || c[j] != '$' {
         *none = j.min(c.len());

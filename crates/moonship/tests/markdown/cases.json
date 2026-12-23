@@ -411,6 +411,9 @@
     {"name": "no formula goes over a line's end", "md": "$a\nb$ and \\(c\nd\\)", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "$a\nb$ and (c\nd)"}]}
     ]},
+    {"name": "nor over one that a mark breaks", "md": "$a\\\nb$ and \\(c\\\nd\\)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$a\nb$ and (c\nd)"}]}
+    ]},
     {"name": "a formula in code is code", "md": "`$x$` and $y$", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "$x$", "code": true}, {"text": " and "}, {"text": "$y$", "formula": "y"}]}
     ]},
@@ -425,6 +428,9 @@
     ]},
     {"name": "formulas in a table", "md": "| a | b |\n|---|---|\n| $x$ | $5 |", "blocks": [
       {"kind": "table", "align": ["none", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "$x$", "formula": "x"}], [{"text": "$5"}]]]}
+    ]},
+    {"name": "a | in a table is written with a mark: in a formula it is text", "md": "| a | b |\n|---|---|\n| $x \\| y$ | $z$ \\| $w$ |", "blocks": [
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "$x | y$"}], [{"text": "$z$", "formula": "z"}, {"text": " | "}, {"text": "$w$", "formula": "w"}]]]}
     ]},
     {"name": "a formula on a line of its own", "md": "$$w_n = \\min(b \\cdot 2^{n}, 30)$$", "blocks": [
       {"kind": "formula", "text": "w_n = \\min(b \\cdot 2^{n}, 30)"}
