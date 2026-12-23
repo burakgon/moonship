@@ -117,12 +117,13 @@ export default function moonship(pi) {
     // for a while does nothing late.
     const late = (ask) => !(Date.now() < ask.until);
 
-    // Whether a message is on its way to its turn.
+    // Whether a message is on its way to its turn: Pi would leave the
+    // conversation without it.
     const underWay = (now) => held > 0 || (now.isIdle() && Date.now() - left < BEGINS);
 
     function may(ask, within) {
         if (late(ask)) throw new Error("late");
-        if (!within.isIdle()) throw new Error("working");
+        if (!within.isIdle() || underWay(within)) throw new Error("working");
     }
 
     async function act(ask) {
@@ -328,6 +329,13 @@ export default function moonship(pi) {
             done();
         }
     });
+    // What was sent stays in its conversation: Pi leaves that once the turn
+    // goes on.
+    for (const event of ["session_before_switch", "session_before_fork"]) {
+        pi.on(event, async (_, now) => {
+            while (underWay(now)) await wait(STEP);
+        });
+    }
     pi.on("session_shutdown", async (event) => {
         over = true;
         watcher?.close();

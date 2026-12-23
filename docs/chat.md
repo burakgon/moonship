@@ -214,8 +214,8 @@ before Pi goes to another conversation, for which it waits for `{"go":1}` 300 ms
 `{"n":1,"until":MS,"do":…}`: "back" with `message`, "undo", "new", "compact" with `about`, "model" with `provider` and
 `model`, "thinking" with `level`, "send" with `text` and `pictures`, or "models". It answers `{"n":1,"ok":…}` or
 `{"n":1,"error":WHY}`, and does nothing after `until`. A message that begins a turn waits in it until the files are
-kept: one that comes meanwhile, typed in Pi too, goes into that turn, and "send" is answered once it goes on. With it
-the state has `context` and `usage`, the cost in it, and
+kept: one that comes meanwhile, typed in Pi too, goes into that turn, "send" is answered once it goes on, and all else
+asked until then is refused as while Pi works. With it the state has `context` and `usage`, the cost in it, and
 `can` has "room", how full the conversation is and not what fills it, and "images" where Pi's model takes any: a message
 goes to Pi with them as one. Without it they go by their path. While Pi works or asks, and until it has one just chosen,
 `model` and `effort` in `options` say `"why":"Once it is quiet."` and take no choice.

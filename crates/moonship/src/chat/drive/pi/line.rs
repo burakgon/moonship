@@ -599,6 +599,42 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_is_held_stays_in_its_conversation_and_after_a_summary_that_begins_meanwhile() {
+        let Some(mut pi) = Pi::holding("stays", "0.6") else { return };
+        pi.hello();
+        let first = pi.says("one");
+        pi.says("two");
+        pi.said.clear();
+        pi.does(r#"{"do":"enter","text":"three"}"#);
+        pi.holds(3);
+        let back = format!(r#"{{"do":"back","message":"{first}"}}"#);
+        for what in [back.as_str(), r#"{"do":"undo"}"#, r#"{"do":"new"}"#, r#"{"do":"compact"}"#, r#"{"do":"thinking","level":"low"}"#, r#"{"do":"model","provider":"lab","model":"two"}"#] {
+            assert_eq!(pi.ask(what, LONG).unwrap_err(), "working", "{what}");
+        }
+        assert_eq!(pi.went(1), [("three".to_owned(), None)]);
+        assert_eq!(pi.path(), ["one", "one, done", "two", "two, done", "three"]);
+        pi.does(r#"{"do":"run","on":false}"#);
+        // /compact, typed there meanwhile.
+        pi.does(r#"{"do":"enter","text":"four"}"#);
+        pi.holds(4);
+        pi.does(r#"{"do":"summary"}"#);
+        std::thread::sleep(Duration::from_millis(900));
+        pi.does(r#"{"do":"compacted"}"#);
+        assert_eq!(pi.went(1), [("four".to_owned(), None)]);
+        let rows = pi.rows();
+        let [.., summary, four] = rows.as_slice() else { panic!("{rows:?}") };
+        assert_eq!((summary.str("type"), four.str("type")), (Some("compaction"), Some("message")));
+        pi.does(r#"{"do":"run","on":false}"#);
+        // And /new.
+        pi.does(r#"{"do":"enter","text":"five"}"#);
+        pi.holds(5);
+        let file = pi.does(r#"{"do":"leave"}"#).str("file").unwrap().to_owned();
+        pi.read("begins");
+        assert!(!pi.said.iter().any(|said| said.get("lost").is_some()), "{:?}", pi.said);
+        assert!(std::fs::read_to_string(pi.dir.join("sessions").join(file)).unwrap().contains(r#""five""#));
+    }
+
+    #[test]
     fn a_message_pi_refuses_keeps_the_next_for_a_moment_only() {
         let Some(mut pi) = Pi::begin("refuses", &[]) else { return };
         pi.hello();

@@ -654,6 +654,50 @@ fn what_follows_a_message_pi_still_holds_goes_into_the_turn_that_one_begins() {
     assert!(!page(&mut client).contains(r#""state":"failed""#));
 }
 
+/// A message the chat calls sent may still be held in Pi: until its turn
+/// begins nothing is done that would part it from its conversation, as while
+/// Pi works, and it is answered where it was written.
+#[test]
+fn nothing_is_asked_of_pi_while_it_still_holds_a_message() {
+    let ms = lab(true);
+    let id = pi(&ms, &["one", "two"]);
+    let (mut client, first) = chat(&ms, &id);
+    let two = message(&first, "two");
+    holds(&ms, "0.8");
+    let works = "It works now: stop it first.";
+    let back = format!(r#"{{"do":"rewind","id":"{two}"}}"#);
+    let asks = [
+        (r#"{"do":"clear"}"#, works),
+        (back.as_str(), works),
+        (r#"{"do":"compact"}"#, "Compact once it is quiet."),
+        (r#"{"do":"option","id":"effort","value":"high"}"#, works),
+        (r#"{"do":"option","id":"model","value":"stand/argon"}"#, works),
+    ];
+    for (n, (ask, why)) in asks.into_iter().enumerate() {
+        let sent = send(&mut client, &format!("held {n}"));
+        client.until(|l| item(l, &sent).is_some_and(|item| item.contains(r#""state":"sent""#)));
+        let refused = client.ask(ask);
+        assert!(refused.contains(&format!(r#""error":"{why}""#)), "{ask}: {refused}");
+        client.until(|l| l.contains(&format!("You said: held {n}\"")));
+        until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
+    }
+    // And one with a picture, before the chat calls it sent.
+    let given = shot(&mut client);
+    client.say(&format!(r#"{{"key":"k-shot","do":"send","text":"held 5","files":["{given}"],"when":"now"}}"#));
+    until(|| noted(&ms, "pi-runs").contains("holds held 5\n"));
+    let refused = client.ask(r#"{"do":"clear"}"#);
+    assert!(refused.contains(works), "{refused}");
+    client.until(|l| l.contains("You said: held 5"));
+    until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
+    assert_eq!((sessions(&ms), heard(&ms, FIRST).len()), (vec![FIRST.to_owned()], 8));
+    // Pi's own /new, typed by hand, leaves it in the one it was written in.
+    send(&mut client, "held 6");
+    until(|| noted(&ms, "pi-runs").contains("holds held 6\n"));
+    Keys::of(&ms, &id).types("/new");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "a new conversation"));
+    assert_eq!(heard(&ms, FIRST).last().map(String::as_str), Some("held 6"));
+}
+
 /// Moonship stopped while it went back: Pi finishes, and whoever reads the
 /// conversation next has the note with Undo; where it had not begun, all is
 /// as it was.

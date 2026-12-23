@@ -262,7 +262,7 @@ sub acts {
         message([{ type => 'text', text => $ask->{text} . "\n\n[Image: original 4000x3000, displayed at 2000x1500.]" }, @pictures], sub { say({ n => $ask->{n}, ok => undef }); tells() });
         return draw();
     }
-    return (undef, 'working') if $does;
+    return (undef, 'working') if $does || @held;
     if ($do eq 'model') {
         return (undef, 'no such model') unless chooses("$ask->{provider}/$ask->{model}");
     } elsif ($do eq 'thinking') {
@@ -315,9 +315,11 @@ sub thinks {
 # next is told of with its first message.
 sub anew {
     my ($reason) = @_;
+    # What the extension holds stays in this one: its turn begins first.
+    lets_go() if @held;
     answered('', 'aborted') if $does eq 'answers';
     ($does, $busy, @steered) = ('', 0);
-    @held = @typed = ();
+    @typed = ();
     my $next = sprintf('0197a4c2-5b1e-7c3d-8e4f-%012x', $$ * 1000 + int(time) % 1000);
     my $into = "$dir/2026-12-19T09-10-00-000Z_$next.jsonl";
     if ($line) {
