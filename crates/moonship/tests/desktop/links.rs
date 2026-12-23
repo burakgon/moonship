@@ -257,7 +257,7 @@ fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_termina
     app.ask("page on");
     let press = |app: &mut App, row: &str, held: &str| {
         until(|| app.row("studio.Orbit").is_some());
-        app.click("workspace studio.Orbit");
+        app.back_to("studio.Orbit");
         see(app, "active-computer studio ");
         let (x, y) = words_of(app, row);
         app.ask(&format!("click {x} {y} 0{held}"));

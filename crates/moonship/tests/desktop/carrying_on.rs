@@ -108,9 +108,10 @@ fn notes_for_a_new_agent_start_the_default_accounts_fallback_and_say_so() {
     assert!(made.status.success(), "{made:?}");
     std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
     two(&host);
-    // As the real one it takes a paste in brackets, and here it keeps it.
+    // As the real one it says how it goes and takes a paste in brackets, and
+    // here it keeps it.
     let plan = std::fs::read_to_string(host.0.join("plan")).unwrap();
-    let kept = r#"stty raw -echo; printf '\033[?2004h'; exec cat > "$HOME/given"; }"#;
+    let kept = r#"stty raw -echo; printf '\033]7501;state=idle:app=claude\007\033[?2004h'; exec cat > "$HOME/given"; }"#;
     install_in(&host, "plan", &plan.replace("exec cat; }", kept));
     std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@work\n").unwrap();
     let mut app = window(&host, true);

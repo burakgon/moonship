@@ -103,7 +103,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
     // Another project is in front.
     let atlas = terminal_in(&host, "Atlas", "Shell");
     until(|| app.row("local.Atlas").is_some());
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, &format!("\npane {atlas} "));
     news(&host, "Checks failed", &chat);
     until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
@@ -118,7 +118,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification(
     let (chat, mut app) = at_orbit_in(&host, TOLD, App::notified);
     let atlas = terminal_in(&host, "Atlas", "Shell");
     until(|| app.row("local.Atlas").is_some());
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, &format!("\npane {atlas} "));
     app.ask("notify-auth granted");
     app.ask("focus out");
@@ -197,7 +197,7 @@ fn news_of_a_pull_request_of_a_workspace_with_nothing_open_starts_nothing() {
     host.ok(&["projects", "add", host.0.join("Orbit").to_str().unwrap()]);
     let atlas = terminal_in(&host, "Atlas", "Shell");
     until(|| app.row("local.Atlas").is_some());
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, &format!("\npane {atlas} "));
     host.ok(&["close", "1"]);
     host.ok(&["close", &chat]);
@@ -229,7 +229,7 @@ fn a_notification_of_another_computer_leads_to_what_it_tells_of_there() {
     app.ask("page on");
     app.ask("focus in");
     until(|| app.row("studio.Orbit").is_some());
-    app.click("workspace studio.Orbit");
+    app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     see(&mut app, " View #128\n");
     app.ask("notify-auth granted");
@@ -239,7 +239,7 @@ fn a_notification_of_another_computer_leads_to_what_it_tells_of_there() {
     pair.there.ok(&["list", "notify", "tasks", "Nightly tests ran", "", "", "1"]);
     until(|| app.ask("notifications").contains("Nightly tests ran"));
     let press = |app: &mut App, title: &str| {
-        app.click("workspace local.Atlas");
+        app.back_to("local.Atlas");
         see(app, "active-computer local ");
         see(app, &format!("\npane {here} "));
         let posted = app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n");

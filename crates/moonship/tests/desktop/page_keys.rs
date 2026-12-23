@@ -130,7 +130,7 @@ fn back_on_a_page_only_closes_the_page() {
     app.ask("command 7");
     let atlas = terminal_in(&host, "Atlas", "Shell");
     until(|| app.row("local.Atlas").is_some());
-    app.click("workspace local.Atlas");
+    app.back_to("local.Atlas");
     see(&mut app, &format!("\npane {atlas} "));
     for (command, page) in [("command 121", "\npulls page "), ("command 400", "\ntasks page ")] {
         app.ask(command);
