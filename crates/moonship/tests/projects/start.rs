@@ -418,6 +418,25 @@ fn a_copy_problem_is_reported_without_following_links_overwriting_or_losing_the_
     assert!(host.ok(&["projects", "list"]).contains(r#""name":"Again""#));
 }
 
+#[test]
+fn the_branches_come_with_how_many_files_of_the_projects_own_folder_are_not_committed() {
+    let host = Host::new();
+    let (repo, id) = host.saved_repo();
+    let told = |list: &str| list.rsplit_once(r#","changed":"#).map(|(_, rest)| rest.trim_end_matches('}').to_owned());
+    assert_eq!(told(&host.ok(&["projects", "bases", &id])).as_deref(), Some("0"));
+    // One changed twice, in the index and after, is one; new files count,
+    // each of a new folder too, and what Git ignores does not.
+    fs::write(repo.join("README"), "one\n").unwrap();
+    git(&repo, &["add", "README"]);
+    fs::write(repo.join("README"), "two\n").unwrap();
+    fs::create_dir(repo.join("notes")).unwrap();
+    fs::write(repo.join("notes/a"), "a").unwrap();
+    fs::write(repo.join("notes/b"), "b").unwrap();
+    fs::write(repo.join(".git/info/exclude"), "left-out\n").unwrap();
+    fs::write(repo.join("left-out"), "x").unwrap();
+    assert_eq!(told(&host.ok(&["projects", "bases", &id])).as_deref(), Some("3"));
+}
+
 fn remote(host: &Host) -> (PathBuf, String) {
     let repo = host.repo();
     let bare = host.0.join("remote.git");

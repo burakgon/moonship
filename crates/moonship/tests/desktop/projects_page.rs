@@ -84,7 +84,7 @@ fn what_a_project_of_another_computer_starts_with_is_told_and_changed_there() {
     until(|| kept(&pair.there).contains(r#""profile":"claude@work""#));
     until(|| select(&mut app, "default-agent").as_deref() == Some("Claude Code · Work"));
     app.menu_from("projects-select default-place");
-    app.choose("A Folder of Its Own");
+    app.choose("A New Branch");
     until(|| kept(&pair.there).contains(r#""place":"branch""#));
     // Reset, it follows all projects again.
     app.click("button projects-reset-agent");

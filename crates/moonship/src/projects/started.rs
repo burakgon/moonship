@@ -44,6 +44,13 @@ pub struct Started {
     pub projects: BTreeMap<String, Last>,
 }
 
+/// Where new work goes in a project that says nothing of its own, as this
+/// computer's settings have it: the project's own folder, unless a person
+/// chose a branch.
+pub fn usual_place(settings: &crate::settings::Settings) -> &'static str {
+    if settings.new_work_place == BRANCH { BRANCH } else { FOLDER }
+}
+
 /// Where it is kept: beside the projects' own file.
 fn path() -> Option<PathBuf> {
     let file = crate::restore::path()?;
@@ -185,12 +192,13 @@ impl Started {
     }
 
     /// What a list says of the computer: the profile last started there,
-    /// where one was, and as `always` the one a project that says none of
-    /// its own starts with. That it says it at all tells that it notes
-    /// starts, and that it says `always` that a model and an effort chosen
-    /// for a start stay that start's.
-    pub fn computer(&self, always: String) -> String {
-        let last = Last { profile: self.computer.clone(), always: Some(always), ..Last::default() };
+    /// where one was; where new work goes in every project that says nothing
+    /// of its own, always told, in `place`, as its settings have it; and as
+    /// `always` the profile it starts with there. That it says it at all
+    /// tells that it notes starts, and that it says `always` that a model
+    /// and an effort chosen for a start stay that start's.
+    pub fn computer(&self, settings: &crate::settings::Settings, always: String) -> String {
+        let last = Last { profile: self.computer.clone(), place: Some(usual_place(settings).to_owned()), always: Some(always), ..Last::default() };
         format!(r#","lastStart":{}"#, last.json())
     }
 }
@@ -238,8 +246,12 @@ mod tests {
         assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"branch"}"#);
         assert_eq!(all.row("/work/atlas \"x\""), r#","lastStart":{"profile":""}"#);
         assert_eq!(all.row("/work/other"), "");
-        assert_eq!(all.computer("codex".into()), r#","lastStart":{"profile":"claude@work","always":"codex"}"#);
-        assert_eq!(Started::default().computer(String::new()), r#","lastStart":{"always":""}"#);
+        // Where new work goes is always told of the computer: the project's
+        // own folder where nothing is set, a branch only where one was.
+        let set = |place: &str| crate::settings::Settings { new_work_place: place.into(), ..Default::default() };
+        assert_eq!(all.computer(&set(""), "codex".into()), r#","lastStart":{"profile":"claude@work","place":"folder","always":"codex"}"#);
+        assert_eq!(all.computer(&set("folder"), "codex".into()), all.computer(&set(""), "codex".into()));
+        assert_eq!(Started::default().computer(&set("branch"), String::new()), r#","lastStart":{"place":"branch","always":""}"#);
         // A place that is not one of the two is none.
         let odd = Started::read(br#"{"version":1,"projects":{"/a":{"place":"elsewhere","profile":"pi"}}}"#);
         assert_eq!(odd.projects["/a"], Last { profile: Some("pi".into()), ..Last::default() });

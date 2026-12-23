@@ -319,7 +319,7 @@ fn a_shared_workspace_starts_with_an_agent_of_its_computer_or_is_not_made() {
 #[test]
 fn a_new_computer_starts_with_no_projects() {
     let host = Host::new();
-    assert_eq!(host.ok(&["projects", "list"]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{"always":""},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]}"#);
+    assert_eq!(host.ok(&["projects", "list"]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]}"#);
     assert!(!host.ok(&["layout"]).contains("tab "));
 }
 
@@ -336,7 +336,7 @@ fn adding_a_plain_folder_remembers_one_workspace_across_restarts_without_launchi
     assert_eq!(
         added,
         format!(
-            r#"{{"version":1,"workspaces":[{{"id":"{id}","project":"İş planı","root":"{0}","name":"İş planı","folder":"{0}","git":false,"branch":"","stage":"doing","terminals":[],"issue":""}}],"bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{{"always":""}},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]}}"#,
+            r#"{{"version":1,"workspaces":[{{"id":"{id}","project":"İş planı","root":"{0}","name":"İş planı","folder":"{0}","git":false,"branch":"","stage":"doing","terminals":[],"issue":""}}],"bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{{"place":"folder","always":""}},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]}}"#,
             folder.display()
         )
     );
@@ -418,7 +418,7 @@ fn forgetting_a_closed_card_retires_its_id_and_keeps_every_file() {
     host.ok(&["projects", "open", id]);
     assert!(!host.run(&["projects", "forget", id]).status.success());
     host.ok(&["close", "1"]);
-    assert_eq!(host.ok(&["projects", "forget", id]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{"always":""},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]}"#);
+    assert_eq!(host.ok(&["projects", "forget", id]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]}"#);
     host.ok(&["shutdown"]);
     let next = host.ok(&["projects", "add", folder.to_str().unwrap()]);
     assert_ne!(field(&next, "id"), id);

@@ -370,6 +370,15 @@ fn list(folder: &Path) -> Result<List> {
     status(root, &data)
 }
 
+/// How many files of the checkout at `folder` are not committed, each once
+/// however it is changed; none where Git does not tell.
+pub(crate) fn uncommitted(folder: &Path) -> Option<usize> {
+    let mut paths: Vec<_> = list(folder).ok()?.files.into_iter().map(|file| file.path).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    Some(paths.len())
+}
+
 const STATUS: &[&str] = &[
     "status",
     "--porcelain=v1",

@@ -39,18 +39,18 @@ fn a_new_workspace_notes_its_profile_and_place_for_its_project_and_the_computer_
     // Nothing started yet: the computer says what new work starts with,
     // the project nothing.
     let list = host.ok(&["projects", "list"]);
-    assert_eq!((computer(&list), says(&list, folder)), (r#"{"always":"claude"}"#, None));
+    assert_eq!((computer(&list), says(&list, folder)), (r#"{"place":"folder","always":"claude"}"#, None));
     // A new workspace on a branch of its own, by a profile's word.
     host.ok(&["projects", "create", &id, "Fix the login", "--agent", "agent:claude"]);
     let list = host.ok(&["projects", "list"]);
     assert_eq!(says(&list, folder).as_deref(), Some(r#"{"profile":"claude","place":"branch"}"#));
-    assert_eq!(computer(&list), r#"{"profile":"claude","always":"claude"}"#);
+    assert_eq!(computer(&list), r#"{"profile":"claude","place":"folder","always":"claude"}"#);
     // In the project's folder, Terminal only: the project's says so, the
     // computer's stays the agent last started.
     host.ok(&["projects", "share", &id, "Read"]);
     let list = host.ok(&["projects", "list"]);
     assert_eq!(says(&list, folder).as_deref(), Some(r#"{"profile":"","place":"folder"}"#));
-    assert_eq!(computer(&list), r#"{"profile":"claude","always":"claude"}"#);
+    assert_eq!(computer(&list), r#"{"profile":"claude","place":"folder","always":"claude"}"#);
     // An agent by its name alone, as installed.
     host.ok(&["projects", "create", &id, "Other", "--agent", "codex"]);
     let list = host.ok(&["projects", "list"]);
@@ -58,7 +58,7 @@ fn a_new_workspace_notes_its_profile_and_place_for_its_project_and_the_computer_
     // Kept where the Core started again finds it.
     host.ok(&["shutdown"]);
     let again = host.ok(&["projects", "list"]);
-    assert_eq!((says(&again, folder), computer(&again)), (says(&list, folder), r#"{"profile":"codex","always":"claude"}"#));
+    assert_eq!((says(&again, folder), computer(&again)), (says(&list, folder), r#"{"profile":"codex","place":"folder","always":"claude"}"#));
 }
 
 #[test]
@@ -101,7 +101,17 @@ fn the_computer_tells_what_new_work_starts_with_in_every_project_that_says_none_
     profiles("[claude@work]\nname = Work\n");
     host.ok(&["profiles", "always", repo.to_str().unwrap(), "profile", "codex"]);
     let list = host.ok(&["projects", "list"]);
-    assert_eq!(computer(&list), r#"{"profile":"codex","always":"claude"}"#);
+    assert_eq!(computer(&list), r#"{"profile":"codex","place":"folder","always":"claude"}"#);
+}
+
+#[test]
+fn the_computer_tells_where_new_work_goes_as_its_settings_say_and_the_projects_own_folder_where_they_do_not() {
+    let host = Host::new();
+    assert_eq!(computer(&host.ok(&["projects", "list"])), r#"{"place":"folder","always":""}"#);
+    for (set, told) in [("branch", "branch"), ("", "folder"), ("folder", "folder")] {
+        host.install("config/settings", &format!("new-work-place = {set}\n"));
+        assert_eq!(computer(&host.ok(&["projects", "list"])), format!(r#"{{"place":"{told}","always":""}}"#), "{set:?}");
+    }
 }
 
 #[test]
@@ -128,12 +138,12 @@ fn a_tab_with_an_agent_notes_its_profile_and_keeps_the_place_and_a_helper_or_a_s
     let codex = open(&["codex"], None);
     let list = host.ok(&["projects", "list"]);
     assert_eq!(says(&list, folder).as_deref(), Some(r#"{"profile":"codex","place":"folder"}"#));
-    assert_eq!(computer(&list), r#"{"profile":"codex","always":"claude"}"#);
+    assert_eq!(computer(&list), r#"{"profile":"codex","place":"folder","always":"claude"}"#);
     // A Helper an agent opens, and a shell, are none of the person's starts.
     open(&["pi"], Some(&codex));
     open(&["/bin/sh"], None);
     let after = host.ok(&["projects", "list"]);
-    assert_eq!((says(&after, folder), computer(&after)), (says(&list, folder), r#"{"profile":"codex","always":"claude"}"#));
+    assert_eq!((says(&after, folder), computer(&after)), (says(&list, folder), r#"{"profile":"codex","place":"folder","always":"claude"}"#));
 }
 
 #[test]
@@ -148,5 +158,5 @@ fn a_start_through_a_bridge_as_a_phone_makes_it_counts_on_the_computer_that_runs
     let list = there.ok(&["projects", "list"]);
     assert_eq!(says(&list, folder.to_str().unwrap()).as_deref(), Some(r#"{"profile":"claude","place":"branch"}"#));
     let through = here.ok(&["--on", "studio", "projects", "list"]);
-    assert!(through.contains(r#""lastStart":{"profile":"claude","place":"branch"}"#) && through.contains(r#""lastStart":{"profile":"claude","always":"claude"}"#), "{through}");
+    assert!(through.contains(r#""lastStart":{"profile":"claude","place":"branch"}"#) && through.contains(r#""lastStart":{"profile":"claude","place":"folder","always":"claude"}"#), "{through}");
 }

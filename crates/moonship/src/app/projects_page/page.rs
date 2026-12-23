@@ -42,6 +42,8 @@ const LABEL: f64 = 172.;
 /// A project's tabs have shorter labels: its controls stand nearer.
 const LABEL_TAB: f64 = 152.;
 const FIELD: f64 = 340.;
+/// What the two places new work goes to mean.
+const GOES_IN: &str = "The project’s own folder is shared by everything open in it. A new branch gets a folder of its own. The other can still be chosen as it starts.";
 /// A colour of the tile, as the Sidebar has them.
 const COLORS: [&str; 8] = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "Pink", "Yellow"];
 
@@ -772,7 +774,7 @@ impl ProjectsPage {
         let work = if of.is_some() { super::work_of(section) } else { crate::app::settings_screen::work() };
         let rows = [
             ("agent", "Starts with", "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts."),
-            ("place", "Goes in", "A folder of its own gets its own branch; the project’s folder is shared. Another can still be chosen as it starts."),
+            ("place", "Goes in", GOES_IN),
         ];
         for (key, label, line) in rows {
             if key == "place" && !git {
@@ -1112,7 +1114,7 @@ impl ProjectsPage {
             Spot::Share(_, "link") => "Link: a link to this project’s folder. Nothing is copied, but every workspace changes that one folder, and a build in one is seen in all.".into(),
             Spot::Act(Act::More) => format!("More for {}", self.root().and_then(|root| self.section()?.listed(root)).map_or("this project", |listed| listed.name.as_str())),
             Spot::Default("agent") => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
-            Spot::Default("place") => "A folder of its own gets its own branch; the project’s folder is shared. Another can still be chosen as it starts.".into(),
+            Spot::Default("place") => GOES_IN.into(),
             Spot::Start => "The branch new work begins from, as it is on its remote where it has one.".into(),
             Spot::Field(Control::Workspaces) => format!("New workspaces’ folders go in here. Empty follows all projects: {}.", self.section().and_then(|section| section.all.as_ref()).map_or("~/Moonship Workspaces", |all| all.workspaces_place())),
             Spot::PageMore => "More".into(),

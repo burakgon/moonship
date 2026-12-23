@@ -183,7 +183,7 @@ pub struct Settings {
     /// What new work starts with in a project that says nothing of its
     /// own (0.30): a profile, `terminal` for a Terminal only, or empty
     /// for the first agent; and where it goes, `branch` or `folder`, empty
-    /// for a folder of its own.
+    /// for the project's own folder.
     pub new_work_agent: String,
     pub new_work_place: String,
     /// How wide a chat's column may be, in points, from `CHAT_WIDTHS`.

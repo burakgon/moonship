@@ -373,8 +373,10 @@ impl Snapshot {
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
                 // Since 0.27 what was last started there, by the profile:
                 // that it says it at all tells that it notes starts. And
-                // what a project that says none of its own starts with.
-                whole += &started.computer(super::started::opens_on(&crate::settings::current().new_work_agent, &read.offered(&installed)));
+                // where new work goes, and what it starts with, in a project
+                // that says none of its own.
+                let settings = crate::settings::current();
+                whole += &started.computer(&settings, super::started::opens_on(&settings.new_work_agent, &read.offered(&installed)));
                 // Since 0.29 a project's actions are listed and run.
                 whole += r#","actions":true"#;
                 // Since 0.29 its workspaces' pull requests, and an agent

@@ -150,28 +150,27 @@ pub struct LastStart {
     /// start for that start alone; one that does not writes them into the
     /// profile.
     pub usual: Option<String>,
+    /// Whether work goes to the project's own folder where a project says
+    /// nothing of its own, as its computer's settings have it: none from
+    /// one that does not tell.
+    pub usual_in_folder: Option<bool>,
 }
 
 impl LastStart {
     /// From `projects list`'s answer: none where it has no `lastStart`.
     pub fn read(root: &Value) -> Option<Self> {
         let computer = root.get("lastStart")?;
+        let in_folder = |last: &Value, key: &str| match text(last, key)?.as_str() {
+            "folder" => Some(true),
+            "branch" => Some(false),
+            _ => None,
+        };
         let rows = array(root, "workspaces").unwrap_or_default();
         let always = rows.iter().filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "always").filter(|id| !id.is_empty())?))).collect();
-        let always_places = rows
-            .iter()
-            .filter_map(|row| {
-                let folder = match text(row.get("lastStart")?, "alwaysPlace")?.as_str() {
-                    "folder" => true,
-                    "branch" => false,
-                    _ => return None,
-                };
-                Some((text(row, "root")?, folder))
-            })
-            .collect();
+        let always_places = rows.iter().filter_map(|row| Some((text(row, "root")?, in_folder(row.get("lastStart")?, "alwaysPlace")?))).collect();
         // A literal true, as a flag of the answer is.
         let carries = root.get(crate::profiles::CARRY).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && flag.end - flag.start == 4);
-        Some(Self { always, always_places, carries, usual: text(computer, "always") })
+        Some(Self { always, always_places, carries, usual: text(computer, "always"), usual_in_folder: in_folder(computer, "place") })
     }
 
     /// The profile the project at `root` always starts with, where a
@@ -215,9 +214,10 @@ impl LastStart {
     }
 
     /// Whether new work in the project at `root` goes to its own folder,
-    /// as set for it or for All Projects; none where neither says.
+    /// as set for it, for All Projects or on its computer; none where none
+    /// of them says.
     pub fn in_folder(&self, root: &str) -> Option<bool> {
-        self.always_in_folder(root).or_else(|| defaults().1)
+        self.always_in_folder(root).or_else(|| defaults().1).or(self.usual_in_folder)
     }
 }
 
@@ -521,6 +521,14 @@ mod tests {
         set_defaults(Some("claude".into()), None);
         assert_eq!((on(&last, "/moon", &profiles).as_str(), on(&last, "/orbit", &profiles).as_str()), ("claude@work", "claude@work"));
         assert_eq!(on(&last, "/moon", &[]), "none");
+        set_defaults(None, None);
+        // Where its computer tells how its own settings have it, that holds
+        // where nothing nearer says; an odd word is none.
+        let usual = |place: &str| LastStart::read(&crate::json::parse(&body.replace(r#""lastStart":{"profile":"claude@work"}}"#, &format!(r#""lastStart":{{"profile":"claude@work","place":"{place}"}}}}"#))).unwrap()).unwrap();
+        assert_eq!((usual("branch").in_folder("/moon"), usual("branch").in_folder("/orbit")), (Some(false), Some(true)));
+        assert_eq!((usual("folder").in_folder("/moon"), usual("elsewhere").in_folder("/moon")), (Some(true), None));
+        set_defaults(None, Some(true));
+        assert_eq!(usual("branch").in_folder("/moon"), Some(true));
         set_defaults(None, None);
         assert_eq!(LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
     }

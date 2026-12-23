@@ -56,19 +56,20 @@ pub struct Source {
     pub folder: String,
     pub branch: String,
     pub git: bool,
-    /// The profile the project was last started with, as its computer
-    /// tells it (empty for a Terminal only), and whether its last new
-    /// workspace worked in its folder.
+    /// The profile the project's work starts with, as set for it or for
+    /// all projects (empty for a Terminal only), and whether its work goes
+    /// to its own folder: none where nothing says.
     pub started: Option<String>,
     pub in_folder: Option<bool>,
     /// Where it was said its work always goes: its own folder, or a branch
-    /// of its own (0.31: the page's "Make this the default" tick).
+    /// of its own (the page's "Make This the Default" tick).
     pub always: Option<bool>,
 }
 
 impl Source {
     pub fn of(ws: &Workspace, bar: &Bar) -> Self {
         let last = bar.projects.last_start.as_ref();
+        let in_folder = last.map_or_else(|| super::new_tab::defaults().1, |last| last.in_folder(&ws.root));
         Self {
             id: ws.id.clone(),
             root: ws.root.clone(),
@@ -77,15 +78,17 @@ impl Source {
             branch: ws.branch.clone(),
             git: ws.git,
             started: last.and_then(|last| last.opens_on(&ws.root, &offered(bar).unwrap_or_default())),
-            in_folder: last.and_then(|last| last.in_folder(&ws.root)),
+            // One that keeps a single row for a folder cannot tell two
+            // pieces of work in it apart: a branch, unless a person said.
+            in_folder: in_folder.or(Some(false).filter(|_| !bar.projects.named_workspaces)),
             always: last.and_then(|last| last.always_in_folder(&ws.root)),
         }
     }
 
-    /// Where its last new workspace went: there again, a branch of its own
-    /// where nothing says.
+    /// Where its work goes until something else is chosen: the project's
+    /// own folder, unless a person said a branch of its own.
     fn place(&self) -> Place {
-        if self.in_folder == Some(true) { Place::Folder } else { Place::Fresh }
+        if self.in_folder == Some(false) { Place::Fresh } else { Place::Folder }
     }
 
     /// The profile its new work opens on, where it is one there still; a

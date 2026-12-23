@@ -498,7 +498,7 @@ const RINGING: &str = "Agents";
 /// field's name, where it is, and other words for it.
 const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Projects, "Starts with", "Defaults for all projects, and each project, under New Work", "agent profile new work default"),
-    (Row::Projects, "Goes in", "Defaults for all projects, and each project, under New Work", "folder of its own branch worktree place"),
+    (Row::Projects, "Goes in", "Defaults for all projects, and each project, under New Work", "project's own folder new branch worktree place"),
     (Row::Projects, "Branch name", "Defaults for all projects, and each project, under New Work", "pattern prefix ms/ name branches"),
     (Row::Projects, "Starts from", "each project, under New Work", "base branch default main origin"),
     (Row::Projects, "Folder of new workspaces", "Defaults for all projects, and each project, under New Work", "workspaces folder worktrees location"),
@@ -3644,7 +3644,7 @@ impl Work {
         match (key, project) {
             ("agent", Some((_, _, Some(own), _))) => (self.title(own), true),
             ("agent", _) => (self.all_agent(&settings), false),
-            (_, Some((.., Some(folder)))) => ((if *folder { "The Project’s Own Folder" } else { "A Folder of Its Own" }).into(), true),
+            (_, Some((.., Some(folder)))) => (Self::place(*folder).into(), true),
             _ => (Self::all_place(&settings).into(), false),
         }
     }
@@ -3678,8 +3678,14 @@ impl Work {
         }
     }
 
+    /// Where new work goes, in the words of its choices.
+    fn place(folder: bool) -> &'static str {
+        if folder { "The Project’s Own Folder" } else { "A New Branch" }
+    }
+
+    /// What All Projects do: the project's own folder where nothing is set.
     fn all_place(settings: &Settings) -> &'static str {
-        if settings.new_work_place == "folder" { "The Project’s Own Folder" } else { "A Folder of Its Own" }
+        Self::place(settings.new_work_place != "branch")
     }
 
     pub fn agent_words(&self, settings: &Settings) -> String {
@@ -3693,8 +3699,7 @@ impl Work {
     pub fn place_words(&self, settings: &Settings) -> String {
         match (&self.scope, self.own_place()) {
             (None, _) => Self::all_place(settings).into(),
-            (Some(_), Some(true)) => "The Project’s Own Folder".into(),
-            (Some(_), Some(false)) => "A Folder of Its Own".into(),
+            (Some(_), Some(own)) => Self::place(own).into(),
             (Some(_), None) => format!("{FOLLOWS}: {}", Self::all_place(settings)),
         }
     }
@@ -3725,13 +3730,12 @@ impl Work {
             Part::NewPlace => {
                 let project = self.scope.is_some();
                 let name = if project { "project-new-work-place" } else { "new-work-place" };
-                let held = if project { self.own_place() } else { match settings.new_work_place.as_str() { "folder" => Some(true), "branch" => Some(false), _ => None } };
+                let held = if project { self.own_place() } else { Some(settings.new_work_place != "branch") };
                 let mut all = Vec::new();
                 if project {
                     all.push((format!("{FOLLOWS}: {}", Self::all_place(settings)), held.is_none(), name, "none".to_owned()));
                 }
-                all.push(("A Folder of Its Own".to_owned(), held == Some(false) || (!project && held.is_none()), name, "branch".to_owned()));
-                all.push(("The Project’s Own Folder".to_owned(), held == Some(true), name, "folder".to_owned()));
+                all.extend([(true, "folder"), (false, "branch")].map(|(folder, value)| (Self::place(folder).to_owned(), held == Some(folder), name, value.to_owned())));
                 all
             }
             _ => Vec::new(),
@@ -4329,6 +4333,23 @@ mod tests {
                 assert!(titled(heading.split([':', ';']).next().unwrap_or_default()), "{place}");
             }
         }
+    }
+
+    #[test]
+    fn new_work_goes_to_the_projects_own_folder_where_nothing_is_set_and_a_branch_chosen_stays() {
+        let set = |place: &str| Settings { new_work_place: place.into(), ..Settings::default() };
+        let of = |own: Option<bool>, all: &str| Work { projects: vec![("/orbit".into(), "Orbit".into(), None, own)], all_place: all.into(), scope: own.map(|_| "/orbit".into()), ..Work::default() };
+        let lit = |work: &Work, all: &str| work.menu(Part::NewPlace, &set(all)).into_iter().map(|(title, held, _, value)| (title, held, value)).collect::<Vec<_>>();
+        let choice = |title: &str, held: bool, value: &str| (title.to_owned(), held, value.to_owned());
+        for (all, folder) in [("", true), ("folder", true), ("branch", false)] {
+            let words = if folder { "The Project’s Own Folder" } else { "A New Branch" };
+            assert_eq!(of(None, all).default_of(Some("/orbit"), "place"), (words.to_owned(), false), "{all:?}");
+            assert_eq!(lit(&of(None, all), all), [choice("The Project’s Own Folder", folder, "folder"), choice("A New Branch", !folder, "branch")], "{all:?}");
+        }
+        // A project's own stays whatever All Projects do, which it can
+        // follow again.
+        assert_eq!(of(Some(false), "").default_of(Some("/orbit"), "place"), ("A New Branch".to_owned(), true));
+        assert_eq!(lit(&of(Some(false), ""), ""), [choice("Follows All Projects: The Project’s Own Folder", false, "none"), choice("The Project’s Own Folder", false, "folder"), choice("A New Branch", true, "branch")]);
     }
 
     #[test]

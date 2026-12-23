@@ -2,9 +2,12 @@
 use crate::json::quoted;
 use crate::review::workspaces::{self, Answer, Call, Checkout, Issue, Launch, Target, slug};
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::time::Duration;
 
 pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     let folder = super::saved_folder(&mut core, id)?;
+    let changed = uncommitted(&folder);
     let call = Call::saved(id, &folder).with_default();
     let Answer::Project(project) = workspaces::run(core, false, call).map_err(|issue| issue.message())? else {
         return Err(super::UPDATE.into());
@@ -21,10 +24,24 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     let agy = crate::directory::ANTIGRAVITY;
     let extra = crate::directory::program(agy).map(|_| agy);
     let agents = project.agents.iter().map(String::as_str).chain(extra).map(quoted).collect::<Vec<_>>().join(",");
+    let changed = changed.recv_timeout(COUNTING).ok().flatten().map(|files| format!(r#","changed":{files}"#)).unwrap_or_default();
     Ok(format!(
-        r#"{{"version":1,"name":{},"destination":{},"bases":[{bases}],"agents":[{agents}]}}"#,
+        r#"{{"version":1,"name":{},"destination":{},"bases":[{bases}],"agents":[{agents}]{changed}}}"#,
         quoted(&project.name), quoted(&project.destination),
     ))
+}
+
+/// The longest the branches wait for how many files are not committed.
+const COUNTING: Duration = Duration::from_secs(2);
+
+/// How many files of a project's own folder are not committed: work that
+/// goes in the folder itself has them before it. Counted while the
+/// branches are read, and not told where Git takes long over it.
+fn uncommitted(folder: &str) -> mpsc::Receiver<Option<usize>> {
+    let (tx, rx) = mpsc::channel();
+    let folder = folder.to_owned();
+    let _ = std::thread::Builder::new().name("uncommitted".into()).spawn(move || tx.send(crate::review::uncommitted(std::path::Path::new(&folder))));
+    rx
 }
 
 /// The newest commits of a saved project, for "Start from" on the New
