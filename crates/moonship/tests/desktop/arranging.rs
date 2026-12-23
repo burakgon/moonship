@@ -305,8 +305,15 @@ fn what_is_dragged_goes_where_the_line_is_once_and_esc_leaves_it_where_it_was() 
     app.ask(&format!("mouse drag 0 900 {y}"));
     assert!(app.scene().contains("\nlist-drag ") && line(&mut app).is_none(), "{}", app.scene());
     let_go(&mut app, (900, y));
+    // Nor where it came back to its own place, which is no press either.
+    drag(&mut app, "workspace local.Orbit", "workspace local.Lumen", 0.1);
+    let own = app.center_of("workspace local.Orbit");
+    app.ask(&format!("mouse drag 0 {} {}", own.0, own.1));
+    assert!(app.scene().contains("\nlist-drag ") && line(&mut app).is_none(), "{}", app.scene());
+    let_go(&mut app, own);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(page_of(&mut app).is_none(), "{}", app.scene());
     // A press that is let go of where it was is one, and once.
-    assert!(page_of(&mut app).is_none());
     assert_eq!(listed(&mut app, "local"), "Lumen Atlas Notes Orbit");
     app.click("workspace local.Atlas");
     until(|| page_of(&mut app).as_deref() == Some("Atlas"));
@@ -449,6 +456,78 @@ fn a_computer_of_before_keeps_no_order_and_a_press_says_what_would_give_it_one()
         send_key(&mut app, ESCAPE, 0);
     }
     assert_eq!(listed(&mut app, "studio"), "Orbit Atlas");
+}
+
+#[test]
+fn a_project_pinned_is_on_top_in_every_window_and_what_is_dragged_stops_under_it() {
+    let host = Client::new();
+    let mut app = window(&host, &["Orbit", "Atlas", "Notes", "Lumen"]);
+    let mut other = App::start(&host, &["app", "--control"]);
+    stands(&mut other, "local", "Orbit Atlas Notes Lumen");
+    app.menu_of("workspace local.Notes");
+    app.choose("Pin to Top");
+    for app in [&mut app, &mut other] {
+        stands(app, "local", "Notes Orbit Atlas Lumen");
+    }
+    let end = drag(&mut other, "workspace local.Lumen", "workspace local.Notes", 0.1);
+    let_go(&mut other, end);
+    for app in [&mut app, &mut other] {
+        stands(app, "local", "Notes Lumen Orbit Atlas");
+    }
+    // It comes back to where it stood among the rest.
+    app.menu_of("workspace local.Notes");
+    app.choose("Unpin");
+    stands(&mut other, "local", "Lumen Orbit Atlas Notes");
+}
+
+#[test]
+fn the_keys_move_what_the_lit_row_is_of_by_one() {
+    let host = Client::new();
+    projects(&host, &["Orbit", "Atlas", "Notes"]);
+    let orbit = first_workspace(&host.ok(&["projects", "list"])).to_owned();
+    for name in ["Search", "Draw"] {
+        host.ok(&["projects", "share", &orbit, name]);
+    }
+    let mut app = shown(&host, 800);
+    stands(&mut app, "local", "Orbit -Search -Draw Atlas Notes");
+    let (up, down) = ("command 307", "command 308");
+    // At its end it stays.
+    for (key, wanted) in [(down, "Atlas Orbit -Search -Draw Notes"), (down, "Atlas Notes Orbit -Search -Draw"), (down, "Atlas Notes Orbit -Search -Draw"), (up, "Atlas Orbit -Search -Draw Notes")] {
+        app.ask(key);
+        stands(&mut app, "local", wanted);
+    }
+    until(|| {
+        let list = host.ok(&["projects", "list"]);
+        list.find("/Atlas\"").unwrap() < list.find("/Orbit\"").unwrap()
+    });
+    // A workspace of the project, once its row is the lit one.
+    app.click("workspace local.Draw");
+    until(|| app.row("local.Draw").is_some_and(|row| row.front));
+    app.ask(up);
+    stands(&mut app, "local", "Atlas Orbit -Draw -Search Notes");
+    app.ask(up);
+    assert_eq!(listed(&mut app, "local"), "Atlas Orbit -Draw -Search Notes");
+}
+
+#[test]
+fn in_a_narrow_window_it_is_dragged_in_the_list_over_the_work() {
+    let host = Client::new();
+    projects(&host, &["Orbit", "Atlas", "Notes"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 460 560");
+    until(|| app.scene().contains("\npane 1 ") && !app.scene().contains("\nworkspace "));
+    app.click("button sidebar");
+    stands(&mut app, "local", "Orbit Atlas Notes");
+    let end = drag(&mut app, "workspace local.Notes", "workspace local.Orbit", 0.1);
+    assert!(landing(&mut app).is_some(), "{}", app.scene());
+    let_go(&mut app, end);
+    stands(&mut app, "local", "Notes Orbit Atlas");
+    // Esc puts back what is dragged and leaves the list where it is.
+    drag(&mut app, "workspace local.Notes", "workspace local.Atlas", 0.5);
+    assert!(landing(&mut app).is_some(), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    assert!(landing(&mut app).is_none(), "{}", app.scene());
+    assert_eq!(listed(&mut app, "local"), "Notes Orbit Atlas");
 }
 
 #[test]

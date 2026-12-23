@@ -8,8 +8,10 @@ use super::*;
 /// How tall a group's heading is, in points, and where its name begins.
 pub(super) const HEIGHT: f64 = 30.;
 pub(super) const NAME: f64 = 44.;
-/// How far from its ends what it shows stands.
+/// How far from its start its arrow stands, and from its end the middle of
+/// its sign: right over those of the rows under it.
 const PAD: f64 = 9.;
+const SIGN: f64 = 18.;
 
 /// The colour of a group's dot.
 pub(super) fn dot(hue: Option<usize>, theme: &Theme) -> Rgb {
@@ -110,7 +112,7 @@ impl Bar {
             let Kind::Band(at, band) = place.kind else { return None };
             self.band_told(at, band)?.wants?;
             let r = place.rect;
-            let rect = Rect { x: r.x + r.width - self.px(PAD + 7.5) - square / 2, y: r.y + (r.height - square) / 2, width: square, height: square };
+            let rect = Rect { x: r.x + r.width - self.px(SIGN) - square / 2, y: r.y + (r.height - square) / 2, width: square, height: square };
             Some(Place { rect, kind: Kind::BandSign(at, band) })
         };
         places.iter().filter_map(sign).collect()
@@ -148,14 +150,14 @@ impl Bar {
         p.sized(Rect { x: r.x + p.px(PAD), width: p.px(11.), ..r }, arrow, 11., c.secondary);
         let side = p.px(8.);
         p.fill(Rect { x: r.x + p.px(28.), y: r.y + (r.height - side) / 2, width: side, height: side }, 4., tint(dot(told.hue, theme), 0xff));
-        let mut end = r.x + r.width - p.px(PAD);
+        let mut end = r.x + r.width - p.px(SIGN - 8.);
         if let Some(sum) = &sum {
             if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {
                 // One that leads to someone is drawn by itself.
                 if sum.wants.is_none() {
-                    p.sized(Rect { x: end - p.px(15.), width: p.px(15.), ..r }, icon, 15., ink);
+                    p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, 15., ink);
                 }
-                end -= p.px(23.);
+                end -= p.px(24.);
             }
             if sum.agents > 0 {
                 let count = sum.agents.to_string();
