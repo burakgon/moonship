@@ -1,13 +1,12 @@
 //! Going back to before a message in the chat of an agent in its own
 //! Terminal, undoing that, and a new conversation there: what the window
 //! asks, what it says meanwhile, and what stands in its field after each.
-//! Codex is `shared.pl`, drawn as its own program draws; what an agent may
-//! say of itself besides is played.
+//! Codex is `shared.pl` and Claude Code `claude.pl`, each drawn as its own
+//! program draws; what an agent may say of itself besides is played.
 use super::talking::{composer, open, play, press, show_chat, typed, written, Followed};
 use super::*;
 
-/// A Codex in a Terminal that was told `said` there, and the window with the
-/// chat of it in front.
+/// An agent in a Terminal, and the window with the chat of it in front.
 struct There<'h> {
     host: &'h Client,
     id: String,
@@ -15,6 +14,16 @@ struct There<'h> {
     _followed: Followed,
 }
 
+/// The agent in Terminal `id`, whose chat says `what`.
+fn there<'h>(host: &'h Client, id: String, what: &str) -> There<'h> {
+    let mut app = open(host);
+    app.ask("focus in");
+    show_chat(&mut app, what);
+    let followed = Followed(host.0.join(format!("r/chat/{id}.sock")));
+    There { host, id, app, _followed: followed }
+}
+
+/// A Codex that was told `said` in its Terminal.
 fn codex<'h>(host: &'h Client, said: &[&str]) -> There<'h> {
     std::fs::write(host.0.join("codex-draws"), "").unwrap();
     let (id, say) = typed(host, "codex", include_str!("../chat/shared.pl"));
@@ -22,11 +31,23 @@ fn codex<'h>(host: &'h Client, said: &[&str]) -> There<'h> {
     for words in said {
         say(words, &format!("You said: {words}"));
     }
-    let mut app = open(host);
-    app.ask("focus in");
-    show_chat(&mut app, &format!("You said: {}", said.last().unwrap()));
-    let followed = Followed(host.0.join(format!("r/chat/{id}.sock")));
-    There { host, id, app, _followed: followed }
+    there(host, id, &format!("You said: {}", said.last().unwrap()))
+}
+
+/// A Claude Code that was told `said` in its Terminal.
+fn claude<'h>(host: &'h Client, said: &[&str]) -> There<'h> {
+    let program = include_str!("../chat/claude.pl");
+    // Where it is looked for to be asked for its models.
+    install_in(host, ".local/bin/claude", program);
+    let (id, say) = typed(host, "claude", program);
+    say("claude", "Stand-in Claude Code in a terminal");
+    // The answers' words stand in its transcript alone.
+    for (before, words) in said.iter().enumerate() {
+        host.ok(&["write", &id, &format!("{words}\r")]);
+        until(|| host.ok(&["read", &id]).matches("answered").count() > before);
+    }
+    say("box", "boxed");
+    there(host, id, &format!("Terminal answer to: {}", said.last().unwrap()))
 }
 
 impl There<'_> {
@@ -237,6 +258,69 @@ fn undo_at_once_takes_the_message_out_of_the_field_again() {
     press(&mut there.app, 0x24, 0, ["\r"; 3]);
     see(&mut there.app, "You said: three");
     until(|| there.shows("• You said: two") && there.shows("• You said: three"));
+}
+
+/// A Claude Code opens a copy of its conversation up to there, under another
+/// name: the chat stays in sight while it takes its time, and Undo opens the
+/// one it left.
+#[test]
+fn a_claude_code_goes_back_in_its_terminal_and_undo_has_all_of_it_back() {
+    let host = Client::new();
+    let mut there = claude(&host, &["one", "two"]);
+    host.ok(&["write", &there.id, "heavy\r"]);
+    until(|| there.screen().contains("minded"));
+    edit(&mut there.app, "two");
+    there.app.click("takeback keep");
+    assert!(stays_a_chat_until(&mut there.app, "Went back to before “two”.", " changing | Going back…\n"), "never said that it goes back");
+    until(|| written(&there.app.scene()).as_deref() == Some("two"));
+    let scene = there.app.scene();
+    assert!(scene.contains("Terminal answer to: one") && !scene.contains("Terminal answer to: two"), "{scene}");
+    undo(&mut there.app);
+    assert!(stays_a_chat_until(&mut there.app, "Terminal answer to: two", ""), "the chat went away");
+    until(|| composer(&mut there.app).is_empty());
+    assert!(!there.app.scene().contains("Went back to before"), "{}", there.app.scene());
+}
+
+/// What is chosen over the field holds in Claude Code's own program, and the
+/// chips say so. While it works they take nothing, and say why.
+#[test]
+fn a_model_and_planning_first_chosen_over_the_field_hold_in_claude_codes_terminal() {
+    let host = Client::new();
+    std::fs::write(host.0.join("slow-models"), "4\n").unwrap();
+    let mut there = claude(&host, &["one"]);
+    let chip = |app: &mut App, name: &str| app.scene().lines().find(|l| l.starts_with(&format!("talk-dock {name} "))).unwrap_or_default().to_owned();
+    let tip = |app: &mut App, what: &str| {
+        for part in ["talk-dock plus", "talk-dock model"] {
+            let (x, y) = app.center_of(part);
+            app.ask(&format!("mouse move 0 {x} {y}"));
+        }
+        until(|| app.ask("tip").contains(what));
+        app.click("talk-dock model");
+    };
+    // Pressed before its models are known, nothing is asked of it.
+    until(|| chip(&mut there.app, "model").contains(" Haiku 5.5"));
+    tip(&mut there.app, "Asking Claude Code for its models…");
+    // How hard it thinks is told with them.
+    until(|| chip(&mut there.app, "model").contains(" Haiku 5.5 | Medium"));
+    assert!(over(&mut there.app).is_none(), "{}", there.app.scene());
+    there.app.click("talk-dock model");
+    see(&mut there.app, "\nagent-picker fixed ");
+    assert!(there.app.scene().lines().any(|l| l.starts_with("picker-model 0 ") && l.contains("Default (recommended)")), "{}", there.app.scene());
+    there.app.click("picker-model 0");
+    until(|| std::fs::read_to_string(host.0.join("claude.log")).unwrap().contains("took Default (recommended) medium for now\n"));
+    until(|| chip(&mut there.app, "model").contains(" Opus 5.5"));
+    press(&mut there.app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !there.app.scene().contains("\nagent-picker "));
+    let rows = there.app.menu_from("talk-dock access");
+    assert!(rows.iter().any(|row| row == "Full Access · Only where Claude Code was started with it."), "{rows:?}");
+    there.app.choose("Plan First");
+    until(|| there.screen().contains("plan mode on"));
+    until(|| chip(&mut there.app, "access").ends_with(" Ask Before Edits | plan on"));
+    host.ok(&["write", &there.id, "status working\r"]);
+    see(&mut there.app, "\ntalk-dock stop ");
+    tip(&mut there.app, "Once it is quiet.");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!there.app.scene().contains("\nagent-picker "), "{}", there.app.scene());
 }
 
 /// New Conversation in the chat's "…" and in the menu bar: what was said

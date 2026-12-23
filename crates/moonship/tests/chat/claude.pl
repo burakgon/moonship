@@ -1181,6 +1181,8 @@ while (defined(my $in = take())) {
         my $sub = $in->{request}{subtype} // '';
         logged('control', $sub, $json->encode($in->{request}));
         if ($sub eq 'initialize') {
+            # `slow-models`: how long it takes to list them; `none` lists none.
+            if (open my $slow, '<', "$ENV{HOME}/slow-models") { my $long = <$slow> =~ s/\s+$//r; exit 1 if $long eq 'none'; select undef, undef, undef, $long }
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },

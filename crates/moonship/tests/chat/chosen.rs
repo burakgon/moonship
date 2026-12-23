@@ -125,6 +125,34 @@ fn what_a_person_types_meanwhile_is_neither_lost_nor_taken_for_a_choice() {
     assert!(raced * 3 >= terminals * rounds(), "{raced} raced");
 }
 
+/// Before Claude Code told its models none can be chosen: the chip says what
+/// it waits for, and where they never come, that it is chosen there.
+#[test]
+fn a_model_that_cannot_be_chosen_yet_or_at_all_says_why() {
+    let ms = agents();
+    let slow = ms.dir.join("home/slow-models");
+    let says = |line: &str, why: &str| line.contains(&format!(r#""shown":"Haiku 5.5","choices":[],"locked":true,"why":"{why}""#));
+    let asks = |line: &str| says(line, "Asking Claude Code for its models…");
+    std::fs::write(&slow, "1.5\n").unwrap();
+    let id = claude_terminal(&ms);
+    let (mut client, first) = Client::reach(&ms, &id);
+    if !first.iter().any(|l| asks(l)) {
+        client.until(asks);
+    }
+    let known = client.until(choices).pop().unwrap();
+    assert!(!known.contains(r#""locked""#) && !known.contains(r#""why":"A"#), "{known}");
+    // Of another account, which has none to tell.
+    std::fs::write(&slow, "none\n").unwrap();
+    let id = ms.open(&["sh", "-c", "CLAUDE_CONFIG_DIR=$HOME/.claude-work exec claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let there = |line: &str| says(line, "Choose it in the Terminal.");
+    if !first.iter().any(|l| there(l)) {
+        client.until(there);
+    }
+}
+
 /// Chosen in the Terminal by its person, the chat shows it.
 #[test]
 fn what_a_person_chooses_in_the_terminal_the_chat_shows() {
@@ -132,6 +160,11 @@ fn what_a_person_chooses_in_the_terminal_the_chat_shows() {
     let (id, mut client) = opened(&ms);
     ms.ok(&["write", &id, "\x1b[Z"]);
     client.until(|l| l.contains(r#""value":"acceptEdits","shown":"Accept Edits""#));
+    // On at once: they passed that one, and planning goes back to what was
+    // before it.
+    ms.ok(&["write", &id, "\x1b[Z"]);
+    let plans = client.until(|l| l.contains(r#""value":"plan","shown":"Plan First""#)).pop().unwrap();
+    assert!(plans.contains(r#""before":"default""#), "{plans}");
     ms.ok(&["write", &id, "/model\r"]);
     ms.wait_for_screen(&id, |rows| rows.contains(&"  Select model"));
     ms.ok(&["write", &id, "\x1b[C"]);

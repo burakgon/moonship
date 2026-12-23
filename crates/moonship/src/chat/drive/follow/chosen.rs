@@ -16,10 +16,15 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 const BESIDE: Duration = Duration::from_secs(1);
 /// How long a choice waits for what goes into the Terminal before it.
 const WAITS: Duration = Duration::from_secs(12);
+/// How long a person may stand in a mode on the way to another: Shift+Tab
+/// goes from one to the next.
+const PASSES: Duration = Duration::from_secs(3);
 /// Why Full Access is not offered.
 const NOT_FULL: &str = "Only where Claude Code was started with it.";
 /// Why nothing is, while an answer runs or a question waits.
 const NOT_NOW: &str = "Once it is quiet.";
+/// Why the model is not, until Claude Code told which there are.
+const ASKS: &str = "Asking Claude Code for its models…";
 
 /// What a client asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,10 +77,11 @@ struct Change {
 #[derive(Debug, Default)]
 pub(super) struct Chosen {
     changes: VecDeque<Change>,
-    /// The models as Claude Code lists them to a program, once it has, and
-    /// its answer while it is awaited.
+    /// The models as Claude Code lists them to a program, once it has; its
+    /// answer while it is awaited; and whether the last one had none.
     models: Vec<J>,
     asked: Option<Receiver<Vec<J>>>,
+    none: bool,
     /// Whether a client is there, and when what stands beside the prompt is
     /// read next.
     seen: bool,
@@ -83,7 +89,10 @@ pub(super) struct Chosen {
     /// Whether this Claude Code can be let do everything unasked, once that
     /// was looked at.
     full: Option<bool>,
-    /// The mode it was in before it planned.
+    /// The mode it is in, and since when: none where it was chosen here, or
+    /// stood so before this reader came.
+    within: Option<(String, Option<Instant>)>,
+    /// The one that held before it, or before those that were only passed.
     before: Option<String>,
 }
 
@@ -106,6 +115,25 @@ impl Chosen {
     /// What stands beside the prompt is read at the next turn.
     pub(super) fn again(&mut self) {
         self.beside = None;
+    }
+
+    /// It is in `mode` now, `since` then.
+    fn enters(&mut self, mode: &str, since: Option<Instant>) {
+        if self.within.as_ref().is_some_and(|(is, _)| is == mode) {
+            return;
+        }
+        if let Some((was, since)) = self.within.replace((mode.to_owned(), since))
+            && was != "plan"
+            && since.is_none_or(|since| since.elapsed() >= PASSES)
+        {
+            self.before = Some(was);
+        }
+    }
+
+    /// The mode it goes back to from planning.
+    fn back_to(&self) -> Option<&str> {
+        let held = self.within.as_ref().map(|(mode, _)| mode.as_str()).filter(|mode| *mode != "plan");
+        held.or(self.before.as_deref())
     }
 
     /// The value of option `id` that is on its way in, the last where more
@@ -154,12 +182,9 @@ impl Follow {
 
     /// The models, once they came, and what stands beside the prompt now.
     pub(super) fn beside(&mut self, now: Instant) {
-        if let Some(asked) = &self.chosen.asked {
-            match asked.try_recv() {
-                Ok(models) => (self.chosen.models, self.chosen.asked) = (models, None),
-                Err(TryRecvError::Disconnected) => self.chosen.asked = None,
-                Err(TryRecvError::Empty) => {}
-            }
+        let told = self.chosen.asked.as_ref().map(Receiver::try_recv);
+        if let Some(models) = told.filter(|told| !matches!(told, Err(TryRecvError::Empty))).map(Result::unwrap_or_default) {
+            (self.chosen.none, self.chosen.models, self.chosen.asked) = (models.is_empty(), models, None);
         }
         if !self.chosen.seen || self.told.status == "blocked" || self.chosen.beside.is_some_and(|at| now < at) {
             return;
@@ -201,8 +226,10 @@ impl Follow {
         let full = self.chosen.full.get_or_insert_with(|| may_do_all(&crate::sys::arguments(pid)));
         *full |= mode.as_deref() == Some("bypassPermissions");
         let not_full = (!*full).then_some(NOT_FULL);
-        if let Some(mode) = mode.clone().filter(|mode| mode != "plan") {
-            self.chosen.before = Some(mode);
+        // While one is on its way, what is read is passed.
+        if let Some(mode) = mode.as_deref().filter(|_| self.chosen.comes("mode").is_none()) {
+            let since = self.chosen.within.is_some().then(Instant::now);
+            self.chosen.enters(mode, since);
         }
         let chosen = &self.chosen;
         let models = &chosen.models;
@@ -222,9 +249,10 @@ impl Follow {
             options.push(model_option(value, &shown, &offered(models)));
             options.extend(effort_option(row, chosen.comes("effort").or(self.reader.effort.as_deref()).unwrap_or_default()));
         } else if !value.is_empty() {
-            options.push(model_option(value, &shown, &[]).with("locked", true));
+            let why = if chosen.none { open::choose_there().why } else { ASKS.to_owned() };
+            options.push(model_option(value, &shown, &[]).with("locked", true).with("why", why));
         }
-        options.extend(mode.map(|mode| mode_option(chosen.comes("mode").unwrap_or(&mode), row, chosen.before.as_deref(), not_full)));
+        options.extend(mode.map(|mode| mode_option(chosen.comes("mode").unwrap_or(&mode), row, chosen.back_to(), not_full)));
         let busy = matches!(self.told.status.as_str(), "working" | "blocked");
         for option in options.iter_mut().filter(|option| !option.flag("locked")) {
             if busy || option.str("id").is_some_and(|id| chosen.comes(id).is_some()) {
@@ -255,6 +283,10 @@ impl Follow {
         match said {
             Some(said) => self.events.push(Event::Answer(key.to_owned(), said)),
             None => {
+                // The one that showed as this was chosen is no passing one.
+                if let (What::Mode(_), Some((_, since))) = (&what, &mut self.chosen.within) {
+                    *since = None;
+                }
                 self.chosen.changes.push_back(Change { key: key.to_owned(), what, way: None, until: Instant::now() + WAITS });
                 self.tell_state();
             }
@@ -350,7 +382,10 @@ impl Follow {
                 self.measured_anew();
             }
             What::Effort(level) => self.reader.effort = Some(level.clone()),
-            What::Mode(mode) => self.reader.mode = Some(mode.clone()),
+            What::Mode(mode) => {
+                self.chosen.enters(mode, None);
+                self.reader.mode = Some(mode.clone());
+            }
             What::Compact(_) => {}
         }
         self.chosen.again();
@@ -405,6 +440,42 @@ mod tests {
         assert_eq!(names(&offered(&rows)), ["opus", "opus[1m]", "haiku"]);
         let alone = [rows[0].clone(), rows[3].clone()];
         assert_eq!((names(&offered(&alone)), listed(&alone, "claude-opus-5-5").and_then(|m| m.str("value"))), (vec!["default".to_owned(), "haiku".into()], Some("default")));
+    }
+
+    /// Shift+Tab goes by way of the others: what was only passed there, by a
+    /// person or for one, was nobody's choice.
+    #[test]
+    fn planning_goes_back_to_the_mode_that_held_and_never_to_one_that_was_passed() {
+        let (ours, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        let told = Told { agent: "claude".into(), pid: i32::MAX, session: "one".into(), ..Told::default() };
+        let mut reader = Follow::new(Watch::stand_in(7, ours, Instant::now()), told);
+        let reads = |reader: &mut Follow, mode: &str| {
+            reader.reader.mode = Some(mode.into());
+            let mode = reader.options().into_iter().find(|option| option.str("id") == Some("mode")).unwrap();
+            (mode.str("value").unwrap().to_owned(), mode.str("before").map(str::to_owned))
+        };
+        let plans = |back: &str| ("plan".to_owned(), Some(back.to_owned()));
+        reads(&mut reader, "default");
+        reads(&mut reader, "acceptEdits");
+        assert_eq!(reads(&mut reader, "plan"), plans("default"), "passed by its person");
+        reads(&mut reader, "acceptEdits");
+        reader.chosen.within.as_mut().unwrap().1 = Instant::now().checked_sub(PASSES);
+        assert_eq!(reads(&mut reader, "plan"), plans("acceptEdits"), "it was in that one for a while");
+        // Chosen in the chat, the chip says it from the first moment on, and
+        // what is read of the way there changes nothing.
+        reads(&mut reader, "default");
+        reader.change("k", "option", &J::obj().with("id", "mode").with("value", "plan")).unwrap();
+        for passed in ["default", "acceptEdits"] {
+            assert_eq!(reads(&mut reader, passed), plans("default"), "on its way past {passed}");
+        }
+        let change = reader.chosen.changes.pop_front().unwrap();
+        reader.took(&change.what);
+        assert_eq!(reads(&mut reader, "plan"), plans("default"));
+        // One that was chosen there holds, for however short a while.
+        for mode in ["acceptEdits", "plan"] {
+            reader.took(&What::Mode(mode.into()));
+        }
+        assert_eq!(reads(&mut reader, "plan"), plans("acceptEdits"));
     }
 
     #[test]
