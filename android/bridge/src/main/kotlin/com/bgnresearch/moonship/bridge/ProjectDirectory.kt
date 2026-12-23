@@ -228,7 +228,18 @@ private fun String.validFolder() = startsWith('/') && safeLabel(4096)
 private fun JSONObject.terminal(): Int =
     number("terminal").also { verify(it in 1..Int.MAX_VALUE.toLong()) }.toInt()
 
+/** Where workspaces share a folder the outer list has each folder once, for the apps of before. The whole one is inside. */
 private fun JSONObject.listing(): ProjectListing {
+    if (!has(WHOLE)) return rows()
+    val whole = opt(WHOLE) as? JSONObject ?: throw LinkException(Failure.Invalid)
+    verify(!whole.has(WHOLE))
+    verify(whole.number("version") == 1L, Failure.Unsupported)
+    return whole.rows()
+}
+
+private const val WHOLE = "workspaceCatalog"
+
+private fun JSONObject.rows(): ProjectListing {
     val entries = getJSONArray("workspaces")
     verify(entries.length() <= 1024, Failure.Overflow)
     val ids = mutableSetOf<String>()

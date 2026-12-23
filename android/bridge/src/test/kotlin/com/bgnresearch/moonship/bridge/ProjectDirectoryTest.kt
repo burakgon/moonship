@@ -27,6 +27,25 @@ class ProjectDirectoryTest {
         assertEquals("one", snapshot.workspace(14)?.id)
     }
 
+    /** Where workspaces share a folder a computer answers with each folder once, for the apps of before, and with the whole list inside that. */
+    @Test fun whereWorkspacesShareAFolderTheWholeListInsideTheAnswerIsRead() = runBlocking {
+        fun row(id: String, name: String, terminals: String, more: String = "") =
+            """{"id":"$id","project":"Ay","root":"/Ay","name":"$name","folder":"/Ay","git":true,"branch":"main","stage":"doing","terminals":[$terminals],"issue":""$more}"""
+        val whole = """{"version":1,"workspaces":[${row("a", "main", "3", ""","shared":true""")},${row("b", "東京", "7", ""","shared":true""")}],
+            "bots":[],"agents":["claude"],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":["claude"],"chatAgents":["claude"],
+            "profiles":[{"id":"claude@work","agent":"claude","title":"Claude Code · Work"}]}"""
+        fun told(whole: String) = """{"version":1,"workspaces":[${row("a", "main", "3,7")}],"bots":[],"agents":["claude"],"workspaceCatalog":$whole}"""
+        val list = ProjectDirectory { Reply.Text(told(whole)) }.list()!!
+        assertEquals(listOf("main" to listOf(3), "東京" to listOf(7)), list.workspaces.map { it.name to it.terminals })
+        assertTrue(list.sharedWorkspaces && list.workspaceTasks && list.workspaces.all { it.shared })
+        assertEquals(listOf("claude"), list.chatAgents)
+        assertEquals(listOf("claude@work"), list.profiles?.map { it.id })
+        // One within that one is none that a computer writes.
+        assertThrows(LinkException::class.java) { runBlocking { ProjectDirectory { Reply.Text(told(told(whole))) }.list() } }
+        assertThrows(LinkException::class.java) { runBlocking { ProjectDirectory { Reply.Text(told("[]")) }.list() } }
+        Unit
+    }
+
     /** New work in a project's own folder has a row there with the same folder: by that alone a tab opened from it came under the project's. */
     @Test fun aNewTabOpensInTheRowItWasAskedFromWhereTwoHaveOneFolder() {
         fun row(id: String, terminal: Int) = WorkspaceInfo(id, "orbit", "/w/orbit", id, "/w/orbit", "main", listOf(terminal), shared = true)
