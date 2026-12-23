@@ -346,14 +346,16 @@ extension Computer {
 }
 
 /// What a form opens with where nothing was chosen in it: the default agent
-/// of the project, else of the computer, else the first that is offered. A
-/// computer of before tells no default: what the project was last started
-/// with, where that profile is still there, else what the computer last
-/// started at all; nil where it does not say that either.
+/// of the project, else of the computer, else the first that is offered; and
+/// so the default place. A computer of before tells no default: what the
+/// project was last started with, where that profile is still there, else
+/// what the computer last started at all; nil where it does not say that
+/// either.
 struct LastStarted: Equatable {
     /// A profile's id; "" for a Terminal only.
     var profile: String?
-    /// The place of the project's last new workspace.
+    /// Where its new work goes; from a computer of before, where the
+    /// project's last new workspace did.
     var place: StartPlace?
 
     init(profile: String? = nil, place: StartPlace? = nil) {
@@ -375,7 +377,8 @@ struct LastStarted: Equatable {
             let there = { (id: String) in id.isEmpty || profiles.contains { $0.id == id } }
             profile = [own?.profile, catalog.lastStart?.profile].compactMap { $0 }.first(where: there)
         }
-        place = own?.place.map { $0 == .folder ? StartPlace.folder : .main }
+        let place = catalog.lastStart?.place.map { own?.alwaysPlace ?? $0 } ?? own?.place
+        self.place = place.map { $0 == .folder ? .folder : .main }
     }
 }
 

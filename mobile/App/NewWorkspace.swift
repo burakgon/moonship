@@ -30,12 +30,11 @@ struct StartAsk {
     var row: ProjectWorkspace?
     /// nil: not chosen yet; "": a Terminal only.
     var agent: String?
-    /// nil: as last time; true: the agent as a chat.
+    /// nil: as this phone last chose; true: the agent as a chat.
     var chat: Bool?
     /// The model and effort chosen for a profile's start; nil: its own.
     var model: ModelSelection?
-    /// nil: not chosen yet, where the project was last started, else a new
-    /// branch from its default one.
+    /// nil: not chosen yet, the project's default.
     var place: StartPlace?
     /// What the page showed for what was not chosen, as the words began.
     var found: StartDraft.Found?
@@ -124,9 +123,9 @@ final class StartDraft {
     var branches: Branches?
     /// What the two chips over the field last said.
     var chips: StartChipWords?
-    /// What the project was last started with, as the page shows it. It
-    /// follows the computer until something is written: under words nothing
-    /// changes by itself.
+    /// What the project starts with where nothing is chosen, as the page
+    /// shows it. It follows the computer until something is written: under
+    /// words nothing changes by itself.
     private(set) var found: Found?
     /// A folder is being opened to start these words in.
     var awaitsFolder = false
@@ -143,7 +142,8 @@ final class StartDraft {
         let bases: [WorkspaceBase]
     }
 
-    /// What a project and its computer were last started with.
+    /// What a project starts with where nothing is chosen: its defaults and
+    /// its computer's.
     struct Found: Equatable, Codable {
         let computer: UUID
         let root: String?
@@ -274,7 +274,7 @@ final class StartDraft {
 
     /// The page shows its words for a project nobody chose, the one in front
     /// as it opened: from now on they are for that one, whatever comes in
-    /// front meanwhile. So it is with what the project was last started with.
+    /// front meanwhile. So it is with what the project starts with.
     func hold(_ now: StartNow) {
         guard sent == nil, now.known, !now.gone, let computer = now.computer, let source = now.source else { return }
         quiet = true
@@ -362,23 +362,29 @@ final class StartDraft {
     }
 
     /// Sent with `start`: the field is free, for what was put aside with all
-    /// that was chosen for it. `noted`: the computer notes its starts, so an
-    /// empty one opens with what was last started, here or anywhere else.
+    /// that was chosen for it. `noted`: the computer says what a start opens
+    /// with, so an empty one opens with that.
     func went(_ start: Starting, noted: Bool) {
         again = nil
-        if !next() {
-            model = nil
-            chat = nil
-            if noted {
-                agent = nil
-                place = nil
-            }
-        }
+        if !next() { unchoose(noted: noted) }
         problem = nil
         dropKeyboard()
         sent = start
         unsent.append(start)
         acted()
+    }
+
+    /// What was chosen for one start is that one's alone. A computer that
+    /// notes none of it does not know the agent and the place: they stay.
+    func unchoose(noted: Bool) {
+        let before = quiet
+        quiet = true
+        defer { quiet = before }
+        model = nil
+        chat = nil
+        guard noted else { return }
+        agent = nil
+        place = nil
     }
 
     /// Words that went out and reached nobody: in the field again, or next
@@ -621,6 +627,8 @@ struct StartOrder {
     let source: ProjectWorkspace
     /// What was written and chosen for it.
     let ask: StartAsk
+    /// Who starts in the place of the one chosen, whose plan is used up.
+    var standIn: StandIn?
     var words: String { ask.words }
     /// Pictures and files that go with the words.
     var files: [Attachment] { ask.files }
@@ -880,7 +888,7 @@ enum WorkspaceTitle {
 }
 
 /// What new work would start now: what was chosen for it, and where nothing
-/// was, what the project and its computer last started with.
+/// was, what the project and its computer start with.
 @MainActor
 struct StartNow {
     let fleet: Fleet
@@ -894,7 +902,8 @@ struct StartNow {
     /// The project something is written for is no longer on the computer,
     /// or that computer was taken away.
     let gone: Bool
-    /// What the project was last started with, as the page shows it.
+    /// What the project starts with where nothing is chosen, as the page
+    /// shows it.
     let last: StartDraft.Found
     /// The agent chosen, a profile's id where the computer has profiles; ""
     /// for a Terminal only.
@@ -952,8 +961,8 @@ struct StartNow {
     /// The computer takes a first message for an agent.
     var tasks: Bool { computer?.projects.catalog?.workspaceTasks == true }
 
-    /// The first of what was chosen or started last that is still there;
-    /// where nothing ever was, the first agent offered.
+    /// The first of what was chosen or what the project starts with that is
+    /// still there; where there is none, the first agent offered.
     static func agent(of last: [String?], there: [String], offered: [String]) -> String {
         last.lazy.compactMap { $0 }.first { $0.isEmpty || there.contains($0) } ?? offered.first ?? there.first ?? ""
     }
@@ -968,6 +977,8 @@ struct StartNow {
     /// until one is chosen for it.
     var choice: ModelSelection { (draft.agent == agent ? draft.model : nil) ?? own }
     var own: ModelSelection { profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection() }
+    /// Who starts in its place, as its plan is used up.
+    var standIn: StandIn? { profile.flatMap { computer?.standIn(for: $0) } }
 
     // MARK: Where
 
@@ -1001,8 +1012,8 @@ struct StartNow {
         guard draft.place == .row, let row = draft.row, let source, source.id.key == row.id.key else { return nil }
         return source
     }
-    /// As chosen here, else where the project's last new workspace was,
-    /// else a new branch from the default one.
+    /// As chosen here, else where the project's work goes by itself; on a
+    /// computer that never said, a new branch from the default one.
     var place: StartPlace {
         if row != nil { return .row }
         guard git else { return .folder }
@@ -1061,15 +1072,21 @@ struct StartNow {
         ask.model = draft.agent == agent ? draft.model : nil
         if canChat { ask.chat = chat }
         ask.place = git || row != nil ? place : nil
+        let standIn = standIn
+        let starts = standIn?.profile ?? profile
         var order = StartOrder(
-            computer: computer.id, source: place == .folder ? home ?? source : source, ask: ask, agent: agent,
-            chat: chat, place: place, tasks: tasks)
+            computer: computer.id, source: place == .folder ? home ?? source : source, ask: ask, standIn: standIn,
+            agent: starts?.id ?? agent, chat: chat && computer.canChat(starts?.agent ?? program), place: place,
+            tasks: tasks)
         // Through the profile: the model and effort only where they were
-        // changed here, as the options of "+" say them.
-        if let profile {
-            order.profile = profile
+        // changed here, as the options of "+" say them, and only for an
+        // agent they are of.
+        if let starts {
+            order.profile = starts
+            let chosen = starts.agent == program ? ask.model : nil
             order.choice = AgentStarts.choice(
-                profile, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true)
+                starts, chosen: chosen ?? AgentStarts.own(starts, models: true),
+                models: computer.modelLists[starts.agent].map { !$0.isEmpty } ?? true)
         }
         return order
     }
@@ -1079,8 +1096,9 @@ extension StartDraft.Found {
     @MainActor init(of source: ProjectWorkspace?, on computer: Computer, in fleet: Fleet) {
         let last = computer.lastStarted(in: source?.root)
         self.init(
-            computer: computer.id, root: source?.root, agents: [last.profile, fleet.lastAgent(on: computer)],
-            chat: fleet.startsChats(on: computer), place: last.place)
+            computer: computer.id, root: source?.root,
+            agents: [last.profile] + (computer.tellsDefaults ? [] : [fleet.lastAgent(on: computer)]),
+            chat: StartForm.chats, place: last.place)
     }
 }
 
@@ -1092,13 +1110,13 @@ extension Projects {
     }
 }
 
-extension Fleet {
-    /// Whether an agent that can be talked with starts as a chat on a computer:
-    /// on a phone it does, until a person chose its Terminal here.
-    func startsChats(on host: Computer) -> Bool {
-        UserDefaults.standard.object(forKey: "workspace-chat-" + host.id.uuidString) as? Bool ?? true
-    }
+extension Computer {
+    /// It says which agent a start opens on. One of before does not: there
+    /// it is the one this phone started last.
+    var tellsDefaults: Bool { projects.catalog?.lastStart?.always != nil }
+}
 
+extension Fleet {
     /// The agent a computer's last new workspace was opened with ("": a
     /// Terminal only); nil where this phone opened none there yet.
     func lastAgent(on host: Computer) -> String? {
@@ -1198,6 +1216,8 @@ extension Fleet {
     private func turnNewWork(to item: ProjectWorkspace?, on host: Computer) {
         startDraft.settle()
         startDraft.turn(to: item, on: host.id)
+        // Nothing is written: it opens on the defaults.
+        if startDraft.empty { startDraft.unchoose(noted: host.projects.catalog?.lastStart != nil) }
         if item != nil || startDraft.empty || startDraft.source == nil {
             startDraft.choose(item ?? host.projects.start(beside: host.selected), on: host.id)
         }
@@ -1285,10 +1305,10 @@ extension Fleet {
         let now = StartNow(self)
         guard now.ready, let order = now.order, let host = now.computer, let bridge = host.bridge else { return }
         let draft = startDraft
-        if now.canChat, let chosen = draft.chat {
-            UserDefaults.standard.set(chosen, forKey: "workspace-chat-" + host.id.uuidString)
+        if now.canChat, let chosen = draft.chat { StartForm.chats = chosen }
+        if !host.tellsDefaults {
+            UserDefaults.standard.set(now.agent, forKey: "workspace-agent-" + host.id.uuidString)
         }
-        UserDefaults.standard.set(order.agent, forKey: "workspace-agent-" + host.id.uuidString)
         // Sent once more as it was, where nobody knows of the first time: what
         // that one started, if it did, is what this one is for.
         let first = draft.again.flatMap { $0.unsure && order.ask.same(as: $0.order.ask) ? $0 : nil }
@@ -1433,6 +1453,9 @@ extension Fleet {
                 }
                 if acceptsNavigation, panel == nil, newWorkInSight, !opensSession {
                     host.selectOpened(terminal)
+                    if let standIn = start.order.standIn, let there = host.terminals[terminal] {
+                        say(standIn.words, in: there)
+                    }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(200))

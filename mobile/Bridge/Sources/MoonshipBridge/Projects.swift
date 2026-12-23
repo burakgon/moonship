@@ -68,7 +68,8 @@ struct LooseWords: Decodable, Sendable, Equatable {
 
 /// What a project, or the whole computer, was last started with (0.27):
 /// the profile, "" for a Terminal only, and for a new workspace the place.
-/// Each is nil where the computer does not say it.
+/// Each is nil where the computer does not say it. The computer's own place
+/// is the one for every project that has none set.
 public struct LastStart: Sendable, Equatable, Decodable {
     public enum Place: String, Sendable {
         /// A workspace on a branch of its own.
@@ -83,21 +84,26 @@ public struct LastStart: Sendable, Equatable, Decodable {
     /// the one a person set for it; of the computer, the one for every
     /// project that has none, which a computer of before does not tell.
     public let always: String?
+    /// The place a person set for a project, wherever the last one went.
+    public let alwaysPlace: Place?
 
-    public init(profile: String? = nil, place: Place? = nil, always: String? = nil) {
+    public init(profile: String? = nil, place: Place? = nil, always: String? = nil, alwaysPlace: Place? = nil) {
         self.profile = profile
         self.place = place
         self.always = always
+        self.alwaysPlace = alwaysPlace
     }
 
-    private enum Key: String, CodingKey { case profile, place, always }
+    private enum Key: String, CodingKey { case profile, place, always, alwaysPlace }
 
     /// A word it does not know is left unread, not the list.
     public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: Key.self)
         profile = (try? keys.decodeIfPresent(String.self, forKey: .profile)) ?? nil
         always = (try? keys.decodeIfPresent(String.self, forKey: .always)) ?? nil
-        place = ((try? keys.decodeIfPresent(String.self, forKey: .place)) ?? nil).flatMap(Place.init(rawValue:))
+        let place = { (key: Key) in ((try? keys.decodeIfPresent(String.self, forKey: key)) ?? nil).flatMap(Place.init) }
+        self.place = place(.place)
+        alwaysPlace = place(.alwaysPlace)
     }
 }
 

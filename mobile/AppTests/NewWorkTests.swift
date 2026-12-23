@@ -7,7 +7,7 @@ import Testing
 
 /// New work: what is written for it is never lost, and what it opens with.
 @MainActor @Suite(.serialized) struct NewWorkRules {
-    private func list(_ rows: [String], more: String = "") throws -> ProjectCatalog {
+    private func list(_ rows: [String], more: String = "", named: Bool = true) throws -> ProjectCatalog {
         let profiles = [
             #"{"id":"claude","agent":"claude","title":"Claude Code"}"#,
             #"{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","fallback":"claude"}"#,
@@ -17,18 +17,18 @@ import Testing
             reading: Data(
                 #"""
                 {"version":1,"workspaces":[\#(rows.joined(separator: ","))],"agents":["claude","codex"],
-                "workspaceTasks":true,"taskAgents":["claude","codex"],"chatAgents":["claude"],"sharedWorkspaces":true,
+                "workspaceTasks":true,"taskAgents":["claude","codex"],"chatAgents":["claude"],"sharedWorkspaces":\#(named),
                 "profiles":[\#(profiles.joined(separator: ","))]\#(more)}
                 """#.utf8))
     }
 
     private func row(
         _ id: String, root: String, folder: String? = nil, branch: String = "", git: Bool = true, name: String? = nil,
-        shared: Bool = false, terminals: [Int] = []
+        shared: Bool = false, terminals: [Int] = [], more: String = ""
     ) -> String {
         #"""
         {"id":"\#(id)","project":"\#((root as NSString).lastPathComponent)","root":"\#(root)","name":"\#(name ?? id)",
-        "folder":"\#(folder ?? root)","branch":"\#(branch)","terminals":\#(terminals),"git":\#(git),"shared":\#(shared)}
+        "folder":"\#(folder ?? root)","branch":"\#(branch)","terminals":\#(terminals),"git":\#(git),"shared":\#(shared)\#(more)}
         """#
     }
 
@@ -1802,6 +1802,70 @@ import Testing
         #expect(StartNow.agent(of: ["", "codex"], there: ["codex"], offered: ["codex"]) == "")
     }
 
+    /// A computer that tells its defaults: the page opens on those, whatever
+    /// was started last, there or from this phone.
+    @Test func itOpensOnTheDefaultsAndNotOnWhatWasUsedLast() throws {
+        let last = #""lastStart":{"profile":"codex","place":"branch""#
+        func lists(_ always: String = "", computer: String = "folder", named: Bool = true) throws -> ProjectCatalog {
+            try list(
+                [
+                    row("orbit", root: "/w/orbit", branch: "main", more: ",\(last)\(always)}"),
+                    row("retry", root: "/w/orbit", folder: "/w/trees/retry", branch: "topic"),
+                ], more: #","lastStart":{"profile":"codex","always":"claude@work","place":"\#(computer)"}"#, named: named)
+        }
+        let (fleet, host) = try window()
+        let mark = "workspace-agent-" + host.id.uuidString
+        defer { UserDefaults.standard.removeObject(forKey: mark) }
+        UserDefaults.standard.set("codex", forKey: mark)
+        host.projects.take(try lists(), on: host)
+        fleet.startWork(on: host, in: try item("orbit", on: host))
+        #expect(StartNow(fleet).agent == "claude@work" && StartNow(fleet).place == .folder)
+        #expect(StartNow(fleet).order?.source.folder == "/w/orbit" && StartNow(fleet).order?.place == .folder)
+        // The project's own choice stands over the computer's.
+        host.projects.take(try lists(#","always":"claude","alwaysPlace":"branch""#), on: host)
+        #expect(StartNow(fleet).agent == "claude" && StartNow(fleet).place == .main)
+        host.projects.take(try lists(computer: "branch"), on: host)
+        #expect(StartNow(fleet).place == .main)
+        // One that keeps one row for a folder starts a branch.
+        host.projects.take(try lists(named: false), on: host)
+        #expect(StartNow(fleet).place == .main)
+    }
+
+    /// The page is left with nothing written: it opens on the defaults again,
+    /// not on what was chosen and never started.
+    @Test func whatWasChosenAndNotStartedIsGoneWithThePage() throws {
+        let (fleet, host) = try window(more: #","lastStart":{"always":"claude","place":"folder"}"#)
+        let orbit = try item("orbit", on: host)
+        fleet.openPage(of: orbit, on: host)
+        let draft = fleet.startDraft
+        draft.choose(agent: "codex")
+        draft.chat = false
+        draft.place = .main
+        fleet.leaveNewWork()
+        fleet.openPage(of: orbit, on: host)
+        #expect(StartNow(fleet).agent == "claude" && StartNow(fleet).place == .folder && draft.chat == nil)
+        // Words keep what was chosen for them.
+        draft.choose(agent: "codex")
+        draft.place = .main
+        draft.words = "Fix it"
+        fleet.leaveNewWork()
+        fleet.openPage(of: orbit, on: host)
+        #expect(StartNow(fleet).agent == "codex" && StartNow(fleet).place == .main)
+    }
+
+    /// Chat or Terminal is one choice of this phone's, for "+" and for new
+    /// work, on every computer.
+    @Test func chatOrTerminalIsTheOneChoiceOfNewTabs() throws {
+        let kept = UserDefaults.standard.object(forKey: "new-tab-chat")
+        defer { UserDefaults.standard.set(kept, forKey: "new-tab-chat") }
+        let (fleet, host) = try window()
+        fleet.startWork(on: host, in: try item("orbit", on: host))
+        UserDefaults.standard.set(false, forKey: "new-tab-chat")
+        #expect(StartNow(fleet).agent == "claude" && !StartNow(fleet).chat)
+        UserDefaults.standard.removeObject(forKey: "new-tab-chat")
+        #expect(StartNow(fleet).chat)
+    }
+
     /// An agent somebody starts there meanwhile, on another device, changes
     /// neither the agent nor the place in front of the person.
     @Test func whatIsStartedElsewhereChangesNothingUnderTheWords() throws {
@@ -1821,9 +1885,9 @@ import Testing
         try started("claude")
         #expect(StartNow(fleet).agent == "claude")
         draft.words = "Fix it"
-        let form = "workspace-chat-" + host.id.uuidString
-        defer { UserDefaults.standard.removeObject(forKey: form) }
-        UserDefaults.standard.set(false, forKey: form)
+        let form = UserDefaults.standard.object(forKey: "new-tab-chat")
+        defer { UserDefaults.standard.set(form, forKey: "new-tab-chat") }
+        UserDefaults.standard.set(false, forKey: "new-tab-chat")
         try started("claude@work")
         #expect(StartNow(fleet).agent == "claude" && StartNow(fleet).chat)
         // The words keep it while the page is left, and while others' stand
@@ -1897,6 +1961,39 @@ import Testing
         #expect(draft.model != nil)
         draft.choose(agent: "codex")
         #expect(draft.model == nil && StartNow(fleet).order?.program == "agent:codex")
+    }
+
+    /// Used up, its fallback starts in its place, on the model chosen where
+    /// both are of one agent. What was chosen stays what was chosen.
+    @Test func aUsedUpAccountStartsTheOneItNames() throws {
+        let (fleet, host) = try window()
+        let draft = fleet.startDraft
+        fleet.startWork(on: host, in: try item("orbit", on: host))
+        draft.words = "Fix it"
+        draft.choose(agent: "claude@work")
+        draft.model = ModelSelection(id: "claude-haiku-5-5")
+        #expect(StartNow(fleet).order?.agent == "claude@work")
+        func usedUp(_ id: String) {
+            host.plans[id] = PlanReading(
+                json: #"{"read":1,"windows":[{"kind":"five_hours","scope":"","used":100,"resets":\#(host.clockNow + 3600)}],"show":0}"#)
+        }
+        usedUp("claude@work")
+        let order = try #require(StartNow(fleet).order)
+        #expect(order.agent == "claude" && order.program == "chat:claude" && order.ask.agent == "claude@work")
+        #expect(order.choice == ["--model", "claude-haiku-5-5"])
+        #expect(StartNow(fleet).agent == "claude@work")
+        // Without another it starts itself, as it was chosen.
+        draft.choose(agent: "claude")
+        usedUp("claude")
+        #expect(StartNow(fleet).order?.agent == "claude")
+        // Another agent gets no model of this one's, and a Terminal where it can't chat.
+        host.projects.profiles = [
+            AgentProfile(id: "claude", agent: "claude", title: "Claude Code", fallback: "codex"),
+            AgentProfile(id: "codex", agent: "codex", title: "Codex"),
+        ]
+        draft.model = ModelSelection(id: "claude-haiku-5-5")
+        let other = try #require(StartNow(fleet).order)
+        #expect(other.agent == "codex" && other.program == "agent:codex" && other.choice.isEmpty)
     }
 
     // MARK: What the plane says

@@ -181,6 +181,23 @@ private final class StartPickerMarker {}
         let terminal = try list([row("/a")], computer: #","lastStart":{"profile":"codex","always":""}"#)
         #expect(LastStarted(terminal, root: "/a", profiles: profiles) == LastStarted(profile: ""))
     }
+
+    /// Where work goes: what a person set for the project, else what the
+    /// computer says, and never where the last one went.
+    @Test func thePlaceIsADefaultToo() throws {
+        let rows = [
+            row("/a", #","lastStart":{"profile":"codex","place":"branch"}"#),
+            row("/b", #","lastStart":{"place":"branch","alwaysPlace":"branch"}"#),
+            row("/c", #","lastStart":{"place":"folder","alwaysPlace":"folder"}"#),
+            row("/d"),
+        ]
+        func places(_ computer: String) throws -> [StartPlace?] {
+            let list = try list(rows, computer: #","lastStart":{"always":"claude","place":"\#(computer)"}"#)
+            return ["/a", "/b", "/c", "/d", nil].map { LastStarted(list, root: $0, profiles: profiles).place }
+        }
+        #expect(try places("folder") == [.folder, .main, .folder, .folder, .folder])
+        #expect(try places("branch") == [.main, .main, .folder, .main, .main])
+    }
 }
 
 /// What Usage shows of a computer's accounts (0.27).
