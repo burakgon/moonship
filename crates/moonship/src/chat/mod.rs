@@ -30,6 +30,10 @@ pub use show::refusal;
 mod talk;
 pub mod checkpoint;
 mod turns;
+mod kept;
+/// What the Core tells the program that keeps the files of agents at work in
+/// Terminals, and whether such work was left without an end.
+pub(crate) use kept::beside::{Told as AtWork, left_open};
 mod unsent;
 mod went;
 mod brief;
@@ -405,6 +409,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["brief", id] => print_brief(id).map(|()| 0),
         ["connect", id] => relay(id).map(|()| 0),
         ["follow", terminal] => follow(terminal).map(|()| 0),
+        // Beside the Core, which tells it of the agents at work.
+        ["keep"] => kept::beside::run().map(|()| 0),
         ["answer", id, ask, choice] => {
             person()?;
             answer(id, ask, choice)

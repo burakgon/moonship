@@ -31,6 +31,12 @@ pub const TYPED: &str = "it was typed in the Terminal, where its files are not k
 /// settings, which the next turn asks again.
 const SLOW: &str = "Git took longer than 8 seconds to list this repository’s settings, so Moonship ran no Git there as the turn began. The next turn tries again.";
 
+/// Why no checkpoint was made where `why` is what the repository's settings
+/// could not be read for.
+pub fn unread(why: String) -> String {
+    if why == crate::review::ship::programs::SLOW { SLOW.to_owned() } else { why }
+}
+
 /// How the files of a turn were kept as it began.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
@@ -164,7 +170,7 @@ impl Turns {
                     })
                 }
                 Err(why) => {
-                    *unread = Some(if why == crate::review::ship::programs::SLOW { SLOW.to_owned() } else { why });
+                    *unread = Some(self::unread(why));
                     None
                 }
             };

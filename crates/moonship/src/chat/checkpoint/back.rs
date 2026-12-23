@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Work {
     pub before: Option<String>,
+    /// `before` with what commits brought in meanwhile laid over it (a pull,
+    /// a checkout), where any did: that is not the turn's change.
+    pub base: Option<String>,
     pub after: Option<String>,
     /// Files that changed as it had begun and before they were kept, or as
     /// it had ended: its change and somebody else's cannot be told apart.
@@ -65,7 +68,7 @@ impl Repo {
     /// is told the two before a file is written, and none is where it
     /// refuses.
     pub fn back_over(&self, conversation: &str, works: &[Work], what: &str, kept: impl FnOnce(&str, &str) -> Result<(), String>) -> Result<Restored, String> {
-        let trees: HashSet<&str> = works.iter().flat_map(|work| [&work.before, &work.after]).flatten().map(String::as_str).collect();
+        let trees: HashSet<&str> = works.iter().flat_map(|work| [&work.before, &work.base, &work.after]).flatten().map(String::as_str).collect();
         let records = self.records(conversation, &trees)?;
         let known = |tree: &'_ Option<String>| tree.as_deref().and_then(|tree| records.get_key_value(tree)).map(|(tree, _)| tree.as_str());
         let mut at = works.first().and_then(|work| known(&work.before)).ok_or(super::LOST)?;
@@ -83,7 +86,11 @@ impl Repo {
             }
             let began = at;
             if let Some(after) = known(&work.after) {
-                let inside = self.names(at, after)?;
+                let base = known(&work.base).filter(|_| !unsure).unwrap_or(at);
+                if base != at {
+                    changes.by_others(self.names(at, base)?);
+                }
+                let inside = self.names(base, after)?;
                 if unsure || work.mixed { changes.by_anyone(inside, at) } else { changes.by_a_turn(inside, at) }
                 (at, unsure) = (after, false);
             } else {

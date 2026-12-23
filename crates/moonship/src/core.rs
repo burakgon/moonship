@@ -5,6 +5,7 @@
 
 mod agent_tab;
 mod conversations;
+mod files;
 mod gate;
 mod line_editor;
 mod projects;
@@ -326,6 +327,8 @@ struct Core {
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
     keeping: crate::awake::Keeping,
+    /// The agents at work, as the program that keeps their files is told.
+    files: files::Files,
     /// The rows a person put away, and the notifications.
     list: list::List,
     /// The agent each Terminal opened as `install:NAME` installs: a second
@@ -1010,6 +1013,7 @@ impl Core {
             held: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
+            files: files::Files::default(),
             list: list::List::default(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
@@ -1047,6 +1051,7 @@ impl Core {
         // with the window closed too (0.31).
         crate::usage::alerts::start();
         crate::projects::watch::start();
+        self.files = files::Files::new(&self.exe);
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 if let Some(t) = self.terminals.get(&id)
@@ -1060,6 +1065,7 @@ impl Core {
                 }
             }
             self.stamp();
+            self.tell_files();
             self.tend_list();
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.

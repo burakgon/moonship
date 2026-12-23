@@ -57,12 +57,23 @@ fn path(agent: &str, session: &str) -> Option<PathBuf> {
     place("unsent", agent, session)
 }
 
-/// Writes `text` at `path`, for its owner alone, whole or not at all:
-/// beside it, then put in its place.
+/// Makes `folder`, for its owner alone, where it is not there yet.
+pub(super) fn folder(folder: &std::path::Path) -> Result<(), String> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())
+}
+
+/// As `place_whole`, and lets go of what was kept there for conversations not
+/// shown again for thirty days.
 pub(super) fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
     let folder = path.parent().ok_or("no folder to keep it in")?;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())?;
+    self::folder(folder)?;
     forget_old(folder);
+    place_whole(path, text)
+}
+
+/// Writes `text` at `path`, for its owner alone, whole or not at all:
+/// beside it, then put in its place.
+pub(super) fn place_whole(path: &std::path::Path, text: &str) -> Result<(), String> {
     let beside = path.with_extension(format!("{}.part", std::process::id()));
     let written = std::fs::OpenOptions::new()
         .write(true)

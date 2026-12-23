@@ -257,6 +257,32 @@ fn files_of_a_turn_that_ran_beside_another_agent_stay_and_are_named() {
 }
 
 #[test]
+fn what_a_pull_brought_in_while_a_turn_ran_stays() {
+    let mut told = Told::new("pulled");
+    let git = |args: &[&str]| told.lab.git(args);
+    // Somebody else's commit, older than the turn that brings it in.
+    git(&["checkout", "-q", "-b", "theirs"]);
+    told.lab.write("src/b.rs", "theirs\n");
+    told.lab.write("docs/plan.md", "theirs\n");
+    git(&["-c", "user.name=Grace", "commit", "-q", "-am", "theirs"]);
+    git(&["checkout", "-q", "main"]);
+    // A turn that changed one of its files before, and one that pulls.
+    told.turn(|lab| lab.write("docs/plan.md", "by the first turn\n"));
+    told.lab.git(&["checkout", "-q", "docs/plan.md"]);
+    let before = told.repo.take(NAME, "before").unwrap();
+    let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 4;
+    told.lab.write("src/a.rs", "by the turn\n");
+    told.lab.git(&["merge", "-q", "--ff-only", "theirs"]);
+    let after = told.repo.take(NAME, "after").unwrap();
+    let turn = told.repo.turn(NAME, &before.tree, before.head.as_deref(), &after.tree, after.head.as_deref(), began).unwrap();
+    assert_eq!((turn.files, turn.from == before.tree), (1, false));
+    told.works.push(Work { before: Some(before.tree), base: Some(turn.from), after: Some(after.tree), ..Work::default() });
+    let back = told.back(0);
+    assert_eq!((told.read("src/a.rs"), told.read("src/b.rs"), told.read("docs/plan.md")), ("fn a() {}\n".into(), "theirs\n".into(), "theirs\n".into()));
+    assert_eq!(back.kept_as_they_are, ["docs/plan.md"]);
+}
+
+#[test]
 fn nothing_is_written_before_the_way_back_is_kept_nor_where_it_cannot_be() {
     let mut told = Told::new("way-back");
     told.turn(|lab| lab.write("src/a.rs", "by the turn\n"));

@@ -166,6 +166,7 @@ unsafe extern "C" {
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn statvfs(path: *const c_char, buf: *mut u64) -> c_int;
+    fn setpriority(which: c_int, who: u32, priority: c_int) -> c_int;
 
 }
 
@@ -919,6 +920,14 @@ pub fn detached(command: &mut std::process::Command) -> io::Result<std::process:
         command.pre_exec(detach);
     }
     command.spawn()
+}
+
+/// Has this process, and all it starts from now on, come after what else the
+/// computer does.
+pub fn behind() {
+    const PROCESS: c_int = 0;
+    // SAFETY: setpriority takes no pointer; 0 is this process.
+    let _ = unsafe { setpriority(PROCESS, 0, 5) };
 }
 
 /// Goes on in a new process, which launchd collects once this one exits,
