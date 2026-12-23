@@ -175,7 +175,14 @@ pub(super) fn patch(root: &str, file: &File, shape: u8) -> Result<Patch> {
         args.extend(["--find-renames", str::from_utf8(&head).map_err(|_| FAILED)?.trim(), "--"]);
         args.extend(file.from.as_deref());
         args.push(&file.path);
-        super::shaped(at, file, git(at, &args, None, FAILED)?, shape)
+        let data = git(at, &args, None, FAILED)?;
+        // Of a file in conflict the folder can hold what the last commit
+        // does, as where the other side deleted it: it is not a change that
+        // moved on.
+        if data.is_empty() && file.status == 'U' {
+            return Err(CONFLICT);
+        }
+        super::shaped(at, file, data, shape)
     };
     patch.map_err(|reason| if reason == UNSUPPORTED && file.status != 'U' { BINARY } else { reason })
 }

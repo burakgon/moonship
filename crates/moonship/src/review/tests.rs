@@ -544,3 +544,29 @@ fn a_window_that_settles_by_blocks_is_refused_in_words_it_has_and_nothing_is_wri
         assert_eq!(std::fs::read_to_string(repo.0.join("a")).unwrap(), torn);
     }
 }
+
+/// A file the other side of a merge deleted is in the folder as the last
+/// commit has it: its diff is empty, and it is said to be in conflict, not
+/// to change faster than it can be read.
+#[test]
+fn a_file_in_conflict_with_nothing_to_show_says_that_it_is_in_conflict() {
+    let repo = Repo::new();
+    repo.save("a", "one\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    repo.git(&["checkout", "-qb", "other"]);
+    repo.git(&["rm", "-q", "a"]);
+    repo.git(&["commit", "-qm", "other"]);
+    repo.git(&["checkout", "-q", "topic"]);
+    repo.save("a", "topic\n");
+    repo.git(&["commit", "-qam", "topic"]);
+    let merge = Command::new("/usr/bin/git").current_dir(&repo.0).args(["merge", "-q", "other"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    assert!(!merge.status.success());
+    let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
+    for shape in [0, HIDE_SPACE] {
+        let Ok(Answer::Files(list)) = transport::perform(&repo.0, here.clone().shaped(shape)) else { panic!() };
+        assert_eq!((list.files[0].path.as_str(), list.files[0].status), ("a", 'U'));
+        let said = transport::perform(&repo.0, here.clone().shaped(shape).select(&list, &list.files[0]));
+        assert_eq!(said.map(|_| ()).map_err(in_words), Err("This file has a merge conflict."));
+    }
+}
