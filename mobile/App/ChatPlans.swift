@@ -98,7 +98,8 @@ extension ChatFeed {
         var waits = false
         for (ask, plan) in writing.plans.asked where !answering.contains(ask) {
             let held = items.first { $0.id == ask }
-            if held?.state == "open" {
+            // One older than what is held here is still told among those asked.
+            if held?.state == "open" || held == nil && state?.asks.contains(ask) == true {
                 looked.over[ask] = nil
                 continue
             }

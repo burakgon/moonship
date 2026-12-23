@@ -70,6 +70,22 @@ import Testing
         #expect(book.waiting(on: "p") == [kept] && book.notes(on: "q").isEmpty)
     }
 
+    /// Words that wait or are being typed are the person's, and nobody has
+    /// them yet. What was put away or given up is none of them.
+    @Test func whatWaitsOrIsTypedHoldsWords() throws {
+        var book = PlanBook()
+        let one = try note(3...3, "Why?")
+        #expect(!book.holdsWords)
+        book.type(one)
+        #expect(book.holdsWords)
+        book.leave(one)
+        #expect(!book.holdsWords && book.left == [one])
+        let kept = book.keep(one)
+        #expect(kept && book.holdsWords)
+        _ = book.giveUp(["a"])
+        #expect(!book.holdsWords)
+    }
+
     /// Those that an answer has among its words are sent; the others wait
     /// until they are given up, and then their words are told in the order
     /// of their lines.

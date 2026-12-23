@@ -8,7 +8,9 @@ struct PlanLines {
     let starts: [Int]
     /// The agent waits for an answer to it, and none is on its way.
     let takes: Bool
+    /// A finger on a block of these lines, and what VoiceOver offers there.
     let press: @MainActor (ClosedRange<Int>) -> Void
+    let add: @MainActor (ClosedRange<Int>) -> Void
     let edit: @MainActor (PlanNote) -> Void
     let delete: @MainActor (PlanNote) -> Void
 
@@ -52,10 +54,19 @@ struct ChatPlan: View {
                 PlanLines(
                     notes: feed.writing.plans.notes(on: item.id), starts: PlanLines.starts(read.blocks, read.places),
                     takes: !item.open && feed.noted(item.id) != nil,
-                    // While something is written in the field, a press puts the keyboard away and no more.
-                    press: { if terminal.chatKeyboard == nil { feed.note(on: $0, of: item) } },
+                    press: press, add: { feed.note(on: $0, of: item) },
                     edit: { feed.editNote($0.id) },
                     delete: { fleet.delete($0, of: feed, in: terminal) }))
+    }
+
+    /// While something is written in the field, a finger on the plan puts the
+    /// keyboard away, as anywhere in the chat, and no more.
+    func press(_ lines: ClosedRange<Int>) {
+        guard terminal.chatKeyboard == nil else {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            return
+        }
+        feed.note(on: lines, of: item)
     }
 }
 
@@ -87,7 +98,7 @@ struct PlanBlock<Block: View>: View {
                 .contentShape(.rect)
                 .gesture(TapGesture().onEnded { plan?.press(lines) }, isEnabled: plan?.takes == true)
                 .accessibilityActions {
-                    if plan?.takes == true { Button("Add Note") { plan?.press(lines) } }
+                    if plan?.takes == true { Button("Add Note") { plan?.add(lines) } }
                 }
             if let plan {
                 ForEach(plan.under(lines)) { PlanNoteCard(note: $0, plan: plan) }

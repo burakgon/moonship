@@ -144,6 +144,10 @@ public struct PlanBook: Codable, Equatable, Sendable {
         }
     }
 
+    /// Words that nobody has yet: those that wait and those being typed. What
+    /// the person put away is none of them.
+    public var holdsWords: Bool { !typed.isEmpty || notes.contains(where: \.waits) }
+
     // MARK: Writing one
 
     /// The note that a press on lines of a plan opens: the one that waits on

@@ -6307,14 +6307,26 @@ final class Flows: XCTestCase {
         undo.tap()
         XCTAssertTrue(said("2 notes go with your answer").waitForExistence(timeout: 5), app.debugDescription)
         // A link in the plan is a link still, and its words can be chosen.
-        let lead = said("A failed request is tried again at once")
+        let lead = said("says to wait longer each time")
         show(lead)
+        lead.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 11)).tap()
+        XCTAssertTrue(questionButton("link-copy", "Copy Link").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(words.exists, app.debugDescription)
+        cancelQuestion("link-cancel")
         lead.press(forDuration: 1)
         XCTAssertFalse(words.exists, app.debugDescription)
         let copy = app.menuItems["Copy"].firstMatch.exists || app.buttons["Copy"].firstMatch.exists
         capture("Its words can be chosen", fold: false)
         XCTAssertTrue(copy, app.debugDescription)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+        // While one writes, a press on the plan puts the keyboard away and no more.
+        let field = element("chat-field")
+        field.tap()
+        XCTAssertTrue(keys.waitForExistence(timeout: 5), app.debugDescription)
+        let seen = [lead, step, third].first { $0.isHittable && $0.frame.maxY < field.frame.minY }
+        try XCTUnwrap(seen, app.debugDescription).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+        XCTAssertTrue(keys.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(words.exists, app.debugDescription)
         capture("Two notes wait", fold: false)
         // They go with the no that is for them.
         XCTAssertEqual(deny.label, "Keep Planning with 2 Notes")
@@ -6323,7 +6335,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(deny.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(deny.label == "Keep Planning" && !element("ask-notes").exists, app.debugDescription)
-        XCTAssertFalse((element("chat-field").value as? String ?? "").contains("429"), app.debugDescription)
+        XCTAssertFalse((field.value as? String ?? "").contains("429"), app.debugDescription)
         capture("The next plan", fold: false)
         // And stand under the old one, with nothing to press.
         let sent = app.descendants(matching: .any).matching(

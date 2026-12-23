@@ -397,8 +397,8 @@ def shut():
 PLANS = [
     """# Steady the retries
 
-A failed request is tried again at once, ten times. It should wait longer each time, as \
-[the guide](https://example.com/retries) says.
+[The guide](https://example.com/retries) says to wait longer each time. A failed request is tried again at \
+once, ten times.
 
 1. Read what a failed request leaves behind
 2. Retry on every error

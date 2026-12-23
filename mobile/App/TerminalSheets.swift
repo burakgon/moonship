@@ -80,7 +80,7 @@ extension Terminal {
     var holdsWords: Bool {
         let chat = openChat?.writing ?? conversation.map(ChatWriting.of)
         return ChatAsk.words(unsent) != nil || ChatAsk.words(agent.body) != nil || chat?.holdsWords == true
-            || chat?.plans.asked.isEmpty == false || openChat?.queued.isEmpty == false
+            || chat?.plans.holdsWords == true || openChat?.queued.isEmpty == false
     }
 }
 

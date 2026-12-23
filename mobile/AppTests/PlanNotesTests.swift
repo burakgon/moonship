@@ -144,6 +144,23 @@ import UIKit
         #expect(talk.feed.noted("p1") == nil && ChatApprovalCard.plan(old))
     }
 
+    /// While something is written in the field, a finger on the plan puts the
+    /// keyboard away, as anywhere in the chat, and opens nothing. The next one
+    /// is for a note.
+    @Test func aPressOnThePlanWhileWritingOnlyPutsTheKeyboardAway() async throws {
+        let talk = try await asked()
+        defer { talk.end() }
+        try await talk.appear()
+        talk.feed.goesOn = true
+        try await talk.until { talk.terminal.chatKeyboard != nil }
+        let view = ChatPlan(item: try plan(talk), terminal: talk.terminal, feed: talk.feed)
+        view.press(5...5)
+        #expect(talk.feed.noting == nil && talk.feed.sheet == nil)
+        try await talk.until { talk.terminal.chatKeyboard == nil }
+        view.press(5...5)
+        #expect(talk.feed.noting?.span == 5...5)
+    }
+
     /// A card is about a plan by what it names, whatever its choices are
     /// called; one of a command is not.
     @Test func aCardIsAboutThePlanItNames() throws {
@@ -351,6 +368,23 @@ import UIKit
         #expect(talk.feed.draft.isEmpty == answered)
     }
 
+    /// One that is asked still and older than what is held here is not over:
+    /// its notes wait on.
+    @Test func aCardThatIsAskedStillButNotHeldKeepsItsNotes() async throws {
+        let wait = ChatFeed.planWait
+        ChatFeed.planWait = .milliseconds(50)
+        defer { ChatFeed.planWait = wait }
+        let talk = try await asked()
+        defer { talk.end() }
+        try note(5...5, "Only on 5xx.", in: talk)
+        talk.startAnew()
+        talk.begin(with: [["id": "u9", "kind": "user", "text": "What else"]])
+        try await talk.reach()
+        try await talk.until { talk.feed.items.map(\.id) == ["u9"] }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(fates(talk) == ["waits"] && talk.feed.draft.isEmpty && talk.asked("item").isEmpty)
+    }
+
     /// A waiting message is changed in the field: the notes' words would go
     /// with it. They wait until that is done.
     @Test func notesKeepOutOfAMessageThatIsBeingChanged() async throws {
@@ -407,6 +441,12 @@ import UIKit
         let talk = try await asked()
         defer { talk.end() }
         #expect(!talk.terminal.holdsWords)
+        // What the person put away is no word that would be lost.
+        talk.feed.note(on: 6...6, of: try plan(talk))
+        talk.feed.noting?.text = "Five"
+        #expect(talk.terminal.holdsWords)
+        talk.feed.leaveNote()
+        #expect(!talk.terminal.holdsWords)
         try note(5...5, "Only on 5xx.", in: talk)
         #expect(talk.terminal.holdsWords)
         ChatWriting.forget(of: UUID())
@@ -430,7 +470,8 @@ import UIKit
         }
         let notes = try [note(4...4), note(3...3), note(3...6), note(8...9)]
         let plan = PlanLines(
-            notes: notes, starts: starts, takes: true, press: { _ in }, edit: { _ in }, delete: { _ in })
+            notes: notes, starts: starts, takes: true, press: { _ in }, add: { _ in }, edit: { _ in },
+            delete: { _ in })
         #expect(plan.under(3...3).map(\.span) == [3...3, 4...4])
         #expect(plan.under(6...6).map(\.span) == [3...6] && plan.under(8...8).map(\.span) == [8...9])
         #expect(plan.under(5...5).isEmpty && plan.under(1...1).isEmpty)
