@@ -30,6 +30,11 @@ import Testing
     /// can't be listed. And how often they were asked for.
     var files: [String]?
     private(set) var listings = 0
+    /// What stands in a file of the workspace, by its path; one that is not
+    /// here has no text.
+    var texts = [String: String]()
+    /// The files Git has in conflict; nil: its changes can't be read.
+    var conflicts: [String]?
     /// What runs in a Terminal; a shell at its prompt where nothing is named.
     var programs = [TerminalID: String]()
     /// The Terminals it was asked to close, each with those named beside it.
@@ -91,6 +96,8 @@ import Testing
             self?.listings += 1
             return self?.files
         }
+        pipe.text = { [weak self] path in self?.texts[path] }
+        pipe.unmerged = { [weak self] in self?.conflicts }
         pipe.runs = { [weak self] terminal in self?.programs[terminal] }
         pipe.closes = { [weak self] terminals in
             self?.closed.append(terminals)
@@ -210,6 +217,8 @@ import Testing
         var typed: (@MainActor (UInt32, String) -> Void)?
         var tell: (@MainActor (String?) -> [Said])?
         var list: (@MainActor () -> [String]?)?
+        var text: (@MainActor (String) -> String?)?
+        var unmerged: (@MainActor () -> [String]?)?
         var runs: (@MainActor (TerminalID) -> String?)?
         /// Whether it is answered.
         var closes: (@MainActor ([TerminalID]) -> Bool)?
@@ -275,7 +284,22 @@ import Testing
                 if MainActor.assumeIsolated({ closes?(terminals) }) != false { done(id) }
                 return
             }
-            // 47 asks for the files of a folder, told in the order of their bytes.
+            // 45 asks for what Git lists as changed.
+            if all.count >= 9, all[4] == 45, let files = MainActor.assumeIsolated({ unmerged?() }) {
+                var payload = Data([1]) + words("/shop") + words("topic") + little(files.count)
+                for path in files { payload += words(path) + words("") + little(0) + little(Int(UInt8(ascii: "U"))) }
+                return send(id, payload)
+            }
+            // 47 with a file's name asks for what stands in it. Behind the
+            // folder's 32 bytes and the key's are its length and the name.
+            if all.count > 89, all[4] == 47, number(all.dropFirst(45)) == 1 {
+                let path = String(decoding: all.dropFirst(89), as: UTF8.self)
+                guard let text = MainActor.assumeIsolated({ text?(path) }) else {
+                    return send(id, Data([0]) + little(Int(ProjectFileIssue.unsupported.rawValue)))
+                }
+                return send(id, Data([2]) + words(path) + little(32) + Data(count: 32) + little(1) + words(text))
+            }
+            // 47 alone asks for the files of a folder, told in the order of their bytes.
             if all.count >= 9, all[4] == 47, let files = MainActor.assumeIsolated({ list?() }) {
                 var payload = Data([1]) + words("/shop") + little(32) + Data(count: 32)
                 payload += little(1) + little(files.count)

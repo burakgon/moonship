@@ -165,7 +165,9 @@ import XCTest
     func area(_ words: String) -> UITextView? {
         func find(_ view: UIView) -> UITextView? {
             if let area = view as? UITextView, area.isEditable { return area.text == words ? area : nil }
-            return view.subviews.lazy.compactMap(find).first
+            // Each is asked once: a lazy map asks the one it finds again, at every depth.
+            for below in view.subviews { if let area = find(below) { return area } }
+            return nil
         }
         return find(window)
     }

@@ -13,6 +13,8 @@ struct ChangesView: View {
     @PageStack private var stack
     @State private var opened = false
     @State private var handing: HandedWords?
+    /// A file in conflict, opened as it is in its folder.
+    @State private var file: ProjectTarget?
 
     var body: some View {
         let book = host.projects.changes(of: terminal, on: host)
@@ -31,7 +33,7 @@ struct ChangesView: View {
             }
             .listRowInsets(ChangesRow.insets)
             if let paused = ship?.paused {
-                ConflictSection(book: book, paused: paused, branch: ship?.branch ?? "")
+                ConflictSection(book: book, paused: paused, branch: ship?.branch ?? "", open: opens(book))
             }
             FileSection(host: host, terminal: terminal, book: book, choice: choice, ship: ship)
             CommitSections(host: host, terminal: terminal, book: book, commits: commits, ship: ship)
@@ -52,6 +54,9 @@ struct ChangesView: View {
             await book.settled()
         }
         .modifier(ChangesAsking(book: book, output: route(.refusal)))
+        .navigationDestination(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) {
+            if let file { ProjectPicker(host: host, terminal: book.reader ?? terminal, initial: file) }
+        }
         .onAppear {
             book.show(for: terminal, computer: fleet.computerName(host))
             if !opened { book.open() }
@@ -65,6 +70,12 @@ struct ChangesView: View {
     }
 
     private func route(_ page: WorkPage) -> WorkRoute { WorkRoute(page, terminal, on: host) }
+
+    /// Opens a file of the folder, on a computer that opens files.
+    private func opens(_ book: ChangesBook) -> ((String) -> Void)? {
+        guard !terminal.raw, let root = book.repo?.root, let folder = book.reader?.facts.folder else { return nil }
+        return { file = ProjectTarget(path: $0, root: root, folder: folder, line: 1) }
+    }
 
     // MARK: Rows
 
@@ -410,6 +421,7 @@ private struct ConflictSection: View {
     let book: ChangesBook
     let paused: ShipStatus.Paused
     let branch: String
+    let open: ((String) -> Void)?
 
     var body: some View {
         let listed = Onward.files(paused)
@@ -427,9 +439,10 @@ private struct ConflictSection: View {
                     ConflictRow(
                         path: path, paused: paused, branch: branch,
                         settling: book.settling.contains { $0.path == path },
-                        enabled: book.ready && (book.step == nil || book.step == .settling)
+                        enabled: book.ready && (book.step == nil || book.step == .settling),
+                        open: Onward.stands(path, paused) ? open.map { open in { open(path) } } : nil
                     ) { book.settle(path, $0) }
-                    .listRowInsets(ChangesRow.insets)
+                    .listRowInsets(EdgeInsets(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
                 }
             }
         }

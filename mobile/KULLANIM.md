@@ -150,8 +150,9 @@ ajana verir.
   dala gideceğini gösterir. Pull request’in kendi sayfası vardır:
   denetimleri, yanıt bekleyen yorumlar, dosyaları, commit’leri ve
   birleştirilebildiğinde **Birleştir…**
-- **Birleştirmeyi Sürdür** çakışan dosya kalmayınca gelir. Her birini kendi
-  satırında çözün ya da hepsini bir ajana verin.
+- **Birleştirmeyi Sürdür** çakışan dosya kalmayınca gelir. Dosyanın satırında
+  bir tarafı seçin, elle çözmek için dosyaya dokunun ya da hepsini bir ajana
+  verin. İşaretleri kalmayan dosyada Çözüldü yazar.
 - **Çalışma Alanını Sil…** önce neyin kalıcı olarak kaybolacağını, sonra
   orada hâlâ neyin çalıştığını, sonra neyin gidip neyin kaldığını söyler.
 

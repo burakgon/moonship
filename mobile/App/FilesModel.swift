@@ -774,6 +774,14 @@ final class FilesModel {
         }
     }
 
+    /// Brings a file with no text to change here, for a page that shows it as
+    /// the system does.
+    func look(at path: String) async throws -> URL {
+        let row = await listed(FolderRow(path: path, kind: .file))
+        guard (row.size ?? 0) <= Self.lookLimit else { throw ProjectFileIssue.large }
+        return try await fetch(row)
+    }
+
     /// Brings a file here to be saved where the person says, or to be looked
     /// at as the system shows it, whatever it is.
     func bring(_ row: FolderRow, toSave: Bool, from listing: FolderListing) {

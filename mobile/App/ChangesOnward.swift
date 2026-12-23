@@ -151,6 +151,23 @@ enum Onward {
         !["deleted-by-us", "added-by-them", "deleted-by-them", "added-by-us", "both-deleted"].contains(kind)
     }
 
+    /// Whether the file is in its folder, whatever stands in it.
+    static func stands(_ path: String, _ paused: ShipStatus.Paused) -> Bool {
+        if !paused.unresolved.contains(path), let settled = paused.settled.first(where: { $0.path == path }) {
+            return settled.took != "deleted"
+        }
+        return paused.kinds[path] != "both-deleted"
+    }
+
+    /// How a file's conflict ended, in a word; none while it stands. Git
+    /// itself knows only of those that were staged: of one whose markers are
+    /// gone the word is said too.
+    static func outcome(_ path: String, _ paused: ShipStatus.Paused, branch: String) -> String? {
+        guard !paused.unresolved.contains(path) else { return nil }
+        guard let settled = paused.settled.first(where: { $0.path == path }) else { return String(localized: "Resolved") }
+        return took(settled, paused, branch: branch)
+    }
+
     static func took(_ settled: ShipStatus.Paused.Settled, _ paused: ShipStatus.Paused, branch: String) -> String {
         let sides = sides(paused, branch: branch)
         switch settled.took {
@@ -189,7 +206,8 @@ enum Onward {
 }
 
 /// A file both sides changed: which side stays, by the branches' names, or
-/// what was chosen, with Undo.
+/// what became of it, with Undo. A press on it opens the file, to settle it
+/// by hand.
 struct ConflictRow: View {
     let path: String
     let paused: ShipStatus.Paused
@@ -197,6 +215,8 @@ struct ConflictRow: View {
     /// It is being settled now, or waits its turn.
     var settling = false
     var enabled = true
+    /// Opens the file; none where it is not there, or can't be opened here.
+    var open: (() -> Void)?
     let settle: (String) -> Void
     @Environment(\.dynamicTypeSize) private var size
 
@@ -205,24 +225,15 @@ struct ConflictRow: View {
     }
 
     var body: some View {
-        let open = paused.unresolved.contains(path)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                StatusGlyph(state: open ? .failed : .done, size: 18).frame(width: 24)
-                    .accessibilityLabel(open ? Text("In conflict") : Text("Resolved"))
-                if size.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 2) {
-                        PathName(path: path)
-                        outcome.lineLimit(2)
-                    }
-                    Spacer(minLength: 0)
-                } else {
-                    PathName(path: path)
-                    Spacer(minLength: 8)
-                    outcome.lineLimit(1)
-                }
+        let stands = paused.unresolved.contains(path)
+        VStack(alignment: .leading, spacing: 0) {
+            if let open {
+                Button(action: open) { file(stands) }.buttonStyle(.plain)
+                    .accessibilityHint("Opens the file").accessibilityIdentifier("conflict-open-" + path)
+            } else {
+                file(stands)
             }
-            if open {
+            if stands {
                 SideButtons {
                     ForEach(Onward.takes(paused, path: path, branch: branch), id: \.1) { take in
                         Button { settle(take.1) } label: { Text(verbatim: take.0) }
@@ -239,13 +250,34 @@ struct ConflictRow: View {
         }
     }
 
-    /// Which side was taken, or that it is on its way.
+    /// Its sign, its name and what became of it.
+    private func file(_ stands: Bool) -> some View {
+        HStack(spacing: 12) {
+            StatusGlyph(state: stands ? .failed : .done, size: 18).frame(width: 24)
+                .accessibilityLabel("In conflict").accessibilityHidden(!stands)
+            if size.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    PathName(path: path)
+                    outcome.lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            } else {
+                PathName(path: path)
+                Spacer(minLength: 8)
+                outcome.lineLimit(1)
+            }
+        }
+        .padding(.vertical, 9).frame(minHeight: Measure.target)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// What became of it, or that it is on its way.
     @ViewBuilder private var outcome: some View {
         if settling {
             ProgressView().controlSize(.small)
-        } else if let settled {
-            Text(verbatim: Onward.took(settled, paused, branch: branch)).font(.subheadline)
-                .foregroundStyle(Ink.secondary)
+        } else if let words = Onward.outcome(path, paused, branch: branch) {
+            Text(verbatim: words).font(.subheadline).foregroundStyle(Ink.secondary)
         }
     }
 }
@@ -262,6 +294,6 @@ private struct SideButtons<Buttons: View>: View {
         }
         .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
         .font(.subheadline.weight(.medium)).tint(.primary).truncationMode(.middle)
-        .padding(.leading, 36)
+        .padding(.leading, 36).padding(.bottom, 9)
     }
 }

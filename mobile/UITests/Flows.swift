@@ -6672,6 +6672,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("changes-paused").waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(element("changes-paused").label.contains("1 file is in conflict"), app.debugDescription)
         capture("A merge in conflict", fold: false)
+        // A press on the file opens it as it is, with the markers of both sides.
+        button("conflict-open-rows.txt").tap()
+        let source = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue((source.value as? String ?? "").contains("=======\nrow five"), app.debugDescription)
+        capture("A file in conflict", fold: false)
+        back()
         let keep = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'conflict-ours-'")).firstMatch
         XCTAssertTrue(keep.waitForExistence(timeout: 5), app.debugDescription)
         keep.tap()

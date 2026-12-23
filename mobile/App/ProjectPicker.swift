@@ -1,4 +1,5 @@
 import MoonshipBridge
+import QuickLook
 import SwiftUI
 
 /// A project's files in the column beside the work: its folders as an
@@ -6,7 +7,8 @@ import SwiftUI
 struct ProjectPicker: View {
     let host: Computer
     let terminal: Terminal
-    /// The working file of a diff, opened at once in the list's place.
+    /// The working file of a diff or of a conflict, opened at once in the
+    /// list's place.
     var initial: ProjectTarget?
 
     var body: some View {
@@ -18,7 +20,8 @@ struct ProjectPicker: View {
     }
 }
 
-/// The file a diff is of, as it is in its folder now.
+/// The file a diff or a conflict is of, as it is in its folder now. One
+/// with no text to change, as a picture, is shown by the system.
 private struct WorkingFile: View {
     let host: Computer
     let terminal: Terminal
@@ -26,6 +29,8 @@ private struct WorkingFile: View {
     @State private var draft: ProjectDraft?
     @State private var failure: String?
     @State private var ticket = UUID()
+    @State private var looking: URL?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Group {
@@ -43,6 +48,11 @@ private struct WorkingFile: View {
         .onChange(of: host.has(terminal)) { _, online in
             if online && draft == nil && failure != nil { ticket = UUID() }
         }
+        .quickLookPreview($looking)
+        .onChange(of: looking) { old, new in
+            if let old { PassingFile.remove(old) }
+            if new == nil { dismiss() }
+        }
     }
 
     private func load() async {
@@ -53,13 +63,18 @@ private struct WorkingFile: View {
             // What is being written opens with no computer in reach.
             let shelf = FileShelf.of(host)
             await shelf.open(for: host.profile)
-            if let kept = shelf.draft(at: FolderPath.join(target.root, target.path)) { return show(kept) }
+            let whole = FolderPath.join(target.root, target.path)
+            if let kept = shelf.draft(at: whole) { return show(kept) }
             guard folder.utf8.elementsEqual(target.folder.utf8) else { throw ProjectFileIssue.changed }
             guard host.has(terminal), let bridge = host.bridge else { throw ProjectFileIssue.offline }
             let files = try await bridge.projectFiles(terminal: terminal.id, in: folder)
             guard files.root.utf8.elementsEqual(target.root.utf8) else { throw ProjectFileIssue.changed }
-            let value = try await host.read(target.path, in: files, of: terminal)
-            if !Task.isCancelled { show(value) }
+            do {
+                let value = try await host.read(target.path, in: files, of: terminal)
+                if !Task.isCancelled { show(value) }
+            } catch let issue as ProjectFileIssue where issue == .unsupported || issue == .large {
+                looking = try await terminal.files.look(at: whole)
+            }
         } catch {
             if !Task.isCancelled { failure = ProjectCopy.message(error) }
         }

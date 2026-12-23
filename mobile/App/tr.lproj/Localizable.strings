@@ -1933,3 +1933,5 @@
 "Keep Its Helpers" = "Yardımcıları Kalsın";
 "What you wrote there and did not send is lost." = "Orada yazıp göndermedikleriniz kaybolur.";
 "“%@” was not closed." = "“%@” kapatılmadı.";
+/* a file in conflict, opened to be settled by hand */
+"Opens the file" = "Dosyayı açar";

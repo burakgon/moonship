@@ -139,8 +139,9 @@ diff to write a note on it; **Send 2 Notes to the Agent** hands them over.
 - **Open Pull Request…** asks for title, text and draft, into main. The
   pull request is a page of its own: its checks, the comments that wait
   for an answer, its files and commits, and **Merge…** once it can be.
-- **Continue Merge** comes once no file is in conflict. Settle each on its
-  row, or hand them all to an agent.
+- **Continue Merge** comes once no file is in conflict. Take one side of a
+  file on its row, tap the file to settle it by hand, or hand them all to an
+  agent. A file with no markers left says Resolved.
 - **Delete Workspace…** says first what would be lost for good, then what
   still works there, then what goes and what stays.
 
