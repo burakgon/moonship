@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 private fun Quiet(words: String) = Text(words, Modifier.padding(horizontal = 8.dp, vertical = 16.dp), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
 
-/** Every project of the connected computers with how many workspaces it has, New Workspace in each, and Open a Folder. */
+/** Every project of the connected computers with how many workspaces it has, New Work in each, and Open a Folder. */
 internal class ProjectsPage(val fleet: Fleet) : Panel { override val subject get() = "projects" }
 
 @Composable
@@ -55,9 +55,9 @@ internal fun ProjectsScreen(fleet: Fleet, page: ProjectsPage) {
                             Text(androidx.compose.ui.res.pluralStringResource(R.plurals.projects_workspaces, count, count), color = ink.quiet,
                                 fontSize = 13.5.sp, maxLines = 1)
                         }
-                        TextButton({ fleet.newWorkspace(host, root) }, Modifier.testTag("projects-new-${root.id}")) {
+                        TextButton({ fleet.openProject(host, root, asked = true) }, Modifier.testTag("projects-new-${root.id}")) {
                             Glyph(G.Plus, tint = ink.tint, size = 16.dp)
-                            Text(t(R.string.projects_new), Modifier.padding(start = 6.dp), color = ink.tint, fontSize = 15.sp)
+                            Text(t(R.string.new_work), Modifier.padding(start = 6.dp), color = ink.tint, fontSize = 15.sp)
                         }
                     }
                 }

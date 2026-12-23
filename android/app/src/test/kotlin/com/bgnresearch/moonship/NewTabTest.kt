@@ -303,10 +303,15 @@ class NewTabTest {
             val found = mutableMapOf<String, String>()
             for (file in File("src/main/res/$folder").listFiles().orEmpty().filter { it.name.endsWith(".xml") }) {
                 val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
-                val nodes = document.getElementsByTagName("string")
-                for (i in 0 until nodes.length) {
-                    val node = nodes.item(i)
-                    found[node.attributes.getNamedItem("name").nodeValue] = node.textContent.replace("\\'", "'").replace("\\\"", "\"")
+                for (tag in listOf("string", "item")) {
+                    val nodes = document.getElementsByTagName(tag)
+                    for (i in 0 until nodes.length) {
+                        val node = nodes.item(i)
+                        // Of what is counted, "name.one" and "name.other".
+                        val name = if (tag == "string") node.attributes.getNamedItem("name").nodeValue
+                            else node.parentNode.attributes.getNamedItem("name").nodeValue + "." + (node.attributes.getNamedItem("quantity") ?: continue).nodeValue
+                        found[name] = node.textContent.replace("\\'", "'").replace("\\\"", "\"")
+                    }
                 }
             }
             return found
@@ -315,7 +320,8 @@ class NewTabTest {
         private fun resolver(folder: String, locale: Locale): Words {
             val strings = table(folder)
             return { id, values ->
-                val name = R.string::class.java.fields.first { it.getInt(null) == id }.name
+                val name = R.string::class.java.fields.firstOrNull { it.getInt(null) == id }?.name
+                    ?: (R.plurals::class.java.fields.first { it.getInt(null) == id }.name + if (values[0] == 1) ".one" else ".other")
                 String.format(locale, strings.getValue(name), *values)
             }
         }

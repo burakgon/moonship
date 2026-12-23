@@ -1,7 +1,6 @@
 package com.bgnresearch.moonship
 
 import android.content.Intent
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.semantics.SemanticsActions
@@ -9,7 +8,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.centerRight
 import androidx.compose.ui.test.centerY
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -23,10 +24,12 @@ import androidx.test.core.app.ActivityScenario
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -38,7 +41,7 @@ internal class HomeListFlowTest : Tour() {
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
     private fun gone(tag: String) = ui.waitUntil(12_000) { !exists(tag) }
     private fun dp(value: Int) = with(ui.density) { value * density }
-    private fun words(id: Int) = context.getString(id)
+    private fun words(id: Int, vararg values: Any): String = context.getString(id, *values)
 
     private fun scene() {
         begin(workspaces = 5)
@@ -273,12 +276,7 @@ internal class HomeListFlowTest : Tour() {
     @Test fun aStartThatFailedGoesOnlyWhenItIsToldTo() {
         scene()
         val words = "Make the frames steady\nand say what was slow"
-        val source = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root } }
-        val start = Starting(1, Order(host, source, words, "claude", Place.Fresh, task = false), emptySet(), 0)
-        main {
-            start.state = Starting.State.Failed("This branch or folder already exists. Choose another name.")
-            fleet.starts.add(start)
-        }
+        val start = failed(words, "This branch or folder already exists. Choose another name.")
         see("start-row")
         for (way in listOf(1, -1)) {
             node("start-row").performTouchInput { if (way > 0) swipeRight() else swipeLeft() }
@@ -292,10 +290,124 @@ internal class HomeListFlowTest : Tour() {
         tap("list-undo")
         wait("start-row")
         ui.waitForIdle()
-        // Pressed, it is the form again as it was written.
+        // Pressed, it is its page again as it was written, which says why.
         tap("start-row")
-        waitFor("the form with its words") { fleet.panel is StartForm && fleet.startWords.text.toString() == words }
-        main { fleet.startWords.clearText() }
+        waitFor("the page with its words") { (fleet.panel as? NewWork)?.draft?.let { it === start.draft && it.words == words } == true }
+        wait("new-workspace-problem")
+        main {
+            fleet.giveUp(start)
+            fleet.app.starts.end(start.draft)
+        }
+    }
+
+    /** New work for the project's own folder that did not start, with [words] and [why], as it stands in the list. */
+    private fun failed(words: String, why: String, project: String = "orbit"): Starting = ui.runOnUiThread<Starting> {
+        val source = host.projects.listing.workspaces.first { it.project == project && it.folder == it.root }
+        val draft = fleet.app.starts.begin().apply { choose(source, host.id); insert(words) }
+        Starting(draft, StartOrder(source, draft.ask, "claude", true, StartPlace.Main, true)).also {
+            it.failure = why
+            it.watched = fleet
+            draft.start = it
+            fleet.starts.add(it)
+        }
+    }
+
+    /** A project's name opens its page, where new work is written, and starts nothing. Each project keeps its own words. */
+    @Test fun aProjectsNameOpensItsPageAndStartsNothing() {
+        scene()
+        val before = ui.runOnUiThread { host.sessions.keys.toSet() }
+        val (orbit, notes) = listOf("orbit", "notes").map { name -> ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == name && it.folder == it.root } } }
+        fun page(of: WorkspaceInfo): StartDraft {
+            see(space(of.project))
+            tap(space(of.project))
+            waitFor("the page of ${of.project}") { (fleet.panel as? NewWork)?.draft?.source?.root == of.root }
+            wait("new-workspace-task")
+            // The keyboard waits for the field to be pressed.
+            settle()
+            assertEquals(0, ime())
+            return ui.runOnUiThread { fleet.newWork!!.draft }
+        }
+        val draft = page(orbit)
+        node("new-workspace-task").performTextInput("Measure the hidden panes")
+        // It comes for the words, and goes before the page does.
+        ui.waitUntil(8_000) { ime() > 0 }
+        hide()
+        ui.waitUntil(8_000) { ime() == 0 }
+        if (!exists("wide")) back()
+        val other = page(notes)
+        assertEquals("", ui.runOnUiThread { other.words })
+        if (!exists("wide")) back()
+        assertSame(draft, page(orbit))
+        assertEquals("Measure the hidden panes", ui.runOnUiThread { draft.words })
+        // "+" goes on with the words left last, and brings the keyboard.
+        if (!exists("wide")) back()
+        tap("new-workspace")
+        waitFor("the page again") { (fleet.panel as? NewWork)?.draft === draft }
+        ui.waitUntil(8_000) { ime() > 0 }
+        node("new-workspace-task").performTextReplacement("")
+        assertEquals(before, ui.runOnUiThread { host.sessions.keys.toSet() })
+        hide()
+        if (!exists("wide")) return
+        // Beside the page its project stands lit in the list, and nothing of a session does.
+        node(space("orbit")).assertIsSelected()
+        assertEquals(1, ui.onAllNodes(isSelected() and hasAnyAncestor(hasTestTag("workspace-list"))).fetchSemanticsNodes().size)
+    }
+
+    /** The arrow folds a project; its sign then leads to the one that waits, or to new work that did not start, and its name to its page still. */
+    @Test fun aFoldedProjectsSignLeadsToWhoeverWantsThePerson() {
+        scene()
+        val heading = space("orbit")
+        see(heading)
+        tap("fold-orbit")
+        wait("sign-orbit")
+        // Of several that want the person it goes to one of those that want them most.
+        val wants = ui.runOnUiThread {
+            val there = host.sessions.values.filter { host.projects.listing.workspace(it.id)?.project == "orbit" }
+            there.filter { one -> one.signal == there.maxOf { it.signal } }.map { it.id }
+        }
+        tap("sign-orbit")
+        waitFor("who waits, in front") { fleet.panel == null && host.selected in wants }
+        if (!exists("wide")) back()
+        see(heading)
+        tap(heading)
+        waitFor("its page") { fleet.panel is NewWork }
+        assertTrue(ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root in host.folded })
+        if (!exists("wide")) back() else main { fleet.back() }
+        see(heading)
+        tap("fold-orbit")
+        // Where nobody else wants the person it is of the start that failed.
+        see(space("atlas"))
+        tap("fold-atlas")
+        val start = failed("Say why", "No room.", "atlas")
+        ui.waitUntil(8_000) { exists("sign-atlas") && words(R.string.home_go_to, "Say why") in node("sign-atlas").fetchSemanticsNode().config[SemanticsProperties.ContentDescription] }
+        tap("sign-atlas")
+        waitFor("its page, with its words") { (fleet.panel as? NewWork)?.draft === start.draft }
+        main {
+            fleet.back()
+            fleet.dismiss(start)
+        }
+        see(space("atlas"))
+        tap("fold-atlas")
+    }
+
+    /** A work with no tab open: its row opens the project's page with that work's folder chosen, and no Terminal by itself. */
+    @Test fun aRowWithoutATabOpensThePageAtItsFolder() {
+        scene()
+        val work = ui.runOnUiThread { host.projects.listing.workspaces.first { it.folder != it.root && it.git && it.terminals.isNotEmpty() } }
+        main { for (id in work.terminals) host.perform(Request.close(id, emptyList())) }
+        waitFor("no tab there", 30_000) { host.projects.listing.workspaces.firstOrNull { it.id == work.id }?.terminals?.isEmpty() == true }
+        val open = ui.runOnUiThread { host.sessions.keys.toSet() }
+        val row = "workspace-" + work.id
+        see(row)
+        tap(row)
+        waitFor("the page of its project") { (fleet.panel as? NewWork)?.draft?.place == StartPlace.Row }
+        wait("new-workspace-work")
+        assertEquals(open, ui.runOnUiThread { host.sessions.keys.toSet() })
+        if (exists("wide")) node(row).assertIsSelected()
+        // The cross brings the two places back.
+        tap("new-workspace-clear")
+        wait("new-workspace-branch")
+        wait("new-workspace-folder")
     }
 
     /** Folded, a project stays so when the app is ended and started again; a search shows what is under it all the same. */

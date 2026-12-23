@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.FOOT_FADE
 import com.bgnresearch.moonship.kit.LocalEnd
@@ -433,15 +434,33 @@ internal fun isReading(host: Computer): Boolean {
 
 /** The rows of this computer: what goes on in its projects; or its shells, where it is reached without Moonship. */
 internal fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, folded: Set<String>): List<Row> {
-    val tabs = sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
+    val tabs = tabs(say)
     if (!profile.isBridge) return shellRows(sidebar, tabs, query)
     val listing = projects.listing
     val last = buildMap { for (ws in listing.workspaces) projects.destination(ws)?.let { put(ws.id, it.id) } }
-    return listRows(listing.workspaces, sidebar, tabs, folded, query, selected, last, fleet.starts.filter { it.host === this && !it.listed(listing) },
+    return listRows(listing.workspaces, sidebar, tabs, folded, query, selected, last, starts(fleet, listing),
         titles = profileTitles(sidebar.profiles, listing.profiles)) { ws ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(query, true) } == true }
     }
 }
+
+/** New work on its way here that the list does not have yet, and what did not start. */
+private fun Computer.starts(fleet: Fleet, listing: ProjectListing): List<Starting> = fleet.starts.filter { start ->
+    val made = start.made
+    start.order.computer == id && if (made != null) listing.workspace(made) == null else start.failure != null && !start.unsure || start.listed(listing) == null
+}
+
+/** This computer as new work sees it, with who is at work in its folders as the list tells it. */
+internal fun Computer.there(fleet: Fleet, say: (String) -> String, words: Words, clock: PlanClock, opening: Boolean): StartThere {
+    val listing = projects.listing
+    val tabs by lazy { tabs(say) }
+    return StartThere(id, visibleText(profile.name), listing, projects.known, interactive, projects.active, fleet.opensChats,
+        fleet.settings.file.getString(LAST_AGENT + id, null), ::reading, { standIn(it, words, clock) }, modelLists,
+        { folder -> atWork(folder, listing.workspaces, sidebar, tabs, profileTitles(sidebar.profiles, listing.profiles), fleet.starts.filter { it.order.computer == id }) },
+        { home -> plain(home, sidebar, tabs) }, opening)
+}
+
+private fun Computer.tabs(say: (String) -> String) = sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
 
 /** What a Terminal is as the list tells it, in this phone's words. */
 private fun Session.tab(say: (String) -> String): Tab =

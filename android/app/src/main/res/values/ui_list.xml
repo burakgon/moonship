@@ -2,7 +2,6 @@
 <resources>
     <!-- The head of the list -->
     <string name="home_new_shell">New Shell</string>
-    <string name="home_new_workspace">New Workspace…</string>
     <string name="home_open_folder">Open Folder…</string>
     <string name="home_resume">Resume a Conversation…</string>
     <string name="home_computer_settings">Computer Settings…</string>
@@ -43,6 +42,7 @@
     <string name="home_unpin">Unpin</string>
     <string name="home_fold">Fold Project</string>
     <string name="home_unfold">Show Project</string>
+    <string name="home_go_to">Go to %1$s</string>
     <string name="home_remove">Remove from List…</string>
     <string name="home_again">Try Again…</string>
     <string name="home_resume_chat">Resume as a Chat</string>

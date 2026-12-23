@@ -65,7 +65,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** How long nothing is typed before the computer is told what was. */
     private val pause: Long = 800,
     /** Somebody writes here while their last key is not longer ago than this: then nothing another client wrote is put into the field. */
-    private val lull: Long = 4_000) {
+    private val lull: Long = 4_000) : TakesFiles {
     /** The field itself: it is made here and not on the screen, so its words and its caret are there again after a fold. */
     val field = TextFieldState(keep.draft)
     val draft: String get() = this.field.text.toString()
@@ -149,7 +149,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     /** The person puts [words] in where the caret is: what was copied. */
-    fun insert(words: String) = edit {
+    override fun insert(words: String) = edit {
         val at = selection.min
         replace(at, selection.max, words)
         selection = TextRange(at + words.length)
@@ -349,7 +349,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** A file for the message in the field, once it is read: for the one it was chosen for, whatever stands in the field by then. Where that
      * is a waiting message that was left as it was meanwhile, nobody wants the file any more. */
-    fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) {
+    override fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) {
         val one = ChatReadingFile(name, editing?.key)
         reading.add(one)
         scope.launch {
@@ -384,11 +384,10 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         tell()
     }
 
-    /** The file the camera writes into, until the picture is here. */
-    var shot: File?
+    override var shot: File?
         get() = keep.shot
         set(value) { keep.shot = value }
-    val folder get() = keep.folder
+    override val folder get() = keep.folder
 
     // Saying it.
 
@@ -413,6 +412,19 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     fun say(text: String, now: Boolean, kept: List<JSONObject> = emptyList(), once: String? = null, first: JSONObject? = null) {
         if (once == null || this.once.add(once))
             put(Outgoing(UUID.randomUUID().toString(), text, emptyList(), now, kept.map(::named), once = once, first = first))
+    }
+
+    /** Opens the conversation with what new work was begun with. The mark that comes back is its [Outgoing.once]: its key is another one once it was refused. */
+    fun first(text: String, files: List<ChatFile>): String {
+        val mark = "first-" + UUID.randomUUID()
+        put(Outgoing(UUID.randomUUID().toString(), text, files, now = true, once = mark))
+        return mark
+    }
+
+    /** What was written for this chat elsewhere is in its field, before what is being written there. */
+    fun bring(text: String, files: List<ChatFile>) {
+        val here = shared
+        share(here.copy(text = joined(text, here.text), files = files + here.files, card = null))
     }
 
     fun said(once: String) = once in this.once

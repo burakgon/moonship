@@ -10,7 +10,6 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -40,13 +39,7 @@ internal class PhonesTwoTest : ProjectClient() {
 
     private fun shot(name: String) = capture("$shape-$name-$theme")
 
-    private fun open(name: String): String {
-        val id = ui.runOnUiThread { fleet.saved.first().projects.listing.workspaces.first { it.name == name }.id }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-$id"))
-        tap("workspace-$id")
-        waitFor("workspace $name") { fleet.selected?.projects?.active?.id == id }
-        return id
-    }
+    private fun open(name: String): String = openRow(ui.runOnUiThread<Computer> { fleet.saved.first() }) { it.name == name }
 
     private fun chat(name: String): ChatRoom {
         val id = open(name)
@@ -220,7 +213,7 @@ internal class PhonesTwoTest : ProjectClient() {
         val metrics = ui.activity.resources.displayMetrics
         note("one-row", "field ${(field.width / metrics.density).toInt()} x ${(field.height / metrics.density).toInt()} dp, keyboard ${keyboard()} dp, lines ${chatLines().first}")
         shot("one-row-twelve-words")
-        // The new workspace's sheet with the keyboard up: what stands between its last row and the keyboard.
+        // The page of new work with the keyboard up: what stands between Start and the keyboard.
         back()
         toList()
         newWorkspaceBand()
@@ -229,22 +222,17 @@ internal class PhonesTwoTest : ProjectClient() {
     private fun newWorkspaceBand() {
         if (!exists("new-workspace")) return
         press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        node("new-words").performTextInput("Make the retry test wait for the server instead of sleeping")
+        waitFor("the page of new work") { fleet.panel is NewWork }
+        node("new-workspace-task").performTextInput("Make the retry test wait for the server instead of sleeping")
         Thread.sleep(1_500)
         val metrics = ui.activity.resources.displayMetrics
         val screen = ui.runOnUiThread { ui.activity.window.decorView.height }
-        val start = if (exists("new-start")) bottom("new-start") else 0f
+        val start = bottom("start-workspace")
         val keyTop = screen - keyboard() * metrics.density
-        note("band", "new workspace, keyboard ${keyboard()} dp: Start ends at ${(start / metrics.density).toInt()} dp, the keyboard begins at ${(keyTop / metrics.density).toInt()} dp, between them ${((keyTop - start) / metrics.density).toInt()} dp")
+        note("band", "new work, keyboard ${keyboard()} dp: Start ends at ${(start / metrics.density).toInt()} dp, the keyboard begins at ${(keyTop / metrics.density).toInt()} dp, between them ${((keyTop - start) / metrics.density).toInt()} dp")
         shot("new-workspace-keyboard")
-        // Held sideways, Start is under the words: the sheet scrolls up to it with the keyboard still up.
-        if (ui.runOnUiThread { ui.activity.window.decorView.let { it.width > it.height } }) {
-            node("new-start").performScrollTo()
-            Thread.sleep(500)
-            note("band", "new workspace scrolled to Start, keyboard ${keyboard()} dp: Start ends at ${(bottom("new-start") / metrics.density).toInt()} dp, the keyboard begins at ${(keyTop / metrics.density).toInt()} dp")
-            shot("new-workspace-scrolled")
-        }
+        assertTrue("Start ends at $start, the keyboard begins at $keyTop", start <= keyTop)
+        node("new-workspace-task").performTextReplacement("")
         back()
         back()
     }

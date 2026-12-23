@@ -2,7 +2,6 @@
 <resources>
     <!-- The head of the list -->
     <string name="home_new_shell">Yeni Kabuk</string>
-    <string name="home_new_workspace">Yeni Çalışma Alanı…</string>
     <string name="home_open_folder">Klasör Aç…</string>
     <string name="home_resume">Konuşmayı Sürdür…</string>
     <string name="home_computer_settings">Bilgisayar Ayarları…</string>
@@ -43,6 +42,7 @@
     <string name="home_unpin">Sabitlemeyi Kaldır</string>
     <string name="home_fold">Projeyi Katla</string>
     <string name="home_unfold">Projeyi Aç</string>
+    <string name="home_go_to">Şuraya git: %1$s</string>
     <string name="home_remove">Listeden Kaldır…</string>
     <string name="home_again">Tekrar Dene…</string>
     <string name="home_resume_chat">Sohbet Olarak Sürdür</string>

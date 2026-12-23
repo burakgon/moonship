@@ -69,11 +69,34 @@ class ListRowsTest {
         val folded = listRows(listOf(orbit, flaky, atlas), plain, tabs, setOf("/code/orbit", "/code/atlas"))
         val (first, second) = folded.filterIsInstance<ProjectRow>()
         assertEquals(4, first.sum?.agents)
-        assertEquals(Signal.Waiting to 4, first.sum?.signal to first.sum?.wants)
-        assertEquals("w2", first.sum?.workspace?.id)
-        assertEquals(Signal.Done to 6, second.sum?.signal to second.sum?.wants)
+        assertEquals(Signal.Waiting to Leads.Tab(4), first.sum?.signal to first.sum?.wants)
+        assertEquals("Retry test sleeps", first.sum?.name)
+        assertEquals(Signal.Done to Leads.Tab(6), second.sum?.signal to second.sum?.wants)
         val working = listRows(listOf(orbit), plain, tabs, setOf("/code/orbit")).single() as ProjectRow
         assertNull(working.sum?.wants)
+    }
+
+    @Test fun newWorkThatDidNotStartIsWhatAFoldedProjectLeadsToAndOneOnItsWayIsNot() {
+        val draft = draftOf().apply { choose(orbit, "studio"); begin("Fix the flicker") }
+        val start = Starting(draft, StartOrder(orbit, draft.ask, "claude", true, StartPlace.Main, true))
+        fun sum() = (listRows(listOf(orbit), plain, tabs, setOf("/code/orbit"), starts = listOf(start)).single() as ProjectRow).sum!!
+        // It counts as no agent, and wants nobody while it is on its way.
+        assertEquals(listOf(2, Signal.Working, null), sum().let { listOf(it.agents, it.signal, it.wants) })
+        start.failure = "No room."
+        assertEquals(listOf(Signal.Failed, Leads.Work(start), "Fix the flicker"), sum().let { listOf(it.signal, it.wants, it.name) })
+        // What waits asks before a plan that is waited for, which wants nobody.
+        val waits = tabs + (1 to Tab.of(facts[0].copy(status = "waiting-plan"), false))
+        assertNull((listRows(listOf(orbit), plain, waits, setOf("/code/orbit")).single() as ProjectRow).sum!!.wants.takeIf { waits[1]!!.signal == Signal.Plan })
+    }
+
+    /** A project's page lists the Terminals that have no row, and says who is at work in a folder. */
+    @Test fun thePlainTerminalsOfAFolderAndWhoIsAtWorkThere() {
+        assertEquals(listOf(Plain(2, "zsh", false)), plain(orbit, plain, tabs))
+        assertEquals(emptyList<Plain>(), plain(flaky, plain, tabs))
+        val all = listOf(orbit, flaky, atlas)
+        assertEquals(listOf(Worker("Claude Code")), atWork("/code/orbit", all, plain, tabs, emptyMap(), emptyList()))
+        assertEquals(listOf(Worker("Work", true), Worker("Codex")), atWork("/ws/w2", all, plain, tabs, mapOf(4 to "Work"), emptyList()))
+        assertEquals(emptyList<Worker>(), atWork("/code/atlas", all, plain, tabs, emptyMap(), emptyList()))
     }
 
     @Test fun namesThatBeginAlikeUnderOneProjectKnowHowFarTheyDo() {

@@ -34,6 +34,13 @@ internal class WorkspaceLibrary(private val host: Computer) {
     var read by mutableStateOf(false)
         private set
     val available get() = host.interactive && snapshot != null && !changing
+    /** The computer has told its projects, on this connection or before it. */
+    val known get() = snapshot != null
+    /** They are on their way: neither come nor refused. */
+    val awaited get() = snapshot == null && !legacy && failure == null
+    /** Counts how often it told them. */
+    var told by mutableIntStateOf(0)
+        private set
     private val inspectors = mutableMapOf<String, WorkspaceInspector>()
     fun inspector(folder: String) = inspectors.getOrPut(folder) { WorkspaceInspector(folder) }
     var showProjects by mutableStateOf(true)
@@ -42,6 +49,15 @@ internal class WorkspaceLibrary(private val host: Computer) {
     private fun install(next: ProjectListing?) {
         snapshot = next
         read = true
+        if (next == null) return
+        told++
+        host.app.starts.listed(host.id, next)
+    }
+
+    /** The list as something else asked of the computer told it: newer than any that is on its way. */
+    fun take(next: ProjectListing) {
+        generation++
+        install(next)
     }
 
     /** The computer's profiles as it told them anew (`profiles`, tag 62); only where its list has them. */
@@ -197,10 +213,18 @@ internal class WorkspaceLibrary(private val host: Computer) {
         submit(fleet, { create(row.id, name) }, opensTerminal = true) { id -> fleet.show(host, id) }
     }
 
-    /** [page] goes as its folder comes into the list, also where the person has left it by then. */
+    /** [page] goes as its folder comes into the list, also where the person has left it by then: only who is still there goes on to the folder's own page. */
     fun add(fleet: Fleet, page: AddProject) {
         val path = page.path
-        submit(fleet, { add(path).also { fleet.close(page) } }) {}
+        val under = fleet.pages(fleet.tab).let { it.getOrNull(it.indexOf(page) - 1) } as? NewWork
+        submit(fleet, {
+            val before = listing.workspaces.mapTo(HashSet()) { it.id }
+            add(path).also { next ->
+                if (!fleet.close(page)) return@also
+                take(next)
+                opened(next, before, path)?.let { fleet.added(host, it, waits = under) }
+            }
+        }) {}
     }
 
     /** The workspace may have changed while its name was typed: another tab was opened there, its agent went to another branch. It is
@@ -290,8 +314,9 @@ internal class WorkspaceLibrary(private val host: Computer) {
     fun activate(fleet: Fleet, workspace: WorkspaceInfo) {
         if (host !in fleet.saved || fleet.locked || workspace !in listing.workspaces) return
         val destination = destination(workspace)
+        // No press in a list opens a Terminal by itself: where none is there, the project's page shows this folder to begin in.
         if (destination != null) fleet.show(host, destination.id)
-        else if (workspace.terminals.isEmpty()) open(fleet, workspace)
+        else if (workspace.id.isNotEmpty()) fleet.openFolder(host, workspace)
     }
 
     fun activateTab(fleet: Fleet, workspace: WorkspaceInfo, session: Session, chosen: () -> Unit = {}) {
@@ -306,3 +331,13 @@ internal class WorkspaceLibrary(private val host: Computer) {
 
 /** [workspace] as the list has it now, whatever else of it changed; null once it is gone. */
 internal fun ProjectListing.same(workspace: WorkspaceInfo): WorkspaceInfo? = workspaces.firstOrNull { it.id.isNotEmpty() && it.id == workspace.id }
+
+/** The project that the folder typed as [path] became: a row that was not there [before]; or where it was one already, the row whose folder ends as was typed, the shortest
+ * of several. */
+internal fun opened(listing: ProjectListing, before: Set<String>, path: String): WorkspaceInfo? {
+    val rows = listing.workspaces.filter { it.id.isNotEmpty() }
+    rows.firstOrNull { it.id !in before }?.let { return it }
+    // A home folder is known there alone: what stands behind its sign is the end of the folder.
+    val typed = path.trim().trimEnd('/').removePrefix("~").ifEmpty { "/" }
+    return rows.filter { (it.folder.trimEnd('/') + "/").endsWith(typed.trimEnd('/') + "/") }.minByOrNull { it.folder.length }
+}

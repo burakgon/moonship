@@ -27,7 +27,7 @@
     <string name="release_list">Tek liste</string>
     <string name="release_list_hint">Bütün bilgisayarların bütün çalışma alanları tek listede. Bir işaret, çalışan, sizi bekleyen ya da hata veren ajanı gösterir.</string>
     <string name="release_start">Bir iş başlatın</string>
-    <string name="release_start_hint">Bir ajana ne yapacağını söyleyin. Kendi dalında yeni bir çalışma alanında başlar, siz de bu arada devam edersiniz.</string>
+    <string name="release_start_hint">Bir ajana ne yapacağını söyleyin: projenin kendi klasöründe ya da yeni bir dalda çalışır, siz de bu arada devam edersiniz.</string>
     <string name="release_ship">Değişiklikler ve sonraki adım</string>
     <string name="release_ship_hint">Neyin değiştiğine bakın, sonra tek düğmeyle commit edin, gönderin ve pull request açın.</string>
 </resources>

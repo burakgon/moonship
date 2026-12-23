@@ -122,6 +122,8 @@ internal enum class Net {
     Dialing,
     /** It waits for the person: a sign-in. */
     NeedsYou,
+    /** A plan is used up. */
+    Limited,
     /** Something did not get through. */
     Failed,
     /** The program that ran there has ended. */
@@ -143,6 +145,7 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
                 Net.Offline -> Glyph(G.WifiOff, tint = ink.muted, size = 18.dp.grown())
                 Net.Dialing -> TurningRing(size = 18.dp.grown(), tint = ink.muted)
                 Net.NeedsYou -> StatusGlyph(Status.Question, size = 18.dp.grown(), silent = true)
+                Net.Limited -> StatusGlyph(Status.Limit, size = 18.dp.grown(), silent = true)
                 Net.Failed -> StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true)
                 Net.Over -> Glyph(G.CircleStop, tint = ink.muted, size = 18.dp.grown())
             }

@@ -24,6 +24,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -40,8 +42,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import kotlin.math.abs
-import androidx.compose.ui.test.assertIsEnabled
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,47 +87,15 @@ internal class ShotsTest : ProjectClient() {
         capture("home-$theme")
     }
 
+    /** The Terminal of the project's own folder, once its changes are counted. */
     private fun openMain() {
-        val id = ui.runOnUiThread {
-            val rows = fleet.saved.first().projects.listing.workspaces
-            rows.firstOrNull { it.id.isNotEmpty() && it.folder == it.root && it.git }?.id
-                ?: throw AssertionError(fleet.saved.first().projects.let { "${it.failure?.let(context.resources::getResourceEntryName)} ${it.detail} ${it.legacy}" })
-        }
-        click("workspace-$id")
+        val id = openMain(ui.runOnUiThread<Computer> { fleet.saved.first() })
         waitFor("main workspace") { fleet.selected?.selectedSession?.screen?.text?.contains("dirty flag") == true }
         waitFor("changes pill") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
         Thread.sleep(1_500)
     }
 
-    @Test fun newWorkspace() {
-        home()
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        ui.onNodeWithTag("new-words").performTextInput("Make the retry test wait for the server instead of sleeping")
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
-        Thread.sleep(900)
-        capture("new-$theme")
-        press("new-place")
-        Thread.sleep(600)
-        capture("new-place-$theme")
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        Thread.sleep(400)
-        press("new-start")
-        Thread.sleep(250)
-        capture("new-starting-$theme")
-        waitFor("in the new workspace", 30_000) { fleet.selected != null && fleet.starts.isEmpty() }
-        Thread.sleep(1_500)
-        capture("new-started-$theme")
-    }
-
-    private fun open(name: String): String {
-        val id = ui.runOnUiThread { fleet.saved.first().projects.listing.workspaces.first { it.name == name || it.project == name }.id }
-        // A short screen (a phone on its side) holds the row further down the list.
-        ui.onNodeWithTag("workspace-list").performScrollToNode(androidx.compose.ui.test.hasTestTag("workspace-$id"))
-        click("workspace-$id")
-        waitFor("workspace $name") { fleet.selected?.projects?.active?.id == id }
-        return id
-    }
+    private fun open(name: String): String = openRow(ui.runOnUiThread<Computer> { fleet.saved.first() }) { it.name == name || it.project == name }
 
     @Test fun changes() {
         home()
@@ -307,40 +275,48 @@ internal class ShotsTest : ProjectClient() {
         capture("chat-menu-$theme")
     }
 
-    /** In a new workspace, the picker over its sheet, [id] chosen there and Done: what is chosen is the form's. */
-    private fun pick(id: String, picture: String? = null) {
-        press("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-$id").fetchSemanticsNodes().isNotEmpty() }
-        click("picker-$id")
-        if (picture != null) {
-            Thread.sleep(600)
-            capture(picture)
-        }
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        val agent = if (id == "terminal") "" else id
-        waitFor("$id chosen") { (fleet.panel as? StartForm)?.agent == agent }
+    /** The page of new work with [words] written on it, once it has its project's branches; on a branch of its own. */
+    private fun newWork(words: String): StartDraft {
+        press("new-workspace")
+        waitFor("the page") { fleet.panel is NewWork }
+        ui.onNodeWithTag("new-workspace-task").performTextInput(words)
+        waitFor("branches read") { fleet.newWork?.branches?.bases?.isNotEmpty() == true }
+        val draft = ui.runOnUiThread { fleet.newWork!!.draft }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-workspace-branch").fetchSemanticsNodes().isNotEmpty() }
+        ui.runOnUiThread { draft.choose(folder = false) }
+        return draft
     }
 
-    /** The way in: Chat in the New workspace sheet's agent menu, a chat in place of the Terminal with the words as its
-     * first message, then Claude Code as a chat behind "+". Run with `claude=chat`: the engine's stand-in Claude. */
+    /** Opens the menu of the agents there and presses [rows] in it one after another: each but the last opens more. */
+    private fun pick(vararg rows: String, picture: String? = null) {
+        tap("new-workspace-agent")
+        for (row in rows) {
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isNotEmpty() }
+            if (picture != null && row == rows.first()) {
+                Thread.sleep(600)
+                capture(picture)
+            }
+            ui.onNodeWithTag(row).performScrollTo().performClick()
+        }
+        ui.waitForIdle()
+    }
+
+    /** The way in: an agent chosen on the page of new work, a chat in place of the Terminal with the words as its first message, then Claude Code as a chat behind "+".
+     * Run with `claude=chat`: the engine's stand-in Claude. */
     @Test fun chatStart() {
         home()
         val host = ui.runOnUiThread { fleet.saved.first() }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
         waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
-        ui.onNodeWithTag("new-words").performTextInput("Tell me where the frames go")
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
-        pick("claude", picture = "chat-start-menu-$theme")
-        waitFor("a chat by itself") { (fleet.panel as? StartForm)?.asChat == true }
-        tap("new-form-terminal")
-        waitFor("its Terminal when chosen") { (fleet.panel as? StartForm)?.asChat == false }
-        tap("new-form-chat")
+        val draft = newWork("Tell me where the frames go")
+        pick("start-agent-claude", picture = "chat-start-menu-$theme")
+        ui.onNodeWithTag("new-workspace-chat").assertIsSelected()
+        tap("new-workspace-terminal")
+        assertEquals("claude" to false, ui.runOnUiThread { draft.agent to draft.chat })
+        ui.onNodeWithTag("new-workspace-terminal").assertIsSelected()
+        tap("new-workspace-chat")
         Thread.sleep(400)
         capture("chat-start-$theme")
-        waitFor("as a chat") { (fleet.panel as? StartForm)?.asChat == true }
-        press("new-start")
+        press("start-workspace")
         // In the new workspace, its Terminal a chat, the words its first message.
         var found: ChatRoom? = null
         waitFor("the chat", 60_000) {
@@ -400,14 +376,11 @@ internal class ShotsTest : ProjectClient() {
     /** A chat with the stand-in Claude Code in a workspace of its own, begun with [words]. */
     private fun startChat(words: String, answered: String): ChatRoom {
         val host = ui.runOnUiThread { fleet.saved.first() }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
         waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
-        ui.onNodeWithTag("new-words").performTextInput(words)
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
-        pick("claude")
-        waitFor("a chat by itself") { (fleet.panel as? StartForm)?.asChat == true }
-        press("new-start")
+        newWork(words)
+        pick("start-agent-claude")
+        ui.onNodeWithTag("new-workspace-chat").assertIsSelected()
+        press("start-workspace")
         var found: ChatRoom? = null
         // The folder is new to it: it asks whether to trust it.
         waitFor("the trust question", 60_000) { host.selected?.let(host::chat)?.asking?.json?.optBoolean("trust") == true }
@@ -587,7 +560,6 @@ internal class ShotsTest : ProjectClient() {
         home()
         openMain()
         val host = ui.runOnUiThread { fleet.saved.first() }
-        val workspace = ui.runOnUiThread { host.projects.active!!.id }
         plusAgent("claude", chat = false)
         var terminal = 0
         waitFor("its conversation is named", 30_000) { terminal = host.selected ?: 0; terminal in host.sidebar.talks }
@@ -635,7 +607,8 @@ internal class ShotsTest : ProjectClient() {
         assertEquals(Signal.Working, session.signal)
         // The form stays with the tab.
         ui.runOnUiThread { fleet.home() }
-        click("workspace-$workspace")
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("agent-row-$terminal"))
+        click("agent-row-$terminal")
         waitFor("the tab again") { host.selected == terminal && fleet.selected === host }
         Thread.sleep(600)
         ui.onNodeWithTag("chat").assertDoesNotExist()
@@ -985,20 +958,6 @@ internal class ShotsTest : ProjectClient() {
     /** A press on what is not in a scrolled column. */
     private fun tap(tag: String) { ui.onNodeWithTag(tag).performClick() }
 
-    /** The computer, its profiles read. */
-    private fun profiles(): Computer {
-        home()
-        openMain()
-        val host = ui.runOnUiThread { fleet.saved.first() }
-        waitFor("its profiles", 20_000) {
-            host.agentProfiles?.map { it.id }?.toSet() == setOf("claude", "claude@work", "codex", "pi")
-        }
-        return host
-    }
-
-    /** Where a part of a row is, in the tree the flows alone read. */
-    private fun part(tag: String) = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-
     /** What TalkBack is told of a node, beyond its name. */
     private fun told(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
 
@@ -1023,107 +982,66 @@ internal class ShotsTest : ProjectClient() {
         return ui.runOnUiThread { host.modelLists[agent]!!.first { it.title == title }.id }
     }
 
-    /** The plans of 0.27's pictures, set on the computer as its own files say them: `claude@work` signed in with arguments of
-     * its own and four windows (five hours and a week starting anew from now, a month that names no time), then each plan
-     * read anew. */
-    private fun plans27(host: Computer) {
-        val at = { span: String -> "\$(date -u -v+$span +%Y-%m-%dT%H:%M:00+00:00)" }
-        val usage = """{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{"limits":[""" +
-            """{"kind":"five_hour","group":"session","percent":10,"resets_at":"%s","scope":null,"is_active":false},""" +
-            """{"kind":"weekly_all","group":"weekly","percent":19,"resets_at":"%s","scope":null,"is_active":true},""" +
-            """{"kind":"weekly_scoped","group":"weekly","percent":6,"resets_at":"%s","scope":{"model":{"display_name":"Opus"}},"is_active":false},""" +
-            """{"kind":"monthly_all","group":"monthly","percent":71,"scope":null,"is_active":false}]}}}}"""
-        val set = computer(host, "rm -f ~/work-home/signed-out; grep -q chrome ~/config/profiles || printf 'arguments = --chrome\\n' >>~/config/profiles; " +
-            "printf '$usage\\n' \"${at("3H")}\" \"${at("4d")}\" \"${at("4d")}\" >~/work-home/usage; echo set=$(grep -c five_hour ~/work-home/usage)")
-        assertTrue(set, "set=1" in set)
-        // Its words off the screen that stands behind the sheets.
-        ui.runOnUiThread { host.selected?.let(host.sessions::get)?.write("clear\r".toByteArray()) }
-        ui.runOnUiThread { host.scope.launch { host.readProfiles(); host.readPlans(fresh = true) } }
-        waitFor("the plans of 0.27", 40_000) {
-            host.plans["claude@work"]?.windows?.size == 4 && host.agentProfiles?.first { it.id == "claude@work" }?.arguments == "--chrome"
-        }
-    }
-
-    /** A workspace made with `Claude Code · Work` and a model starts through that profile, and its row in the list says the
-     * profile's title. */
+    /** New work with `Claude Code · Work` and a model starts through that profile, and its row in the list says the profile's title. What was chosen for it is that one's
+     * alone: the next begins with the profile's own. */
     @Test fun profilesWorkspace() {
         home()
         val host = ui.runOnUiThread { fleet.saved.first() }
         waitFor("its profiles", 20_000) { host.agentProfiles?.any { it.id == "claude@work" } == true }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        ui.onNodeWithTag("new-words").performTextInput("Profile task")
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
+        fun made(before: Set<String>): com.bgnresearch.moonship.bridge.WorkspaceInfo {
+            var made: com.bgnresearch.moonship.bridge.WorkspaceInfo? = null
+            waitFor("in the new workspace", 60_000) {
+                made = host.projects.listing.workspaces.firstOrNull { ws -> ws.id.isNotEmpty() && ws.id !in before && ws.terminals.any { host.sidebar.profiles[it] == "claude@work" } }
+                made != null && fleet.starts.isEmpty() && fleet.panel == null
+            }
+            return made!!
+        }
+        fun rows() = ui.runOnUiThread { host.projects.listing.workspaces.map { it.id }.toSet() }
+        newWork("Profile task")
         waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex")) }
-        press("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-claude@work").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(500)
-        capture("workspace-agents-$theme")
-        click("picker-claude@work")
+        pick("start-agent-claude@work", picture = "workspace-agents-$theme")
+        ui.waitUntil(5_000) { "Claude Code · Work" in told("new-workspace-agent") }
         val haiku = model(host, "claude", "Haiku 5.5")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-model").fetchSemanticsNodes().isNotEmpty() }
-        click("new-model")
-        click("new-model-$haiku")
-        click("new-effort")
-        click("new-effort-high")
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        tap("new-form-terminal")
+        pick("start-model", "start-model-$haiku")
+        pick("start-effort", "start-effort-high")
+        ui.waitUntil(5_000) { "Haiku 5.5 · High" in told("new-workspace-agent") }
+        tap("new-workspace-terminal")
         Thread.sleep(400)
         capture("workspace-profile-$theme")
-        val before = ui.runOnUiThread { host.projects.listing.workspaces.map { it.id }.toSet() }
-        press("new-start")
+        val before = rows()
+        press("start-workspace")
         // The new workspace, its Terminal started through the profile as the computer says.
-        var made: com.bgnresearch.moonship.bridge.WorkspaceInfo? = null
-        waitFor("in the new workspace", 60_000) {
-            made = host.projects.listing.workspaces.firstOrNull { ws -> ws.id.isNotEmpty() && ws.id !in before && ws.terminals.any { host.sidebar.profiles[it] == "claude@work" } }
-            made != null && fleet.starts.isEmpty()
-        }
+        val first = made(before)
         // Its row in the list says the profile where the maker's name would be.
         ui.runOnUiThread { fleet.home() }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-${made!!.id}"))
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-${first.id}"))
         ui.waitUntil(15_000) {
-            ui.onNodeWithTag("workspace-${made!!.id}").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)
+            ui.onNodeWithTag("workspace-${first.id}").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)
                 .orEmpty().any { "Claude Code · Work" in it }
         }
         Thread.sleep(500)
         capture("workspace-row-$theme")
         // Started through that profile, with the model and effort chosen.
-        click("workspace-${made!!.id}")
-        waitFor("the workspace") { fleet.selected?.projects?.active?.id == made!!.id }
+        click("workspace-${first.id}")
+        waitFor("the workspace") { fleet.selected?.projects?.active?.id == first.id }
         val said = computer(host, "for i in 1 2 3 4 5 6 7 8 9 10; do grep -q -e '--model $haiku --effort high' ~/started && break; sleep 1; done; " +
             "echo said=$(grep 'home .*work-home' ~/started | grep -c -e '--model $haiku --effort high')")
         assertTrue(said, "said=1" in said)
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-        // The profile names that model now; a workspace made with Default takes it back to the agent's own choice.
-        waitFor("the profile's own model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == haiku }
         ui.runOnUiThread { fleet.home() }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        ui.onNodeWithTag("new-words").performTextInput("Default task")
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
-        waitFor("Claude Code · Work") { (fleet.panel as? StartForm)?.agent == "claude@work" }
-        press("new-agent")
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("new-model").fetchSemanticsNodes().isNotEmpty() }
-        click("new-model")
-        click("new-model-default")
-        ui.onNodeWithTag("new-effort").assertDoesNotExist()
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        ui.onNodeWithTag("new-form-terminal").assertIsSelected()
+        val draft = newWork("Default task")
+        assertNull(ui.runOnUiThread { draft.model })
+        pick("start-agent-claude@work")
+        pick("start-model", "start-model-default")
+        tap("new-workspace-terminal")
         Thread.sleep(400)
         capture("workspace-default-$theme")
-        val earlier = ui.runOnUiThread { host.projects.listing.workspaces.map { it.id }.toSet() }
-        press("new-start")
-        var second: com.bgnresearch.moonship.bridge.WorkspaceInfo? = null
-        waitFor("in the second workspace", 60_000) {
-            second = host.projects.listing.workspaces.firstOrNull { ws -> ws.id.isNotEmpty() && ws.id !in earlier && ws.terminals.any { host.sidebar.profiles[it] == "claude@work" } }
-            second != null && fleet.starts.isEmpty()
-        }
-        waitFor("the profile names no model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == "" }
+        val earlier = rows()
+        press("start-workspace")
+        made(earlier)
         val plain = computer(host, "for i in 1 2 3 4 5 6 7 8 9 10; do [ $(grep -c 'home .*work-home' ~/started) -ge 2 ] && break; sleep 1; done; " +
-            "echo starts=$(grep -c 'home .*work-home' ~/started) named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles)")
-        assertTrue(plain, "starts=2 named=0 kept=0" in plain)
+            "echo starts=$(grep -c 'home .*work-home' ~/started) named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort)")
+        assertTrue(plain, "starts=2 named=0" in plain)
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
@@ -1136,18 +1054,19 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_500)
         assertEquals(0, ui.onAllNodesWithTag("usage-rings").fetchSemanticsNodes().size)
         capture("heading-earlier-$theme")
-        // A new workspace keeps 0.24's agent menu, without a chip of a profile or a picker.
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        tap("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-terminal").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, ui.onAllNodesWithTag("picker-sheet").fetchSemanticsNodes().size)
+        // New work offers its agents alone, without accounts, a model or an effort.
+        newWork("Earlier")
+        tap("new-workspace-agent")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("start-agent-terminal").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("start-agent-claude").assertExists()
+        assertEquals(0, ui.onAllNodesWithTag("start-model").fetchSemanticsNodes().size)
         Thread.sleep(500)
         capture("new-workspace-earlier-$theme")
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         Thread.sleep(300)
-        ui.runOnUiThread { fleet.home() }
-        waitFor("sheet put away") { fleet.panel !is StartForm }
+        ui.onNodeWithTag("new-workspace-task").performTextClearance()
+        ui.runOnUiThread { fleet.back() }
+        waitFor("the page put away") { fleet.newWork == null }
         openMain()
         ui.runOnUiThread { fleet.opensChats = false }
         press("workspace-new-tab")
@@ -1165,127 +1084,5 @@ internal class ShotsTest : ProjectClient() {
         }
         assertTrue(ui.runOnUiThread { host.plans.isEmpty() })
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-    }
-
-    /** A new workspace: one chip says who starts it and with what; its picker chooses another profile, a model and an
-     * effort, sends nothing until the start, and the start goes through that profile with them; the next one opens with what
-     * the project was last started with. */
-    @Test fun pickerStart() {
-        val host = profiles()
-        ui.runOnUiThread { fleet.home() }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        ui.onNodeWithTag("new-words").performTextInput("Picker task")
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
-        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex")) }
-        val first = ui.runOnUiThread { (fleet.panel as StartForm).agent }
-        // The chip first, then the project and the branch, on one line.
-        val chip = part("new-agent")
-        assertTrue("$chip ${part("new-project")}", chip.right <= part("new-project").left && abs(chip.top - part("new-project").top) < 1.5f)
-        press("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-claude@work").fetchSemanticsNodes().isNotEmpty() }
-        // What the project or the computer was last started with; "" a Terminal only.
-        ui.onNodeWithTag(if (first.isEmpty()) "picker-terminal" else "picker-$first").assertIsSelected()
-        ui.onNodeWithTag("picker-terminal").assertExists()
-        // Another profile: what it starts with, and nothing sent.
-        click("picker-claude@work")
-        ui.onNodeWithTag("picker-claude@work").assertIsSelected()
-        val haiku = model(host, "claude", "Haiku 5.5")
-        click("new-model")
-        click("new-model-$haiku")
-        click("new-effort")
-        click("new-effort-low")
-        // Signed out: its sentence at the foot.
-        ui.onNodeWithTag("picker-meters").assertExists()
-        Thread.sleep(400)
-        capture("picker-chosen-$theme")
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        ui.waitUntil(5_000) { told("new-agent").startsWith("Haiku 5.5, Low · Work") }
-        ui.onNodeWithTag("new-agent").assert(hasContentDescription("Claude Code · Work"))
-        assertEquals("", ui.runOnUiThread { host.agentProfiles!!.first { it.id == "claude@work" }.model })
-        // A Terminal only, and back.
-        press("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-terminal").fetchSemanticsNodes().isNotEmpty() }
-        click("picker-terminal")
-        ui.onNodeWithTag("new-model").assertDoesNotExist()
-        click("picker-claude@work")
-        // The same profile again keeps what was chosen; another starts at its own.
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-model").fetchSemanticsNodes().isNotEmpty() }
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        assertEquals("claude@work", ui.runOnUiThread { (fleet.panel as StartForm).agent })
-        if (ui.onAllNodesWithTag("new-form-terminal").fetchSemanticsNodes().isNotEmpty()) tap("new-form-terminal")
-        // Pick the model again: the picker of another profile and back forgot it.
-        press("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-model").fetchSemanticsNodes().isNotEmpty() }
-        click("new-model")
-        click("new-model-$haiku")
-        click("new-effort")
-        click("new-effort-low")
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        Thread.sleep(400)
-        capture("picker-sheet-$theme")
-        val before = ui.runOnUiThread { host.projects.listing.workspaces.map { it.id }.toSet() }
-        press("new-start")
-        var made: com.bgnresearch.moonship.bridge.WorkspaceInfo? = null
-        waitFor("in the new workspace", 60_000) {
-            made = host.projects.listing.workspaces.firstOrNull { ws -> ws.id.isNotEmpty() && ws.id !in before && ws.terminals.any { host.sidebar.profiles[it] == "claude@work" } }
-            made != null && fleet.starts.isEmpty()
-        }
-        val said = computer(host, "for i in 1 2 3 4 5 6 7 8 9 10; do grep -q -e '--model $haiku --effort low' ~/started && break; sleep 1; done; " +
-            "echo said=$(grep 'home .*work-home' ~/started | grep -c -e '--model $haiku --effort low')")
-        assertTrue(said, "said=1" in said)
-        // The next one opens with what the project was last started with.
-        ui.runOnUiThread { fleet.home() }
-        ui.runOnUiThread { host.scope.launch { host.projects.refresh() } }
-        waitFor("the start noted", 20_000) { ui.runOnUiThread { host.lastStarted(made!!.root).profile } == "claude@work" }
-        ui.runOnUiThread { fleet.settings.file.edit().putString("agent." + host.id, "codex").commit() }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        waitFor("Claude Code · Work again") { (fleet.panel as? StartForm)?.agent == "claude@work" }
-        assertEquals(Place.Fresh, ui.runOnUiThread { (fleet.panel as StartForm).place })
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-    }
-
-    /** The new workspace and its picker with the plans of 0.27, for the pictures. */
-    @Test fun pickerLook() {
-        val host = profiles()
-        plans27(host)
-        ui.runOnUiThread { fleet.home() }
-        press("new-workspace")
-        waitFor("sheet") { fleet.panel is StartForm }
-        ui.onNodeWithTag("new-words").performTextInput("Stop the tabs blinking when a new one opens")
-        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
-        press("new-agent")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-claude@work").fetchSemanticsNodes().isNotEmpty() }
-        // Its own arguments under its name; none under one without.
-        ui.onNodeWithTag("picker-arguments-claude@work", useUnmergedTree = true).assertExists()
-        ui.onNodeWithTag("picker-arguments-claude", useUnmergedTree = true).assertDoesNotExist()
-        click("picker-claude@work")
-        val haiku = model(host, "claude", "Haiku 5.5")
-        click("new-model")
-        click("new-model-$haiku")
-        click("new-effort")
-        click("new-effort-low")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-meters").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(800)
-        capture("picker-work-$theme")
-        for (id in listOf("codex", "pi", "terminal")) {
-            click("picker-$id")
-            Thread.sleep(800)
-            capture("picker-$id-$theme")
-        }
-        // Back to it: it starts at its own model again, and is given one.
-        click("picker-claude@work")
-        click("new-model")
-        click("new-model-$haiku")
-        click("new-effort")
-        click("new-effort-low")
-        tap("picker-done")
-        waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
-        Thread.sleep(800)
-        capture("picker-new-$theme")
     }
 }

@@ -115,21 +115,6 @@ internal data class LimitLine(
     }
 }
 
-/** How a window is called in a meter at the picker's foot: `5 h`, `Week`, or its scope alone, `Fable`. */
-internal object MeterWords {
-    fun name(window: PlanWindow, words: Words): String {
-        val scope = window.scope
-        return when {
-            window.kind == PlanWindow.Kind.FiveHours && scope.isEmpty() -> words(R.string.meter_five_hours, emptyArray())
-            window.kind == PlanWindow.Kind.FiveHours -> words(R.string.meter_five_hours_of, arrayOf(scope))
-            scope.isNotEmpty() -> scope
-            window.kind == PlanWindow.Kind.Week -> words(R.string.plan_week, emptyArray())
-            window.kind == PlanWindow.Kind.Month -> words(R.string.plan_month, emptyArray())
-            else -> words(R.string.meter_other, emptyArray())
-        }
-    }
-}
-
 /** How old a reading is: "just now" under a minute, then minutes, hours and days. */
 internal object ReadingAge {
     fun words(read: Long, now: Long, words: Words): String {
@@ -159,11 +144,13 @@ internal object PlanProblem {
 
 // The marks.
 
-/** The app's words for a plan's reading, filled in. */
+/** The app's words by their resource, filled in. */
 @Composable
 internal fun appWords(): Words {
     val resources = androidx.compose.ui.platform.LocalResources.current
-    return { id, values -> resources.getString(id, *values) }
+    return { id, values ->
+        if (resources.getResourceTypeName(id) == "plurals") resources.getQuantityString(id, values[0] as Int, *values) else resources.getString(id, *values)
+    }
 }
 
 /** The computer's clock as the marks read it: when a window starts anew, in this phone's zone and words, its time by
@@ -398,33 +385,4 @@ internal fun PlanSection(reading: PlanReading?, agent: AgentProgram, now: Long, 
         val clock = planClock(now)
         LimitRows(reading.windows.map { LimitLine.of(it, clock.now, words, clock.zone, clock.locale) })
     }
-}
-
-/** One line of small meters for a profile's windows, at the picker's foot; its problem's sentence in their place. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun PlanMeters(reading: PlanReading?, agent: AgentProgram, modifier: Modifier = Modifier) {
-    val words = appWords()
-    val sentence = PlanProblem.sentence(reading, agent, words)
-    if (sentence != null) Text(sentence, modifier, color = ink.muted, fontSize = 13.sp, lineHeight = 18.sp)
-    else if (reading != null && reading.problem == null && reading.windows.isNotEmpty())
-        FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically) {
-            for (window in reading.windows) {
-                val left = if (window.usedUp) 0 else window.left
-                val windowInk = PlanWords.ink(window)
-                val fill = if (windowInk == PlanInk.Second) ink.muted else windowInk.color
-                val track = ink.rule
-                val spoken = PlanWords.words(window, words).first
-                Row(Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }, verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(MeterWords.name(window, words), Modifier.clearAndSetSemantics {}, color = ink.muted, fontSize = 13.sp, maxLines = 1)
-                    Box(Modifier.size(34.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(left / 100f).clip(RoundedCornerShape(3.dp)).background(fill))
-                    }
-                    Text("$left%", Modifier.clearAndSetSemantics {}, color = if (left < 25) windowInk.color else ink.text, fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium, style = FIGURES, maxLines = 1)
-                }
-            }
-        }
 }

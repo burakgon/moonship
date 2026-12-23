@@ -1,8 +1,6 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,10 +15,7 @@ internal class WorkspaceWidthTest : ProjectClient() {
             fleet.saved.firstOrNull()?.projects?.listing?.workspaces.orEmpty().count { it.id.isNotEmpty() && it.terminals.isNotEmpty() } >= 8
         }
         val host = ui.runOnUiThread { fleet.saved.first() }
-        val id = ui.runOnUiThread { host.projects.listing.workspaces.first { it.id.isNotEmpty() && it.folder == it.root && it.git }.id }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-$id"))
-        click("workspace-$id")
-        waitFor("its Terminal", 20_000) { host.selectedSession?.screen?.text?.isNotBlank() == true }
+        openMain(host)
         // One pane, as wide as its workspace: the phone's width, or on a tablet the card beside the list and the panel.
         assertEquals(1, ui.runOnUiThread { host.group?.ids?.size })
         val terminal = ui.runOnUiThread { host.selected!! }

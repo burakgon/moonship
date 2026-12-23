@@ -51,7 +51,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
                 (host.interactive || terminal.projectDrafts.isNotEmpty())
             ) fleet.open(ProjectFilesPage(terminal)) else return false
             KeyEvent.KEYCODE_P -> fleet.find()
-            KeyEvent.KEYCODE_N -> fleet.newWorkspace(host, host.projects.active)
+            KeyEvent.KEYCODE_N -> fleet.newWork()
             KeyEvent.KEYCODE_T -> if (host.interactive) stateNewTab()
             KeyEvent.KEYCODE_W -> closing = CloseIntent(Target(terminal))
             KeyEvent.KEYCODE_J -> fleet.nextWaiting()

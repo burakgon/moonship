@@ -56,6 +56,7 @@ import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.keepsFocus
@@ -76,7 +77,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         false -> listOf(t(R.string.card_own), t(R.string.card_own_short))
         null -> listOf(t(R.string.foot_message))
     }
-    KeyboardOnCall(writing, focus)
+    KeyboardOnCall(writing.calls, focus, called = writing::called)
     FootRow(state, session) { fills ->
         ChatPill(writing.field, hints, typing, fills,
             files = { ChatEnclosed(room) },
@@ -212,14 +213,15 @@ private fun ChatField(room: ChatRoom, hints: List<String>, focus: FocusRequester
         })
 }
 
-/** Brings the keyboard up for the field where something was put into it to go on with: a waiting message, a turn gone back to, an "@". What
- * asked for it may still hold the window's focus, as a menu does on its way out. */
+/** Brings the keyboard up for a field where something was put into it to go on with: a waiting message, a turn gone back to, an "@"; or as its page opens to be
+ * written in. [calls] counts how often that was asked, and [called] is told that it was heeded. What asked for it may still hold the window's focus, as a menu does on
+ * its way out. A field that is not [there] yet has it once it is. */
 @Composable
-private fun KeyboardOnCall(writing: ChatWriting, focus: FocusRequester) {
+internal fun KeyboardOnCall(calls: Int, focus: FocusRequester, there: Boolean = true, called: () -> Boolean) {
     val front = LocalWindowInfo.current.isWindowFocused
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(writing.calls, front) {
-        if (!front || !writing.called()) return@LaunchedEffect
+    LaunchedEffect(calls, front, there) {
+        if (!front || !there || !called()) return@LaunchedEffect
         focus.requestFocus()
         keyboard?.show()
     }
@@ -234,7 +236,7 @@ private fun AddMenu(room: ChatRoom, pickers: ChatPickers) {
     // An older chat leaves a message its files where it is changed: none can be added there.
     val files = changing == null || changing.out || "move" in can
     val pictures = can.isEmpty() || "images" in can
-    val camera = LocalContext.current.let { app -> remember(app) { app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) } }
+    val camera = hasCamera()
     var open by remember { mutableStateOf(false) }
     Box {
         HeadControl(G.Plus, t(R.string.foot_add), tag = "chat-add") { open = true }
@@ -243,15 +245,21 @@ private fun AddMenu(room: ChatRoom, pickers: ChatPickers) {
                 item(t(R.string.foot_mention), G.AtSign, "chat-mention") { writing.begin('@') }
                 if (changing == null) item(t(R.string.foot_command), G.Command, "chat-command") { writing.begin('/') }
             }
-            group {
-                item(t(R.string.foot_paste), G.ClipboardPaste, "chat-paste") { pickers.paste(files) }
-                if (files && pictures) item(t(R.string.foot_photo), G.Image, "chat-photo") { pickers.photo() }
-                if (files && pictures && camera) item(t(R.string.foot_camera), G.Camera, "chat-camera") { pickers.photograph() }
-                if (files) item(t(R.string.foot_file), G.File, "chat-file") { pickers.file() }
-            }
+            chosenBy(pickers, files, pictures, camera)
         }
     }
 }
+
+/** The ways to choose what goes with words: what the person copied, a photo, the camera and any file. */
+internal fun MenuRows.chosenBy(pickers: ChatPickers, files: Boolean, pictures: Boolean, camera: Boolean) = group {
+    item(t(R.string.foot_paste), G.ClipboardPaste, "chat-paste") { pickers.paste(files) }
+    if (files && pictures) item(t(R.string.foot_photo), G.Image, "chat-photo") { pickers.photo() }
+    if (files && pictures && camera) item(t(R.string.foot_camera), G.Camera, "chat-camera") { pickers.photograph() }
+    if (files) item(t(R.string.foot_file), G.File, "chat-file") { pickers.file() }
+}
+
+@Composable
+internal fun hasCamera(): Boolean = LocalContext.current.let { app -> remember(app) { app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) } }
 
 /** The one round button: it sends, puts in the queue, or stops. Where it becomes the other while a finger is on its way to it, or by the first
  * of two taps, that press is for what it was, and does nothing. */
@@ -262,15 +270,20 @@ private fun RoundAct(act: Act, enabled: Boolean, busy: Boolean, press: (Act) -> 
     if (act == Act.None) return
     val stop = act == Act.Stop
     val able = stop || enabled && !busy
-    val name = t(when (act) { Act.Stop -> R.string.chat_stop; Act.Queue -> R.string.foot_queue; else -> R.string.chat_send })
+    RoundButton(t(when (act) { Act.Stop -> R.string.chat_stop; Act.Queue -> R.string.foot_queue; else -> R.string.chat_send }),
+        when (act) { Act.Stop -> "chat-stop"; Act.Queue -> "chat-queue-button"; else -> "chat-send" }, able, busy && !stop, stop) { if (!turned.justNow) press(act) }
+}
+
+/** The round button at the end of a field: it sends what is written, or [stop]s. It [waits] for a file that is being read. */
+@Composable
+internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolean, stop: Boolean = false, press: () -> Unit) {
     val reads = t(R.string.foot_file_waits)
     val source = remember { MutableInteractionSource() }
-    val waits = busy && !stop
     val ground = when { stop -> ink.text; able || waits -> Brand.blue; else -> ink.text.copy(alpha = .07f) }
-    Box(Modifier.size(Measure.target).clickable(source, null, able, role = Role.Button) { if (!turned.justNow) press(act) }.semantics {
+    Box(Modifier.size(Measure.target).clickable(source, null, able, role = Role.Button, onClick = press).semantics {
         contentDescription = name
         if (waits) stateDescription = reads
-    }.testTag(when (act) { Act.Stop -> "chat-stop"; Act.Queue -> "chat-queue-button"; else -> "chat-send" }), contentAlignment = Alignment.Center) {
+    }.testTag(tag), contentAlignment = Alignment.Center) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(ground).indication(source, LocalIndication.current), contentAlignment = Alignment.Center) {
             if (waits) TurningRing(size = 18.dp, tint = Brand.onBlue, track = Brand.onBlue.copy(alpha = .3f))
             else if (stop) Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(ink.base))

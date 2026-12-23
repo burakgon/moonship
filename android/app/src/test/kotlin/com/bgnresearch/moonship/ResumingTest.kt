@@ -51,6 +51,13 @@ class ResumingTest {
         assertTrue(shelf(told, Belongs.of(listing, orbit), "socket notes").empty)
     }
 
+    @Test fun aProjectsPageOffersThoseOfItsOwnThatRest() {
+        // One that is open has its row in the list, and one that runs elsewhere is not begun twice.
+        assertEquals(listOf("Flaky bridge test on Linux", "Rename the socket"), titles(resting(told, listing, orbit)))
+        assertEquals(listOf("Smaller previews"), titles(resting(told, listing, atlas)))
+        assertEquals(20, resting(List(30) { talk("Talk $it", "claude", "/w/atlas", it * minute) }, listing, atlas).size)
+    }
+
     @Test fun anotherProjectIsNamedByTheWorkspaceItIsInElseByItsFolder() {
         val belongs = Belongs.of(listing, orbit)
         assertEquals("Atlas", belongs.project("/w/atlas"))

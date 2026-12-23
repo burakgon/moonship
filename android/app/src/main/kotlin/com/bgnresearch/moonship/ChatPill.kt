@@ -26,15 +26,16 @@ import kotlin.math.roundToInt
 internal data class PillShape(val under: Boolean, val who: Boolean)
 
 /** The words stand between the controls, and a phone's keyboard leaves no line to spare: so the controls go under them only where that
- * takes no more height, or where beside them not all of the words are in sight. Who answers gives its room to words that need another
- * line beside it, but not in a [wide] pill, and is back once the words are [resting], with the keyboard away.
+ * takes no more height, or where beside them not all of the words are in sight; never where the room is too [low] for a row of their own, as
+ * the round button is always whole. Who answers gives its room to words that need another line beside it, but not in a [wide] pill, and is back
+ * once the words are [resting], with the keyboard away.
  *
  * In lines: what the words need [across] the whole pill, [between] the controls, and [besides] who answers as well; the [most] that
  * are seen before the field scrolls; and what a [row] of controls adds. Of an empty field the words are its hint. */
-internal fun pillShape(across: Int, between: Int, besides: Int, most: Int, row: Float, resting: Boolean, wide: Boolean): PillShape {
+internal fun pillShape(across: Int, between: Int, besides: Int, most: Int, row: Float, resting: Boolean, wide: Boolean, low: Boolean = false): PillShape {
     val who = besides <= 1 || wide || resting
     val lines = if (who) besides else between
-    val under = across < lines && (lines > most || across + row <= lines)
+    val under = !low && across < lines && (lines > most || across + row <= lines)
     return PillShape(under, who || under)
 }
 
@@ -62,10 +63,10 @@ internal fun PillHint(hints: List<String>) {
 /** A chat's field: "+", the words, who answers and the one round button in one row, which grows to five lines of words, with the files
  * that go with them over it. Where each of them stands is found while measuring, so whatever comes and goes round the field, it stays
  * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [typing] while the keyboard is up
- * for it. */
+ * for it; [share] is what of the window over the keyboard its words may take. */
 @Composable
 internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, files: @Composable () -> Unit, add: @Composable () -> Unit,
-    who: @Composable () -> Unit, act: @Composable () -> Unit, words: @Composable () -> Unit) {
+    who: @Composable () -> Unit = {}, act: @Composable () -> Unit, share: Float = SHARE, words: @Composable () -> Unit) {
     val measurer = rememberTextMeasurer()
     val window = LocalWindowInfo.current.containerSize.height
     val keys = WindowInsets.ime
@@ -89,13 +90,14 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
         }
         // Without its mode's word it is one touch target.
         val mark = if (whos.isEmpty()) 0 else Measure.target.roundToPx()
-        val left = minOf((window - keys.getBottom(this)) * SHARE, (constraints.maxHeight - (top?.height ?: 0)).toFloat())
+        val left = minOf((window - keys.getBottom(this)) * share, (constraints.maxHeight - (top?.height ?: 0)).toFloat())
         val most = ((left - around) / line).toInt().coerceIn(1, LINES)
         val between = width - start - end
         val across = width - Measure.margin.roundToPx() * 2
         val controls = Measure.target.toPx()
         val shape = pillShape(lines(across), lines(between), lines(between - mark), most, (controls - LIFT.toPx()) / line,
-            resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx())
+            resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx(),
+            low = (top?.height ?: 0) + line + around - LIFT.toPx() + controls > constraints.maxHeight)
         // Its mode's word stands beside the mark where it takes nothing from the words: over an empty field, or in a row of its own.
         val spare = if (shape.under) width - start - end else if (text.isEmpty() && !typing) {
             val said = widths(measurer, hints, least = false)[hintIn(hinted, between - mark)]

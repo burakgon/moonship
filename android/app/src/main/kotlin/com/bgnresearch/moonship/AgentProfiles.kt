@@ -20,7 +20,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-/** The app's words by their resource, filled in: `context.getString` on the phone, the XML of `res/values` in a test. */
+/** The app's words by their resource, filled in: `context.getString` on the phone, the XML of `res/values` in a test. Of words that are
+ * said by how many there are ("plurals") the first value is the number. */
 internal typealias Words = (Int, Array<out Any>) -> String
 
 /** The inks a plan's reading is said in. */

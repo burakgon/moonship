@@ -38,34 +38,31 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is TaskPage -> TaskScreen(fleet, page)
         is PullsPage -> PullsScreen(fleet, page)
         is ProjectsPage -> ProjectsScreen(fleet, page)
+        is NewWork -> NewWorkScreen(fleet, page)
         is Overlay -> Unit
     }
 }
 
-/** A sheet over whatever is open. The two that are forms stand beside the list instead, where the window has room for that. */
+/** A sheet over whatever is open. One that is a form stands beside the list instead, where the window has room for that. */
 @Composable
 internal fun SheetScreen(fleet: Fleet, sheet: Panel) {
     when (sheet) {
-        is StartForm -> StartSheet(fleet, sheet)
         is TaskForm -> TaskSheet(fleet, sheet)
         is DeleteWorkspace -> DeleteSheet(fleet, sheet)
         is ResumeSheet -> ResumeSheetScreen(fleet, sheet)
         is NewTab -> NewTabSheet(fleet, sheet)
+        is BranchSheet -> BranchSheetScreen(fleet, sheet)
         else -> Unit
     }
 }
 
 /** A form that is a sheet where one thing is seen at a time, and else stands in the work's place or in the third column. */
-internal val Panel.form get() = this is StartForm || this is TaskForm
+internal val Panel.form get() = this is TaskForm
 
-/** New Workspace, or a task's form, as a column of its own. */
+/** A form as a column of its own. */
 @Composable
 internal fun FormBeside(fleet: Fleet, form: Panel) {
-    when (form) {
-        is StartForm -> StartColumn(fleet, form)
-        is TaskForm -> TaskColumn(fleet, form)
-        else -> Unit
-    }
+    if (form is TaskForm) TaskColumn(fleet, form)
 }
 
 /** It has the whole window, also where a list would stand beside it: what needs all the room there is, and the private pages that a
@@ -107,9 +104,9 @@ internal val Panel.computer: Computer? get() = when (this) {
     is MarkupPage -> destination.host
     is PullPage -> host
     is TaskPage -> host
-    is TasksPage, is PullsPage, is ProjectsPage -> null
+    // What is written for new work outlives its computer.
+    is TasksPage, is PullsPage, is ProjectsPage, is NewWork -> null
     is NewTab -> host
-    is StartForm -> host
     is TaskForm -> host
     is ResumeSheet -> host
     is DeleteWorkspace -> host

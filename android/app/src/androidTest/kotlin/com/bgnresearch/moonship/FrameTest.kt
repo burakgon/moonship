@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.os.Parcel
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -257,7 +256,14 @@ internal class FrameTest : Tour() {
             before.show(before.saved.first())
             before.choose(HomeTab.Inbox)
             before.listOnly = computer
-            before.startWords.setTextAndPlaceCursorAtEnd("Fix the retry test")
+        }
+        // Written for the first project of the computer, on its page, which is left for another place.
+        val root = ui.runOnUiThread<String> {
+            val source = fleet.saved.first().projects.listing.primaries().first()
+            before.openProject(before.saved.first(), source)
+            before.newWork!!.draft.insert("Fix the retry test")
+            before.choose(HomeTab.Inbox)
+            source.root
         }
         // As Android writes it down and reads it to the next process.
         val kept = ui.runOnUiThread<Bundle> { handle.savedStateProvider().saveState() }
@@ -268,12 +274,13 @@ internal class FrameTest : Tour() {
         parcel.recycle()
         main { first.clear() }
         val (second, after) = start(SavedStateHandle.createHandle(read, null))
-        assertEquals("Fix the retry test", ui.runOnUiThread { after.startWords.text.toString() })
         waitFor("the computers again", 10_000) { after.loaded }
         main {
             assertEquals(HomeTab.Inbox, after.tab)
             assertEquals(computer, after.selected?.id)
             assertEquals(computer, after.listOnly)
+            // The page is where it was, with its words and their project.
+            assertEquals("Fix the retry test" to root, after.newWork?.draft?.let { it.words to it.source?.root })
             second.clear()
         }
         // Without anything kept the app begins at its first place, with nothing open.
@@ -282,7 +289,9 @@ internal class FrameTest : Tour() {
         main {
             assertEquals(HomeTab.Agents, fresh.tab)
             assertNull(fresh.selected)
-            assertEquals("", fresh.startWords.text.toString())
+            assertNull(fresh.newWork)
+            // The words wait for their project all the same.
+            assertEquals("Fix the retry test", fresh.app.starts.waiting(computer, root)?.words)
             third.clear()
         }
         // Nor does it where the place that was in front is one the app has no more.
@@ -293,7 +302,8 @@ internal class FrameTest : Tour() {
         main {
             assertEquals(HomeTab.Agents, later.tab)
             assertEquals(computer, later.selected?.id)
-            assertEquals("Fix the retry test", later.startWords.text.toString())
+            assertEquals("Fix the retry test", later.newWork?.draft?.words)
+            later.app.starts.end(later.newWork!!.draft)
             fourth.clear()
         }
     }
@@ -407,13 +417,15 @@ internal class FrameTest : Tour() {
         fun comes() = saidOfKeyboard()?.contains("STATE_VISIBLE")
         begin()
         assertEquals(false, comes())
-        tap("new-workspace")
-        wait("new-workspace-sheet")
-        // Beside a list it is a page, in the app's own window.
-        if (ui.runOnUiThread { !fleet.frame.panes }) ui.waitUntil(5_000) { comes() == true }
-        main { fleet.panel?.let(fleet::close) }
-        ui.waitUntil(8_000) { !exists("new-workspace-sheet") }
         open("Flaky test")
+        press("workspace-tools")
+        wait("tab-rename")
+        tap("tab-rename")
+        wait("terminal-name-field")
+        ui.waitUntil(5_000) { comes() == true }
+        back()
+        back()
+        ui.waitUntil(8_000) { !exists("terminal-name-field") }
         main { fleet.open(ChangesPage(session)) }
         changes("what there is to commit")
         tap("next-step")

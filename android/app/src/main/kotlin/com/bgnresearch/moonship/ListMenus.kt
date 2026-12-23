@@ -75,7 +75,7 @@ private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo
     val fleet = page.fleet
     if (host.changes(ws)) {
         item(t(R.string.home_new_tab), G.Plus, "row-new-tab") { host.projects.open(fleet, ws) }
-        item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { fleet.newWorkspace(host, ws) }
+        item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { fleet.newBranch(host, ws) }
     }
     host.board.pull(ws.id)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull") { fleet.open(PullPage(host, ws)) } }
 }
@@ -107,7 +107,7 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
         if (row.entry.own) keepRows(page, host, ws, null)
         if (row.entry.own) startRows(page, host, ws)
         else group {
-            if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newWorkspace(host, ws) }
+            if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newBranch(host, ws) }
         }
         if (fold != null) group {
             item(t(if (row.sum != null) R.string.home_unfold else R.string.home_fold), if (row.sum != null) G.ChevronDown else G.ChevronRight, "row-fold", onClick = fold)
@@ -137,20 +137,16 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
     }
 }
 
-/** One that was not made: once more, or out of the list. */
+/** One that did not start: once more from its page, or out of the list. */
 internal fun MenuRows.startRows(fleet: Fleet, start: Starting, dismiss: () -> Unit) {
-    group { item(t(R.string.home_again), G.RotateCcw) { fleet.again(start) } }
+    group { item(t(R.string.home_again), G.RotateCcw, "start-again") { fleet.open(start) } }
     group { item(t(R.string.start_dismiss), G.X, "start-dismiss", onClick = dismiss) }
 }
 
-/** Takes one that was not made out of the list. What was written for it comes back with Undo. */
+/** Takes one that did not start out of the list. What was written for it comes back with Undo. */
 internal fun dismiss(fleet: Fleet, start: Starting) {
-    val at = fleet.starts.indexOf(start)
-    if (at < 0) return
-    fleet.starts.removeAt(at)
-    ListFoot.say(start.host.app.getString(R.string.home_said_dismissed, visibleText(start.name)), {
-        if (start !in fleet.starts) fleet.starts.add(at.coerceAtMost(fleet.starts.size), start)
-    })
+    val back = fleet.dismiss(start) ?: return
+    ListFoot.say(fleet.app.getString(R.string.home_said_dismissed, visibleText(start.name)), back)
 }
 
 /** What a swipe does with a row: toward its end it is done; toward its start Snooze and, for a workspace, Archive come out. One that is put away is brought

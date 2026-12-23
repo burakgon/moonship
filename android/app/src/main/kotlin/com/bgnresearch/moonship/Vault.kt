@@ -103,6 +103,8 @@ class MoonshipApp : Application() {
     val settings by lazy { Preferences(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val drafts by lazy { DraftCenter(this, scope) }
+    /** The new work that is written on this phone and has not started, the same for all windows. */
+    internal val starts by lazy { StartDrafts(StartPreferences(this), java.io.File(filesDir, "new-work"), scope).also { it.follow() } }
     private val records = MutableStateFlow<List<Profile>?>(null)
     val profiles = records.asStateFlow()
     val storageError = MutableStateFlow(false)

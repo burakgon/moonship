@@ -2,48 +2,28 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.kit.DialogAnswer
-import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.PlaceState
@@ -51,52 +31,27 @@ import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.SearchField
 import com.bgnresearch.moonship.kit.SectionTitle
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.WholeSheet
 import com.bgnresearch.moonship.kit.fades
-import com.bgnresearch.moonship.kit.yields
-import kotlinx.coroutines.launch
 
 /** "Resume a Conversation": those of the project in front under its name, then the others, found by any words. A press goes on with one,
- * never twice. The sheet is as high as the window whatever it holds, so that nothing in it moves while it reads and while words are
- * typed. */
-@OptIn(ExperimentalMaterial3Api::class)
+ * never twice. */
 @Composable
 internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
-    val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
-    val scope = rememberCoroutineScope()
-    var going by remember { mutableStateOf(false) }
-    fun leave() { if (fleet.panel === sheet) fleet.back() }
-    // A second press while it goes is not a second way back, and a sheet that was caught on its way down stays.
-    fun go() {
-        if (going) return
-        going = true
-        scope.launch { state.hide() }.invokeOnCompletion {
-            going = false
-            if (!state.isVisible) leave()
-        }
-    }
-    ModalBottomSheet(::leave, Modifier.statusBarsPadding().sheetEdge().testTag("resume-sheet"), state, sheetMaxWidth = Measure.page, containerColor = ink.sheet,
-        contentColor = ink.text, dragHandle = null, contentWindowInsets = { WindowInsets(0, 0, 0, 0) }) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
-            Row(Modifier.yields().fillMaxWidth().heightIn(min = if (shortWindow()) Measure.target else Measure.head).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                HeadControl(G.X, t(R.string.close), tag = "resume-close") { go() }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp).semantics(mergeDescendants = true) { heading() }) {
-                    NameText(t(R.string.talks_title), style = Type.title, maxLines = 2)
-                    // Which computer, where there is more than one.
-                    if (fleet.saved.size > 1) NameText(visibleText(sheet.host.profile.name), color = ink.muted, style = Type.second, maxLines = 1)
-                }
-            }
-            SearchField(sheet.query, t(R.string.resume_search), "resume-query", most = 400)
-            Box(Modifier.weight(1f).fillMaxWidth()) { Talks(fleet, sheet) }
-        }
-        // Where no answer came nobody can say that it was not resumed.
-        sheet.note?.let { why ->
-            AlertDialog(sheet::understood, { DialogAnswer(t(R.string.ok), "resume-understood", onClick = sheet::understood) }, Modifier.testTag("resume-refused"),
-                title = if (why is ResumeNote.Said) ({ NameText(t(R.string.talks_refused), style = Type.title) }) else null,
-                text = { NameText(why.words(), Modifier.verticalScroll(rememberScrollState()), color = if (why is ResumeNote.Said) ink.muted else ink.text) })
-        }
+    // Which computer, where there is more than one.
+    WholeSheet(t(R.string.talks_title), { if (fleet.panel === sheet) fleet.back() }, "resume", about = visibleText(sheet.host.profile.name).takeIf { fleet.saved.size > 1 }) {
+        SearchField(sheet.query, t(R.string.resume_search), "resume-query", most = 400)
+        Box(Modifier.weight(1f).fillMaxWidth()) { Talks(fleet, sheet) }
+        sheet.note?.let { NotResumed(it, sheet::understood) }
     }
 }
+
+/** Why a conversation was not gone on with. Where no answer came nobody can say that it was not. */
+@Composable
+internal fun NotResumed(why: ResumeNote, understood: () -> Unit) =
+    AlertDialog(understood, { DialogAnswer(t(R.string.ok), "resume-understood", onClick = understood) }, Modifier.testTag("resume-refused"),
+        title = if (why is ResumeNote.Said) ({ NameText(t(R.string.talks_refused), style = Type.title) }) else null,
+        text = { NameText(why.words(), Modifier.verticalScroll(rememberScrollState()), color = if (why is ResumeNote.Said) ink.muted else ink.text) })
 
 /** The conversations that what is typed finds, or why there is none to see. */
 @Composable

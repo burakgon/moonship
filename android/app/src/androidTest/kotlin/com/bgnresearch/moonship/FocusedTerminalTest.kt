@@ -2,11 +2,9 @@ package com.bgnresearch.moonship
 
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -41,10 +39,7 @@ internal class FocusedTerminalTest : ProjectClient() {
             fleet.saved.firstOrNull()?.projects?.listing?.workspaces.orEmpty().count { it.id.isNotEmpty() && it.terminals.isNotEmpty() } >= 8
         }
         val host = ui.runOnUiThread { fleet.saved.first() }
-        val id = ui.runOnUiThread { host.projects.listing.workspaces.first { it.id.isNotEmpty() && it.folder == it.root && it.git }.id }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-$id"))
-        click("workspace-$id")
-        waitFor("its Terminal", 20_000) { host.selectedSession?.screen?.text?.isNotBlank() == true }
+        openMain(host)
         waitFor("the Terminal holds the focus", 10_000) { host.selectedSession?.view?.hasFocus() == true }
         val terminal = ui.runOnUiThread { host.selected!! }
 

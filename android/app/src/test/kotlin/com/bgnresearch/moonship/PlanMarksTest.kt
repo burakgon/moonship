@@ -127,19 +127,6 @@ class PlanMarksTest {
         assertEquals("just now", ReadingAge.words(1000, 990, english))
     }
 
-    @Test fun aMeterIsCalledShort() {
-        fun name(kind: PlanWindow.Kind, scope: String, words: Words) = MeterWords.name(PlanWindow(kind, scope, 1.0, null, false), words)
-        assertEquals("5 h", name(PlanWindow.Kind.FiveHours, "", english))
-        assertEquals("5 sa", name(PlanWindow.Kind.FiveHours, "", turkish))
-        assertEquals("Week", name(PlanWindow.Kind.Week, "", english))
-        assertEquals("Haftalık", name(PlanWindow.Kind.Week, "", turkish))
-        assertEquals("Opus", name(PlanWindow.Kind.Week, "Opus", english))
-        assertEquals("Opus 5 h", name(PlanWindow.Kind.FiveHours, "Opus", english))
-        assertEquals("Month", name(PlanWindow.Kind.Month, "", english))
-        assertEquals("Limit", name(PlanWindow.Kind.Other, "", english))
-        assertEquals("Sınır", name(PlanWindow.Kind.Other, "", turkish))
-    }
-
     @Test fun limitRowsTakeTheirColumnsFromTheWidestAndTheNamesGiveWayFirst() {
         // Room for all: each column as wide as its widest words, the bar the rest.
         assertEquals(LimitColumns(80, 60, 160, 70), LimitColumns.fit(400, names = 80, lefts = 60, times = 70, gap = 10, leastBar = 40, leastTime = 60))

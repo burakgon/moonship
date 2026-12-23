@@ -134,4 +134,14 @@ class ProjectDirectoryTest {
         assertTrue(old.workspace(7)!!.git)
         assertFalse(old.workspace(9)!!.git)
     }
+
+    /** Who asks for a new branch is told what of the project's folder stays there: the computer counts it with the branches, one of before does not. */
+    @Test fun withTheBranchesComesHowMuchIsNotCommitted() = runBlocking {
+        val rows = """"bases":[{"key":"${"a".repeat(64)}","name":"main","detail":"Current branch","short":"1234567"}]"""
+        suspend fun read(rest: String) = ProjectDirectory { Reply.Text("{\"version\":1,$rows$rest}") }.bases("a".repeat(16))
+        assertEquals(3, read(",\"changed\":3").changed)
+        assertEquals(0, read(",\"changed\":0").changed)
+        for (nothing in listOf("", ",\"changed\":null", ",\"changed\":\"3\"", ",\"changed\":-1")) assertNull(nothing, read(nothing).changed)
+        assertEquals(listOf("main"), read("").bases.map { it.name })
+    }
 }

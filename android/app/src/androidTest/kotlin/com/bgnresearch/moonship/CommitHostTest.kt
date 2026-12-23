@@ -96,7 +96,7 @@ internal class CommitHostTest : ProjectClient() {
         assertTrue(ui.runOnUiThread { page.commitsStaged })
     }
 
-    /** With a computer before 0.17 (`-e older yes`): Changes from the menu without the button, and a new workspace takes a name. */
+    /** With a computer before 0.17 (`-e older yes`): Changes from the menu without the button, and new work takes a name. */
     @Test fun anOlderComputerKeepsChangesWithoutTheButtonAndNamesNewWorkspaces() {
         assumeTrue(options.getString("older") == "yes")
         loginDirect()
@@ -109,10 +109,10 @@ internal class CommitHostTest : ProjectClient() {
         waitFor("the changes as they are") { list?.root == project }
         ui.onNodeWithTag("next-step").assertDoesNotExist()
         capture("older-changes")
-        ui.runOnUiThread { fleet.back(); fleet.newWorkspace(host, host.projects.active) }
-        waitFor("new workspace sheet") { fleet.panel is StartForm }
-        assertFalse(ui.runOnUiThread { (fleet.panel as StartForm).takesTask })
-        ui.onNodeWithText(context.getString(R.string.start_name)).assertExists()
+        ui.runOnUiThread { fleet.back(); fleet.openProject(host, host.projects.active!!) }
+        waitFor("the page of new work") { fleet.panel is NewWork }
+        assertFalse(ui.runOnUiThread { host.projects.listing.workspaceTasks })
+        ui.onNodeWithText(context.getString(R.string.new_work_name)).assertExists()
         capture("older-new")
     }
 

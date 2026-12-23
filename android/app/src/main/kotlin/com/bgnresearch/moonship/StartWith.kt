@@ -63,72 +63,23 @@ internal fun MenuRow(name: String, value: String, choices: List<MenuChoice>, cho
     }
 }
 
-/** "Starts with": the model and the effort, each a menu of the platform, and the profile's own arguments, in one group; under
- * it, where they are, where they are changed. No Effort row where the model chosen has none. The same rows in the picker of a
- * new workspace, in a task and in a chat that runs. */
+/** "Starts with": the model and the effort, each a menu of the platform, in one group. No Effort row where the model chosen has none. */
 @Composable
 internal fun StartsWithRows(
     models: List<MenuChoice>, model: String, modelValue: String, chooseModel: (String) -> Unit,
     efforts: List<MenuChoice>, effort: String, effortValue: String, chooseEffort: (String) -> Unit,
-    modelLocked: Boolean = false, effortLocked: Boolean = false,
-    /** No Model row: an agent with no models to choose. */
-    showsModel: Boolean = true,
-    /** The profile's arguments; empty: no row. */
-    arguments: String = "",
-    tags: Pair<String, String>,
+    modelLocked: Boolean = false, effortLocked: Boolean = false, tags: Pair<String, String>,
 ) {
     Column(Modifier.fillMaxWidth()) {
         SheetLabel(t(R.string.starts_with))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ink.group).padding(horizontal = 14.dp)) {
-            val rule = ink.rule
-            @Composable fun line() = Box(Modifier.fillMaxWidth().height(1.dp).background(rule))
-            if (showsModel) {
-                MenuRow(t(R.string.new_tab_model), modelValue, models, model, tags.first, modelLocked, chooseModel)
-                if (efforts.isNotEmpty()) {
-                    line()
-                    MenuRow(t(R.string.new_tab_effort), effortValue, efforts, effort, tags.second, effortLocked, chooseEffort)
-                }
-            }
-            if (arguments.isNotEmpty()) {
-                if (showsModel) line()
-                ArgumentsRow(arguments)
+            MenuRow(t(R.string.new_tab_model), modelValue, models, model, tags.first, modelLocked, chooseModel)
+            if (efforts.isNotEmpty()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(ink.rule))
+                MenuRow(t(R.string.new_tab_effort), effortValue, efforts, effort, tags.second, effortLocked, chooseEffort)
             }
         }
-        if (arguments.isNotEmpty()) Text(t(R.string.arguments_note), Modifier.padding(start = 4.dp, end = 4.dp, top = 7.dp),
-            color = ink.quiet, fontSize = 13.sp, lineHeight = 18.sp)
     }
-}
-
-/** The profile's arguments, as it starts with them: words, no control. At the largest text they go under the name, whole. */
-@Composable
-private fun ArgumentsRow(line: String) {
-    val name = t(R.string.new_tab_arguments)
-    val words = @Composable { modifier: Modifier, whole: Boolean ->
-        Text(line, modifier, color = ink.muted, fontSize = 15.sp, fontFamily = FontFamily.Monospace, maxLines = if (whole) Int.MAX_VALUE else 1,
-            overflow = if (whole) TextOverflow.Clip else TextOverflow.MiddleEllipsis, textAlign = if (whole) TextAlign.Start else TextAlign.End)
-    }
-    val spoken = Modifier.testTag("start-arguments").clearAndSetSemantics { contentDescription = name; stateDescription = line }
-    if (largeText) Column(Modifier.fillMaxWidth().then(spoken).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, color = ink.text, fontSize = 16.5.sp)
-        words(Modifier, true)
-    } else Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).then(spoken), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.padding(end = 12.dp), color = ink.text, fontSize = 16.5.sp, maxLines = 1)
-        // In line with the values above it, whose menu's sign stands at the end.
-        words(Modifier.weight(1f).padding(end = 20.dp), false)
-    }
-}
-
-/** "Starts with" for a profile, in the picker of a new workspace and in a task. */
-@Composable
-internal fun ProfileStartsWith(choices: ProfileChoices, chosen: ModelPick, tags: Pair<String, String>, choose: (ModelPick) -> Unit) {
-    val profile = choices.profile
-    val arguments = profile.arguments.trim()
-    if (!choices.showsModel && arguments.isEmpty()) return
-    StartsWithRows(
-        choices.modelItems(chosen), chosen.id, choices.modelValue(chosen), { choose(choices.choosing(it, chosen)) },
-        choices.effortItems(chosen), chosen.effort, choices.effortValue(chosen), { choose(chosen.copy(effort = it)) },
-        showsModel = choices.showsModel, arguments = arguments, tags = tags,
-    )
 }
 
 /** The head of a form of the picker: the agent's tile, its name, and the profile's in the second ink. */

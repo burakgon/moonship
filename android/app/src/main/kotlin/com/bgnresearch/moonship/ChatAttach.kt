@@ -66,12 +66,24 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** What the phone is asked for to go with a chat's words: photos of its own, one of the camera's, files, what was copied.
+/** What is being written, and takes files of this phone with its words: a chat's message, or new work. */
+internal interface TakesFiles {
+    /** The file the camera writes into, until the picture is here. */
+    var shot: File?
+    /** Where its files are kept. */
+    val folder: File
+    /** Puts [words] in where the caret is. */
+    fun insert(words: String)
+    /** A file for the words that stand there now, once it is read. */
+    fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile)
+}
+
+/** What the phone is asked for to go with the words [writing] holds: photos of its own, one of the camera's, files, what was copied. What
+ * went wrong with one is [tell] to say.
  *
- * Each is asked for under a name of this chat's, and not under the place of a button on the screen: while the phone shows its photos or its
+ * Each is asked for under a [name] of these words', and not under the place of a button on the screen: while the phone shows its photos or its
  * camera it may fold, turn or let the app go, and what was chosen still comes to the message it was chosen for. */
-internal class ChatPickers(private val room: ChatRoom, private val app: Context) {
-    private val writing = room.writing
+internal class ChatPickers(private val name: String, private val writing: TakesFiles, private val app: Context, private val tell: (Int) -> Unit) {
     private var photos: ActivityResultLauncher<PickVisualMediaRequest>? = null
     private var files: ActivityResultLauncher<Array<String>>? = null
     private var camera: ActivityResultLauncher<Uri>? = null
@@ -80,7 +92,6 @@ internal class ChatPickers(private val room: ChatRoom, private val app: Context)
     private val order = Mutex()
 
     fun register(registry: ActivityResultRegistry) {
-        val name = "chat-${room.host.id}-${room.chat}"
         photos = registry.register("$name-photo", ActivityResultContracts.PickMultipleVisualMedia(PHOTOS)) { all -> for (uri in all) take(uri, image = true) }
         files = registry.register("$name-file", ActivityResultContracts.OpenMultipleDocuments()) { all -> for (uri in all) take(uri, image = false) }
         camera = registry.register("$name-camera", ActivityResultContracts.TakePicture()) { taken -> if (taken) developed() else writing.shot = null }
@@ -90,7 +101,7 @@ internal class ChatPickers(private val room: ChatRoom, private val app: Context)
                 if (!open(camera, uri(shot))) writing.shot = null
             } else {
                 writing.shot = null
-                if (!granted) room.host.notice = R.string.foot_no_camera
+                if (!granted) tell(R.string.foot_no_camera)
             }
         }
     }
@@ -111,7 +122,7 @@ internal class ChatPickers(private val room: ChatRoom, private val app: Context)
         way?.launch(with)
         true
     } catch (_: ActivityNotFoundException) {
-        room.host.notice = R.string.foot_no_app
+        tell(R.string.foot_no_app)
         false
     }
 
@@ -142,10 +153,10 @@ internal class ChatPickers(private val room: ChatRoom, private val app: Context)
         val uris = clip?.let { all -> (0 until all.itemCount).mapNotNull { all.getItemAt(it).uri } }.orEmpty()
         if (uris.isNotEmpty() && files) return uris.forEach { take(it, image = app.contentResolver.getType(it)?.startsWith("image/") == true) }
         val words = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
-        if (words.isNullOrEmpty()) room.host.notice = R.string.clipboard_empty else writing.insert(words)
+        if (words.isNullOrEmpty()) tell(R.string.clipboard_empty) else writing.insert(words)
     }
 
-    private fun take(uri: Uri, image: Boolean) = writing.take(null, { room.host.notice = R.string.failure_read }) {
+    private fun take(uri: Uri, image: Boolean) = writing.take(null, { tell(R.string.failure_read) }) {
         order.withLock {
             val staged = Attachment.read(app, uri, image)
             try {
@@ -161,10 +172,13 @@ internal class ChatPickers(private val room: ChatRoom, private val app: Context)
 }
 
 @Composable
-internal fun chatPickers(room: ChatRoom): ChatPickers {
+internal fun chatPickers(room: ChatRoom) = chatPickers("chat-${room.host.id}-${room.chat}", room.writing) { room.host.notice = it }
+
+@Composable
+internal fun chatPickers(name: String, writing: TakesFiles, tell: (Int) -> Unit): ChatPickers {
     val app = LocalContext.current.applicationContext
     val registry = checkNotNull(LocalActivityResultRegistryOwner.current).activityResultRegistry
-    val pickers = remember(room) { ChatPickers(room, app) }
+    val pickers = remember(name, writing) { ChatPickers(name, writing, app, tell) }
     DisposableEffect(pickers, registry) {
         pickers.register(registry)
         onDispose { pickers.unregister() }
@@ -182,20 +196,32 @@ internal fun ChatEnclosed(room: ChatRoom) {
     val here = writing.editing?.key
     val reading = writing.reading.filter { it.of == here }
     if (writing.files.isEmpty() && reading.isEmpty() && writing.quotes.isEmpty() && writing.kept.isEmpty()) return
-    val scroll = rememberScrollState()
     val app = LocalContext.current
-    // One row, however large the words: the words over the keyboard need the room more.
+    EnclosedRow("chat-files") {
+        for (quote in writing.quotes) Enclosed(quote.optString("from").ifEmpty { t(R.string.foot_quote) }, quote.optString("text").trim().lineSequence().firstOrNull(),
+            { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
+        for (file in writing.kept) Enclosed(named(file), size(app, file), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
+        EnclosedFiles(writing.files, reading, writing::remove)
+    }
+}
+
+/** What goes with words, in one row over them however large they are: the words over the keyboard need the room more. */
+@Composable
+internal fun EnclosedRow(tag: String, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
     OneRow {
         Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(CORNER))
             .fades(16.dp, vertical = false, { if (scroll.canScrollBackward) 0f else 1f }, { if (scroll.canScrollForward) 0f else 1f }).horizontalScroll(scroll)
-            .testTag("chat-files"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (quote in writing.quotes) Enclosed(quote.optString("from").ifEmpty { t(R.string.foot_quote) }, quote.optString("text").trim().lineSequence().firstOrNull(),
-                { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
-            for (file in writing.kept) Enclosed(named(file), size(app, file), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
-            for (file in writing.files) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Thumb(file) }) { writing.remove(file) }
-            for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, null)
-        }
+            .testTag(tag), horizontalArrangement = Arrangement.spacedBy(6.dp)) { content() }
     }
+}
+
+/** The files of this phone among them, and those that are still being read. */
+@Composable
+internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit) {
+    val app = LocalContext.current
+    for (file in files) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Thumb(file) }) { remove(file) }
+    for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, null)
 }
 
 private fun named(file: JSONObject) = file.optString("name").ifEmpty { file.optString("path").substringAfterLast('/') }

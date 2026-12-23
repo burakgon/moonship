@@ -15,11 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,12 +30,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
@@ -301,26 +293,6 @@ private fun Refused(words: String) {
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatusGlyph(Status.Failed, silent = true, size = 20.dp.grown())
             NameText(words, Modifier.weight(1f))
-        }
-    }
-}
-
-/** Chat | Terminal: the platform's segmented control, as wide as its words or as the sheet. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun FormControl(label: String, tag: String, chat: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, wide: Boolean = false,
-    choose: (Boolean) -> Unit) {
-    val colors = SegmentedButtonDefaults.colors(
-        activeContainerColor = ink.text.copy(alpha = .12f), activeContentColor = ink.text, activeBorderColor = ink.hairline,
-        inactiveContainerColor = Color.Transparent, inactiveContentColor = ink.muted, inactiveBorderColor = ink.hairline,
-    )
-    SingleChoiceSegmentedButtonRow(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier).testTag(tag)
-        .semantics { contentDescription = label }) {
-        for ((at, value) in listOf(true, false).withIndex()) SegmentedButton(selected = chat == value, onClick = { choose(value) },
-            shape = SegmentedButtonDefaults.itemShape(at, 2), colors = colors, enabled = enabled, icon = {},
-            modifier = Modifier.heightIn(min = if (wide) 42.dp else 36.dp).then(if (wide) Modifier.weight(1f) else Modifier)
-                .testTag(tag + if (value) "-chat" else "-terminal")) {
-            Text(t(value.form), fontSize = if (wide) 15.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

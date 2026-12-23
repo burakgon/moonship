@@ -4,7 +4,6 @@ import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.PlanStop

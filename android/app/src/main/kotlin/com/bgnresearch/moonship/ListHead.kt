@@ -56,9 +56,9 @@ internal fun ListHead(fleet: Fleet, lone: Computer?, gone: Boolean, connect: (Co
         if (lone?.profile?.isBridge == false) HeadControl(G.Plus, t(R.string.home_new_shell), tag = "new-shell", enabled = lone.interactive) {
             fleet.show(lone)
             lone.openShell()
-        } else HeadControl(G.Plus, t(R.string.new_workspace_title), tag = "new-workspace") {
+        } else HeadControl(G.Plus, t(R.string.new_work), tag = "new-workspace") {
             // From the computer in front it begins at the project that is open there.
-            fleet.newWorkspace(lone?.takeIf { it.projects.available && it !== fleet.selected })
+            fleet.newWork(lone?.takeIf { it.projects.available && it !== fleet.selected })
         }
     }
 }
@@ -82,7 +82,7 @@ internal fun MenuRows.computerRows(fleet: Fleet, host: Computer, connect: (Compu
             host.openShell()
         }
         if (host.interactive && host.projects.available) {
-            item(t(R.string.home_new_workspace), G.Plus) { fleet.newWorkspace(host) }
+            item(t(R.string.new_work_asked), G.Plus, "computer-new-work") { fleet.newWork(host) }
             item(t(R.string.home_open_folder), G.FolderPlus, "computer-open-folder") { fleet.open(AddProject(host)) }
             if (host.conversations.able) item(t(R.string.home_resume), G.RotateCcw, "computer-resume") { fleet.resume(host) }
         }

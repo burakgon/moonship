@@ -111,14 +111,14 @@ internal class TourFrame : Tour() {
         }
         part("form") {
             chat("Measure the hidden panes")
-            main { fleet.newWorkspace(host) }
-            ui.waitUntil(8_000) { exists("new-words") }
-            node("new-words").performTextInput("Fix the retry test")
-            write("new-words")
+            main { fleet.newWork(host) }
+            ui.waitUntil(8_000) { exists("new-workspace-task") }
+            node("new-workspace-task").performTextInput("Fix the retry test")
+            write("new-workspace-task")
             shot("frame-form-keyboard", 600)
             hide()
             shot("frame-form", 400)
-            node("new-words").performTextReplacement("")
+            node("new-workspace-task").performTextReplacement("")
         }
         part("told") {
             main { ListFoot.say("Marked done", undo = {}) }

@@ -378,6 +378,29 @@ class ChatWritingTest {
         assertTrue(ChatPhone(scope, folder.root, again.store).writing.outbox.isEmpty())
     }
 
+    /** What new work was begun with is said as its chat is there. Where that takes it not, or cannot be asked, it is in the chat's field, before what is written there. */
+    @Test fun whatNewWorkWasBegunWithIsSaidOnceOrStandsInItsChatsField() = test {
+        val phone = phone()
+        val said = phone.writing.first("Fix the list", listOf(file("a.png")))
+        settled()
+        assertEquals("Fix the list", program.did("send").single().getString("text"))
+        assertTrue(phone.writing.outbox.none { it.once == said })
+        program.refuses["send"] = "Claude Code did not start."
+        val again = phone.writing.first("Fix the search", listOf(file("b.png")))
+        settled()
+        val refused = phone.writing.outbox.single { it.once == again }
+        assertEquals("Claude Code did not start.", refused.why)
+        phone.writing.type("And this")
+        phone.writing.recall(refused)
+        assertEquals("Fix the search\n\nAnd this", phone.words)
+        assertEquals("b.png", phone.writing.files.single().name)
+        assertTrue(phone.writing.outbox.isEmpty())
+        phone.writing.bring("Read it first", listOf(file("c.txt")))
+        assertEquals("Read it first\n\nFix the search\n\nAnd this", phone.words)
+        assertEquals(listOf("c.txt", "b.png"), phone.writing.files.map { it.name })
+        assertTrue(phone.writing.files.all { it.file.isFile })
+    }
+
     @Test fun aCommandTakesOnlyItsOwnWordsAndGivesThemBackWhereItIsRefused() = test {
         val phone = phone()
         phone.writing.type("/compact keep the plan")

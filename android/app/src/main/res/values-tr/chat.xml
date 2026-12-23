@@ -84,11 +84,8 @@
     <string name="chat_show_terminal">Terminal’i Göster</string>
     <string name="chat_stop_show">Durdur ve Sohbet Olarak Göster</string>
     <string name="chat_stop_show_terminal">Durdur ve Terminal’i Göster</string>
-    <string name="chat_as">%1$s · Sohbet</string>
     <string name="chat_in_terminal">Terminalde</string>
     <string name="chat_continue_chat">Sohbet Olarak Sürdür</string>
-    <string name="chat_form_chat">Sohbet Olarak</string>
-    <string name="chat_form_terminal">Terminalde</string>
     <string name="chat_cut_whole">Yalnızca ilk 4 MB gösteriliyor.</string>
     <string name="chat_trusted">Güvenildi</string>
     <string name="chat_not_trusted">Güvenilmedi:</string>

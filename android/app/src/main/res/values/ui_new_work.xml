@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- New work: the page of a project -->
+    <string name="new_work">New Work</string>
+    <string name="new_work_asked">New Work…</string>
+    <string name="new_work_kind">New work</string>
+    <string name="new_work_open">Open</string>
+    <string name="new_work_resume">Resume</string>
+    <string name="new_work_ended">Ended</string>
+    <!-- Where it goes -->
+    <string name="place_folder">Project Folder</string>
+    <string name="place_branch">New Branch</string>
+    <string name="place_on">On %1$s, %2$s</string>
+    <string name="place_on_commit">On commit %1$s, %2$s</string>
+    <string name="place_files">in your own files</string>
+    <plurals name="place_files_some">
+        <item quantity="one">with your %1$d uncommitted file</item>
+        <item quantity="other">with your %1$d uncommitted files</item>
+    </plurals>
+    <string name="place_from_own_folder">From %1$s, in a folder of its own</string>
+    <string name="place_own_folder">In a folder of its own</string>
+    <string name="place_named_from">Named after your task, from %1$s</string>
+    <string name="place_named">Named after your task</string>
+    <string name="place_from">from %1$s</string>
+    <string name="place_on_has">On %1$s, in the folder it already has</string>
+    <string name="place_has">In the folder it already has</string>
+    <string name="place_itself">Works in %1$s itself.</string>
+    <string name="place_no_git">Without Git there are no branches.</string>
+    <string name="place_no_commit">Make the first commit to start branches.</string>
+    <string name="place_works">%1$s is at work there now</string>
+    <string name="place_waits">%1$s waits for you there</string>
+    <string name="place_two_work">%1$s and %2$s are at work there now</string>
+    <string name="place_two_wait">%1$s and %2$s wait for you there</string>
+    <plurals name="place_some_work">
+        <item quantity="one">%1$d agent is at work there now</item>
+        <item quantity="other">%1$d agents are at work there now</item>
+    </plurals>
+    <plurals name="place_some_wait">
+        <item quantity="one">%1$d agent waits for you there</item>
+        <item quantity="other">%1$d agents wait for you there</item>
+    </plurals>
+    <string name="place_other">Choose Another Place</string>
+    <string name="place_branches">Show the branches it can start from</string>
+    <string name="branch_other">Other Branch</string>
+    <string name="branch_find">Find a branch</string>
+    <string name="branch_commit">Current commit</string>
+    <!-- What is written for it -->
+    <string name="new_work_ask">What should %1$s do?</string>
+    <string name="new_work_name">Name it, or just start</string>
+    <string name="new_work_message">Message</string>
+    <string name="new_work_name_short">Name</string>
+    <string name="new_work_start">Start</string>
+    <string name="new_work_form">Form</string>
+    <!-- Who does it -->
+    <string name="new_work_terminal_only">Terminal Only</string>
+    <string name="new_work_no_agent">No agent is installed on %1$s.</string>
+    <string name="new_work_older">Update Moonship on %1$s to start its agents with a task.</string>
+    <string name="new_work_left">%1$d%% left</string>
+    <string name="new_work_left_short">%1$d%%</string>
+    <string name="new_work_used_up">used up</string>
+    <!-- Where there is no project -->
+    <string name="new_work_no_project">No project yet</string>
+    <string name="new_work_no_project_way">Open a folder on %1$s to work in.</string>
+    <!-- What is said over the field -->
+    <string name="new_work_starting">Starting</string>
+    <string name="new_work_waits">Waiting for the computer</string>
+    <string name="new_work_project_gone">%1$s is no longer on %2$s. Choose another project.</string>
+    <string name="new_work_computer_gone">The computer %1$s was on is no longer here. Choose another project.</string>
+    <string name="new_work_files_agent">Choose an agent for the files to go to.</string>
+    <string name="new_work_files_older">Update Moonship on %1$s to start its agents with files.</string>
+    <string name="new_work_long_chat">That is too long for a first message. Shorten it, or start it as a chat.</string>
+    <string name="new_work_long">That is too long for a first message. Shorten it.</string>
+    <string name="new_work_file_gone">“%1$s” is no longer on this device. Choose it again.</string>
+    <plurals name="new_work_files_gone">
+        <item quantity="one">%1$d file is no longer on this device. Choose it again.</item>
+        <item quantity="other">%1$d files are no longer on this device. Choose them again.</item>
+    </plurals>
+    <string name="new_work_spent_until_instead">%1$s’s plan is used up until %2$s. %3$s starts instead.</string>
+    <string name="new_work_spent_until">%1$s’s plan is used up until %2$s.</string>
+    <string name="new_work_spent_instead">%1$s’s plan is used up. %2$s starts instead.</string>
+    <string name="new_work_spent">%1$s’s plan is used up.</string>
+    <!-- What became of it -->
+    <string name="new_work_branch_gone">That branch is gone. Choose another one to start from.</string>
+    <string name="new_work_nothing_started">%1$s Nothing was started. Try again.</string>
+    <string name="new_work_unsure">The computer did not say whether it started. Look in the list before you send it again.</string>
+    <string name="new_work_never">It did not start: the connection was lost.</string>
+    <string name="new_work_not_said">The first message did not reach the chat: %1$s</string>
+    <string name="new_work_no_chat">This Terminal holds no chat.</string>
+    <string name="new_work_begun">Something was said in it already.</string>
+</resources>

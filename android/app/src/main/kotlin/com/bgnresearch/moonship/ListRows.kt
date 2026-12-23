@@ -164,7 +164,7 @@ internal class Entry(
     val since: Long? = null,
 ) {
     val name get() = if (own) workspace.project else workspace.name
-    /** Nothing is open in the project's own folder: its heading steps back, and a press opens a tab there. */
+    /** Nothing is open in the project's own folder: its heading steps back. */
     val closed get() = own && workspace.terminals.isEmpty() && agents.isEmpty()
 
     /** Whether its agents have rows of their own: a workspace made for a task is called by what its one agent is at. */
@@ -178,11 +178,47 @@ internal class Entry(
     fun hasRow(id: Int) = helpers.any { it.terminal == id } || spreads && agents.any { it.terminal == id }
 }
 
-/** What a folded project tells in its heading. */
-internal class Sum(val agents: Int, val signal: Signal, val workspace: WorkspaceInfo?, val terminal: Int?) {
-    /** Where a press on it goes: to the one that wants the person. */
-    val wants get() = terminal?.takeIf { signal != Signal.None && signal != Signal.Working }
+/** A tab that has no row in the list: a plain Terminal. */
+internal data class Plain(val terminal: Int, val name: String, val ended: Boolean = false)
+
+/** Those of [workspace], in the order of its tabs. */
+internal fun plain(workspace: WorkspaceInfo, sidebar: Sidebar, tabs: Map<Int, Tab>): List<Plain> {
+    val open = sidebar.ordered.filter { it in workspace.terminals && it in tabs }
+    return open.filter { id -> generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.none { it in open } }.map(tabs::getValue).filterNot { it.followed }.map {
+        // A bare shell goes by its name: the project is said over it.
+        val shell = it.facts.label.trim().removePrefix("-")
+        Plain(it.id, if (it.facts.name.isBlank() && shell in shells) shell else it.name, it.ended)
+    }
 }
+
+/** Who is at work in [folder]: the agents of every workspace there, who helps them, and those that are on their way there. [titles] as for [listRows]. */
+internal fun atWork(folder: String, workspaces: List<WorkspaceInfo>, sidebar: Sidebar, tabs: Map<Int, Tab>, titles: Map<Int, String> = emptyMap(),
+    starts: List<Starting> = emptyList()): List<Worker> {
+    val there = LinkedHashSet<Int>()
+    fun take(id: Int) { if (there.add(id)) sidebar.helpers(id).forEach(::take) }
+    for (workspace in workspaces) if (workspace.folder == folder) workspace.terminals.forEach(::take)
+    val coming = starts.filter { start ->
+        val order = start.order
+        start.failure == null && start.made !in there && order.agent.isNotEmpty() && order.source.folder == folder &&
+            (order.place == StartPlace.Folder || order.place == StartPlace.Row)
+    }
+    return there.mapNotNull(tabs::get).filter { it.signal == Signal.Working || it.signal == Signal.Waiting }
+        .map { Worker(titles[it.id] ?: it.maker?.label ?: it.name, it.signal == Signal.Waiting) } +
+        coming.map { Worker(it.order.profile?.title ?: AgentProgram.named(it.order.agent)?.label ?: it.order.agent) }
+}
+
+/** Where a press in the list leads. No press there starts a Terminal by itself. */
+internal sealed interface Leads {
+    /** The page of the project that [of] is in, where new work is written; with [folder] it is to begin in the folder that [of] itself has. */
+    data class Page(val of: WorkspaceInfo, val folder: Boolean = false) : Leads
+    data class Tab(val terminal: Int) : Leads
+    /** New work that has not come about, on its page. */
+    data class Work(val start: Starting) : Leads
+}
+
+/** What a folded project tells in its heading: how many agents are there, and the sign of the one that asks most, [name]. The sign leads there where that one wants the
+ * person: who works, or waits for its plan, wants nobody. */
+internal class Sum(val agents: Int, val signal: Signal, val wants: Leads?, val name: String)
 
 internal sealed class Row(val key: String, val depth: Int) {
     /** Where it was put away, as the list shows it now ([putAway] says it). */
@@ -194,14 +230,22 @@ internal sealed class Row(val key: String, val depth: Int) {
 internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?, val under: List<Row> = emptyList()) : Row(key, 0) {
     val name get() = entry.workspace.project
     val branch get() = if (entry.own) entry.workspace.branch else ""
+    /** A press on it opens its page, and starts nothing. */
+    val leads: Leads get() = Leads.Page(entry.workspace)
 }
 
 /** A workspace made for a task: one row by its name, or with several agents its name on a line of its own. */
-internal class TaskRow(key: String, val entry: Entry) : Row(key, 0)
+internal class TaskRow(key: String, val entry: Entry) : Row(key, 0) {
+    /** Where a press on it leads: to the agent it speaks of, once that wants the person or has something for them; else back to the tab used there [last]. Where each
+     * agent has a row of its own, this one speaks of none. Without a tab it is the project's page, to begin there. */
+    fun leads(last: Int?): Leads =
+        (entry.speaker?.takeIf { !entry.spreads && entry.signal != Signal.None && entry.signal != Signal.Working } ?: last)?.let(Leads::Tab)
+            ?: Leads.Page(entry.workspace, folder = true)
+}
 internal class AgentRow(key: String, depth: Int, val entry: Entry, val agent: Agent) : Row(key, depth)
 internal class HelperRow(key: String, depth: Int, val entry: Entry, val helper: Helper) : Row(key, depth)
 
-/** One on its way, or that could not be made: last of its project. */
+/** New work on its way, or that did not start: last of its project. */
 internal class StartRow(key: String, val start: Starting, val hue: Int) : Row(key, 0)
 
 /** A shell of a computer that is reached over SSH alone, by the name of its tab. */
@@ -333,7 +377,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
     under += starts.map { StartRow("s/" + it.id, it, first.hue) }
     if (query.isEmpty()) {
         val away = folded && folds
-        rows += if (away) ProjectRow("p/$root", first, folds, sum(block), under) else ProjectRow("p/$root", first, folds, null)
+        rows += if (away) ProjectRow("p/$root", first, folds, sum(block, starts), under) else ProjectRow("p/$root", first, folds, null)
         if (!away) rows += under
         return
     }
@@ -389,24 +433,23 @@ private fun rowsOf(entry: Entry): List<Row> {
 }
 
 /** All that goes on in a project, told as one. */
-private fun sum(block: List<Entry>): Sum {
-    var agents = 0
+private fun sum(block: List<Entry>, starts: List<Starting>): Sum {
     var signal = Signal.None
-    var at: Pair<WorkspaceInfo, Int>? = null
-    for (entry in block) {
-        agents += entry.agents.size
-        for ((terminal, state) in entry.agents.map { it.terminal to it.signal } + entry.helpers.map { it.terminal to it.signal }) {
-            if (state > signal) {
-                signal = state
-                at = entry.workspace to terminal
-            }
-        }
-        if (entry.agents.isEmpty() && entry.signal > signal) {
-            signal = entry.signal
-            at = entry.speaker?.let { entry.workspace to it }
-        }
+    var wants: Leads? = null
+    var name = ""
+    fun tell(state: Signal, leads: Leads?, of: String) {
+        if (state <= signal) return
+        signal = state
+        wants = leads.takeUnless { state == Signal.Working || state == Signal.Plan }
+        name = of
     }
-    return Sum(agents, signal, at?.first, at?.second)
+    for (entry in block) {
+        for (agent in entry.agents) tell(agent.signal, Leads.Tab(agent.terminal), agent.name)
+        for (helper in entry.helpers) tell(helper.signal, Leads.Tab(helper.terminal), helper.name)
+        if (entry.agents.isEmpty()) tell(entry.signal, entry.speaker?.let(Leads::Tab), entry.name)
+    }
+    for (start in starts) tell(if (start.failure != null) Signal.Failed else Signal.Working, Leads.Work(start), start.name)
+    return Sum(block.sumOf { it.agents.size }, signal, wants, name)
 }
 
 /** How much two names have in common from the start. */

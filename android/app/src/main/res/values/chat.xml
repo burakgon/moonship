@@ -84,11 +84,8 @@
     <string name="chat_show_terminal">Show Terminal</string>
     <string name="chat_stop_show">Stop and Show as Chat</string>
     <string name="chat_stop_show_terminal">Stop and Show Terminal</string>
-    <string name="chat_as">%1$s · Chat</string>
     <string name="chat_in_terminal">In the Terminal</string>
     <string name="chat_continue_chat">Continue as Chat</string>
-    <string name="chat_form_chat">As a Chat</string>
-    <string name="chat_form_terminal">In a Terminal</string>
     <string name="chat_cut_whole">Only the first 4 MB are shown.</string>
     <string name="chat_trusted">Trusted</string>
     <string name="chat_not_trusted">Not trusted:</string>

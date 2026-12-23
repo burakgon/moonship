@@ -10,8 +10,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.PowerManager
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -119,12 +117,12 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     internal val deep get() = stacks.deep(tab)
     /** Whether the page about [subject], or one that was gone to from it, is open in this place. */
     fun shows(subject: Any) = stacks.pages(tab).any { it.subject == subject }
+    /** What is open in [place], the one in front last. */
+    internal fun pages(place: HomeTab): List<Panel> = stacks.pages(place)
     var search by mutableStateOf("")
-    /** What was typed for a new workspace and not started yet. */
-    val startWords = TextFieldState()
     /** The computer the list shows alone, by its id; all of them where none. */
     var listOnly by mutableStateOf<String?>(null)
-    /** Workspaces on their way, shown in the list from the first moment. */
+    /** New work on its way, shown in the list from the first moment, and what did not start. */
     val starts = mutableStateListOf<Starting>()
     /** Counts what the user did, so a start only takes them along if nothing else happened. */
     var moves = 0L
@@ -183,7 +181,6 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     init {
         settings.file.settleForm()
         before = kept.get<Bundle>(KEPT)
-        before?.getString("words")?.let(startWords::setTextAndPlaceCursorAtEnd)
         kept.setSavedStateProvider(KEPT, ::keep)
         viewModelScope.launch {
             app.profiles.collect { values ->
@@ -200,7 +197,10 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
                 }
                 // Without a computer there is one page, whatever place its last one was removed in.
                 if (old.isNotEmpty() && values.isEmpty()) home()
-                loaded = true
+                if (!loaded) {
+                    loaded = true
+                    restoreStarts()
+                }
                 restore()
                 automatic()
             }
@@ -244,17 +244,15 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         again = null
     }
 
-    /** What Android keeps of the app when it lets the process go: where the person was, and what was typed for a new workspace. Its
-     * open tab is in the computer's own profile. */
-    private fun keep(): Bundle {
-        val was = before ?: Bundle().apply {
-            putString("place", tab.name)
-            putString("computer", selected?.id)
-            putBoolean("wanted", selected?.wantsConnection == true)
-            putString("only", listOnly)
-        }
-        return Bundle(was).apply { putString("words", startWords.text.toString().take(WORDS)) }
-    }
+    /** What Android keeps of the app when it lets the process go: where the person was. The open tab is in the computer's own profile, and what was written for new work
+     * is on the phone already: here it is by its name. */
+    private fun keep(): Bundle = Bundle(before ?: Bundle().apply {
+        putString("place", tab.name)
+        putString("computer", selected?.id)
+        putBoolean("wanted", selected?.wantsConnection == true)
+        putString("only", listOnly)
+        putString("work", newWork?.draft?.id)
+    })
 
     private fun restore() {
         val was = before ?: return
@@ -262,6 +260,10 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         listOnly = was.getString("only")?.takeIf { lookup(it) != null }
         selected = was.getString("computer")?.let(::lookup)
         again = selected?.takeIf { was.getBoolean("wanted") }
+        // Also where another place is in front: its own still has it.
+        was.getString("work")?.let(app.starts::byId)?.let { stacks.open(HomeTab.Agents, NewWork(this, it)) }
+        // An app of before kept the words themselves, for whatever project they would be.
+        was.getString("words")?.takeIf(String::isNotBlank)?.let { app.starts.begin().begin(it) }
         HomeTab.entries.firstOrNull { it.name == was.getString("place") }?.let(::choose)
         selected?.showWorkspace(tab.holdsWork)
     }
@@ -271,6 +273,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         if (!value) {
             stacks.all.filterIsInstance<PrivatePanel>().forEach { it.hide() }
             app.drafts.flush()
+            app.starts.keep()
         }
         if (!value && settings.locked) locked = true
         if (value) refreshNetwork()
@@ -469,6 +472,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     /** Nothing of a computer that is no more stays open, in no place. */
     private fun gone(host: Computer) {
         moves++
+        forgetStarts(host)
         stacks.drop { it.computer === host }
         if (selected === host) leave()
         if (listOnly == host.id) listOnly = null
@@ -503,6 +507,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     override fun onCleared() {
         connectivity?.unregisterNetworkCallback(listener)
         app.unregisterReceiver(battery)
+        leaveStarts()
         stacks.drop { true }
         taskList?.close()
         saved.forEach { it.close() }
@@ -510,7 +515,5 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
 
     private companion object {
         const val KEPT = "frame"
-        /** What goes through Android with the rest of the app's state has to be small. */
-        const val WORDS = 100_000
     }
 }

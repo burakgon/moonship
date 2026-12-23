@@ -1,6 +1,5 @@
 <resources>
     <string name="new_tab_chat">Sohbet</string>
-    <string name="new_tab_open_as">Açılış biçimi</string>
     <string name="new_tab_model">Model</string>
     <string name="new_tab_effort">Çaba</string>
     <string name="new_tab_default">Varsayılan</string>
@@ -24,9 +23,6 @@
     <string name="plan_own_key">Kendi anahtarı</string>
     <string name="plan_own_key_sentence">%1$s kendi anahtarıyla çalışır.</string>
     <string name="plan_heading">%1$s planı</string>
-    <string name="meter_five_hours">5 sa</string>
-    <string name="meter_five_hours_of">%1$s 5 sa</string>
-    <string name="meter_other">Sınır</string>
     <string name="age_just_now">az önce</string>
     <string name="age_minutes">%1$d dk önce</string>
     <string name="age_hours">%1$d sa önce</string>
@@ -34,9 +30,7 @@
     <string name="not_signed_in">Giriş yapılmadı</string>
     <string name="starts_with">Başlangıçta</string>
     <string name="arguments_note">Argümanlar profilindir. Bir bilgisayarda Ajanlar\'da değiştirin.</string>
-    <string name="start_with">Neyle başlasın</string>
     <string name="picker_agent">Ajan</string>
-    <string name="picker_terminal_only">Yalnızca Terminal</string>
     <string name="usage">Kullanım</string>
     <string name="usage_signed_out">%1$s için giriş yapılmadı.</string>
 </resources>

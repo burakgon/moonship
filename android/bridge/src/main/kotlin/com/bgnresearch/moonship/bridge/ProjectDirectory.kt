@@ -150,7 +150,7 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
                 verify(key.length == 64 && key.hexId() && keys.add(key))
                 BranchBase(key, text("name").take(512), text("detail").take(96), text("short").take(12))
             }
-        }, if (has("agents")) programs("agents") else emptyList())
+        }, (opt("changed") as? Number)?.toInt()?.takeIf { it >= 0 })
     }
 
     /** One write, never repeated: `create` with a branch of its own, or `share`
@@ -292,15 +292,13 @@ const val TASK_LIMIT = 16_384
 
 class BranchBase(val key: String, val name: String, val detail: String, val short: String) {
     val remote get() = detail == "Remote branch"
+    /** The project's default branch: marked so by the computer where another one is checked out in the project's folder. */
+    val main get() = detail == "Default branch"
 }
 
-class BaseList(val bases: List<BranchBase>, val agents: List<String>) {
-    /** The project's default branch: marked so by the computer, else the
-     * usual names, the remote copy first. */
-    val default: BranchBase? get() = bases.firstOrNull { it.detail == "Default branch" }
-        ?: listOf("origin/main", "main", "origin/master", "master").firstNotNullOfOrNull { name -> bases.firstOrNull { it.name == name } }
-        ?: bases.firstOrNull()
-}
+class BaseList(val bases: List<BranchBase>,
+    /** How many files of the folder are not committed; null where the computer does not tell. */
+    val changed: Int? = null)
 
 class Started(val terminal: Int, val name: String, val warning: String)
 

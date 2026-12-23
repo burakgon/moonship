@@ -6,12 +6,39 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.*
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
 /** Runs only via the authenticated, throwaway emulator host. */
 internal abstract class ProjectClient : EmulatorClient() {
     private fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /** The first project's own Terminal in front. The id of its workspace. */
+    protected fun openMain(host: Computer): String {
+        val id = openRow(host) { it.id.isNotEmpty() && it.folder == it.root && it.git }
+        waitFor("its Terminal", 20_000) { host.selectedSession?.screen?.text?.isNotBlank() == true }
+        return id
+    }
+
+    /** The first workspace that is [one], in front by its row in the list. A project's own row opens the project's page: what is open in its folder stands in the
+     * list by its agent's row, else on that page. The id of the workspace. */
+    protected fun openRow(host: Computer, one: (WorkspaceInfo) -> Boolean): String {
+        val row = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.workspaces.first(one) }
+        fun find(tag: String) = ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag(tag))
+        val first = row.terminals.firstOrNull()
+        if (row.folder == row.root && runCatching { find("agent-row-$first") }.isSuccess) click("agent-row-$first")
+        else {
+            find("workspace-${row.id}")
+            click("workspace-${row.id}")
+            if (row.folder == row.root) {
+                ui.waitUntil(10_000) { shown("new-workspace-open-$first") }
+                click("new-workspace-open-$first")
+            }
+        }
+        waitFor("workspace ${row.name}") { host.projects.active?.id == row.id && fleet.selected === host }
+        return row.id
+    }
 
     /** A press on [tag] where it stands, and in the session's "…" where that is the only place that has it. */
     protected fun press(tag: String) {

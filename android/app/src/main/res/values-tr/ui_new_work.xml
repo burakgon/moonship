@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Yeni iş: bir projenin sayfası -->
+    <string name="new_work">Yeni İş</string>
+    <string name="new_work_asked">Yeni İş…</string>
+    <string name="new_work_kind">Yeni iş</string>
+    <string name="new_work_open">Açık</string>
+    <string name="new_work_resume">Sürdür</string>
+    <string name="new_work_ended">Sona erdi</string>
+    <!-- Nereye gittiği -->
+    <string name="place_folder">Proje Klasörü</string>
+    <string name="place_branch">Yeni Dal</string>
+    <string name="place_on">%1$s, %2$s</string>
+    <string name="place_on_commit">%1$s commit’inde, %2$s</string>
+    <string name="place_files">kendi dosyalarınızda</string>
+    <plurals name="place_files_some">
+        <item quantity="one">%1$d değişen dosyanızla</item>
+        <item quantity="other">%1$d değişen dosyanızla</item>
+    </plurals>
+    <string name="place_from_own_folder">%1$s, kendi klasöründe</string>
+    <string name="place_own_folder">Kendi klasöründe</string>
+    <string name="place_named_from">Adını işinizden alır, %1$s başlar</string>
+    <string name="place_named">Adını işinizden alır</string>
+    <string name="place_from">%1$s</string>
+    <string name="place_on_has">%1$s, zaten olan klasöründe</string>
+    <string name="place_has">Zaten olan klasöründe</string>
+    <string name="place_itself">%1$s klasörünün kendisinde çalışır.</string>
+    <string name="place_no_git">Git olmadan dal olmaz.</string>
+    <string name="place_no_commit">Dal açmak için ilk commit’i yapın.</string>
+    <string name="place_works">%1$s şu an orada çalışıyor</string>
+    <string name="place_waits">%1$s orada sizi bekliyor</string>
+    <string name="place_two_work">%1$s ve %2$s şu an orada çalışıyor</string>
+    <string name="place_two_wait">%1$s ve %2$s orada sizi bekliyor</string>
+    <plurals name="place_some_work">
+        <item quantity="one">Şu an orada %1$d ajan çalışıyor</item>
+        <item quantity="other">Şu an orada %1$d ajan çalışıyor</item>
+    </plurals>
+    <plurals name="place_some_wait">
+        <item quantity="one">%1$d ajan orada sizi bekliyor</item>
+        <item quantity="other">%1$d ajan orada sizi bekliyor</item>
+    </plurals>
+    <string name="place_other">Başka Bir Yer Seç</string>
+    <string name="place_branches">Başlayabileceği dalları göster</string>
+    <string name="branch_other">Başka Dal</string>
+    <string name="branch_find">Dal ara</string>
+    <string name="branch_commit">Şu anki commit</string>
+    <!-- Ne yazıldığı -->
+    <string name="new_work_ask">%1$s ne yapsın?</string>
+    <string name="new_work_name">Ad verin ya da hemen başlatın</string>
+    <string name="new_work_message">Mesaj</string>
+    <string name="new_work_name_short">Ad</string>
+    <string name="new_work_start">Başlat</string>
+    <string name="new_work_form">Biçim</string>
+    <!-- Kimin yaptığı -->
+    <string name="new_work_terminal_only">Yalnızca Terminal</string>
+    <string name="new_work_no_agent">%1$s bilgisayarında yüklü ajan yok.</string>
+    <string name="new_work_older">Ajanları bir görevle başlatmak için %1$s üzerindeki Moonship’i güncelleyin.</string>
+    <string name="new_work_left">%%%1$d kaldı</string>
+    <string name="new_work_left_short">%%%1$d</string>
+    <string name="new_work_used_up">bitti</string>
+    <!-- Proje yokken -->
+    <string name="new_work_no_project">Henüz proje yok</string>
+    <string name="new_work_no_project_way">Çalışmak için %1$s üzerinde bir klasör açın.</string>
+    <!-- Alanın üzerinde söylenenler -->
+    <string name="new_work_starting">Başlatılıyor</string>
+    <string name="new_work_waits">Bilgisayar bekleniyor</string>
+    <string name="new_work_project_gone">%1$s artık %2$s üzerinde değil. Başka bir proje seçin.</string>
+    <string name="new_work_computer_gone">%1$s projesinin bulunduğu bilgisayar artık burada değil. Başka bir proje seçin.</string>
+    <string name="new_work_files_agent">Dosyaların gideceği bir ajan seçin.</string>
+    <string name="new_work_files_older">Ajanları dosyalarla başlatmak için %1$s üzerindeki Moonship’i güncelleyin.</string>
+    <string name="new_work_long_chat">Bu, ilk mesaj için çok uzun. Kısaltın ya da sohbet olarak başlatın.</string>
+    <string name="new_work_long">Bu, ilk mesaj için çok uzun. Kısaltın.</string>
+    <string name="new_work_file_gone">“%1$s” artık bu aygıtta değil. Yeniden seçin.</string>
+    <plurals name="new_work_files_gone">
+        <item quantity="one">%1$d dosya artık bu aygıtta değil. Yeniden seçin.</item>
+        <item quantity="other">%1$d dosya artık bu aygıtta değil. Yeniden seçin.</item>
+    </plurals>
+    <string name="new_work_spent_until_instead">%1$s hesabının planı doldu; %2$s olunca yenilenir. Yerine %3$s başlar.</string>
+    <string name="new_work_spent_until">%1$s hesabının planı doldu; %2$s olunca yenilenir.</string>
+    <string name="new_work_spent_instead">%1$s hesabının planı doldu. Yerine %2$s başlar.</string>
+    <string name="new_work_spent">%1$s hesabının planı doldu.</string>
+    <!-- Ne olduğu -->
+    <string name="new_work_branch_gone">O dal artık yok. Başlamak için başka bir dal seçin.</string>
+    <string name="new_work_nothing_started">%1$s Hiçbir şey başlatılmadı. Tekrar deneyin.</string>
+    <string name="new_work_unsure">Bilgisayar başlayıp başlamadığını söylemedi. Yeniden göndermeden önce listeye bakın.</string>
+    <string name="new_work_never">Başlamadı: bağlantı koptu.</string>
+    <string name="new_work_not_said">İlk mesaj sohbete ulaşmadı: %1$s</string>
+    <string name="new_work_no_chat">Bu Terminal’de sohbet yok.</string>
+    <string name="new_work_begun">Orada zaten bir şey söylendi.</string>
+</resources>

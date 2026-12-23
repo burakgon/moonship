@@ -51,6 +51,12 @@ internal fun shelf(rows: List<Conversation>, belongs: Belongs, typed: String): S
     return Shelf(here, other)
 }
 
+/** The last conversations of [project] that rest, newest first: one that is open stands in the list already, and one that runs elsewhere is not begun twice. */
+internal fun resting(rows: List<Conversation>, listing: ProjectListing, project: WorkspaceInfo): List<Conversation> {
+    val belongs = Belongs.of(listing, project)
+    return rows.filter { it.terminal == null && !it.elsewhere && belongs.here(it.folder) }.take(20)
+}
+
 /** At the foot of the list: a few that match what is typed there, newest first. */
 internal fun inSearch(rows: List<Conversation>, listing: ProjectListing, typed: String): List<Conversation> =
     if (typed.isBlank()) emptyList() else shelf(rows, Belongs.of(listing, null), typed).other.take(4)
@@ -137,6 +143,9 @@ internal class ConversationBook(private val host: Computer) {
 
     /** Nothing told on this connection and nothing asked, as when the computer is back: an open sheet asks. */
     val untold get() = able && rows == null && !asking && failedOn != host.connectionId
+
+    /** They are on their way: neither come nor refused. */
+    val awaited get() = able && rows == null && (asking || untold)
 
     /** Asks the computer again: [quiet]ly for the list, with no waiting sign and no note there. */
     fun read(quiet: Boolean = false) {

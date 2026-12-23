@@ -257,7 +257,7 @@ internal fun keyboardUp(): Boolean {
 /** Whether the keyboard leaves hardly any room over it ([Measure.crowded]), on a phone on its side: what is written has all of that. Two ways on
  * have none over the field then: its round button says the words as Return does, and the two are there again once the keyboard is down. */
 @Composable
-private fun crowded(): Boolean {
+internal fun crowded(): Boolean {
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize.height
     val keys = WindowInsets.ime

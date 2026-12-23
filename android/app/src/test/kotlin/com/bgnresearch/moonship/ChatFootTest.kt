@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.NewTabTest.Companion.english
+import com.bgnresearch.moonship.NewTabTest.Companion.turkish
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.Failure
@@ -103,8 +105,8 @@ class ChatFootTest {
         assertEquals(Act.Queue, Saying(changing = true, empty = false).act(Over.Net))
     }
 
-    private fun shape(across: Int, between: Int, besides: Int, most: Int = 5, row: Float = 1.8f, resting: Boolean = false, wide: Boolean = false) =
-        pillShape(across, between, besides, most, row, resting, wide)
+    private fun shape(across: Int, between: Int, besides: Int, most: Int = 5, row: Float = 1.8f, resting: Boolean = false, wide: Boolean = false, low: Boolean = false) =
+        pillShape(across, between, besides, most, row, resting, wide, low)
 
     @Test fun theControlsStandBesideTheWordsUntilTheyNeedTheWholeWidth() {
         assertEquals(PillShape(under = false, who = true), shape(1, 1, 1))
@@ -118,6 +120,8 @@ class ChatFootTest {
         assertEquals(PillShape(under = true, who = true), shape(5, 7, 9))
         // Large words, which leave little beside the controls: under them takes no more height.
         assertEquals(PillShape(under = true, who = true), shape(1, 3, 6, row = .8f))
+        // A phone that lies, with its keyboard up and files over the words, has no height for a row of controls: they stay beside them, whole.
+        assertEquals(PillShape(under = false, who = false), shape(5, 7, 9, most = 1, low = true))
         // Under is of no use where the words are as many there.
         assertEquals(PillShape(under = false, who = false), shape(1_000, 1_000, 1_000))
     }
@@ -337,5 +341,15 @@ class ChatFootTest {
         assertEquals(100, full(1_100_000, 1_000_000))
         assertNull(full(0, 1_000_000))
         assertNull(nearlyFull(state(JSONObject())))
+    }
+
+    @Test fun aChatsModeHasOneShortWordWhereItsWholeWordsDoNotFit() {
+        assertEquals("Ask", english(ChatModeWord.short("Ask before edits")!!, emptyArray()))
+        assertEquals("Sor", turkish(ChatModeWord.short("Ask before edits")!!, emptyArray()))
+        assertEquals("Edit", english(ChatModeWord.short("Accept edits")!!, emptyArray()))
+        assertEquals("Atla", turkish(ChatModeWord.short("Bypass permissions")!!, emptyArray()))
+        // The agent's own words, and those short already, have none.
+        assertNull(ChatModeWord.short("Default"))
+        assertNull(ChatModeWord.short("Plan"))
     }
 }

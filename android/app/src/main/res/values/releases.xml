@@ -27,7 +27,7 @@
     <string name="release_list">One list of workspaces</string>
     <string name="release_list_hint">Every workspace of every computer in one list. A mark shows the agent that works, waits for you or failed.</string>
     <string name="release_start">Start something</string>
-    <string name="release_start_hint">Say what an agent should do. It starts in a new workspace on a branch of its own, and you can go on meanwhile.</string>
+    <string name="release_start_hint">Say what an agent should do, in the project’s own folder or on a new branch, and go on meanwhile.</string>
     <string name="release_ship">Changes and the next step</string>
     <string name="release_ship_hint">See what changed, then commit, push and open a pull request from one button.</string>
 </resources>

@@ -311,24 +311,27 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
     val branch = visibleText(row.branch)
     val told = listOfNotNull(name, branch.takeIf { it.isNotEmpty() }, sum?.agents?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.list_agents, it, it) },
         sum?.signal?.takeIf { it != Signal.None }?.let { t(it.label) }).joinToString(", ")
+    // Also of a computer that is away: its page opens, and it is reached meanwhile.
     val press = {
-        if (!host.interactive) page.connect(host) else {
-            when {
-                // Folded, it goes to the one that wants the person.
-                sum?.wants != null -> fleet.show(host, sum.wants)
-                entry.own -> host.projects.activate(fleet, ws)
-                page.searching -> Unit
-                else -> fold()
-            }
-            if (sum?.wants != null || entry.own || page.searching) fleet.search = ""
-        }
+        fleet.follow(host, row.leads)
+        fleet.search = ""
     }
+    val sign = sum?.takeIf { it.signal != Signal.None }
+    val wants = sign?.wants?.takeIf { host.interactive }
     Box(Modifier.padding(top = if (first) 0.dp else ListSize.between)) {
         RowFrame(page, host.id + "/" + row.key, if (entry.own) "workspace-" + ws.id.ifBlank { ws.folder } else "project-" + ws.project, told,
             lit = lit(page, host, row), faded = if (gone) AWAY else 1f, title = true,
             state = if (folds) t(if (sum != null) R.string.home_folded else R.string.home_unfolded) else null,
             press = press, menu = headingRows(page, host, row, if (folds) fold else null),
             end = if (!folds) null else ({
+                if (sign != null && wants != null) {
+                    val spoken = t(R.string.home_go_to, visibleText(sign.name))
+                    Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
+                        .clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else fleet.follow(host, wants) }
+                        .testTag("sign-" + ws.project).semantics { contentDescription = spoken }, contentAlignment = Alignment.CenterEnd) {
+                        StatusGlyph(Status.of(sign.signal), size = 20.dp.grown())
+                    }
+                }
                 Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
                     .clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else fold() }
                     .testTag("fold-" + ws.project).semantics { hideFromAccessibility() }.padding(end = 4.dp), contentAlignment = Alignment.CenterEnd) {
@@ -339,11 +342,11 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
             RowWords(Type.title, { laid -> RowName(name, 0, if (entry.closed) ink.muted else ink.text, laid, Type.title) },
                 beside = { if (branch.isNotEmpty()) Text(branch, color = ink.quiet, style = ListType.line, maxLines = 1, softWrap = false) },
                 end = {
-                    if (sum != null && (sum.agents > 0 || sum.signal != Signal.None)) Row(Modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    if (sum != null && (sum.agents > 0 || sign != null)) Row(Modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (sum.agents > 0) Text(sum.agents.toString(), Modifier.background(ink.text.copy(alpha = if (ink.dark) .12f else .07f), CircleShape)
                             .padding(horizontal = 7.dp, vertical = 1.dp), color = ink.muted, style = ListType.age, maxLines = 1)
-                        if (sum.signal != Signal.None) StatusGlyph(Status.of(sum.signal), size = 20.dp.grown())
+                        if (sign != null && wants == null) StatusGlyph(Status.of(sign.signal), size = 20.dp.grown())
                     }
                 })
         }
@@ -369,15 +372,10 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
         if (!host.interactive) page.connect(host) else {
             val term = fleet.search.trim()
             val hit = if (term.isEmpty()) null else host.projects.matchingTabs(ws, term).mapNotNull(host.sessions::get).firstOrNull()
-            when {
-                hit != null -> {
-                    fleet.show(host, hit.id)
-                    hit.documents.firstOrNull { it.path.contains(term, true) }?.select()
-                }
-                // An agent that waits: straight to its question.
-                entry.speaker != null && (entry.signal == Signal.Waiting || entry.signal == Signal.PlanNeedsYou) -> fleet.show(host, entry.speaker)
-                else -> host.projects.activate(fleet, ws)
-            }
+            if (hit != null) {
+                fleet.show(host, hit.id)
+                hit.documents.firstOrNull { it.path.contains(term, true) }?.select()
+            } else fleet.follow(host, row.leads(host.projects.destination(ws)?.id))
             fleet.search = ""
         }
     }
@@ -449,11 +447,11 @@ private fun NameAndLine(modifier: Modifier, content: @Composable () -> Unit) = L
 @Composable
 private fun StartLine(page: ListPage, host: Computer, row: StartRow) {
     val start = row.start
-    val failed = (start.state as? Starting.State.Failed)?.reason
+    val failed = start.failure
     val name = visibleText(start.name)
-    val line = failed ?: t(R.string.start_starting)
+    val line = failed?.let { saidSentences(it) } ?: t(R.string.start_starting)
     val dismiss = { dismiss(page.fleet, start) }
-    RowFrame(page, host.id + "/" + row.key, "start-row", "$name, $line", high = ListSize.tall, press = if (failed == null) null else ({ page.fleet.again(start) }),
+    RowFrame(page, host.id + "/" + row.key, "start-row", "$name, $line", high = ListSize.tall, lit = lit(page, host, row), press = { page.fleet.follow(host, Leads.Work(start)) },
         menu = if (failed == null) null else ({ startRows(page.fleet, start, dismiss) }),
         swipe = if (failed == null) null else ({ RowSwipe(null, listOf(SwipeAct(R.string.start_dismiss, G.X, SwipeGround.quiet, "swipe-dismiss", dismiss))) }),
         mark = { Glyph(G.GitBranch, tint = ink.muted, size = ListSize.mark) }) {
@@ -493,32 +491,37 @@ private fun AwayLine(page: ListPage, host: Computer, row: AwayRow) {
 }
 
 /** A conversation the search found that has no row: its title over whose it is and where, and whether it is open or runs elsewhere, or how long ago it was
- * used. A press goes on with it. */
+ * used. On its project's own page, where no [project] is named, it has one line. A press goes on with it, and does what is to be done [first]. */
 @Composable
-internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, project: String, refused: (ResumeNote) -> Unit) {
+internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, project: String?, first: () -> Unit = {}, refused: (ResumeNote) -> Unit) {
     val book = host.conversations
     val opening = book.opening
     val mine = opening != null && opening.agent == talk.agent && opening.id == talk.id
     val title = visibleText(talk.title)
-    val about = talk.program.label + " · " + visibleText(project)
+    val about = listOfNotNull(talk.program.label, project?.let(::visibleText)).joinToString(" · ")
     val (since, spoken) = when {
         talk.terminal != null -> t(R.string.resume_open) to t(R.string.resume_open_said)
         talk.elsewhere -> t(R.string.resume_running) to t(R.string.resume_running_said)
         else -> agoShort(talk.used / 1000, page.now) to agoSpoken(talk.used / 1000, page.now).orEmpty()
     }
     val ways = talk.offers
-    RowFrame(page, "talk/" + host.id + "/" + talk.agent + "/" + talk.id, "resume-row-${talk.id}", listOf(title, about, spoken).joinToString(", "), high = ListSize.tall,
-        press = if (opening != null) null else ({ book.press(page.fleet, talk, refused = refused) }),
+    fun go(chat: Boolean? = null) {
+        first()
+        book.press(page.fleet, talk, chat, refused)
+    }
+    val age = @Composable { if (!mine) Text(since, color = if (talk.terminal != null) Brand.word else ink.quiet, style = ListType.age, maxLines = 1, softWrap = false) }
+    RowFrame(page, "talk/" + host.id + "/" + talk.agent + "/" + talk.id, "resume-row-${talk.id}", listOf(title, about, spoken).joinToString(", "),
+        high = if (project == null) ListSize.low else ListSize.tall, press = if (opening != null) null else ({ go() }),
         menu = if (opening != null || ways.isEmpty()) null else ({
             group {
                 for (chat in ways) item(t(if (chat) R.string.home_resume_chat else R.string.home_resume_terminal), if (chat) G.MessagesSquare else G.SquareTerminal,
-                    if (chat) "resume-as-chat" else "resume-in-terminal") { book.press(page.fleet, talk, chat, refused) }
+                    if (chat) "resume-as-chat" else "resume-in-terminal") { go(chat) }
             }
         }), mark = { MakerMark(talk.program, ListSize.mark, ink.muted) }) {
         RowWords(ListType.name, { laid -> RowName(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) },
-            end = { if (mine) TurningRing(Modifier.tagged("resume-opening"), size = 20.dp.grown(), tint = ink.muted) },
-            line = { Text(about, color = ink.muted, style = ListType.line, maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis) },
-            age = { if (!mine) Text(since, color = if (talk.terminal != null) Brand.word else ink.quiet, style = ListType.age, maxLines = 1, softWrap = false) })
+            end = { if (mine) TurningRing(Modifier.tagged("resume-opening"), size = 20.dp.grown(), tint = ink.muted) else if (project == null) age() },
+            line = { if (project != null) Text(about, color = ink.muted, style = ListType.line, maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis) },
+            age = { if (project != null) age() })
     }
 }
 
@@ -602,10 +605,19 @@ internal fun lineInk(signal: Signal) = when (signal) {
     else -> ink.muted
 }
 
+/** Goes where a press in the list of [host] leads. */
+internal fun Fleet.follow(host: Computer, leads: Leads) = when (leads) {
+    is Leads.Tab -> show(host, leads.terminal)
+    is Leads.Work -> open(leads.start)
+    is Leads.Page -> if (leads.folder) openFolder(host, leads.of) else openProject(host, leads.of)
+}
+
 /** Whether a row is of what is open beside the list: an agent's or a Helper's row stands for itself, its workspace's for any other Terminal there, a folded
- * project's for all in it (the window's `in_front`). */
+ * project's for all in it (the window's `in_front`). While new work is written it is what that is for. */
 private fun lit(page: ListPage, host: Computer, row: Row): Boolean {
-    if (!page.beside || page.fleet.selected !== host) return false
+    if (!page.beside) return false
+    page.fleet.newWork?.let { return it.lights(host, row) }
+    if (page.fleet.selected !== host) return false
     val focus = host.selected ?: return false
     val shown = host.projects.active
     fun of(ws: WorkspaceInfo) = shown != null && shown.id == ws.id && shown.folder == ws.folder
@@ -616,5 +628,19 @@ private fun lit(page: ListPage, host: Computer, row: Row): Boolean {
         is ProjectRow -> if (row.sum != null) shown?.root == row.entry.workspace.root else row.entry.own && !row.entry.hasRow(focus) && of(row.entry.workspace)
         is TaskRow -> !row.entry.hasRow(focus) && of(row.entry.workspace)
         is StartRow, is AwayRow -> false
+    }
+}
+
+/** The project the work is for, or the row whose folder is chosen for it; once it was sent, its own. */
+private fun NewWork.lights(host: Computer, row: Row): Boolean {
+    val start = sent ?: draft.start
+    if (row is StartRow) return row.start === start
+    val source = draft.source
+    if (start != null || source == null || draft.computer != host.id) return false
+    val work = if (draft.place == StartPlace.Row) draft.row?.id else null
+    return when (row) {
+        is ProjectRow -> row.entry.workspace.root == source.root && (work == null || row.sum != null)
+        is TaskRow -> work != null && row.entry.workspace.id == work
+        else -> false
     }
 }

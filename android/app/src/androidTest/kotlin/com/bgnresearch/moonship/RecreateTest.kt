@@ -39,17 +39,9 @@ internal class RecreateTest : ProjectClient() {
         }
     }
 
-    /** The project's main folder, its Terminal shown. */
-    private fun main(host: Computer) {
-        val id = ui.runOnUiThread { host.projects.listing.workspaces.first { it.id.isNotEmpty() && it.folder == it.root && it.git }.id }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-$id"))
-        click("workspace-$id")
-        waitFor("its Terminal", 20_000) { host.selectedSession?.screen?.text?.isNotBlank() == true }
-    }
-
     /** The Resume sheet from "+", with what the computer told. */
     private fun resume(host: Computer) {
-        main(host)
+        openMain(host)
         waitFor("the computer tells of conversations", 20_000) { host.conversations.able }
         press("workspace-new-tab")
         shown("launch-resume")
@@ -66,7 +58,7 @@ internal class RecreateTest : ProjectClient() {
 
     @Test fun aWorkspaceAndItsTerminalComeBackAfterTheActivityIsMadeAnew() {
         val host = computer()
-        main(host)
+        openMain(host)
         val terminal = ui.runOnUiThread { host.selected!! }
         recreate("terminal-$terminal")
     }
@@ -95,7 +87,7 @@ internal class RecreateTest : ProjectClient() {
     /** A menu goes with the window it was over; what opens it is there again. */
     @Test fun theMenuOfANewTabOpensAgainAfterTheActivityIsMadeAnew() {
         val host = computer()
-        main(host)
+        openMain(host)
         press("workspace-new-tab")
         shown("launch-shell")
         recreate("workspace-new-tab")
@@ -105,7 +97,7 @@ internal class RecreateTest : ProjectClient() {
 
     @Test fun theOptionsOfAStartComeBackAfterTheActivityIsMadeAnew() {
         val host = computer()
-        main(host)
+        openMain(host)
         press("workspace-new-tab")
         shown("new-tab-with-options")
         click("new-tab-with-options")
@@ -137,11 +129,11 @@ internal class RecreateTest : ProjectClient() {
         recreate("resume-rows")
     }
 
-    @Test fun theNewWorkspaceSheetComesBackAfterTheActivityIsMadeAnew() {
+    @Test fun thePageOfNewWorkComesBackAfterTheActivityIsMadeAnew() {
         computer()
         press("new-workspace")
-        waitFor("the sheet") { fleet.panel is StartForm }
-        shown("new-words")
-        recreate("new-words")
+        waitFor("the page") { fleet.panel is NewWork }
+        shown("new-workspace-task")
+        recreate("new-workspace-task")
     }
 }

@@ -23,14 +23,46 @@ class ListCasesTest {
         assertTrue("the table has its cases", starts.size > 5)
         for ((n, at) in starts.withIndex()) {
             val case = lines.subList(at + 1, starts.getOrElse(n + 1) { lines.size })
-            val (said, rows) = case(case)
-            assertEquals(lines[at].removePrefix("case\t"), said.joinToString("\n"), shown(rows).joinToString("\n"))
+            val (said, rows, presses) = case(case)
+            val name = lines[at].removePrefix("case\t")
+            assertEquals(name, said.joinToString("\n"), shown(rows).joinToString("\n"))
             assertEquals("each row has a key of its own", rows.size, rows.map { it.key }.toSet().size)
+            for (press in presses) {
+                val (what, which, opens, there) = press.split('\t')
+                assertEquals("$name: $what $which", opens to there, opens(what, which, rows))
+            }
+            pressed += presses.size
+        }
+        assertTrue("the table has its presses", pressed > 20)
+    }
+    private var pressed = 0
+
+    /** What a press on a row opens, as the table says it: by where the app itself lets that row lead. */
+    private fun opens(what: String, which: String, rows: List<Row>): Pair<String, String> {
+        val leads = rows.firstNotNullOfOrNull { row ->
+            when (row) {
+                is ProjectRow -> if (row.name != which) null else when (what) {
+                    "project" -> row.leads
+                    "sign" -> row.sum?.wants
+                    "fold" -> return if (row.folds) "fold" to which else "none" to "-"
+                    else -> null
+                }
+                is TaskRow -> if (what == "task" && row.entry.workspace.id == which) row.leads(row.entry.workspace.terminals.firstOrNull()) else null
+                is AgentRow -> if (what == "agent" && row.agent.terminal.toString() == which) Leads.Tab(row.agent.terminal) else null
+                is HelperRow -> if (what == "helper" && row.helper.terminal.toString() == which) Leads.Tab(row.helper.terminal) else null
+                else -> null
+            }
+        }
+        return when (leads) {
+            is Leads.Tab -> "tab" to leads.terminal.toString()
+            is Leads.Page -> if (leads.folder) "folder" to leads.of.id else "page" to leads.of.project
+            is Leads.Work -> "work" to leads.start.name
+            null -> "none" to "-"
         }
     }
 
-    /** What a case says is shown, and the rows of the computer it describes. */
-    private fun case(lines: List<String>): Pair<List<String>, List<Row>> {
+    /** What a case says is shown, the rows of the computer it describes, and what is pressed there. */
+    private fun case(lines: List<String>): Triple<List<String>, List<Row>, List<String>> {
         val workspaces = mutableListOf<WorkspaceInfo>()
         val facts = linkedMapOf<Int, Facts>()
         val parents = mutableMapOf<Int, Int>()
@@ -38,6 +70,7 @@ class ListCasesTest {
         val since = mutableMapOf<Int, Long>()
         val folded = mutableSetOf<String>()
         val said = mutableListOf<String>()
+        val presses = mutableListOf<String>()
         var front: Int? = null
         for (line in lines) {
             val kind = line.substringBefore('\t')
@@ -67,15 +100,14 @@ class ListCasesTest {
                 "folded" -> folded += "/code/" + words[0]
                 "front" -> front = id
                 "row" -> said += line.substringAfter('\t')
-                // What a press there opens is no row.
-                "press" -> {}
+                "press" -> presses += line.substringAfter('\t')
                 else -> throw AssertionError(line)
             }
         }
         val tabs = workspaces.flatMap { it.terminals }.filterNot { it in parents }
         val sidebar = Sidebar(tabs.map { Pane.Terminal(it) }, parents = parents, unseen = unseen, focus = front, since = since)
         val all = facts.mapValues { (id, it) -> Tab.of(it, id in unseen) }
-        return said to listRows(workspaces, sidebar, all, folded, front = front)
+        return Triple(said, listRows(workspaces, sidebar, all, folded, front = front), presses)
     }
 
     /** Each row as the table writes it: how deep, kind, name, state, age, line. A folded project's state is the one that

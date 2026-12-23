@@ -124,14 +124,19 @@ internal class TourList : Tour() {
             // One on its way and one that was not made, last in their project.
             val source = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root } }
             main {
-                for ((n, words) in listOf("Make the frames steady", "Say how long a build took and what of it was waiting").withIndex()) fleet.starts.add(
-                    Starting(n.toLong(), Order(host, source, words, "claude", Place.Fresh, task = false), emptySet(), 0).apply {
-                        if (n == 1) state = Starting.State.Failed("This branch or folder already exists. Choose another name.")
+                for ((n, words) in listOf("Make the frames steady", "Say how long a build took and what of it was waiting").withIndex()) {
+                    val draft = fleet.app.starts.begin().apply { choose(source, host.id); insert(words) }
+                    fleet.starts.add(Starting(draft, StartOrder(source, draft.ask, "claude", true, StartPlace.Main, true)).apply {
+                        if (n == 1) failure = "This branch or folder already exists. Choose another name."
                     })
+                }
             }
             node("workspace-list").performScrollToNode(hasTestTag("start-row"))
             shot("list-starts", 500)
-            main { fleet.starts.clear() }
+            main {
+                for (start in fleet.starts) fleet.app.starts.end(start.draft)
+                fleet.starts.clear()
+            }
         }
         part("search") {
             write("workspace-search")
