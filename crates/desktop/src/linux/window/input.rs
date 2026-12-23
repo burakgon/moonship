@@ -12,6 +12,8 @@ const GDK_CONTROL_MASK: u32 = 1 << 2;
 const GDK_ALT_MASK: u32 = 1 << 3;
 const GDK_SUPER_MASK: u32 = 1 << 26;
 const GTK_EVENT_SEQUENCE_CLAIMED: i32 = 1;
+const GDK_BUTTON_PRESS: i32 = 2;
+const GDK_BUTTON_RELEASE: i32 = 3;
 
 const RETURN_KEY: u16 = 0x24;
 const TAB_KEY: u16 = 0x30;
@@ -42,6 +44,7 @@ struct Value {
 library!(c"libgtk-4.so.1",
     gtk_widget_add_controller(area:Ptr,controller:Ptr);
     gtk_event_controller_key_new() -> Ptr;
+    gtk_event_controller_legacy_new() -> Ptr;
     gtk_event_controller_get_current_event(controller:Ptr) -> Ptr;
     gtk_event_controller_get_current_event_state(controller:Ptr) -> u32;
     gtk_event_controller_motion_new() -> Ptr;
@@ -86,6 +89,8 @@ library!(c"libgtk-4.so.1",
     gdk_event_get_display(event:Ptr) -> Ptr;
     gdk_event_get_device(event:Ptr) -> Ptr;
     gdk_event_get_time(event:Ptr) -> u32;
+    gdk_event_get_event_type(event:Ptr) -> i32;
+    gdk_button_event_get_button(event:Ptr) -> u32;
     gdk_event_get_position(event:Ptr,x:*mut f64,y:*mut f64) -> i32;
     gdk_key_event_get_layout(event:Ptr) -> u32;
     gdk_key_event_get_consumed_modifiers(event:Ptr) -> u32;
@@ -112,6 +117,11 @@ pub(super) unsafe fn install(s: &State) {
         connect(keys, c"key-pressed", press as *const ());
         connect(keys, c"key-released", release as *const ());
         gtk_widget_add_controller(s.area, keys);
+        // GTK asks a widget's controllers from the last one added to the
+        // first: this one hears of a press after the gesture that counts it.
+        let presses = gtk_event_controller_legacy_new();
+        connect(presses, c"event", unheard as *const ());
+        gtk_widget_add_controller(s.area, presses);
         let pointer = gtk_event_controller_motion_new();
         connect(pointer, c"motion", motion as *const ());
         connect(pointer, c"leave", leave as *const ());
@@ -1221,7 +1231,42 @@ fn run(target: MatchTarget) -> bool {
     }
 }
 
-fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
+/// The buttons of the mouse that are down, each a bit by its number: every
+/// press of one is told once, and so is its release.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Buttons(u32);
+
+impl Buttons {
+    /// As the App numbers them: the left one, the right one, the middle one,
+    /// then the others as GDK has them.
+    fn number(button: u32) -> usize {
+        match button {
+            1 => 0,
+            3 => 1,
+            2 => 2,
+            n => n.saturating_sub(1).min(31) as usize,
+        }
+    }
+
+    fn has(self, button: usize) -> bool {
+        self.0 & (1 << button) != 0
+    }
+
+    fn with(self, button: usize) -> Self {
+        Self(self.0 | 1 << button)
+    }
+
+    fn without(self, button: usize) -> Self {
+        Self(self.0 & !(1 << button))
+    }
+
+    /// What the pointer drags by.
+    fn first(self) -> Option<usize> {
+        (self.0 != 0).then(|| self.0.trailing_zeros() as usize)
+    }
+}
+
+fn mouse(controller: Ptr, kind: MouseKind, button: usize, count: i32, x: f64, y: f64) {
     let s = state();
     let scale = VIEW.size().2;
     let (x, y) = (x * scale, y * scale);
@@ -1231,24 +1276,14 @@ fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
     let sides = resync_sides(s.sides.get(), mask_mods, 0);
     s.sides.set(sides);
     let held = mask_mods | sides;
-    let button = if matches!(kind, MouseKind::Down | MouseKind::Up) {
-        match unsafe { gtk_gesture_single_get_current_button(controller) } {
-            1 => 0,
-            3 => 1,
-            2 => 2,
-            n => n.saturating_sub(1) as usize,
-        }
-    } else {
-        s.pressed.get().unwrap_or(0)
-    };
     if kind == MouseKind::Down {
-        s.pressed.set(Some(button));
+        s.pressed.set(s.pressed.get().with(button));
         unsafe {
             gtk_widget_grab_focus(s.area);
         }
     }
     if kind == MouseKind::Up {
-        s.pressed.set(None);
+        s.pressed.set(s.pressed.get().without(button));
     }
     s.dragging
         .set(unsafe { gtk_event_controller_get_current_event(controller) });
@@ -1261,18 +1296,9 @@ fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
     // here, and the App's with it, as GTK's own title bar does; else the
     // next press was lost and nothing lit under the pointer until then.
     if s.moving.replace(false) {
-        s.pressed.set(None);
+        s.pressed.set(Buttons::default());
         unsafe { gtk_event_controller_reset(controller) };
         let _ = VIEW.mouse(MouseKind::Up, button, x, y, held, 1);
-    }
-    if kind == MouseKind::Down {
-        let popup = s.popover.get();
-        if !popup.is_null() && unsafe { gtk_widget_get_visible(popup) != 0 } {
-            s.pressed.set(None);
-            unsafe {
-                gtk_gesture_set_state(controller, GTK_EVENT_SEQUENCE_CLAIMED);
-            }
-        }
     }
 }
 
@@ -1368,24 +1394,59 @@ pub(super) fn begin_move() -> bool {
     true
 }
 
+/// The button a gesture's press or release is of.
+fn button_of(gesture: Ptr) -> usize {
+    Buttons::number(unsafe { gtk_gesture_single_get_current_button(gesture) })
+}
+
 extern "C" fn down(g: Ptr, count: i32, x: f64, y: f64, _: Ptr) {
-    mouse(g, MouseKind::Down, count, x, y);
+    let s = state();
+    mouse(g, MouseKind::Down, button_of(g), count, x, y);
+    s.told.set(true);
+    let popup = s.popover.get();
+    if !popup.is_null() && unsafe { gtk_widget_get_visible(popup) != 0 } {
+        s.pressed.set(Buttons::default());
+        unsafe {
+            gtk_gesture_set_state(g, GTK_EVENT_SEQUENCE_CLAIMED);
+        }
+    }
 }
 extern "C" fn up(g: Ptr, count: i32, x: f64, y: f64, _: Ptr) {
-    mouse(g, MouseKind::Up, count, x, y);
+    let s = state();
+    mouse(g, MouseKind::Up, button_of(g), count, x, y);
+    s.told.set(true);
 }
 extern "C" fn motion(g: Ptr, x: f64, y: f64, _: Ptr) {
-    mouse(
-        g,
-        if state().pressed.get().is_some() {
-            MouseKind::Dragged
-        } else {
-            MouseKind::Moved
-        },
-        0,
-        x,
-        y,
-    );
+    let held = state().pressed.get().first();
+    let kind = if held.is_some() { MouseKind::Dragged } else { MouseKind::Moved };
+    mouse(g, kind, held.unwrap_or(0), 0, x, y);
+}
+/// Whether a press, or a button let go of, is still to be told, with these
+/// buttons down. Not where the gesture `told` of it just before: a menu that
+/// opened, or the window that moves with the press, has let go of all since.
+fn untold(held: Buttons, told: bool, kind: MouseKind, button: usize) -> bool {
+    !told && held.has(button) != (kind == MouseKind::Down)
+}
+
+/// Tells what GTK's gesture keeps to itself. With one button down, a press of
+/// another has it give up both: it tells neither that press nor either
+/// button let go of, and what was dragged stayed on the pointer until the
+/// next press. GTK asks this one after the gesture, of every event.
+extern "C" fn unheard(g: Ptr, event: Ptr, _: Ptr) -> i32 {
+    // What the gesture told of may have closed the window.
+    let Some(s) = current() else { return 0 };
+    let told = s.told.replace(false);
+    let kind = match unsafe { gdk_event_get_event_type(event) } {
+        GDK_BUTTON_PRESS => MouseKind::Down,
+        GDK_BUTTON_RELEASE => MouseKind::Up,
+        _ => return 0,
+    };
+    let button = Buttons::number(unsafe { gdk_button_event_get_button(event) });
+    if untold(s.pressed.get(), told, kind, button) {
+        let ((x, y), scale) = (s.pointer.get(), VIEW.size().2);
+        mouse(g, kind, button, 1, x / scale, y / scale);
+    }
+    0
 }
 extern "C" fn leave(_: Ptr, _: Ptr) {
     emit(Event::Left);
@@ -1452,6 +1513,39 @@ mod tests {
             shifted: shifted.into(),
             ..Key::default()
         }
+    }
+
+    #[test]
+    fn each_button_held_is_told_by_itself_and_the_first_drags() {
+        let none = Buttons::default();
+        assert_eq!((none.first(), none.has(0)), (None, false));
+        let left = none.with(Buttons::number(1));
+        assert_eq!((left.first(), left.has(0), left.has(1)), (Some(0), true, false));
+        // The right one pressed over it, and the left one let go of first.
+        let both = left.with(Buttons::number(3));
+        assert_eq!((both.first(), both.has(1)), (Some(0), true));
+        assert_eq!(both.without(0).first(), Some(1));
+        assert_eq!(both.without(0).without(1), none);
+        // The middle one, the ones at a mouse's side, and none by a number
+        // beyond all.
+        assert_eq!([2, 8, 9, 400].map(Buttons::number), [2, 7, 8, 31]);
+    }
+
+    #[test]
+    fn a_press_is_told_once_also_where_it_opened_a_menu_or_moves_the_window() {
+        let none = Buttons::default();
+        let left = none.with(0);
+        // The gesture tells of a press and of its button let go of.
+        assert!(!untold(left, true, MouseKind::Down, 0) && !untold(none, true, MouseKind::Up, 0));
+        // It keeps another one pressed over it to itself, and both let go of.
+        assert!(untold(left, false, MouseKind::Down, 1));
+        assert!(untold(left.with(1), false, MouseKind::Up, 0) && untold(none.with(1), false, MouseKind::Up, 1));
+        // A menu that opened, or the window that moves, let go of the button
+        // that was told of just before.
+        assert!(!untold(none, true, MouseKind::Down, 0) && !untold(none, true, MouseKind::Down, 1));
+        // The press that puts a menu away is the menu's: what is let go of
+        // after it is of no button that is down here.
+        assert!(!untold(none, false, MouseKind::Up, 0));
     }
 
     #[test]

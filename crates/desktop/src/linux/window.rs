@@ -169,7 +169,9 @@ struct State {
     checked: RefCell<HashSet<isize>>,
     titles: RefCell<HashMap<isize, String>>,
     pointer: Cell<(f64, f64)>,
-    pressed: Cell<Option<usize>>,
+    pressed: Cell<input::Buttons>,
+    /// The press, or the button let go of, that GTK hands round now is told.
+    told: Cell<bool>,
     down: RefCell<HashSet<u16>>,
     saved_frame: Cell<bool>,
     visible: Cell<bool>,
@@ -476,6 +478,7 @@ impl Window {
                 titles: RefCell::default(),
                 pointer: Cell::default(),
                 pressed: Cell::default(),
+                told: Cell::new(false),
                 down: RefCell::default(),
                 badge: RefCell::default(),
                 saved_frame: Cell::default(),

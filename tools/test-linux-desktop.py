@@ -239,6 +239,40 @@ def exercise(cli, home, output):
         win.key("Return")
         wait_for(lambda: "After the list" in ms("read", ident))
 
+        # A project is dragged over another. A second button pressed in the
+        # middle puts it back, and with both let go of nothing stays on the
+        # pointer; the next drag moves it.
+        comet = home / "Comet"
+        comet.mkdir()
+        ms("projects", "add", comet)
+        wait_for(lambda: win.rect("workspace local.Comet"))
+
+        def order():
+            return [s.split()[1] for s in win.scene() if s.startswith("workspace local.")]
+
+        def drag_up():
+            x, y = win.move("workspace local.Comet")
+            win.xdo("mousedown", 1)
+            # To the upper part of the heading above it.
+            end = win.center("workspace local.Orbit")[1] - win.rect("workspace local.Orbit")[3] * 2 // 5
+            for step in range(1, 9):
+                win.xdo("mousemove", "--window", win.id, x, y + (end - y) * step // 8)
+            wait_for(lambda: win.rect("list-drag project") and win.rect("list-line here"))
+
+        drag_up()
+        win.xdo("mousedown", 3)
+        wait_for(lambda: not win.rect("list-drag project"))
+        win.xdo("mouseup", 3, "mouseup", 1)
+        win.move("workspace local.Comet")
+        time.sleep(.2)
+        assert not win.rect("list-drag project") and order() == ["local.Orbit", "local.Comet"], win.scene()
+        win.key("Escape")
+        drag_up()
+        win.xdo("mouseup", 1)
+        wait_for(lambda: order() == ["local.Comet", "local.Orbit"])
+        ms("projects", "remove", comet)
+        wait_for(lambda: not win.rect("workspace local.Comet"))
+
         # What a right click and the plus offer. This window tells it, and the
         # other one has shown it.
         def offered():
@@ -325,7 +359,7 @@ def exercise(cli, home, output):
         go_back_to("local.Orbit")
         wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
 
-        print("GTK window, letters put together, the list's edge and key, clipboard, menus, cards, two computers, a lost one and splits passed.")
+        print("GTK window, letters put together, the list's edge and key, a project dragged, clipboard, menus, cards, two computers, a lost one and splits passed.")
     except BaseException:
         capture("failed")
         raise
