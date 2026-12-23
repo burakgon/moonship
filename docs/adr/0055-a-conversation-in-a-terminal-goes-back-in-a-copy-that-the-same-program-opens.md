@@ -10,6 +10,7 @@ From 0.38 the chat of a Terminal does these things as well, and one rule stands 
 - **The way back is on the disk before anything changes.** The program that serves the chat of a Terminal keeps nothing else and may end at any moment. The next one offers Undo, or says that the going back was cut short.
 - **What an agent can do, its chat says**, in a word of its own (`back`) beside the one of a chat that holds its Terminal itself (`rewind`). A window or a phone of before knows the second alone, and shows nothing it could not do.
 - **A command goes into the agent's prompt alone.** The program shows another conversation when its own command for that is typed, and draws itself anew for a tenth of a second. So whoever types it has the Core shut the Terminal's **gate** first: what a person writes there meanwhile, from the window, a phone, a console or a shell, is kept in its order. Then the prompt is looked at. Only where it is free, and nothing runs or asks, the command goes in, in one piece. The keys that were kept follow as the program says that it shows the other conversation.
+- **Claude Code is asked by a mod of Moonship's where the person let one in**, and with its own keys where not. A mod is Claude Code's own way for another program to have it show a conversation or sum it up, and to hear what fills it: no command is typed, and a draft in its prompt is in nobody's way. The mod is a folder of Moonship's that the Core names to the programs of its own Terminals alone. Nothing of it is written into the person's settings, and a Claude Code outside Moonship never loads it. The gate is shut for this as well, since keys pressed while the program changes its conversation would be lost.
 - **The gate always opens**: by whoever shut it, as that one ends, a second and a half after the last thing typed through it, five seconds after it was shut, with the Terminal's end, and before the Core stops or hands over. The Terminal's output, what its program asks of the terminal, and every other Terminal wait for nothing.
 - **What a chat's message has to type goes the same way**, as it lands in the same prompt. An answer in the agent's own dialog and the Esc that stops it do not: a digit kept there would answer the next question, which nobody has seen.
 - **Fork, Ask on the Side and Continue with Another Agent begin a chat of their own** from a copy. The Terminal goes on as if nothing had been.
@@ -20,13 +21,14 @@ From 0.38 the chat of a Terminal does these things as well, and one rule stands 
 - **End the program and start it with the copy**, as the change of form does: exact, but what it was started with, the commands it left running and what its Terminal showed are gone.
 - **The agent's own way back**, by its keys: a list made for eyes, another in each agent and each version, that cuts the conversation in place and knows of no Undo.
 - **Type the command and hope**: with the real programs, keys pressed in that moment went into the command or were lost in 14 of 29 tries, and in none of 45 with the gate.
+- **Put the mod into Claude Code's own settings**, as an installed one is: every Claude Code of the computer would load it, and taking Moonship away would leave it behind.
 - **Keep the keys in the program that types**: it sees its own keys alone. Only the Core has everybody's.
 - **This one** (chosen).
 
 ## Consequences
 
 - An agent's own list of conversations has one more after a going back. A copy that was never shown is put away.
-- A going back needs an agent at rest: while it works, or asks, there is no pencil. Words in its own prompt are the person's, so the chat says that they stand there and leads to them.
+- A going back needs an agent at rest: while it works, or asks, there is no pencil. Words in its own prompt are the person's. Claude Code puts them aside for a command and gives them back; where an agent cannot, the chat says that they stand there and leads to them.
 - A message that went into a running turn began none, and cannot be gone back to.
 - Codex ends what a conversation left running a minute after its last client went. The chat stays that client while something runs there.
 - It depends on how each agent takes its command and tells that it did. Where a version does it in another way, the chat says that the agent did not go back, and nothing was changed.
