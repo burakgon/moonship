@@ -89,6 +89,9 @@ pub struct Part {
     pub beside: bool,
     /// What it printed about errors is not in sight.
     pub quiet: bool,
+    /// It had a time limit of its own (`timeout 600`), and may have been
+    /// ended by it.
+    pub limited: bool,
     /// What it is called if it writes files, `cargo fmt`, and whether all of
     /// these are surely outside the chat's folder.
     pub writes: Option<String>,
@@ -412,9 +415,9 @@ impl Reader {
 enum Bare {
     /// Its words, and what is set for it.
     Words(Vec<String>, Vec<String>),
-    /// A shell given a script: what it says, and whether it ends at the
-    /// first failure and tells a pipe's.
-    Script(String, bool, bool),
+    /// A shell given a script: what it says, whether it ends at the first
+    /// failure and tells a pipe's, and what is set for it.
+    Script(String, bool, bool, Vec<String>),
 }
 
 fn assigns(word: &str) -> bool {
@@ -518,7 +521,7 @@ fn bare(words: &[String]) -> Bare {
                     }
                     if option.contains('c') {
                         match words.get(n) {
-                            Some(script) => return Bare::Script(script.clone(), ends, pipes),
+                            Some(script) => return Bare::Script(script.clone(), ends, pipes, set),
                             None => return Bare::Words(words, set),
                         }
                     }
@@ -627,9 +630,15 @@ fn abroad(here: &str, words: &[String], folder: &str) -> bool {
     !inside(here, folder) || words.iter().skip(1).any(named)
 }
 
+/// Words that have a test or a check end well whatever comes of it.
+const ENDS_WELL: [&str; 8] = ["--if-present", "--exit-zero", "--issues-exit-code=0", "--ignore-errors", "--fail-never", "-fn", "-Dmaven.test.failure.ignore", "-Dmaven.test.failure.ignore=true"];
+
 /// What the words of a command say that it is.
 fn what(words: &[String], folder: &str) -> Is {
     let is = by_words(words, folder);
+    if !is.checks.is_empty() && words.iter().any(|w| ENDS_WELL.contains(&w.as_str())) {
+        return unknown();
+    }
     // A file of the project's may be called as a program of the system is:
     // `./test`, `bin/check`.
     let file = words.first().is_some_and(|w| w.contains('/') && !["/usr/", "/bin/", "/sbin/", "/opt/"].iter().any(|own| w.starts_with(own)));
@@ -649,7 +658,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
     let idle = || Is { idle: true, tame: true, ..known() };
     let looks = |own: &[&str]| has(&["--help", "--version"]) || has(own);
     match program {
-        "cd" | "pushd" | "popd" | "export" | "unset" | "set" | "shopt" | "setopt" | "echo" | "printf" | "true" | ":" | "sleep" | "wait" | "pwd" | "date" | "clear" | "alias" | "ulimit" | "umask" => idle(),
+        "cd" | "pushd" | "popd" | "export" | "unset" | "set" | "shopt" | "setopt" | "unsetopt" | "echo" | "printf" | "true" | ":" | "sleep" | "wait" | "pwd" | "date" | "clear" | "alias" | "ulimit" | "umask" => idle(),
         "[" | "test" | "false" | "exit" | "return" => Is { idle: true, ..known() },
         "source" | "." if rest.first().is_some_and(|file| file.ends_with("activate") || file.ends_with("/env") || file.ends_with("nvm.sh") || file.ends_with("rc") || file.ends_with("profile")) => idle(),
         "cargo" => match sub {
@@ -823,6 +832,7 @@ fn targets(program: &str, rest: &[&str]) -> Is {
         n += 1;
         match *word {
             "-n" | "--dry-run" | "--just-print" | "--help" | "--version" | "--list" | "-l" | "--summary" => return known(),
+            "-i" => return unknown(),
             "-C" | "-f" | "-I" | "-o" | "-W" | "--directory" | "--file" | "--justfile" | "--working-directory" | "-d" | "--set" => n += 1,
             word if word.starts_with('-') || assigns(word) => {}
             word => names.push(word),
@@ -1049,6 +1059,9 @@ struct Walk<'a> {
     here: String,
     ends: bool,
     pipes: bool,
+    /// What the line has set until here, and whether it has a time limit.
+    set: Vec<String>,
+    limited: bool,
     pipe: usize,
     parts: Vec<Part>,
     chains: usize,
@@ -1094,9 +1107,9 @@ impl Walk<'_> {
         match node {
             Node::One(one) => self.one(one, end, sight, whole),
             Node::Within(node) => {
-                let (here, ends, pipes) = (self.here.clone(), self.ends, self.pipes);
+                let (here, ends, pipes, set) = (self.here.clone(), self.ends, self.pipes, self.set.clone());
                 self.walk(node, end, sight, None)?;
-                (self.here, self.ends, self.pipes) = (here, ends, pipes);
+                (self.here, self.ends, self.pipes, self.set) = (here, ends, pipes, set);
                 Some(())
             }
             Node::Behind(node) => self.walk(node, hidden(), sight, None),
@@ -1212,14 +1225,15 @@ impl Walk<'_> {
         }
         let (from, to) = whole.unwrap_or((one.from, one.to));
         let text = on_one_line(self.line.get(from..to).unwrap_or_default());
+        let limited = self.limited || one.words.iter().any(|w| matches!(name_of(w), "timeout" | "gtimeout"));
         let (words, set) = match bare(&one.words) {
-            Bare::Words(words, set) => (words, set),
-            Bare::Script(script, ends, pipes) => {
+            Bare::Words(words, set) => (words, [self.set.clone(), set].concat()),
+            Bare::Script(script, ends, pipes, set) => {
                 if self.deep >= 3 || !one.into.is_empty() {
                     return None;
                 }
                 let node = read(&script)?;
-                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: self.here.clone(), ends, pipes, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
+                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: self.here.clone(), ends, pipes, set: [self.set.clone(), set].concat(), limited, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
                 inner.walk(&node, end, sight, None)?;
                 (self.pipe, self.chains) = (inner.pipe, inner.chains);
                 self.parts.append(&mut inner.parts);
@@ -1229,10 +1243,25 @@ impl Walk<'_> {
         match words.first().map(String::as_str) {
             Some("cd" | "pushd") => self.here = into_folder(&self.here, words.get(1).map(String::as_str).unwrap_or_default()),
             Some("popd") => self.here = into_folder(&self.here, "-"),
-            Some("set" | "setopt") => {
-                self.ends |= words.iter().skip(1).any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('e') || w == "errexit");
-                self.pipes |= words.iter().any(|w| w == "pipefail");
+            Some(name @ ("set" | "setopt" | "unsetopt")) => {
+                let mut on = name != "unsetopt";
+                for word in &words[1..] {
+                    match word.as_str() {
+                        "errexit" => self.ends = on,
+                        "pipefail" => self.pipes = on,
+                        word if word.starts_with(['-', '+']) && !word.starts_with("--") => {
+                            on = word.starts_with('-');
+                            if word.contains('e') {
+                                self.ends = on;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
+            // It holds for what comes after it in the line.
+            None => self.set.clone_from(&set),
+            Some("export") => self.set.extend(words[1..].iter().filter(|w| assigns(w) && !about_printing(w)).cloned()),
             _ => {}
         }
         let mut is = what(&words, self.folder);
@@ -1261,6 +1290,7 @@ impl Walk<'_> {
             mixed: false,
             beside: false,
             quiet: one.quiet,
+            limited,
             writes: is.writes.clone(),
             away: is.away,
             abroad: abroad(&self.here, &words, self.folder),
@@ -1350,6 +1380,7 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
         mixed: false,
         beside: false,
         quiet: false,
+        limited: false,
         writes: None,
         away: false,
         abroad: !inside(here, folder),
@@ -1376,7 +1407,7 @@ pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(S
     {
         return Some(vec![own(line, *kind, end.clone(), here, folder)]);
     }
-    let mut walk = Walk { line, folder, own: named, here: here.clone(), ends: false, pipes: false, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
+    let mut walk = Walk { line, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: false, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
     walk.walk(&node?, end.clone(), Sight::Whole, None)?;
     here.clone_from(&walk.here);
     let mut parts = walk.parts;

@@ -257,9 +257,17 @@ impl Scope {
                 scope.other.insert(format!("{flag} {value}"));
             } else if word.starts_with('-') {
                 scope.other.insert((*word).to_owned());
+            } else if first == "go" {
+                // The tests of that folder, and with `/...` of all in it.
+                let own = place(word);
+                let own = if word.ends_with("...") { own } else { format!("{}/.", if own == "." { "" } else { &own }) };
+                scope.picks.entry(String::new()).or_default().insert(own);
             } else if *word != "." {
                 scope.picks.entry(String::new()).or_default().insert(place(word));
             }
+        }
+        if first == "go" && !scope.wide && !scope.picks.contains_key("") {
+            scope.picks.insert(String::new(), BTreeSet::from(["/.".to_owned()]));
         }
         scope
     }
@@ -296,7 +304,7 @@ fn printed(item: &J) -> &str {
 fn ended_early(text: &str) -> bool {
     let lines: Vec<&str> = text.trim().lines().collect();
     let near = lines.iter().take(3).chain(lines.iter().rev().take(3));
-    near.into_iter().any(|line| line.to_ascii_lowercase().contains("command timed out after") || line.contains("exceeding timeout") || line.contains("exceeded the timeout"))
+    near.into_iter().any(|line| line.to_ascii_lowercase().contains("command timed out after") || line.contains("killed by timeout") || line.contains("exceeding timeout") || line.contains("exceeded the timeout"))
         || lines.last().is_some_and(|last| matches!(*last, "Command aborted" | "Command terminated without an exit code"))
 }
 
@@ -308,6 +316,8 @@ fn end(item: &J, turn: &str) -> End {
         // Ended from outside, by a signal or at its time limit.
         (_, Some(124 | 130 | 137 | 143)) | (Some("stopped"), _) => End::Cut,
         (Some("failed"), _) if ended_early(printed(item)) => End::Cut,
+        // Its agent says both.
+        (Some("failed"), Some(0)) => End::Hidden(Why::Untold),
         (_, Some(n)) => End::With(n),
         // Closed with a turn that did not come to its end.
         (Some("failed"), None) if turn != "done" => End::Cut,
@@ -497,7 +507,7 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
                     let mut part = line::apart(&command, &end, &mut facts.folder.to_owned(), facts.folder, &commands).filter(|parts| parts.len() == 1).and_then(|mut parts| parts.pop()).filter(|part| part.check.is_some()).unwrap_or_else(|| line::own(&command, kind, end, facts.folder, facts.folder));
                     // Its last rows alone are told.
                     part.sight = part.sight.min(Sight::End);
-                    seen.run(step, (at, 0), &part, &output, item.num("ms"));
+                    seen.run(step, (at, 0), &part, &output, item.num("ms"), false);
                 } else {
                     seen.unsure |= !runs_nothing(step, facts.agent);
                 }
@@ -532,7 +542,8 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
                     }
                 }
                 let began = here.clone();
-                let parts = line::apart(&line, &end, &mut here, facts.folder, &commands);
+                // One of which its agent says no word is one nobody knows.
+                let parts = if line.trim().is_empty() { None } else { line::apart(&line, &end, &mut here, facts.folder, &commands) };
                 if stays && state != "refused" {
                     *stands = stood(item, began, here, parts.is_some());
                 } else if unsaid && (here != began || parts.is_none() && goes(what)) {
@@ -599,6 +610,9 @@ impl Seen {
         // Its time is a run's own where nothing else took any of it.
         let takes = |part: &&Part| !part.follows && (!part.idle || matches!(part.words.first().map(String::as_str), Some("sleep" | "moonship")));
         let ms = item.num("ms").filter(|_| parts.iter().filter(takes).count() == 1);
+        // Its agent says that the line did not end well, but not how, and
+        // no other command of it can be meant.
+        let doubt = state == "failed" && item.num("exit").is_none_or(|n| n == 0.0) && parts.iter().filter(|part| !part.idle && !part.follows).count() == 1;
         let mut any = false;
         let mut broken: Vec<usize> = Vec::new();
         for (n, part) in parts.iter_mut().enumerate() {
@@ -608,7 +622,7 @@ impl Seen {
                 continue;
             }
             if part.check.is_some() {
-                let how = self.run(step, (at, n), part, text, ms);
+                let how = self.run(step, (at, n), part, text, ms, doubt);
                 any |= how.is_some();
                 if how == Some(How::Failed) {
                     broken.extend(part.breaks);
@@ -628,13 +642,17 @@ impl Seen {
         }
     }
 
-    /// Takes in one run; none where nothing of it ran.
-    fn run(&mut self, step: &Step, at: Place, part: &Part, text: &str, ms: Option<f64>) -> Option<How> {
+    /// Takes in one run; none where nothing of it ran. One in `doubt` is
+    /// never said to have passed.
+    fn run(&mut self, step: &Step, at: Place, part: &Part, text: &str, ms: Option<f64>, doubt: bool) -> Option<How> {
         let (item, (kind, tool)) = (&step.item, part.check?);
         let (how, said, exit, why) = match item.str("state") {
             Some("refused") => (How::Refused, Said::default(), None, None),
             Some("doing") => (How::Running, Said::default(), None, None),
-            _ => judge(part, text)?,
+            _ => match judge(part, text)? {
+                (How::Passed, ..) if doubt => (How::Unknown, Said::default(), None, Some(Why::Untold)),
+                judged => judged,
+            },
         };
         let took = matches!(how, How::Passed | How::Failed | How::Empty);
         self.runs.push(Run {
@@ -838,7 +856,9 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
     let pictures: usize = facts.steps.iter().map(|step| step.item.arr("pictures").len()).sum();
     let changed = facts.files.map_or(seen.edits.iter().any(|(_, inside)| *inside), |files| files > 0);
     let quiet = facts.end == "done" && changed && !seen.unsure && !seen.unseen;
-    let line = line_of(&seen.runs, || quiet && (facts.tests)()).or_else(|| {
+    // One that is no test itself may tell of some: a hook of Git's ran them.
+    let hooked = || facts.steps.iter().filter(|step| step.item.str("verb") == Some("run")).any(|step| ends::of_tests(printed(&step.item)));
+    let line = line_of(&seen.runs, || quiet && !hooked() && (facts.tests)()).or_else(|| {
         let told = if seen.commands > 0 {
             say("commands", None).with("n", seen.commands)
         } else if pictures + facts.clips.len() > 0 {

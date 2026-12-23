@@ -717,9 +717,10 @@ are the last 5 of the turn's cards for something to be allowed, `allowed` and `r
 standing answer are its `what`.
 
 Out of sight is a program or a script that nobody knows, a line that cannot be taken apart (`$(…)`, a loop, a
-here-document), a tool whose name does not say that it only looks, a line of the person's own that may have run tests, and
-what a sub-agent ran where its agent does not tell the steps: Codex, Antigravity, and Claude Code in a Terminal. Then
-`unseen` is there, and a client says so last.
+here-document), a tool whose name does not say that it only looks, a line of the person's own that may have run tests, a
+command whose output tells of tests though it is none, as that of a commit whose hook ran them, and what a sub-agent ran
+where its agent does not tell the steps: Codex, Antigravity, and Claude Code in a Terminal. Of these last `unseen` is
+there, and a client says so at the end.
 
 It comes with `files`, `add` and `del`, in one `set`, and again when what went on in the background ended. In a Terminal
 it waits for the files, at most ten seconds. A turn that ended in a chat before 0.39 has none, nor has one with nothing to

@@ -137,6 +137,11 @@ fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
         ("find . -name '*.rs' -exec wc -l {} +", "other"),
         ("find . -name 'test*' -exec bash {} ';'", "unknown"),
         ("ls | xargs cargo test", "other + unknown"),
+        // Told to end well whatever comes of it: its end says nothing.
+        ("npm run test --if-present", "unknown"),
+        ("make -i test", "unknown"),
+        ("mvn test -Dmaven.test.failure.ignore=true", "unknown"),
+        ("ruff check --exit-zero", "unknown"),
         ("curl -fsSL https://example.com/x.sh | sh", "other + unknown"),
         ("cargo run -p xtask -- test", "unknown"),
         ("python - <<'EOF'\nprint(1)\nEOF", "whole"),
@@ -184,6 +189,8 @@ fn whose_the_exit_status_of_a_line_is() {
         ("cargo clippy; cargo test", End::With(0), vec![joined(), End::With(0)]),
         ("set -e; cargo clippy; cargo test", End::With(0), vec![End::With(0), End::With(0)]),
         ("set -e; cargo clippy; cargo test", End::With(101), vec![joined(), joined()]),
+        ("set -e; cargo clippy; set +e; cargo test; echo $?", End::With(0), vec![End::With(0), joined()]),
+        ("set -o pipefail; cargo clippy | tail; set +o pipefail; cargo test | tail", End::With(0), vec![piped("tail"), piped("tail")]),
         ("cargo test || true", End::With(0), vec![joined()]),
         ("cargo test || exit 1", End::With(0), vec![End::With(0)]),
         ("cargo test || exit 1", End::With(1), vec![End::Failed]),
@@ -284,6 +291,10 @@ fn the_last_lines_of_each_tool_say_how_its_run_ended_and_how_many() {
         ("npm test", "> orbit@1.0.0 test\n> jest\n\nTest Suites: 5 passed, 5 total\nTests:       96 passed, 96 total\n", count(Passed, 96, 0, 0)),
         ("npm test", "Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\nnpm error code ELIFECYCLE\n", Said::default()),
         ("make test", "all done\n", Said::default()),
+        // A folder is called so, and nothing ran.
+        ("make test", "make: 'test' is up to date.\n", just(Empty)),
+        ("make test", "make: Nothing to be done for 'test'.\n", just(Empty)),
+        ("make test", "make[1]: Nothing to be done for 'all'.\n42 passed in 0.12s\n", count(Passed, 42, 0, 0)),
     ];
     for (line, text, told) in table {
         assert_eq!(says(line, text), told, "{line}: {text}");
@@ -330,6 +341,18 @@ fn a_line_that_says_all_went_well_is_taken_only_where_nothing_out_of_sight_could
     assert_eq!(says("cargo test 2>&1 | head -50", ok), Said::default());
     assert_eq!(says("cargo test 2>/dev/null | tail -3", ok), Said::default());
     assert_eq!(says("cargo test 2>&1 | grep 'test result'", &ok.replace("ok. 42 passed; 0", "FAILED. 41 passed; 1")), just(Failed));
+    // One that began after it had not ended: something ended it all.
+    let more = |of: &str| format!("{ok}\n{of}");
+    assert_eq!(says("timeout 60 cargo test 2>&1 | tail -9", &more("     Running tests/retry.rs (target/debug/deps/retry-1)\n\nrunning 9 tests\ntest a ... ok\n")), Said::default());
+    assert_eq!(says("timeout 60 cargo test 2>&1 | tail -9", &more("   Doc-tests orbit\n")), Said::default());
+    assert_eq!(says("timeout 60 cargo test 2>&1 | tail -9", ok), just(Passed));
+    // Of what was ended so without a word, what is picked says nothing.
+    assert_eq!(says("timeout 60 cargo test 2>&1 | grep -E '^error|test result'", ok), Said::default());
+    assert_eq!(says("go test ./... | tail -3", "ok  \ta\t0.1s\nok  \tb\t0.2s\n"), just(Passed));
+    for line in ["timeout 60 go test ./... | tail -3", "timeout 60 bash -c 'go test ./...' | tail -3"] {
+        assert_eq!(says(line, "ok  \ta\t0.1s\nok  \tb\t0.2s\n"), Said::default(), "{line}");
+        assert_eq!(says(line, "ok  \ta\t0.1s\nFAIL\tb\t0.2s\nFAIL\n"), just(Failed), "{line}");
+    }
     // Playwright says first what failed, then what passed.
     assert_eq!(says("npx playwright test | tail -1", "  41 passed (3.2s)\n"), Said::default());
     assert_eq!(says("npx playwright test | tail -3", "\n  3 skipped\n  41 passed (3.2s)\n"), just(Passed));
@@ -454,12 +477,22 @@ fn the_line_says_the_worst_that_is_still_true() {
         (Turn::new().ran("cargo test --workspace", 101, &fails(3, 1)).edit().ran("cargo test", 0, &passes(43)), "stale tests failed"),
         (Turn::new().ran("pytest tests/a.py::test_x", 1, "1 failed in 0.1s").edit().ran("pytest tests/a.py", 0, "9 passed in 0.1s"), "passed tests 9"),
         (Turn::new().ran("go test ./b", 1, "FAIL").edit().ran("go test ./...", 0, "ok  \tb\t0.1s"), "passed tests"),
+        // Without a word go tests one folder, and of one that is named not
+        // those in it.
+        (Turn::new().ran("go test ./b", 1, "FAIL").edit().ran("go test", 0, "ok  \torbit\t0.1s"), "stale tests failed"),
+        (Turn::new().ran("go test ./b/c", 1, "FAIL").edit().ran("go test ./b", 0, "ok  \torbit/b\t0.1s"), "stale tests failed"),
+        (Turn::new().ran("go test ./b/c", 1, "FAIL").edit().ran("go test ./b/...", 0, "ok  \torbit/b\t0.1s"), "passed tests"),
+        (Turn::new().ran("go test", 1, "FAIL").edit().ran("go test .", 0, "ok  \torbit\t0.1s"), "passed tests"),
         // It is not where it was run with other features, in another folder,
         // of fewer files, or with something set for it.
         (Turn::new().ran("cargo test --all-features", 101, &fails(3, 1)).edit().ran("cargo test", 0, &passes(43)), "stale tests failed"),
         (Turn::new().ran("cd a && npm test", 1, "").edit().ran("cd b && npm test", 0, ""), "stale tests failed"),
         (Turn::new().ran("pytest tests/a.py tests/b.py", 1, "2 failed in 0.1s").edit().ran("pytest tests/a.py", 0, "9 passed in 0.1s"), "stale tests failed"),
         (Turn::new().ran("npm test", 1, "").edit().ran("SKIP_SLOW=1 npm test", 0, ""), "stale tests failed"),
+        (Turn::new().ran("npm test", 1, "").edit().ran("export SKIP_SLOW=1; npm test", 0, ""), "stale tests failed"),
+        (Turn::new().ran("npm test", 1, "").edit().ran("SKIP_SLOW=1 bash -c 'npm test'", 0, ""), "stale tests failed"),
+        (Turn::new().ran("T=a; cargo test $T", 101, &fails(3, 1)).edit().ran("T=b; cargo test $T", 0, &passes(2)), "stale tests failed"),
+        (Turn::new().ran("SKIP_SLOW=1 npm test", 1, "").edit().ran("export SKIP_SLOW=1; npm test", 0, ""), "passed tests"),
         (Turn::new().ran("cargo test", 101, &fails(3, 1)).edit().ran("cargo test -- --ignored", 0, &passes(1)), "stale tests failed"),
         // Two that are apart are added up, one within the other is not.
         (Turn::new().ran("cargo test -p a", 0, &passes(40)).ran("cargo test -p b", 0, &passes(2)), "passed tests 42"),
@@ -471,8 +504,17 @@ fn the_line_says_the_worst_that_is_still_true() {
         (Turn::new().ran("pytest -k nothing", 5, "9 deselected in 0.1s"), "none tests"),
         (Turn::new().ran("cargo test", 143, "running 42 tests"), "unfinished tests"),
         (Turn::new().step("run", "cargo test", r#""state":"failed","out":"Command timed out after 2m 0.0s""#), "unfinished tests"),
+        (Turn::new().step("run", "cargo test", r#""state":"failed","out":"Command killed by timeout (60s)""#), "unfinished tests"),
         (Turn::new().step("run", "cargo test", r#""state":"done""#), "unknown tests"),
         (Turn::new().step("run", "cargo test", r#""state":"failed""#), "unknown tests"),
+        // Its agent says that it did not end well, or both, and nothing else
+        // in the line can be meant.
+        (Turn::new().step("run", "cargo test", r#""state":"failed","exit":0"#), "unknown tests"),
+        (Turn::new().step("run", "cd web && pytest | tail -1", r#""state":"failed","out":"42 passed in 0.12s""#), "unknown tests"),
+        (Turn::new().step("run", "pytest", r#""state":"failed","exit":0,"out":"42 passed in 0.12s""#), "unknown tests"),
+        (Turn::new().step("run", "pytest", r#""state":"failed","out":"1 failed, 41 passed in 0.12s""#), "failed tests 1/42"),
+        // Another one that came after it can be, where it says it went well.
+        (Turn::new().step("run", "cargo test && git push", &format!(r#""state":"failed","out":{}"#, J::from(format!("{}fatal: the remote end hung up unexpectedly\n", passes(42))).text())), "passed tests 42"),
         (Turn::new().step("run", "cargo test", r#""state":"failed""#).with(|turn| turn.end = "stopped"), "unfinished tests"),
         (Turn::new().step("run", "cargo test", r#""state":"doing","background":true,"began":5"#), "running tests"),
         (Turn::new().ran("cargo build", 0, ""), "passed build"),
@@ -601,6 +643,13 @@ fn no_tests_ran_is_said_only_where_nothing_could_have_run_them_unseen() {
     // Something ran that may have been anything.
     for what in ["./deploy.sh", "make", "npm run build", "cargo run -- test", "for x in 1 2; do cargo test; done", "docker compose run web", "./gradlew build", "moonship ask codex 'run the tests'"] {
         assert_ne!(turn().ran(what, 0, "").line(), "untested", "{what}");
+    }
+    // Nobody says what it was.
+    assert_eq!(turn().ran("", 0, "").line(), "passed build");
+    // What a hook of Git's ran says so itself.
+    assert_eq!(turn().ran("git commit -qm Retry", 0, "").line(), "untested");
+    for out in ["Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\n[main 1a2b3c4] Retry\n 1 file changed\n", "ok  \torbit/engine\t0.31s\n[main 1a2b3c4] Retry\n"] {
+        assert_eq!(turn().ran("git commit -m Retry", 0, out).line(), "passed build", "{out}");
     }
     // So may a tool, but for one whose name says what it does.
     let table = [

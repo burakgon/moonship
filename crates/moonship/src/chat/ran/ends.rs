@@ -190,7 +190,9 @@ pub fn said(part: &Part, text: &str, sure: bool) -> Said {
         Tool::Deno => deno(&lines, whole),
         Tool::Swift => swift(&lines, sight),
         Tool::Xcode => xcode(&lines, whole, kind == Kind::Tests),
-        Tool::Go => go(&lines, sight),
+        // It has no line of its own for all of them: one that was ended
+        // from outside is not told from one that went well.
+        Tool::Go => Some(go(&lines, sight)).filter(|said| sure || !part.limited || said.how == Some(Own::Failed)).unwrap_or_default(),
         Tool::Gradle | Tool::GradleTask => gradle(&lines, tool, &part.words, whole),
         Tool::Maven => ends(&lines, "BUILD SUCCESS", "BUILD FAILURE"),
         Tool::SwiftBuild => ends(&lines, "Build complete!", "error:"),
@@ -266,9 +268,14 @@ fn cargo_test(lines: &[String], part: &Part, sight: Sight, sure: bool) -> Said {
         return only(Own::Failed);
     }
     // A program that ended without its line is told of among the errors,
-    // unless those were thrown away.
-    let begun = lines.iter().filter(|line| line.strip_prefix("running ").and_then(number).is_some_and(|(_, rest)| matches!(rest, "test" | "tests"))).count();
-    let certain = sight >= Sight::Errors && !part.quiet && !lines.iter().any(|line| error(line));
+    // unless those were thrown away. All of them may have been ended from
+    // outside without a word: then one began after the last of these lines,
+    // where that is in sight.
+    let begins = |line: &String| line.strip_prefix("running ").and_then(number).is_some_and(|(_, rest)| matches!(rest, "test" | "tests"));
+    let begun = lines.iter().filter(|line| begins(line)).count();
+    let open = lines.iter().rev().take_while(|line| !line.starts_with("test result: ")).any(|line| begins(line) || line.starts_with("Doc-tests ") || line.starts_with("Running ") && line.ends_with(')'));
+    let least = if part.limited { Sight::End } else { Sight::Errors };
+    let certain = sight >= least && !part.quiet && !open && !lines.iter().any(|line| error(line));
     if ran == 0 || !sure && !certain || whole && begun > ran {
         return Said::default();
     }
@@ -635,9 +642,22 @@ fn gradle(lines: &[String], tool: Tool, words: &[String], whole: bool) -> Said {
     if whole && asks && ran.peek().is_some() && ran.all(|line| line.ends_with(" NO-SOURCE")) { only(Own::Empty) } else { only(Own::Passed) }
 }
 
+/// Whether what a command printed that is no test itself tells of tests all
+/// the same, as those that a hook of Git's runs.
+pub fn of_tests(text: &str) -> bool {
+    let part = super::line::own("", Kind::Tests, super::line::End::With(0), "", "");
+    let lines = plain(text);
+    any(&lines, &part, Sight::Whole, true).how.or(go(&lines, Sight::Whole).how).is_some()
+}
+
 /// A script of the project's: whichever tools it runs say how those went.
 fn any(lines: &[String], part: &Part, sight: Sight, sure: bool) -> Said {
     let whole = sight == Sight::Whole;
+    // `make` found a file that is called as its target is, and ran nothing.
+    let nothing = |line: &String| line.trim_start_matches('g').starts_with("make: ") && (line.ends_with(" is up to date.") || line.contains(": Nothing to be done for "));
+    if lines.iter().any(nothing) && lines.iter().all(|line| line.is_empty() || nothing(line)) {
+        return only(Own::Empty);
+    }
     // Whoever ran it says that it did not end well, whatever the tests say.
     let given_up = lines.iter().any(|line| line.starts_with("npm ERR!") || line.starts_with("npm error") || line.contains("ELIFECYCLE") || line.starts_with("error Command failed") || line.starts_with("make: ***") || line.starts_with("error: Recipe ") || line.starts_with("error: script "));
     let all = [

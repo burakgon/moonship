@@ -132,6 +132,9 @@ fn a_run_that_goes_on_past_its_turn_is_told_as_it_ends_with_the_edits_of_meanwhi
     t.turn("t2");
     t.tell(r#"{"id":"s3","kind":"step","verb":"edit","what":"src/a.rs","state":"done"}"#);
     t.tell(&run("done", &format!(r#","exit":0,"out":{}"#, J::from(OK).text())));
+    t.records(None);
+    assert_eq!(t.told("t1"), "stale tests passed");
+    // It ran them again.
     t.tell(r#"{"id":"s4","kind":"step","verb":"run","what":"cargo test","in":"s1","state":"done","exit":0}"#);
     t.records(None);
     assert_eq!(t.told("t1"), "passed tests");
