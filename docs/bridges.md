@@ -71,6 +71,11 @@ grey. Moonship connects again by itself, or with the **Connect** button at
 the foot of the screen. Nothing you type in between is sent. If a command was
 on its way when it broke, look whether it ran before you repeat it.
 
+A Mac keeps its connections when you quit Moonship, and also when you log out.
+But once you have logged out, ssh no longer knows your account there. When you
+log in again and open Moonship, it connects those computers again by itself,
+except the ones you disconnected. What runs over there goes on meanwhile.
+
 **Computers and Phones** in Settings shows what each computer is doing and,
 if it can’t connect, what to do about it. A computer with an older Moonship
 shows its version and **Update** beside it: that takes a second or two, and

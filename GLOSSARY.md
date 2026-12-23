@@ -509,8 +509,12 @@ A newer version of a **Profile**'s agent, brought by the command of the way it w
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:
-Bringing back the saved layout, workspace membership and directories once after a reboot. The App reopens shells and resumes supported Agents.
+Bringing back the saved layout, workspace membership and directories once after a reboot, or after the Terminals of another **Login** were ended. The App reopens shells and resumes supported Agents.
 _Avoid_: session restore, reopen, recovery
+
+**Login**:
+A person's time at a Mac from logging in to logging out. A program is of the login it was begun in for as long as it runs. The Keeper goes on past a log-out, into a login that has ended, where no account and no keychain is; at the next start the App says so and offers to **Start Again**: it ends the Terminals of that login and brings them back in this one, as a **Restore** does (ADR-0052). On Linux there is no such difference.
+_Avoid_: session (a conversation of an agent's, or a login shell's), user
 
 **Resume**:
 An Agent coming back, at a Restore, in the conversation it left, because it told Moonship how. Only an agent's own resume command is run.
