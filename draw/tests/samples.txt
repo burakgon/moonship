@@ -1,0 +1,2046 @@
+== flow-01-plain
+flowchart 585 60 0
+shape 93 30 48 0 of 2 none #909093ff #737374ff
+shape 133 27 8 7 of 4 #909093ff #737374ff none
+shape 235 30 48 0 of 2 none #909093ff #737374ff
+shape 275 27 8 7 of 4 #909093ff #737374ff none
+shape 393 30 48 0 of 2 none #909093ff #737374ff
+shape 433 27 8 7 of 4 #909093ff #737374ff none
+shape 8 8 85 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 51 37 14 at 1 #e8e8edff #1d1d1fff "App"
+shape 141 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 188 37 14 at 1 #e8e8edff #1d1d1fff "Core"
+shape 283 8 110 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 338 37 14 at 1 #e8e8edff #1d1d1fff "Keeper"
+shape 441 8 136 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 509 37 14 at 1 #e8e8edff #1d1d1fff "Terminals"
+== flow-02-decision
+flowchart 426 414 0
+shape 215 52 0 48 of 2 none #909093ff #737374ff
+shape 211 92 7 8 of 4 #909093ff #737374ff none
+shape 101 196 106 89 of 3 none #909093ff #737374ff but 1
+shape 98 277 7 8 of 4 #909093ff #737374ff none but 1
+shape 223 196 106 89 of 5 none #909093ff #737374ff but 1
+shape 325 277 7 8 of 4 #909093ff #737374ff none but 1
+shape 305 30 40 255 of 6 none #909093ff #737374ff
+shape 305 27 8 7 of 4 #909093ff #737374ff none
+shape 101 329 0 48 of 2 none #909093ff #737374ff
+shape 98 369 7 8 of 4 #909093ff #737374ff none
+word 152 243 14 at 1 #e8e8edff #1d1d1fff "Yes"
+word 263 256 14 at 1 #e8e8edff #1d1d1fff "No"
+shape 125 8 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 215 37 14 at 1 #e8e8edff #1d1d1fff "Start"
+shape 133 100 162 101 of 5 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 215 158 14 at 1 #e8e8edff #1d1d1fff "Is it valid?"
+shape 8 285 186 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 101 314 14 at 1 #e8e8edff #1d1d1fff "Save the record"
+shape 238 285 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 328 314 14 at 1 #e8e8edff #1d1d1fff "Show an error"
+shape 30 377 142 29 of 10 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 101 399 14 at 1 #e8e8edff #1d1d1fff "Done"
+== flow-03-subgraphs
+flowchart 360 524 0
+shape 22 298 330 218 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 30 320 14 at 0 #e8e8edff #1d1d1fff "Server side"
+shape 8 8 234 224 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 16 30 14 at 0 #e8e8edff #1d1d1fff "Client"
+shape 84 82 0 48 of 2 none #909093ff #737374ff
+shape 80 122 7 8 of 4 #909093ff #737374ff none
+shape 98 392 48 48 of 3 none #909093ff #737374ff
+shape 94 432 7 8 of 4 #909093ff #737374ff none
+shape 229 392 48 48 of 3 none #909093ff #737374ff
+shape 273 432 7 8 of 4 #909093ff #737374ff none
+shape 157 82 22 266 of 8 none #909093ff #737374ff but 1
+shape 176 340 7 8 of 4 #909093ff #737374ff none but 1
+shape 195 82 22 266 of 8 none #909093ff #737374ff dashed but 1
+shape 192 82 7 8 of 4 #909093ff #737374ff none but 1
+word 157 272 14 at 1 #e8e8edff #1d1d1fff "REST"
+word 217 272 14 at 1 #e8e8edff #1d1d1fff "events"
+shape 54 38 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 144 67 14 at 1 #e8e8edff #1d1d1fff "Window"
+shape 16 130 135 68 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 16 143 135 13 of 3 none #586eabff #6c84c6ff
+word 84 181 14 at 1 #e8e8edff #1d1d1fff "State"
+shape 97 348 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 187 377 14 at 1 #e8e8edff #1d1d1fff "HTTP API"
+shape 30 440 135 68 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 30 453 135 13 of 3 none #586eabff #6c84c6ff
+word 98 491 14 at 1 #e8e8edff #1d1d1fff "PostgreSQL"
+shape 209 440 135 68 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 209 453 135 13 of 3 none #586eabff #6c84c6ff
+word 277 491 14 at 1 #e8e8edff #1d1d1fff "Redis"
+== flow-04-shapes
+flowchart 2611 108 0
+shape 144 54 48 0 of 2 none #909093ff #737374ff
+shape 184 51 8 7 of 4 #909093ff #737374ff none
+shape 342 54 48 0 of 2 none #909093ff #737374ff
+shape 382 51 8 7 of 4 #909093ff #737374ff none
+shape 532 54 48 0 of 2 none #909093ff #737374ff
+shape 572 51 8 7 of 4 #909093ff #737374ff none
+shape 731 54 48 0 of 2 none #909093ff #737374ff
+shape 771 51 8 7 of 4 #909093ff #737374ff none
+shape 914 54 48 0 of 2 none #909093ff #737374ff
+shape 954 51 8 7 of 4 #909093ff #737374ff none
+shape 1029 54 55 0 of 2 none #909093ff #737374ff
+shape 1076 51 8 7 of 4 #909093ff #737374ff none
+shape 1219 54 48 0 of 2 none #909093ff #737374ff
+shape 1259 51 8 7 of 4 #909093ff #737374ff none
+shape 1388 54 48 0 of 2 none #909093ff #737374ff
+shape 1428 51 8 7 of 4 #909093ff #737374ff none
+shape 1585 54 55 0 of 2 none #909093ff #737374ff
+shape 1632 51 8 7 of 4 #909093ff #737374ff none
+shape 1790 54 63 0 of 2 none #909093ff #737374ff
+shape 1844 51 8 7 of 4 #909093ff #737374ff none
+shape 2002 54 63 0 of 2 none #909093ff #737374ff
+shape 2056 51 8 7 of 4 #909093ff #737374ff none
+shape 2214 54 66 0 of 2 none #909093ff #737374ff
+shape 2272 51 8 7 of 4 #909093ff #737374ff none
+shape 2452 54 59 0 of 2 none #909093ff #737374ff
+shape 2503 51 8 7 of 4 #909093ff #737374ff none
+shape 8 32 136 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 76 61 14 at 1 #e8e8edff #1d1d1fff "Rectangle"
+shape 192 32 150 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 267 61 14 at 1 #e8e8edff #1d1d1fff "Rounded"
+shape 390 40 142 29 of 10 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 461 61 14 at 1 #e8e8edff #1d1d1fff "Stadium"
+shape 580 40 151 29 of 5 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 723 40 0 29 of 2 none #586eabff #6c84c6ff
+shape 588 40 0 29 of 2 none #586eabff #6c84c6ff
+word 655 61 14 at 1 #e8e8edff #1d1d1fff "Subroutine"
+shape 779 20 135 68 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 779 33 135 13 of 3 none #586eabff #6c84c6ff
+word 846 71 14 at 1 #e8e8edff #1d1d1fff "Database"
+shape 962 21 67 67 of 6 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 996 61 14 at 1 #e8e8edff #1d1d1fff "Circle"
+shape 1077 40 142 29 of 6 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1152 61 14 at 1 #e8e8edff #1d1d1fff "Flag"
+shape 1267 17 120 75 of 5 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 1328 61 14 at 1 #e8e8edff #1d1d1fff "Rhombus"
+shape 1436 40 150 29 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1510 61 14 at 1 #e8e8edff #1d1d1fff "Hexagon"
+shape 1633 40 164 29 of 5 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1715 61 14 at 1 #e8e8edff #1d1d1fff "Parallelogram"
+shape 1845 40 164 29 of 5 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1927 61 14 at 1 #e8e8edff #1d1d1fff "Back"
+shape 2057 40 164 29 of 5 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 2139 61 14 at 1 #e8e8edff #1d1d1fff "Trapezoid"
+shape 2269 32 194 44 of 5 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 2366 61 14 at 1 #e8e8edff #1d1d1fff "Upside"
+shape 2511 8 92 92 of 6 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+shape 2516 13 82 82 of 6 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 2557 61 14 at 1 #e8e8edff #1d1d1fff "Double"
+== flow-05-edges
+flowchart 1686 60 0
+shape 92 30 48 0 of 2 none #909093ff #737374ff
+shape 224 30 48 0 of 2 none #909093ff #737374ff dashed
+shape 356 30 48 0 of 2 none #909093ff #737374ff dashed
+shape 396 27 8 7 of 4 #909093ff #737374ff none
+shape 488 30 48 0 of 2 none #909093ff #737374ff
+shape 527 26 9 8 of 4 #909093ff #737374ff none
+shape 620 30 48 0 of 2 none #909093ff #737374ff
+shape 752 30 48 0 of 2 none #909093ff #737374ff
+shape 792 26 8 8 of 6 #0b0b0cff #f3f3f4ff #909093ff #737374ff
+shape 884 30 48 0 of 2 none #909093ff #737374ff
+shape 923 26 8 8 of 4 none #909093ff #737374ff
+shape 1016 30 48 0 of 2 none #909093ff #737374ff
+shape 1016 27 8 7 of 4 #909093ff #737374ff none
+shape 1056 27 8 7 of 4 #909093ff #737374ff none
+shape 1148 30 48 0 of 2 none #909093ff #737374ff
+shape 1148 26 8 8 of 6 #0b0b0cff #f3f3f4ff #909093ff #737374ff
+shape 1188 26 8 8 of 6 #0b0b0cff #f3f3f4ff #909093ff #737374ff
+shape 1280 30 48 0 of 2 none #909093ff #737374ff
+shape 1281 26 8 8 of 4 none #909093ff #737374ff
+shape 1319 26 8 8 of 4 none #909093ff #737374ff
+shape 1412 30 182 0 of 2 none #909093ff #737374ff but 1
+shape 1586 27 8 7 of 4 #909093ff #737374ff none but 1
+word 1475 37 14 at 1 #e8e8edff #1d1d1fff "long"
+shape 8 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 50 37 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 140 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 182 37 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 272 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 314 37 14 at 1 #e8e8edff #1d1d1fff "C"
+shape 404 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 446 37 14 at 1 #e8e8edff #1d1d1fff "D"
+shape 536 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 578 37 14 at 1 #e8e8edff #1d1d1fff "E"
+shape 668 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 710 37 14 at 1 #e8e8edff #1d1d1fff "F"
+shape 800 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 842 37 14 at 1 #e8e8edff #1d1d1fff "G"
+shape 932 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 974 37 14 at 1 #e8e8edff #1d1d1fff "H"
+shape 1064 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1106 37 14 at 1 #e8e8edff #1d1d1fff "I"
+shape 1196 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1238 37 14 at 1 #e8e8edff #1d1d1fff "J"
+shape 1328 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1370 37 14 at 1 #e8e8edff #1d1d1fff "K"
+shape 1594 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 1636 37 14 at 1 #e8e8edff #1d1d1fff "L"
+== flow-06-br
+flowchart 434 408 0
+shape 214 67 0 48 of 2 none #909093ff #737374ff
+shape 210 107 7 8 of 4 #909093ff #737374ff none
+shape 214 175 0 48 of 2 none #909093ff #737374ff
+shape 210 215 7 8 of 4 #909093ff #737374ff none
+shape 98 303 108 53 of 3 none #909093ff #737374ff but 1
+shape 95 348 7 8 of 4 #909093ff #737374ff none but 1
+shape 222 303 108 53 of 3 none #909093ff #737374ff but 1
+shape 326 348 7 8 of 4 #909093ff #737374ff none but 1
+word 151 332 14 at 1 #e8e8edff #1d1d1fff "yes"
+word 276 332 14 at 1 #e8e8edff #1d1d1fff "no"
+shape 124 8 180 59 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 214 37 14 at 1 #e8e8edff #1d1d1fff "User clicks"
+word 214 52 14 at 1 #e8e8edff #1d1d1fff "Send"
+shape 116 115 194 59 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 214 144 14 at 1 #e8e8edff #1d1d1fff "Gateway"
+word 214 160 14 at 1 #e8e8edff #1d1d1fff "checks the token"
+shape 145 223 136 85 of 5 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 214 265 14 at 1 #e8e8edff #1d1d1fff "Token"
+word 214 280 14 at 1 #e8e8edff #1d1d1fff "valid?"
+shape 8 356 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 98 385 14 at 1 #e8e8edff #1d1d1fff "Queue #1"
+shape 232 356 194 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 329 385 14 at 1 #e8e8edff #1d1d1fff "401 Unauthorized"
+== flow-07-styles
+flowchart 418 60 0
+shape 110 30 48 0 of 2 none #ff0000ff #ff0000ff
+shape 150 27 8 7 of 4 #ff0000ff #ff0000ff none
+shape 252 30 48 0 of 2 none #909093ff #737374ff
+shape 292 27 8 7 of 4 #909093ff #737374ff none
+shape 8 8 102 44 of 10 #dbeafeff #dbeafeff #2563ebff #2563ebff
+word 59 37 14 at 1 #1e3a8aff #1e3a8aff "Input"
+shape 158 8 94 44 of 10 #ffffffff #ffffffff #333333ff #333333ff dashed
+word 205 37 14 at 1 #1d1d1fff #1d1d1fff "Work"
+shape 300 8 110 44 of 10 #dcfce7ff #dcfce7ff #16a34aff #16a34aff
+word 355 37 14 at 1 #1d1d1fff #1d1d1fff "Output"
+== flow-08-selfloop
+flowchart 439 119 0
+shape 102 50 48 0 of 2 none #909093ff #737374ff
+shape 142 46 8 7 of 4 #909093ff #737374ff none
+shape 243 16 46 35 of 3 none #909093ff #737374ff
+shape 243 45 9 7 of 4 #909093ff #737374ff none
+shape 243 64 94 24 of 3 none #909093ff #737374ff but 1
+shape 329 85 8 7 of 4 #909093ff #737374ff none but 1
+shape 55 72 282 39 of 6 none #909093ff #737374ff
+shape 51 72 7 8 of 4 #909093ff #737374ff none
+word 286 95 14 at 1 #e8e8edff #1d1d1fff "found"
+shape 8 28 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 55 57 14 at 1 #e8e8edff #1d1d1fff "Idle"
+shape 150 28 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 196 57 14 at 1 #e8e8edff #1d1d1fff "Poll"
+shape 337 66 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 384 95 14 at 1 #e8e8edff #1d1d1fff "Work"
+== flow-09-amp
+flowchart 394 148 0
+shape 92 22 78 0 of 2 none #909093ff #737374ff
+shape 162 19 8 7 of 4 #909093ff #737374ff none
+shape 92 38 78 72 of 5 none #909093ff #737374ff
+shape 162 107 8 7 of 4 #909093ff #737374ff none
+shape 92 38 78 72 of 5 none #909093ff #737374ff
+shape 162 35 8 7 of 4 #909093ff #737374ff none
+shape 92 126 78 0 of 2 none #909093ff #737374ff
+shape 162 123 8 7 of 4 #909093ff #737374ff none
+shape 254 30 48 36 of 3 none #909093ff #737374ff
+shape 294 63 8 7 of 4 #909093ff #737374ff none
+shape 254 82 48 36 of 3 none #909093ff #737374ff
+shape 294 79 8 7 of 4 #909093ff #737374ff none
+shape 8 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 50 37 14 at 1 #e8e8edff #1d1d1fff "a"
+shape 8 96 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 50 125 14 at 1 #e8e8edff #1d1d1fff "b"
+shape 170 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 212 37 14 at 1 #e8e8edff #1d1d1fff "c"
+shape 170 96 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 212 125 14 at 1 #e8e8edff #1d1d1fff "d"
+shape 302 52 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 344 81 14 at 1 #e8e8edff #1d1d1fff "e"
+== flow-10-emoji
+flowchart 420 307 0
+shape 210 52 0 48 of 2 none #909093ff #737374ff
+shape 207 92 7 8 of 4 #909093ff #737374ff none
+shape 98 202 104 53 of 3 none #909093ff #737374ff but 1
+shape 95 247 7 8 of 4 #909093ff #737374ff none but 1
+shape 218 202 104 53 of 3 none #909093ff #737374ff but 1
+shape 319 247 7 8 of 4 #909093ff #737374ff none but 1
+shape 300 30 38 225 of 6 none #909093ff #737374ff
+shape 300 27 8 7 of 4 #909093ff #737374ff none
+word 149 231 14 at 1 #e8e8edff #1d1d1fff "yes"
+word 271 231 14 at 1 #e8e8edff #1d1d1fff "no"
+shape 120 8 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 210 37 14 at 1 #e8e8edff #1d1d1fff "🚀 Deploy"
+shape 125 100 171 107 of 5 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 210 160 14 at 1 #e8e8edff #1d1d1fff "✅ Tests pass?"
+shape 8 255 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 98 284 14 at 1 #e8e8edff #1d1d1fff "🎉 Release"
+shape 232 255 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 322 284 14 at 1 #e8e8edff #1d1d1fff "🐛 Fix"
+== flow-11-turkish
+flowchart 434 317 0
+shape 214 52 0 48 of 2 none #909093ff #737374ff
+shape 210 92 7 8 of 4 #909093ff #737374ff none
+shape 98 211 105 55 of 3 none #909093ff #737374ff but 1
+shape 95 257 7 8 of 4 #909093ff #737374ff none but 1
+shape 224 211 105 55 of 3 none #909093ff #737374ff but 1
+shape 326 257 7 8 of 4 #909093ff #737374ff none but 1
+shape 311 30 34 235 of 6 none #909093ff #737374ff
+shape 311 27 8 7 of 4 #909093ff #737374ff none
+word 150 240 14 at 1 #e8e8edff #1d1d1fff "Evet"
+word 277 240 14 at 1 #e8e8edff #1d1d1fff "Hayır"
+shape 116 8 194 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 214 37 14 at 1 #e8e8edff #1d1d1fff "Kullanıcı girişi"
+shape 120 100 187 117 of 5 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 214 166 14 at 1 #e8e8edff #1d1d1fff "Şifre doğru mu?"
+shape 8 265 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 98 294 14 at 1 #e8e8edff #1d1d1fff "Oturum açılır"
+shape 232 265 194 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 329 294 14 at 1 #e8e8edff #1d1d1fff "Uyarı gösterilir"
+== flow-12-title
+flowchart 568 94 0
+shape 110 64 48 0 of 2 none #909093ff #737374ff
+shape 150 60 8 7 of 4 #909093ff #737374ff none
+shape 252 64 48 0 of 2 none #909093ff #737374ff
+shape 292 60 8 7 of 4 #909093ff #737374ff none
+shape 393 64 48 0 of 2 none #909093ff #737374ff
+shape 433 60 8 7 of 4 #909093ff #737374ff none
+shape 8 42 102 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 59 71 14 at 1 #e8e8edff #1d1d1fff "build"
+shape 158 42 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 205 71 14 at 1 #e8e8edff #1d1d1fff "test"
+shape 300 42 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 346 71 14 at 1 #e8e8edff #1d1d1fff "sign"
+shape 441 42 119 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 501 71 14 at 1 #e8e8edff #1d1d1fff "publish"
+word 284 21 16 at 1 #e8e8edff #1d1d1fff bold "Release flow"
+== flow-13-init
+flowchart 401 60 0
+shape 110 30 48 0 of 2 none #909093ff #737374ff
+shape 150 27 8 7 of 4 #909093ff #737374ff none
+shape 252 30 48 0 of 2 none #909093ff #737374ff
+shape 292 27 8 7 of 4 #909093ff #737374ff none
+shape 8 8 102 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 59 37 14 at 1 #e8e8edff #1d1d1fff "build"
+shape 158 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 205 37 14 at 1 #e8e8edff #1d1d1fff "test"
+shape 300 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 346 37 14 at 1 #e8e8edff #1d1d1fff "sign"
+== flow-14-markdown
+flowchart 428 75 0
+shape 244 38 48 0 of 2 none #909093ff #737374ff
+shape 284 34 8 7 of 4 #909093ff #737374ff none
+shape 8 16 236 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 45 14 at 1 #e8e8edff #1d1d1fff "Bold and italic words"
+shape 292 8 127 59 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 356 37 14 at 1 #e8e8edff #1d1d1fff "line one"
+word 356 52 14 at 1 #e8e8edff #1d1d1fff "line two"
+== flow-15-newshapes
+flowchart 484 84 0
+shape 143 42 48 0 of 2 none #909093ff #737374ff
+shape 183 39 8 7 of 4 #909093ff #737374ff none
+shape 341 42 48 0 of 2 none #909093ff #737374ff
+shape 381 39 8 7 of 4 #909093ff #737374ff none
+shape 8 8 135 68 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 8 21 135 13 of 3 none #586eabff #6c84c6ff
+word 76 59 14 at 1 #e8e8edff #1d1d1fff "Store"
+shape 191 14 150 55 of 55 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 266 43 14 at 1 #e8e8edff #1d1d1fff "Report"
+shape 389 15 87 54 of 5 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 432 49 14 at 1 #e8e8edff #1d1d1fff "OK?"
+== flow-16-nested
+flowchart 228 509 0
+shape 8 107 212 394 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 16 129 14 at 0 #e8e8edff #1d1d1fff "Cloud"
+shape 16 157 196 220 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 24 179 14 at 0 #e8e8edff #1d1d1fff "VPC"
+shape 114 251 0 48 of 2 none #909093ff #737374ff
+shape 111 291 7 8 of 4 #909093ff #737374ff none
+shape 114 343 0 82 of 3 none #909093ff #737374ff
+shape 111 417 7 8 of 4 #909093ff #737374ff none
+shape 114 59 0 148 of 4 none #909093ff #737374ff
+shape 111 199 7 8 of 4 #909093ff #737374ff none
+shape 24 207 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 114 236 14 at 1 #e8e8edff #1d1d1fff "web"
+shape 24 299 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 114 328 14 at 1 #e8e8edff #1d1d1fff "app"
+shape 47 425 135 68 of 7 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 47 438 135 13 of 3 none #586eabff #6c84c6ff
+word 114 476 14 at 1 #e8e8edff #1d1d1fff "RDS"
+shape 88 8 51 51 of 6 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 114 41 14 at 1 #e8e8edff #1d1d1fff "User"
+== flow-17-cycle
+flowchart 525 89 0
+shape 102 30 48 0 of 2 none #909093ff #737374ff
+shape 142 27 8 7 of 4 #909093ff #737374ff none
+shape 234 30 48 0 of 2 none #909093ff #737374ff
+shape 274 27 8 7 of 4 #909093ff #737374ff none
+shape 384 30 48 0 of 2 none #909093ff #737374ff
+shape 424 27 8 7 of 4 #909093ff #737374ff none
+shape 55 52 419 29 of 6 none #909093ff #737374ff
+shape 51 52 7 8 of 4 #909093ff #737374ff none
+shape 8 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 55 37 14 at 1 #e8e8edff #1d1d1fff "Plan"
+shape 150 8 84 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 192 37 14 at 1 #e8e8edff #1d1d1fff "Do"
+shape 282 8 102 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 333 37 14 at 1 #e8e8edff #1d1d1fff "Check"
+shape 432 8 85 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 474 37 14 at 1 #e8e8edff #1d1d1fff "Act"
+== flow-18-click
+flowchart 251 60 0
+shape 102 30 48 0 of 2 none #909093ff #737374ff
+shape 142 27 8 7 of 4 #909093ff #737374ff none
+shape 8 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 55 37 14 at 1 #e8e8edff #1d1d1fff "Docs"
+shape 150 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 196 37 14 at 1 #e8e8edff #1d1d1fff "Site"
+== flow-19-long
+no line 3
+== flow-20-html
+flowchart 394 75 0
+shape 160 38 48 0 of 2 none #909093ff #737374ff
+shape 200 34 8 7 of 4 #909093ff #737374ff none
+shape 8 8 152 59 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 84 37 14 at 1 #e8e8edff #1d1d1fff "Bold title"
+word 84 52 14 at 1 #e8e8edff #1d1d1fff "small words"
+shape 208 16 178 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 297 45 14 at 1 #e8e8edff #1d1d1fff "a < b && c > d"
+== flow-21-subgraph-edges
+flowchart 1012 98 0
+shape 554 8 450 82 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 562 30 14 at 0 #e8e8edff #1d1d1fff "two"
+shape 8 8 450 82 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 16 30 14 at 0 #e8e8edff #1d1d1fff "one"
+shape 196 60 48 0 of 2 none #909093ff #737374ff
+shape 236 57 8 7 of 4 #909093ff #737374ff none
+shape 768 60 48 0 of 2 none #909093ff #737374ff
+shape 808 57 8 7 of 4 #909093ff #737374ff none
+shape 458 44 96 0 of 2 none #909093ff #737374ff
+shape 546 41 8 7 of 4 #909093ff #737374ff none
+shape 424 60 164 0 of 4 none #909093ff #737374ff
+shape 580 57 8 7 of 4 #909093ff #737374ff none
+shape 16 38 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 106 67 14 at 1 #e8e8edff #1d1d1fff "a1"
+shape 244 38 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 334 67 14 at 1 #e8e8edff #1d1d1fff "a2"
+shape 588 38 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 678 67 14 at 1 #e8e8edff #1d1d1fff "b1"
+shape 816 38 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 906 67 14 at 1 #e8e8edff #1d1d1fff "b2"
+== flow-22-icons
+flowchart 268 60 0
+shape 102 30 48 0 of 2 none #909093ff #737374ff
+shape 142 27 8 7 of 4 #909093ff #737374ff none
+shape 8 8 94 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 55 37 14 at 1 #e8e8edff #1d1d1fff "User"
+shape 150 8 110 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 205 37 14 at 1 #e8e8edff #1d1d1fff "Server"
+== flow-23-curve
+flowchart 420 244 0
+shape 98 52 70 48 of 5 none #909093ff #737374ff
+shape 95 92 7 8 of 4 #909093ff #737374ff none
+shape 252 52 70 48 of 5 none #909093ff #737374ff
+shape 319 92 7 8 of 4 #909093ff #737374ff none
+shape 98 144 70 48 of 5 none #909093ff #737374ff
+shape 165 184 7 8 of 4 #909093ff #737374ff none
+shape 252 144 70 48 of 5 none #909093ff #737374ff
+shape 249 184 7 8 of 4 #909093ff #737374ff none
+shape 120 8 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 210 37 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 8 100 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 98 129 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 232 100 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 322 129 14 at 1 #e8e8edff #1d1d1fff "C"
+shape 120 192 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 210 221 14 at 1 #e8e8edff #1d1d1fff "D"
+== flow-24-disconnected
+flowchart 196 60 0
+shape 8 8 180 44 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 98 37 14 at 1 #e8e8edff #1d1d1fff "Only one node"
+== seq-01-plain
+sequence 451 248 0
+shape 251 172 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 209 14 at 1 #e8e8edff #1d1d1fff "Server"
+shape 51 172 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 209 14 at 1 #e8e8edff #1d1d1fff "Client"
+shape 326 76 0 96 of 2 none #4d4d50ff #b3b3b4ff
+shape 251 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 48 14 at 1 #e8e8edff #1d1d1fff "Server"
+shape 126 76 0 96 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 48 14 at 1 #e8e8edff #1d1d1fff "Client"
+word 225 108 14 at 1 #e8e8edff #1d1d1fff "GET /users"
+shape 127 114 195 0 of 2 none #909093ff #737374ff
+shape 314 109 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 228 146 14 at 1 #e8e8edff #1d1d1fff "200 OK"
+shape 130 152 195 0 of 2 none #909093ff #737374ff dashed
+shape 128 147 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== seq-02-actor
+sequence 655 324 0
+shape 455 248 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 530 285 14 at 1 #e8e8edff #1d1d1fff "Agent"
+shape 255 248 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 330 285 14 at 1 #e8e8edff #1d1d1fff "Window"
+shape 51 248 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 285 14 at 1 #e8e8edff #1d1d1fff "User"
+shape 530 76 0 172 of 2 none #4d4d50ff #b3b3b4ff
+shape 455 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 530 48 14 at 1 #e8e8edff #1d1d1fff "Agent"
+shape 330 76 0 172 of 2 none #4d4d50ff #b3b3b4ff
+shape 255 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 330 48 14 at 1 #e8e8edff #1d1d1fff "Window"
+shape 126 76 0 172 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 48 14 at 1 #e8e8edff #1d1d1fff "User"
+word 227 108 14 at 1 #e8e8edff #1d1d1fff "Types a question"
+shape 127 114 199 0 of 2 none #909093ff #737374ff
+shape 318 109 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 429 146 14 at 1 #e8e8edff #1d1d1fff "Sends it"
+shape 331 152 195 0 of 2 none #909093ff #737374ff
+shape 518 147 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 432 184 14 at 1 #e8e8edff #1d1d1fff "Answers"
+shape 334 190 195 0 of 2 none #909093ff #737374ff dashed
+shape 332 185 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 230 222 14 at 1 #e8e8edff #1d1d1fff "Shows the answer"
+shape 130 228 199 0 of 2 none #909093ff #737374ff dashed
+shape 128 223 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== seq-03-alt
+sequence 697 470 0
+shape 115 200 272 174 of 10 #111112ff #ededeeff none
+shape 497 394 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 572 431 14 at 1 #e8e8edff #1d1d1fff "DB"
+shape 297 394 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 372 431 14 at 1 #e8e8edff #1d1d1fff "Auth"
+shape 51 394 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 431 14 at 1 #e8e8edff #1d1d1fff "App"
+shape 572 76 0 318 of 2 none #4d4d50ff #b3b3b4ff
+shape 497 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 572 48 14 at 1 #e8e8edff #1d1d1fff "DB"
+shape 372 76 0 318 of 2 none #4d4d50ff #b3b3b4ff
+shape 297 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 372 48 14 at 1 #e8e8edff #1d1d1fff "Auth"
+shape 126 76 0 318 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 48 14 at 1 #e8e8edff #1d1d1fff "App"
+shape 367 114 10 260 of 10 #2b3348ff #d2d9edff #909093ff #737374ff
+shape 567 154 10 36 of 10 #2b3348ff #d2d9edff #909093ff #737374ff
+shape 115 200 272 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 387 200 0 174 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 374 272 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 200 0 174 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 292 272 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 200 50 24 of 6 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 140 218 14 at 1 #e8e8edff #1d1d1fff "alt"
+word 276 218 14 at 1 #e8e8edff #1d1d1fff "[password matches]"
+word 251 310 14 at 1 #e8e8edff #1d1d1fff "[wrong password]"
+word 246 108 14 at 1 #e8e8edff #1d1d1fff "login(user, password)"
+shape 127 114 237 0 of 2 none #909093ff #737374ff
+shape 356 109 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+shape 114 102 24 24 of 6 #909093ff #737374ff none
+word 126 118 12 at 1 #000000ff #ffffffff "1"
+word 471 146 14 at 1 #e8e8edff #1d1d1fff "find user"
+shape 377 152 187 0 of 2 none #909093ff #737374ff
+shape 556 147 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+shape 356 140 24 24 of 6 #909093ff #737374ff none
+word 368 156 12 at 1 #000000ff #ffffffff "2"
+word 474 184 14 at 1 #e8e8edff #1d1d1fff "row"
+shape 380 190 187 0 of 2 none #909093ff #737374ff dashed
+shape 378 185 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+shape 564 178 24 24 of 6 #909093ff #737374ff none
+word 576 194 12 at 1 #000000ff #ffffffff "3"
+word 249 271 14 at 1 #e8e8edff #1d1d1fff "token"
+shape 130 277 237 0 of 2 none #909093ff #737374ff dashed
+shape 128 272 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+shape 364 265 24 24 of 6 #909093ff #737374ff none
+word 376 281 12 at 1 #000000ff #ffffffff "4"
+word 249 358 14 at 1 #e8e8edff #1d1d1fff "401"
+shape 130 364 237 0 of 2 none #909093ff #737374ff dashed
+shape 128 359 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+shape 364 352 24 24 of 6 #909093ff #737374ff none
+word 376 368 12 at 1 #000000ff #ffffffff "5"
+== seq-04-loop
+sequence 851 626 0
+shape 315 356 422 174 of 10 #111112ff #ededeeff none
+shape 115 259 222 87 of 10 #111112ff #ededeeff none
+shape 115 124 222 125 of 10 #111112ff #ededeeff none
+shape 651 550 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 726 587 14 at 1 #e8e8edff #1d1d1fff "Metrics"
+shape 451 550 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 526 587 14 at 1 #e8e8edff #1d1d1fff "Log"
+shape 251 550 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 587 14 at 1 #e8e8edff #1d1d1fff "Server"
+shape 51 550 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 587 14 at 1 #e8e8edff #1d1d1fff "Client"
+shape 726 76 0 474 of 2 none #4d4d50ff #b3b3b4ff
+shape 651 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 726 48 14 at 1 #e8e8edff #1d1d1fff "Metrics"
+shape 526 76 0 474 of 2 none #4d4d50ff #b3b3b4ff
+shape 451 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 526 48 14 at 1 #e8e8edff #1d1d1fff "Log"
+shape 326 76 0 474 of 2 none #4d4d50ff #b3b3b4ff
+shape 251 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 48 14 at 1 #e8e8edff #1d1d1fff "Server"
+shape 126 76 0 474 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 48 14 at 1 #e8e8edff #1d1d1fff "Client"
+shape 115 124 222 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 337 124 0 125 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 249 222 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 124 0 125 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 124 50 24 of 6 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 140 142 14 at 1 #e8e8edff #1d1d1fff "loop"
+word 251 142 14 at 1 #e8e8edff #1d1d1fff "[every 30 s]"
+shape 115 259 222 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 337 259 0 87 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 346 222 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 259 0 87 of 2 none #39466bff #a2b0d8ff dashed
+shape 115 259 50 24 of 6 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 140 277 14 at 1 #e8e8edff #1d1d1fff "opt"
+word 251 277 14 at 1 #e8e8edff #1d1d1fff "[closed by hand]"
+shape 315 356 422 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 737 356 0 174 of 2 none #39466bff #a2b0d8ff dashed
+shape 315 530 422 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 315 356 0 174 of 2 none #39466bff #a2b0d8ff dashed
+shape 315 448 422 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 315 356 50 24 of 6 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 340 374 14 at 1 #e8e8edff #1d1d1fff "par"
+word 551 374 14 at 1 #e8e8edff #1d1d1fff "[to the log]"
+word 526 466 14 at 1 #e8e8edff #1d1d1fff "[to the metrics]"
+word 225 108 14 at 1 #e8e8edff #1d1d1fff "open"
+shape 127 114 195 0 of 2 none #909093ff #737374ff
+shape 314 109 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 225 195 14 at 1 #e8e8edff #1d1d1fff "ping"
+shape 127 201 195 0 of 2 none #909093ff #737374ff
+shape 314 196 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 228 233 14 at 1 #e8e8edff #1d1d1fff "pong"
+shape 130 239 195 0 of 2 none #909093ff #737374ff dashed
+shape 128 234 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 226 330 14 at 1 #e8e8edff #1d1d1fff "close"
+shape 127 336 198 0 of 2 none #909093ff #737374ff
+shape 316 332 8 8 of 4 none #909093ff #737374ff
+word 425 427 14 at 1 #e8e8edff #1d1d1fff "write"
+shape 327 433 195 0 of 2 none #909093ff #737374ff
+shape 514 428 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 526 514 14 at 1 #e8e8edff #1d1d1fff "count"
+shape 327 520 398 0 of 2 none #909093ff #737374ff
+shape 717 515 8 9 of 3 none #909093ff #737374ff
+== seq-05-notes
+sequence 651 380 0
+shape 351 304 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 426 341 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 151 304 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 226 341 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 426 76 0 228 of 2 none #4d4d50ff #b3b3b4ff
+shape 351 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 426 48 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 226 76 0 228 of 2 none #4d4d50ff #b3b3b4ff
+shape 151 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 226 48 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 201 86 250 34 of 10 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+word 326 108 14 at 1 #e8e8edff #1d1d1fff "They know each other"
+shape 451 168 150 34 of 10 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+word 526 190 14 at 1 #e8e8edff #1d1d1fff "B thinks"
+shape 51 250 150 34 of 10 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+word 126 272 14 at 1 #e8e8edff #1d1d1fff "Done"
+word 325 152 14 at 1 #e8e8edff #1d1d1fff "Hello"
+shape 227 158 195 0 of 2 none #909093ff #737374ff
+shape 414 153 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 328 234 14 at 1 #e8e8edff #1d1d1fff "Hi"
+shape 230 240 195 0 of 2 none #909093ff #737374ff dashed
+shape 228 235 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== seq-06-box
+sequence 651 316 0
+shape 41 1 370 308 of 10 #09092eff #d1d1f6ff none
+word 226 20 14 at 1 #aaaaaeff #59595bff "Front end"
+shape 441 1 170 308 of 10 #111112ff #ededeeff none
+word 526 20 14 at 1 #aaaaaeff #59595bff "Back end"
+shape 451 234 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 526 271 14 at 1 #e8e8edff #1d1d1fff "API"
+shape 251 234 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 271 14 at 1 #e8e8edff #1d1d1fff "Store"
+shape 51 234 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 271 14 at 1 #e8e8edff #1d1d1fff "UI"
+shape 526 100 0 134 of 2 none #4d4d50ff #b3b3b4ff
+shape 451 35 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 526 72 14 at 1 #e8e8edff #1d1d1fff "API"
+shape 326 100 0 134 of 2 none #4d4d50ff #b3b3b4ff
+shape 251 35 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 72 14 at 1 #e8e8edff #1d1d1fff "Store"
+shape 126 100 0 134 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 35 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 72 14 at 1 #e8e8edff #1d1d1fff "UI"
+word 225 132 14 at 1 #e8e8edff #1d1d1fff "dispatch"
+shape 127 138 195 0 of 2 none #909093ff #737374ff
+shape 314 133 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 425 170 14 at 1 #e8e8edff #1d1d1fff "fetch"
+shape 327 176 195 0 of 2 none #909093ff #737374ff
+shape 514 171 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 428 208 14 at 1 #e8e8edff #1d1d1fff "data"
+shape 330 214 195 0 of 2 none #909093ff #737374ff dashed
+shape 328 209 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== seq-07-create
+sequence 451 286 0
+shape 251 210 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 247 14 at 1 #e8e8edff #1d1d1fff "Worker"
+shape 51 210 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 247 14 at 1 #e8e8edff #1d1d1fff "Main"
+shape 326 76 0 134 of 2 none #4d4d50ff #b3b3b4ff
+shape 251 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 48 14 at 1 #e8e8edff #1d1d1fff "Worker"
+shape 126 76 0 134 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 48 14 at 1 #e8e8edff #1d1d1fff "Main"
+word 225 108 14 at 1 #e8e8edff #1d1d1fff "spawn"
+shape 127 114 195 0 of 2 none #909093ff #737374ff
+shape 314 109 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 228 146 14 at 1 #e8e8edff #1d1d1fff "ready"
+shape 130 152 195 0 of 2 none #909093ff #737374ff dashed
+shape 128 147 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 226 184 14 at 1 #e8e8edff #1d1d1fff "kill"
+shape 127 190 198 0 of 2 none #909093ff #737374ff
+shape 316 186 8 8 of 4 none #909093ff #737374ff
+== seq-08-self
+sequence 464 384 0
+shape 258 308 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 333 345 14 at 1 #e8e8edff #1d1d1fff "Job"
+shape 51 308 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 345 14 at 1 #e8e8edff #1d1d1fff "Scheduler"
+shape 333 76 0 232 of 2 none #4d4d50ff #b3b3b4ff
+shape 258 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 333 48 14 at 1 #e8e8edff #1d1d1fff "Job"
+shape 126 76 0 232 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 48 14 at 1 #e8e8edff #1d1d1fff "Scheduler"
+shape 328 182 10 106 of 10 #2b3348ff #d2d9edff #909093ff #737374ff
+word 127 108 14 at 1 #e8e8edff #1d1d1fff "pick the next one"
+shape 127 104 60 40 of 2 none #909093ff #737374ff
+shape 125 130 11 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 228 176 14 at 1 #e8e8edff #1d1d1fff "run"
+shape 127 182 203 0 of 2 none #909093ff #737374ff
+shape 321 177 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 339 214 14 at 1 #e8e8edff #1d1d1fff "work"
+shape 338 210 60 40 of 2 none #909093ff #737374ff
+shape 336 236 11 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 229 282 14 at 1 #e8e8edff #1d1d1fff "done"
+shape 130 288 199 0 of 2 none #909093ff #737374ff dashed
+shape 128 283 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== seq-09-rect
+sequence 460 619 0
+shape 124 436 222 87 of 10 #111112ff #ededeeff none
+shape 51 192 295 234 of 10 #111112ff #ededeeff none
+shape 124 86 222 96 of 5 #2e3033ff #e6f0ffff none
+shape 260 543 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 335 580 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 60 543 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 135 580 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 335 76 0 467 of 2 none #4d4d50ff #b3b3b4ff
+shape 260 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 335 48 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 135 76 0 467 of 2 none #4d4d50ff #b3b3b4ff
+shape 60 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 135 48 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 51 192 295 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 346 192 0 234 of 2 none #39466bff #a2b0d8ff dashed
+shape 51 426 295 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 51 192 0 234 of 2 none #39466bff #a2b0d8ff dashed
+shape 51 284 295 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 51 192 77 24 of 6 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 90 210 14 at 1 #e8e8edff #1d1d1fff "critical"
+word 237 210 14 at 1 #e8e8edff #1d1d1fff "[connect]"
+word 198 302 14 at 1 #e8e8edff #1d1d1fff "[timeout]"
+shape 124 436 222 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 346 436 0 87 of 2 none #39466bff #a2b0d8ff dashed
+shape 124 523 222 0 of 2 none #39466bff #a2b0d8ff dashed
+shape 124 436 0 87 of 2 none #39466bff #a2b0d8ff dashed
+shape 124 436 77 24 of 6 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 163 454 14 at 1 #e8e8edff #1d1d1fff "break"
+word 273 454 14 at 1 #e8e8edff #1d1d1fff "[when it fails]"
+word 234 128 14 at 1 #e8e8edff #1d1d1fff "inside a box"
+shape 136 134 195 0 of 2 none #909093ff #737374ff
+shape 323 129 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 237 166 14 at 1 #e8e8edff #1d1d1fff "answer"
+shape 139 172 195 0 of 2 none #909093ff #737374ff dashed
+shape 137 167 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 234 263 14 at 1 #e8e8edff #1d1d1fff "connect"
+shape 136 269 195 0 of 2 none #909093ff #737374ff
+shape 323 264 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 136 350 14 at 1 #e8e8edff #1d1d1fff "log"
+shape 136 346 60 40 of 2 none #909093ff #737374ff
+shape 134 372 11 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 237 507 14 at 1 #e8e8edff #1d1d1fff "error"
+shape 139 513 195 0 of 2 none #909093ff #737374ff dashed
+shape 137 508 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== seq-10-br
+sequence 451 300 0
+shape 251 224 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 261 14 at 1 #e8e8edff #1d1d1fff "Server"
+shape 51 224 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 254 14 at 1 #e8e8edff #1d1d1fff "User"
+word 126 268 14 at 1 #e8e8edff #1d1d1fff "(phone)"
+shape 326 76 0 148 of 2 none #4d4d50ff #b3b3b4ff
+shape 251 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 326 48 14 at 1 #e8e8edff #1d1d1fff "Server"
+shape 126 76 0 148 of 2 none #4d4d50ff #b3b3b4ff
+shape 51 11 150 65 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 126 41 14 at 1 #e8e8edff #1d1d1fff "User"
+word 126 55 14 at 1 #e8e8edff #1d1d1fff "(phone)"
+word 225 108 14 at 1 #e8e8edff #1d1d1fff "POST /login"
+word 225 122 14 at 1 #e8e8edff #1d1d1fff "with a password"
+shape 127 128 195 0 of 2 none #909093ff #737374ff
+shape 314 123 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 228 160 14 at 1 #e8e8edff #1d1d1fff "token (JWT)"
+shape 130 166 195 0 of 2 none #909093ff #737374ff dashed
+shape 128 161 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+word 226 198 14 at 1 #e8e8edff #1d1d1fff "both ways"
+shape 130 204 192 0 of 2 none #909093ff #737374ff
+shape 128 199 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+shape 314 199 10 10 of 4 #909093ff #737374ff #909093ff #737374ff
+== class-01-plain
+class 174 287 0
+shape 87 156 0 31 of 2 none #909093ff #737374ff
+shape 81 139 12 17 of 4 none #909093ff #737374ff
+shape 8 8 158 131 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 9 9 157 37 of 7 #2b3348ff #d2d9edff none
+word 62 35 14 at 0 #e8e8edff #1d1d1fff bold "Animal"
+word 20 73 14 at 0 #e8e8edff #1d1d1fff "+String name"
+word 20 90 14 at 0 #e8e8edff #1d1d1fff "+int age"
+word 20 128 14 at 0 #e8e8edff #1d1d1fff "+eat() : void"
+shape 8 46 158 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 8 101 158 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 10 187 154 92 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 11 188 153 37 of 7 #2b3348ff #d2d9edff none
+word 75 214 14 at 0 #e8e8edff #1d1d1fff bold "Dog"
+word 22 268 14 at 0 #e8e8edff #1d1d1fff "+bark() : void"
+shape 10 225 154 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 10 235 154 0 of 2 none #4d4d50ff #b3b3b4ff
+== class-02-relations
+class 449 366 0
+shape 45 71 0 31 of 2 none #909093ff #737374ff
+shape 39 54 12 17 of 4 none #909093ff #737374ff
+shape 168 71 0 31 of 2 none #909093ff #737374ff
+shape 162 54 12 17 of 5 #909093ff #737374ff #909093ff #737374ff
+shape 282 71 0 31 of 2 none #909093ff #737374ff
+shape 276 54 12 17 of 5 none #909093ff #737374ff
+shape 400 54 0 43 of 2 none #909093ff #737374ff
+shape 394 93 12 9 of 5 #909093ff #737374ff #909093ff #737374ff
+shape 27 242 0 43 of 2 none #909093ff #737374ff dashed but 1
+shape 21 281 12 9 of 5 #909093ff #737374ff #909093ff #737374ff but 1
+shape 143 259 0 31 of 2 none #909093ff #737374ff dashed
+shape 137 242 12 17 of 4 none #909093ff #737374ff
+shape 287 242 0 65 of 2 none #909093ff #737374ff but 3
+shape 281 303 12 9 of 5 #909093ff #737374ff #909093ff #737374ff
+word 27 267 14 at 1 #e8e8edff #1d1d1fff "uses"
+word 287 276 14 at 1 #e8e8edff #1d1d1fff "places"
+word 291 255 11 at 1 #e8e8edff #1d1d1fff "1"
+word 292 298 11 at 1 #e8e8edff #1d1d1fff "*"
+shape 12 8 66 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 13 9 65 25 of 7 #2b3348ff #d2d9edff none
+word 24 28 14 at 0 #e8e8edff #1d1d1fff bold "Shape"
+shape 12 34 66 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 12 44 66 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 8 102 74 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 9 103 73 25 of 7 #2b3348ff #d2d9edff none
+word 20 122 14 at 0 #e8e8edff #1d1d1fff bold "Circle"
+shape 8 128 74 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 8 138 74 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 143 8 49 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 144 9 48 25 of 7 #2b3348ff #d2d9edff none
+word 155 28 14 at 0 #e8e8edff #1d1d1fff bold "Car"
+shape 143 34 49 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 143 44 49 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 130 102 74 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 131 103 73 25 of 7 #2b3348ff #d2d9edff none
+word 142 122 14 at 0 #e8e8edff #1d1d1fff bold "Engine"
+shape 130 128 74 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 130 138 74 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 253 8 58 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 253 9 56 25 of 7 #2b3348ff #d2d9edff none
+word 265 28 14 at 0 #e8e8edff #1d1d1fff bold "Pond"
+shape 253 34 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 253 44 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 253 102 58 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 253 103 56 25 of 7 #2b3348ff #d2d9edff none
+word 265 122 14 at 0 #e8e8edff #1d1d1fff bold "Duck"
+shape 253 128 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 253 138 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 358 8 83 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 359 9 82 25 of 7 #2b3348ff #d2d9edff none
+word 370 28 14 at 0 #e8e8edff #1d1d1fff bold "Student"
+shape 358 34 83 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 358 44 83 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 363 102 74 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 363 103 73 25 of 7 #2b3348ff #d2d9edff none
+word 375 122 14 at 0 #e8e8edff #1d1d1fff bold "Course"
+shape 363 128 74 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 363 138 74 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 11 196 32 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 11 197 31 25 of 7 #2b3348ff #d2d9edff none
+word 23 216 14 at 0 #e8e8edff #1d1d1fff bold "A"
+shape 11 222 32 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 11 232 32 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 11 290 32 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 11 291 31 25 of 7 #2b3348ff #d2d9edff none
+word 23 310 14 at 0 #e8e8edff #1d1d1fff bold "B"
+shape 11 316 32 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 11 326 32 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 94 196 100 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 94 197 98 25 of 7 #2b3348ff #d2d9edff none
+word 106 216 14 at 0 #e8e8edff #1d1d1fff bold "Interface"
+shape 94 222 100 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 94 232 100 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 115 290 58 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 115 291 56 25 of 7 #2b3348ff #d2d9edff none
+word 127 310 14 at 0 #e8e8edff #1d1d1fff bold "Impl"
+shape 115 316 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 115 326 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 241 196 91 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 242 197 90 25 of 7 #2b3348ff #d2d9edff none
+word 253 216 14 at 0 #e8e8edff #1d1d1fff bold "Customer"
+shape 241 222 91 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 241 232 91 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 254 312 66 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 254 313 65 25 of 7 #2b3348ff #d2d9edff none
+word 266 332 14 at 0 #e8e8edff #1d1d1fff bold "Order"
+shape 254 338 66 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 254 348 66 0 of 2 none #4d4d50ff #b3b3b4ff
+== class-03-generics
+class 300 323 0
+shape 150 170 0 31 of 2 none #909093ff #737374ff dashed but 1
+shape 144 153 12 17 of 4 none #909093ff #737374ff
+word 150 195 14 at 1 #e8e8edff #1d1d1fff "implements"
+shape 23 8 255 145 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 23 9 254 51 of 7 #2b3348ff #d2d9edff none
+word 104 35 14 at 0 #e8e8edff #1d1d1fff "«interface»"
+word 96 49 14 at 0 #e8e8edff #1d1d1fff bold "Repository<T>"
+word 35 87 14 at 0 #e8e8edff #1d1d1fff "-List<T> cache"
+word 35 125 14 at 0 #e8e8edff #1d1d1fff "+find(id: String) : T"
+word 35 142 14 at 0 #e8e8edff #1d1d1fff "+save(item: T) : bool"
+shape 23 60 255 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 23 98 255 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 8 201 284 114 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 9 202 283 37 of 7 #2b3348ff #d2d9edff none
+word 91 228 14 at 0 #e8e8edff #1d1d1fff bold "UserRepository"
+word 20 266 14 at 0 #e8e8edff #1d1d1fff "#Connection db"
+word 20 304 14 at 0 #e8e8edff #1d1d1fff "+find(id: String) : User"
+shape 8 239 284 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 8 277 284 0 of 2 none #4d4d50ff #b3b3b4ff
+== class-04-namespace
+class 621 147 0
+shape 363 8 251 108 of 5 #111112ff #ededeeff #39466bff #a2b0d8ff
+word 463 38 14 at 0 #e8e8edff #1d1d1fff "Domain"
+shape 146 77 48 0 of 2 none #909093ff #737374ff dashed
+shape 473 77 58 0 of 2 none #909093ff #737374ff but 2
+shape 456 71 17 12 of 5 none #909093ff #737374ff
+shape 315 77 79 0 of 3 none #909093ff #737374ff dashed
+shape 390 71 9 12 of 5 #909093ff #737374ff #909093ff #737374ff
+word 479 90 11 at 1 #e8e8edff #1d1d1fff "1"
+word 515 90 11 at 1 #e8e8edff #1d1d1fff "0..*"
+shape 399 54 58 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 399 55 56 25 of 7 #2b3348ff #d2d9edff none
+word 411 74 14 at 0 #e8e8edff #1d1d1fff bold "User"
+shape 399 80 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 399 90 58 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 531 54 66 46 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 532 55 65 25 of 7 #2b3348ff #d2d9edff none
+word 543 74 14 at 0 #e8e8edff #1d1d1fff bold "Order"
+shape 531 80 66 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 531 90 66 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 194 16 121 123 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 195 16 119 51 of 7 #2b3348ff #d2d9edff none
+word 217 43 14 at 0 #e8e8edff #1d1d1fff "«service»"
+word 225 57 14 at 0 #e8e8edff #1d1d1fff bold "Service"
+word 206 111 14 at 0 #e8e8edff #1d1d1fff "+run()"
+word 206 128 14 at 0 #e8e8edff #1d1d1fff italic "+stop()"
+shape 194 68 121 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 194 78 121 0 of 2 none #4d4d50ff #b3b3b4ff
+shape 8 64 138 26 of 9 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+word 14 84 14 at 0 #e8e8edff #1d1d1fff "Runs once a day"
+== state-01-plain
+state 153 346 0
+shape 77 23 0 48 of 2 none #909093ff #737374ff
+shape 72 61 9 10 of 4 #909093ff #737374ff none
+shape 49 101 20 66 of 6 none #909093ff #737374ff but 1
+shape 64 157 9 10 of 4 #909093ff #737374ff none but 1
+shape 85 101 20 66 of 6 none #909093ff #737374ff but 1
+shape 80 101 9 10 of 4 #909093ff #737374ff none but 1
+shape 77 197 0 48 of 2 none #909093ff #737374ff but 1
+shape 72 235 9 10 of 4 #909093ff #737374ff none but 1
+shape 77 275 0 48 of 2 none #909093ff #737374ff
+shape 72 313 9 10 of 4 #909093ff #737374ff none
+word 49 141 14 at 1 #e8e8edff #1d1d1fff "start"
+word 105 141 14 at 1 #e8e8edff #1d1d1fff "stop"
+word 77 223 14 at 1 #e8e8edff #1d1d1fff "error"
+shape 70 9 14 14 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 9 71 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 77 93 14 at 1 #e8e8edff #1d1d1fff "Idle"
+shape 9 167 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 77 189 14 at 1 #e8e8edff #1d1d1fff "Running"
+shape 9 245 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 77 267 14 at 1 #e8e8edff #1d1d1fff "Failed"
+shape 70 323 14 14 of 6 #17191dff #fdfdfdff #909093ff #737374ff
+shape 74 327 5 5 of 6 #909093ff #737374ff #909093ff #737374ff
+== state-02-composite
+state 185 470 0
+shape 93 23 0 48 of 2 none #909093ff #737374ff
+shape 88 61 9 10 of 4 #909093ff #737374ff none
+shape 93 321 0 48 of 2 none #909093ff #737374ff
+shape 88 359 9 10 of 4 #909093ff #737374ff none
+shape 93 399 0 48 of 2 none #909093ff #737374ff
+shape 88 437 9 10 of 4 #909093ff #737374ff none
+shape 86 9 14 14 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 25 369 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 93 391 14 at 1 #e8e8edff #1d1d1fff "Closed"
+shape 86 447 14 14 of 6 #17191dff #fdfdfdff #909093ff #737374ff
+shape 90 451 5 5 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 9 71 168 250 of 10 #2b3348ff #d2d9edff #39466bff #a2b0d8ff
+word 67 91 14 at 0 #e8e8edff #1d1d1fff "Active"
+shape 9 102 168 219 of 10 #111112ff #ededeeff #39466bff #a2b0d8ff
+shape 93 131 0 48 of 2 none #909093ff #737374ff
+shape 88 169 9 10 of 4 #909093ff #737374ff none
+shape 70 209 15 66 of 6 none #909093ff #737374ff
+shape 80 265 9 10 of 4 #909093ff #737374ff none
+shape 101 209 15 66 of 6 none #909093ff #737374ff but 1
+shape 96 209 9 10 of 4 #909093ff #737374ff none but 1
+word 115 251 14 at 1 #e8e8edff #1d1d1fff "refresh"
+shape 86 117 14 14 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 25 179 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 93 201 14 at 1 #e8e8edff #1d1d1fff "Loading"
+shape 25 275 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 93 297 14 at 1 #e8e8edff #1d1d1fff "Ready"
+== state-03-choice
+state 403 384 0
+shape 247 23 0 48 of 2 none #909093ff #737374ff
+shape 242 61 9 10 of 4 #909093ff #737374ff none
+shape 167 91 72 66 of 3 none #909093ff #737374ff but 1
+shape 162 147 9 10 of 4 #909093ff #737374ff none but 1
+shape 255 91 72 56 of 3 none #909093ff #737374ff but 1
+shape 322 137 9 10 of 4 #909093ff #737374ff none but 1
+shape 77 167 82 58 of 6 none #909093ff #737374ff
+shape 72 215 9 10 of 4 #909093ff #737374ff none
+shape 175 167 82 58 of 6 none #909093ff #737374ff
+shape 252 215 9 10 of 4 #909093ff #737374ff none
+shape 77 255 82 48 of 5 none #909093ff #737374ff
+shape 154 293 9 10 of 4 #909093ff #737374ff none
+shape 175 255 82 48 of 5 none #909093ff #737374ff
+shape 170 293 9 10 of 4 #909093ff #737374ff none
+shape 167 313 0 48 of 2 none #909093ff #737374ff
+shape 162 351 9 10 of 4 #909093ff #737374ff none
+word 197 122 14 at 1 #e8e8edff #1d1d1fff "ok"
+word 292 120 14 at 1 #e8e8edff #1d1d1fff "not ok"
+shape 233 71 28 28 of 5 #17191dff #fdfdfdff #586eabff #6c84c6ff
+shape 119 157 96 10 of 10 #909093ff #737374ff #909093ff #737374ff
+shape 119 303 96 10 of 10 #909093ff #737374ff #909093ff #737374ff
+shape 240 9 14 14 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 259 147 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 327 169 14 at 1 #e8e8edff #1d1d1fff "Failed"
+shape 9 225 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 77 247 14 at 1 #e8e8edff #1d1d1fff "A"
+shape 189 225 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 257 247 14 at 1 #e8e8edff #1d1d1fff "B"
+shape 160 361 14 14 of 6 #17191dff #fdfdfdff #909093ff #737374ff
+shape 164 365 5 5 of 6 #909093ff #737374ff #909093ff #737374ff
+== state-04-notes
+state 462 308 0
+shape 167 154 128 0 of 4 none #909093ff #737374ff
+shape 285 150 10 9 of 4 #909093ff #737374ff none
+shape 363 177 0 48 of 2 none #909093ff #737374ff dashed
+shape 99 83 0 48 of 2 none #909093ff #737374ff dashed
+shape 31 131 136 45 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 99 153 14 at 1 #e8e8edff #1d1d1fff "The first"
+word 99 169 14 at 1 #e8e8edff #1d1d1fff "state"
+shape 295 131 136 45 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 363 153 14 at 1 #e8e8edff #1d1d1fff "The second"
+word 363 169 14 at 1 #e8e8edff #1d1d1fff "state"
+shape 288 225 150 59 of 10 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+word 303 254 14 at 0 #e8e8edff #1d1d1fff "This one is"
+word 303 269 14 at 0 #e8e8edff #1d1d1fff "long lived"
+shape 24 24 150 59 of 10 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+word 39 53 14 at 0 #e8e8edff #1d1d1fff "Several lines"
+word 39 68 14 at 0 #e8e8edff #1d1d1fff "of words"
+== state-05-v1
+state 182 376 0
+shape 106 23 0 48 of 2 none #909093ff #737374ff
+shape 102 61 9 10 of 4 #909093ff #737374ff none
+shape 9 86 93 268 of 8 none #909093ff #737374ff
+shape 98 344 9 10 of 4 #909093ff #737374ff none
+shape 106 101 0 96 of 2 none #909093ff #737374ff
+shape 102 187 9 10 of 4 #909093ff #737374ff none
+shape 122 101 0 96 of 2 none #909093ff #737374ff
+shape 118 101 9 10 of 4 #909093ff #737374ff none
+shape 106 227 0 48 of 2 none #909093ff #737374ff
+shape 102 265 9 10 of 4 #909093ff #737374ff none
+shape 106 305 4 49 of 3 none #909093ff #737374ff
+shape 105 344 9 10 of 4 #909093ff #737374ff none
+shape 99 9 14 14 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 38 71 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 106 93 14 at 1 #e8e8edff #1d1d1fff "Still"
+shape 99 353 14 14 of 6 #17191dff #fdfdfdff #909093ff #737374ff
+shape 103 357 5 5 of 6 #909093ff #737374ff #909093ff #737374ff
+shape 38 197 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 106 219 14 at 1 #e8e8edff #1d1d1fff "Moving"
+shape 38 275 136 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
+word 106 297 14 at 1 #e8e8edff #1d1d1fff "Crash"
+== er-01-plain
+er 268 447 0
+shape 66 97 61 84 of 6 none #909093ff #737374ff but 1
+shape 118 91 18 0 of 2 none #909093ff #737374ff but 1
+shape 118 97 18 0 of 2 none #909093ff #737374ff but 1
+shape 127 82 0 15 of 2 none #909093ff #737374ff but 1
+shape 60 163 12 12 of 6 #0b0b0cff #f3f3f4ff #909093ff #737374ff but 1
+shape 57 181 18 16 of 3 none #909093ff #737374ff but 1
+shape 66 181 0 18 of 2 none #909093ff #737374ff but 1
+shape 66 288 0 59 of 2 none #909093ff #737374ff but 1
+shape 57 282 18 0 of 2 none #909093ff #737374ff but 1
+shape 57 288 18 0 of 2 none #909093ff #737374ff but 1
+shape 66 273 0 15 of 2 none #909093ff #737374ff but 1
+shape 57 341 18 0 of 2 none #909093ff #737374ff but 1
+shape 57 347 18 16 of 3 none #909093ff #737374ff but 1
+shape 66 347 0 18 of 2 none #909093ff #737374ff but 1
+shape 149 100 61 81 of 6 none #909093ff #737374ff dashed but 1
+shape 140 84 18 16 of 3 none #909093ff #737374ff but 1
+shape 149 82 0 18 of 2 none #909093ff #737374ff but 1
+shape 140 106 18 0 of 2 none #909093ff #737374ff but 1
+shape 201 175 18 0 of 2 none #909093ff #737374ff but 1
+shape 201 181 18 16 of 3 none #909093ff #737374ff but 1
+shape 210 181 0 18 of 2 none #909093ff #737374ff but 1
+shape 39 141 54 18 of 5 none none
+word 66 157 14 at 1 #e8e8edff #1d1d1fff "places"
+shape 30 307 71 18 of 5 none none
+word 66 323 14 at 1 #e8e8edff #1d1d1fff "contains"
+shape 191 141 38 18 of 5 none none
+word 210 157 14 at 1 #e8e8edff #1d1d1fff "uses"
+shape 84 8 107 74 of 10 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 138 52 14 at 1 #e8e8edff #1d1d1fff "CUSTOMER"
+shape 16 199 100 74 of 10 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 66 243 14 at 1 #e8e8edff #1d1d1fff "ORDER"
+shape 8 365 116 74 of 10 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 66 409 14 at 1 #e8e8edff #1d1d1fff "LINE_ITEM"
+shape 160 199 100 74 of 10 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 210 243 14 at 1 #e8e8edff #1d1d1fff "ADDRESS"
+== er-02-attributes
+er 444 371 0
+shape 222 154 0 60 of 2 none #909093ff #737374ff but 1
+shape 213 148 18 0 of 2 none #909093ff #737374ff but 1
+shape 213 154 18 0 of 2 none #909093ff #737374ff but 1
+shape 222 139 0 15 of 2 none #909093ff #737374ff but 1
+shape 216 196 12 12 of 6 #0b0b0cff #f3f3f4ff #909093ff #737374ff but 1
+shape 213 214 18 16 of 3 none #909093ff #737374ff but 1
+shape 222 214 0 18 of 2 none #909093ff #737374ff but 1
+shape 195 173 54 18 of 5 none none
+word 222 189 14 at 1 #e8e8edff #1d1d1fff "writes"
+shape 8 8 428 33 of 8 #2b3348ff #d2d9edff none
+shape 8 41 428 33 of 5 #17191dff #fdfdfdff none
+shape 8 74 428 33 of 5 #111112ff #ededeeff none
+shape 8 106 428 33 of 8 #17191dff #fdfdfdff none
+shape 8 8 428 131 of 10 none #586eabff #6c84c6ff
+shape 8 41 428 98 of 8 none #4d4d50ff #b3b3b4ff
+word 205 31 14 at 0 #e8e8edff #1d1d1fff "USER"
+word 21 64 14 at 0 #e8e8edff #1d1d1fff "uuid"
+word 121 64 14 at 0 #e8e8edff #1d1d1fff "id"
+word 230 64 14 at 0 #e8e8edff #1d1d1fff "PK"
+word 21 97 14 at 0 #e8e8edff #1d1d1fff "string"
+word 121 97 14 at 0 #e8e8edff #1d1d1fff "email"
+word 230 97 14 at 0 #e8e8edff #1d1d1fff "UK"
+word 272 97 14 at 0 #e8e8edff #1d1d1fff "unique, lower case"
+word 21 130 14 at 0 #e8e8edff #1d1d1fff "timestamp"
+word 121 130 14 at 0 #e8e8edff #1d1d1fff "created_at"
+shape 130 232 184 33 of 8 #2b3348ff #d2d9edff none
+shape 130 264 184 33 of 5 #17191dff #fdfdfdff none
+shape 130 297 184 33 of 5 #111112ff #ededeeff none
+shape 130 330 184 33 of 8 #17191dff #fdfdfdff none
+shape 130 232 184 131 of 10 none #586eabff #6c84c6ff
+shape 130 264 184 98 of 6 none #4d4d50ff #b3b3b4ff
+word 205 255 14 at 0 #e8e8edff #1d1d1fff "POST"
+word 142 288 14 at 0 #e8e8edff #1d1d1fff "uuid"
+word 201 288 14 at 0 #e8e8edff #1d1d1fff "id"
+word 285 288 14 at 0 #e8e8edff #1d1d1fff "PK"
+word 142 320 14 at 0 #e8e8edff #1d1d1fff "uuid"
+word 201 320 14 at 0 #e8e8edff #1d1d1fff "user_id"
+word 285 320 14 at 0 #e8e8edff #1d1d1fff "FK"
+word 142 353 14 at 0 #e8e8edff #1d1d1fff "text"
+word 201 353 14 at 0 #e8e8edff #1d1d1fff "body"
+== er-03-alias
+er 200 266 0
+shape 100 121 0 56 of 2 none #909093ff #737374ff but 1
+shape 91 115 18 0 of 2 none #909093ff #737374ff but 1
+shape 91 121 18 0 of 2 none #909093ff #737374ff but 1
+shape 100 106 0 15 of 2 none #909093ff #737374ff but 1
+shape 94 165 12 12 of 6 #0b0b0cff #f3f3f4ff #909093ff #737374ff but 1
+shape 91 183 18 0 of 2 none #909093ff #737374ff but 1
+shape 100 177 0 15 of 2 none #909093ff #737374ff but 1
+shape 86 140 29 18 of 5 none none
+word 100 156 14 at 1 #e8e8edff #1d1d1fff "has"
+shape 12 8 176 33 of 8 #2b3348ff #d2d9edff none
+shape 12 41 176 33 of 5 #17191dff #fdfdfdff none
+shape 12 74 176 33 of 8 #111112ff #ededeeff none
+shape 12 8 176 98 of 10 none #586eabff #6c84c6ff
+shape 12 41 176 66 of 4 none #4d4d50ff #b3b3b4ff
+word 75 31 14 at 0 #e8e8edff #1d1d1fff "Person"
+word 25 64 14 at 0 #e8e8edff #1d1d1fff "string"
+word 100 64 14 at 0 #e8e8edff #1d1d1fff "firstName"
+word 25 97 14 at 0 #e8e8edff #1d1d1fff "string"
+word 100 97 14 at 0 #e8e8edff #1d1d1fff "lastName"
+shape 8 192 184 33 of 8 #2b3348ff #d2d9edff none
+shape 8 225 184 33 of 8 #17191dff #fdfdfdff none
+shape 8 192 184 66 of 10 none #586eabff #6c84c6ff
+shape 8 225 184 33 of 4 none #4d4d50ff #b3b3b4ff
+word 33 216 14 at 0 #e8e8edff #1d1d1fff "Customer Account"
+word 21 248 14 at 0 #e8e8edff #1d1d1fff "string"
+word 117 248 14 at 0 #e8e8edff #1d1d1fff "email"
+== gantt-01-plain
+gantt 800 196 0
+shape 0 48 763 24 of 5 #111112ff #ededeeff none
+shape 0 72 763 24 of 5 #111112ff #ededeeff none
+shape 0 96 763 24 of 5 none none
+shape 0 120 763 24 of 5 none none
+shape 76 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 76 163 14 at 1 #aaaaaeff #59595bff "2026-01-05"
+shape 148 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 220 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 220 163 14 at 1 #aaaaaeff #59595bff "2026-01-09"
+shape 293 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 365 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 365 163 14 at 1 #aaaaaeff #59595bff "2026-01-13"
+shape 437 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 509 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 509 163 14 at 1 #aaaaaeff #59595bff "2026-01-17"
+shape 582 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 654 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 654 163 14 at 1 #aaaaaeff #59595bff "2026-01-21"
+shape 726 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 75 50 361 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+shape 436 74 181 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+shape 617 98 108 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+shape 715 122 21 21 of 10 #e8e8edff #1d1d1fff #586eabff #6c84c6ff
+word 256 65 14 at 1 #e8e8edff #1d1d1fff "Write the code"
+word 527 89 14 at 1 #e8e8edff #1d1d1fff "Review"
+word 612 113 14 at 2 #e8e8edff #1d1d1fff "Sign and pack"
+word 710 137 14 at 2 #e8e8edff #1d1d1fff italic "Publish"
+word 10 79 14 at 0 #e8e8edff #1d1d1fff "Build"
+word 10 127 14 at 0 #e8e8edff #1d1d1fff "Ship"
+word 400 25 18 at 1 #e8e8edff #1d1d1fff bold "Release plan"
+== gantt-02-states
+gantt 800 196 0
+shape 0 48 763 24 of 5 #111112ff #ededeeff none
+shape 0 72 763 24 of 5 #111112ff #ededeeff none
+shape 0 96 763 24 of 5 #111112ff #ededeeff none
+shape 0 120 763 24 of 5 none none
+shape 193 35 59 111 of 5 #4d4d5047 #b3b3b447 none
+shape 400 35 59 111 of 5 #4d4d5047 #b3b3b447 none
+shape 607 35 59 111 of 5 #4d4d5047 #b3b3b447 none
+shape 106 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 106 163 14 at 1 #aaaaaeff #59595bff "Jan 07"
+shape 165 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 224 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 224 163 14 at 1 #aaaaaeff #59595bff "Jan 11"
+shape 283 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 342 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 342 163 14 at 1 #aaaaaeff #59595bff "Jan 15"
+shape 401 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 460 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 460 163 14 at 1 #aaaaaeff #59595bff "Jan 19"
+shape 519 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 578 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 578 163 14 at 1 #aaaaaeff #59595bff "Jan 23"
+shape 637 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+shape 696 35 0 111 of 2 none #4d4d50ff #b3b3b4ff
+word 696 163 14 at 1 #aaaaaeff #59595bff "Jan 27"
+shape 75 50 59 20 of 10 #111112ff #ededeeff #586eabff #6c84c6ff
+shape 164 74 147 20 of 10 #4f7dffff #2f62f0ff #586eabff #6c84c6ff
+shape 311 98 207 20 of 10 #f87171ff #b91c1cff #f87171ff #b91c1cff
+shape 518 122 207 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 139 65 14 at 0 #aaaaaeff #59595bff "Done task"
+word 238 89 14 at 1 #000000ff #ffffffff "Active task"
+word 415 113 14 at 1 #000000ff #ffffffff "Critical task"
+word 622 137 14 at 1 #e8e8edff #1d1d1fff "Future task"
+word 10 91 14 at 0 #e8e8edff #1d1d1fff "Core"
+word 10 139 14 at 0 #e8e8edff #1d1d1fff "Window"
+word 400 25 18 at 1 #e8e8edff #1d1d1fff bold "Quarter"
+== gantt-03-hours
+gantt 800 172 0
+shape 0 48 763 24 of 5 #111112ff #ededeeff none
+shape 0 72 763 24 of 5 #111112ff #ededeeff none
+shape 0 96 763 24 of 5 #111112ff #ededeeff none
+shape 76 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 76 139 14 at 1 #aaaaaeff #59595bff "08:00"
+shape 135 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 135 139 14 at 1 #aaaaaeff #59595bff "08:15"
+shape 194 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 194 139 14 at 1 #aaaaaeff #59595bff "08:30"
+shape 253 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 253 139 14 at 1 #aaaaaeff #59595bff "08:45"
+shape 312 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 312 139 14 at 1 #aaaaaeff #59595bff "09:00"
+shape 371 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 371 139 14 at 1 #aaaaaeff #59595bff "09:15"
+shape 431 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 431 139 14 at 1 #aaaaaeff #59595bff "09:30"
+shape 490 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 490 139 14 at 1 #aaaaaeff #59595bff "09:45"
+shape 549 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 549 139 14 at 1 #aaaaaeff #59595bff "10:00"
+shape 608 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 608 139 14 at 1 #aaaaaeff #59595bff "10:15"
+shape 667 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 667 139 14 at 1 #aaaaaeff #59595bff "10:30"
+shape 726 35 0 87 of 2 none #4d4d50ff #b3b3b4ff
+word 726 139 14 at 1 #aaaaaeff #59595bff "10:45"
+shape 75 50 59 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+shape 134 74 118 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+shape 252 98 473 20 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 105 65 14 at 1 #e8e8edff #1d1d1fff "Boot"
+word 193 89 14 at 1 #e8e8edff #1d1d1fff "Warm up"
+word 489 113 14 at 1 #e8e8edff #1d1d1fff "Serve"
+== pie-01-plain
+pie 571 450 0
+shape 225 40 197 361 of 5 #2f4585ff #c3d3ffff none
+shape 40 225 241 194 of 5 #17635aff #a7ece0ff none
+shape 40 40 185 185 of 4 #4b3587ff #dcd0ffff none
+word 362 203 14 at 1 #e8e8edff #1d1d1fff "45%"
+word 143 337 14 at 1 #e8e8edff #1d1d1fff "30%"
+word 127 127 14 at 1 #e8e8edff #1d1d1fff "25%"
+word 225 25 21 at 1 #e8e8edff #1d1d1fff bold "Time spent"
+shape 441 192 18 18 of 5 #2f4585ff #c3d3ffff none
+word 463 206 14 at 0 #e8e8edff #1d1d1fff "Reading"
+shape 441 214 18 18 of 5 #17635aff #a7ece0ff none
+word 463 228 14 at 0 #e8e8edff #1d1d1fff "Writing"
+shape 441 236 18 18 of 5 #4b3587ff #dcd0ffff none
+word 463 250 14 at 0 #e8e8edff #1d1d1fff "Testing"
+== pie-02-data
+pie 613 450 0
+shape 23 40 403 385 of 7 #2f4585ff #c3d3ffff none
+shape 57 63 168 162 of 4 #17635aff #a7ece0ff none
+shape 137 40 88 185 of 4 #4b3587ff #dcd0ffff none
+word 300 342 14 at 1 #e8e8edff #1d1d1fff "81%"
+word 123 130 14 at 1 #e8e8edff #1d1d1fff "10%"
+word 191 91 14 at 1 #e8e8edff #1d1d1fff "8%"
+word 225 25 21 at 1 #e8e8edff #1d1d1fff bold "Languages in the repository"
+shape 441 181 18 18 of 5 #2f4585ff #c3d3ffff none
+word 463 195 14 at 0 #e8e8edff #1d1d1fff "Rust [81.4]"
+shape 441 203 18 18 of 5 #17635aff #a7ece0ff none
+word 463 217 14 at 0 #e8e8edff #1d1d1fff "Swift [10.2]"
+shape 441 225 18 18 of 5 #4b3587ff #dcd0ffff none
+word 463 239 14 at 0 #e8e8edff #1d1d1fff "Kotlin [7.9]"
+shape 441 247 18 18 of 5 #70501aff #fde3a0ff none
+word 463 261 14 at 0 #e8e8edff #1d1d1fff "Shell [0.5]"
+== git-01-plain
+gitGraph 428 196 0
+shape 120 19 300 0 of 2 none #7d9bffff #2f62f0ff dashed
+shape 33 10 52 18 of 10 #2f4585ff #c3d3ffff none
+word 42 23 14 at 0 #e8e8edff #1d1d1fff "main"
+shape 120 109 300 0 of 2 none #2dd4bfff #0f766eff dashed
+shape 8 100 77 18 of 10 #17635aff #a7ece0ff none
+word 17 113 14 at 0 #e8e8edff #1d1d1fff "develop"
+shape 130 19 50 0 of 2 none #7d9bffff #2f62f0ff
+shape 180 19 50 90 of 4 none #2dd4bfff #0f766eff
+shape 230 109 50 0 of 2 none #2dd4bfff #0f766eff
+shape 180 19 150 0 of 2 none #7d9bffff #2f62f0ff
+shape 280 19 50 90 of 4 none #2dd4bfff #0f766eff
+shape 330 19 50 0 of 2 none #7d9bffff #2f62f0ff
+shape 120 9 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 170 9 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 220 99 20 20 of 6 #2dd4bfff #0f766eff #2dd4bfff #0f766eff
+shape 270 99 20 20 of 6 #2dd4bfff #0f766eff #2dd4bfff #0f766eff
+shape 320 9 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 324 13 12 12 of 6 #17191dff #fdfdfdff #7d9bffff #2f62f0ff
+shape 370 9 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+== git-02-tags
+gitGraph 494 236 0
+shape 120 38 338 0 of 2 none #7d9bffff #2f62f0ff dashed
+shape 33 29 52 18 of 10 #2f4585ff #c3d3ffff none
+word 42 43 14 at 0 #e8e8edff #1d1d1fff "main"
+shape 120 128 338 0 of 2 none #2dd4bfff #0f766eff dashed
+shape 16 119 68 18 of 10 #17635aff #a7ece0ff none
+word 25 133 14 at 0 #e8e8edff #1d1d1fff "hotfix"
+shape 120 218 338 0 of 2 none #a78bfaff #7c3aedff dashed
+shape 8 209 77 18 of 10 #4b3587ff #dcd0ffff none
+word 17 223 14 at 0 #e8e8edff #1d1d1fff "release"
+shape 130 38 50 0 of 2 none #7d9bffff #2f62f0ff
+shape 180 38 50 90 of 4 none #2dd4bfff #0f766eff
+shape 180 38 100 0 of 2 none #7d9bffff #2f62f0ff
+shape 280 38 50 0 of 2 none #7d9bffff #2f62f0ff
+shape 230 38 100 90 of 4 none #2dd4bfff #0f766eff
+shape 330 38 88 180 of 4 none #a78bfaff #7c3aedff
+shape 230 128 188 90 of 4 none #a78bfaff #7c3aedff
+shape 120 28 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 170 28 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 220 118 20 20 of 5 #2dd4bfff #0f766eff #2dd4bfff #0f766eff
+shape 224 122 12 12 of 5 #17191dff #fdfdfdff #2dd4bfff #0f766eff
+shape 270 28 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 275 33 10 10 of 4 none #17191dff #fdfdfdff
+shape 320 28 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 324 32 12 12 of 6 #17191dff #fdfdfdff #7d9bffff #2f62f0ff
+shape 408 208 20 20 of 6 #a78bfaff #7c3aedff none
+shape 412 217 6 6 of 6 #17191dff #fdfdfdff none
+shape 418 217 6 6 of 6 #17191dff #fdfdfdff none
+shape 418 213 3 6 of 2 none #17191dff #fdfdfdff
+shape 415 213 3 6 of 2 none #17191dff #fdfdfdff
+shape 99 48 39 39 of 5 #17191dff #fdfdfdff none
+word 109 82 14 at 0 #aaaaaeff #59595bff turned "init"
+shape 118 48 69 69 of 5 #17191dff #fdfdfdff none
+word 128 111 14 at 0 #aaaaaeff #59595bff turned "feature A"
+shape 151 9 50 18 of 7 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+shape 154 16 3 3 of 6 #17191dff #fdfdfdff none
+word 163 21 14 at 0 #e8e8edff #1d1d1fff "v0.1"
+shape 205 139 33 33 of 5 #17191dff #fdfdfdff none
+word 215 166 14 at 0 #aaaaaeff #59595bff turned "fix"
+shape 255 49 33 33 of 5 #17191dff #fdfdfdff none
+word 265 76 14 at 0 #aaaaaeff #59595bff turned "bad"
+shape 301 9 50 18 of 7 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+shape 304 16 3 3 of 6 #17191dff #fdfdfdff none
+word 313 21 14 at 0 #e8e8edff #1d1d1fff "v0.2"
+shape 343 189 142 18 of 7 #2b240aff #f5ecc8ff #586eabff #6c84c6ff
+shape 346 196 3 3 of 6 #17191dff #fdfdfdff none
+word 355 201 14 at 0 #e8e8edff #1d1d1fff "cherry-pick:fix"
+== git-03-lr
+gitGraph 262 296 0
+shape 85 38 0 250 of 2 none #7d9bffff #2f62f0ff dashed
+shape 58 8 52 18 of 10 #2f4585ff #c3d3ffff none
+word 63 22 14 at 0 #e8e8edff #1d1d1fff "main"
+shape 192 38 0 250 of 2 none #2dd4bfff #0f766eff dashed
+shape 127 8 127 18 of 10 #17635aff #a7ece0ff none
+word 132 22 14 at 0 #e8e8edff #1d1d1fff "feature/login"
+shape 85 48 107 50 of 4 none #2dd4bfff #0f766eff
+shape 192 98 0 50 of 2 none #2dd4bfff #0f766eff
+shape 85 48 0 150 of 2 none #7d9bffff #2f62f0ff
+shape 85 198 0 50 of 2 none #7d9bffff #2f62f0ff
+shape 85 148 107 100 of 4 none #2dd4bfff #0f766eff
+shape 75 38 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 182 88 20 20 of 6 #2dd4bfff #0f766eff #2dd4bfff #0f766eff
+shape 182 138 20 20 of 6 #2dd4bfff #0f766eff #2dd4bfff #0f766eff
+shape 75 188 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 75 238 20 20 of 6 #7d9bffff #2f62f0ff #7d9bffff #2f62f0ff
+shape 79 242 12 12 of 6 #17191dff #fdfdfdff #7d9bffff #2f62f0ff
+== mind-01-plain
+mindmap 652 160 0
+shape 202 64 71 16 of 6 none #7d9bffff #2f62f0ff
+shape 82 32 40 32 of 6 none #7d9bffff #2f62f0ff
+shape 82 64 40 32 of 6 none #7d9bffff #2f62f0ff
+shape 362 80 71 0 of 6 none #2dd4bfff #0f766eff
+shape 513 48 40 32 of 6 none #2dd4bfff #0f766eff
+shape 513 80 40 32 of 6 none #2dd4bfff #0f766eff
+shape 202 80 71 48 of 6 none #a78bfaff #7c3aedff
+shape 273 36 89 89 of 6 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 318 84 14 at 1 #e8e8edff #1d1d1fff "Moonship"
+shape 122 42 80 44 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 162 68 14 at 1 #e8e8edff #1d1d1fff "Window"
+shape 27 10 55 44 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 54 36 14 at 1 #e8e8edff #1d1d1fff "Mac"
+shape 10 74 72 44 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 46 100 14 at 1 #e8e8edff #1d1d1fff "Linux"
+shape 433 58 80 44 of 10 #17635aff #a7ece0ff #586eabff #6c84c6ff
+word 473 84 14 at 1 #e8e8edff #1d1d1fff "Phones"
+shape 553 26 80 44 of 10 #17635aff #a7ece0ff #586eabff #6c84c6ff
+word 594 52 14 at 1 #e8e8edff #1d1d1fff "iPhone"
+shape 553 90 89 44 of 10 #17635aff #a7ece0ff #586eabff #6c84c6ff
+word 598 116 14 at 1 #e8e8edff #1d1d1fff "Android"
+shape 139 106 64 44 of 10 #4b3587ff #dcd0ffff #586eabff #6c84c6ff
+word 171 132 14 at 1 #e8e8edff #1d1d1fff "Core"
+== mind-02-shapes
+mindmap 442 257 0
+shape 132 27 79 101 of 6 none #7d9bffff #2f62f0ff
+shape 257 64 79 64 of 6 none #2dd4bfff #0f766eff
+shape 132 100 79 28 of 6 none #a78bfaff #7c3aedff
+shape 257 128 94 5 of 6 none #fbbf24ff #b45309ff
+shape 257 128 79 69 of 6 none #fb7185ff #be123cff
+shape 132 128 79 73 of 6 none #4cc3f5ff #0369a1ff
+shape 204 105 63 46 of 23 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 234 132 14 at 1 #e8e8edff #1d1d1fff "Idea"
+shape 42 10 90 34 of 5 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 87 31 14 at 1 #e8e8edff #1d1d1fff "Square"
+shape 336 42 89 44 of 10 #17635aff #a7ece0ff #586eabff #6c84c6ff
+word 380 68 14 at 1 #e8e8edff #1d1d1fff "Rounded"
+shape 60 64 72 72 of 6 #4b3587ff #dcd0ffff #586eabff #6c84c6ff
+word 96 104 14 at 1 #e8e8edff #1d1d1fff "Circle"
+shape 327 101 104 68 of 32 #70501aff #fde3a0ff #586eabff #6c84c6ff
+word 378 137 14 at 1 #e8e8edff #1d1d1fff "Bang"
+shape 336 180 96 34 of 7 #7a2c3cff #ffccd4ff #586eabff #6c84c6ff
+word 384 201 14 at 1 #e8e8edff #1d1d1fff "Hexagon"
+shape 10 156 122 90 of 10 #1c5a78ff #bfe5fbff #586eabff #6c84c6ff
+word 71 182 14 at 1 #e8e8edff #1d1d1fff "Plain words"
+word 71 197 14 at 1 #e8e8edff #1d1d1fff "that are"
+word 71 213 14 at 1 #e8e8edff #1d1d1fff "longer than"
+word 71 228 14 at 1 #e8e8edff #1d1d1fff "the others"
+== mind-03-icons
+mindmap 612 76 0
+shape 228 38 71 0 of 6 none #7d9bffff #2f62f0ff
+shape 90 38 40 0 of 6 none #7d9bffff #2f62f0ff
+shape 355 38 71 0 of 6 none #2dd4bfff #0f766eff
+shape 498 38 40 0 of 6 none #2dd4bfff #0f766eff
+shape 299 10 56 56 of 6 #2b3348ff #d2d9edff #586eabff #6c84c6ff
+word 327 42 14 at 1 #e8e8edff #1d1d1fff "Plan"
+shape 130 16 97 44 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 179 42 14 at 1 #e8e8edff #1d1d1fff "Research"
+shape 10 16 80 44 of 10 #2f4585ff #c3d3ffff #586eabff #6c84c6ff
+word 50 42 14 at 1 #e8e8edff #1d1d1fff "Papers"
+shape 426 16 72 44 of 10 #17635aff #a7ece0ff #586eabff #6c84c6ff
+word 462 42 14 at 1 #e8e8edff #1d1d1fff "Build"
+shape 538 16 64 44 of 10 #17635aff #a7ece0ff #586eabff #6c84c6ff
+word 570 42 14 at 1 #e8e8edff #1d1d1fff "Code"
+== formula-01-min
+formula 162 22 15
+shape 2 7 12 8 of 63 #e8e8edff #1d1d1fff none
+shape 15 12 7 6 of 47 #e8e8edff #1d1d1fff none
+shape 30 9 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 49 7 15 8 of 93 #e8e8edff #1d1d1fff none
+shape 64 3 4 12 of 34 #e8e8edff #1d1d1fff none
+shape 70 7 10 8 of 63 #e8e8edff #1d1d1fff none
+shape 81 1 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 87 3 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 100 10 2 2 of 11 #e8e8edff #1d1d1fff none
+shape 109 3 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 118 2 7 6 of 47 #e8e8edff #1d1d1fff none
+shape 128 13 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 135 3 8 13 of 54 #e8e8edff #1d1d1fff none
+shape 144 3 8 13 of 33 #e8e8edff #1d1d1fff none
+shape 154 1 4 19 of 19 #e8e8edff #1d1d1fff none
+== formula-02-quad
+formula 169 45 31
+shape 2 23 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 18 24 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 41 13 11 1 of 8 #e8e8edff #1d1d1fff none
+shape 54 6 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 67 6 12 12 of 26 #e8e8edff #1d1d1fff none
+shape 86 2 15 19 of 23 #e8e8edff #1d1d1fff none
+shape 100 2 65 1 of 5 #e8e8edff #1d1d1fff none
+shape 101 6 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 109 4 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 121 13 11 1 of 8 #e8e8edff #1d1d1fff none
+shape 139 6 8 13 of 35 #e8e8edff #1d1d1fff none
+shape 148 10 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 158 10 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 94 31 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 103 36 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 39 26 126 1 of 5 #e8e8edff #1d1d1fff none
+== formula-03-sum
+formula 138 61 34
+shape 3 16 25 26 of 40 #e8e8edff #1d1d1fff none
+shape 11 5 7 6 of 47 #e8e8edff #1d1d1fff none
+shape 5 47 4 9 of 47 #e8e8edff #1d1d1fff none
+shape 10 51 9 3 of 20 #e8e8edff #1d1d1fff none
+shape 20 47 4 9 of 26 #e8e8edff #1d1d1fff none
+shape 32 21 5 13 of 47 #e8e8edff #1d1d1fff none
+shape 44 27 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 65 13 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 78 7 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 84 13 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 100 10 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 119 9 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 128 7 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 96 34 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 65 29 69 1 of 5 #e8e8edff #1d1d1fff none
+== formula-04-int
+formula 151 47 29
+shape 3 4 17 41 of 39 #e8e8edff #1d1d1fff none
+shape 21 2 12 6 of 50 #e8e8edff #1d1d1fff none
+shape 12 37 5 9 of 33 #e8e8edff #1d1d1fff none
+shape 38 21 7 8 of 37 #e8e8edff #1d1d1fff none
+shape 47 18 8 1 of 8 #e8e8edff #1d1d1fff none
+shape 56 16 6 6 of 62 #e8e8edff #1d1d1fff none
+shape 64 9 4 6 of 38 #e8e8edff #1d1d1fff none
+shape 74 16 9 13 of 53 #e8e8edff #1d1d1fff none
+shape 83 21 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 100 22 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 122 2 15 19 of 23 #e8e8edff #1d1d1fff none
+shape 136 2 11 1 of 5 #e8e8edff #1d1d1fff none
+shape 136 8 10 8 of 42 #e8e8edff #1d1d1fff none
+shape 130 29 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 120 24 27 1 of 5 #e8e8edff #1d1d1fff none
+== formula-05-matrix
+formula 107 48 28
+shape 2 15 13 13 of 53 #e8e8edff #1d1d1fff none
+shape 22 22 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 44 1 9 45 of 20 #e8e8edff #1d1d1fff none
+shape 55 9 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 84 4 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 56 31 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 83 27 9 13 of 53 #e8e8edff #1d1d1fff none
+shape 93 1 9 45 of 19 #e8e8edff #1d1d1fff none
+== formula-06-cases
+formula 200 59 34
+shape 3 21 9 17 of 47 #e8e8edff #1d1d1fff none
+shape 14 20 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 21 26 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 32 20 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 44 27 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 65 1 10 56 of 52 #e8e8edff #1d1d1fff none
+shape 78 13 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 89 6 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 122 9 4 12 of 34 #e8e8edff #1d1d1fff none
+shape 127 8 6 13 of 44 #e8e8edff #1d1d1fff none
+shape 137 13 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 154 10 11 14 of 26 #e8e8edff #1d1d1fff none
+shape 173 9 8 13 of 33 #e8e8edff #1d1d1fff none
+shape 79 43 11 1 of 8 #e8e8edff #1d1d1fff none
+shape 93 40 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 122 40 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 131 37 6 12 of 29 #e8e8edff #1d1d1fff none
+shape 138 35 10 13 of 65 #e8e8edff #1d1d1fff none
+shape 149 40 7 9 of 33 #e8e8edff #1d1d1fff none
+shape 157 40 6 8 of 51 #e8e8edff #1d1d1fff none
+shape 164 40 13 8 of 57 #e8e8edff #1d1d1fff none
+shape 178 36 4 12 of 34 #e8e8edff #1d1d1fff none
+shape 183 40 6 9 of 47 #e8e8edff #1d1d1fff none
+shape 190 40 7 9 of 33 #e8e8edff #1d1d1fff none
+== formula-07-align
+formula 113 53 31
+shape 2 9 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 18 10 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 37 4 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 49 6 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 68 9 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 18 38 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 37 32 9 13 of 53 #e8e8edff #1d1d1fff none
+shape 51 34 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 69 37 7 8 of 37 #e8e8edff #1d1d1fff none
+shape 82 34 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 101 32 9 17 of 47 #e8e8edff #1d1d1fff none
+== formula-08-greek
+formula 158 20 14
+shape 2 6 11 8 of 58 #e8e8edff #1d1d1fff none
+shape 14 1 10 17 of 48 #e8e8edff #1d1d1fff none
+shape 25 6 10 12 of 37 #e8e8edff #1d1d1fff none
+shape 36 1 8 14 of 46 #e8e8edff #1d1d1fff none
+shape 45 6 6 8 of 31 #e8e8edff #1d1d1fff none
+shape 53 1 8 13 of 37 #e8e8edff #1d1d1fff none
+shape 62 2 10 13 of 26 #e8e8edff #1d1d1fff none
+shape 73 6 10 12 of 42 #e8e8edff #1d1d1fff none
+shape 84 6 10 8 of 42 #e8e8edff #1d1d1fff none
+shape 95 6 10 8 of 30 #e8e8edff #1d1d1fff none
+shape 107 2 10 17 of 55 #e8e8edff #1d1d1fff none
+shape 118 6 11 8 of 46 #e8e8edff #1d1d1fff none
+shape 130 1 12 13 of 61 #e8e8edff #1d1d1fff none
+shape 144 2 11 13 of 43 #e8e8edff #1d1d1fff none
+== formula-09-bigO
+formula 85 22 15
+shape 2 2 13 14 of 31 #e8e8edff #1d1d1fff none
+shape 18 1 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 24 7 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 38 3 4 13 of 36 #e8e8edff #1d1d1fff none
+shape 43 7 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 53 7 8 12 of 72 #e8e8edff #1d1d1fff none
+shape 65 7 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 77 1 4 19 of 19 #e8e8edff #1d1d1fff none
+== formula-10-softmax
+formula 195 52 26
+shape 2 18 6 9 of 47 #e8e8edff #1d1d1fff none
+shape 9 18 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 19 13 6 13 of 44 #e8e8edff #1d1d1fff none
+shape 26 15 6 12 of 29 #e8e8edff #1d1d1fff none
+shape 33 18 15 8 of 93 #e8e8edff #1d1d1fff none
+shape 49 18 9 9 of 54 #e8e8edff #1d1d1fff none
+shape 58 18 9 8 of 67 #e8e8edff #1d1d1fff none
+shape 69 13 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 75 18 8 8 of 52 #e8e8edff #1d1d1fff none
+shape 85 13 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 91 21 4 9 of 47 #e8e8edff #1d1d1fff none
+shape 103 20 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 148 6 7 8 of 37 #e8e8edff #1d1d1fff none
+shape 157 1 6 6 of 52 #e8e8edff #1d1d1fff none
+shape 162 3 3 6 of 47 #e8e8edff #1d1d1fff none
+shape 125 29 18 19 of 40 #e8e8edff #1d1d1fff none
+shape 144 24 11 9 of 88 #e8e8edff #1d1d1fff none
+shape 143 40 5 11 of 49 #e8e8edff #1d1d1fff none
+shape 150 43 9 3 of 20 #e8e8edff #1d1d1fff none
+shape 161 40 4 9 of 26 #e8e8edff #1d1d1fff none
+shape 171 34 7 8 of 37 #e8e8edff #1d1d1fff none
+shape 179 31 6 6 of 52 #e8e8edff #1d1d1fff none
+shape 185 33 4 8 of 49 #e8e8edff #1d1d1fff none
+shape 124 21 67 1 of 5 #e8e8edff #1d1d1fff none
+== formula-11-attn
+formula 347 59 34
+shape 2 21 13 13 of 47 #e8e8edff #1d1d1fff none
+shape 16 23 6 12 of 29 #e8e8edff #1d1d1fff none
+shape 23 23 6 12 of 29 #e8e8edff #1d1d1fff none
+shape 30 26 7 9 of 33 #e8e8edff #1d1d1fff none
+shape 39 26 10 8 of 63 #e8e8edff #1d1d1fff none
+shape 49 23 6 12 of 29 #e8e8edff #1d1d1fff none
+shape 56 22 4 12 of 34 #e8e8edff #1d1d1fff none
+shape 61 26 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 71 26 10 8 of 63 #e8e8edff #1d1d1fff none
+shape 82 20 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 89 21 13 17 of 64 #e8e8edff #1d1d1fff none
+shape 104 32 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 111 21 16 13 of 88 #e8e8edff #1d1d1fff none
+shape 129 32 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 137 21 13 13 of 52 #e8e8edff #1d1d1fff none
+shape 152 20 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 165 27 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 184 26 6 9 of 47 #e8e8edff #1d1d1fff none
+shape 191 26 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 200 21 6 13 of 44 #e8e8edff #1d1d1fff none
+shape 206 23 6 12 of 29 #e8e8edff #1d1d1fff none
+shape 213 26 15 8 of 93 #e8e8edff #1d1d1fff none
+shape 229 26 9 9 of 54 #e8e8edff #1d1d1fff none
+shape 238 26 9 8 of 67 #e8e8edff #1d1d1fff none
+shape 255 1 10 56 of 18 #e8e8edff #1d1d1fff none
+shape 269 8 13 17 of 64 #e8e8edff #1d1d1fff none
+shape 283 9 16 13 of 88 #e8e8edff #1d1d1fff none
+shape 300 6 9 9 of 13 #e8e8edff #1d1d1fff none
+shape 274 33 15 19 of 23 #e8e8edff #1d1d1fff none
+shape 288 33 18 1 of 5 #e8e8edff #1d1d1fff none
+shape 289 35 9 13 of 53 #e8e8edff #1d1d1fff none
+shape 298 42 6 9 of 64 #e8e8edff #1d1d1fff none
+shape 268 29 43 1 of 5 #e8e8edff #1d1d1fff none
+shape 313 1 10 56 of 19 #e8e8edff #1d1d1fff none
+shape 332 21 13 13 of 52 #e8e8edff #1d1d1fff none
+== formula-12-lim
+formula 108 43 27
+shape 3 14 4 13 of 36 #e8e8edff #1d1d1fff none
+shape 8 14 4 12 of 34 #e8e8edff #1d1d1fff none
+shape 13 18 15 8 of 93 #e8e8edff #1d1d1fff none
+shape 2 32 6 6 of 62 #e8e8edff #1d1d1fff none
+shape 10 31 12 7 of 26 #e8e8edff #1d1d1fff none
+shape 22 29 5 9 of 33 #e8e8edff #1d1d1fff none
+shape 34 6 6 9 of 47 #e8e8edff #1d1d1fff none
+shape 42 1 4 12 of 34 #e8e8edff #1d1d1fff none
+shape 47 6 10 8 of 63 #e8e8edff #1d1d1fff none
+shape 60 6 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 47 31 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 34 22 37 1 of 5 #e8e8edff #1d1d1fff none
+shape 79 20 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 99 14 6 12 of 26 #e8e8edff #1d1d1fff none
+== formula-13-vec
+formula 151 25 19
+shape 2 7 13 13 of 69 #e8e8edff #1d1d1fff none
+shape 7 1 8 4 of 24 #e8e8edff #1d1d1fff none
+shape 22 13 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 41 11 16 8 of 72 #e8e8edff #1d1d1fff none
+shape 58 11 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 59 6 8 4 of 24 #e8e8edff #1d1d1fff none
+shape 69 17 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 95 11 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 97 7 5 3 of 17 #e8e8edff #1d1d1fff none
+shape 106 17 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 118 11 9 12 of 65 #e8e8edff #1d1d1fff none
+shape 120 7 7 1 of 6 #e8e8edff #1d1d1fff none
+shape 129 17 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 141 11 8 8 of 52 #e8e8edff #1d1d1fff none
+shape 145 7 2 2 of 10 #e8e8edff #1d1d1fff none
+== formula-14-sets
+formula 217 22 15
+shape 1 3 10 13 of 26 #e8e8edff #1d1d1fff none
+shape 12 7 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 29 5 9 11 of 33 #e8e8edff #1d1d1fff none
+shape 46 3 13 13 of 131 #e8e8edff #1d1d1fff none
+shape 60 13 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 73 3 8 13 of 20 #e8e8edff #1d1d1fff none
+shape 82 7 9 12 of 65 #e8e8edff #1d1d1fff none
+shape 98 7 2 8 of 22 #e8e8edff #1d1d1fff none
+shape 108 7 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 125 5 11 11 of 18 #e8e8edff #1d1d1fff none
+shape 143 7 9 12 of 65 #e8e8edff #1d1d1fff none
+shape 158 4 10 12 of 25 #e8e8edff #1d1d1fff none
+shape 174 7 9 12 of 65 #e8e8edff #1d1d1fff none
+shape 190 5 9 11 of 33 #e8e8edff #1d1d1fff none
+shape 191 1 7 19 of 12 #e8e8edff #1d1d1fff none
+shape 207 1 8 16 of 62 #e8e8edff #1d1d1fff none
+== formula-15-chem
+formula 168 19 14
+shape 2 2 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 14 2 13 13 of 60 #e8e8edff #1d1d1fff none
+shape 29 8 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 41 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 59 1 12 14 of 30 #e8e8edff #1d1d1fff none
+shape 73 8 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 85 5 27 10 of 327 #e8e8edff #1d1d1fff none
+shape 119 2 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 131 2 13 13 of 60 #e8e8edff #1d1d1fff none
+shape 145 8 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 153 1 12 14 of 30 #e8e8edff #1d1d1fff none
+== formula-16-color
+formula 46 17 12
+shape 2 4 9 8 of 62 #ff0000ff #ff0000ff none
+shape 17 2 12 12 of 19 #ff0000ff #ff0000ff none
+shape 35 4 9 12 of 65 #6868f7ff #0000ffff none
+== formula-17-turkish
+formula 197 41 27
+shape 2 14 10 13 of 65 #e8e8edff #1d1d1fff none
+shape 12 19 4 8 of 24 #e8e8edff #1d1d1fff none
+shape 18 19 7 8 of 37 #e8e8edff #1d1d1fff none
+shape 32 20 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 57 6 9 12 of 49 #e8e8edff #1d1d1fff none
+shape 67 6 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 76 2 4 13 of 36 #e8e8edff #1d1d1fff none
+shape 53 31 6 9 of 47 #e8e8edff #1d1d1fff none
+shape 60 32 10 8 of 45 #e8e8edff #1d1d1fff none
+shape 62 27 6 2 of 22 #e8e8edff #1d1d1fff none
+shape 70 32 6 8 of 51 #e8e8edff #1d1d1fff none
+shape 78 31 7 9 of 33 #e8e8edff #1d1d1fff none
+shape 52 22 33 1 of 5 #e8e8edff #1d1d1fff none
+shape 110 19 4 8 of 24 #e8e8edff #1d1d1fff none
+shape 115 19 8 12 of 72 #e8e8edff #1d1d1fff none
+shape 116 14 6 3 of 21 #e8e8edff #1d1d1fff none
+shape 125 19 6 9 of 47 #e8e8edff #1d1d1fff none
+shape 126 27 5 4 of 20 #e8e8edff #1d1d1fff none
+shape 132 19 7 9 of 32 #e8e8edff #1d1d1fff none
+shape 134 27 5 4 of 20 #e8e8edff #1d1d1fff none
+shape 140 19 8 9 of 26 #e8e8edff #1d1d1fff none
+shape 141 15 6 2 of 22 #e8e8edff #1d1d1fff none
+shape 149 19 10 8 of 45 #e8e8edff #1d1d1fff none
+shape 151 15 6 2 of 22 #e8e8edff #1d1d1fff none
+shape 164 14 6 13 of 30 #e8e8edff #1d1d1fff none
+shape 166 10 2 2 of 10 #e8e8edff #1d1d1fff none
+shape 172 14 13 14 of 59 #e8e8edff #1d1d1fff none
+shape 175 9 6 3 of 21 #e8e8edff #1d1d1fff none
+shape 186 14 8 14 of 53 #e8e8edff #1d1d1fff none
+shape 189 27 5 4 of 20 #e8e8edff #1d1d1fff none
+== formula-18-binom
+formula 150 48 28
+shape 5 1 9 45 of 20 #e8e8edff #1d1d1fff none
+shape 16 8 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 17 28 8 13 of 64 #e8e8edff #1d1d1fff none
+shape 27 1 9 45 of 19 #e8e8edff #1d1d1fff none
+shape 46 22 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 99 8 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 111 3 2 13 of 22 #e8e8edff #1d1d1fff none
+shape 68 28 8 13 of 64 #e8e8edff #1d1d1fff none
+shape 79 28 2 13 of 22 #e8e8edff #1d1d1fff none
+shape 84 27 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 90 33 10 8 of 47 #e8e8edff #1d1d1fff none
+shape 107 36 11 1 of 8 #e8e8edff #1d1d1fff none
+shape 125 28 8 13 of 64 #e8e8edff #1d1d1fff none
+shape 135 27 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 143 28 2 13 of 22 #e8e8edff #1d1d1fff none
+shape 67 23 79 1 of 5 #e8e8edff #1d1d1fff none
+== formula-19-over
+formula 219 68 39
+shape 2 25 13 13 of 53 #e8e8edff #1d1d1fff none
+shape 16 26 13 13 of 67 #e8e8edff #1d1d1fff none
+shape 1 23 29 1 of 5 #e8e8edff #1d1d1fff none
+shape 37 26 12 12 of 13 #e8e8edff #1d1d1fff none
+shape 56 25 13 14 of 46 #e8e8edff #1d1d1fff none
+shape 71 26 14 13 of 54 #e8e8edff #1d1d1fff none
+shape 55 41 31 1 of 5 #e8e8edff #1d1d1fff none
+shape 87 36 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 95 30 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 109 28 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 128 26 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 140 28 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 158 30 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 94 14 71 10 of 441 #e8e8edff #1d1d1fff none
+shape 127 1 5 9 of 54 #e8e8edff #1d1d1fff none
+shape 167 36 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 175 30 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 190 28 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 208 30 9 12 of 65 #e8e8edff #1d1d1fff none
+shape 174 44 43 10 of 443 #e8e8edff #1d1d1fff none
+shape 193 58 5 9 of 38 #e8e8edff #1d1d1fff none
+== formula-20-maxwell
+formula 128 41 27
+shape 2 14 14 13 of 18 #e8e8edff #1d1d1fff none
+shape 24 18 9 9 of 34 #e8e8edff #1d1d1fff none
+shape 40 14 13 13 of 44 #e8e8edff #1d1d1fff none
+shape 60 20 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 80 22 11 1 of 8 #e8e8edff #1d1d1fff none
+shape 99 1 10 14 of 47 #e8e8edff #1d1d1fff none
+shape 110 2 13 13 of 40 #e8e8edff #1d1d1fff none
+shape 104 26 10 14 of 47 #e8e8edff #1d1d1fff none
+shape 114 28 6 12 of 45 #e8e8edff #1d1d1fff none
+shape 98 22 26 1 of 5 #e8e8edff #1d1d1fff none
+== formula-21-nested
+formula 84 100 31
+shape 40 5 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 5 46 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 18 48 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 57 32 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 40 74 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 53 75 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 75 60 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 73 91 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 72 81 11 1 of 5 #e8e8edff #1d1d1fff none
+shape 38 54 45 1 of 5 #e8e8edff #1d1d1fff none
+shape 4 26 79 1 of 5 #e8e8edff #1d1d1fff none
+== formula-22-prob
+formula 225 47 28
+shape 2 15 13 13 of 62 #e8e8edff #1d1d1fff none
+shape 18 14 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 24 15 13 13 of 53 #e8e8edff #1d1d1fff none
+shape 45 14 1 19 of 9 #e8e8edff #1d1d1fff none
+shape 53 15 13 13 of 67 #e8e8edff #1d1d1fff none
+shape 69 14 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 81 21 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 103 3 13 13 of 62 #e8e8edff #1d1d1fff none
+shape 118 1 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 125 3 13 13 of 67 #e8e8edff #1d1d1fff none
+shape 146 1 1 19 of 9 #e8e8edff #1d1d1fff none
+shape 155 2 13 13 of 53 #e8e8edff #1d1d1fff none
+shape 169 1 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 179 3 13 13 of 62 #e8e8edff #1d1d1fff none
+shape 195 1 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 201 2 13 13 of 53 #e8e8edff #1d1d1fff none
+shape 216 1 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 141 28 13 13 of 62 #e8e8edff #1d1d1fff none
+shape 156 27 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 162 28 13 13 of 67 #e8e8edff #1d1d1fff none
+shape 178 27 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 102 23 120 1 of 5 #e8e8edff #1d1d1fff none
+== formula-23-norm
+formula 131 60 29
+shape 4 15 4 19 of 25 #e8e8edff #1d1d1fff none
+shape 11 21 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 24 15 4 19 of 25 #e8e8edff #1d1d1fff none
+shape 31 26 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 44 22 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 65 2 17 56 of 20 #e8e8edff #1d1d1fff none
+shape 82 2 48 1 of 5 #e8e8edff #1d1d1fff none
+shape 83 11 25 26 of 40 #e8e8edff #1d1d1fff none
+shape 93 42 4 9 of 47 #e8e8edff #1d1d1fff none
+shape 112 21 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 123 14 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 123 26 4 9 of 47 #e8e8edff #1d1d1fff none
+== formula-24-tag
+formula 136 24 18
+shape 2 5 14 13 of 73 #e8e8edff #1d1d1fff none
+shape 23 11 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 42 9 16 8 of 72 #e8e8edff #1d1d1fff none
+shape 58 9 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 66 1 5 9 of 38 #e8e8edff #1d1d1fff none
+shape 112 4 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 119 5 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 128 4 4 19 of 19 #e8e8edff #1d1d1fff none
+== formula-25-gather
+formula 90 53 31
+shape 2 9 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 18 10 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 37 4 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 66 3 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 73 5 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 82 3 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 2 37 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 16 38 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 35 32 9 13 of 53 #e8e8edff #1d1d1fff none
+shape 66 31 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 73 33 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 82 31 4 19 of 19 #e8e8edff #1d1d1fff none
+== formula-26-align
+formula 92 53 31
+shape 2 9 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 18 10 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 37 4 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 68 3 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 75 5 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 84 3 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 4 37 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 18 38 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 37 32 9 13 of 53 #e8e8edff #1d1d1fff none
+shape 68 31 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 75 33 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 84 31 4 19 of 19 #e8e8edff #1d1d1fff none
+== formula-27-dcases
+formula 77 51 32
+shape 6 5 5 45 of 10 #e8e8edff #1d1d1fff none
+shape 13 9 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 40 9 8 13 of 33 #e8e8edff #1d1d1fff none
+shape 12 31 8 13 of 33 #e8e8edff #1d1d1fff none
+shape 41 31 6 12 of 26 #e8e8edff #1d1d1fff none
+shape 49 5 5 45 of 10 #e8e8edff #1d1d1fff none
+shape 59 6 8 1 of 8 #e8e8edff #1d1d1fff none
+shape 70 1 4 9 of 26 #e8e8edff #1d1d1fff none
+== formula-28-big
+formula 88 59 34
+shape 6 1 10 56 of 18 #e8e8edff #1d1d1fff none
+shape 21 7 5 45 of 10 #e8e8edff #1d1d1fff none
+shape 28 13 8 34 of 53 #e8e8edff #1d1d1fff none
+shape 39 26 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 51 13 8 34 of 48 #e8e8edff #1d1d1fff none
+shape 62 7 5 45 of 10 #e8e8edff #1d1d1fff none
+shape 72 1 10 56 of 19 #e8e8edff #1d1d1fff none
+== formula-29-frak
+formula 86 19 14
+shape 2 1 12 14 of 47 #e8e8edff #1d1d1fff none
+shape 18 6 8 13 of 35 #e8e8edff #1d1d1fff none
+shape 31 2 11 13 of 12 #e8e8edff #1d1d1fff none
+shape 47 6 7 8 of 31 #e8e8edff #1d1d1fff none
+shape 56 6 8 8 of 25 #e8e8edff #1d1d1fff none
+shape 66 3 9 11 of 40 #e8e8edff #1d1d1fff none
+shape 76 6 8 8 of 36 #e8e8edff #1d1d1fff none
+== formula-30-box
+formula 87 32 24
+shape 1 1 84 1 of 5 #e8e8edff #1d1d1fff none
+shape 1 30 84 1 of 5 #e8e8edff #1d1d1fff none
+shape 1 1 1 29 of 5 #e8e8edff #1d1d1fff none
+shape 85 1 1 29 of 5 #e8e8edff #1d1d1fff none
+shape 8 11 14 13 of 73 #e8e8edff #1d1d1fff none
+shape 29 17 12 4 of 20 #e8e8edff #1d1d1fff none
+shape 48 16 16 8 of 72 #e8e8edff #1d1d1fff none
+shape 64 16 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 73 8 5 9 of 38 #e8e8edff #1d1d1fff none
+== formula-31-cancel
+formula 76 30 25
+shape 1 13 11 15 of 2 none #e8e8edff #1d1d1fff
+shape 2 16 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 13 14 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 32 15 27 10 of 327 #e8e8edff #1d1d1fff none
+shape 42 1 6 12 of 47 #e8e8edff #1d1d1fff none
+shape 65 16 9 12 of 65 #e8e8edff #1d1d1fff none
+== formula-32-units
+formula 122 22 15
+shape 2 3 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 14 3 9 13 of 74 #e8e8edff #1d1d1fff none
+shape 24 7 15 8 of 93 #e8e8edff #1d1d1fff none
+shape 40 1 7 19 of 12 #e8e8edff #1d1d1fff none
+shape 49 3 10 13 of 65 #e8e8edff #1d1d1fff none
+shape 64 3 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 74 3 8 13 of 33 #e8e8edff #1d1d1fff none
+shape 83 1 13 15 of 73 #e8e8edff #1d1d1fff none
+shape 103 1 7 15 of 78 #e8e8edff #1d1d1fff none
+shape 113 3 7 13 of 44 #e8e8edff #1d1d1fff none
+== formula-33-prime
+formula 129 23 16
+shape 3 3 9 17 of 47 #e8e8edff #1d1d1fff none
+shape 13 1 3 7 of 12 #e8e8edff #1d1d1fff none
+shape 19 2 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 25 8 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 36 2 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 44 14 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 56 3 9 17 of 47 #e8e8edff #1d1d1fff none
+shape 67 1 3 7 of 12 #e8e8edff #1d1d1fff none
+shape 70 1 3 7 of 12 #e8e8edff #1d1d1fff none
+shape 76 2 4 19 of 17 #e8e8edff #1d1d1fff none
+shape 82 8 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 93 2 4 19 of 19 #e8e8edff #1d1d1fff none
+shape 101 14 2 6 of 18 #e8e8edff #1d1d1fff none
+shape 113 8 9 8 of 62 #e8e8edff #1d1d1fff none
+shape 123 1 3 7 of 12 #e8e8edff #1d1d1fff none
+== formula-34-array
+formula 60 48 28
+shape 1 23 57 1 of 5 #e8e8edff #1d1d1fff none
+shape 30 1 1 45 of 5 #e8e8edff #1d1d1fff none
+shape 11 9 9 8 of 46 #e8e8edff #1d1d1fff none
+shape 41 4 7 13 of 44 #e8e8edff #1d1d1fff none
+shape 12 31 7 8 of 33 #e8e8edff #1d1d1fff none
+shape 40 27 9 13 of 53 #e8e8edff #1d1d1fff none
+== formula-x1-bad
+no formula
+== formula-x2-unknown
+no formula
+== formula-x3-empty
+no formula
+== formula-x4-html
+formula 12 14 10
+shape 2 1 8 8 of 52 #6868f7ff #0000ffff none
+shape 1 11 9 1 of 5 #6868f7ff #0000ffff none
+== formula-x5-incl
+no formula
+== formula-x6-input
+no formula
+== formula-x7-def
+no formula
+== formula-x8-newcmd
+formula 237 17 13
+shape 2 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 16 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 34 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 48 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 67 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 80 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 99 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 112 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 131 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 144 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 163 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 176 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 195 1 7 12 of 38 #e8e8edff #1d1d1fff none
+shape 208 3 12 12 of 19 #e8e8edff #1d1d1fff none
+shape 227 1 7 12 of 38 #e8e8edff #1d1d1fff none
