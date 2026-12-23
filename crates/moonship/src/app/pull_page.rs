@@ -154,8 +154,6 @@ pub enum Outcome {
     /// button.
     More(Rect),
     People(Rect),
-    /// The Issues page on the issue its workspace works on.
-    Issue(u64),
     /// A menu under a button (0.31): each item its title, whether it is
     /// ticked, and the word `pick` takes; None is a rule.
     Menu(Rect, Vec<Option<(String, bool, String)>>),
@@ -286,9 +284,6 @@ pub struct PullPage {
     alarm: Option<Instant>,
     /// Who the words of Fix and Answer go to; none where no agent runs.
     pub agent: Option<String>,
-    /// The issue its workspace works on, as the workspace's name or branch
-    /// says (0.29, `projects::issues::of_workspace`).
-    pub issue: Option<u64>,
     wraps: RefCell<HashMap<(String, i32), Vec<String>>>,
     /// Whether the window's keys go to it: its field shows a caret then.
     keys: Cell<bool>,
@@ -494,6 +489,14 @@ fn log_runs(line: &str) -> Vec<(&str, bool)> {
     runs
 }
 
+/// The issue it closes once it is merged, by the first line of its
+/// description that says so, and that issue's address.
+fn closes(page: &Page) -> Option<(u64, String)> {
+    let number = page.body.lines().find_map(super::pull_request::closes)?;
+    let (repository, _) = page.url.rsplit_once("/pull/")?;
+    Some((number, format!("{repository}/issues/{number}")))
+}
+
 /// The order checks are read in: what failed first, what is left last.
 fn rank(state: &str) -> u8 {
     match state {
@@ -563,7 +566,6 @@ impl PullPage {
             says: None,
             alarm: None,
             agent: None,
-            issue: None,
             wraps: RefCell::default(),
             keys: Cell::new(true),
             editing: None,
@@ -1488,8 +1490,7 @@ impl PullPage {
         };
         let live = matches!(page.state, "open" | "draft");
         let mut items = vec![item("Copy Link", "copy-link"), item("Open on GitHub", "site"), item("Refresh", "refresh")];
-        // The issue its workspace works on, on the Issues page.
-        if let Some(number) = self.issue {
+        if let Some((number, _)) = closes(page) {
             items.push(Some((format!("Open Issue #{number}"), "issue")));
         }
         items.push(None);
@@ -1586,7 +1587,7 @@ impl PullPage {
                 self.says = Some(("Copied its link.".into(), false));
             }
             "site" => return Outcome::Url(page.url),
-            "issue" => return self.issue.map_or(Outcome::Stay, Outcome::Issue),
+            "issue" => return closes(&page).map_or(Outcome::Stay, |(_, url)| Outcome::Url(url)),
             "fix" => self.ask(view, vec!["checks".into()]),
             "conflicts" => self.ask(view, vec!["conflicts".into()]),
             "unqueue" => self.act(view, Spot::Dequeue, act(&["unqueue"])),
@@ -2661,6 +2662,20 @@ mod tests {
         let line = "a FAILED b FAILED";
         assert_eq!(log_runs(line).into_iter().map(|(words, _)| words).collect::<String>(), line);
         assert_eq!([duration(48), duration(65), duration(134), duration(3720), duration(0)], ["48s", "1m 05s", "2m 14s", "1h 02m", ""]);
+    }
+
+    /// The issue is the one the pull request's own words close, in its own
+    /// repository; one only spoken of is none.
+    #[test]
+    fn a_pull_request_closes_the_issue_its_own_line_names() {
+        let closed = |body: &str| closes(&Page { url: "https://github.com/team/Orbit/pull/128".into(), body: body.into(), ..Page::default() });
+        let at = |number: u64| Some((number, format!("https://github.com/team/Orbit/issues/{number}")));
+        assert_eq!(closed("Draws what changed.\n\nCloses #41"), at(41));
+        assert_eq!(closed("Fixes #7.\r\nCloses #41"), at(7));
+        for none in ["", "Draws what #41 asks for.", "Closes the door", "Closes #", "Closes #0", "See #41"] {
+            assert_eq!(closed(none), None, "{none}");
+        }
+        assert_eq!(closes(&Page { body: "Closes #41".into(), ..Page::default() }), None);
     }
 
     /// A review's card put away keeps what is in it for the next open, also

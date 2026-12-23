@@ -1369,6 +1369,29 @@ fn talked_about(host: &Client, comments: &[(&str, &str, &str)]) -> App {
     app
 }
 
+/// The page's "…" offers the issue the pull request closes, by the line of
+/// its own words that says so, and opens it on GitHub with the page left as
+/// it is. One that closes none offers none.
+#[test]
+fn the_issue_a_pull_request_closes_opens_on_github_and_the_page_stays() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr more");
+    let menu = app.menu();
+    assert!(menu.iter().any(|item| item == "Open on GitHub") && !menu.iter().any(|item| item.starts_with("Open Issue")), "{menu:?}");
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    let said = page.replacen(r#""body":"""#, r#""body":"Draws what changed.\n\nCloses #41""#, 1);
+    assert_ne!(said, page);
+    std::fs::write(host.0.join("page"), said).unwrap();
+    app.choose("Refresh");
+    see(&mut app, "Draws what changed.");
+    app.click("pr more");
+    assert!(app.menu().iter().any(|item| item == "Open Issue #41"), "{}", app.scene());
+    app.choose("Open Issue #41");
+    until(|| app.ask("links").trim() == "ok https://github.com/team/Orbit/issues/41");
+    assert!(app.scene().contains("\npr more "), "{}", app.scene());
+}
+
 /// Presses the page's button with these words, once it is there.
 #[track_caller]
 fn press_words(app: &mut App, words: &str) {

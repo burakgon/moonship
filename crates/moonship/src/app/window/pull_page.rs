@@ -45,7 +45,7 @@ impl Viewer {
         // The page kept of it, with what is written there: another pull
         // request in the same workspace has its own.
         let kept = |page: &PullPage| page.id == id && page.connection.same(&self.connection) && (page.number == number || page.number == 0);
-        let mut page = match self.pull_pages.iter().position(kept) {
+        let page = match self.pull_pages.iter().position(kept) {
             Some(at) => {
                 let mut page = self.pull_pages.remove(at);
                 page.again(view, number);
@@ -53,9 +53,6 @@ impl Viewer {
             }
             None => PullPage::open(view, self.connection.clone(), id, number, url),
         };
-        // Beside its branch, the issue it works on.
-        let workspace = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == page.id));
-        page.issue = workspace.and_then(|ws| crate::projects::issues::of_workspace(&ws.name, &ws.branch));
         // A tab of its workspace, which comes in front (0.31).
         let (page_id, number) = (page.id.clone(), page.number);
         self.pull_pages.insert(0, page);
@@ -333,10 +330,6 @@ impl Viewer {
                     }
                 }
                 self.offer_at(view, menu, Some(under));
-            }
-            Pulled::Issue(number) => {
-                self.close_pull_page(view);
-                self.open_issue(view, String::new(), number);
             }
             Pulled::Notes(press) => self.pull_notes_press(view, &id, press),
             Pulled::Offers(name, offers) => self.pressed_menu(view, &name, offers, |offer| match offer {

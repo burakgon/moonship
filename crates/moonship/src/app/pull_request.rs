@@ -1222,6 +1222,17 @@ fn is_close_line(line: &str) -> bool {
     line.trim().strip_prefix("Closes #").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The issue a line of a description closes as GitHub reads it: "Closes
+/// #41", or "Fixes #41" and the like from another hand.
+pub fn closes(line: &str) -> Option<u64> {
+    let (word, rest) = line.trim().split_once(" #")?;
+    let word = word.trim_end_matches(':').to_ascii_lowercase();
+    if !matches!(word.as_str(), "close" | "closes" | "closed" | "fix" | "fixes" | "fixed" | "resolve" | "resolves" | "resolved") {
+        return None;
+    }
+    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok().filter(|number| *number > 0)
+}
+
 const OLDER: &str = "Update Moonship on that computer to choose reviewers, labels and an issue here.";
 
 /// The card's name, in its head.
