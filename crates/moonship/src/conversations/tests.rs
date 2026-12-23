@@ -258,6 +258,72 @@ fn antigravity_offers_each_conversation_a_person_typed_in() {
     assert_eq!(command("antigravity", ONE), Some(vec!["agy".into(), "--conversation".into(), ONE.into()]));
 }
 
+/// OpenCode's names for conversations.
+const SES: [&str; 7] = [
+    "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1",
+    "ses_4f2a9c1e7b3cAbKq2LmN8pQrS2",
+    "ses_4f2a9c1e7b3bXyKq2LmN8pQrS3",
+    "ses_4f2a9c1e7b3aZzKq2LmN8pQrS4",
+    "ses_4f2a9c1e7b39QqKq2LmN8pQrS5",
+    "ses_4f2a9c1e7b38WwKq2LmN8pQrS6",
+    "ses_4f2a9c1e7b37EeKq2LmN8pQrS7",
+];
+
+/// OpenCode's conversations as they are told, the newest first.
+fn opencode(data: &Path) -> Vec<(String, String, String, u64)> {
+    (agent("opencode").read)(data, &mut Memo::default(), None).into_iter().map(|c| (c.id, c.title, c.folder, c.used)).collect()
+}
+
+#[test]
+fn opencode_offers_what_its_first_layout_and_its_second_keep() {
+    use crate::opencode_made::{self as made, FIRST, PARTS, SECOND};
+    let home = Home::new("opencode");
+    let (orbit, atlas) = (home.folder("Orbit"), home.folder("It's atlas ş"));
+    let told = |id: &str, title: &str, folder: &str, used: u64| (id.to_owned(), title.to_owned(), folder.to_owned(), used);
+    let data = home.0.join("one/opencode");
+    // OpenCode 1: not a sub-agent's, nor one put away; one it has not named
+    // is called by the first words of the person.
+    made::run(&data, &[
+        FIRST.to_owned(),
+        made::first(SES[0], &orbit, "Why does the queue stall?", 5_000, &[(true, "Why?"), (false, "It waits.")]),
+        made::first(SES[1], &atlas, "Çiz ve \"boya\"", 7_000, &[(true, "Çiz")]),
+        made::first(SES[2], &orbit, "A sub-agent's", 8_000, &[(true, "Look")]),
+        made::first(SES[3], &orbit, "Put away", 9_000, &[(true, "Old")]),
+        made::first(SES[4], &orbit, "New session - 2026-12-17T10:00:00.000Z", 6_000, &[(true, "Draw the picker\nwith a field")]),
+        format!("UPDATE session SET parent_id = '{}' WHERE id = '{}'; UPDATE session SET time_archived = 1 WHERE id = '{}';", SES[0], SES[2], SES[3]),
+    ].concat());
+    let one = [told(SES[1], "Çiz ve \"boya\"", &atlas, 7_000), told(SES[4], "Draw the picker", &orbit, 6_000), told(SES[0], "Why does the queue stall?", &orbit, 5_000)];
+    assert_eq!(opencode(&data), one);
+    // OpenCode 2 took them over at 10 000 and left the old rows: what it
+    // renamed, deleted and put away since is told as it has it, and what an
+    // OpenCode 1 began since is there too.
+    let since = [
+        SECOND.to_owned(),
+        PARTS.to_owned(),
+        made::second(SES[0], &orbit, Some("The queue, found"), 12_000, &[(true, "Why?"), (false, "It waits.")], false),
+        made::second(SES[4], &orbit, Some("New session - 2026-12-17T10:00:00.000Z"), 6_000, &[(true, "Draw the picker\nwith a field")], false),
+        made::second(SES[5], &atlas, None, 13_000, &[(true, "  \nKuyruğu say"), (false, "Üç.")], true),
+        made::moved(10_000),
+        made::first(SES[6], &orbit, "Begun with the first again", 11_000, &[(true, "Again")]),
+    ].concat();
+    made::run(&data, &since);
+    let two = [
+        told(SES[5], "Kuyruğu say", &atlas, 13_000),
+        told(SES[0], "The queue, found", &orbit, 12_000),
+        told(SES[6], "Begun with the first again", &orbit, 11_000),
+        told(SES[4], "Draw the picker", &orbit, 6_000),
+    ];
+    assert_eq!(opencode(&data), two);
+    // Each is found by its id alone, but one that is gone.
+    let found = |id: &str| find_in(agent("opencode"), &data, "", id).map(|c| c.title);
+    assert_eq!((found(SES[0]).as_deref(), found(SES[1]), found(SES[6]).as_deref()), (Some("The queue, found"), None, Some("Begun with the first again")));
+    // An OpenCode 2 that found nothing there has its own tables alone, and
+    // before it had one for the parts of an answer, not that either.
+    let data = home.0.join("two/opencode");
+    made::run(&data, &[SECOND.to_owned(), made::second(SES[0], &orbit, Some("A new one"), 1_000, &[(true, "New")], false)].concat());
+    assert_eq!(opencode(&data), [told(SES[0], "A new one", &orbit, 1_000)]);
+}
+
 /// A program that holds `path` open, called `name`, until it is dropped.
 struct Holder(Child);
 

@@ -64,6 +64,9 @@ mod wire;
 #[cfg(test)]
 #[path = "../tests/harness/started.rs"]
 mod started;
+#[cfg(test)]
+#[path = "../tests/harness/opencode.rs"]
+mod opencode_made;
 
 use std::process::ExitCode;
 use wire::{Reply, Request};
