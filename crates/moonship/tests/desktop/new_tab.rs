@@ -83,7 +83,7 @@ fn column(app: &mut App, name: &str) -> Vec<String> {
 
 /// Waits for a column to say so.
 #[track_caller]
-fn column_is(app: &mut App, name: &str, wanted: &[&str]) {
+pub(super) fn column_is(app: &mut App, name: &str, wanted: &[&str]) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while column(app, name) != wanted {
         assert!(std::time::Instant::now() < deadline, "{name} {:?}, not {wanted:?}: {}", column(app, name), app.scene());
@@ -93,7 +93,7 @@ fn column_is(app: &mut App, name: &str, wanted: &[&str]) {
 
 /// Presses a value of the model or effort column.
 #[track_caller]
-fn press_value(app: &mut App, name: &str, value: &str) {
+pub(super) fn press_value(app: &mut App, name: &str, value: &str) {
     let start = format!("picker-{name} ");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     let found = loop {
@@ -111,7 +111,7 @@ fn press_value(app: &mut App, name: &str, value: &str) {
 
 /// Widens the picker on the row of that name, as a right press does.
 #[track_caller]
-fn widen_on(app: &mut App, name: &str) {
+pub(super) fn widen_on(app: &mut App, name: &str) {
     // The card takes no press just as its rows move, and they stand
     // elsewhere after it: again then.
     let mut at = at_of(app, name);

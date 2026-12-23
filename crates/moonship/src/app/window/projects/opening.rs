@@ -439,6 +439,7 @@ impl Viewer {
         #[cfg(target_os = "linux")]
         view.cancel_paste();
         self.project_actions.opening = None;
+        self.fall_refused();
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
     }
@@ -684,7 +685,7 @@ impl Viewer {
                         bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
-                    self.fall_opened(id);
+                    self.fall_opened(&job.route, id);
                     self.leave_document();
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.

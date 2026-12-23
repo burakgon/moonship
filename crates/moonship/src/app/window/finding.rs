@@ -283,9 +283,13 @@ impl Viewer {
             Goal::Agent(agent, chat) => self.open_agent_as(view, agent, Some(chat)),
             Goal::Profile(id, chat) => {
                 let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()?.iter().find(|profile| profile.id == id).cloned());
-                // One that is gone is never another.
+                // One that is gone is never another; one whose plan is used
+                // up starts its fallback, and says so, as from "+".
                 match profile {
-                    Some(profile) => self.open_profile_in(view, None, &profile, chat, (&profile.model, &profile.effort)),
+                    Some(profile) => {
+                        let profile = self.goes_to(&self.connection.clone(), profile);
+                        self.open_profile_in(view, None, &profile, chat, (&profile.model, &profile.effort));
+                    }
                     None => self.opening_failed(view, &gone(&id)),
                 }
             }

@@ -21,7 +21,7 @@ pub(super) struct Carry {
     pending: Option<(String, Instant)>,
     /// Said of each Terminal a start opened in a fallback's place, until
     /// it is put away.
-    said: Vec<(u32, String)>,
+    said: Vec<Said>,
     /// Its close button, where it was drawn last.
     close: std::cell::Cell<Option<Rect>>,
     /// Why a computer did not keep what a project always starts with,
@@ -29,32 +29,57 @@ pub(super) struct Carry {
     refused: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
+/// What is said of the Terminal `id` of a computer, by that one's name,
+/// and whether it listed it since: its number comes before a list has it.
+struct Said {
+    computer: String,
+    id: u32,
+    words: String,
+    listed: bool,
+}
+
+impl Said {
+    fn of(&self, connection: &Connection, id: u32) -> bool {
+        self.id == id && self.computer == connection.name()
+    }
+}
 
 impl Viewer {
-    /// The start of `start.profile` on `connection`, or, where that one's
-    /// plan is used up, of its fallback as it is set up, which the start
-    /// says once its Terminal is there.
-    pub(super) fn fall_back(&mut self, connection: &Connection, start: Start) -> Start {
+    /// The profile a start of `from` on `connection` goes to: that one, or,
+    /// where its plan is used up, its fallback, which the start says once
+    /// its Terminal is there.
+    pub(super) fn goes_to(&mut self, connection: &Connection, from: Profile) -> Profile {
         let profiles = self.listed_profiles(connection);
-        let Some((fall, to)) = self.fall_of(connection, &profiles, &start.profile) else { return start };
-        let chat = start.argv.first().is_some_and(|word| word.starts_with("chat:"));
+        let Some((fall, to)) = self.fall_of(connection, &profiles, &from.id) else { return from };
         self.carry.pending = Some((fall.words(&profiles, new_tab::now()), Instant::now()));
-        Start { profile: to.id.clone(), title: to.title.clone(), argv: new_tab::start_words(&to, chat, &to.model, &to.effort) }
+        to
     }
 
-    /// The same for the order of the new-work page: what it starts is the
-    /// fallback, with the model and effort it chose where that is of the
-    /// same agent, else as the fallback is set up.
+    /// The same for a start of the picker's: the fallback has the model and
+    /// effort chosen for the start where it is of the same agent, else it
+    /// starts as it is set up.
+    pub(super) fn fall_back(&mut self, connection: &Connection, start: Start) -> Start {
+        let Some(from) = self.listed_profiles(connection).into_iter().find(|profile| profile.id == start.profile) else { return start };
+        let agent = from.agent;
+        let to = self.goes_to(connection, from);
+        if to.id == start.profile {
+            return start;
+        }
+        let chat = start.argv.first().is_some_and(|word| word.starts_with("chat:"));
+        let (model, effort) = if to.agent == agent { start.choice(&to) } else { (to.model.clone(), to.effort.clone()) };
+        Start { argv: new_tab::start_words(&to, chat, &model, &effort), profile: to.id, title: to.title }
+    }
+
+    /// The same for the order of the new-work page.
     pub(super) fn fall_back_order(&mut self, connection: &Connection, profile: Option<Profile>, order: &mut crate::app::new_workspace::Order) -> Option<Profile> {
         let from = profile?;
-        let profiles = self.listed_profiles(connection);
-        let Some((fall, to)) = self.fall_of(connection, &profiles, &from.id) else { return Some(from) };
+        let agent = from.agent;
+        let to = self.goes_to(connection, from);
         order.profile.clone_from(&to.id);
-        if to.agent != from.agent {
+        if to.agent != agent {
             order.choice = Default::default();
             order.default = false;
         }
-        self.carry.pending = Some((fall.words(&profiles, new_tab::now()), Instant::now()));
         Some(to)
     }
 
@@ -123,13 +148,18 @@ impl Viewer {
 
     /// A Terminal the window asked for is there: what its start had to
     /// say of a fall is said over it from now.
-    pub(super) fn fall_opened(&mut self, id: u32) {
+    pub(super) fn fall_opened(&mut self, connection: &Connection, id: u32) {
         if let Some((words, since)) = self.carry.pending.take()
             && since.elapsed() < WAIT
         {
-            self.carry.said.retain(|(known, _)| *known != id);
-            self.carry.said.push((id, words));
+            self.carry.said.retain(|said| !said.of(connection, id));
+            self.carry.said.push(Said { computer: connection.name().to_owned(), id, words, listed: false });
         }
+    }
+
+    /// The start that was to say so opened nothing: no other says it.
+    pub(super) fn fall_refused(&mut self) {
+        self.carry.pending = None;
     }
 
     /// What is said over the Terminal in front, where something is: a
@@ -139,7 +169,7 @@ impl Viewer {
         if let Some(why) = self.carry.refused.lock().ok().and_then(|refused| refused.clone()) {
             return Some((id, why));
         }
-        self.carry.said.iter().find(|(known, _)| *known == id).map(|(id, words)| (*id, words.clone()))
+        self.carry.said.iter().find(|said| said.of(&self.connection, id)).map(|said| (id, said.words.clone()))
     }
 
     /// The project at `root` on `connection` always starts with `profile`,
@@ -221,8 +251,13 @@ impl Viewer {
         if let Some(bar) = &self.bar
             && !self.carry.said.is_empty()
         {
-            let ids = bar.ids();
-            self.carry.said.retain(|(id, _)| ids.contains(id));
+            let (ids, front) = (bar.ids(), self.connection.name());
+            self.carry.said.retain_mut(|said| {
+                let elsewhere = said.computer != front;
+                let there = ids.contains(&said.id);
+                said.listed |= there && !elsewhere;
+                elsewhere || there || !said.listed
+            });
         }
         let Event::Mouse(mouse) = event else { return false };
         if mouse.kind != MouseKind::Down || mouse.button != 0 {
@@ -234,7 +269,8 @@ impl Viewer {
         if refused.is_none()
             && let Some((id, _)) = self.fall_in_front()
         {
-            self.carry.said.retain(|(known, _)| *known != id);
+            let connection = &self.connection;
+            self.carry.said.retain(|said| !said.of(connection, id));
         }
         self.carry.close.set(None);
         view.request_frame();

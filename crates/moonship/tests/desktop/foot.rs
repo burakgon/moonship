@@ -6,11 +6,12 @@ use crate::made_up::{agent, claude};
 
 /// Claude Code as the window asks it what its plan has left: `USED` of its
 /// week, as the profile's environment says, and a line in `plans-asked`
-/// each time it is asked. Asked its version, it says it.
+/// each time it is asked. Asked its version, it says it. Started, it says
+/// in `plans-started` with which `USED` and which words.
 const PLAN: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
 # Run in a Terminal, as a session: an agent at rest, asked nothing.
-[ "$1" = -p ] || exec cat
+[ "$1" = -p ] || { echo "$USED $*" >> "$HOME/plans-started"; exec cat; }
 echo "${USED-none}" >> "$HOME/plans-asked"
 # Two days on, as the date program of a Mac and as that of Linux are asked.
 resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00' 2>/dev/null || /bin/date -u -d '+2 days' '+%Y-%m-%dT06:00:00+00:00')
@@ -23,13 +24,13 @@ done
 "#;
 
 /// A profile of Claude Code whose plan has `used` of its week used.
-fn plan(home: &Client, id: &str, name: &str, used: u32) -> String {
+pub(super) fn plan(home: &Client, id: &str, name: &str, used: u32) -> String {
     format!("[claude@{id}]\nname = {name}\nprogram = {}\nenvironment = USED={used}\n\n", home.0.join("plan").display())
 }
 
 /// Claude Code and Codex on `home`, these profiles, and a Terminal in
 /// Orbit.
-fn computer(home: &Client, profiles: &str) {
+pub(super) fn computer(home: &Client, profiles: &str) {
     claude(&home.0);
     agent(&home.0, "codex");
     install_in(home, "plan", PLAN);
@@ -46,7 +47,7 @@ fn four(home: &Client) -> String {
 }
 
 /// A window of this computer, 1280 by 800, the key window as `key` says.
-fn window(host: &Client, key: bool) -> App {
+pub(super) fn window(host: &Client, key: bool) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane "));
@@ -80,7 +81,7 @@ fn limits(app: &mut App) -> Vec<(String, [i32; 4], String)> {
 }
 
 /// A Terminal started through a profile, in front.
-fn started(host: &Client, profile: &str) {
+pub(super) fn started(host: &Client, profile: &str) {
     std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
     let out = host.command(&["open", "--tab", "--", profile]).current_dir(host.0.join("Orbit")).output().unwrap();
     assert!(out.status.success(), "{out:?}");
