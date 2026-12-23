@@ -33,6 +33,7 @@ pub const DIFF_SHOWN: usize = 64 << 10;
 /// The most a message may say, and the most a line of `set` should carry.
 pub const TEXT_MAX: usize = 1 << 20;
 const SET_BYTES: usize = 1 << 20;
+const TOO_MUCH: &str = "A message says at most 1 MB.";
 /// The most a page gives at once.
 pub const PAGE_MAX: usize = 200;
 /// About how much one page of items may say.
@@ -1856,7 +1857,7 @@ impl Talk {
             return Err(NO_WORDS.into());
         }
         if text.len() > TEXT_MAX {
-            return Err("A message says at most 1 MB.".into());
+            return Err(TOO_MUCH.into());
         }
         let files = self.files_of(who, ids)?;
         let when = request.str("when").unwrap_or("now");
@@ -1971,6 +1972,12 @@ impl Talk {
             Some("open") => {}
             _ => return Err("It was withdrawn.".into()),
         }
+        // Words too long for a message, before anything of it counts: the
+        // answer would go, and be told with words the agent never got.
+        let words = request.str("words").filter(|w| !w.trim().is_empty());
+        if words.is_some_and(|words| words.len() > TEXT_MAX) {
+            return Err(TOO_MUCH.into());
+        }
         // A card of the Terminal's with nothing to choose here.
         if ask.get("action").is_some_and(|a| a.str("id") == Some("terminal")) && ask.arr("choices").is_empty() && ask.arr("questions").is_empty() {
             return Err("Answer it in the Terminal.".into());
@@ -1995,7 +2002,6 @@ impl Talk {
             }
             answer.set("choice", choice);
         }
-        let words = request.str("words").filter(|w| !w.trim().is_empty());
         if let Some(words) = words {
             answer.set("words", words);
         }
@@ -2884,6 +2890,20 @@ mod tests {
             t.next(&mut d);
             assert_eq!(d.sent, if told { vec!["Go"] } else { vec!["Go", "Use trash"] });
         }
+    }
+
+    #[test]
+    fn an_answer_with_more_words_than_a_message_has_does_not_count() {
+        let mut t = talk("words-long");
+        let mut d = Taker::default();
+        t.put(request(r#"{"id":"i40","kind":"ask","of":"allow","title":"Start on this plan?","choices":[{"id":"allow","name":"Yes, Go Ahead"},{"id":"deny","name":"Keep Planning","no":true}],"state":"open"}"#));
+        let asked = |key: &str, much: usize| J::obj().with("key", key).with("do", "answer").with("ask", "i40").with("choice", "allow").with("words", "a".repeat(much));
+        let said = t.request(&person(), &asked("a", TEXT_MAX + 1), &mut d);
+        assert!(said.contains(r#""error":"A message says at most 1 MB.""#), "{said}");
+        // It is asked still, and the agent has heard of nothing.
+        assert_eq!((t.item("i40").unwrap().str("state"), d.answered.len(), last_state(&t).arr("asks").len()), (Some("open"), 0, 1));
+        assert!(t.request(&person(), &asked("b", TEXT_MAX), &mut d).contains(r#""ok":true"#));
+        assert_eq!((d.answered.len(), d.sent.len()), (1, 1));
     }
 
     #[test]
