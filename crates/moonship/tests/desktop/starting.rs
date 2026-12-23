@@ -1262,7 +1262,10 @@ fn work_in_the_project_folder_without_a_word_is_a_tab_of_its_row() {
         told.ends_with('\n')
     });
     assert_eq!(std::path::Path::new(told.trim()), host.0.join("Orbit").canonicalize().unwrap());
-    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    // The row was in front before; its new tab is only once the Core has
+    // told so, and a second start before that finds the focus moved.
+    until(|| app.scene().lines().any(|line| line.starts_with("tab 2 ") && line.contains(" front ")));
+    assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
     assert_eq!(rows(&mut app), before, "{}", app.scene());
     // With words it is something of its own, in the same folder.
     new_card(&mut app);
