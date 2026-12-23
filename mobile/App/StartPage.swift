@@ -109,30 +109,29 @@ struct StartPage: View {
     private func foot(_ now: StartNow) -> some View {
         let claim = now.claim(slow: slow)
         let bottom = Measure.foot(below: below, column: fleet.sideBar)
-        let large = type.isAccessibilitySize
-        // What the field leaves over it: for the choices, which are always in
-        // sight, and for what is said over them.
-        let room = height - 6 - bottom - field - Measure.gap
-        let said = claim == nil ? 0 : Measure.line * (large ? 3 : 1.5) + Measure.gap
-        // In the largest type the keyboard may leave too little for all of
-        // it: what is said comes first, and the choices are back once it is down.
-        let cramped = large && room - said < StartChoose.lowest
-        return VStack(alignment: .leading, spacing: Measure.gap) {
+        let low = height < 400
+        // What the field leaves over it: for the choices, and for what is
+        // said over them, which comes first where the keyboard leaves too
+        // little for both. The choices are back once it is down.
+        let room = height - 6 - bottom - field
+        let said = claim == nil ? 0 : Measure.line * (type.isAccessibilitySize ? 3 : 1.5) + Measure.gap
+        return VStack(alignment: .leading, spacing: 0) {
             if let claim {
-                AtMost(height: max(Measure.line, cramped ? room : room - choices - Measure.gap)) {
+                AtMost(height: max(Measure.line, room - choices - Measure.gap)) {
                     StartNotice(claim: claim, now: now)
                 }
                 .clipShape(.rect(cornerRadius: Measure.corner))
+                .padding(.bottom, Measure.gap)
             }
-            if draft.sent == nil, !cramped {
-                AtMost(height: max(room - said, 0)) { StartChoose(flat: !large && room < StartChoose.lowest) }
+            if draft.sent == nil {
+                AtMost(height: max(room - said, 0)) { StartChoose(gap: low ? Measure.gap : 12) }
                     .onGeometryChange(for: CGFloat.self) {
                         $0.size.height
                     } action: {
                         choices = $0
                     }
             }
-            StartField(typing: $typing, low: height < 400)
+            StartField(typing: $typing, low: low)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
                 } action: {
@@ -142,7 +141,7 @@ struct StartPage: View {
         .frame(maxWidth: measure)
         .padding(.horizontal, Measure.edge).padding(.top, 6).padding(.bottom, bottom)
         .animation(.snappy(duration: 0.25), value: claim)
-        .animation(.snappy(duration: 0.25), value: cramped)
+        .animation(.snappy(duration: 0.25), value: choices == 0)
     }
 }
 
@@ -352,6 +351,8 @@ private struct StartRoom: View {
         .environment(\.defaultMinListRowHeight, 1)
         .scrollDismissesKeyboard(.interactively)
         .gesture(TapBesideRows(action: rest))
+        // Lower than a title and a line it would show a slice of words.
+        .visualEffect { $0.opacity($1.size.height < 64 ? 0 : 1) }
     }
 
     private func title(_ words: Text, first: Bool) -> some View {
@@ -412,7 +413,7 @@ private struct StartRoom: View {
 private struct RoomRow: ViewModifier {
     func body(content: Content) -> some View {
         content.frame(minHeight: 34)
-            .listRowInsets(.init(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
+            .listRowInsets(.init(top: 6, leading: Measure.margin, bottom: 6, trailing: Measure.margin))
             .listRowSeparator(.hidden)
     }
 }
@@ -748,29 +749,41 @@ struct StartChoices: Equatable {
 
 /// Where the work goes and who does it, each a press away from the field:
 /// the places on their card, and under it the agent, as a chat or in its
-/// Terminal.
+/// Terminal. Where the room is low the sentences give way, line by line,
+/// and the choices last, all of them at once: none is ever cut.
 private struct StartChoose: View {
-    /// As low as the two can be, one over the other.
-    static let lowest: CGFloat = 124
-    /// A phone on its side with the keyboard up has one line for all of it.
-    let flat: Bool
+    /// Between the two, and to the field under them.
+    let gap: CGFloat
     @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let now = StartNow(fleet)
         let told = StartChoices(now)
         let kept = fleet.startDraft.choices.flatMap { $0.computer == now.computer?.id && !now.known ? $0 : nil }
         let said = told ?? kept
-        let layout =
-            flat
-            ? AnyLayout(HStackLayout(spacing: Measure.gap))
-            : AnyLayout(VStackLayout(alignment: .leading, spacing: Measure.gap))
-        layout {
-            // As tall while they are awaited: nothing moves when they come.
+        Group {
             if said != nil || !now.known {
-                StartPlaces(places: said?.places ?? StartHalf.usual, brief: flat)
-                    .opacity(said == nil ? 0 : 1).accessibilityHidden(said == nil)
-                StartChips(choices: said, now: now)
+                // As tall while they are awaited: nothing moves when they come.
+                let places = said?.places ?? StartHalf.usual
+                let chips = StartChips(choices: said, now: now)
+                ViewThatFits(in: .vertical) {
+                    ForEach(StartPlaces.Form.all(in: type), id: \.self) { form in
+                        VStack(alignment: .leading, spacing: gap) {
+                            StartPlaces(places: places, form: form)
+                            chips
+                        }
+                        .padding(.bottom, gap)
+                    }
+                    // A phone on its side has one line for all of it over the keyboard.
+                    HStack(spacing: Measure.gap) {
+                        StartPlaces(places: places, form: .names)
+                        chips
+                    }
+                    .padding(.bottom, Measure.gap)
+                    Color.clear.frame(height: 0).accessibilityHidden(true)
+                }
+                .opacity(said == nil ? 0 : 1).accessibilityHidden(said == nil)
             }
         }
         // The words over them have the room at the largest sizes.
@@ -790,12 +803,14 @@ private struct StartChips: View {
         HStack(spacing: 6) {
             if let choices {
                 agent(choices)
-                if let chat = choices.chat { form(chat) }
+                if let chat = choices.chat { StartFormSwitch(chat: chat, close: choices.left != nil) }
             }
         }
         .frame(maxWidth: .infinity, minHeight: Measure.target, alignment: .leading)
         // A finger's height for each, partly in the room around them.
         .padding(.vertical, -ChipMeasure.reach)
+        // Larger than this the two would not stand on one line.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     @ViewBuilder private func agent(_ choices: StartChoices) -> some View {
@@ -835,14 +850,39 @@ private struct StartChips: View {
             }
         }
     }
+}
 
-    private func form(_ chat: Bool) -> some View {
-        Picker("Form", selection: Binding(get: { chat }, set: { fleet.startDraft.chat = $0 })) {
-            Text("Chat").tag(true)
-            Text("Terminal").tag(false)
+/// The two ways an agent starts, both in sight: as a chat, or in its Terminal.
+private struct StartFormSwitch: View {
+    let chat: Bool
+    /// The words stand closer: what the plan leaves is said beside them.
+    let close: Bool
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            part(Text("Chat"), chosen: chat) { fleet.startDraft.chat = true }
+            part(Text("Terminal"), chosen: !chat) { fleet.startDraft.chat = false }
         }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .padding(.horizontal, 2)
+        .background(Capsule().fill(Plane.field).padding(.vertical, ChipMeasure.reach))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Form"))
         .accessibilityIdentifier("new-workspace-form")
+    }
+
+    private func part(_ words: Text, chosen: Bool, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) {
+            words.font(.subheadline.weight(.medium)).lineLimit(1)
+                .foregroundStyle(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
+                .padding(.horizontal, close ? 7 : 11).frame(minHeight: ChipMeasure.height - 4)
+                .background { if chosen { Capsule().fill(theme.isDark ? .primary.opacity(0.14) : Color.white) } }
+                .padding(.vertical, 2 + ChipMeasure.reach).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -867,11 +907,14 @@ private struct FieldChip<Sign: View>: View {
             sign.accessibilityHidden(true)
             // Cut in the middle, where two accounts of one agent are alike.
             Text(verbatim: words).truncationMode(.middle).minimumScaleFactor(0.7)
-            if let more { Text(verbatim: more).foregroundStyle(Ink.secondary) }
-            if let left { Text(verbatim: left).foregroundStyle(Ink.waitingText) }
+            Group {
+                if let more { Text(verbatim: more).foregroundStyle(Ink.secondary) }
+                if let left { Text(verbatim: left).foregroundStyle(Ink.waitingText) }
+            }
+            .font(.footnote.weight(.medium))
             if menu {
-                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).imageScale(.small)
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
             }
         }
         .font(.subheadline.weight(.medium)).lineLimit(1)

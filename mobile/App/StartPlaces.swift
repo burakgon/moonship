@@ -49,8 +49,8 @@ struct StartHalf: Equatable, Identifiable {
 enum PlaceWords {
     /// A branch's name in a sentence: of a long one its two ends, by which
     /// it is known among those of its kind.
-    private static func short(_ name: String) -> String {
-        name.count > 28 ? name.prefix(14) + "…" + name.suffix(13) : name
+    private static func short(_ name: String, to length: Int = 28) -> String {
+        name.count > length ? name.prefix(length / 2) + "…" + name.suffix(length / 2 - 1) : name
     }
 
     /// "main", with the ending that says from where, in the language that has one.
@@ -93,7 +93,8 @@ enum PlaceWords {
     /// What the branch starts from, beside its name.
     static func beside(_ base: String, bundle: Bundle = .main) -> String {
         String(
-            localized: "branch.from", defaultValue: "from \(BranchWords.from(base, bundle: bundle))", bundle: bundle)
+            localized: "branch.from", defaultValue: "from \(BranchWords.from(short(base, to: 16), bundle: bundle))",
+            bundle: bundle)
     }
 
     /// The folder of a work that is there already.
@@ -239,33 +240,37 @@ extension StartNow {
 // MARK: On the page
 
 /// The places on one card over the field, each with what happens to the
-/// files there, and a press away. Where the room is low the sentences give
-/// way, line by line, and never the places.
+/// files there, and a press away.
 struct StartPlaces: View {
-    let places: [StartHalf]
-    /// They stand beside other choices, by their names alone.
-    var brief = false
-    @Environment(\.dynamicTypeSize) private var type
+    /// How the card stands: with sentences of so many lines at most, or by
+    /// the names alone.
+    enum Form: Hashable {
+        case beside(Int)
+        /// One under the other: side by side neither would have the width.
+        case under(Int)
+        case names
 
-    private let beside = AnyLayout(HStackLayout(spacing: 4))
-    private let under = AnyLayout(VStackLayout(spacing: 4))
-
-    var body: some View {
-        ViewThatFits(in: .vertical) {
-            if type.isAccessibilitySize, !brief {
-                // Side by side neither would have the width to be read.
-                ForEach([4, 2, 1, 0], id: \.self) { card(under, lines: $0) }
-            } else if !brief {
-                ForEach([3, 2, 1], id: \.self) { card(beside, lines: $0) }
-            }
-            card(beside, lines: 0)
+        /// From the most the card can say to the least.
+        static func all(in type: DynamicTypeSize) -> [Form] {
+            type > .xLarge ? [.under(4), .under(2), .under(1), .names] : [.beside(3), .beside(2), .beside(1), .names]
         }
     }
 
-    private func card(_ layout: AnyLayout, lines: Int) -> some View {
+    let places: [StartHalf]
+    let form: Form
+
+    var body: some View {
+        let (layout, lines) =
+            switch form {
+            case .beside(let lines): (AnyLayout(HStackLayout(spacing: 4)), lines)
+            case .under(let lines): (AnyLayout(VStackLayout(spacing: 4)), lines)
+            case .names: (AnyLayout(HStackLayout(spacing: 4)), 0)
+            }
         layout {
             ForEach(places) { HalfRow(half: $0, lines: lines) }
         }
+        // By their names alone both are written as large.
+        .dynamicTypeSize(...(lines == 0 ? .xxLarge : .accessibility5))
         // Both as tall as the taller one.
         .fixedSize(horizontal: false, vertical: true)
         .padding(4)
@@ -322,7 +327,9 @@ private struct HalfRow: View {
     private var face: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 7) {
-                Image(systemName: half.symbol).font(.footnote).frame(width: sign).accessibilityHidden(true)
+                if lines > 0 {
+                    Image(systemName: half.symbol).font(.footnote).frame(width: sign).accessibilityHidden(true)
+                }
                 Text(verbatim: half.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     .truncationMode(.middle).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
@@ -378,16 +385,16 @@ private struct BranchLine: View {
 
     var body: some View {
         if let name = StartNow(fleet).branch(for: fleet.startDraft.words) {
-            HelperLine(gap: 4) {
-                Text(verbatim: name).lineLimit(1).foregroundStyle(.primary)
-                HStack(spacing: 3) {
-                    if let base {
-                        Text(verbatim: PlaceWords.beside(base)).lineLimit(1).truncationMode(.middle)
-                    }
+            // The name is cut where both do not fit: its words are in the field.
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: name).foregroundStyle(.primary)
+                Group {
+                    if let base { Text(verbatim: PlaceWords.beside(base)) }
                     if more { arrow.accessibilityHidden(true) }
                 }
-                .foregroundStyle(Ink.secondary)
+                .fixedSize().foregroundStyle(Ink.secondary)
             }
+            .lineLimit(1)
         } else if more {
             // The arrow goes to the next line with the last word, never alone.
             Text("\(PlaceWords.unnamed(from: base))\u{00A0}\(arrow)").foregroundStyle(Ink.secondary)
@@ -396,5 +403,5 @@ private struct BranchLine: View {
         }
     }
 
-    private var arrow: Text { Text(Image(systemName: "chevron.down")).font(.caption2.weight(.semibold)) }
+    private var arrow: Text { Text(Image(systemName: "chevron.down")).font(.caption2.weight(.semibold).scaled(by: 0.8)) }
 }
