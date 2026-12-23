@@ -63,7 +63,9 @@ class Window:
         panel = self.rect("panel right", scene)
         width = panel[0] + panel[2] if panel else card[0] + card[2] + 6
         border = max(0, (int(dims["WIDTH"]) - width) // 2)
-        top = int(dims["HEIGHT"]) - border - edge[3]
+        # The bar at the window's foot is under the list and its edge.
+        foot = self.rect("foot bar", scene)
+        top = int(dims["HEIGHT"]) - border - (foot[1] + foot[3] if foot else edge[3])
         x, y, w, h = row
         return x + border + w // 2, y + top + h // 2
 
@@ -245,8 +247,10 @@ def exercise(cli, home, output):
         win.click(f"pane {ident}", 3)
         wait_for(lambda: "Split Right" in offered())
         win.click("button new-tab")
-        wait_for(lambda: offered()[:1] == ["Terminal"])
-        assert win.ask("context-choose Terminal").startswith("ok")
+        wait_for(lambda: win.rect("agent-picker open"))
+        capture("new-tab")
+        # The keys are in it, on the shell: no agent is installed here.
+        win.key("Return")
         fresh = wait_for(lambda: next((tab for tab in ms("layout").split("focus ")[1].split() if tab != ident), None))
         ms("close", fresh)
         wait_for(lambda: ms("layout").count("tab ") == 1)
@@ -263,10 +267,10 @@ def exercise(cli, home, output):
 
         # A computer that refuses, then one that answers.
         win.click("button computers")
-        wait_for(lambda: win.rect("computers card"))
-        capture("computers")
-        win.click("computers-add")
+        row = wait_for(lambda: next((s for s in win.scene() if s.startswith("menu-row ") and s.endswith("Add a Computer…")), None))
+        win.click(" ".join(row.split()[:2]))
         wait_for(lambda: win.rect("computers-field address"))
+        capture("computers")
         win.type("dev@demo.local")
         win.key("Return")
         wait_for(lambda: win.rect("computers-hint wrong"))
