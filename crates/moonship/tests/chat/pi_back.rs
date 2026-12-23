@@ -177,6 +177,19 @@ fn a_command_and_a_summary_after_going_back_go_on_from_there_and_undo_is_over() 
     assert_eq!(noted(&ms, "holds").pop(), Some(way));
 }
 
+/// What a summary is to keep, as the person says it after `/compact`.
+#[test]
+fn the_words_after_compact_go_to_pi_with_it() {
+    let (ms, _, mut client, _) = chat(&ALL);
+    for words in [" ", " keep the names "] {
+        assert!(client.ask(&format!(r#"{{"do":"compact","words":"{words}"}}"#)).contains(r#""ok":true"#));
+        client.until(|l| l.contains("The conversation was compacted"));
+        quiet(&mut client);
+        turn(&mut client, "and on");
+    }
+    assert_eq!(noted(&ms, "compact"), ["done", "done keep the names"]);
+}
+
 /// Until the next message Pi's own program would show what was gone back
 /// from, and a fork is of what the chat shows.
 #[test]

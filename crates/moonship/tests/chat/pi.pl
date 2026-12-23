@@ -175,7 +175,7 @@ while (defined(my $in = take())) {
         my $refused = 'Nothing to compact (session too small)';
         my $may = 1 < grep { ($_->{message}{role} // '') eq 'user' } way();
         my %result = (summary => 'Summed up.', firstKeptEntryId => $leaf, tokensBefore => 1200, estimatedTokensAfter => 300);
-        logged('compact', $may ? 'done' : 'refused');
+        logged('compact', $may ? 'done' : 'refused', grep { defined } $in->{customInstructions});
         out({ type => 'compaction_start', reason => 'manual' });
         entry({ type => 'compaction', %result }) if $may;
         out({ type => 'compaction_end', reason => 'manual', aborted => JSON::PP::false, willRetry => JSON::PP::false, ($may ? (result => \%result) : (errorMessage => "Compaction failed: $refused")) });

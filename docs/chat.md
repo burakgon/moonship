@@ -794,7 +794,8 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has
                                                                      "terminal"; a compact may carry "words" (0.29):
-                                                                     what Claude Code is to keep. Back in the chat
+                                                                     what Claude Code is to keep, and Pi (0.38).
+                                                                     Back in the chat
                                                                      (0.29) it holds the conversation its Terminal
                                                                      held: where one was begun or taken up there, a
                                                                      note `note-…` "A new conversation began in the

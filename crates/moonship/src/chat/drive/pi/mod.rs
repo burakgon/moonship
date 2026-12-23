@@ -1407,14 +1407,19 @@ impl Driver for Pi {
         )
     }
 
-    fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
+    fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
         match what {
             "compact" => {
                 if self.turn || self.working || self.compacting {
                     return Err("Compact once it is quiet.".into());
                 }
                 self.start()?;
-                self.call(J::obj().with("type", "compact"), "compact", false);
+                let mut compact = J::obj().with("type", "compact");
+                // What it is to keep, where the person said it.
+                if let Some(words) = request.str("words").map(str::trim).filter(|words| !words.is_empty()) {
+                    compact.set("customInstructions", words);
+                }
+                self.call(compact, "compact", false);
                 self.compacting = true;
                 self.turn = true;
                 self.events.push(Event::Set(J::obj().with("id", format!("t-{}-compact-{}", self.nonce, self.next)).with("kind", "turn").with("began", crate::chat::js::now_ms())));
