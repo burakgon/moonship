@@ -115,7 +115,10 @@
         <item quantity="one">%1$d dosyadaki değişiklikler silinsin mi?</item>
         <item quantity="other">%1$d dosyadaki değişiklikler silinsin mi?</item>
     </plurals>
-    <string name="changes_discard_line">Önce Git’in stash’ine konur; Geri Al onları geri getirir.</string>
+    <plurals name="changes_discard_line">
+        <item quantity="one">Önce Git’in stash’ine konur; Geri Al onu geri getirir.</item>
+        <item quantity="other">Önce Git’in stash’ine konur; Geri Al onları geri getirir.</item>
+    </plurals>
     <string name="changes_discard_yes">Sil</string>
     <plurals name="changes_restore_ask">
         <item quantity="one">%1$d dosya geri getirilsin mi?</item>

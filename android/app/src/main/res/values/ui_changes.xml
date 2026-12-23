@@ -115,7 +115,10 @@
         <item quantity="one">Discard %1$d file?</item>
         <item quantity="other">Discard %1$d files?</item>
     </plurals>
-    <string name="changes_discard_line">They are kept in Git’s stash first, and Undo brings them back.</string>
+    <plurals name="changes_discard_line">
+        <item quantity="one">It is kept in Git’s stash first, and Undo brings it back.</item>
+        <item quantity="other">They are kept in Git’s stash first, and Undo brings them back.</item>
+    </plurals>
     <string name="changes_discard_yes">Discard</string>
     <plurals name="changes_restore_ask">
         <item quantity="one">Restore %1$d file?</item>

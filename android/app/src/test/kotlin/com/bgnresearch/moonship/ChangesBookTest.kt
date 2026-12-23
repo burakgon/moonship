@@ -372,7 +372,7 @@ class ChangesBookTest {
             until { book.question != null }
             val first = checkNotNull(book.question)
             assertTrue(first.danger)
-            assertEquals(listOf(Say.theirs("a.rs"), Say.theirs("b.rs"), Say.of(R.string.changes_discard_line)), first.lines)
+            assertEquals(listOf(Say.theirs("a.rs"), Say.theirs("b.rs"), Say.some(R.plurals.changes_discard_line, 2)), first.lines)
             assertTrue(asked("discard").all { it.size == 2 })
             // A third file came while it was asked.
             paths = paths + "c.rs"

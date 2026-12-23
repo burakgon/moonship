@@ -614,7 +614,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
                 val all = paths.ifEmpty { preview.json.optJSONArray("paths")?.let { rows -> List(rows.length()) { rows.optString(it) } }.orEmpty() }
                 val deleted = files.filter { it.path in paths }.let { rows -> rows.isNotEmpty() && rows.all { it.code == 'D' } }
                 val named = all.take(NAMED).map { Say.theirs(it) } + listOfNotNull(Say.theirs("…").takeIf { all.size > NAMED })
-                ask(Say.some(if (deleted) R.plurals.changes_restore_ask else R.plurals.changes_discard_ask, all.size), named + Say.of(if (deleted) R.string.changes_restore_line else R.string.changes_discard_line),
+                ask(Say.some(if (deleted) R.plurals.changes_restore_ask else R.plurals.changes_discard_ask, all.size), named + if (deleted) Say.of(R.string.changes_restore_line) else Say.some(R.plurals.changes_discard_line, all.size),
                     Say.of(if (deleted) R.string.changes_restore_yes else R.string.changes_discard_yes))
             }
             else -> null
