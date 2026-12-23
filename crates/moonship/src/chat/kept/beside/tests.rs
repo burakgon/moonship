@@ -62,6 +62,12 @@ fn moment() -> f64 {
     now
 }
 
+/// Time for the thread of a folder to have Git look at its files, also on a
+/// computer with much else to do.
+fn looked() {
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
 /// Long enough after what the test wrote that none of it is taken for what
 /// an agent did before the Core heard of it.
 fn rested() -> f64 {
@@ -214,10 +220,10 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     let mut beside = Beside::new(None);
     let told = Told { session: String::new(), ..at.told(3, rested()) };
     beside.told(told.clone());
-    std::thread::sleep(Duration::from_millis(200));
+    looked();
     at.lab.write("src/a.rs", "once more\n");
     beside.told(Told { works: false, at: moment(), ..told.clone() });
-    std::thread::sleep(Duration::from_millis(200));
+    looked();
     at.lab.write("src/a.rs", "mine\n");
     beside.told(Told { works: false, at: moment(), session: at.session.clone(), ..told });
     beside.end();
