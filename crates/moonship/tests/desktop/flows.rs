@@ -31,6 +31,8 @@ mod failed_action;
 mod foot;
 #[path = "handing.rs"]
 mod handing;
+#[path = "heard_by.rs"]
+mod heard_by;
 #[path = "keys.rs"]
 mod keys;
 #[path = "links.rs"]

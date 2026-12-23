@@ -315,6 +315,7 @@ impl Viewer {
         self.voice.fetch(format!("check {id}"), &view.waker(), move || {
             talking::Fetched::Check(provider.id.into(), match crate::hearing::models(&provider, &server, false) {
                 Ok(list) if list.is_empty() => Ok(format!("Reached {}, which lists no model that hears; choose one by its name.", provider.name)),
+                Ok(list) if list.len() == 1 => Ok("Connected: 1 model that hears.".into()),
                 Ok(list) => Ok(format!("Connected: {} models that hear.", list.len())),
                 Err(fault) => Err(format!("{}: {}.", provider.name, fault.short())),
             })
