@@ -596,6 +596,9 @@ pub struct Bar {
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
     measured: bool,
+    /// The Terminals run in another login of this Mac, and can be started
+    /// again in this one.
+    again: bool,
     /// What is told of an update, if one is on its way.
     update: Option<(&'static str, String, bool)>,
     /// The bar at the window's bottom.
@@ -679,6 +682,7 @@ impl Bar {
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
+            again: false,
             update: None,
             foot: Default::default(),
             notices_more: 0,
@@ -704,6 +708,7 @@ impl Bar {
         self.panel_open = old.panel_open;
         self.panel_width = old.panel_width;
         self.list.go_on_from(&mut old.list);
+        self.again = old.again;
         self.update = old.update.take();
         self.foot.on = old.foot.on;
         (self.named.shown, self.named.used) = (old.named.shown, old.named.used);
@@ -713,6 +718,16 @@ impl Bar {
         if std::mem::take(&mut self.list.unread) {
             super::releases::mark_read();
         }
+    }
+
+    /// Shows that the Terminals can be started again: whether that changes
+    /// what shows.
+    pub fn offer_again(&mut self, shown: bool) -> bool {
+        if std::mem::replace(&mut self.again, shown) == shown {
+            return false;
+        }
+        self.lay_out(self.size, self.scale);
+        true
     }
 
     /// Shows where an update stands, or nothing: whether that changes

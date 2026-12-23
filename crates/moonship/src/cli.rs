@@ -191,6 +191,39 @@ pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     }
 }
 
+/// Ends this computer's Keeper and its Core, and every program in a Terminal
+/// with them, and returns once both are gone, so that the next start is of a
+/// Moonship anew, which finds the tabs kept. Where none runs there is nothing
+/// to end. The Core may take `answers` to hear of it, or as long as it takes,
+/// and both may take `ends` from then on.
+pub fn stop(answers: Option<Duration>, ends: Duration) -> Result<(), String> {
+    let runtime = Runtime::locate();
+    let running: Vec<(sys::Pid, u64)> = [runtime.keeper_pid_file(), runtime.pid_file()]
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok()?.trim().parse().ok())
+        .filter_map(|pid| Some((pid, sys::process(pid)?.started)))
+        .collect();
+    let gone = || running.iter().all(|&(pid, started)| sys::process(pid).is_none_or(|process| process.started != started));
+    let Some(mut core) = connect_running().map_err(|e| e.to_string())? else { return Ok(()) };
+    let _ = core.set_read_timeout(answers);
+    let _ = core.set_write_timeout(answers);
+    match exchange(&mut core, &Request::Shutdown) {
+        Ok(Reply::Done) => {}
+        Ok(Reply::Failed { reason }) => return Err(reason),
+        Ok(other) => return Err(format!("unexpected reply: {other:?}")),
+        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Err("Moonship did not answer".to_owned()),
+        Err(e) => return Err(e.to_string()),
+    }
+    let deadline = Instant::now() + ends;
+    while !gone() {
+        if Instant::now() > deadline {
+            return Err("Moonship did not stop".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
+}
+
 pub(crate) fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Reply> {
     wire::send(stream, &request.encode())?;
     let message = wire::receive(stream, wire::MAX_FRAME)?;
@@ -239,6 +272,11 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
 /// both outlive this command and the terminal it was typed in.
 fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     runtime.ensure_private()?;
+    // One begun here would have no account, and what runs in its Terminals
+    // neither: the next of a login that goes on starts one there.
+    if crate::login::ended() {
+        return Err(io::Error::other("this login has ended: open Moonship again"));
+    }
     let exe = std::env::current_exe()?;
     #[cfg(target_os = "macos")]
     if crate::launchd::start_keeper(runtime, &exe) {

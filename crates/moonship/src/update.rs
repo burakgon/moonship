@@ -490,14 +490,25 @@ pub fn run_command(check_only: bool) -> Result<(), String> {
 /// `moonship relaunch <pid> <bundle>`, which the App starts as it quits
 /// after an update: opens the bundle anew once process `pid` is gone.
 pub fn relaunch(pid: &str, bundle: &str) -> Result<(), String> {
+    quit(pid, std::time::Duration::from_secs(30))?;
+    open(bundle)
+}
+
+/// Waits until the App, process `pid`, has quit, and no longer than `patience`.
+pub fn quit(pid: &str, patience: std::time::Duration) -> Result<(), String> {
     let pid: sys::Pid = pid.parse().map_err(|_| format!("not a process: {pid}"))?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + patience;
     while sys::signal_process(pid, 0).is_ok() {
         if std::time::Instant::now() > deadline {
             return Err(format!("process {pid} is still running"));
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    Ok(())
+}
+
+/// Opens the App in `bundle`, as the Finder does.
+pub fn open(bundle: &str) -> Result<(), String> {
     run("/usr/bin/open", &[Path::new(bundle)])
 }
 

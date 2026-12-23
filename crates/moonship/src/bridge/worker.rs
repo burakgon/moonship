@@ -49,12 +49,17 @@ pub(super) fn device() -> io::Result<[u8; 16]> {
         .map_err(|_| io::Error::other("invalid Moonship device identity"))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Keeper {
     pub pid: i32,
-    started: u64,
+    pub started: u64,
 }
 impl Keeper {
+    /// Whether it runs still: another process given its number is not it.
+    pub fn lives(self) -> bool {
+        sys::process(self.pid).is_some_and(|process| process.started == self.started)
+    }
+
     pub fn current() -> io::Result<Self> {
         let pid = fs::read_to_string(Runtime::locate().keeper_pid_file())?
             .trim()

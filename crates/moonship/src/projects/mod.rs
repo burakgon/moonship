@@ -32,7 +32,7 @@ pub(crate) mod ports;
 pub(crate) mod settings;
 pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};
-pub(crate) use catalog::{Catalog, Snapshot};
+pub(crate) use catalog::{Catalog, Snapshot, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};
 pub(crate) use deletion::Facts;
 pub(crate) use making::folder_name;

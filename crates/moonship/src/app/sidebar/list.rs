@@ -1285,11 +1285,15 @@ impl Bar {
         (self.fixed_top() - self.px(notice + chosen)).max(self.list_top())
     }
 
-    /// What a line above the foot says: an update, or that there is
-    /// something to read about the last one.
+    /// What a line above the foot says: that the Terminals are to be started
+    /// again, an update, or that there is something to read about the last
+    /// one. The first of them alone.
     pub fn notice(&self) -> Option<(Icon, Cow<'_, str>, Notice)> {
         if let Some(word) = &self.word {
             return Some((Icon::Problem, word.as_str().into(), Notice::Word));
+        }
+        if self.again {
+            return Some((Icon::Refresh, "Start the Terminals again…".into(), Notice::Again));
         }
         if let Some((stage, text, _)) = &self.update {
             let icon = match *stage {
@@ -1751,6 +1755,7 @@ impl Bar {
             ref named if let Some(page) = super::named::Page::of(named) => Cow::Owned(page.tip()?),
             Action::Notice => Cow::Borrowed(match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
+                Notice::Again => "They run in an earlier login of this Mac",
                 Notice::Update => "See what changed, and update",
                 Notice::News => "See what changed in this version",
             }),
@@ -2455,6 +2460,7 @@ impl Bar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     Word,
+    Again,
     Update,
     News,
 }
@@ -3333,6 +3339,21 @@ mod tests {
         assert!(bar.groups_changed("local", vec![Group::local()]));
         assert!(!bar.groups_changed("local", vec![Group::local()]));
         assert_eq!(bar.list.groups[0].rows[0].line, "Allow edit?");
+    }
+
+    #[test]
+    fn terminals_to_be_started_again_stand_before_an_update_and_go_on_standing_with_another_computer() {
+        let mut bar = listing(&[("notes", "", "notes", "", &[1])]);
+        let says = |bar: &Bar| bar.notice().map(|(_, says, notice)| (says.into_owned(), notice));
+        assert!(bar.show_update(Some(("ready", "Update 9.9.9".into(), true))));
+        assert!(bar.offer_again(true) && !bar.offer_again(true));
+        let asks = Some(("Start the Terminals again…".to_owned(), Notice::Again));
+        assert_eq!(says(&bar), asks);
+        let mut other = listing(&[]);
+        other.inherit(&mut bar);
+        assert_eq!(says(&other), asks);
+        assert!(other.offer_again(false));
+        assert_eq!(says(&other), Some(("Update 9.9.9".to_owned(), Notice::Update)));
     }
 
     #[test]

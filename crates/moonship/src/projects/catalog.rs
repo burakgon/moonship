@@ -649,6 +649,17 @@ fn encode_temps(temps: &[Workspace]) -> Vec<u8> {
     w.finish()
 }
 
+/// The ids of the temp projects there are now, for another process than the
+/// Core that keeps them.
+pub(crate) fn temps_now() -> BTreeSet<String> {
+    let held = read_private(&held(), MAX_BYTES).ok().flatten().and_then(|bytes| decode_temps(&bytes));
+    held.unwrap_or_default().into_iter().map(|temp| temp.id).collect()
+}
+
+fn held() -> PathBuf {
+    crate::runtime::Runtime::locate().dir.join("temps")
+}
+
 fn decode_temps(bytes: &[u8]) -> Option<Vec<Workspace>> {
     let mut r = Reader(bytes);
     if r.u32()? as usize != r.0.len() || r.u8()? != TEMPS {
@@ -819,7 +830,7 @@ impl Catalog {
         // An earlier version forgets a workspace, and not its ports.
         let mut ports = super::ports::Ports::load(path.as_deref().map(|path| beside(path, ".ports")));
         ports.sweep(|folder| data.has(folder));
-        let held = crate::runtime::Runtime::locate().dir.join("temps");
+        let held = held();
         // What an earlier Core of this boot held. One whose Terminals are
         // gone leaves at the first sweep, as after a reboot all of them do.
         let mut temps = read_private(&held, MAX_BYTES).ok().flatten().and_then(|bytes| decode_temps(&bytes)).unwrap_or_default();

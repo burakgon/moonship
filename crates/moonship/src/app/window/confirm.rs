@@ -50,6 +50,9 @@ pub(super) enum Matter {
     RemoveProject(removing::Removal),
     /// Every key the settings file sets goes.
     ResetKeys,
+    /// The Terminals of a Core of another login, to be started again: with
+    /// what they held as this was asked.
+    Again(crate::again::Held),
 }
 
 pub(super) struct Asked {
@@ -281,6 +284,7 @@ impl Viewer {
             Matter::RevokePhone(phone) => self.phone_revoked(view, phone),
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
+            Matter::Again(held) => self.again_answered(view, held),
         }
     }
 }

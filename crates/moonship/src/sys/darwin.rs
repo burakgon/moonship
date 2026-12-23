@@ -392,13 +392,72 @@ impl Kqueue {
     }
 }
 
-/// PID of the process that connected this local stream (sys/un.h).
+/// PID of the process that connected this local stream, or that holds the
+/// datagram socket it is connected to (sys/un.h).
 pub fn peer_pid(fd: RawFd) -> Option<u32> {
     let mut pid: Pid = 0;
     let mut size = size_of::<Pid>() as c_uint;
     // SAFETY: SOL_LOCAL, LOCAL_PEERPID and writable storage for one pid_t.
     let ok = unsafe { getsockopt(fd, 0, 2, (&raw mut pid).cast(), &mut size) };
     (ok == 0 && size as usize == size_of::<Pid>() && pid > 1).then_some(pid as u32)
+}
+
+/// `struct auditinfo_addr`, from `<bsm/audit.h>`.
+#[repr(C)]
+struct AuditInfo {
+    auid: u32,
+    mask: [u32; 2],
+    terminal: [u32; 6],
+    session: Pid,
+    flags: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<AuditInfo>() == 48);
+
+unsafe extern "C" {
+    static mach_task_self_: u32;
+    fn getaudit_addr(info: *mut AuditInfo, size: c_int) -> c_int;
+    fn task_name_for_pid(own: u32, pid: c_int, name: *mut u32) -> c_int;
+    fn task_info(task: u32, flavor: u32, told: *mut u32, count: *mut u32) -> c_int;
+    fn mach_port_deallocate(own: u32, name: u32) -> c_int;
+}
+
+/// The login this process is of, by its number (the audit session's), and
+/// whether that is one at a screen of this Mac.
+pub fn login() -> Option<(u32, bool)> {
+    /// `AU_SESSION_FLAG_HAS_GRAPHIC_ACCESS`.
+    const SCREEN: u64 = 0x10;
+    let mut info = std::mem::MaybeUninit::<AuditInfo>::zeroed();
+    // SAFETY: the buffer holds one `struct auditinfo_addr`, as its size says.
+    if unsafe { getaudit_addr(info.as_mut_ptr(), size_of::<AuditInfo>() as c_int) } != 0 {
+        return None;
+    }
+    // SAFETY: the kernel filled it, and zeroed bytes were valid.
+    let info = unsafe { info.assume_init() };
+    Some((info.session as u32, info.flags & SCREEN != 0))
+}
+
+/// The number of the login this user's process `pid` is of, if it runs. It
+/// wants no right: the port asked for says what a task is, and holds nothing
+/// of it.
+pub fn login_of(pid: Pid) -> Option<u32> {
+    /// `TASK_AUDIT_TOKEN`: eight numbers, the login's the seventh.
+    const AUDIT_TOKEN: u32 = 15;
+    let mut task = 0;
+    // SAFETY: a name is written to `task`; this task's own port is a number.
+    if unsafe { task_name_for_pid(mach_task_self_, pid, &mut task) } != 0 || task == 0 {
+        return None;
+    }
+    let mut token = [0u32; 8];
+    let mut count = token.len() as u32;
+    // SAFETY: the kernel writes at most `count` numbers to the buffer, and
+    // the name is let go of once.
+    let told = unsafe {
+        let told = task_info(task, AUDIT_TOKEN, token.as_mut_ptr(), &mut count);
+        mach_port_deallocate(mach_task_self_, task);
+        told
+    };
+    (told == 0 && count as usize == token.len()).then_some(token[6])
 }
 
 /// How a socket address of `len` bytes begins: its length, then its family.

@@ -53,6 +53,12 @@ impl Runtime {
         self.dir.join("core.log")
     }
 
+    /// Why the Terminals could not be started again the last time: see
+    /// `again`.
+    pub fn again_file(&self) -> PathBuf {
+        self.dir.join("not-again")
+    }
+
     /// Which boot this is and when it began, as its first Keeper was told:
     /// see `sys::keep_boot`.
     #[cfg(target_os = "linux")]

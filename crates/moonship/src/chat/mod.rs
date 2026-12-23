@@ -972,6 +972,13 @@ fn tell(listener: &std::os::unix::net::UnixListener, path: &std::path::Path, why
     let _ = std::fs::remove_file(path);
 }
 
+/// Whether something is typed, or put aside, in the prompt of the Claude Code
+/// that Terminal `terminal` shows, and not sent.
+pub fn unsent_there(terminal: u32) -> bool {
+    let prompt = crate::screen_of(&terminal.to_string()).ok().and_then(|screen| drive::prompt::prompt(&screen));
+    prompt.is_some_and(|prompt| prompt.stashed || !prompt.draft.is_empty())
+}
+
 /// The chat of Terminal `terminal` where one runs now: none is started
 /// for it.
 pub fn reach_running(terminal: u32) -> Option<UnixStream> {

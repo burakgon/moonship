@@ -425,8 +425,9 @@ impl Viewer {
         }
     }
 
-    /// What the line above the list's foot says in full: an update, or what
-    /// is new. A word about the last workspace was read.
+    /// What the line above the list's foot says in full: the question about
+    /// Terminals of another login, an update, or what is new. A word about
+    /// the last workspace was read.
     pub(super) fn open_notice(&mut self, view: View) {
         use crate::app::sidebar::Notice;
         match self.bar.as_ref().and_then(Bar::notice).map(|(.., notice)| notice) {
@@ -435,6 +436,7 @@ impl Viewer {
                     bar.word = None;
                 }
             }
+            Some(Notice::Again) => self.look_again(view),
             Some(Notice::Update) => self.open_version(view),
             Some(Notice::News) => self.show_notes(view, false),
             None => {}

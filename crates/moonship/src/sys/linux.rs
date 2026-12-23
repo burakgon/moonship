@@ -113,6 +113,16 @@ pub fn peer_pid(fd: RawFd) -> Option<u32> {
     (ok == 0 && len == 12 && cred[1] == uid() && cred[0] > 1).then_some(cred[0])
 }
 
+/// No login of a person's is told from another here: a program keeps its
+/// account and its keys when its person logs out.
+pub fn login() -> Option<(u32, bool)> {
+    None
+}
+
+pub fn login_of(_pid: Pid) -> Option<u32> {
+    None
+}
+
 /// How a socket address begins: with its family alone.
 pub(super) fn address_family(family: c_int, _len: u8) -> [u8; 2] {
     (family as u16).to_ne_bytes()

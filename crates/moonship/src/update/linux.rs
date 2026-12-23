@@ -382,21 +382,29 @@ pub fn run_command(check_only: bool) -> Result<(), String> {
 }
 
 pub fn relaunch(pid: &str, bundle: &str) -> Result<(), String> {
-    let pid = pid.parse::<i32>().ok().filter(|n| *n > 1).ok_or("invalid pid")?;
     if running_bundle().as_deref() != Some(Path::new(bundle)) {
         return Err("unknown Moonship installation".into());
     }
-    for _ in 0..600 {
-        if sys::signal_process(pid, 0).is_err() {
-            return Command::new(Path::new(bundle).join("bin/moonship"))
-                .arg("app")
-                .spawn()
-                .map(drop)
-                .map_err(fail);
+    quit(pid, std::time::Duration::from_secs(30))?;
+    open(bundle)
+}
+
+/// Waits until the App, process `pid`, has quit, and no longer than `patience`.
+pub fn quit(pid: &str, patience: std::time::Duration) -> Result<(), String> {
+    let pid = pid.parse::<i32>().ok().filter(|n| *n > 1).ok_or("invalid pid")?;
+    let deadline = std::time::Instant::now() + patience;
+    while sys::signal_process(pid, 0).is_ok() {
+        if std::time::Instant::now() > deadline {
+            return Err("the previous App is still running".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Err("the previous App is still running".into())
+    Ok(())
+}
+
+/// Opens the App in `bundle`.
+pub fn open(bundle: &str) -> Result<(), String> {
+    Command::new(Path::new(bundle).join("bin/moonship")).arg("app").spawn().map(drop).map_err(fail)
 }
 
 /// Install only a complete extracted distribution. The executable's

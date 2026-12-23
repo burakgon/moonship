@@ -79,6 +79,7 @@ mod page_split;
 mod project_flags;
 mod row_menu;
 mod arranging;
+mod again;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -328,8 +329,12 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     welcome::first_start(super::welcome::state::at_start(control, remote));
     super::releases::begin();
     // Opening the App starts Moonship, if it is not running, and brings back
-    // the Terminals of before a reboot, if they wait to be.
-    let writer = cli::connect().map_err(|e| e.to_string())?;
+    // the Terminals of before a reboot, if they wait to be. A Core of another
+    // login that holds none gives way to one of this.
+    let mut writer = cli::connect().map_err(|e| e.to_string())?;
+    if !remote && crate::again::end_empty() {
+        writer = cli::connect().map_err(|e| e.to_string())?;
+    }
     if !remote {
         let (argv, cwd, env) = cli::new_shell(&settings::current());
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
@@ -485,6 +490,8 @@ fn open(
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) =
         (with_bar && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
+    // Only what the App runs from as a bundle can be opened anew.
+    let again = updater.as_ref().map(|_| again::Again::at_start()).unwrap_or_default();
     let option = settings.option;
     let keybinds = settings.clone();
     // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
@@ -633,6 +640,7 @@ fn open(
         next_step: None,
         updater,
         relaunched: None,
+        again,
         asking: Default::default(),
         foot_of: None,
         looking: Default::default(),
@@ -1368,9 +1376,11 @@ struct Viewer {
     /// The updates of the bundle the App runs from, if it is one that
     /// updates (ADR-0007).
     updater: Option<Updater>,
-    /// In control mode, the bundle the App would have opened anew once an
-    /// update was installed.
-    relaunched: Option<std::path::PathBuf>,
+    /// What the App has a helper do once it has quit: the bundle it opens
+    /// anew, and the Keeper of another login it ends before.
+    relaunched: Option<Vec<std::ffi::OsString>>,
+    /// A Core of another login, which the window asks about.
+    again: again::Again,
     /// When the bar at the window's bottom last asked what the plans of the
     /// computer in front have left.
     asking: super::foot::Asking,
@@ -2899,6 +2909,7 @@ impl Viewer {
             }
         }
         self.take_told(view);
+        self.follow_again(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
             self.deliver_alert(view, &self.connection.clone(), alert);
         }
@@ -2964,7 +2975,8 @@ impl Viewer {
             if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
                 self.project_actions.startup = Some(self.connection.clone());
             }
-            if !self.connection.remote() {
+            // One question at a time: that of a Core of another login first.
+            if !self.connection.remote() && !self.again.waits() {
                 self.ask_about_hook();
             }
         }
@@ -4329,25 +4341,32 @@ impl Viewer {
         }
         let Some(updater) = &self.updater else { return };
         let bundle = updater.bundle().to_owned();
-        self.relaunched = Some(bundle.clone());
-        if self.control {
-            return;
+        if let Err(e) = self.open_anew(view, &bundle, None) {
+            eprintln!("moonship: the update is installed, but Moonship cannot open anew: {e}; open it again to use it");
         }
+    }
+
+    /// Quits, and has a helper open the App in `bundle` once it has; before
+    /// that it ends `keeper`, where one of another login is to end.
+    fn open_anew(&mut self, view: View, bundle: &std::path::Path, keeper: Option<crate::bridge::Keeper>) -> std::io::Result<()> {
         use std::os::unix::process::CommandExt;
+        let keeper = keeper.map(|keeper| [keeper.pid.to_string(), keeper.started.to_string()]);
+        let words: Vec<std::ffi::OsString> = std::iter::once(bundle.into()).chain(keeper.into_iter().flatten().map(Into::into)).collect();
+        self.relaunched = Some(words.clone());
+        if self.control {
+            return Ok(());
+        }
         let helper = bundle.join(if cfg!(target_os = "linux") { "bin/moonship" } else { "Contents/MacOS/moonship" });
-        let pid = std::process::id().to_string();
-        let opened = std::process::Command::new(helper)
-            .args(["relaunch", &pid])
-            .arg(&bundle)
+        std::process::Command::new(helper)
+            .args(["relaunch", &std::process::id().to_string()])
+            .args(words)
             .process_group(0)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn();
-        match opened {
-            Ok(_) => self.quit(view),
-            Err(e) => eprintln!("moonship: the update is installed, but Moonship cannot open anew: {e}; open it again to use it"),
-        }
+            .spawn()?;
+        self.quit(view);
+        Ok(())
     }
 
     /// Makes the text of what has the keys `by` points bigger, or smaller if
@@ -4737,7 +4756,7 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::CheckForUpdates as isize));
                 reply(Ok(()));
             }
-            ["relaunched"] => reply_text(&self.relaunched.as_ref().map(|path| path.display().to_string()).unwrap_or_default()),
+            ["relaunched"] => reply_text(&self.relaunched.as_ref().map(|words| words.join(std::ffi::OsStr::new(" ")).to_string_lossy().into_owned()).unwrap_or_default()),
             ["opened"] => reply_text(&self.opened.as_ref().map(|path| path.display().to_string()).unwrap_or_default()),
             ["alerts"] => {
                 // `<sound> <id> ... @<milliseconds since 1970>`.

@@ -5,6 +5,8 @@ use super::*;
 mod agents_page;
 #[path = "agent_picker.rs"]
 mod agent_picker;
+#[path = "another_login.rs"]
+mod another_login;
 #[path = "arranging.rs"]
 mod arranging;
 #[path = "attention.rs"]

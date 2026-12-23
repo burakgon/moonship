@@ -1,0 +1,390 @@
+//! A Moonship that goes on in a login of the Mac which has ended: the window
+//! says so as it starts, and begins it anew at one press (ADR-0052). A test
+//! says of which login a process is by a variable, on Linux too.
+use super::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// The login that has ended, or whose Core it is, and the one the window
+/// is of.
+const BEFORE: &str = "1";
+const NOW: &str = "2";
+
+/// A computer with the App as a person has it: in the folder its system
+/// keeps one in, from which alone it opens itself anew. What opens it is a
+/// stand-in, which writes what it was given and what ran just then.
+struct Home {
+    client: Client,
+    program: PathBuf,
+}
+
+impl Home {
+    fn new() -> Self {
+        let client = Client::new();
+        let place = if cfg!(target_os = "macos") { "Moonship.app/Contents/MacOS/moonship" } else { "moonship/bin/moonship" };
+        let program = client.lab().join(place);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        // By a child of its own: see `write_lab_program`.
+        assert!(Command::new("/bin/cp").arg(env!("CARGO_BIN_EXE_moonship")).arg(&program).status().unwrap().success());
+        if cfg!(target_os = "linux") {
+            std::fs::write(client.lab().join("moonship/VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
+        }
+        let opens = format!("#!/bin/sh\nfor of in keeper core; do\n  pid=$(cat '{run}/'$of.pid 2>/dev/null) && kill -0 \"$pid\" 2>/dev/null && echo \"$of runs\" >> '{lab}/opened'\ndone\necho \"$1\" >> '{lab}/opened'\n", run = client.0.join("r").display(), lab = client.lab().display());
+        write_lab_program(&client.lab().join("open"), &opens);
+        std::fs::create_dir_all(client.0.join("config")).unwrap();
+        Self { client, program }
+    }
+
+    /// A command of the App's own program, of the login `login`.
+    fn command(&self, login: &str, args: &[&str]) -> Command {
+        let like = self.client.command(args);
+        let mut command = Command::new(&self.program);
+        command.args(like.get_args());
+        for (name, value) in like.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.env("MOONSHIP_TEST_LOGIN", login).env("MOONSHIP_TEST_OPEN", self.client.lab().join("open"));
+        command
+    }
+
+    fn ok(&self, login: &str, args: &[&str]) -> String {
+        let out = self.command(login, args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// A Terminal of the login that has ended, where the first begins the
+    /// Keeper.
+    fn opened(&self, words: &[&str]) -> String {
+        self.ok(BEFORE, &[&["open", "--tab", "--"], words].concat())
+    }
+
+    fn window(&self) -> App {
+        App::launch(&mut self.command(NOW, &["app", "--control"]))
+    }
+
+    /// Ends the Terminals and opens the App as the window asked for:
+    /// `words` as it told them.
+    fn helper(&self, window: u32, words: &str) -> std::process::Child {
+        let window = window.to_string();
+        let args: Vec<&str> = ["relaunch", &window].into_iter().chain(words.split(' ')).collect();
+        self.command(NOW, &args).spawn().unwrap()
+    }
+
+    fn bundle(&self) -> &Path {
+        self.program.ancestors().nth(if cfg!(target_os = "macos") { 3 } else { 2 }).unwrap()
+    }
+
+    fn keeper(&self) -> u32 {
+        std::fs::read_to_string(self.client.0.join("r/keeper.pid")).unwrap().trim().parse().unwrap()
+    }
+
+    /// What the stand-in for what opens the App wrote.
+    fn openings(&self) -> Vec<String> {
+        std::fs::read_to_string(self.client.lab().join("opened")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+}
+
+fn runs(pid: u32) -> bool {
+    Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success()
+}
+
+fn signal(pid: u32, signal: &str) {
+    assert!(Command::new("kill").args([signal, &pid.to_string()]).status().unwrap().success());
+}
+
+/// What the question says, line by line.
+fn said(app: &mut App) -> Vec<String> {
+    app.scene().lines().filter_map(|line| line.strip_prefix("again-says ")).map(str::to_owned).collect()
+}
+
+/// Whether the window asks, or a row of its list leads to the question.
+fn offers(app: &mut App) -> bool {
+    let scene = app.scene();
+    scene.contains("\nagain card ") || scene.contains("Start the Terminals again")
+}
+
+/// The words the window gives its helper, once it was told to start again.
+#[track_caller]
+fn given(app: &mut App) -> String {
+    let mut told = String::new();
+    until(|| {
+        told = app.ask("relaunched").trim().strip_prefix("ok").unwrap().trim().to_owned();
+        !told.is_empty()
+    });
+    told
+}
+
+const WHERE: &str = "Plain They run in an earlier login of this Mac. There ssh, the keychain and some sign-ins may not work.";
+const BACK: &str = "Plain Your tabs come back. The text in the Terminals does not.";
+
+#[test]
+fn a_core_of_another_login_is_asked_about_as_the_window_starts_and_later_leaves_a_row() {
+    let home = Home::new();
+    let id = home.opened(&["sleep", "600"]);
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [WHERE, "Busy sleep is still running.", BACK]);
+    // It came by itself: a Return typed by habit is no answer.
+    assert!(app.scene().lines().any(|line| line.starts_with("again card ") && line.ends_with(" none Start the Terminals again?")), "{}", app.scene());
+    send_key(&mut app, 0x24, 0);
+    assert!(app.scene().contains("\nagain card "));
+    app.click("again later");
+    assert!(!app.scene().contains("\nagain card "), "{}", app.scene());
+    // The row stays, and leads back.
+    see(&mut app, "\nbutton notice ");
+    assert!(app.scene().contains("Start the Terminals again…"), "{}", app.scene());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!app.scene().contains("\nagain card "), "it asked again by itself");
+    app.click("button notice");
+    see(&mut app, "\nagain card ");
+    // Asked for, Return answers it.
+    assert!(app.scene().contains(" again Start the Terminals again?"), "{}", app.scene());
+    app.click("again later");
+    // The next start asks again; one of the Core's own login never does.
+    assert_eq!(app.ask("relaunched").trim(), "ok");
+    drop(app);
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    drop(app);
+    let mut app = App::launch(&mut home.command(BEFORE, &["app", "--control"]));
+    see(&mut app, &format!("\npane {id} "));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!offers(&mut app), "{}", app.scene());
+}
+
+#[test]
+fn started_again_every_tab_comes_back_in_its_folder_and_the_other_login_holds_nothing() {
+    let home = Home::new();
+    let folder = home.client.0.join("Şehir işi");
+    std::fs::create_dir(&folder).unwrap();
+    let in_folder = home.command(BEFORE, &["open", "--tab", "--", "sleep", "600"]).current_dir(&folder).output().unwrap();
+    assert!(in_folder.status.success());
+    let second = home.opened(&["sh", "-c", "trap '' HUP; sleep 600"]);
+    home.ok(BEFORE, &["rename", &second, "Uzun iş"]);
+    let before = home.keeper();
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    app.click("again again");
+    let words = given(&mut app);
+    assert!(words.starts_with(&format!("{} {before} ", home.bundle().display())), "{words}");
+    // Told twice, it still opens once.
+    assert!(!app.scene().contains("\nagain card "));
+    let window = app.child.id();
+    let mut helper = home.helper(window, &words);
+    // While the window is there, nothing ends.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(runs(before) && home.openings().is_empty());
+    drop(app);
+    assert!(helper.wait().unwrap().success());
+    // The Keeper and the Core were gone as the App was opened.
+    assert_eq!(home.openings(), [home.bundle().display().to_string()]);
+    assert!(!runs(before));
+    // The App it opens begins its own, and the tabs are there, once.
+    let mut app = home.window();
+    see(&mut app, "\npane ");
+    let after = home.keeper();
+    assert!(after != before && runs(after));
+    until(|| home.ok(NOW, &["layout"]).matches("tab ").count() == 2);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!offers(&mut app) && app.scene().contains("Uzun iş"), "{}", app.scene());
+    let tabs: Vec<String> = home.ok(NOW, &["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(|id| id.split(' ').next().unwrap().to_owned()).collect();
+    for id in &tabs {
+        home.ok(NOW, &["write", id, "pwd\r"]);
+    }
+    until_written(&home.client, &tabs[0], &folder.display().to_string());
+    // A second helper, of a second press or another window, finds another
+    // Keeper, and only opens the App.
+    assert!(home.helper(window, &words).wait().unwrap().success());
+    assert!(runs(after));
+    assert_eq!(home.openings().last(), Some(&home.bundle().display().to_string()));
+    assert_eq!(home.ok(NOW, &["layout"]).matches("tab ").count(), 2);
+}
+
+/// Claude Code in a Terminal, as far as this window can tell: idle, its
+/// conversation known, and words on the line a message is typed on.
+const TYPED: &str = r#"#!/bin/sh
+b64() { printf %s "$1" | base64 | tr -d '\n'; }
+"$HOME/.local/bin/osc7577" $$ "$(date +%s)" "argv=$(b64 claude),$(b64 --resume),$(b64 "$2")"
+printf '\033]7501;state=idle:app=claude\033\\'
+rule=$(printf '%*s' "$(stty size | cut -d' ' -f2)" '' | sed 's/ /─/g')
+printf '%s\r\n❯ half a thought\r\n%s\r\n' "$rule" "$rule"
+read line
+"#;
+
+#[test]
+fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_come_back() {
+    const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+    let home = Home::new();
+    crate::made_up::agent(&home.client.0, "codex");
+    let bin = home.client.0.join(".local/bin");
+    let resting = home.opened(&[bin.join("codex").to_str().unwrap(), "resume", CONVERSATION]);
+    until_written(&home.client, &resting, "resumed codex");
+    write_lab_program(&bin.join("claude"), TYPED);
+    let typed = home.opened(&[bin.join("claude").to_str().unwrap(), "--resume", CONVERSATION]);
+    until_written(&home.client, &typed, "half a thought");
+    home.ok(BEFORE, &["rename", &typed, "Fix login"]);
+    home.opened(&["sh", "-c", r"printf '\033]7501;state=working:app=codex\033\\'; read line"]);
+    let loose = home.client.0.join("Loose");
+    std::fs::create_dir(&loose).unwrap();
+    assert!(home.command(BEFORE, &["projects", "temp"]).current_dir(&loose).output().unwrap().status.success());
+    home.ok(BEFORE, &["focus", &resting]);
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    // An agent that rests is no loss: it is there again.
+    assert_eq!(said(&mut app), [
+        WHERE,
+        "Busy Codex is still working.",
+        "Lost What you typed in “Fix login” and did not send is lost.",
+        "Lost The tab of a temp project does not come back. Its folder stays.",
+        "Plain Your tabs and your agents’ conversations come back. The text in the Terminals does not.",
+    ]);
+    app.click("again again");
+    let words = given(&mut app);
+    let window = app.child.id();
+    drop(app);
+    assert!(home.helper(window, &words).wait().unwrap().success());
+    let mut app = home.window();
+    until(|| home.ok(NOW, &["layout"]).matches("tab ").count() == 3);
+    let tabs: Vec<String> = home.ok(NOW, &["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(|id| id.split(' ').next().unwrap().to_owned()).collect();
+    until(|| tabs.iter().any(|id| rows_of(&home.client, id).contains(&format!("resumedcodex{CONVERSATION}"))));
+    assert!(!offers(&mut app) && loose.is_dir());
+}
+
+#[test]
+fn a_core_of_another_login_that_holds_nothing_gives_way_without_a_question() {
+    let home = Home::new();
+    // Tabs of before a restart wait to be brought back.
+    let id = home.opened(&["sleep", "600"]);
+    home.ok(BEFORE, &["rename", &id, "Waits"]);
+    home.ok(BEFORE, &["shutdown"]);
+    // A phone, or a command over SSH, begins one where the keychain is
+    // locked; nothing is opened in it.
+    assert!(!home.ok(BEFORE, &["projects", "list"]).is_empty());
+    let before = home.keeper();
+    let mut app = home.window();
+    see(&mut app, "\npane ");
+    until(|| app.scene().contains("Waits"));
+    assert!(!runs(before));
+    assert!(home.keeper() != before);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!offers(&mut app), "{}", app.scene());
+}
+
+#[test]
+fn edits_that_are_not_saved_are_saved_first_and_then_it_starts_again() {
+    let home = Home::new();
+    let folder = home.client.0.join("Orbit");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("notes.txt"), "Original").unwrap();
+    let opened = home.command(BEFORE, &["open", "--tab", "--", "cat"]).current_dir(&folder).output().unwrap();
+    assert!(opened.status.success());
+    let mut app = home.window();
+    app.ask("resize 1280 800");
+    see(&mut app, "\nagain card ");
+    app.click("again later");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    until(|| app.scene().contains("files-lines "));
+    app.ask("select-all");
+    app.ask("commit Ready");
+    app.click("button notice");
+    see(&mut app, "\nagain card ");
+    let blocked = "Failed Save edits and finish drafts first.";
+    assert_eq!(said(&mut app)[..2], [WHERE, blocked]);
+    assert!(app.scene().lines().any(|line| line.starts_with("again again ") && line.ends_with(" off")), "{}", app.scene());
+    send_key(&mut app, 0x24, 0);
+    assert_eq!(app.ask("relaunched").trim(), "ok");
+    app.click("again later");
+    app.click("file save");
+    until(|| std::fs::read_to_string(folder.join("notes.txt")).unwrap() == "Ready");
+    app.click("button notice");
+    see(&mut app, "\nagain card ");
+    assert!(!said(&mut app).iter().any(|line| line == blocked), "{:?}", said(&mut app));
+    app.click("again again");
+    assert!(!given(&mut app).is_empty());
+}
+
+#[test]
+fn what_began_since_the_question_is_said_before_it_ends() {
+    let home = Home::new();
+    let id = home.opened(&["sh", "-i"]);
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [WHERE, BACK]);
+    home.ok(BEFORE, &["write", &id, "printf 'be%s' gun; exec sleep 600\r"]);
+    until_written(&home.client, &id, "begun");
+    std::thread::sleep(Duration::from_millis(300));
+    app.click("again again");
+    see(&mut app, "sleep is still running.");
+    assert_eq!(app.ask("relaunched").trim(), "ok");
+    app.click("again again");
+    assert!(!given(&mut app).is_empty());
+}
+
+#[test]
+fn a_core_that_does_not_end_is_left_and_the_app_opens_all_the_same() {
+    let home = Home::new();
+    home.opened(&["sleep", "600"]);
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    app.click("again again");
+    let words = given(&mut app);
+    let (window, keeper) = (app.child.id(), home.keeper());
+    drop(app);
+    // One killed before it did anything leaves all as it was.
+    let mut waits = Command::new("sleep").arg("600").spawn().unwrap();
+    let mut killed = home.helper(waits.id(), &words);
+    std::thread::sleep(Duration::from_millis(200));
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    waits.kill().unwrap();
+    waits.wait().unwrap();
+    assert!(runs(keeper) && home.openings().is_empty());
+    // Held, it answers nobody and ends for nobody.
+    signal(keeper, "-STOP");
+    let began = Instant::now();
+    let helper = home.helper(window, &words).wait();
+    let opened = home.openings();
+    signal(keeper, "-CONT");
+    assert!(helper.unwrap().success(), "after {:?}", began.elapsed());
+    assert_eq!(opened, ["keeper runs", &home.bundle().display().to_string()]);
+    until(|| !runs(keeper));
+    // What it was told is done late, and the tabs wait all the same. That
+    // it failed is no news once there is another.
+    let mut app = home.window();
+    until(|| home.ok(NOW, &["layout"]).matches("tab ").count() == 1);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!app.scene().contains("\nagain card "), "{}", app.scene());
+}
+
+#[test]
+fn a_try_that_failed_is_told_once_with_the_question() {
+    let home = Home::new();
+    home.opened(&["sleep", "600"]);
+    std::fs::write(home.client.0.join("r/not-again"), "Moonship did not stop").unwrap();
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [WHERE, "Failed The last try failed: Moonship’s background program did not end.", "Busy sleep is still running.", BACK]);
+    drop(app);
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [WHERE, "Busy sleep is still running.", BACK]);
+}
+
+#[test]
+fn no_core_begins_in_a_login_that_has_ended() {
+    let home = Home::new();
+    let ended = format!("{BEFORE} ended");
+    let out = home.command(&ended, &["open", "--", "true"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("this login has ended: open Moonship again"), "{out:?}");
+    assert!(!home.client.0.join("r/keeper.pid").exists());
+    // One that runs still answers there.
+    home.opened(&["sleep", "600"]);
+    assert!(home.ok(&ended, &["layout"]).contains("tab "));
+}
