@@ -118,8 +118,11 @@ enum ResumePress: Equatable {
         }
     }
 
-    /// A press goes on with it as a chat: a Terminal can be asked for instead.
-    static func offersTerminal(_ talk: Conversation) -> Bool { talk.chat && talk.terminal == nil && !talk.running }
+    /// A press goes on with it as a chat: a Terminal can be asked for instead,
+    /// but not for one that is only a chat.
+    static func offersTerminal(_ talk: Conversation) -> Bool {
+        talk.chat && talk.terminal == nil && !talk.running && !talk.journal
+    }
 }
 
 enum ResumeCopy {
@@ -231,7 +234,7 @@ final class ComputerConversations {
                 ? $0
                 : Conversation(
                     agent: $0.agent, id: $0.id, title: $0.title, folder: $0.folder, used: $0.used, chat: $0.chat,
-                    running: $0.running, terminal: terminal)
+                    running: $0.running, terminal: terminal, journal: $0.journal)
         }
     }
 

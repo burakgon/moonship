@@ -2,9 +2,10 @@ import MoonshipBridge
 import SwiftUI
 
 /// The conversations a computer's agents keep, of every agent in one list:
-/// those of the project in front first. A press goes on with one, never
-/// twice: in the tab that has it, or in a new one in its own folder, as a
-/// chat where the computer can show it as one.
+/// those of the project in front first, and under those that what is typed
+/// finds by their names the ones it was said in. A press goes on with one,
+/// never twice: in the tab that has it, or in a new one in its own folder, as
+/// a chat where the computer can show it as one.
 struct ResumeSheet: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
@@ -13,6 +14,7 @@ struct ResumeSheet: View {
     @State private var refusal: String?
     /// It has read since it opened.
     @State private var asked = false
+    @State private var said = SaidSearch()
 
     private var shelf: ComputerConversations { host.conversations }
     private var askable: Bool { host.canInteract && host.resumes && host.bridge != nil }
@@ -20,6 +22,10 @@ struct ResumeSheet: View {
     private struct Asking: Equatable {
         let connection: UUID
         let askable: Bool
+    }
+    /// What is typed, once the computer can be asked for it.
+    private var question: SaidSearch.Question? {
+        askable && shelf.rows != nil ? .init(query, connection: host.connectionID) : nil
     }
     /// One is on its way: the others take no press meanwhile.
     private var opening: Bool { host.workspaceOpening != nil }
@@ -45,6 +51,10 @@ struct ResumeSheet: View {
                     asked = true
                     shelf.read(on: host)
                 }
+            }
+            .task(id: question) {
+                guard let question, let bridge = host.bridge else { return }
+                await said.look(for: question) { try await bridge.said($0, from: $1) }
             }
             .alert(
                 "The conversation was not resumed",
@@ -87,6 +97,7 @@ struct ResumeSheet: View {
     private func list(_ all: [Conversation]) -> some View {
         let places = ConversationPlaces(host)
         let rows = ResumeRows(all, places: places, query: query)
+        let said = said.about(query)
         return List {
             if !rows.here.isEmpty, let front = places.frontName {
                 Section {
@@ -104,6 +115,20 @@ struct ResumeSheet: View {
                 }
                 .listRowBackground(Color.clear)
             }
+            if !said.found.isEmpty {
+                Section {
+                    TitleRow("Said in conversations", first: rows.isEmpty, close: fleet.sideBar)
+                    ForEach(said.found, id: \.conversation.key) { found in
+                        ForEach(found.lines.indices, id: \.self) { row(found.lines[$0], in: found.conversation) }
+                    }
+                }
+                .listRowBackground(Color.clear)
+            }
+            if !rows.isEmpty || !said.found.isEmpty {
+                SaidFoot(said: said, name: fleet.computerName(host))
+                    .listRowInsets(.init(top: 14, leading: Measure.margin, bottom: 14, trailing: Measure.margin))
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
         }
         .listStyle(.plain).clearTop()
         .environment(\.defaultMinListRowHeight, 1)
@@ -111,8 +136,12 @@ struct ResumeSheet: View {
         .overlay {
             if all.isEmpty {
                 ContentUnavailableView("No conversations to resume here yet", systemImage: "clock.arrow.circlepath")
-            } else if rows.isEmpty {
-                ContentUnavailableView.search(text: query)
+            } else if rows.isEmpty, said.found.isEmpty {
+                if said.question?.asks == true {
+                    NothingSaid(said: said, name: fleet.computerName(host))
+                } else {
+                    ContentUnavailableView.search(text: query)
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -137,6 +166,21 @@ struct ResumeSheet: View {
         .accessibilityIdentifier("conversation-" + talk.title)
     }
 
+    /// A message that has what is typed: its line, and under it whose it is.
+    private func row(_ line: SaidMessage, in talk: Conversation) -> some View {
+        let who = line.you ? String(localized: "You") : AgentName.title(talk.agent)
+        return Button {
+            press(talk, chat: nil)
+        } label: {
+            ConversationRow(
+                talk: talk, detail: who + "\u{A0}· " + talk.title, opening: opening && pressed == talk.key, said: line)
+        }
+        .listRowInsets(.init(top: 8, leading: Measure.margin, bottom: 8, trailing: Measure.margin))
+        .allowsHitTesting(!opening)
+        .modifier(ResumeInTerminal(talk: talk) { press(talk, chat: false) })
+        .accessibilityIdentifier("said-in-" + talk.title)
+    }
+
     private func press(_ talk: Conversation, chat: Bool?) {
         guard !opening else { return }
         pressed = talk.key
@@ -152,6 +196,8 @@ struct ConversationRow: View {
     /// Its agent and project, where several stand in one list.
     var detail: String?
     var opening = false
+    /// The message it was found by, in place of its title.
+    var said: SaidMessage?
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
@@ -161,11 +207,12 @@ struct ConversationRow: View {
             ListMark(program: talk.agent, size: 18 * min(scale, 1.6)).foregroundStyle(Ink.secondary)
                 .frame(width: 24 * min(scale, 1.6))
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: talk.title).lineLimit(tall ? 3 : 1)
+                (said.map { Text($0.shown()) } ?? Text(verbatim: talk.title))
+                    .lineLimit((tall ? 3 : 1) + (said == nil ? 0 : 1))
                     .foregroundStyle(talk.elsewhere ? Ink.secondary : .primary)
                 if let detail {
                     Text(verbatim: detail).font(.subheadline).foregroundStyle(Ink.secondary)
-                        .lineLimit(tall ? 2 : 1).truncationMode(.middle)
+                        .lineLimit(tall ? 2 : 1).truncationMode(said == nil ? .middle : .tail)
                 }
                 // At the largest sizes the words take the row's whole width.
                 if tall { state }
@@ -177,7 +224,7 @@ struct ConversationRow: View {
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            Text(verbatim: [talk.title, detail ?? AgentName.title(talk.agent)].joined(separator: ", "))
+            Text(verbatim: [said?.line ?? talk.title, detail ?? AgentName.title(talk.agent)].joined(separator: ", "))
         )
         .accessibilityValue(spoken)
     }

@@ -3,9 +3,9 @@ import Foundation
 /// A conversation an agent keeps on a computer, as `projects conversations`
 /// tells it, to go on with in its own folder.
 public struct Conversation: Sendable, Equatable {
-    /// `claude`, `codex` or `antigravity`.
+    /// `claude`, `codex` and the others of `agents`.
     public let agent: String
-    /// The agent's own id of it.
+    /// The agent's own id of it, or that of its chat.
     public let id: String
     public let title: String
     public let folder: String
@@ -17,10 +17,13 @@ public struct Conversation: Sendable, Equatable {
     public let running: Bool
     /// The Terminal of that computer it is open in.
     public let terminal: TerminalID?
+    /// It is known from what Moonship keeps of its chat there alone, and
+    /// opens again as that chat, never in a Terminal.
+    public let journal: Bool
 
     public init(
         agent: String, id: String, title: String, folder: String, used: UInt64, chat: Bool, running: Bool,
-        terminal: TerminalID?
+        terminal: TerminalID?, journal: Bool = false
     ) {
         self.agent = agent
         self.id = id
@@ -30,6 +33,7 @@ public struct Conversation: Sendable, Equatable {
         self.chat = chat
         self.running = running
         self.terminal = terminal
+        self.journal = journal
     }
 
     /// One of two agents may have the same id.
@@ -40,11 +44,13 @@ public struct Conversation: Sendable, Equatable {
 
     /// The agents whose conversations are listed. A row of another one is
     /// left out: this app could not say what it is.
-    public static let agents = ["claude", "codex", "antigravity"]
+    public static let agents = [
+        "claude", "codex", "antigravity", "pi", "opencode", "gemini", "qwen", "auggie", "kimi", "cline", "droid",
+    ]
 }
 
 extension Conversation: Decodable {
-    private enum Key: String, CodingKey { case agent, id, title, folder, used, chat, running, terminal }
+    private enum Key: String, CodingKey { case agent, id, title, folder, used, chat, running, terminal, journal }
 
     public init(from decoder: any Decoder) throws {
         let row = try decoder.container(keyedBy: Key.self)
@@ -64,6 +70,7 @@ extension Conversation: Decodable {
         chat = try row.decodeIfPresent(Bool.self, forKey: .chat) == true
         running = try row.decodeIfPresent(Bool.self, forKey: .running) == true
         terminal = try row.decodeIfPresent(TerminalID.self, forKey: .terminal)
+        journal = try row.decodeIfPresent(Bool.self, forKey: .journal) == true
         guard Self.agents.contains(agent), folder.hasPrefix("/"), terminal != 0 else { throw BridgeFailure.malformed }
     }
 }

@@ -11,7 +11,12 @@ public enum AgentName {
         default: nil
         }
     }
-    public static func title(_ program: String) -> String { known(program) ?? program }
+    /// Those that are a chat alone, by the names of their programs.
+    private static let chats = [
+        "gemini": "Gemini CLI", "qwen": "Qwen Code", "auggie": "Auggie", "kimi": "Kimi", "cline": "Cline",
+        "droid": "Droid",
+    ]
+    public static func title(_ program: String) -> String { known(program) ?? chats[program] ?? program }
     /// The agent in a tab, by the name of its program: what it tells of
     /// itself, as Claude Code does with a longer one, or else what the tab was
     /// opened to run. An agent typed in a shell is known by its word alone.

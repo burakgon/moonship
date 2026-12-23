@@ -84,7 +84,9 @@ computer's: the agent, its model and effort for this start, **Chat** or
 its plan. A profile is made and changed in **Agents**, on a computer.
 **Resume a Conversation…** lists what the agents on that computer keep, this
 project's first, with a search over it: a tap goes on with one, as a chat
-where its agent can be one, and a long press opens it in a terminal.
+where its agent can be one, and a long press opens it in a terminal. From two
+letters on, **Said in conversations** stands under the titles, with each line
+that has the words, who said it and where. The computer does the searching.
 
 **…** holds Changes, Files, Pull Request and Find, then Browser, Screens and
 Full Screen, or a chat's Actions and About, then Rename Tab… and Close Tab.

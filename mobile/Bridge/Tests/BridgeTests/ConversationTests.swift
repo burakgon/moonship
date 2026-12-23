@@ -32,7 +32,7 @@ private func row(
         row("claude", "a", "Fix \"it\" 🚀", used: "1797000400000", #","chat":true,"running":true,"terminal":3,"later":1"#),
         row("codex", "b", ""),
         row("codex", "c", "Bad\u{1b}[2J"),
-        row("pi", "d", "Not one of the three"),
+        row("other", "d", "Of an agent the app does not know"),
         row("claude", "e", "No time", used: "-5"),
         row("claude", "f", "Terminal none", #","terminal":0"#),
         row("claude", "g", "Somewhere", folder: "relative"),
@@ -40,16 +40,24 @@ private func row(
         "7",
         row("antigravity", "i", "Draw the picker", folder: "/w/Çalışma atlas", used: "1797000000000"),
         row("codex", "j", "Rename the socket", #","running":true"#),
+        row("pi", "k", "Read the map", #","chat":true"#),
+        row("opencode", "l", "Sort the imports"),
+        row("gemini", "m", "A chat had there", #","chat":true,"journal":true"#),
     ]
     let read = try await conversations(#"{"version":1,"conversations":[\#(rows.joined(separator: ","))]}"#)
-    #expect(read.map(\.id) == ["a", "i", "j"])
+    #expect(read.map(\.id) == ["a", "i", "j", "k", "l", "m"])
+    #expect(read.map(\.journal) == [false, false, false, false, false, true])
+    #expect(Conversation.agents.map(AgentName.title) == [
+        "Claude Code", "Codex", "Antigravity", "Pi", "OpenCode", "Gemini CLI", "Qwen Code", "Auggie", "Kimi", "Cline",
+        "Droid",
+    ])
     #expect(
         read.first
             == Conversation(
                 agent: "claude", id: "a", title: "Fix \"it\" 🚀", folder: "/w/orbit", used: 1_797_000_400_000, chat: true,
                 running: true, terminal: 3))
     // Open in a Terminal of Moonship's: not running elsewhere.
-    #expect(read.map(\.elsewhere) == [false, false, true])
+    #expect(read.map(\.elsewhere) == [false, false, true, false, false, false])
     #expect(read[1].folder == "/w/Çalışma atlas" && !read[1].chat && read[1].terminal == nil)
     await #expect(throws: BridgeFailure.malformed) {
         try await conversations(#"{"version":2,"conversations":[]}"#)
@@ -115,6 +123,7 @@ private func row(
     // goes over to another route; one that starts a program waits for its answer.
     let connection = UUID()
     #expect(ProjectRequest(args: ["conversations"], connection: connection).readOnly)
+    #expect(ProjectRequest(args: ["conversations", "--with", "a"], connection: connection).readOnly)
     #expect(!ProjectRequest(args: ["resume", "claude", "a"], connection: connection).readOnly)
     #expect(!ProjectRequest(args: ["open", "a"], connection: connection).readOnly)
 }
@@ -128,4 +137,61 @@ private func row(
     let shared =
         #"{"version":1,"workspaces":[],"bots":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true,"conversations":true}}"#
     #expect(try JSONDecoder().decode(ProjectCatalog.self, from: Data(shared.utf8)).conversations)
+}
+
+/// What a computer answers to a search of what was said, read by the Bridge.
+@MainActor private func said(_ json: String, from: Int = 0) async throws -> (asked: Data?, answer: SaidAnswer) {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    try bridge.receive(hello)
+    let result = Task.immediate { try await bridge.said("flaky test", from: from) }
+    let asked = sent.last
+    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(json.utf8)))))
+    return (asked, try await result.value)
+}
+
+@Test @MainActor func whatWasSaidIsReadWithWhereItsWordsStandAndWhoseConversationsWereLookedThrough() async throws {
+    func words(_ words: [String]) -> Data {
+        var call = Writer()
+        call.tag(56, UInt32(words.count))
+        for word in words { call.string(word) }
+        return Packet.make(1, 1) + Packet.make(2, 1, frame(call.data))
+    }
+    let line = "Çok flaky bir test"
+    let hits = [
+        #"{"you":true,"at":2,"line":"\#(line)","spots":[[5,10],[15,19]]}"#,
+        // Not on letters of the line, or not a place in it at all.
+        #"{"at":3,"line":"\#(line)","spots":[[1,4],[9,900],[-1,3],[4,4],[7],[5,10]]}"#,
+        #"{"you":true,"at":4,"line":"Bad\u001b[2J","spots":[]}"#,
+        #"{"you":true,"at":5}"#, "7",
+    ]
+    let rows = [
+        row("claude", "a", "Flaky bridge test", #","hits":[\#(hits.joined(separator: ","))]"#),
+        row("gemini", "b", "Had there", #","chat":true,"journal":true,"hits":[{"line":"a test","spots":[[2,6]]}]"#),
+        row("codex", "c", "No message told"),
+        row("codex", "d", "None whole", #","hits":[7]"#),
+        row("other", "e", "Of an agent the app does not know", #","hits":[{"line":"a test"}]"#),
+    ]
+    let agents =
+        #"[{"name":"claude","title":"Claude Code"},{"name":"opencode","title":"OpenCode","needs":"sqlite3"},{"name":"gemini","title":"Gemini CLI","chats":true},{"title":"Bad\u001b[2J"},{"name":"x"},7]"#
+    let told = try await said(
+        #"{"version":1,"read":120,"of":400,"conversations":[\#(rows.joined(separator: ","))],"agents":\#(agents)}"#)
+    #expect(told.asked == words(["conversations", "--with", "flaky test"]))
+    let answer = told.answer
+    #expect(answer.read == 120 && answer.of == 400)
+    #expect(answer.found.map(\.conversation.id) == ["a", "b"])
+    let first = try #require(answer.found.first)
+    #expect(first.lines.map(\.at) == [2, 3] && first.lines.map(\.you) == [true, false])
+    #expect(first.lines.map { line in line.spots.map { String(line.line[$0]) } } == [["flaky", "test"], ["flaky"]])
+    #expect(answer.found[1].conversation.journal && answer.found[1].lines.map(\.line) == ["a test"])
+    #expect(
+        answer.agents
+            == SearchedAgents(
+                whole: ["Claude Code"], chats: ["Gemini CLI"], needs: [.init(agent: "OpenCode", program: "sqlite3")]))
+    // From where it left off; and a computer that does not say whose yet.
+    let older = try await said(#"{"version":1,"read":400,"of":400,"conversations":[]}"#, from: 120)
+    #expect(older.asked == words(["conversations", "--with", "flaky test", "--from", "120"]))
+    #expect(older.answer == SaidAnswer(found: [], read: 400, of: 400, agents: nil))
+    await #expect(throws: BridgeFailure.malformed) { try await said(#"{"version":2,"conversations":[]}"#) }
+    #expect(BridgeFailure.remote("Unknown Projects command.").unknownThere && !BridgeFailure.timeout.unknownThere)
 }

@@ -91,7 +91,10 @@ de hatırladığı **Sohbet** ya da **Terminal** seçimi ve planının bütün
 sınırları. Profiller bir bilgisayarda, **Agents**’ta eklenir ve değiştirilir.
 **Konuşmayı Sürdür…** o bilgisayardaki ajanların sakladığı konuşmaları, önce
 bu projeninkileri, üstünde bir aramayla listeler: dokununca konuşma, ajanı
-yapabiliyorsa sohbet olarak sürer; uzun basınca bir terminalde açılır.
+yapabiliyorsa sohbet olarak sürer; uzun basınca bir terminalde açılır. İki
+harften sonra başlıkların altında **Konuşmalarda söylenenler** gelir: sözün
+geçtiği her satır, kimin söylediği ve hangi konuşmada olduğu. Aramayı
+bilgisayar yapar.
 
 **…** içinde Değişiklikler, Dosyalar, Pull Request ve Bul, sonra Tarayıcı,
 Ekranlar ve Tam Ekran, bir sohbette bunların yerine Eylemler ve Hakkında, en

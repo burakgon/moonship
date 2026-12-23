@@ -7216,6 +7216,37 @@ final class Flows: XCTestCase {
         XCTAssertTrue(terminalShows("Stand-in Claude Code in a terminal"), app.debugDescription)
     }
 
+    /// Words that are in no title find the conversation they were said in,
+    /// under a heading of its own, and a press goes on with it; where nothing
+    /// is found it is said whose were searched (MS_TEST_CONVERSATIONS=1).
+    func testAConversationIsFoundByWhatWasSaidInIt() throws {
+        try startConversations()
+        openResumeSheet()
+        let field = element("resume-search")
+        field.tap()
+        field.typeText("test fail")
+        let found = app.buttons["said-in-Flaky bridge test on Linux"].firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Said in conversations"].firstMatch.exists, app.debugDescription)
+        XCTAssertFalse(conversation("Flaky bridge test on Linux").exists, app.debugDescription)
+        XCTAssertEqual(
+            found.label, "Why does the bridge test fail on Linux?, You\u{A0}· Flaky bridge test on Linux", app.debugDescription)
+        capture("Said in conversations", fold: false)
+        clearSearch(field)
+        field.typeText("thundering herd")
+        let searched = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Searched: Claude Code, Codex, Pi,'"))
+        XCTAssertTrue(searched.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Nothing found"].firstMatch.exists && !found.exists, app.debugDescription)
+        capture("Nothing said", fold: false)
+        clearSearch(field)
+        field.typeText("test fail")
+        XCTAssertTrue(found.waitForExistence(timeout: 15), app.debugDescription)
+        found.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("Why does the bridge test fail on Linux?").waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     /// New work shows the project's last conversations, to go on with one of
     /// those instead: a press opens it as a chat (MS_TEST_CONVERSATIONS=1).
     func testNewWorkGoesOnWithOneOfTheProjectsLastConversations() throws {

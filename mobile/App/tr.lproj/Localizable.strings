@@ -1924,3 +1924,16 @@
 "%@’s plan is used up." = "%@ hesabının planı doldu.";
 /* A sentence, and an arrow that stays with its last word */
 "%@\U00A0%@" = "%@\U00A0%@";
+
+/* What was said in the conversations of Resume a Conversation */
+"Said in conversations" = "Konuşmalarda söylenenler";
+"You" = "Siz";
+"Looking…" = "Aranıyor…";
+"Read %lld of %lld conversations…" = "%lld / %lld konuşma okundu…";
+"Nothing found" = "Hiçbir şey bulunamadı";
+"Searched: %@, and the chats you had here in the last 30 days." = "Arananlar: %@ ve son 30 günde burada yaptığınız sohbetler.";
+"What was said to %@ in a Terminal is not searched." = "%@ ile bir Terminal’de konuşulanlar aranmaz.";
+"%@’s conversations need %@ on %@." = "%1$@ konuşmaları için %3$@ üzerinde %2$@ gerekli.";
+"Not all searched" = "Hepsi aranmadı";
+"Update Moonship on %@ to search Pi and OpenCode there too." = "Pi ve OpenCode’da da aramak için %@ üzerindeki Moonship’i güncelleyin.";
+"Update Moonship on %@ to find what was said in its conversations." = "Konuşmalarında söylenenleri bulmak için %@ üzerindeki Moonship’i güncelleyin.";

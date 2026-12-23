@@ -297,6 +297,7 @@
 "That conversation is no longer there." = "O konuşma artık yok.";
 "Its folder is gone: %@" = "Klasörü artık yok: %@";
 "This conversation is running outside Moonship. Resume it once it has ended there." = "Bu konuşma Moonship dışında çalışıyor. Orada bittiğinde sürdürün.";
+"Update Moonship on the computer this chat was had on to open it again." = "Bu sohbeti yeniden açmak için yapıldığı bilgisayardaki Moonship’i güncelleyin.";
 "Claude Code cannot go on as a chat yet. Resume it in a Terminal." = "Claude Code henüz sohbet olarak sürdürülemiyor. Terminal’de sürdürün.";
 "Codex cannot go on as a chat yet. Resume it in a Terminal." = "Codex henüz sohbet olarak sürdürülemiyor. Terminal’de sürdürün.";
 "Antigravity cannot go on as a chat yet. Resume it in a Terminal." = "Antigravity henüz sohbet olarak sürdürülemiyor. Terminal’de sürdürün.";
