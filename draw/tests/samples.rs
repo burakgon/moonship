@@ -179,6 +179,28 @@ fn a_line_has_no_more_dashes_than_can_be_seen_and_painted() {
     }
 }
 
+/// An answer has room for hundreds of short texts, each kept as long as the
+/// answer is: none asks for more than its letters may, by macros or by links
+/// of all to all.
+#[test]
+fn a_short_text_asks_for_no_more_than_its_letters_may() {
+    let rows = |letter: &str, rows: usize| {
+        let (ten, hundred) = (letter.repeat(10), r"\a".repeat(10));
+        format!(r"\def\a{{\text{{{ten}}}}}\def\b{{{hundred}\\}}\begin{{matrix}}{}\end{{matrix}}", r"\b".repeat(rows))
+    };
+    for letter in ["x", "漢"] {
+        assert!(ask("block", &rows(letter, 1), true)["no"].is_null(), "{letter}");
+        assert_eq!(ask("block", &rows(letter, 10), true)["no"], "large", "{letter}");
+    }
+    // What is written out is drawn, whatever letters it is of.
+    for letter in ('!'..='~').filter(|c| !"\\{}$%#&_^~'".contains(*c)).chain("ΣΩ∮ℝ".chars()) {
+        let said = ask("line", &letter.to_string().repeat(200), true);
+        assert!(said["no"].is_null(), "{letter}: {}", said["no"]);
+    }
+    let all = |name: &str| (0..20).map(|n| format!("{name}{n}")).collect::<Vec<_>>().join(" & ");
+    assert!(ask("diagram", &format!("flowchart LR\n{} --> {}", all("a"), all("b")), true)["no"].is_null());
+}
+
 /// Nothing hangs, ends the program or asks for more than there is: what is
 /// too much is said to be.
 #[test]
@@ -187,7 +209,7 @@ fn what_is_too_much_is_given_up() {
     let deep = |n: usize, open: &str, middle: &str, close: &str| open.repeat(n) + middle + &close.repeat(n);
     let texts = [
         ("diagram", "a chain", "flowchart LR\n".to_owned() + &many(4_000, &|n| format!("n{n}-->n{}\n", n + 1))),
-        ("diagram", "all to all", format!("flowchart TD\n{}-->{}", many(300, &|n| format!("a{n}&")).trim_end_matches('&'), many(300, &|n| format!("b{n}&")).trim_end_matches('&'))),
+        ("diagram", "all to all", format!("flowchart TD\n{}a --> {}b", many(60, &|n| format!("a{n} & ")), many(60, &|n| format!("b{n} & ")))),
         ("diagram", "groups in groups", "flowchart TD\n".to_owned() + &deep(1_500, "subgraph s\n", "A-->B\n", "end\n")),
         ("diagram", "settings in settings", format!("%%{{init: {}}}%%\nflowchart LR\nA-->B", deep(5_000, "{\"a\":", "1", "}"))),
         ("diagram", "one long word", format!("flowchart LR\nA[\"{}\"]", "x".repeat(60_000))),

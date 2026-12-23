@@ -216,7 +216,7 @@ fn drawn(asked: &Value) -> Result<List, Why> {
         "block" | "line" => formula::draw(text, what == "block", diagram::SIZE, &theme, &widths)?,
         _ => return Err(Why::Broken),
     };
-    if list.sound() { Ok(list) } else { Err(Why::Large) }
+    if list.sound(text.len()) { Ok(list) } else { Err(Why::Large) }
 }
 
 /// Answers one asking: the list, or why there is none. It wants a stack of

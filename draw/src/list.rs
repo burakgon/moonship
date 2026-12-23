@@ -12,6 +12,13 @@ pub const MOST_ITEMS: usize = 20_000;
 pub const MOST_STEPS: usize = 400_000;
 pub const MOST_DASHES: f64 = 30_000.0;
 pub const WIDEST: f64 = 16_000.0;
+/// The steps that a text may ask for, and how many more with each of its
+/// letters; a word counts as an outline of so many. An answer has room for
+/// hundreds of short texts, and one of a hundred letters could ask for as
+/// much as there may be, as a formula with macros does.
+const STEPS: usize = 1_000;
+const STEPS_A_LETTER: usize = 150;
+const STEPS_OF_A_WORD: usize = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Step {
@@ -155,13 +162,17 @@ fn colored(c: Color) -> Value {
 
 impl List {
     /// Whether every number is one a client can draw with, and there are
-    /// not more of them than it should.
-    pub fn sound(&self) -> bool {
+    /// not more of them than it should, for a text of so many bytes.
+    pub fn sound(&self, long: usize) -> bool {
         let good = |v: f64| v.is_finite() && v.abs() < 1e6;
         let (mut steps, mut dashes) = (0, 0.0);
         if !(self.width > 0.0 && self.height > 0.0 && self.width <= WIDEST && self.height <= WIDEST)
             || self.items.len() > MOST_ITEMS
         {
+            return false;
+        }
+        let asked = |item: &Item| if let Item::Shape { steps, .. } = item { steps.len() } else { STEPS_OF_A_WORD };
+        if self.items.iter().map(asked).sum::<usize>() > STEPS + STEPS_A_LETTER * long {
             return false;
         }
         self.items.iter().all(|item| match item {
