@@ -3623,7 +3623,6 @@ final class Flows: XCTestCase {
         inSight()
         capture("New work over the keyboard", fold: false)
         // One account is signed out and one used up, which is said over them.
-        // However little is left there, a tap on it puts the keyboard down.
         let agent = element("new-workspace-agent")
         for account in ["Claude Code · Work", "Codex", "Claude Code"] {
             agent.tap()
@@ -3631,10 +3630,9 @@ final class Flows: XCTestCase {
             XCTAssertTrue(holds(agent, account), app.debugDescription)
             capture("New work over the keyboard, " + account, fold: false)
             inSight()
-            let title = app.navigationBars.firstMatch.frame
-            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: folder.frame.midX, dy: title.maxY + 12)).tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
+            tapUnderTheTitle()
+            let open = app.buttons["new-workspace-open-1"].firstMatch
+            XCTAssertTrue(open.waitForExistence(timeout: 4) && open.isHittable, app.debugDescription)
             field.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         }
@@ -6543,6 +6541,18 @@ final class Flows: XCTestCase {
         lookAtNewWork(name, turkish: turkish)
     }
 
+    /// However little stands between new work's title and its field, a tap on
+    /// it puts the keyboard down, and all of the choices are there again.
+    private func tapUnderTheTitle() {
+        let (window, title) = (app.windows.firstMatch, app.navigationBars.firstMatch.frame)
+        let across = element("new-workspace-task").frame.midX
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: across, dy: title.maxY + 12)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
+        for one in [workspacePlace("folder"), workspacePlace("branch"), element("new-workspace-agent")] {
+            XCTAssertTrue(one.waitForExistence(timeout: 4) && one.isHittable, app.debugDescription)
+        }
+    }
+
     /// New work's page, and the menus of who does it and where.
     private func lookAtNewWork(_ name: String, turkish: Bool = false) {
         let field = newWork()
@@ -6571,6 +6581,15 @@ final class Flows: XCTestCase {
         try startProfiles(large: true, plans: "2")
         showList()
         lookAtNewWork("Largest type")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'main'")).firstMatch.tap()
+        // What is said over them comes first where the keyboard takes the room.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        chooseWorkspaceAgent("Codex")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Largest type, used up", fold: false)
+        tapUnderTheTitle()
+        XCTAssertTrue(holds(element("new-workspace-agent"), "Codex"), app.debugDescription)
+        capture("Largest type, used up, keyboard down", fold: false)
     }
 
     func testThePickersInTurkish() throws { try lookAtThePickers("Pickers in Turkish", turkish: true) }

@@ -122,10 +122,13 @@ struct StartPage: View {
                     StartNotice(claim: claim, now: now)
                 }
                 .clipShape(.rect(cornerRadius: Measure.corner))
+                // Puts the keyboard down: it may be all there is over that.
+                .onTapGesture { typing = false }
                 .padding(.bottom, Measure.gap)
             }
             if draft.sent == nil {
-                AtMost(height: max(room - said, 0)) { StartChoose(gap: low ? Measure.gap : 12) }
+                let left = max(room - said, 0)
+                AtMost(height: left) { StartChoose(gap: low ? Measure.gap : 12, room: left) }
                     .onGeometryChange(for: CGFloat.self) {
                         $0.size.height
                     } action: {
@@ -293,9 +296,6 @@ private struct StartRoom: View {
     @Environment(Fleet.self) private var fleet
     @State private var pressed: String?
     @State private var width: CGFloat = 0
-    /// Lower than a title and a line, the list would show a slice of words:
-    /// nothing of it is there then, to be seen, pressed or read.
-    @State private var slim = false
 
     /// The project's last conversations that rest: one open in a tab stands
     /// in the list of the workspaces.
@@ -338,6 +338,12 @@ private struct StartRoom: View {
     /// What is open comes first: where the keyboard takes the room, the older
     /// conversations are the first to go under the card.
     private func list(_ open: [ListComputer.Plain], _ talks: [Conversation]) -> some View {
+        // Lower than a title and a line it would show a slice of words.
+        AllOrNothing(least: 64) { rows(open, talks) }
+            .background { Color.clear.contentShape(.rect).onTapGesture(perform: rest) }
+    }
+
+    private func rows(_ open: [ListComputer.Plain], _ talks: [Conversation]) -> some View {
         List {
             Group {
                 if !open.isEmpty {
@@ -355,13 +361,6 @@ private struct StartRoom: View {
         .environment(\.defaultMinListRowHeight, 1)
         .scrollDismissesKeyboard(.interactively)
         .gesture(TapBesideRows(action: rest))
-        .onGeometryChange(for: Bool.self) {
-            $0.size.height < 64
-        } action: {
-            slim = $0
-        }
-        .opacity(slim ? 0 : 1).allowsHitTesting(!slim).accessibilityHidden(slim)
-        .background { Color.clear.contentShape(.rect).onTapGesture(perform: rest) }
     }
 
     private func title(_ words: Text, first: Bool) -> some View {
@@ -447,6 +446,21 @@ private struct OpenRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// All the room there is for what it holds, or none where that is lower than
+/// `least`: nothing of it is there then, to be seen, pressed or read.
+private struct AllOrNothing: Layout {
+    let least: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let height = bounds.height < least ? 0 : bounds.height
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
     }
 }
 
@@ -764,10 +778,10 @@ struct StartChoices: Equatable {
 private struct StartChoose: View {
     /// Between the two, and to the field under them.
     let gap: CGFloat
+    /// How tall they can be.
+    let room: CGFloat
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var type
-    /// There is no room for them.
-    @State private var gone = false
 
     var body: some View {
         let now = StartNow(fleet)
@@ -778,31 +792,30 @@ private struct StartChoose: View {
             if said != nil || !now.known {
                 // As tall while they are awaited: nothing moves when they come.
                 let places = said?.places ?? StartHalf.usual
-                let unseen = said == nil || gone
-                ChooseLayout(gap: gap) {
-                    ViewThatFits(in: .vertical) {
-                        ForEach(StartPlaces.Form.all(in: type), id: \.self) { StartPlaces(places: places, form: $0) }
+                ViewThatFits(in: .vertical) {
+                    ChooseLayout(gap: gap, room: room) {
+                        ViewThatFits(in: .vertical) {
+                            ForEach(StartPlaces.Form.all(in: type), id: \.self) {
+                                StartPlaces(places: places, form: $0)
+                            }
+                        }
+                        StartChips(choices: said, now: now)
                     }
-                    StartChips(choices: said, now: now)
+                    Color.clear.frame(height: 0).accessibilityHidden(true)
                 }
-                .onGeometryChange(for: Bool.self) {
-                    $0.size.height < 1
-                } action: {
-                    gone = $0
-                }
-                .opacity(unseen ? 0 : 1).accessibilityHidden(unseen)
+                .opacity(said == nil ? 0 : 1).accessibilityHidden(said == nil)
             }
         }
         // The words over them have the room at the largest sizes.
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .disabled(told == nil || gone)
+        .disabled(told == nil)
         .onChange(of: told, initial: true) { _, told in if let told { fleet.startDraft.choices = told } }
     }
 }
 
-/// The places, and under them who does it. Where that is too tall the two
-/// stand beside each other: a phone on its side has one line for all of it
-/// over the keyboard. Where that is too tall as well neither has any room.
+/// The places, and under them who does it, saying as much as there is room
+/// for. Where even the least of that is too tall a phone on its side has the
+/// width for both on one line.
 ///
 /// Each stays the view it is all the while. The keyboard gets lower as the
 /// agents’ menu opens, there is room for more, and the button the menu is
@@ -810,8 +823,13 @@ private struct StartChoose: View {
 private struct ChooseLayout: Layout {
     /// Between the two, and to the field under them.
     let gap: CGFloat
+    /// How tall both can be. They are taller where that is too little for
+    /// the least they say: whoever holds them has to look.
+    let room: CGFloat
     /// To the field, where they stand beside each other.
     private static let under: CGFloat = 4
+    /// The width each needs there. On an upright phone they would be cut.
+    private static let least: CGFloat = 300
 
     /// Where each of them goes, and what it is offered there.
     private struct Plan {
@@ -819,43 +837,35 @@ private struct ChooseLayout: Layout {
         let places, agent: (at: CGPoint, offer: ProposedViewSize)
     }
 
-    /// nil where there is no room for them.
-    private func plan(_ proposal: ProposedViewSize, _ subviews: Subviews) -> Plan? {
+    private func plan(_ width: CGFloat, _ subviews: Subviews) -> Plan {
         let (places, agent) = (subviews[0], subviews[1])
-        // What they took of a room they take again when they are offered
-        // just that, however the numbers were rounded.
-        let room = (proposal.height ?? .infinity) + 0.1
-        let foot = ProposedViewSize(width: proposal.width, height: nil)
+        let foot = ProposedViewSize(width: width, height: nil)
         let low = agent.sizeThatFits(foot).height
         let left = room - low - 2 * gap
-        let head = ProposedViewSize(width: proposal.width, height: max(left, 0))
+        let head = ProposedViewSize(width: width, height: max(left, 0))
         let high = places.sizeThatFits(head).height
-        if high <= left {
+        let half = (width - Measure.gap) / 2
+        if high <= left || half < Self.least {
             return Plan(
                 height: high + low + 2 * gap, places: (.zero, head), agent: (CGPoint(x: 0, y: high + gap), foot))
         }
-        let half = proposal.width.map { max(($0 - Measure.gap) / 2, 0) }
         // Offered no height the places say their names alone.
         let (names, beside) = (ProposedViewSize(width: half, height: 0), ProposedViewSize(width: half, height: nil))
         let (one, other) = (places.sizeThatFits(names).height, agent.sizeThatFits(beside).height)
         let line = max(one, other)
-        guard line + Self.under <= room else { return nil }
         return Plan(
             height: line + Self.under, places: (CGPoint(x: 0, y: (line - one) / 2), names),
-            agent: (CGPoint(x: (half ?? 0) + Measure.gap, y: (line - other) / 2), beside))
+            agent: (CGPoint(x: half + Measure.gap, y: (line - other) / 2), beside))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        CGSize(
-            width: proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0,
-            height: plan(proposal, subviews)?.height ?? 0)
+        let width = proposal.replacingUnspecifiedDimensions().width
+        return CGSize(width: width, height: plan(width, subviews).height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let plan = plan(ProposedViewSize(bounds.size), subviews)
-        // Without room they stand there unseen.
-        let unseen = (at: CGPoint.zero, offer: ProposedViewSize(width: bounds.width, height: 0))
-        for (view, to) in zip(subviews, [plan?.places ?? unseen, plan?.agent ?? unseen]) {
+        let plan = plan(bounds.width, subviews)
+        for (view, to) in zip(subviews, [plan.places, plan.agent]) {
             view.place(at: CGPoint(x: bounds.minX + to.at.x, y: bounds.minY + to.at.y), proposal: to.offer)
         }
     }
