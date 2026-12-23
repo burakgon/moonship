@@ -407,6 +407,7 @@
 "That conversation has not begun at Codex yet." = "O konuşma henüz Codex içinde başlamadı.";
 "Codex has no record of that turn." = "Codex o turun kaydını tutmuyor.";
 "Pi has no record of that answer on this computer." = "Pi bu bilgisayarda o yanıtın kaydını tutmuyor.";
+"That conversation could not be copied (%@)." = "O konuşma kopyalanamadı (%@).";
 "%@ cannot fork a conversation." = "%@ bir konuşmayı fork’layamaz.";
 "Side question" = "Yan soru";
 "Continued: %@" = "Sürdürülen: %@";
@@ -1095,6 +1096,8 @@
 "Ran, kept from Pi" = "Çalıştırdı, Pi’den gizli";
 "It refused the request." = "İsteği reddetti.";
 "Nobody had this chat open for a minute while it waited." = "Beklerken bir dakika boyunca bu sohbeti kimse açık tutmadı.";
+"%1$@ in Terminal %2$@ is stopped or behind another program: bring it to the front and try again." = "Terminal %2$@ içindeki %1$@ durdurulmuş ya da başka bir programın arkasında: öne getirip yeniden deneyin.";
+"%1$@ in Terminal %2$@ is stopped or behind another program. It is typed once %3$@ is in front again." = "Terminal %2$@ içindeki %1$@ durdurulmuş ya da başka bir programın arkasında. %3$@ yeniden öne gelince yazılır.";
 "%@ was not in front again within ten minutes." = "%@ on dakika içinde yeniden öne gelmedi.";
 "Its words stand unsent in %@'s prompt." = "Sözleri %@ istem satırında gönderilmeden duruyor.";
 "It could not be typed within five seconds." = "Beş saniye içinde yazılamadı.";
