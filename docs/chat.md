@@ -188,7 +188,14 @@ the person typed after a `!` (`{"do":"shell"}`, below) runs as a command as in P
 as for every agent (`send`, below), and by its path where Pi's model takes none. Signed out (no provider it can
 use, or Pi's own words for a key or a sign-in that failed), the message is not sent and `"signin":true` shows the
 Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi keeps; `form terminal` puts `pi
---session ID` in the Terminal once Pi rests. Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
+--session ID` in the Terminal once Pi rests. Going back (0.38) stays in the one conversation, whose file keeps both
+ways, as with Pi's own `/tree`: the head's `before` names the message by its row there, one typed in the Terminal too.
+Pi lets only an extension do it, and writes down no going back after which nothing is said. So Pi goes there with what
+is said next, a message, a command or a summary: for that alone it is begun with `--extension FILE` (`back.mjs`) and
+told `/moonship-back ROW`, before anything else. Until then an undo forgets it, and `form terminal` is refused. Where
+Pi does not go back nothing is said to it: the message is not sent, a note says why, and the next one tries again.
+`clear` begins another of Pi's conversations in the same chat, under an id of its own.
+Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
 ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a
 message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
 its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
@@ -813,7 +820,8 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
                                                                      message that began a turn: it and all after it go
                                                                      (`gone`), the agent goes back too (Claude Code from
-                                                                     the record before it, Codex with `thread/rollback`),
+                                                                     the record before it, Codex with `thread/rollback`,
+                                                                     Pi, since 0.38, as the next message goes),
                                                                      and → {"re","ok":true,"text","files"} the message's
                                                                      words and files, for the field. With `files`, the
                                                                      folder's files first go back to the turn's
@@ -981,7 +989,8 @@ one file; any other is written beside it and put in its place. What a change lef
     {"key","do":"option","id":"thinking","value":"on|off"}           Claude Code thinks before it answers, or not; kept in
                                                                      the head as `thinking`
     {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
-                                                                     (0.29): a new conversation begins, said by a note;
+                                                                     (0.29), and of Pi (0.38): a new conversation
+                                                                     begins, said by a note;
                                                                      refused while Claude Code runs anything in the
                                                                      background, with what it runs and how to end it
 

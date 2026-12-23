@@ -12,6 +12,7 @@ pub(super) use parity::context;
 use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::chat::js::{self, J};
+use crate::chat::talk::Back;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -1793,8 +1794,8 @@ impl Driver for Claude {
         true
     }
 
-    fn go_back(&mut self, message: &J, _before: Option<&str>) -> Result<(), String> {
-        let key = message.str("key").unwrap_or_default();
+    fn go_back(&mut self, back: &Back) -> Result<(), String> {
+        let key = back.message.str("key").unwrap_or_default();
         if self.working {
             return Err("Claude Code is working: stop it first.".into());
         }

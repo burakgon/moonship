@@ -14,18 +14,18 @@ const FORKED: &str = "Forked from a conversation with Pi after this answer. What
 const SIDE: &str = "A side question: what is said here does not go into the conversation beside it.";
 
 /// The Pi of a Terminal and the one of a chat's own, each by its stand-in.
-fn both(extension: bool) -> Lab {
+pub(super) fn both(extension: bool) -> Lab {
     let ms = lab(extension);
     write_program(&ms.dir.join("bin/pi-rpc"), include_str!("pi.pl").as_bytes());
     ms
 }
 
-fn log(ms: &Moonship) -> String {
+pub(super) fn log(ms: &Moonship) -> String {
     std::fs::read_to_string(ms.dir.join("home/pi.log")).unwrap_or_default()
 }
 
 /// What was said in the `n`th copy Pi made, as it read it.
-fn copied(ms: &Moonship, n: usize) -> String {
+pub(super) fn copied(ms: &Moonship, n: usize) -> String {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let log = log(ms);
@@ -38,7 +38,7 @@ fn copied(ms: &Moonship, n: usize) -> String {
 }
 
 /// As the stand-in tells it where each of `words` was said and answered.
-fn said(words: &[&str]) -> String {
+pub(super) fn said(words: &[&str]) -> String {
     let all: Vec<String> = words.iter().flat_map(|words| [format!("{words:?}"), format!("{:?}", format!("You said: {words}"))]).collect();
     format!("[{}]", all.join(","))
 }
@@ -50,7 +50,7 @@ fn checked(client: &mut Client, at: &str) -> String {
 }
 
 /// What is kept of the chat that `told` its hello.
-fn journal(ms: &Moonship, told: &str) -> String {
+pub(super) fn journal(ms: &Moonship, told: &str) -> String {
     std::fs::read_to_string(ms.dir.join(format!("home/.local/state/moonship/chats/{}.jsonl", field(told, "chat").unwrap()))).unwrap()
 }
 
@@ -128,7 +128,7 @@ fn an_earlier_answer_of_a_pi_is_forked_while_it_works_and_goes_on_with_the_model
 }
 
 /// The Terminal the chat that `told` its hello is in.
-fn chat_of(ms: &Moonship, told: &str) -> String {
+pub(super) fn chat_of(ms: &Moonship, told: &str) -> String {
     let chat = field(told, "chat").unwrap();
     let runs = std::fs::read_dir(ms.dir.join("run/chat")).unwrap().flatten().filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".sock").map(str::to_owned));
     runs.filter(|id| Client::hello(ms, id, r#"{"hello":1,"app":"test","last":0}"#).1.join("\n").contains(&format!(r#""chat":"{chat}""#))).last().unwrap()
@@ -250,7 +250,7 @@ fn an_answer_pi_has_no_record_of_is_not_forked() {
 }
 
 /// A chat of Moonship's own with Pi: its Terminal, a client, its hello.
-fn own(ms: &Moonship) -> (String, Client, String) {
+pub(super) fn own(ms: &Moonship) -> (String, Client, String) {
     let id = ms.open(&["chat:pi"]);
     let (mut client, first) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
     if !first.iter().any(|l| l.contains(r#""shown":"Neon""#)) {
@@ -260,7 +260,7 @@ fn own(ms: &Moonship) -> (String, Client, String) {
 }
 
 /// Pi's file of the conversation the chat that `told` its hello goes on in.
-fn file_of(ms: &Moonship, told: &str) -> String {
+pub(super) fn file_of(ms: &Moonship, told: &str) -> String {
     let session = journal(ms, told).lines().filter_map(|line| field(line, "session")).next_back();
     file(ms, &session.unwrap())
 }

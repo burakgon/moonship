@@ -12,7 +12,7 @@ use super::file;
 use crate::chat::drive::back::Fork;
 use crate::chat::journal;
 use crate::chat::js::J;
-use crate::chat::talk::Copied;
+use crate::chat::talk::{self, Copied};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 
 /// Why a copy of a conversation of Pi's cannot begin where it was asked to.
 pub const NO_ANSWER: &str = "Pi has no record of that answer on this computer.";
+/// Why Pi cannot go back to before a message.
+const NO_MESSAGE: &str = "Pi has no record of that message on this computer, so it cannot go back to it.";
 
 /// How long before its turn, by the clock, a row may be of it.
 const BEFORE: f64 = 60_000.0;
@@ -138,6 +140,31 @@ impl Rows {
         }
         Some(last)
     }
+
+    /// The message of the person's that began the turn `copied` ends with:
+    /// the first Pi wrote since the turn before it was over.
+    fn began(&self, copied: &Copied) -> Option<usize> {
+        if let Some(named) = self.named(&copied.turn) {
+            return Some(named).filter(|&at| self.all[at].asks);
+        }
+        let mut turns = copied.items.iter().filter(|item| item.str("kind") == Some("turn")).rev().skip_while(|turn| turn.str("id") != Some(copied.turn.as_str()));
+        let began = turns.next()?.num("began")?;
+        let before = turns.next().and_then(|turn| Some(turn.num("began")? + turn.num("ms")?)).filter(|over| *over <= began);
+        let from = (began - SOONER).max(before.unwrap_or(f64::MIN));
+        let last = self.written_in(copied)?;
+        let its = |&at: &usize| (from..=self.all[last].when).contains(&self.all[at].when);
+        self.way(last).into_iter().rev().take_while(its).filter(|&at| self.all[at].asks).last()
+    }
+}
+
+/// The message that began `turn` of chat `chat`, by its name in Pi's file of
+/// the conversation the chat goes on in.
+pub fn message(chat: &str, turn: Option<&str>) -> Result<String, String> {
+    let copied = talk::up_to(chat, turn.ok_or(NO_MESSAGE)?)?;
+    // One Pi has yet to make its copy of is what waits for that.
+    let path = waiting(chat).or_else(|| file_for(&copied.head, copied.head.str("session")?));
+    let rows = path.and_then(|path| File::open(path).ok()).map(|mut file| Rows::read(&mut file)).unwrap_or_default();
+    rows.began(&copied).map(|at| rows.all[at].id.clone()).ok_or_else(|| NO_MESSAGE.into())
 }
 
 /// Pi's file of conversation `session`, by what the chat with `head` knows:
@@ -247,7 +274,6 @@ pub fn made(chat: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::talk;
 
     const OLD: &str = "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f5";
     /// 2026-12-23T10:00:00Z.
@@ -387,6 +413,41 @@ mod tests {
         // The clock was set back by an hour after the first.
         let back = [row("u1", "", 3_500_000, "user:one"), row("a1", "u1", 3_501_000, "said:One."), row("u2", "a1", 2_000, "user:two"), row("a2", "u2", 3_000, "said:Two.")];
         assert_eq!(ends(&back, &journal(&[own(1, 3_500_000, Some(1_000)), own(2, 2_000, Some(1_000))]), "tx-ab12-1-0", None).as_deref(), Some("a1"));
+    }
+
+    /// Going back stands before the message that began the turn: known by
+    /// its name, or as the first Pi wrote since the turn before was over.
+    #[test]
+    fn a_turn_is_known_by_the_message_that_began_it() {
+        let began = |rows: &[String], journal: &[String], turn: &str| {
+            let rows = Rows::read(&mut rows.join("\n").as_bytes());
+            rows.began(&talk::copied(journal.join("\n").as_bytes(), turn).unwrap()).map(|at| rows.all[at].id.clone())
+        };
+        let mut rows = vec![
+            row("u1", "", 1_005, "user:one"),
+            row("a1", "u1", 3_000, "said:One."),
+            row("m1", "a1", 8_990, "model_change"),
+            row("u2", "m1", 9_004, "user:two"),
+            // One sent into the turn began none.
+            row("u3", "u2", 9_500, "user:this too"),
+            row("a2", "u3", 12_000, "said:Two."),
+            // The next went in the moment this one ended.
+            row("u4", "a2", 12_010, "user:three"),
+            row("a4", "u4", 13_000, "said:Three."),
+        ];
+        let said = journal(&[own(1, 1_000, Some(2_001)), own(2, 9_000, Some(3_010)), own(3, 12_010, Some(995))]);
+        for (turn, message) in [("i1t", "u1"), ("i2t", "u2"), ("i3t", "u4")] {
+            assert_eq!(began(&rows, &said, turn).as_deref(), Some(message), "{turn}");
+        }
+        // One that failed before Pi wrote it has none, though others are near.
+        assert_eq!(began(&rows, &journal(&[own(1, 3_600_000, Some(5))]), "i1t"), None);
+        assert_eq!(began(&rows, &journal(&[own(1, 1_000, Some(2_001)), own(2, 5_000, Some(10))]), "i2t"), None);
+        // On the way the chat shows: what was gone back from is none of it.
+        rows.extend([row("u5", "m1", 15_005, "user:other"), row("a5", "u5", 16_000, "said:Other.")]);
+        assert_eq!(began(&rows, &journal(&[own(1, 1_000, Some(2_001)), own(2, 15_000, Some(1_005))]), "i2t").as_deref(), Some("u5"));
+        // Typed in its Terminal. What Pi said by itself has no message.
+        assert_eq!(began(&rows, &journal(&[there(1, "u1", "a1"), there(2, "u2", "a2")]), "t-u2").as_deref(), Some("u2"));
+        assert_eq!(began(&rows, &journal(&[there(1, "a1", "a1")]), "t-a1"), None);
     }
 
     #[test]

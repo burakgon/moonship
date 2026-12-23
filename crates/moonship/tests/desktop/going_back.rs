@@ -530,3 +530,64 @@ fn the_answers_of_a_pi_in_a_terminal_are_forked_and_asked_beside() {
     let read = host.ok(&["chat", "read", &id, "--json"]);
     assert!(!read.contains("on from there") && !read.contains("is it safe?"), "{read}");
 }
+
+/// A chat of its own with Pi has the pencil, Undo and New Conversation as the
+/// other agents' have: what is said next goes on from there, and to the next
+/// conversation, with what stands in the field.
+#[test]
+fn a_chat_with_pi_goes_back_and_begins_anew_as_every_chat_does() {
+    let host = Client::new();
+    install_in(&host, "pi", include_str!("../chat/pi-tui.pl"));
+    install_in(&host, "pi-rpc", include_str!("../chat/pi.pl"));
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = host.command(&["open", "--", "chat:pi"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).current_dir(folder).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let send = |app: &mut App, words: &str| {
+        app.ask(&format!("commit {words}"));
+        press(app, 0x24, 0, ["\r"; 3]);
+    };
+    for words in ["one", "two"] {
+        send(&mut app, words);
+        see(&mut app, &format!("You said: {words}"));
+        until(|| !app.scene().contains("\ntalk-dock stop "));
+    }
+    let goes_back = |app: &mut App| {
+        edit(app, "two");
+        see(app, "\ntakeback edit ");
+        app.click("takeback keep");
+        see(app, "Went back to before “two”. The files stay as they are.");
+        until(|| written(&app.scene()).as_deref() == Some("two"));
+        assert!(!app.scene().contains("You said: two"), "{}", app.scene());
+    };
+    goes_back(&mut app);
+    pictures(&mut app, "pi-own-back", |_| {});
+    undo(&mut app);
+    see(&mut app, "You said: two");
+    until(|| composer(&mut app).is_empty());
+    goes_back(&mut app);
+    send(&mut app, " and more");
+    see(&mut app, "You said: two and more");
+    let scene = app.scene();
+    assert!(scene.contains("Went back to before “two”.") && !scene.contains("\ntalk-note-button back-"), "{scene}");
+    let told = |what: &str| {
+        let log = std::fs::read_to_string(host.0.join("pi.log")).unwrap();
+        log.lines().filter_map(|line| line.strip_prefix(what)?.strip_prefix(' ')).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(told("back"), [r#"["one","You said: one"]"#]);
+    app.ask("commit first of the new one");
+    until(|| !app.scene().contains("\ntalk-dock stop "));
+    let rows = app.menu_from(&format!("talk-more {id}"));
+    assert!(rows.iter().any(|row| row == "New Conversation") && rows.iter().any(|row| row == "Compact"), "{rows:?}");
+    app.choose("New Conversation");
+    see(&mut app, "A new conversation begins here: Pi no longer has what was said above in mind.");
+    assert_eq!(composer(&mut app), "first of the new one");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "You said: first of the new one");
+    pictures(&mut app, "pi-own-new", |_| {});
+    // The one that went back alone began with something said, all of it.
+    assert_eq!(told("holds"), [r#"["one","You said: one","two","You said: two"]"#]);
+}

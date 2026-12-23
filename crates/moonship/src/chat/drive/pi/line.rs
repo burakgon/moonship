@@ -258,6 +258,10 @@ mod tests {
         /// None where this computer has no node: nothing here tries the
         /// extension then.
         fn begin(name: &str, with: &[(&str, &str)]) -> Option<Pi> {
+            Pi::loads(include_str!("../../../../extensions/pi-v1.js"), name, with)
+        }
+
+        fn loads(extension: &str, name: &str, with: &[(&str, &str)]) -> Option<Pi> {
             if !Command::new("node").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success()) {
                 eprintln!("skipped: node is not here to run the extension");
                 return None;
@@ -266,12 +270,12 @@ mod tests {
             let dir = PathBuf::from("/tmp").join(format!("ms-pi-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir(&dir).unwrap();
-            let extension = dir.join("moonship.mjs");
-            std::fs::write(&extension, include_str!("../../../../extensions/pi-v1.js")).unwrap();
+            let file = dir.join("moonship.mjs");
+            std::fs::write(&file, extension).unwrap();
             let mut command = Command::new("node");
             command
                 .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chat/pi-extension.mjs"))
-                .args([&extension, &dir.join("sessions")])
+                .args([&file, &dir.join("sessions")])
                 .current_dir(&dir)
                 .env("MOONSHIP_RUNTIME_DIR", &dir)
                 .env("MOONSHIP_TERMINAL", "7")
@@ -706,5 +710,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!own.line.here());
+    }
+
+    /// The one a chat of Moonship's own gives its Pi to go back with, which
+    /// speaks over no line (`back.mjs`): it goes there once, whatever was said
+    /// from there since, and says why where Pi stays.
+    #[test]
+    fn the_pi_of_a_chat_goes_to_before_a_message_once_or_says_why_not() {
+        for stays in [false, true] {
+            let with = [("PI_MODE", "rpc"), ("PI_CANCELS", "1")];
+            let name = if stays { "kept" } else { "goes" };
+            let Some(mut pi) = Pi::loads(include_str!("back.mjs"), name, &with[..1 + usize::from(stays)]) else { return };
+            pi.says("one");
+            let two = pi.says("two");
+            let back = |pi: &mut Pi, message: &str| pi.does(&format!(r#"{{"do":"command","text":"/moonship-back {message}"}}"#)).str("error").map(str::to_owned);
+            if stays {
+                assert_eq!(back(&mut pi, &two).as_deref(), Some("an extension of its own stopped it."));
+                assert_eq!(pi.path().len(), 4);
+                continue;
+            }
+            assert_eq!(back(&mut pi, "nobody").as_deref(), Some("it has no record of that message any more."));
+            for _ in 0..2 {
+                assert_eq!(back(&mut pi, &two), None);
+                assert_eq!(pi.path(), ["one", "one, done"]);
+            }
+            pi.says("other");
+            assert_eq!(back(&mut pi, &two), None);
+            assert_eq!(pi.path(), ["one", "one, done", "other", "other, done"]);
+        }
     }
 }

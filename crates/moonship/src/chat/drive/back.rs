@@ -1,10 +1,11 @@
 //! Where an agent's own record of a conversation is cut to go back in it
-//! or to begin a copy of it (0.29). Both agents make a copy as they take
+//! or to begin a copy of it (0.29). To go back both make a copy as they take
 //! the next message, so that the conversation they had stays whole for an
 //! undo: Claude Code goes on from a record of its transcript
 //! (`--resume --fork-session --resume-session-at`), which is only ever
-//! read here; Codex from a turn (`thread/fork` with `lastTurnId`); Pi makes
-//! one as it starts, of a file that ends there (`drive::pi::copy`).
+//! read here; Codex from a turn (`thread/fork` with `lastTurnId`). Pi goes
+//! back within its one conversation, and makes a copy as it starts, of a
+//! file that ends there (`drive::pi::copy`).
 
 use crate::chat::js::J;
 

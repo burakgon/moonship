@@ -255,7 +255,7 @@ The files of a folder as a turn of an Agent there began or ended, in a **Chat** 
 _Avoid_: snapshot, savepoint, backup
 
 **Edit from Here**:
-Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent. Where the conversation goes on in its **Terminal**, the Agent's own program there opens a copy that ends before the message, and the one of before stays whole (ADR-0055).
+Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent. Where the conversation goes on in its **Terminal**, the Agent's own program there opens a copy that ends before the message, and the one of before stays whole (ADR-0055). Pi goes back within its one conversation, which keeps both ways, there and in a Chat started with it.
 _Avoid_: rewind, revert, undo (for the whole)
 
 **Fork**:

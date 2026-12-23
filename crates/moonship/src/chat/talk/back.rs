@@ -59,7 +59,9 @@ const NEW_LEFT: &str = "there were more than 20 000 of them, or more than 200 MB
 pub struct Back {
     /// The message gone back to before, as it was.
     pub message: J,
-    /// The checkpoint of the turn it opened: what the files go back to.
+    /// The turn it began, if it began one.
+    pub turn: Option<String>,
+    /// The checkpoint of that turn: what the files go back to.
     pub before: Option<String>,
     /// The turn before it, if one was.
     pub previous: Option<String>,
@@ -137,7 +139,7 @@ impl Talk {
         if message.get("turn").is_some() {
             return Err("Go back to the message that began that turn.".into());
         }
-        if !matches!(message.str("state"), Some("sent" | "unsure")) || message.str("key").is_none() && !there {
+        if !matches!(message.str("state"), Some("sent" | "unsure")) || message.str("key").is_none() && !there && !driver.knows_typed() {
             return Err("That message did not go to the agent.".into());
         }
         let at = message.num("at").unwrap_or(f64::MAX);
@@ -149,14 +151,10 @@ impl Talk {
         let stays = |e: &Entry| e.kind == "user" && self.item(&e.id).is_some_and(|item| item.str("state") == Some("waiting") || there && item.str("state") == Some("failed"));
         let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !stays(e)).map(|e| e.id.clone()).collect();
         // The turn it began: the first after it.
-        let before = self
-            .entries
-            .iter()
-            .find(|e| e.at > at && e.kind == "turn")
-            .and_then(|e| self.item(&e.id))
-            .and_then(|turn| turn.get(CHECKPOINT)?.str("before").map(str::to_owned));
+        let turn = self.entries.iter().find(|e| e.at > at && e.kind == "turn").map(|e| e.id.clone());
+        let before = turn.as_deref().and_then(|turn| self.item(turn)).and_then(|turn| turn.get(CHECKPOINT)?.str("before").map(str::to_owned));
         let previous = self.entries.iter().rev().find(|e| e.at < at && e.at >= self.since && e.kind == "turn").map(|e| e.id.clone());
-        Ok(Back { message, before, previous, gone })
+        Ok(Back { message, turn, before, previous, gone })
     }
 
     /// Goes back to before the message of `back`: it and all that came
@@ -168,8 +166,9 @@ impl Talk {
         let was = J::obj()
             .with("session", self.head.get("session").cloned().unwrap_or(J::Null))
             .with("begun", self.head.get("begun").cloned().unwrap_or(J::Null))
-            .with("fork", self.head.get("fork").cloned().unwrap_or(J::Null));
-        driver.go_back(&back.message, back.previous.as_deref())?;
+            .with("fork", self.head.get("fork").cloned().unwrap_or(J::Null))
+            .with("before", self.head.get("before").cloned().unwrap_or(J::Null));
+        driver.go_back(&back)?;
         // Where each is in the journal, for an undo: what is not written
         // as it is now is written first.
         self.flush_growth();
@@ -225,7 +224,7 @@ impl Talk {
         }
         let was = record.get("was").cloned().unwrap_or_default();
         driver.undo_back(&was)?;
-        for key in ["session", "begun", "fork"] {
+        for key in ["session", "begun", "fork", "before"] {
             if let Some(value) = was.get(key) {
                 self.set_head(key, value.clone());
             }
@@ -324,7 +323,8 @@ impl Talk {
         let Some(record) = self.rewound().cloned() else { return };
         if let Some(mut note) = record.str("note").and_then(|id| self.item(id)) {
             note.remove("action");
-            self.put(note);
+            // It is no part of the turn that may run by now.
+            self.put(note.with("turn", J::Null));
         }
         self.set_head("rewound", J::Null);
     }

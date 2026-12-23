@@ -1344,10 +1344,16 @@ impl Talk {
             }
             Event::Chosen(id, value) => self.chosen(id, &J::Str(value)),
             Event::Head(change) => {
+                // An agent that went on from where it went back to cannot
+                // undo that any more, whatever it went on with.
+                let over = self.head.str("before").is_some() && change.get("before") == Some(&J::Null);
                 for (key, value) in change.members() {
                     self.head.set(key, value.clone());
                 }
                 let _ = self.journal.append(&change.text(), true);
+                if over {
+                    self.settle_back();
+                }
             }
             Event::Answer(key, result) => {
                 if let Err(refusal) = &result {

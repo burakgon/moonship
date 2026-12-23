@@ -21,6 +21,7 @@ use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message, open};
 use crate::chat::js::{self, J};
+use crate::chat::talk::Back;
 use crate::sys;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -1833,7 +1834,7 @@ impl Driver for Joined {
         self.own_ref().is_some_and(|own| !own.beside)
     }
 
-    fn go_back(&mut self, _message: &J, before: Option<&str>) -> Result<(), String> {
+    fn go_back(&mut self, back: &Back) -> Result<(), String> {
         if self.active || self.turn.is_some() {
             return Err("Codex is working: stop it first.".into());
         }
@@ -1845,7 +1846,7 @@ impl Driver for Joined {
             Some(fork) if self.session.is_empty() => fork.from.clone(),
             _ => self.session.clone(),
         };
-        let at = before.and_then(|turn| turn.strip_prefix("t-")).map(str::to_owned);
+        let at = back.previous.as_deref().and_then(|turn| turn.strip_prefix("t-")).map(str::to_owned);
         let fork = crate::chat::drive::back::Fork { from, at };
         self.session.clear();
         self.events.push(Event::Session(String::new()));

@@ -2,8 +2,10 @@
 # A stand-in for Pi in RPC mode (`pi --mode rpc`): JSON lines as Pi 1.10's docs/rpc.md, rpc-commands.md
 # and json.md tell them, doing what the first word of each prompt asks, and writing its file of the
 # conversation as Pi does (docs/session-format.md). A copy of another (`--fork FILE`) it makes as Pi
-# 1.11.0 does (`SessionManager.forkFrom`). `pi.log` in the home says how it was begun and what was said
-# in the conversation it began in (`holds`) or as a copy of (`copied`), then what it is told.
+# 1.11.0 does (`SessionManager.forkFrom`), and with Moonship's extension for it (`--extension`,
+# src/chat/drive/pi/back.mjs) it goes back in the conversation as that has Pi do. `pi.log` in the home
+# says how it was begun and what was said in the conversation it began in (`holds`) or as a copy of
+# (`copied`), then what it is told, and what is on the way to where it went `back` to.
 use strict;
 use warnings;
 use JSON::PP;
@@ -55,7 +57,21 @@ sub rows {
     return grep { ref } map { eval { $json->decode($_) } } @lines;
 }
 sub dies { print STDERR "$_[0]\n"; exit 1 }
-my ($from) = map { $ARGV[$_] eq '--fork' ? $ARGV[$_ + 1] : () } 0 .. $#ARGV - 1;
+sub given { my ($flag) = @_; return map { $ARGV[$_] eq $flag ? $ARGV[$_ + 1] : () } 0 .. $#ARGV - 1 }
+# The rows on the way to where it stands, and what was said and run in them.
+sub way { my @way; for (my $at = $leaf; defined $at; $at = $row{$at}{parentId}) { unshift @way, $row{$at} } return @way }
+sub on_the_way {
+    my @said;
+    for my $message (map { $_->{message} // () } way()) {
+        push @said, map { $_->{text} // () } @{ $message->{content} } if ref $message->{content};
+        push @said, "!$message->{command}" if defined $message->{command};
+    }
+    return $json->encode(\@said);
+}
+my ($from) = given('--fork');
+# The command of Moonship's extension, unless this Pi is one that takes none.
+my ($goes_back) = grep { open my $in, '<', $_ or dies("Error: Cannot load extension $_"); join('', <$in>) =~ /registerCommand\("moonship-back"/ } given('--extension');
+$goes_back = undef if -e "$ENV{HOME}/pi-takes-none";
 if (defined $from) {
     dies("Session already exists with id '$session'") if -e $file;
     my ($first, @copied) = rows($from);
@@ -64,18 +80,24 @@ if (defined $from) {
 }
 if (-e $file) {
     for (grep { $_->{type} ne 'session' } rows($file)) { $row{ $leaf = $_->{id} } = $_ }
-    my @way;
-    for (my $at = $leaf; defined $at; $at = $row{$at}{parentId}) { unshift @way, $row{$at} }
-    my @said;
-    for my $row (@way) {
+    for my $row (way()) {
         my $message = $row->{message} // {};
         my $used = $row->{type} eq 'model_change' ? "$row->{provider}/$row->{modelId}" : join '/', $message->{provider} // '', $message->{model} // '';
         $model = $used if grep { "$_->{provider}/$_->{id}" eq $used } @models;
         $name = $row->{name} if $row->{type} eq 'session_info';
-        push @said, map { $_->{text} // () } @{ $message->{content} } if ref $message->{content};
-        push @said, "!$message->{command}" if defined $message->{command};
     }
-    logged(defined $from ? 'copied' : 'holds', $json->encode(\@said));
+    logged(defined $from ? 'copied' : 'holds', on_the_way());
+}
+# Moonship's extension: to before a message, unless something was written there since. Why not, if not.
+sub back {
+    my ($to) = @_;
+    my $row = $row{$to} or return 'it has no record of that message any more.';
+    my %way = map { $_->{id} => 1 } way();
+    return undef if !$way{$to} && (!defined $row->{parentId} || $way{ $row->{parentId} });
+    return 'an extension of its own stopped it.' if -e "$ENV{HOME}/pi-stays";
+    $leaf = $row->{parentId};
+    logged('back', on_the_way());
+    return undef;
 }
 sub out { print $json->encode($_[0]), "\n" }
 sub respond { my ($in, $data, $ok) = @_; out({ type => 'response', command => $in->{type}, success => $ok // JSON::PP::true, (defined $in->{id} ? (id => $in->{id}) : ()), (defined $data ? (data => $data) : ()) }) }
@@ -119,7 +141,7 @@ while (defined(my $in = take())) {
     } elsif ($type eq 'get_available_thinking_levels') {
         respond($in, { levels => $model eq 'stand/argon' ? ['off'] : ['off', 'low', 'medium', 'high'] });
     } elsif ($type eq 'get_commands') {
-        respond($in, { commands => [{ name => 'fix-tests', description => 'Fix failing tests', source => 'prompt' }] });
+        respond($in, { commands => [($goes_back ? { name => 'moonship-back', description => 'Moonship', source => 'extension' } : ()), { name => 'fix-tests', description => 'Fix failing tests', source => 'prompt' }] });
     } elsif ($type eq 'get_session_stats') {
         respond($in, { sessionId => $session, contextUsage => { tokens => 1200, contextWindow => 200000, percent => 0.6 } });
     } elsif ($type eq 'set_model') {
@@ -149,8 +171,24 @@ while (defined(my $in = take())) {
         respond($in, { output => "ran $in->{command}\n", exitCode => 0, cancelled => JSON::PP::false, truncated => JSON::PP::false });
     } elsif ($type eq 'abort') {
         respond($in);
+    } elsif ($type eq 'compact') {
+        my $refused = 'Nothing to compact (session too small)';
+        my $may = 1 < grep { ($_->{message}{role} // '') eq 'user' } way();
+        my %result = (summary => 'Summed up.', firstKeptEntryId => $leaf, tokensBefore => 1200, estimatedTokensAfter => 300);
+        logged('compact', $may ? 'done' : 'refused');
+        out({ type => 'compaction_start', reason => 'manual' });
+        entry({ type => 'compaction', %result }) if $may;
+        out({ type => 'compaction_end', reason => 'manual', aborted => JSON::PP::false, willRetry => JSON::PP::false, ($may ? (result => \%result) : (errorMessage => "Compaction failed: $refused")) });
+        out({ type => 'response', id => $in->{id}, command => $type, ($may ? (success => JSON::PP::true, data => \%result) : (success => JSON::PP::false, error => $refused)) });
     } elsif ($type eq 'prompt') {
         my $text = $in->{message} // '';
+        # An extension's command runs at once, and is answered alike where it threw.
+        if ($goes_back && $text =~ m{^/moonship-back (.*)}) {
+            my $why = back($1);
+            out({ type => 'extension_error', extensionPath => 'command:moonship-back', event => 'command', error => $why }) if defined $why;
+            respond($in, { disposition => 'handled' });
+            next;
+        }
         my $pictures = scalar @{ $in->{images} // [] };
         logged('prompt', $text, $pictures ? "pictures $pictures" : ());
         my ($word) = $text =~ /^(\S+)/;
@@ -206,6 +244,8 @@ while (defined(my $in = take())) {
                 }
             }
         } else {
+            # A turn that writes a file of its folder.
+            if ($text =~ /^writes (\S+) (.+)$/) { open my $to, '>', $1 or die "$1: $!"; print $to "$2\n" }
             said($text);
             settled(0);
         }

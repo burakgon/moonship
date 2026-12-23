@@ -282,6 +282,10 @@ const DOES = {
             }
         })();
     },
+    // A command, as one who has Pi in a pipe gives it.
+    async command({ text }) {
+        return prompt(text, { source: "rpc", expandPromptTemplates: true }).then(() => ({}), (error) => ({ error: error.message }));
+    },
     async sign({ out }) { signedOut = out; },
     // /compact and /new, typed there.
     async summary() { void compact().catch(show); },

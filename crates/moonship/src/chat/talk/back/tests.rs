@@ -32,8 +32,8 @@ impl Driver for Back {
     fn can_go_back(&self) -> bool {
         true
     }
-    fn go_back(&mut self, message: &J, before: Option<&str>) -> Result<(), String> {
-        self.went.push(format!("{} after {}", message.str("key").unwrap_or_default(), before.unwrap_or("nothing")));
+    fn go_back(&mut self, back: &super::Back) -> Result<(), String> {
+        self.went.push(format!("{} after {}", back.message.str("key").unwrap_or_default(), back.previous.as_deref().unwrap_or("nothing")));
         Ok(())
     }
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {

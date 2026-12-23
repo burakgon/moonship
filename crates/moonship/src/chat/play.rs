@@ -32,6 +32,7 @@
 
 use super::drive::{Driver, Event, Message};
 use super::js::{self, J};
+use super::talk::Back;
 use std::time::{Duration, Instant};
 
 #[derive(Debug)]
@@ -274,7 +275,7 @@ impl Driver for Player {
         true
     }
 
-    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+    fn go_back(&mut self, _back: &Back) -> Result<(), String> {
         self.skipping = false;
         Ok(())
     }

@@ -361,3 +361,31 @@ fn the_files_go_back_in_a_conversation_of_pis_that_keeps_both_ways() {
     assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too."), "{lines}\n{answer}");
     assert_eq!(files(&ms, &ALL), "- | - | as committed | mine");
 }
+
+/// In a chat of Moonship's own with Pi the files are back at once, though Pi
+/// itself goes back only with the next message; Undo has them again, and the
+/// turn of that message has its own.
+#[test]
+fn the_files_go_back_in_a_chat_with_pi_before_pi_does() {
+    let ms = pi_copies::both(false);
+    repository(&ms);
+    let (_, mut client, hello) = pi_copies::own(&ms);
+    let mut lines = hello;
+    for (path, words) in [("a.txt", "one"), ("notes.txt", "two"), ("b.txt", "three")] {
+        let says = format!("writes {path} {words}");
+        send(&mut client, &says);
+        lines = told(&mut client, lines, &says, |turn| card(turn, 1, 1, u32::from(path == "notes.txt")));
+    }
+    const ALL: [&str; 3] = ["a.txt", "notes.txt", "b.txt"];
+    let second = message(&lines, "writes notes.txt two");
+    let (told_then, answer) = back(&mut client, &second);
+    assert!(answer.contains(r#""ok":true"#) && told_then.contains("The files were taken back too."), "{told_then}\n{answer}");
+    assert_eq!(files(&ms, &ALL), "one | as committed | -");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(r#""ok":true"#), "{undone}");
+    assert_eq!(files(&ms, &ALL), "one | two | three");
+    back(&mut client, &second);
+    send(&mut client, "writes b.txt four");
+    let lines = told(&mut client, String::new(), "writes b.txt four", |turn| card(turn, 1, 1, 0));
+    assert_eq!(files(&ms, &ALL), "one | as committed | four", "{lines}");
+}

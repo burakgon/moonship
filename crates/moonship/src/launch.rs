@@ -251,7 +251,7 @@ fn codex_events(cmd: &mut Command) -> Result<(), String> {
 /// Store executable adapters only in the per-user runtime directory. The
 /// name includes their digest, so concurrent tabs do not replace a script
 /// that a running client might reload. There is no per-turn content here.
-fn extension(name: &str, body: &str) -> Result<String, String> {
+pub(crate) fn extension(name: &str, body: &str) -> Result<String, String> {
     let root = Runtime::locate();
     root.ensure_private().map_err(|e| e.to_string())?;
     let digest = crate::sys::sha256(body.as_bytes());

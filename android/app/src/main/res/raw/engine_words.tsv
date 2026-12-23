@@ -450,6 +450,7 @@ Pi is working: stop it first.	Pi çalışıyor: önce durdurun.
 %s is working: stop it first.	%s çalışıyor: önce durdurun.
 %s asks something: answer it first.	%s bir şey soruyor: önce yanıtlayın.
 Claude Code has no record of that message on this computer, so it cannot go back to it.	Claude Code bu bilgisayarda o mesajın kaydını tutmuyor, bu yüzden ona geri dönemez.
+Pi has no record of that message on this computer, so it cannot go back to it.	Pi bu bilgisayarda o mesajın kaydını tutmuyor, bu yüzden ona geri dönemez.
 The conversation before is not known.	Önceki konuşma bilinmiyor.
 Codex’s Settings	Codex Ayarları
 As Codex's own settings say	Codex kendi ayarlarında ne diyorsa
@@ -464,6 +465,7 @@ It goes on in the Terminal: begin anew there.	Terminal’de devam ediyor: orada 
 Begin anew once it is quiet.	Çalışması bitince baştan başlayın.
 A new conversation begins here: Codex no longer has what was said above in mind.	Burada yeni bir konuşma başlıyor: Codex yukarıda söylenenleri artık aklında tutmuyor.
 A new conversation begins here: Claude Code no longer has what was said above in mind.	Burada yeni bir konuşma başlıyor: Claude Code yukarıda söylenenleri artık aklında tutmuyor.
+A new conversation begins here: Pi no longer has what was said above in mind.	Burada yeni bir konuşma başlıyor: Pi yukarıda söylenenleri artık aklında tutmuyor.
 It went back to an earlier point of the conversation.	Konuşmanın daha önceki bir noktasına döndü.
 Sign in with pi in a Terminal (/login), then send again.	Bir Terminal’de pi ile giriş yapın (/login), sonra yeniden gönderin.
 Pi asks something in the Terminal.	Pi Terminal’de bir şey soruyor.
@@ -485,6 +487,10 @@ Pi is not installed on this computer.	Pi bu bilgisayarda kurulu değil.
 Pi did not start (%s).	Pi başlamadı (%s).
 Pi refused it.	Pi bunu reddetti.
 Pi did not start: %s	Pi başlamadı: %s
+Pi did not go back: %s	Pi geri dönmedi: %s
+Pi did not go back: an extension of its own stopped it.	Pi geri dönmedi: kendi eklentilerinden biri bunu durdurdu.
+Pi did not go back: it did not take Moonship’s extension for that.	Pi geri dönmedi: Moonship’in bunun için verdiği eklentiyi almadı.
+Pi did not go back: it has no record of that message any more.	Pi geri dönmedi: o mesajın kaydı artık onda yok.
 It gave up trying again.	Tekrar denemekten vazgeçti.
 An extension of Pi's failed: %s	Bir Pi eklentisi başarısız oldu: %s
 Pi asks you to confirm.	Pi onaylamanızı istiyor.

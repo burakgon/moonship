@@ -236,6 +236,7 @@ impl Gate {
 pub const PARTIAL: &str = "The agent does not say more.";
 
 use super::js::J;
+use super::talk::Back;
 use std::os::fd::RawFd;
 use std::time::Instant;
 
@@ -485,15 +486,20 @@ pub trait Driver {
     fn can_go_back(&self) -> bool {
         false
     }
-    /// Goes back to before `message`, a message of the person's that
-    /// began a turn, whose turn before was `before` (an item id): what
-    /// came since is no longer the agent's, and the next message goes on
-    /// from there. What the agent had stays its own, for an undo.
-    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+    /// Whether it can go back to a message typed in the agent's own program
+    /// in a Terminal too, which has no key.
+    fn knows_typed(&self) -> bool {
+        false
+    }
+    /// Goes back to before the message of `back`, one of the person's that
+    /// began a turn: what came since is no longer the agent's, and the next
+    /// message goes on from there. What the agent had stays its own, for an
+    /// undo.
+    fn go_back(&mut self, _back: &Back) -> Result<(), String> {
         Err("This agent cannot go back in a conversation.".into())
     }
     /// Undoes `go_back` before a message went: `was` holds the head's
-    /// `session`, `begun` and `fork` as they were.
+    /// `session`, `begun`, `fork` and `before` as they were.
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         Err("This agent cannot go back in a conversation.".into())
     }

@@ -13,6 +13,11 @@
 //! (`extension_ui_request`), its context what `get_session_stats` tells.
 //! Pi keeps no Moonship trust card: in RPC mode it reads a project's own
 //! files only where Pi itself was told to trust them.
+//!
+//! Going back stays in the one conversation, whose file keeps both ways, as
+//! with Pi's own `/tree`. Pi writes down no going back in which nothing is
+//! said, so it goes there as the next message does, by a command of an
+//! extension it is started with for that alone (`back.mjs`).
 
 pub mod copy;
 pub mod file;
@@ -24,6 +29,7 @@ use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::agents::Agent;
 use crate::chat::js::J;
+use crate::chat::talk::Back;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -32,6 +38,8 @@ use std::time::{Duration, Instant};
 const BOOT: Duration = Duration::from_secs(90);
 /// The most read of a file to show an edit of it as the change it makes.
 const READ_MOST: u64 = 4 << 20;
+/// The command of Moonship's own that has Pi go back (`back.mjs`).
+const BACK: &str = "moonship-back";
 
 /// A count of tokens as a person reads it: 120k, 950.
 fn thousands(n: u64) -> String {
@@ -141,6 +149,10 @@ pub struct Pi {
     /// What the chat is called, until Pi has made the copy it begins as: it
     /// does as it starts (`copy`).
     fork: Option<String>,
+    /// The message gone back to before, by its name in Pi's file, until
+    /// something was said from there; and why Pi did not go.
+    back: Option<String>,
+    stays: Option<String>,
     /// The Terminal's Pi this chat came from: it goes first.
     after: Option<i32>,
     after_since: Option<Instant>,
@@ -214,6 +226,8 @@ impl Pi {
             effort,
             process: None,
             fork: None,
+            back: None,
+            stays: None,
             after: None,
             after_since: None,
             ready: false,
@@ -259,10 +273,11 @@ impl Pi {
         self.after_since = pid.map(|_| Instant::now());
     }
 
-    /// Begins as a copy of another conversation up to an answer of it, as
-    /// the chat's `head` says.
+    /// Begins as a copy of another conversation up to an answer of it, and
+    /// goes on from before a message, as the chat's `head` says.
     pub fn forked(&mut self, head: &J) {
         self.fork = Fork::of(head.get("fork")).map(|_| head.str("title").unwrap_or_default().to_owned());
+        self.back = head.str("before").map(str::to_owned);
     }
 
     /// The words that begin Pi in this conversation: with what it makes its
@@ -303,12 +318,14 @@ impl Pi {
             self.after = None;
         }
         let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
+        let goes_back = self.back.as_ref().map(|_| crate::launch::extension("pi-back", include_str!("back.mjs"))).transpose()?;
         let mut command = crate::agents::command(&path);
         // What the profile adds comes first.
         command
             .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
             .args(["--mode", "rpc"])
             .args(self.words())
+            .args(goes_back.iter().flat_map(|file| ["--extension", file]))
             .current_dir(&self.folder)
             .env("PWD", &self.folder);
         self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("Pi did not start ({e}).")).inspect_err(|_| self.events.push(Event::State(J::obj().with("phase", J::Null))))?);
@@ -375,7 +392,7 @@ impl Pi {
     }
 
     fn can(&self) -> J {
-        let mut can = ["steer", "queue", "compact", "stop", "fork", "side", "shell"].map(J::from).to_vec();
+        let mut can = ["steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "shell"].map(J::from).to_vec();
         // Pictures go where its model takes them.
         if self.model_now().is_none_or(takes_pictures) {
             can.insert(0, J::from("images"));
@@ -437,23 +454,27 @@ impl Pi {
                     }
                     (_, name) => self.named(name),
                 }
-                // What the person chose, where Pi has another: set first.
-                let mut sets = false;
-                if let Some(model) = self.model.clone().filter(|m| Some(m) != self.current.as_ref())
-                    && let Some((provider, id)) = model.split_once('/')
-                {
-                    self.call(J::obj().with("type", "set_model").with("provider", provider).with("modelId", id), "model", true);
-                    sets = true;
-                }
-                if let Some(level) = self.effort.clone().filter(|e| Some(e) != self.thinking.as_ref()) {
-                    self.call(J::obj().with("type", "set_thinking_level").with("level", level), "effort", true);
-                    sets = true;
-                }
-                if !sets {
-                    self.ready_now();
+                // Back first: what is chosen is written where it stands then.
+                if self.back.is_some() {
+                    self.call(J::obj().with("type", "get_commands"), "ways", true);
+                } else {
+                    self.chosen();
                 }
                 self.events.push(Event::State(J::obj().with("options", self.options()).with("can", self.can())));
             }
+            // A Pi that did not take the extension would read its command as
+            // a message.
+            "ways" => match &self.back {
+                Some(row) if data.arr("commands").iter().any(|c| c.str("name") == Some(BACK)) => {
+                    let command = J::obj().with("type", "prompt").with("message", format!("/{BACK} {row}"));
+                    self.call(command, "back", true);
+                }
+                _ => self.not_back("it did not take Moonship’s extension for that."),
+            },
+            "back" => match self.stays.take().or((!ok).then_some(error)) {
+                Some(why) => self.not_back(&why),
+                None => self.chosen(),
+            },
             "model" | "effort" => {
                 if !ok {
                     self.note("warn", &error);
@@ -483,7 +504,7 @@ impl Pi {
                 self.levels = data.arr("levels").iter().filter_map(J::as_str).map(str::to_owned).take(20).collect();
                 self.events.push(Event::State(J::obj().with("options", self.options())));
             }
-            "commands" if ok => self.commands = data.arr("commands").iter().take(200).cloned().collect(),
+            "commands" if ok => self.commands = data.arr("commands").iter().filter(|c| c.str("name") != Some(BACK)).take(200).cloned().collect(),
             "stats" if ok => {
                 for (what, told) in [("context", room(&data)), ("usage", took(&data))] {
                     if let Some(told) = told {
@@ -509,6 +530,9 @@ impl Pi {
                     step.set("out", error.as_str());
                 }
                 self.events.push(Event::Set(step));
+                if ok {
+                    self.went_on();
+                }
                 self.finish(if stopped { "stopped" } else { "done" });
                 self.call(J::obj().with("type", "get_session_stats"), "stats", true);
             }
@@ -568,13 +592,57 @@ impl Pi {
             "compact" => {
                 self.compacting = false;
                 self.events.push(Event::State(J::obj().with("phase", J::Null)));
-                if !ok {
+                if ok {
+                    self.went_on();
+                } else {
                     self.note("bad", &format!("It could not compact the conversation: {error}"));
                 }
                 self.finish(if ok { "done" } else { "failed" });
                 self.call(J::obj().with("type", "get_session_stats"), "stats", true);
             }
             _ => {}
+        }
+    }
+
+    /// What the person chose, where Pi has another, is set before anything
+    /// is said.
+    fn chosen(&mut self) {
+        let mut sets = false;
+        if let Some(model) = self.model.clone().filter(|m| Some(m) != self.current.as_ref())
+            && let Some((provider, id)) = model.split_once('/')
+        {
+            self.call(J::obj().with("type", "set_model").with("provider", provider).with("modelId", id), "model", true);
+            sets = true;
+        }
+        if let Some(level) = self.effort.clone().filter(|e| Some(e) != self.thinking.as_ref()) {
+            self.call(J::obj().with("type", "set_thinking_level").with("level", level), "effort", true);
+            sets = true;
+        }
+        if !sets {
+            self.ready_now();
+        }
+    }
+
+    /// Pi did not go back: nothing is said into what the person went back
+    /// from. It tries again with the next message.
+    fn not_back(&mut self, why: &str) {
+        self.note("bad", &format!("Pi did not go back: {why}"));
+        self.held.clear();
+        // Nor in what it does by itself, where that is why.
+        (self.working, self.compacting) = (false, false);
+        for item in self.first.take().into_iter().chain(std::mem::take(&mut self.given).into_iter().map(|(item, _)| item)) {
+            self.events.push(Event::NotSent(item));
+        }
+        self.finish("failed");
+        self.rest();
+        self.events.push(Event::State(J::obj().with("phase", J::Null)));
+    }
+
+    /// Something was said from where it went back to: it stands there by
+    /// itself now, and nothing of it is undone any more.
+    fn went_on(&mut self) {
+        if self.ready && self.back.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("before", J::Null)));
         }
     }
 
@@ -634,6 +702,8 @@ impl Pi {
                         }
                     }
                     Some("assistant") => {
+                        // What it answers is written by now.
+                        self.went_on();
                         self.answers += 1;
                         self.parts.clear();
                         self.thoughts.clear();
@@ -819,7 +889,11 @@ impl Pi {
             }
             "extension_error" => {
                 let error = record.str("error").unwrap_or_default();
-                self.note("warn", &format!("An extension of Pi's failed: {error}"));
+                if record.str("extensionPath").and_then(|of| of.strip_prefix("command:")) == Some(BACK) {
+                    self.stays = Some(error.to_owned());
+                } else {
+                    self.note("warn", &format!("An extension of Pi's failed: {error}"));
+                }
             }
             _ => {}
         }
@@ -1020,11 +1094,40 @@ impl Driver for Pi {
         true
     }
 
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn knows_typed(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, back: &Back) -> Result<(), String> {
+        if self.busy() {
+            return Err("Pi is working: stop it first.".into());
+        }
+        let row = copy::message(&self.chat, back.turn.as_deref())?;
+        // One at rest goes: the next is started with what goes back.
+        self.rest();
+        self.events.push(Event::Head(J::obj().with("before", row.as_str())));
+        self.back = Some(row);
+        Ok(())
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        if self.busy() {
+            return Err("Pi is working: stop it first.".into());
+        }
+        self.rest();
+        self.back = was.str("before").map(str::to_owned);
+        Ok(())
+    }
+
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         if self.turn || self.working {
             return Err("Pi is working: stop it first.".into());
         }
-        if self.fork.is_some() {
+        if self.fork.is_some() || self.back.is_some() {
             return Err("Pi goes on from there with the next message: send it, then show the Terminal.".into());
         }
         // Only once this Pi is proven gone does the other start.
@@ -1316,6 +1419,25 @@ impl Driver for Pi {
                 self.turn = true;
                 self.events.push(Event::Set(J::obj().with("id", format!("t-{}-compact-{}", self.nonce, self.next)).with("kind", "turn").with("began", crate::chat::js::now_ms())));
                 self.events.push(Event::State(J::obj().with("phase", "compacting")));
+                Ok(())
+            }
+            // As `/new` does in Pi: another conversation, under an id of its
+            // own; what was said stays in sight.
+            "clear" => {
+                if self.turn || self.working || self.compacting {
+                    return Err("Begin anew once it is quiet.".into());
+                }
+                self.rest();
+                self.session = super::claude::uuid_of(&crate::chat::journal_id());
+                (self.file, self.title) = (None, None);
+                self.events.push(Event::Session(self.session.clone()));
+                // What it was to go on from is not of this one.
+                self.copied();
+                if self.back.take().is_some() {
+                    self.events.push(Event::Head(J::obj().with("before", J::Null)));
+                }
+                self.events.push(Event::State(J::obj().with("context", J::Null).with("usage", J::Null)));
+                self.note("plain", "A new conversation begins here: Pi no longer has what was said above in mind.");
                 Ok(())
             }
             _ => Err("Pi does not do that in a chat.".into()),
