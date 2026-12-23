@@ -1229,11 +1229,11 @@ fn the_terminal_s_status_says_whether_it_works_with_or_without_a_turn_written_do
 
 /// The prompt under Claude Code's list of sessions, where words begin
 /// another.
-const LIST: &str = "❯ describe a task for a new session";
+pub(super) const LIST: &str = "❯ describe a task for a new session";
 
 /// Whether the Sidebar tells of a conversation in Terminal `id` that a chat
 /// can show, waited for.
-fn offered(ms: &Moonship, id: &str, wanted: bool) {
+pub(super) fn offered(ms: &Moonship, id: &str, wanted: bool) {
     // Long enough for a computer that is busy with other tests.
     let deadline = Instant::now() + Duration::from_secs(20);
     while ms.ok(&["layout"]).lines().any(|l| l.strip_prefix("talks ").is_some_and(|ids| ids.split([' ', ',']).any(|one| one == id))) != wanted {

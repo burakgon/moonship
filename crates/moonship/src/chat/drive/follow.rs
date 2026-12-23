@@ -8,9 +8,10 @@
 //! chosen there with the keys a person has for them (`chosen`), and another
 //! conversation is opened there the same way (`shows`); Moonship's mod does
 //! those two without a key, where the person has it there (`line`), and
-//! tells what fills the context. Nothing of it is kept: it ends a minute after its last client, or once the Terminal, its
-//! conversation or its program is gone, or the Terminal shows another, which
-//! has a follower of its own.
+//! tells what fills the context. Nothing of it is kept: it ends a minute
+//! after its last client, or once the Terminal, its conversation or its
+//! program is gone, or the Terminal shows another, which has a follower of
+//! its own.
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
@@ -149,10 +150,12 @@ pub struct Follow {
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
     measured: measured::Measured,
-    /// The version of this Claude Code, where it says, and when it began, in
-    /// microseconds since 1970.
+    /// The version of this Claude Code, where it says, when it began, in
+    /// microseconds since 1970, and whether it runs in the background, where
+    /// another program shows it in the Terminal.
     version: Option<crate::update::Version>,
     began: u64,
+    behind: bool,
 }
 
 impl Follow {
@@ -163,6 +166,7 @@ impl Follow {
             reader: Transcript::new(&told.folder),
             version: crate::claude::version_of(told.pid),
             began: crate::sys::process(told.pid).map_or(0, |process| process.started),
+            behind: crate::claude::session(told.pid).is_some_and(|session| session.background),
             line: line::Line::new(told.pid),
             measured: measured::Measured::default(),
             told,
@@ -760,7 +764,7 @@ impl Follow {
             state.set("options", J::Arr(options));
         }
         // None takes away what was told before.
-        state.set("back", self.older().map_or(J::Null, |older| older.json()));
+        state.set("back", self.never_back().map_or(J::Null, |why| why.json()));
         state.set("context", self.room().unwrap_or_default());
         if state.text() != self.state.text() {
             self.state = state.clone();

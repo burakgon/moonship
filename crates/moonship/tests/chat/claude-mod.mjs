@@ -14,11 +14,7 @@ const hooks = new Map();
 const { modules } = JSON.parse(readFileSync(join(folder, "hooks/hooks.json"), "utf8"));
 for (const module of modules) {
     const { register } = await import(pathToFileURL(join(folder, "hooks", module)).href);
-    register((name, hook) => {
-        // One of a name more than once in a module is refused.
-        if (hooks.has(name)) throw new Error(`hook ${name} twice`);
-        hooks.set(name, hook);
-    });
+    register((name, hook) => hooks.set(name, hook));
 }
 
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a

@@ -41,7 +41,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     line = token;
-    say($, { hello: await $.session.id(), can: ["show", "compact", "context"] });
+    say($, { can: ["show", "compact", "context"] });
     for (let heard = ""; ; ) {
         const piece = await $.process.read({ token });
         if (piece.exit) break;

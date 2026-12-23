@@ -103,8 +103,8 @@ impl Follow {
     /// Why Claude Code cannot be asked for `what` now, as far as that is
     /// known at once: by its version, its Status, its records and its screen.
     pub(super) fn may_show(&self, what: &Open) -> Result<(), Refusal> {
-        if let Some(older) = self.older().filter(|_| *what != Open::New) {
-            return Err(older);
+        if let Some(never) = self.never_back().filter(|_| *what != Open::New) {
+            return Err(never);
         }
         match self.told.status.as_str() {
             "blocked" => return Err(open::asks()),
@@ -326,9 +326,15 @@ impl Follow {
         told.session.clone()
     }
 
-    /// The version of this Claude Code is of before the first that goes back.
-    pub(super) fn older(&self) -> Option<Refusal> {
+    /// Why this Claude Code never goes back for a chat: its version is of
+    /// before the first that does, or it runs in the background. There only
+    /// the program that shows it knows which conversation it shows, and does
+    /// not write it down.
+    pub(super) fn never_back(&self) -> Option<Refusal> {
         const FIRST: &str = "2.1.336";
+        if self.behind {
+            return Some(open::in_the_terminal());
+        }
         let first = crate::update::Version::parse(FIRST)?;
         // A record of before this process may be another version's.
         let wrote = || self.reader.version.as_deref().filter(|_| self.reader.last * 1000.0 >= self.began as f64).and_then(crate::update::Version::parse);

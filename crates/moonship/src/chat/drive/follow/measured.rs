@@ -30,7 +30,7 @@ impl Follow {
     pub(super) fn mod_said(&mut self, now: Instant) {
         for said in self.line.hear() {
             match said {
-                Said::Hello => self.measured_anew(),
+                Said::Here => self.measured_anew(),
                 Said::Context(context) => self.measured.room = room(&context),
                 Said::Answer(n, said) => {
                     if self.measured.asked.take_if(|asked| *asked == n).is_some() {

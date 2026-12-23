@@ -432,9 +432,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
     if ($modded) {
         require IPC::Open2;
         local $SIG{__WARN__} = sub { };
-        IPC::Open2::open2($hears, $tells, $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
+        # Through a program of its own, as Claude Code may begin what a mod
+        # asks for.
+        IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ hello => $session, can => ['show', 'compact', 'context'] });
+        $mod_says->({ can => ['show', 'compact', 'context'] });
         logged("mod in $modded");
     }
     my $does = sub {

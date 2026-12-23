@@ -13,11 +13,6 @@ fn modded() -> Moonship {
     ms
 }
 
-/// The number of the Claude Code in the Terminal, as the stand-in logged it.
-fn pid(ms: &Moonship) -> u32 {
-    log(ms).lines().filter_map(|l| l.strip_prefix("pid ")).next_back().unwrap().parse().unwrap()
-}
-
 /// Waits until the chat says it can tell the context: the mod is there. What
 /// was told by then.
 fn there(client: &mut Client) -> String {
@@ -146,12 +141,19 @@ fn nobody_but_moonships_own_reader_is_let_in_at_the_mods_line() {
     let ms = modded();
     let id = claude_terminal(&ms);
     boxed(&ms, &id);
-    let socket = ms.dir.join(format!("run/claude/{}.sock", pid(&ms)));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !socket.exists() {
-        assert!(Instant::now() < deadline, "no line: {}", log(&ms));
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    // One for each Claude Code that has the mod.
+    let one_but = |gone: Option<&PathBuf>| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let there: Vec<_> = std::fs::read_dir(ms.dir.join("run/claude")).into_iter().flatten().flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|is| is == "sock")).collect();
+            match there.as_slice() {
+                [one] if Some(one) != gone => return one.clone(),
+                _ => assert!(Instant::now() < deadline, "{there:?}: {}", log(&ms)),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let socket = one_but(None);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(socket.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     let hears = || {
@@ -176,10 +178,7 @@ fn nobody_but_moonships_own_reader_is_let_in_at_the_mods_line() {
     ms.ok(&["close", &id]);
     let id = ms.open(&["claude"]);
     say(&ms, &id, "the next", "answered", 1);
-    while socket.exists() || !ms.dir.join(format!("run/claude/{}.sock", pid(&ms))).exists() {
-        assert!(Instant::now() < deadline + Duration::from_secs(20), "it stayed");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    one_but(Some(&socket));
 }
 
 #[test]

@@ -89,7 +89,7 @@ pub(crate) fn event(deadline: Instant) -> Option<json::Value> {
 
 /// The agent the hook runs for: the nearest of its forebears that is no
 /// shell, as Claude Code runs its hooks through `sh -c`.
-pub fn agent() -> Option<sys::Pid> {
+fn agent() -> Option<sys::Pid> {
     let mut pid = std::os::unix::process::parent_id() as sys::Pid;
     for _ in 0..8 {
         if pid <= 1 {

@@ -2,7 +2,7 @@
 //! Code's that goes on in its Terminal: its own program there opens a copy
 //! up to before the message, and the conversation it was stays whole.
 use super::claude::log;
-use super::follow::{boxed, claude_terminal, logged_once, say, shows};
+use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
 use super::*;
 
 pub(super) const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
@@ -194,6 +194,32 @@ fn a_going_back_that_does_not_come_leaves_all_as_it_was() {
     // It goes on in the one it is in.
     client.ask(&format!(r#"{{"do":"send","text":"and on","for":"{old}"}}"#));
     client.until(|l| l.contains("Terminal answer to: and on"));
+}
+
+/// A session Claude Code runs in the background is shown in the Terminal by
+/// another program of its: which conversation that one opens nobody could
+/// tell, so it is not asked to.
+#[test]
+fn a_session_of_the_background_goes_back_in_the_terminal_alone_and_begins_anew_from_the_chat() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    ms.ok(&["write", &id, "park Alpha\r"]);
+    shows(&ms, &id, LIST);
+    ms.ok(&["write", &id, "\x1b"]);
+    offered(&ms, &id, true);
+    say(&ms, &id, "said in the background", "answered", 1);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    let refused = r#""why":"Do it in the Terminal.","offer":"terminal""#;
+    assert!(first.contains(&format!(r#""back":{{{refused}}}"#)), "{first}");
+    let answer = back(&mut client, &message(&first, "said in the background")).pop().unwrap();
+    assert!(answer.contains(r#""error":"Do it in the Terminal.","offer":"terminal""#), "{answer}");
+    assert!(!log(&ms).contains("resume "), "{}", log(&ms));
+    let lines = client.ask_lines(r#"{"do":"clear"}"#).join("\n");
+    assert!(lines.contains(r#""ok":true"#) && lines.contains("A new conversation began in the Terminal."), "{lines}");
+    say(&ms, &id, "after it", "answered", 2);
+    client.until(|l| l.contains("Terminal answer to: after it"));
 }
 
 /// A long conversation is a while in opening: it is waited for.

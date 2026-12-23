@@ -1,13 +1,13 @@
 //! The line to Moonship's mod in a Claude Code that goes on in its Terminal
-//! (`extensions/claude-v1.js`): one JSON object a line both ways.
+//! (`extensions/claude`): one JSON object a line both ways.
 //!
 //! A mod can hold a program open and nothing else that outlives an event, so
 //! it holds one of Moonship's (`moonship hook claude-line`, [`run`]), which
-//! listens at a socket in Moonship's private folder, named by the process of
-//! that Claude Code, and passes on what is said there. It wakes for nothing
-//! else, and ends with the mod. The reader of the Terminal's conversation
-//! comes to it ([`Line`]) while somebody has the chat open; without one
-//! Claude Code is asked with its keys.
+//! listens at a socket in Moonship's private folder and passes on what is
+//! said there. It wakes for nothing else, and ends with the mod. The reader
+//! of the Terminal's conversation comes to the one below its own Claude Code
+//! ([`Line`]) while somebody has the chat open; without one Claude Code is
+//! asked with its keys.
 use super::*;
 use crate::chat::host;
 use crate::chat::js::now_ms;
@@ -24,9 +24,14 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// How long the program waits for a reader to take a line in.
 const TAKES: Duration = Duration::from_secs(1);
 
-/// Where the program of the mod in Claude Code's process `pid` listens.
-fn socket(pid: sys::Pid) -> PathBuf {
-    crate::runtime::Runtime::locate().dir.join("claude").join(format!("{pid}.sock"))
+/// Where the programs of the mods listen, each by the number of its process.
+fn folder() -> PathBuf {
+    crate::runtime::Runtime::locate().dir.join("claude")
+}
+
+fn sockets(folder: &Path) -> impl Iterator<Item = (sys::Pid, PathBuf)> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
+    files.filter_map(|path| Some((path.file_stem()?.to_str()?.parse().ok()?, path)))
 }
 
 /// What came of whole lines, and the beginning of the next.
@@ -54,21 +59,18 @@ impl Lines {
 
 /// `moonship hook claude-line`, held open by the mod: over as its input ends.
 pub fn run() {
-    let (Ok(terminal), Some(pid)) = (std::env::var("MOONSHIP_TERMINAL"), crate::claude::agent()) else { return };
-    let path = socket(pid);
-    sweep(&path);
+    let Ok(terminal) = std::env::var("MOONSHIP_TERMINAL") else { return };
+    let folder = folder();
+    sweep(&folder);
+    let path = folder.join(format!("{}.sock", std::process::id()));
     let _ = pass(&path, &terminal);
     let _ = std::fs::remove_file(path);
 }
 
-/// The sockets beside `path` whose Claude Code is gone go: one that was
-/// killed left its own behind.
-fn sweep(path: &Path) {
-    for file in path.parent().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten() {
-        let pid = file.path().file_stem().and_then(|name| name.to_str()?.parse().ok());
-        if pid.is_some_and(|pid| sys::process(pid).is_none()) {
-            let _ = std::fs::remove_file(file.path());
-        }
+/// The sockets of programs that were killed go: each left its own behind.
+fn sweep(folder: &Path) {
+    for (_, path) in sockets(folder).filter(|(pid, _)| sys::process(*pid).is_none()) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -77,9 +79,9 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
     let listener = host::listen(path, false).ok()?;
     let (mut said, mut asked) = (Lines::default(), Lines::default());
     let mut reader: Option<UnixStream> = None;
-    // What it said of itself, and of the context last, for a reader that
-    // comes later.
-    let (mut hello, mut context) = (Vec::new(), Vec::new());
+    // What the mod said it can do, and of the context last, for a reader
+    // that comes later.
+    let (mut can, mut context) = (Vec::new(), Vec::new());
     loop {
         let input = |fd: RawFd| sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
         let mut fds = vec![input(mods.as_raw_fd()), input(listener.as_raw_fd())];
@@ -88,8 +90,8 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
         if fds[0].revents != 0 {
             for line in said.read(&mut mods)? {
                 let what = std::str::from_utf8(&line).ok().and_then(J::parse_agent).unwrap_or_default();
-                if what.get("hello").is_some() {
-                    hello.clone_from(&line);
+                if what.get("can").is_some() {
+                    can.clone_from(&line);
                 } else if what.get("context").is_some() {
                     context.clone_from(&line);
                 }
@@ -110,7 +112,7 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
             && sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| reads(pid as sys::Pid, terminal))
             && stream.set_nonblocking(false).is_ok()
             && stream.set_write_timeout(Some(TAKES)).is_ok()
-            && stream.write_all(&[&hello[..], &context[..]].concat()).is_ok()
+            && stream.write_all(&[&can[..], &context[..]].concat()).is_ok()
         {
             // The one of before gave way.
             (reader, asked) = (Some(stream), Lines::default());
@@ -127,8 +129,8 @@ fn reads(pid: sys::Pid, terminal: &str) -> bool {
 /// What the mod says.
 #[derive(Debug, PartialEq)]
 pub(super) enum Said {
-    /// It is there.
-    Hello,
+    /// It is there, and what it can do.
+    Here,
     /// How full the context is, as Claude Code measured it.
     Context(J),
     /// What was asked with this number is done, or why not.
@@ -140,7 +142,7 @@ pub(super) enum Said {
 /// The reader's end.
 #[derive(Debug)]
 pub(super) struct Line {
-    path: PathBuf,
+    /// The Claude Code whose mod it is.
     pid: sys::Pid,
     stream: Option<UnixStream>,
     heard: Lines,
@@ -153,7 +155,7 @@ pub(super) struct Line {
 impl Line {
     /// To the mod in the Claude Code of process `pid`.
     pub(super) fn new(pid: sys::Pid) -> Line {
-        Line { path: socket(pid), pid, stream: None, heard: Lines::default(), can: Vec::new(), count: 0, again: None }
+        Line { pid, stream: None, heard: Lines::default(), can: Vec::new(), count: 0, again: None }
     }
 
     /// Whether the mod is there and does `what`.
@@ -172,12 +174,13 @@ impl Line {
             return;
         }
         self.again = Some(now + AGAIN);
-        let Ok(stream) = UnixStream::connect(&self.path) else { return };
-        // Moonship's own program, held by that Claude Code.
-        let held = sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| host::moonship(pid as sys::Pid) && below(pid as sys::Pid, self.pid));
-        if held && stream.set_nonblocking(true).is_ok() {
-            (self.stream, self.heard) = (Some(stream), Lines::default());
-        }
+        self.heard = Lines::default();
+        self.stream = sockets(&folder()).filter(|(pid, _)| below(*pid, self.pid)).find_map(|(pid, path)| {
+            let stream = UnixStream::connect(path).ok()?;
+            // Moonship's own program, and no other in its place.
+            let its = sys::peer_pid(stream.as_raw_fd()).is_some_and(|peer| peer as sys::Pid == pid && host::moonship(pid));
+            (its && stream.set_nonblocking(true).is_ok()).then_some(stream)
+        });
     }
 
     /// What came in.
@@ -191,9 +194,9 @@ impl Line {
         let mut all = Vec::new();
         for line in lines {
             let Some(said) = std::str::from_utf8(&line).ok().and_then(J::parse_agent) else { continue };
-            if said.get("hello").is_some() {
+            if said.get("can").is_some() {
                 self.can = said.arr("can").iter().filter_map(J::as_str).map(str::to_owned).collect();
-                all.push(Said::Hello);
+                all.push(Said::Here);
             } else if let Some(n) = said.num("n") {
                 let answer = said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap_or_default()), |why| Err(why.to_owned()));
                 all.push(Said::Answer(n as u64, answer));
@@ -220,7 +223,7 @@ fn below(pid: sys::Pid, top: sys::Pid) -> bool {
     std::iter::successors(sys::parent(pid), |pid| sys::parent(*pid).filter(|up| *up > 1)).take(8).any(|up| up == top)
 }
 
-/// The mod's own text, in a stand-in for Claude Code
+/// Most of them of the mod's own text, in a stand-in for Claude Code
 /// (`tests/chat/claude-mod.mjs`) that node runs.
 #[cfg(test)]
 mod tests {
@@ -259,13 +262,13 @@ mod tests {
             Some(Code { child, to, from, asked: 0 })
         }
 
-        /// One the mod's line was opened in, and what it said first.
-        fn with_line() -> Option<(Code, J)> {
+        /// One the mod's line was opened in, and what it can do was said.
+        fn with_line() -> Option<Code> {
             let mut code = Code::begin(Some("/opt/moonship"))?;
             code.does(r#"{"does":"start"}"#);
             assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
-            let hello = code.said();
-            Some((code, hello))
+            assert_eq!(code.said().text(), r#"{"can":["show","compact","context"]}"#);
+            Some(code)
         }
 
         fn does(&mut self, what: &str) {
@@ -311,9 +314,32 @@ mod tests {
     }
 
     #[test]
+    fn a_socket_goes_once_its_program_is_gone_and_only_a_program_below_claude_code_is_its_own() {
+        let folder = std::env::temp_dir().join(format!("ms-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut ended = Command::new("true").spawn().unwrap();
+        ended.wait().unwrap();
+        let me = std::process::id();
+        for name in [format!("{me}.sock"), format!("{}.sock", ended.id()), "notes.txt".into()] {
+            std::fs::write(folder.join(name), "").unwrap();
+        }
+        sweep(&folder);
+        assert_eq!(sockets(&folder).collect::<Vec<_>>(), [(me as sys::Pid, folder.join(format!("{me}.sock")))]);
+        assert!(folder.join("notes.txt").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+        // Begun by it, or by one it began.
+        let mut child = Command::new("sh").args(["-c", "sleep 60 & echo $!; wait"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut said = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
+        let (of_it, me) = (said.trim().parse().unwrap(), me as sys::Pid);
+        assert!(below(child.id() as sys::Pid, me) && below(of_it, me) && !below(me, me) && !below(me, of_it));
+        sys::signal_process(of_it, sys::SIGTERM).unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
     fn the_mod_opens_a_conversation_or_a_new_one_and_compacts_without_a_key() {
-        let Some((mut code, hello)) = Code::with_line() else { return };
-        assert_eq!(hello.text(), r#"{"hello":"one","can":["show","compact","context"]}"#);
+        let Some(mut code) = Code::with_line() else { return };
         code.asks(r#"{"do":"show","id":"two"}"#, 9000.);
         assert_eq!(code.next().text(), r#"{"loads":{"id":"two"}}"#);
         assert_eq!(code.answer().unwrap().str("id"), Some("two"));
@@ -338,7 +364,7 @@ mod tests {
 
     #[test]
     fn the_mod_waits_a_moment_for_a_turn_to_end_and_says_what_stands_in_the_way() {
-        let Some((mut code, _)) = Code::with_line() else { return };
+        let Some(mut code) = Code::with_line() else { return };
         // The prompt is back before the turn is over.
         code.is(r#""turn":150"#);
         code.asks(r#"{"do":"show","id":"two"}"#, 9000.);
@@ -361,7 +387,7 @@ mod tests {
 
     #[test]
     fn the_mod_tells_how_full_the_context_is_and_what_fills_it() {
-        let Some((mut code, _)) = Code::with_line() else { return };
+        let Some(mut code) = Code::with_line() else { return };
         code.does(r#"{"does":"measure"}"#);
         // Nothing was answered yet.
         assert_eq!(code.said().text(), r#"{"context":{"window":200000}}"#);
@@ -379,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_message_typed_to_begin_a_turn_waits_until_its_files_are_kept_and_goes_all_the_same() {
-        let Some((mut code, _)) = Code::with_line() else { return };
+        let Some(mut code) = Code::with_line() else { return };
         const KEEPS: &str = r#"{"runs":["/opt/moonship","chat","keep","claude","one"],"most":6000}"#;
         code.does(r#"{"does":"send","text":"typed","origin":{"kind":"composer"}}"#);
         assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"typed"}"#]);
@@ -409,7 +435,7 @@ mod tests {
         assert!(code.next().flag("started") && code.next().get("opens").is_some());
         code.does(r#"{"does":"measure"}"#);
         assert_eq!(code.next().text(), r#"{"did":"measure"}"#);
-        let (mut code, _) = Code::with_line().unwrap();
+        let mut code = Code::with_line().unwrap();
         code.does(r#"{"does":"complains","text":"not a line"}"#);
         code.does(r#"{"does":"ends"}"#);
         code.is(r#""tokens":1"#);
