@@ -412,8 +412,10 @@ impl<'a> Matched<'a> {
             }
         }
         // One too short to be seen at work belongs to a stretch right beside
-        // it that has no turn else, where that leaves all in their order.
-        for t in left {
+        // it that has no turn else, where that leaves all in their order. Of
+        // one that runs its own comes yet: the one beside it may be a turn's
+        // that went as the conversation went back.
+        for t in left.into_iter().filter(|&t| told.turns[t].ended.is_some()) {
             let turn = &told.turns[t];
             let away = |k: usize| (stretches[k].from - turn.ended.unwrap_or(turn.began)).max(turn.began - end(k));
             let free = |k: usize| turns[k].is_empty() && turns[..k].iter().flatten().all(|&other| other < t) && turns[k..].iter().flatten().all(|&other| other > t);

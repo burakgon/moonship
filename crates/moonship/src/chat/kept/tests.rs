@@ -51,6 +51,18 @@ fn each_turn_is_told_the_files_of_the_stretch_it_ran_in() {
     assert_eq!(said(&self::told(&[(10.0, 20.0), (22.0, 22.0)]), &[stretch(10.0, 20.1, 'a', 'b'), stretch(22.4, 23.0, 'b', 'c')]), ["a - b 2", "b - c 2"]);
 }
 
+/// Where a conversation goes back and stays the one it is, what the turns that
+/// went had changed is kept still: one that begins right after has none of it.
+#[test]
+fn a_turn_that_just_began_has_nothing_of_one_that_was_taken_back() {
+    let mut told = told(&[(10.0, 20.0), (22.0, 0.0)]);
+    told.turns[1].ended = None;
+    let running = Stretch { to: None, after: None, then: None, counts: None, ..stretch(22.1, 0.0, 'b', 'b') };
+    let kept = [stretch(10.0, 20.1, 'a', 'b'), stretch(20.5, 21.0, 'b', 'c'), running];
+    assert_eq!(said(&told, &kept[..2]), ["a - b 2", "nothing"]);
+    assert_eq!(said(&told, &kept), ["a - b 2", "b - - 0"]);
+}
+
 /// A record that tells times by the second may have a turn begin before its
 /// stretch did, or after it ended. What a later turn changed is never told
 /// of an earlier one.
