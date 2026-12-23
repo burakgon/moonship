@@ -982,18 +982,15 @@ struct ChatDiff: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let lines = (diff.hasSuffix("\n") ? diff.dropLast() : Substring(diff))
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.hasPrefix("---") && !$0.hasPrefix("+++") && !$0.hasPrefix("@@") }
+        let lines = ChatChange.lines(diff).filter { !$0.heads }
         let shown = VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
-                Text(verbatim: String(line)).chatFont(size: ChatType.output, design: .monospaced)
-                    .foregroundStyle(line.hasPrefix("+") ? Ink.added : line.hasPrefix("-") ? Ink.removed : .primary)
+                let ink = line.kind == .added ? Ink.added : line.kind == .removed ? Ink.removed : nil
+                Text(verbatim: line.words).chatFont(size: ChatType.output, design: .monospaced)
+                    .foregroundStyle(ink ?? .primary)
                     .lineLimit(1).fixedSize()
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        line.hasPrefix("+")
-                            ? Ink.added.opacity(0.12) : line.hasPrefix("-") ? Ink.removed.opacity(0.12) : .clear)
+                    .background(ink?.opacity(0.12) ?? .clear)
             }
         }
         VStack(alignment: .leading, spacing: 0) {

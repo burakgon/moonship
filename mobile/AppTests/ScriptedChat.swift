@@ -380,6 +380,13 @@ import Testing
         return Self.element(in: window) { Self.name(of: $0) == id }?.accessibilityLabel
     }
 
+    /// Whether the window says these words to VoiceOver, by themselves or
+    /// among others.
+    func reads(_ words: String) -> Bool {
+        Self.heard
+        return Self.element(in: window) { $0.accessibilityLabel?.contains(words) == true } != nil
+    }
+
     /// The same for one that has only what VoiceOver says of it.
     func press(label: String, _ place: SourceLocation = #_sourceLocation) async throws {
         _ = try await press(place) { $0.isAccessibilityElement && $0.accessibilityLabel == label }

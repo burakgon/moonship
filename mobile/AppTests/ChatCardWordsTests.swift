@@ -147,6 +147,23 @@ import Testing
         #expect(given(talk).last == ["a": ["The one on the left"]] && talk.asked("send").isEmpty)
     }
 
+    // MARK: What is allowed
+
+    /// The card says which file a change is made to and shows its every line,
+    /// also one that looks like the head of a file, and counts them.
+    @Test func aChangeStandsOnItsCardToTheLastLine() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let diff = "--- a/.zshrc\n+++ b/.zshrc\n@@ -1,3 +1,3 @@\n so\n--- keep the old\n+++ drop the old\n on\n"
+        let more = ["title": "Make this edit?", "what": "Update notes.md", "code": diff, "diff": diff]
+        _ = try await talk.ask(approval().merging(more) { $1 })
+        try await talk.until { talk.shows("ask-allow") }
+        for words in [".zshrc", "-- keep the old", "++ drop the old", "+1 −1"] {
+            #expect(talk.reads(words), "\(words)")
+        }
+    }
+
     // MARK: A press meant for what stood there
 
     /// As the second tap of a double one on the card before it.

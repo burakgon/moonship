@@ -23,6 +23,114 @@ enum ChatVisible {
     }
 }
 
+/// A change as its lines, also where it is made to several places and files,
+/// each after the one before. A hunk says how many lines it has, and all of
+/// them are the file's: what is taken out as "-- so" and put in as "++ so"
+/// looks like the head of a file, and is none. No line of a file is left out.
+enum ChatChange {
+    /// `file` names the one whose lines follow, `gone` one that is taken away
+    /// whole; `place` is where in it they stand, `note` said of the line before.
+    enum Kind { case file, gone, place, added, removed, same, note }
+
+    struct Line: Equatable {
+        let kind: Kind
+        /// Without the sign of what it is.
+        let text: String
+
+        /// The line as it stands in a change, without the half of a break that
+        /// a file of Windows has at its end.
+        var words: String {
+            let sign = kind == .added ? "+" : kind == .removed ? "-" : kind == .same ? " " : ""
+            return sign + (text.hasSuffix("\r") ? text.dropLast() : text[...])
+        }
+        /// Not of a file, but of where the lines that follow stand.
+        var heads: Bool { kind == .file || kind == .gone || kind == .place }
+    }
+
+    static func lines(_ diff: String) -> [Line] {
+        // By scalars: with a mark that joins it, a sign is another character.
+        var all = diff.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
+        // It ends with its last line's break: no line after that.
+        if all.last == "" { all.removeLast() }
+        var lines = [Line]()
+        /// How many a hunk still has, of the file as it was and as it will be.
+        var (old, new) = (0, 0)
+        /// Whether a file can be named here: at the start, once a hunk that
+        /// says how many lines it has has them all, and in what Git says of one
+        /// before its hunks (`git`).
+        var (names, git) = (true, false)
+        var at = 0
+        while at < all.count {
+            let line = all[at]
+            let next = at + 1 < all.count ? all[at + 1] : ""
+            let outside = old <= 0 && new <= 0
+            at += 1
+            if outside {
+                if names, begins(line, "--- "), begins(next, "+++ ") {
+                    at += 1
+                    lines.append(name(line, next))
+                    (names, git) = (false, false)
+                    continue
+                }
+                if begins(line, "diff --git ") {
+                    (names, git) = (true, true)
+                    continue
+                }
+                if git, begins(line, "index ") { continue }
+                if begins(line, "@@") {
+                    lines.append(Line(kind: .place, text: line))
+                    let has = hunk(line)
+                    (old, new) = has ?? (0, 0)
+                    (names, git) = (has != nil, false)
+                    continue
+                }
+            }
+            let kind: Kind =
+                switch line.unicodeScalars.first {
+                case "+": .added
+                case "-": .removed
+                case "\\": .note
+                default: .same
+                }
+            let signed = kind == .added || kind == .removed || begins(line, " ")
+            lines.append(Line(kind: kind, text: signed ? String(line.unicodeScalars.dropFirst()) : line))
+            // Of a file, and no hunk has it: what follows may be the file's too.
+            if outside, signed || kind == .same && !git { names = false }
+            if kind == .removed || kind == .same { old -= 1 }
+            if kind == .added || kind == .same { new -= 1 }
+        }
+        return lines
+    }
+
+    private static func begins(_ line: String, _ words: String) -> Bool { line.utf8.starts(with: words.utf8) }
+
+    /// The file that two lines at its head name, one that is moved by both its names.
+    private static func name(_ before: String, _ after: String) -> Line {
+        func name(_ line: String, _ side: String) -> String {
+            let name = String(line.unicodeScalars.dropFirst(4))
+            return begins(name, side) ? String(name.unicodeScalars.dropFirst(2)) : name
+        }
+        let (old, new) = (name(before, "a/"), name(after, "b/"))
+        if new == "/dev/null" { return Line(kind: .gone, text: old) }
+        return Line(kind: .file, text: old == "/dev/null" || old == new ? new : old + " → " + new)
+    }
+
+    /// How many lines "@@ -1,3 +1,4 @@" says it has; nil where it does not,
+    /// as in an edit whose place an agent named in words.
+    private static func hunk(_ line: String) -> (Int, Int)? {
+        let parts = line.split(separator: " ", maxSplits: 4)
+        func count(_ part: Substring, _ side: Character) -> Int? {
+            let numbers = part.dropFirst().split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+            guard part.first == side, (1...2).contains(numbers.count), !numbers.contains(nil) else { return nil }
+            return numbers.count == 1 ? 1 : numbers[1]
+        }
+        guard parts.count >= 4, parts[0] == "@@", parts[3].hasPrefix("@@"), let old = count(parts[1], "-"),
+            let new = count(parts[2], "+"), old >= 0, new >= 0
+        else { return nil }
+        return (old, new)
+    }
+}
+
 /// A chat's mode in its short word, for where its whole words do not fit
 /// beside the agent's mark: "Asks" for "Ask before edits". None where the
 /// mode is the agent's own or short already.
@@ -253,19 +361,28 @@ struct ChatApprovalCard: View {
     /// An edit shows its change; a command or a tool's arguments, as given.
     private var lines: [(text: String, tone: Int)] {
         if let diff = asked["diff"]?.string, !diff.isEmpty {
-            // A change ends with its last line's break: no empty line after it.
-            return (diff.hasSuffix("\n") ? diff.dropLast() : Substring(diff))
-                .split(separator: "\n", omittingEmptySubsequences: false)
-                .filter { !$0.hasPrefix("---") && !$0.hasPrefix("+++") }
-                .map {
-                    (
-                        ChatVisible.text(String($0)),
-                        $0.hasPrefix("+") ? 1 : $0.hasPrefix("-") ? 2 : $0.hasPrefix("@@") ? 3 : 0
-                    )
-                }
+            return Self.change(diff, titled: asked["what"]?.string)
         }
         guard let code = asked["code"]?.string, !code.isEmpty else { return [] }
         return Self.lines(code, drawn: asked["drawn"]?.bool == true).map { ($0, 0) }
+    }
+
+    /// A change's lines, the name of each file over its own, but where the
+    /// card's title is just that name: the title is the agent's to choose, and
+    /// what it calls its change need not say what that is made to.
+    static func change(_ diff: String, titled what: String?) -> [(text: String, tone: Int)] {
+        let lines = ChatChange.lines(diff)
+        let told = lines.allSatisfy { $0.kind == .file ? $0.text == what : $0.kind != .gone }
+        return lines.filter { !told || $0.kind != .file }.map { line in
+            let tone =
+                switch line.kind {
+                case .same: 0
+                case .added: 1
+                case .removed: 2
+                case .file, .gone, .place, .note: 3
+                }
+            return (ChatVisible.text(line.text), tone)
+        }
     }
 
     /// A command's lines, each break it holds shown as ␊; not where the
@@ -528,11 +645,14 @@ struct ChatApprovalCard: View {
     }
 
     @ViewBuilder private var rows: some View {
+        let lines = lines
         if let what = asked["what"]?.string, !what.isEmpty, asked["code"] != nil, asked["diff"] == nil {
             Text(verbatim: ChatVisible.text(what)).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6).id("what")
         }
-        ForEach(Array(lines.enumerated()), id: \.offset) { at, line in codeLine(at, line).id("line-\(at)") }
+        ForEach(Array(lines.enumerated()), id: \.offset) { at, line in
+            codeLine(line, first: at == 0, last: at == lines.count - 1).id("line-\(at)")
+        }
         ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) { member in
             Text(verbatim: ChatVisible.text(ChatWords.shared.lines(asked[member]?.string ?? ""))).font(.footnote)
                 .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
@@ -550,16 +670,15 @@ struct ChatApprovalCard: View {
 
     /// A line of the change, its sign in a column of its own, tinted as
     /// what it adds or takes away; a command's line as given.
-    private func codeLine(_ at: Int, _ line: (text: String, tone: Int)) -> some View {
+    private func codeLine(_ line: (text: String, tone: Int), first: Bool, last: Bool) -> some View {
         let diff = asked["diff"] != nil
         let sign = !diff || line.tone == 3 ? "" : line.tone == 1 ? "+" : line.tone == 2 ? "−" : " "
-        let words = diff && line.tone != 3 && !line.text.isEmpty ? String(line.text.dropFirst()) : line.text
         let ink: Color = line.tone == 1 ? Ink.added : line.tone == 2 ? Ink.removed : .clear
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             if diff {
                 Text(verbatim: sign).foregroundStyle(line.tone == 0 ? Ink.secondary : ink).frame(width: 18)
             }
-            Text(verbatim: words.isEmpty ? " " : words)
+            Text(verbatim: line.text.isEmpty ? " " : line.text)
                 .foregroundStyle(line.tone == 3 ? Ink.secondary : Color.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -570,8 +689,8 @@ struct ChatApprovalCard: View {
         .background(Plane.field)
         .clipShape(
             UnevenRoundedRectangle(
-                topLeadingRadius: at == 0 ? 10 : 0, bottomLeadingRadius: at == lines.count - 1 ? 10 : 0,
-                bottomTrailingRadius: at == lines.count - 1 ? 10 : 0, topTrailingRadius: at == 0 ? 10 : 0))
+                topLeadingRadius: first ? 10 : 0, bottomLeadingRadius: last ? 10 : 0,
+                bottomTrailingRadius: last ? 10 : 0, topTrailingRadius: first ? 10 : 0))
     }
 }
 
