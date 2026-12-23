@@ -168,6 +168,12 @@ pub fn posix(shell: &str) -> bool {
     shell.starts_with('/') && shell.rsplit('/').next().is_some_and(|name| POSIX.contains(&name))
 }
 
+/// Whether an agent is resumed for a person whose login shell is `shell`,
+/// which goes on once the agent ends.
+pub fn goes_on_in(shell: &str) -> bool {
+    posix(shell) || shell.ends_with("/fish") || shell.ends_with("/nu")
+}
+
 /// A resumed agent alone leaves a shell behind when it ends. Let sh
 /// wait for it and catch Control-C, then exec what a new Terminal runs.
 /// Only the agent launcher probes the user's login shell. This way fish
@@ -176,7 +182,7 @@ pub fn posix(shell: &str) -> bool {
 /// `theirs` names what the agent's profile gave the Terminal's environment:
 /// the shell that follows is none of the profile's.
 pub fn wrapped(shell: &str, then: &[String], command: Vec<String>, theirs: &[String]) -> Option<Vec<String>> {
-    if !(posix(shell) || shell.ends_with("/fish") || shell.ends_with("/nu")) || then.is_empty() || command.is_empty() {
+    if !goes_on_in(shell) || then.is_empty() || command.is_empty() {
         return None;
     }
     // Each word of `then` quoted whole: in '…', each ' as '\''.

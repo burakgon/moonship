@@ -260,6 +260,56 @@ fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_
     assert!(!offers(&mut app) && loose.is_dir());
 }
 
+/// Codex and Pi in a Terminal, as far as this window can tell, each with
+/// words in its prompt: Codex tells how its conversation is resumed in the
+/// folder it is given, Pi does not.
+const TYPED_THERE: [(&str, &str); 2] = [
+    ("codex", r#"#!/bin/sh
+b64() { printf %s "$1" | base64 | tr -d '\n'; }
+"$HOME/.local/bin/osc7577" $$ "$(date +%s)" "argv=$(b64 codex),$(b64 resume),$(b64 "$2")" "cwd=$(b64 "$3")"
+printf '\033]7501;state=idle:app=codex\033\\› half a plan\0337\r\n\r\n\033[2m  gpt high\033[22m\0338'
+read line
+"#),
+    ("pi", r#"#!/bin/sh
+rule=$(printf '%*s' "$(stty size | cut -d' ' -f2)" '' | sed 's/ /─/g')
+printf '\033]7501;state=idle:app=pi\033\\%s\r\n half a list\r\n%s\r\n' "$rule" "$rule"
+read line
+"#),
+];
+
+#[test]
+fn words_not_sent_to_codex_and_to_pi_are_named_and_no_conversation_is_promised_whose_folder_is_gone() {
+    const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+    let home = Home::new();
+    crate::made_up::agent(&home.client.0, "codex");
+    let bin = home.client.0.join(".local/bin");
+    let folder = home.client.0.join("Worked in");
+    std::fs::create_dir(&folder).unwrap();
+    let [codex, pi] = TYPED_THERE.map(|(name, script)| {
+        write_lab_program(&bin.join(name), script);
+        home.opened(&[bin.join(name).to_str().unwrap(), "resume", CONVERSATION, folder.to_str().unwrap()])
+    });
+    until_written(&home.client, &codex, "half a plan");
+    until_written(&home.client, &pi, "half a list");
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    let unsent = "Lost What you typed in 2 Terminals and did not send is lost.";
+    home.ok(BEFORE, &["rename", &pi, "Shopping"]);
+    let shopping = "Plain The conversation in “Shopping” does not come back by itself.";
+    // The row says it with what is so now.
+    let again = |app: &mut App| {
+        app.click("again later");
+        app.click("button notice");
+        see(app, "\nagain card ");
+        said(app)
+    };
+    let some = "Plain Your tabs and your other agents’ conversations come back. The text in the Terminals does not.";
+    until(|| again(&mut app) == [WHERE, unsent, shopping, some]);
+    std::fs::remove_dir(&folder).unwrap();
+    let none = "Plain The conversations in 2 Terminals do not come back by themselves.";
+    until(|| again(&mut app) == [WHERE, unsent, none, BACK]);
+}
+
 #[test]
 fn what_runs_where_an_agent_has_finished_is_named_by_its_own_name() {
     let home = Home::new();

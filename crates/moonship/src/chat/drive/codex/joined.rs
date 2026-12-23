@@ -12,6 +12,8 @@ mod helpers;
 mod opening;
 mod parity;
 
+pub use opening::unsent;
+
 use super::items;
 use super::own::{self, Chosen, Own};
 use crate::chat::drive::claude::uuid_of;

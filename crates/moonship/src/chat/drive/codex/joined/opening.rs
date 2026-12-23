@@ -109,6 +109,25 @@ fn begins(screen: &Screen) -> Option<usize> {
     (0..=screen.cursor().row).rev().take(24).find(|&at| prompt::row(screen, at, 0).0.starts_with('›'))
 }
 
+/// Whether something is typed in the prompt of Codex's own program and not
+/// sent, also while an answer runs. A command for the shell has `!` before
+/// it. The further rows of a prompt stand two columns in: what stands under
+/// an earlier message, which has `›` before it as well, does not.
+pub fn unsent(screen: &Screen) -> bool {
+    let mut typed = false;
+    for at in (0..=screen.cursor().row).rev().take(24) {
+        let row = prompt::row(screen, at, 0).0;
+        typed |= !prompt::row(screen, at, 2).1.trim().is_empty();
+        if row.starts_with(['›', '!']) {
+            return typed && screen.modes().cursor_visible;
+        }
+        if !row.is_empty() && !row.starts_with("  ") {
+            return false;
+        }
+    }
+    false
+}
+
 /// Whether `words` stand in the prompt, and nothing else.
 fn holds(screen: &Screen, words: &str) -> bool {
     let plain = |text: &str| text.split_whitespace().collect::<String>();

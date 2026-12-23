@@ -31,6 +31,30 @@ fn what_stands_in_codexs_prompt_is_read_off_its_screen() {
     assert_eq!(stands(&Screen::new(60, 12)), Stands::Other);
 }
 
+#[test]
+fn what_is_typed_in_codexs_prompt_and_not_sent_is_seen_also_while_an_answer_runs() {
+    let works = "• Working (3s • esc to interrupt)";
+    for above in ["", works] {
+        assert!(!unsent(&screen(60, above, "")), "{above}");
+        for words in ["f", "fix the tests\nand the docs", "\n\nthe third line"] {
+            assert!(unsent(&screen(60, above, words)), "{above} {words}");
+        }
+    }
+    let shows = |rows: &str| {
+        let mut screen = Screen::new(60, 12);
+        screen.feed(rows.as_bytes());
+        unsent(&screen)
+    };
+    // A command for the shell has a sign of its own.
+    let shell = |words: &str| format!("› an earlier message\r\n\r\n• You said: hello\r\n\r\n! {words}\x1b7\r\n\r\n\x1b[2m  shell mode\x1b[22m\x1b8");
+    assert!(shows(&shell("ls")) && !shows(&shell("")));
+    // A message above, with no prompt under it, and a list, which has no
+    // cursor, are no words of the person's.
+    assert!(!shows("› an earlier message\r\n\r\n• You said: hello\r\n"));
+    assert!(!shows("  Implement this plan?\r\n\r\n› 1. Yes, implement this plan\r\n  2. No, stay in Plan mode\x1b[?25l"));
+    assert!(!shows(""));
+}
+
 /// The command goes in only into an empty prompt, in one write; left there,
 /// as Codex leaves it under an answer that runs, it is taken out once.
 #[test]

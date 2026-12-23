@@ -877,6 +877,13 @@ pub fn editor(screen: &vt::Screen) -> Option<String> {
     Some(drawn(&rows)?.join("\n"))
 }
 
+/// Whether something is typed in Pi's prompt and not sent. What Pi asks, or
+/// lets choose from, stands between the same rules, and begins with an empty
+/// row.
+pub fn unsent(screen: &vt::Screen) -> bool {
+    editor(screen).is_some_and(|draft| draft.lines().next().is_some_and(|row| !row.trim().is_empty()))
+}
+
 /// Of rows as a screen shows them, those between its last two rules.
 fn drawn(rows: &[String]) -> Option<Vec<String>> {
     // A rule: begins with a line, and is little else.
@@ -1081,7 +1088,22 @@ impl Driver for Follow {
 
 #[cfg(test)]
 mod tests {
-    use super::drawn;
+    use super::{drawn, unsent};
+
+    #[test]
+    fn what_is_typed_in_pis_prompt_is_told_from_what_pi_lets_choose() {
+        let rule = "─".repeat(60);
+        let shows = |middle: &str| {
+            let mut screen = vt::Screen::new(60, 16);
+            screen.feed(format!("Pi said something.\r\n{rule}\r\n{middle}\r\n{rule}\r\n~/orbit (main)").as_bytes());
+            unsent(&screen)
+        };
+        assert!(shows("fix the list\x1b[7m \x1b[0m") && shows("fix the list\r\n\r\nand the tests"));
+        assert!(!shows("\x1b[7m \x1b[0m"));
+        // What it asks, and a list of its own, begin with an empty row.
+        assert!(!shows("\r\n Allow bash?\r\n\r\n→ Yes\r\n  No\r\n"));
+        assert!(!unsent(&vt::Screen::new(60, 16)));
+    }
 
     #[test]
     fn pis_prompt_is_what_stands_between_its_last_two_rules() {

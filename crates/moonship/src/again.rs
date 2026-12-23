@@ -6,7 +6,7 @@
 
 use crate::agents::Agent;
 use crate::bridge::Keeper;
-use crate::layout::Layout;
+use crate::layout::{Layout, Resume};
 use crate::runtime::Runtime;
 use crate::wire::{Reply, Request};
 use crate::{chat, cli, projects, restore, resume, sys};
@@ -55,12 +55,13 @@ pub struct Held {
     pub working: Vec<(u32, String)>,
     /// The programs that run and do not come back, each name once.
     pub running: Vec<String>,
-    /// The Terminals where something is typed for an agent and not sent.
+    /// The Terminals where something is typed for an agent and not sent, as
+    /// far as its screen is read.
     pub unsent: Vec<u32>,
     /// Those whose tabs come back.
     pub back: Vec<u32>,
     /// Those of them where an agent did not tell how to open its
-    /// conversation again: a shell stands there then.
+    /// conversation again, or it cannot be: a shell stands there then.
     pub apart: Vec<u32>,
     /// Those whose tabs do not.
     pub gone: Vec<u32>,
@@ -126,6 +127,12 @@ fn read(keeper: Keeper) -> io::Result<Held> {
     // these.
     let (kept, temps) = (kept(keeper), projects::temps_now());
     let temp = |id: u32| sidebar.workspaces.iter().any(|(of, workspace)| *of == id && temps.contains(workspace));
+    // As the Core takes up what an agent told of its conversation.
+    let shells = resume::goes_on_in(&cli::login_shell());
+    let leads_back = |told: &Resume| {
+        let there = told.cwd.is_empty() || Path::new(&told.cwd).is_dir();
+        shells && there && told.uid == sys::uid() && resume::trusted(&told.argv).is_some()
+    };
     let mut held = Held { kept: true, ..Held::default() };
     let mut roots = Vec::new();
     sidebar.rows.iter().for_each(|row| row.terminals(&mut roots));
@@ -142,7 +149,7 @@ fn read(keeper: Keeper) -> io::Result<Held> {
         let resumes = match kept.as_ref().filter(|kept| kept.contains(id)) {
             Some(kept) => {
                 held.back.push(id);
-                let resumes = kept.resumes(id).any(|told| told.uid == sys::uid() && resume::trusted(&told.argv).is_some());
+                let resumes = kept.resumes(id).any(leads_back);
                 if converses && !resumes {
                     held.apart.push(id);
                 }
@@ -162,7 +169,7 @@ fn read(keeper: Keeper) -> io::Result<Held> {
         }
         // What stands in a chat's field is kept, and is there again.
         let chat = sidebar.chats.iter().any(|(chat, _)| *chat == id);
-        if !chat && converses && known.is_none_or(|agent| agent == Agent::Claude) && chat::unsent_there(id) {
+        if !chat && converses && chat::unsent_there(id, known) {
             held.unsent.push(id);
         }
     }
