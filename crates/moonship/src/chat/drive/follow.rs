@@ -1163,7 +1163,7 @@ mod turns {
     }
 
     fn told(status: &str) -> Told {
-        Told { agent: "claude".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1 }
+        Told { agent: "claude".into(), pid: i32::MAX, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1 }
     }
 
     /// A follower whose Core answers as `core` says, with nobody there

@@ -256,3 +256,25 @@ fn keep(file: Option<PathBuf>, answer: &str) {
         eprintln!("moonship: cannot write {}: {e}", file.display());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::version_in;
+    use crate::update::Version;
+
+    #[test]
+    fn an_installed_claude_codes_version_is_the_folder_it_is_in() {
+        for (program, version) in [
+            ("/home/someone/.local/share/claude/versions/2.1.357", Some("2.1.357")),
+            ("/opt/homebrew/Caskroom/claude-code/2.1.335/claude", Some("2.1.335")),
+            // Run by another program, or with no version there.
+            ("/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", None),
+            ("/usr/local/bin/node", None),
+            ("/home/someone/.local/share/claude/versions/latest", None),
+            // A version of something else.
+            ("/work/app-1.2.3/bin/claude", None),
+        ] {
+            assert_eq!(version_in(program), version.and_then(Version::parse), "{program}");
+        }
+    }
+}

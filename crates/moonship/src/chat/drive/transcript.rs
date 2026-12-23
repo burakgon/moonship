@@ -968,6 +968,31 @@ mod tests {
         assert!(text[3].contains(r#""kind":"text","text":"It printed over.","turn":"t-u1""#), "{}", text[3]);
     }
 
+    /// What the chips under the chat show of a conversation in a Terminal:
+    /// as its last message and answer have it, and kept where a copy of it
+    /// is read that says nothing of it.
+    #[test]
+    fn the_model_the_effort_the_mode_and_the_version_are_those_of_the_last_records() {
+        let answer = |uuid: &str, more: &str| format!(r#"{{"type":"assistant","uuid":"{uuid}","version":"2.1.357",{more}"timestamp":"2026-12-16T23:13:13.000Z","message":{{"id":"{uuid}","model":"claude-opus-5-5","content":[{{"type":"text","text":"Yes."}}],"stop_reason":"end_turn"}}}}"#);
+        let asks = |uuid: &str, mode: &str| format!(r#"{{"type":"user","uuid":"{uuid}","version":"2.1.350","permissionMode":"{mode}","timestamp":"2026-12-16T23:13:11.000Z","message":{{"role":"user","content":"Is it?"}}}}"#);
+        let mut reader = Transcript::new("/tmp/orbit");
+        let mut now = |lines: &[String]| {
+            for line in lines {
+                reader.line(line.as_bytes());
+            }
+            [&reader.model, &reader.requested, &reader.effort, &reader.mode, &reader.version].map(|word| word.clone().unwrap_or_default())
+        };
+        assert_eq!(now(&[]), [""; 5]);
+        assert_eq!(now(&[asks("u1", "manual")]), ["", "", "", "default", "2.1.350"]);
+        let with = r#""effort":"high","requestedModel":"claude-opus-5-5[1m]","#;
+        assert_eq!(now(&[answer("a1", with)]), ["claude-opus-5-5", "claude-opus-5-5[1m]", "high", "default", "2.1.357"]);
+        // One that says no effort was given with the one before; the name
+        // the model was asked for by is this answer's own.
+        assert_eq!(now(&[asks("u2", "plan"), answer("a2", "")]), ["claude-opus-5-5", "", "high", "plan", "2.1.357"]);
+        let mut copy = reader.anew("/tmp/orbit");
+        assert_eq!((copy.model.take(), copy.effort.take(), copy.mode.take()), (Some("claude-opus-5-5".into()), Some("high".into()), Some("plan".into())));
+    }
+
     /// As Claude Code 2.1.354 wrote it: neither the turn's last words nor
     /// a turn of its own.
     #[test]

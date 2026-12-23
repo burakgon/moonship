@@ -352,3 +352,79 @@ fn untouched(file: &std::path::Path, size: u64) -> bool {
     }
     since.lines().all(|line| J::parse(line).is_some_and(|row| !matches!(row.str("type"), Some("user" | "assistant" | "attachment"))))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    fn told(session: &str) -> Told {
+        Told { agent: "claude".into(), pid: i32::MAX, session: session.into(), ..Told::default() }
+    }
+
+    /// A reader of a Claude Code that is no process, and whose Core says
+    /// nothing: what it is told is the test's.
+    fn reader(session: &str) -> Follow {
+        let (ours, _) = UnixStream::pair().unwrap();
+        Follow::new(Watch::stand_in(7, ours, Instant::now()), told(session))
+    }
+
+    /// The hook that tells the Core which conversation Claude Code has comes
+    /// a moment after one was opened from here, and one that was slow later
+    /// still: neither has the one before read again.
+    #[test]
+    fn the_conversation_opened_from_here_is_read_while_the_core_tells_the_one_before() {
+        let mut reader = reader("new");
+        reader.opened = Some(Opened { said: "old".into(), settled: None });
+        for said in ["old", "new", "old"] {
+            assert_eq!(reader.read_now(&told(said)), "new", "the Core said {said}");
+        }
+        // Long after it is the person's, who opened it there again.
+        reader.opened.as_mut().unwrap().settled = Some(Instant::now());
+        assert_eq!(reader.read_now(&told("old")), "old");
+        assert!(reader.opened.is_none());
+        // Another than both is theirs at once.
+        reader.opened = Some(Opened { said: "old".into(), settled: None });
+        assert_eq!(reader.read_now(&told("third")), "third");
+        assert!(reader.opened.is_none());
+        // And while one is on its way, nothing the Core tells is.
+        reader.going = Some(Going { what: What::Undo, to: Some("old".into()), copy: None, goes: Goes::Opens, at: Instant::now(), until: Instant::now() });
+        assert_eq!(reader.read_now(&told("old")), "new");
+    }
+
+    #[test]
+    fn a_claude_code_of_before_the_first_that_goes_back_says_so_and_one_that_does_not_say_is_asked() {
+        let mut reader = reader("one");
+        assert_eq!(reader.never_back(), None);
+        for (version, never) in [("2.1.335", true), ("2.1.336", false), ("2.2.0", false), ("1.9.999", true)] {
+            // As it wrote it into the conversation, which another may have
+            // before it began.
+            reader.reader.version = Some(version.into());
+            (reader.reader.last, reader.began) = (2.0, 1);
+            assert_eq!(reader.never_back(), never.then(|| open::older(NAME, "2.1.336")), "{version}");
+            (reader.reader.last, reader.began) = (2.0, 3_000);
+            assert_eq!(reader.never_back(), None, "{version} was another's");
+        }
+        reader.behind = true;
+        assert_eq!(reader.never_back(), Some(open::in_the_terminal()));
+    }
+
+    #[test]
+    fn a_copy_is_untouched_while_only_what_claude_code_is_set_to_was_written_in_it() {
+        let file = std::env::temp_dir().join(format!("ms-untouched-{}.jsonl", std::process::id()));
+        let copy = "{\"type\":\"user\",\"uuid\":\"u1\"}\n";
+        for (since, is) in [
+            ("", true),
+            ("{\"type\":\"mode\",\"mode\":\"plan\"}\n{\"type\":\"ai-title\",\"title\":\"A title\"}\n", true),
+            ("{\"type\":\"mode\",\"mode\":\"plan\"}\n{\"type\":\"user\",\"uuid\":\"u2\"}\n", false),
+            ("{\"type\":\"assistant\",\"uuid\":\"a2\"}\n", false),
+            // What cannot be read may be anything.
+            ("{\"type\":\"us", false),
+        ] {
+            std::fs::write(&file, format!("{copy}{since}")).unwrap();
+            assert_eq!(untouched(&file, copy.len() as u64), is, "{since}");
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert!(!untouched(&file, 0));
+    }
+}
