@@ -490,9 +490,9 @@ pub fn output(item: &mut J, out: &str) {
 
 /// A diff on a step, and the lines it adds and takes away.
 pub fn counted(item: &mut J, diff: &str) {
-    let count = |mark: char| diff.lines().filter(|l| l.starts_with(mark) && !l.starts_with("+++") && !l.starts_with("---")).count();
-    item.set("add", count('+'));
-    item.set("del", count('-'));
+    let (add, del) = crate::chat::diff::counts(diff);
+    item.set("add", add);
+    item.set("del", del);
     item.set("diff", diff.get(..64 << 10).unwrap_or(diff));
 }
 

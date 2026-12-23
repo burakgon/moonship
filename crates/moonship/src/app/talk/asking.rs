@@ -6,6 +6,7 @@
 
 use super::answers::{AGAIN, LINGERS};
 use super::question::{Laid, Own, one_of, said_lines};
+use super::text::Ink;
 use super::{sending, text};
 use super::view::{TERMINAL, Talk, Want};
 use crate::app::{
@@ -17,6 +18,7 @@ use crate::app::{
     sidebar::Rect,
     theme::Theme,
 };
+use crate::chat::diff;
 use crate::chat::js::J;
 use desktop::window::{Key, modifiers};
 use std::time::{Duration, Instant};
@@ -168,22 +170,36 @@ impl Approval {
         let place = text::as_is(ask.str("what")).replace("␊\n", "␊");
         let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) <= room;
         let (beside, under) = if place.is_empty() || fits { (place, vec![]) } else { (String::new(), text::wrap_code(&place, Style::Message, room)) };
-        let mut diff = vec![];
+        let mut changed = vec![];
         let code = if let Some((source, numbered)) = edit_of(ask) {
-            let (lines, _) = super::feed::diff_lines(source, usize::MAX);
-            let path = ask.str("what");
+            let mut path = ask.str("what");
+            // The one file it changes stands over it, where that is what the
+            // agent says it is: any other has its name over its lines.
+            let named = diff::read(source).all(|line| !matches!(line, diff::Line::File(name, gone) if gone || name != path));
             let mut code = vec![];
-            for line in lines {
-                let words: String = line.text.chars().skip(4).collect();
-                let number = if numbered { line.number.clone() } else { String::new() };
-                for (k, pieces) in text::file_rows(&words, path, Style::Diff, inner - 24. - DIFF_TEXT).into_iter().enumerate() {
-                    let sign = match (k, line.sign) {
-                        (0, 1) => "+ ",
-                        (0, -1) => "− ",
-                        _ => "  ",
-                    };
-                    code.push(format!("{sign}{}", pieces.iter().map(|(t, _)| t.as_str()).collect::<String>()));
-                    diff.push((if k == 0 { number.clone() } else { String::new() }, if k == 0 { line.sign } else { line.sign * 2 }, pieces));
+            for line in diff::read(source) {
+                let (sign, number, words) = match line {
+                    diff::Line::File(name, _) => {
+                        path = name;
+                        if !named {
+                            for row in text::wrap_code(&text::as_is(name), Style::Diff, inner - 24. - DIFF_TEXT) {
+                                code.push(row.clone());
+                                changed.push((String::new(), 0, vec![(row, Ink::Secondary)]));
+                            }
+                        }
+                        continue;
+                    }
+                    diff::Line::Place(_) => continue,
+                    diff::Line::Of(sign, number, words) => (sign, if numbered { number.to_string() } else { String::new() }, words),
+                };
+                let (tone, mark) = match sign {
+                    '+' => (1, "+ "),
+                    '-' => (-1, "− "),
+                    _ => (0, "  "),
+                };
+                for (k, pieces) in text::file_rows(words, path, Style::Diff, inner - 24. - DIFF_TEXT).into_iter().enumerate() {
+                    code.push(format!("{}{}", if k == 0 { mark } else { "  " }, pieces.iter().map(|(t, _)| t.as_str()).collect::<String>()));
+                    changed.push((if k == 0 { number.clone() } else { String::new() }, if k == 0 { tone } else { tone * 2 }, pieces));
                 }
             }
             code
@@ -201,7 +217,7 @@ impl Approval {
         let names = choices_of(ask);
         let lines = |n: &usize| names.get(*n).map_or(1, |(_, name, _, no)| name_lines(&if *no { no_name(ask, name) } else { name.clone() }, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
-        Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff, why, rows, tall }
+        Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -1020,6 +1036,27 @@ pub(super) mod tests {
             }
             assert_eq!(card.rows.iter().flatten().count(), 3, "{width}");
         }
+    }
+
+    /// The lines an approval shows are all the lines its change has, and the
+    /// change says whose they are: what an agent calls it says nothing sure.
+    #[test]
+    fn an_approval_shows_every_line_and_names_each_file_that_its_title_does_not() {
+        let rows = |what: &str, diff: &str| {
+            let j = J::obj().with("id", "a").with("kind", "ask").with("of", "allow").with("state", "open").with("title", "Make this edit?").with("what", what).with("code", diff).with("diff", diff);
+            let card = Approval::of(&super::super::model::Item::of(j, 1).unwrap(), 900.);
+            assert_eq!(card.code.len(), card.diff.len());
+            card.code
+        };
+        let one = "--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- DROP TABLE x;\n+++i;\n b\n";
+        assert_eq!(rows("q.sql", one), ["− -- DROP TABLE x;", "+ ++i;", "  b"]);
+        assert_eq!(rows("Update notes.md", one), ["q.sql", "− -- DROP TABLE x;", "+ ++i;", "  b"]);
+        let new = "--- /dev/null\n+++ ~/.zshrc\n@@ -0,0 +1,2 @@\n+++ b/x\n+a\n";
+        assert_eq!(rows("q.sql", &format!("{one}{new}")), ["q.sql", "− -- DROP TABLE x;", "+ ++i;", "  b", "~/.zshrc", "+ ++ b/x", "+ a"]);
+        // Several edits of the one it says are that one's.
+        assert_eq!(rows("q.sql", &one.repeat(2)).len(), 6);
+        // Of one it deletes, the name says more than the title.
+        assert_eq!(rows("a.yml", "--- a/a.yml\n+++ /dev/null\n@@ -1 +0,0 @@\n----\n"), ["a.yml", "− ---"]);
     }
 
     /// A chat that hears its program's lines as a window does. A `Waker` can

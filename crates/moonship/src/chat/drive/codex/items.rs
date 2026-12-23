@@ -107,9 +107,9 @@ fn changed(item: &J, done: bool, folder: &str) -> J {
                 let to = change.get("kind").and_then(|k| k.str("move_path")).map(|to| shown_path(to, folder));
                 let body = to.as_ref().and_then(|_| body.rsplit_once("\n\nMoved to: ")).map_or(body, |(body, _)| body);
                 diff += &format!("--- a/{path}\n+++ b/{}\n", to.as_deref().unwrap_or(&path));
+                let (added, taken) = crate::chat::diff::counts(body);
+                (add, del) = (add + added, del + taken);
                 for line in body.lines() {
-                    add += u64::from(line.starts_with('+') && !line.starts_with("+++"));
-                    del += u64::from(line.starts_with('-') && !line.starts_with("---"));
                     diff += line;
                     diff.push('\n');
                 }
@@ -692,6 +692,7 @@ mod tests {
     fn changes_to_files_are_one_diff_with_the_lines_that_name_them() {
         let changed = |changes: &str| told(&format!(r#"{{"type":"fileChange","id":"f","status":"completed","changes":[{changes}]}}"#), true);
         assert!(changed(r#"{"path":"/w/a.rs","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-a\n+b"}"#).contains(r#""title":"Edited","what":"a.rs","state":"done","add":1,"del":1,"diff":"--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n""#));
+        assert!(changed(r#"{"path":"/w/q.sql","kind":{"type":"update","move_path":null},"diff":"@@ -1,2 +1,2 @@\n--- DROP TABLE x;\n+++i;\n b"}"#).contains(r#""add":1,"del":1"#));
         assert!(changed(r#"{"path":"/w/n.txt","kind":{"type":"add"},"diff":"one\ntwo\n"}"#).contains(r#""title":"Wrote","what":"n.txt","state":"done","add":2,"del":0,"diff":"--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n""#));
         assert!(changed(r#"{"path":"/w/n.txt","kind":{"type":"delete"},"diff":"one\n"}"#).contains(r#""title":"Deleted","what":"n.txt","state":"done","add":0,"del":1,"diff":"--- a/n.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-one\n""#));
         let moved = changed(r#"{"path":"/w/a.rs","kind":{"type":"update","move_path":"/w/b.rs"},"diff":"@@ -1 +1 @@\n-a\n+b\n\nMoved to: /w/b.rs"},{"path":"/w/c.rs","kind":{"type":"add"},"diff":"c\n"}"#);

@@ -5,6 +5,7 @@
 
 use super::asking::of_trust;
 use super::under::{self, Action, Under};
+use crate::chat::diff;
 use crate::settings::Steps;
 use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
@@ -1538,43 +1539,17 @@ fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Strin
 /// The first `most` lines of a unified diff, numbered, and how many more.
 pub fn diff_lines(diff: &str, most: usize) -> (Vec<BoxLine>, Option<String>) {
     let mut out = vec![];
-    let (mut old, mut new) = (0u64, 0u64);
     let mut total = 0usize;
-    for line in diff.lines() {
-        if line.starts_with("---") || line.starts_with("+++") || line.starts_with("diff ") || line.starts_with("index ") {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("@@") {
-            let mut parts = rest.split_whitespace();
-            // An edit an agent was refused may have words there for numbers.
-            let take = |p: Option<&str>| p.and_then(|p| p.get(1..)?.split(',').next()?.parse::<u64>().ok()).unwrap_or(1);
-            old = take(parts.next());
-            new = take(parts.next());
-            continue;
-        }
+    for line in diff::read(diff) {
+        let diff::Line::Of(sign, number, text) = line else { continue };
         total += 1;
         if out.len() >= most {
             continue;
         }
-        let (sign, number, text) = match line.chars().next() {
-            Some('+') => {
-                new += 1;
-                (1, new - 1, &line[1..])
-            }
-            Some('-') => {
-                old += 1;
-                (-1, old - 1, &line[1..])
-            }
-            _ => {
-                old += 1;
-                new += 1;
-                (0, new - 1, line.get(1..).unwrap_or_default())
-            }
-        };
-        let sign_char = match sign {
-            1 => "+",
-            -1 => "−",
-            _ => " ",
+        let (sign, sign_char) = match sign {
+            '+' => (1, "+"),
+            '-' => (-1, "−"),
+            _ => (0, " "),
         };
         out.push(BoxLine { number: number.to_string(), text: format!("{sign_char}   {text}"), sign });
     }
@@ -1969,6 +1944,13 @@ mod tests {
         let (lines, more) = diff_lines("--- a/x\n+++ b/x\n@@ ## 🚀 Kurulum\n-eski\n+yeni\n@@ çiz() Özet\n satır", 12);
         assert_eq!(lines.iter().map(|line| (line.sign, line.text.as_str())).collect::<Vec<_>>(), [(-1, "−   eski"), (1, "+   yeni"), (0, "    satır")]);
         assert!(more.is_none());
+    }
+
+    #[test]
+    fn no_line_of_a_change_is_left_out_whatever_it_begins_with() {
+        let (lines, _) = diff_lines("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- DROP TABLE x;\n+++i;\n b\n--- a/a.yml\n+++ b/a.yml\n@@ -1 +0,0 @@\n----\n", 12);
+        let read: Vec<_> = lines.iter().map(|line| (line.sign, line.number.as_str(), line.text.as_str())).collect();
+        assert_eq!(read, [(-1, "1", "−   -- DROP TABLE x;"), (1, "1", "+   ++i;"), (0, "2", "    b"), (-1, "1", "−   ---")]);
     }
 
     #[test]
