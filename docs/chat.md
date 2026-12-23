@@ -581,7 +581,8 @@ conversation finds the stretches of a turn by the times the agent's own record g
   kept in that folder at all. What it changed is shown all the same. A turn nothing is known of, as one of an earlier
   version, has no `checkpoint`.
 - Going back takes only what the turns that go had changed. A file that changed after one of them ended, before the next
-  began or since the last, stays as it is and is named, and so does one that is `unsure`. A copy of the conversation that
+  began or since the last, stays as it is and is named, and so does one that is `unsure`. What a person changed while
+  the agent worked counts as the turn's: it goes back with it, and Undo brings it again. A copy of the conversation that
   a going back opened has the stretches of the turns it came with.
 
 ### What a client asks
