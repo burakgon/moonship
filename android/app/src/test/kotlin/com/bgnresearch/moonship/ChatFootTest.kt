@@ -52,10 +52,13 @@ class ChatFootTest {
 
     @Test fun whatAnAgentReadsAtItsNextStepGoesNowAndTheRestWaits() {
         val written = works.copy(empty = false)
-        assertTrue(written.now)
-        // One that reads nothing into its turn has one way: the queue.
+        assertTrue(written.now && written.both)
+        // One that reads nothing into its turn has one way, the queue: that stands over the field too, by its name, and Stop keeps its place.
         val waits = written.copy(steers = false)
-        assertFalse(waits.now || waits.ways)
+        assertFalse(waits.now || waits.both)
+        assertTrue(waits.ways)
+        assertEquals(Act.Stop, waits.act(Over.Ways))
+        // Where the keyboard leaves no room over the field, the button is that way.
         assertEquals(Act.Queue, waits.act(Over.Step))
         // Under a card a message of its own waits; the card's no goes at once.
         assertFalse(written.copy(asks = true).now)
@@ -64,20 +67,22 @@ class ChatFootTest {
         assertTrue(no.now)
         assertFalse(no.ways)
         assertEquals(Act.Send, no.act(Over.Card))
-        // An agent of before the queue: said now.
-        assertFalse(written.copy(queues = false).ways)
+        // An agent of before the queue: said now, and in no other way.
+        assertTrue(written.copy(queues = false).let { it.ways && it.now && !it.both })
     }
 
     @Test fun aCommandOfMoonshipsRunsAtOnceAndTheAgentsOwnIsATurnOfItsOwn() {
         val written = works.copy(empty = false)
         for (runs in listOf(written.copy(runs = true), written.copy(runs = true, asks = true), written.copy(runs = true, steers = false))) {
             assertTrue(runs.now)
-            assertFalse("there is one way to run it", runs.ways)
+            assertFalse("there is one way to run it", runs.both)
+            assertEquals(Act.Stop, runs.act(Over.Ways))
             assertEquals(Act.Send, runs.act(Over.Step))
         }
         for (own in listOf(written.copy(command = true), written.copy(command = true, asks = true))) {
             assertFalse("never read into the turn that runs", own.now)
-            assertFalse(own.ways)
+            assertFalse(own.both)
+            assertEquals(Act.Stop, own.act(Over.Ways))
             assertEquals(Act.Queue, own.act(Over.Step))
         }
         // While nothing runs it begins its turn now.
@@ -278,6 +283,23 @@ class ChatFootTest {
             assertEquals(listOf("unsent b"), of(0, outbox = listOf(Outgoing("b"))))
             assertEquals("every row has a name of its own", 7, waitRows(all, null, null, emptyList(), true, 3).map { it.key }.toSet().size)
         }
+    }
+
+    @Test fun oneThatWaitsCanGoBeforeItsTurnWhereItsAgentReadsItMeanwhile() {
+        fun goes(phase: String, held: String? = null, vararg can: String): Boolean {
+            var goes: Boolean? = null
+            runBlocking {
+                val line = ChatLine(1, "test", "Ada's phone")
+                ChatProgram(this, *can).also { it.phase = phase; it.held = held }.connect(line)
+                delay(20)
+                goes = line.state!!.goes
+            }
+            return goes!!
+        }
+        assertTrue(goes("working", null, "queue", "move", "steer"))
+        assertFalse("it reads nothing while it works", goes("working", null, "queue", "move"))
+        assertTrue("past what holds them", goes("idle", "Paused since you stopped it.", "queue", "move"))
+        assertFalse("an older chat only lets the queue go on", goes("working", null, "queue", "steer"))
     }
 
     private fun mode(value: String, before: String? = null) = JSONObject().put("options", JSONArray(listOf(JSONObject().put("id", "mode").put("name", "Mode").put("value", value)

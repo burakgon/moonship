@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AnswerPair
+import com.bgnresearch.moonship.kit.MainAnswer
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
@@ -52,7 +53,7 @@ internal enum class Over {
     Suggestions,
     /** What the agent waits on. */
     Card,
-    /** The two ways to say what is written while the agent works; of a waiting message that is being changed, to leave it or to put it back. */
+    /** The ways to say what is written while the agent works; of a waiting message that is being changed, to leave it or to put it back. */
     Ways,
     /** What the agent is at, and what goes on beside it. */
     Step,
@@ -97,8 +98,11 @@ internal data class Saying(
 ) {
     /** Whether what is said with Return or the round button goes now, and does not wait in the queue. */
     val now: Boolean get() = instead || runs || !asks && (!working || steers && !command)
-    /** Whether there are two ways on from here: they stand over the field, each by its name. */
-    val ways: Boolean get() = changing || working && steers && queues && !empty && !instead && !runs && !command
+    /** Whether the words have their ways on over the field, each by its name, and leave the round button to Stop. */
+    val ways: Boolean get() = changing || working && !empty && !instead
+    /** Whether they have two while the agent works: into its turn, or after it. To an agent that reads nothing meanwhile, as for a command of
+     * its own, there is but the queue. */
+    val both: Boolean get() = working && steers && queues && !asks && !runs && !command
 
     /** Stop is there only while a turn runs, and only where the words have their ways to go elsewhere. */
     fun act(over: Over): Act = when {
@@ -170,7 +174,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             Over.Net -> FootNet(state, session, room, ended, line)
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
             Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins)) { focuses.clearFocus() }
-            Over.Ways -> TwoWays(room, does, line)
+            Over.Ways -> WaysOn(room, saying, does, line)
             Over.Step -> WorkLine(room, saying.working, going, line.yields(), opens)
             Over.Nothing -> Unit
         }
@@ -254,8 +258,8 @@ internal fun keyboardUp(): Boolean {
     return up
 }
 
-/** Whether the keyboard leaves hardly any room over it ([Measure.crowded]), on a phone on its side: what is written has all of that. Two ways on
- * have none over the field then: its round button says the words as Return does, and the two are there again once the keyboard is down. */
+/** Whether the keyboard leaves hardly any room over it ([Measure.crowded]), on a phone on its side: what is written has all of that. The ways on
+ * have none over the field then: its round button says the words as Return does, and they are there again once the keyboard is down. */
 @Composable
 internal fun crowded(): Boolean {
     val density = LocalDensity.current
@@ -310,16 +314,22 @@ private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: Card
     }
 }
 
-/** The two ways on, by their names. While the agent works: into its turn, or after it. Of a waiting message that is being changed: as it
- * was, or as it is now, both at its place. */
+/** The ways on, by their names. While the agent works: into its turn, which leads, or after it, or the one there is. Of a waiting message that is
+ * being changed: as it was, or as it is now, both at its place. */
 @Composable
-private fun TwoWays(room: ChatRoom, does: ChatDoes, modifier: Modifier) {
+private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modifier) {
     val writing = room.writing
     val ready = !writing.waits
-    if (writing.editing != null) AnswerPair(t(R.string.foot_cancel_edit), t(R.string.foot_queue), writing::leave, { does.send(false) }, modifier,
-        mainEnabled = ready && !writing.empty, busy = writing.waits, plainTag = "chat-cancel-edit", mainTag = "chat-queue-button")
-    else AnswerPair(t(R.string.foot_send_now), t(R.string.foot_queue), { does.send(true) }, { does.send(false) }, modifier,
-        plainEnabled = ready, busy = writing.waits, plainTag = "chat-send-now", mainTag = "chat-queue-button")
+    when {
+        writing.editing != null -> AnswerPair(t(R.string.foot_cancel_edit), t(R.string.foot_queue), writing::leave, { does.send(false) }, modifier,
+            mainEnabled = ready && !writing.empty, busy = writing.waits, plainTag = "chat-cancel-edit", mainTag = "chat-queue-button")
+        says.both -> AnswerPair(t(R.string.foot_queue), t(R.string.foot_send_now), { does.send(false) }, { does.send(true) }, modifier,
+            plainEnabled = ready, busy = writing.waits, plainTag = "chat-queue-button", mainTag = "chat-send-now")
+        // A command of Moonship's is run, whenever that is.
+        says.runs -> MainAnswer(t(R.string.chat_send), modifier, "chat-send", busy = writing.waits) { does.send(true) }
+        says.now -> MainAnswer(t(R.string.foot_send_now), modifier, "chat-send-now", busy = writing.waits) { does.send(true) }
+        else -> MainAnswer(t(R.string.foot_queue), modifier, "chat-queue-button", busy = writing.waits) { does.send(false) }
+    }
 }
 
 /** What the agent is at, in one line: the step of its plan and how far along that is, what goes on beside it and for how long; or, once its

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
@@ -51,6 +52,9 @@ import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.delay
+
+/** One that waits can go before its turn: into the turn at work, where the agent reads what is said meanwhile, or past what holds them all. */
+internal val ChatState.goes: Boolean get() = "move" in can && (working && "steer" in can || held != null)
 
 /** What waits at the end of a conversation, row by row in the order it will be said. */
 internal sealed interface WaitRow {
@@ -118,7 +122,7 @@ private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
     val each = "move" in room.state?.can.orEmpty()
     var clears by remember { mutableStateOf(false) }
     val waiting = room.waiting
-    if (row.held == null && !each) return
+    if (row.held == null && room.state?.goes != true) return
     Row(Modifier.fillMaxWidth().padding(top = 20.dp).testTag("chat-queue-list"), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
         AtFirstLine(Type.row, Modifier.padding(top = 14.dp)) {
             Glyph(if (row.held == null) G.Clock3 else G.CirclePause, tint = if (row.held == null) ink.muted else ink.warning, size = 18.dp.grown())
@@ -151,6 +155,7 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits) {
     val each = "move" in can
     val lost = message.state == "failed"
     val held = room.state?.held != null
+    val goes = room.state?.goes == true
     val count = room.waiting.size
     val names = message.objects("files").map { it.optString("name").ifEmpty { it.optString("path").substringAfterLast('/') } }
     val context = LocalContext.current
@@ -173,7 +178,7 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits) {
             held -> t(R.string.wait_held)
             else -> t(R.string.wait_turn)
         }, if (lost) ink.danger else ink.muted, "waiting-state-${message.id}")
-        if (each && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}") { room.now(message.id) }
+        if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}") { room.now(message.id) }
     }
 }
 

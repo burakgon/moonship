@@ -704,6 +704,20 @@ internal class FootTest : Tour() {
         clear("question-i24", "question-skip", "question-answer")
     }
 
+    /** While its agent works Send Now leads at the end of its row and Queue stands beside it, and Stop keeps its place in the field. For `twob`. */
+    @Test fun whileItsAgentWorksSendNowLeadsAndQueueStandsBesideIt() {
+        val room = works()
+        write(FIELD)
+        type("Measure the shown panes too")
+        assertTrue(whole("chat-queue-button").right <= whole("chat-send-now").left)
+        whole("chat-stop")
+        tap("chat-send-now")
+        waitFor("it went into the turn", 15_000) { room.waiting.isEmpty() && room.said("Measure the shown panes too").size == 1 }
+        assertEquals("", words())
+        assertTrue("the turn goes on", ask { room.state?.working == true })
+        hide()
+    }
+
     /** On a phone on its side the keyboard leaves the field no room for the two ways over it: its round button says the words, and once the keyboard is
      * down both ways are there. For `twob`. */
     @Test fun aMessageGoesByTheFieldsButtonWhereTheKeyboardLeavesNoRoom() {
