@@ -149,6 +149,8 @@ class TaskWordsTest {
     @Test fun aRunSaysItsAgentsLastWords() {
         assertEquals("All green. Nothing to fix.", english.answer(json("""{"answer":"**All green.**\n\nNothing to fix."}""")))
         assertEquals("", english.answer(json("{}")))
+        assertEquals("the lines of a table are no words", "Slower by 2 ms. The rest is as it was.",
+            english.answer(json("""{"answer":"Slower by 2 ms.\n\n| Bench | Today |\n|---|---|\n| open | 14 ms |\n\nThe rest is as it was."}""")))
     }
 
     @Test fun howLongARunMayWorkAndWhatAnotherMeets() {

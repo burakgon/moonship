@@ -195,8 +195,8 @@ internal class TaskTold(
         }
     }
 
-    /** What its agent said last in a run, in one line. */
-    fun answer(run: JSONObject): String = visibleText(run.text("answer").summaryLine())
+    /** What its agent said last in a run, in one line, without the tables in it. */
+    fun answer(run: JSONObject): String = visibleText(run.text("answer").lineSequence().filterNot { it.trimStart().startsWith("|") }.joinToString("\n").summaryLine())
 
     /** What else there is to say of a run: how it came to run where the clock did not start it, why it ended as it did, what it changed, and what its conversation had. */
     fun about(run: JSONObject): String {
