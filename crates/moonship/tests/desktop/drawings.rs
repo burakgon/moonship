@@ -24,6 +24,7 @@ const HELPER: &str = r#"while read -r line; do
     *wrong*) echo "{\"id\":$id,\"no\":\"formula\"}";;
     *tired*) echo "{\"id\":$id,\"no\":\"tired\",\"until\":5}";;
     *strange*) echo "{\"id\":$id,\"kind\":\"flowchart\",\"w\":300,\"h\":200,\"items\":[{\"picture\":1}]}";;
+    *wall*) echo "{\"id\":$id,\"kind\":\"flowchart\",\"w\":720,\"h\":2400,\"items\":[{\"d\":\"M0 0L720 0L720 2400L0 2400Z\",\"f\":\"$color\"}]}";;
     *beside*) echo "{\"id\":$id,\"kind\":\"tree\",\"w\":300,\"h\":200,\"turns\":[1],\"items\":[{\"t\":\"Leaf\",\"x\":10,\"y\":20,\"z\":14,\"f\":\"$color\",\"glow\":{\"by\":2}}]}";;
     *'"what":"diagram"'*) echo "{\"id\":$id,\"kind\":\"flowchart\",\"w\":300,\"h\":200,\"items\":[{\"d\":\"M0 0L300 0L300 200L0 200Z\",\"f\":\"$color\"},{\"t\":\"Core\",\"x\":10,\"y\":20,\"z\":14,\"f\":\"808080ff\"}]}";;
     *) echo "{\"id\":$id,\"kind\":\"formula\",\"w\":40,\"h\":20,\"base\":15,\"items\":[{\"d\":\"M0 0L40 0L40 20L0 20Z\",\"f\":\"$color\"}]}";;
@@ -343,6 +344,28 @@ fn a_window_left_open_over_an_update_has_its_drawings_from_the_new_helper() {
     std::fs::remove_dir_all(&old).unwrap();
     app.ask("theme light");
     until(|| color_of(&mut app, &host, "talk-drawing x0 ") == [0; 3]);
+}
+
+/// An answer of very many drawings, each as large as any is, 830 MB of them:
+/// what is in sight takes memory, and a little beside it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_of_very_many_large_drawings_takes_the_memory_of_a_few() {
+    let host = Client::new();
+    let all: String = (0..120).map(|n| format!("```mermaid\nflowchart LR\n  wall --> a{n}\n```\n\n")).collect();
+    play(&host, &answers(&[&all]));
+    let mut app = open(&host);
+    // The most it has held so far, in MB.
+    let most = |app: &App| {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", app.child.id())).unwrap();
+        let most = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+        most.trim().trim_end_matches(" kB").parse::<usize>().unwrap() / 1024
+    };
+    let before = most(&app);
+    see(&mut app, "\ntalk-drawing x0 ");
+    until(|| !app.scene().contains("\ntalk-drawing-waits x0 "));
+    let took = most(&app) - before;
+    assert!(took < 256, "{took} MB");
 }
 
 /// In another theme it is drawn anew, and what was drawn stays until then.

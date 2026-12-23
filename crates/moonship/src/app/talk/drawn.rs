@@ -155,6 +155,15 @@ impl List {
         words.collect::<Vec<_>>().join(" ")
     }
 
+    /// How many pixels wide it is painted to be shown `width` wide: fewer
+    /// where it would have more than a picture may.
+    pub fn wide(&self, width: f64) -> usize {
+        let high = self.height / self.width;
+        // A little under the most, for its height is rounded.
+        let most = (SIDE as f64 / high.max(1.)).min((MOST_PIXELS as f64 * 0.999 / high).sqrt());
+        width.round().min(most.floor()).max(1.) as usize
+    }
+
     /// Painted `width` pixels wide and as high as goes with it: its size,
     /// and its pixels as a texture takes them. Over a ground of a color with
     /// so much of it left around the picture, in points, where that is said.
@@ -351,6 +360,25 @@ mod tests {
         // One larger than any screen takes is not painted.
         let high = list(r#"{"kind":"pie","w":10,"h":16000,"items":[]}"#).unwrap();
         assert!(high.paint(100, None).is_none() && high.paint(4, None).is_some());
+    }
+
+    /// As high as any is among the words of a chat, on a screen of three
+    /// pixels a point: it has fewer a point, and is not refused.
+    #[test]
+    fn a_picture_of_too_many_pixels_is_painted_with_fewer() {
+        for (w, h) in [(720., 2400.), (10., 16_000.), (16_000., 10.), (8000., 1504.), (1., 1.)] {
+            let one = list(&format!(r#"{{"kind":"pie","w":{w},"h":{h},"items":[]}}"#)).unwrap();
+            for asked in [1., 1440., 2160., 100_000.] {
+                let width = one.wide(asked);
+                assert!(width as f64 <= asked);
+                let (width, height, pixels) = one.paint(width, None).unwrap_or_else(|| panic!("{w} × {h}, {asked} wide: {width}"));
+                assert!(width.max(height) <= SIDE && pixels.len() <= 4 * MOST_PIXELS, "{w} × {h}, {asked} wide: {width} × {height}");
+            }
+        }
+        // One of a size that is painted so is as wide as it was asked for.
+        let usual = list(r#"{"kind":"pie","w":720,"h":2400,"items":[]}"#).unwrap();
+        assert_eq!((usual.wide(1440.), usual.wide(1.6), usual.wide(0.)), (1440, 2, 1));
+        assert!(usual.wide(2160.) > 1900);
     }
 
     #[test]

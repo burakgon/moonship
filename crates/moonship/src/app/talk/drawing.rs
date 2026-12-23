@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,8 +41,11 @@ const HEAVIEST: u64 = 9 << 20;
 const REST: Duration = Duration::from_secs(60);
 /// How often the window is woken while more is on its way.
 const OFTEN: Duration = Duration::from_millis(40);
-/// How much is kept of what was painted, past what is in sight.
+/// How much is kept of what was painted, past what is in sight; while there
+/// is as much, none is painted before it is seen. And past how much that
+/// goes too which was in sight a moment ago.
 const PAINTED_MOST: usize = 64 << 20;
+const PAINTED_EVER: usize = 256 << 20;
 /// The size of the words that the helper draws for, and how high a picture
 /// is at most among the words of a chat, both in points.
 const POINTS: f64 = 14.;
@@ -133,16 +137,44 @@ enum State {
     Not(Why),
 }
 
-/// A picture of one: its key for the renderer, what it is of, and when it
-/// was last in sight.
+/// Pixels that the renderer has: they go with this. `held` counts the bytes
+/// of all there are.
+#[derive(Debug)]
+struct Pixels {
+    key: u64,
+    width: usize,
+    height: usize,
+    held: Arc<AtomicUsize>,
+}
+
+impl Pixels {
+    fn new(key: u64, width: usize, height: usize, held: &Arc<AtomicUsize>) -> Pixels {
+        let pixels = Pixels { key, width, height, held: held.clone() };
+        held.fetch_add(pixels.bytes(), Relaxed);
+        pixels
+    }
+
+    fn bytes(&self) -> usize {
+        self.width * self.height * 4
+    }
+}
+
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        self.held.fetch_sub(self.bytes(), Relaxed);
+        renderer::forget_pictures(&[self.key]);
+    }
+}
+
+/// A picture of one: its key, what it is of, how wide, and when it was last
+/// in sight.
 #[derive(Debug)]
 struct Painted {
     key: u64,
     of: Arc<List>,
     width: usize,
-    height: usize,
-    /// None while it is being painted.
-    ready: Option<bool>,
+    /// None while it is being painted, and where it could not be.
+    pixels: Option<Pixels>,
     seen: Instant,
 }
 
@@ -178,28 +210,30 @@ impl One {
     /// painted so large and in its last colors.
     pub fn paint(&self, p: &mut Paint<'_, '_>, r: Rect) {
         let Some(list) = self.list() else { return };
-        let width = r.width.max(1) as usize;
+        let width = list.wide(r.width.into());
         let mut painted = self.painted.borrow_mut();
         let fits = |one: &Painted| Arc::ptr_eq(&one.of, &list) && one.width.abs_diff(width) <= 1;
         if !painted.iter().any(fits) {
             // Those before the last ones shown are of no more use.
             while painted.len() > 3 {
-                let key = painted.remove(0).key;
-                renderer::forget_pictures(&[key]);
+                painted.remove(0);
             }
             let key = desk(|desk| desk.paint(self.id, &list, width));
-            painted.push(Painted { key, of: list.clone(), width, height: 0, ready: None, seen: Instant::now() });
+            painted.push(Painted { key, of: list.clone(), width, pixels: None, seen: Instant::now() });
         }
         let near = |one: &&mut Painted| (!Arc::ptr_eq(&one.of, &list), one.width.abs_diff(width));
-        let Some(best) = painted.iter_mut().filter(|one| one.ready == Some(true)).min_by_key(near) else { return };
+        let Some(best) = painted.iter_mut().filter(|one| one.pixels.is_some()).min_by_key(near) else { return };
         best.seen = Instant::now();
-        let (width, height) = if fits(best) { (best.width as i32, best.height as i32) } else { (r.width, r.height) };
+        let Some(pixels) = &best.pixels else { return };
+        // One of fewer pixels than its place is made as large as that.
+        let whole = fits(best) && width as i32 == r.width.max(1);
+        let (width, height) = if whole { (pixels.width as i32, pixels.height as i32) } else { (r.width, r.height) };
         p.marks.push(Mark::Picture { key: best.key, x: r.x, y: r.y, width: width.max(1) as u16, height: height.max(1) as u16 });
     }
 
     /// Whether a picture of it is painted, in its last colors.
     fn shown(&self) -> bool {
-        self.list().is_some_and(|list| self.painted.borrow().iter().any(|one| one.ready == Some(true) && Arc::ptr_eq(&one.of, &list)))
+        self.list().is_some_and(|list| self.painted.borrow().iter().any(|one| one.pixels.is_some() && Arc::ptr_eq(&one.of, &list)))
     }
 
     /// Has it drawn, where it is not yet or was in other colors: for words
@@ -337,10 +371,11 @@ enum Job {
     File { id: u64, list: Arc<List>, ground: Rgb },
 }
 
-/// What came of it.
+/// What came of it: a list, how wide it is painted, and its picture, where
+/// that was painted at once.
 enum News {
-    Asked { id: u64, colors: Colors, said: Result<(Arc<List>, usize, usize), Why>, key: u64 },
-    Painted { id: u64, key: u64, height: Option<usize> },
+    Asked { id: u64, colors: Colors, said: Result<(Arc<List>, usize, Option<Pixels>), Why>, key: u64 },
+    Painted { id: u64, key: u64, pixels: Option<Pixels> },
     File { id: u64, bytes: Option<Arc<Vec<u8>>> },
 }
 
@@ -359,6 +394,8 @@ struct Desk {
     turned: u64,
     /// Pictures for the system that came, by whose they are.
     files: Vec<(u64, Arc<Vec<u8>>)>,
+    /// The bytes of all that is painted.
+    held: Arc<AtomicUsize>,
 }
 
 thread_local! {
@@ -400,8 +437,8 @@ impl Desk {
             return;
         }
         let ((jobs, asked), (tell, news)) = (mpsc::channel(), mpsc::channel());
-        let waker = waker.clone();
-        if std::thread::Builder::new().name("moonship-draw".into()).spawn(move || work(&asked, &tell, &waker)).is_ok() {
+        let (waker, held) = (waker.clone(), self.held.clone());
+        if std::thread::Builder::new().name("moonship-draw".into()).spawn(move || work(&asked, &tell, &waker, &held)).is_ok() {
             (self.jobs, self.news) = (Some(jobs), Some(news));
         }
     }
@@ -431,10 +468,7 @@ impl Desk {
             self.changed += 1;
             match one {
                 News::Asked { id, colors, said, key } => {
-                    let Some(one) = self.ones.get(&id) else {
-                        renderer::forget_pictures(&[key]);
-                        continue;
-                    };
+                    let Some(one) = self.ones.get(&id) else { continue };
                     if one.asked.get() == Some(colors) {
                         one.asked.set(None);
                     }
@@ -442,8 +476,10 @@ impl Desk {
                     one.colors.set(Some(colors));
                     let before = one.list();
                     let state = match said {
-                        Ok((list, width, height)) => {
-                            one.painted.borrow_mut().push(Painted { key, of: list.clone(), width, height, ready: Some(true), seen: Instant::now() });
+                        Ok((list, width, pixels)) => {
+                            if pixels.is_some() {
+                                one.painted.borrow_mut().push(Painted { key, of: list.clone(), width, pixels, seen: Instant::now() });
+                            }
                             State::Drawn(list)
                         }
                         // What was drawn stays.
@@ -457,14 +493,10 @@ impl Desk {
                         self.turned += 1;
                     }
                 }
-                News::Painted { id, key, height } => {
-                    let Some(one) = self.ones.get(&id) else {
-                        renderer::forget_pictures(&[key]);
-                        continue;
-                    };
-                    match one.painted.borrow_mut().iter_mut().find(|one| one.key == key) {
-                        Some(painted) => (painted.ready, painted.height) = (Some(height.is_some()), height.unwrap_or(0)),
-                        None => renderer::forget_pictures(&[key]),
+                News::Painted { id, key, pixels } => {
+                    let Some(one) = self.ones.get(&id) else { continue };
+                    if let Some(painted) = one.painted.borrow_mut().iter_mut().find(|one| one.key == key) {
+                        painted.pixels = pixels;
                     }
                 }
                 News::File { id, bytes } => self.files.extend(bytes.map(|bytes| (id, bytes))),
@@ -490,30 +522,22 @@ impl Desk {
             if let Some(one) = self.ones.remove(&id) {
                 self.ids.remove(&(one.what, one.quiet, one.text.clone()));
                 self.files.retain(|(of, _)| *of != id);
-                renderer::forget_pictures(&one.painted.borrow().iter().map(|one| one.key).collect::<Vec<_>>());
             }
         }
-        let size = |one: &Painted| one.width * one.height * 4;
-        let mut held: usize = self.ones.values().flat_map(|one| one.painted.borrow().iter().map(size).collect::<Vec<_>>()).sum();
-        if held <= PAINTED_MOST {
+        if self.held.load(Relaxed) <= PAINTED_MOST {
             return;
         }
-        let mut old: Vec<(Instant, u64, u64)> = self
-            .ones
-            .values()
-            .flat_map(|one| one.painted.borrow().iter().map(|painted| (painted.seen, one.id, painted.key)).collect::<Vec<_>>())
-            .filter(|(seen, ..)| seen.elapsed() > PATIENCE)
-            .collect();
+        let there = |one: &Rc<One>| one.painted.borrow().iter().filter(|one| one.pixels.is_some()).map(|painted| (painted.seen, one.id, painted.key)).collect::<Vec<_>>();
+        let mut old: Vec<(Instant, u64, u64)> = self.ones.values().flat_map(there).collect();
         old.sort_unstable();
-        for (_, id, key) in old {
-            if held <= PAINTED_MOST {
+        for (seen, id, key) in old {
+            // What is in sight is marked so each time it is drawn.
+            let most = if seen.elapsed() > PATIENCE { PAINTED_MOST } else { PAINTED_EVER };
+            if self.held.load(Relaxed) <= most {
                 break;
             }
-            let Some(one) = self.ones.get(&id) else { continue };
-            let mut painted = one.painted.borrow_mut();
-            if let Some(at) = painted.iter().position(|one| one.key == key) {
-                held -= size(&painted.remove(at));
-                renderer::forget_pictures(&[key]);
+            if let Some(one) = self.ones.get(&id) {
+                one.painted.borrow_mut().retain(|one| one.key != key);
             }
         }
     }
@@ -1035,8 +1059,29 @@ fn answer(helper: &mut Option<Helper>, id: u64, asking: &J) -> Result<J, Why> {
     }
 }
 
+/// Paints one so many pixels wide, for the renderer to draw.
+fn paint(list: &List, width: usize, key: u64, held: &Arc<AtomicUsize>) -> Option<Pixels> {
+    let (width, height, pixels) = list.paint(width, None)?;
+    renderer::give_picture(key, width, height, pixels);
+    Some(Pixels::new(key, width, height, held))
+}
+
+/// What the helper said, as it is drawn `scale` times as large as `points`
+/// and `room` ask for: a list, how wide it is painted, and its picture,
+/// where there is room for one that nobody sees yet.
+fn made(said: &J, (points, room, scale): (f64, f64, f64), key: u64, held: &Arc<AtomicUsize>) -> Result<(Arc<List>, usize, Option<Pixels>), Why> {
+    if said.get("no").is_some() {
+        return Err(Why::read(said));
+    }
+    let list = List::read(said).ok_or(Why::Gone)?;
+    let width = list.wide(list.width * fit(&list, points, room) * scale);
+    let ahead = held.load(Relaxed) < PAINTED_MOST;
+    let pixels = if ahead { Some(paint(&list, width, key, held).ok_or(Why::Gone)?) } else { None };
+    Ok((Arc::new(list), width, pixels))
+}
+
 /// The thread's work, until the window goes.
-fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, waker: &Waker) {
+fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, waker: &Waker, held: &Arc<AtomicUsize>) {
     let (mut helper, mut letters) = (None, Letters::default());
     let (mut next, mut woke) = (None, Instant::now());
     loop {
@@ -1056,22 +1101,9 @@ fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, waker: &Waker) {
         let told = match job {
             Job::Ask { id, what, text, colors, points, room, scale, key } => {
                 let said = answer(&mut helper, id, &asking(id, what, &text, colors, &mut letters));
-                let said = said.and_then(|said| {
-                    let list = if said.get("no").is_some() { return Err(Why::read(&said)) } else { List::read(&said).ok_or(Why::Gone)? };
-                    let width = (list.width * fit(&list, points, room) * scale).round().max(1.) as usize;
-                    let (width, height, pixels) = list.paint(width, None).ok_or(Why::Gone)?;
-                    renderer::give_picture(key, width, height, pixels);
-                    Ok((Arc::new(list), width, height))
-                });
-                News::Asked { id, colors, said, key }
+                News::Asked { id, colors, said: said.and_then(|said| made(&said, (points, room, scale), key, held)), key }
             }
-            Job::Paint { id, list, width, key } => {
-                let height = list.paint(width, None).map(|(width, height, pixels)| {
-                    renderer::give_picture(key, width, height, pixels);
-                    height
-                });
-                News::Painted { id, key, height }
-            }
+            Job::Paint { id, list, width, key } => News::Painted { id, key, pixels: paint(&list, width, key, held) },
             Job::File { id, list, ground } => News::File { id, bytes: file(&list, ground).map(Arc::new) },
         };
         if news.send(told).is_err() {
@@ -1284,20 +1316,62 @@ pub(super) mod tests {
     /// was out of sight the longest.
     #[test]
     fn what_was_painted_is_let_go_of_once_it_is_much() {
+        let held = desk(|desk| desk.held.clone());
         let paint = |one: &Rc<One>, key: u64, ago: u64| {
-            let painted = Painted { key, of: one.list().unwrap(), width: 2048, height: 4096, ready: Some(true), seen: Instant::now().checked_sub(Duration::from_secs(ago)).unwrap() };
+            let pixels = Some(Pixels::new(key, 2048, 4096, &held));
+            let painted = Painted { key, of: one.list().unwrap(), width: 2048, pixels, seen: Instant::now().checked_sub(Duration::from_millis(ago)).unwrap() };
             one.painted.borrow_mut().push(painted);
         };
         // 32 MB each: two are kept, and what is in sight whatever it takes.
         let ones = ["a", "b", "c", "d"].map(|text| said(What::Diagram, text, Ok((300., 600.))));
-        for (one, (key, ago)) in ones.iter().zip([(1, 60), (2, 90), (3, 0), (4, 30)]) {
+        for (one, (key, ago)) in ones.iter().zip([(1, 60_000), (2, 90_000), (3, 0), (4, 30_000)]) {
             paint(one, key, ago);
         }
         let _gone = said(What::Diagram, "e", Ok((300., 600.))).id;
         desk(Desk::sweep);
-        let kept: Vec<usize> = ones.iter().map(|one| one.painted.borrow().len()).collect();
-        assert_eq!(kept, [0, 0, 1, 1]);
+        let kept = || ones.iter().map(|one| one.painted.borrow().len()).collect::<Vec<_>>();
+        assert_eq!(kept(), [0, 0, 1, 1]);
         assert_eq!(desk(|desk| (desk.ones.len(), desk.ids.len())), (4, 4));
+        // As very much goes by, what was in sight a moment ago goes too, the
+        // oldest first: eight are kept then.
+        for (key, ago) in (5..15).zip([400, 900, 100, 800, 200, 700, 300, 600, 500, 1000]) {
+            paint(&ones[0], key, ago);
+        }
+        desk(Desk::sweep);
+        assert_eq!(kept(), [7, 0, 1, 0]);
+        assert_eq!(ones[0].painted.borrow().iter().map(|one| one.key).collect::<Vec<_>>(), [5, 7, 9, 10, 11, 12, 13]);
+        assert_eq!(held.load(Relaxed), PAINTED_EVER);
+        drop(ones);
+        desk(Desk::sweep);
+        assert_eq!(held.load(Relaxed), 0);
+    }
+
+    /// An answer may have thousands of formulas, each as large as any is:
+    /// past what is kept none is painted before somebody sees it, and one in
+    /// a table that moves sideways is seen once it is moved there.
+    #[test]
+    fn no_more_is_painted_before_it_is_seen_than_is_kept() {
+        let held = Arc::new(AtomicUsize::new(0));
+        let said = J::obj().with("kind", "formula").with("w", 720.).with("h", 2400.).with("items", J::Arr(vec![]));
+        let of = |key: u64| made(&said, (POINTS, 720., 2.), key, &held).unwrap();
+        let mut all: Vec<_> = (1..=100).map(of).collect();
+        // Of 27.6 MB each.
+        assert_eq!(all.iter().filter(|(_, _, pixels)| pixels.is_some()).count(), 3);
+        assert!(all.iter().all(|(list, width, _)| (list.width, *width) == (720., 1440)));
+        all.clear();
+        assert!(held.load(Relaxed) == 0 && of(101).2.is_some());
+
+        let row = |cell: &dyn Fn(usize) -> String| (0..30).map(|n| format!("| {} ", cell(n))).collect::<String>() + "|\n";
+        let ones: Vec<Rc<One>> = (0..30).map(|n| super::tests::said(What::Line, &format!("t_{n}"), Ok((200., 40.)))).collect();
+        let laid = laid(&(row(&|_| "a".into()) + &row(&|_| "-".into()) + &row(&|n| format!("$t_{n}$"))), false, 600., &[]);
+        let seen = |pan: f64| {
+            let mut marks = Vec::new();
+            text::paint(&laid, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, Rect { x: 0, y: 0, width: 600, height: 400 }, (None, None), &[pan]);
+            ones.iter().map(|one| !one.painted.borrow().is_empty()).collect::<Vec<_>>()
+        };
+        let first = seen(0.);
+        assert!(first[..2].iter().all(|seen| *seen) && !first[5..].iter().any(|seen| *seen), "{first:?}");
+        assert!(!first[29] && seen(laid.pans[0].most())[29]);
     }
 
     /// The samples of `draw/tests/samples.md` as this computer paints them,

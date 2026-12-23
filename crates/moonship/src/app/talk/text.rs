@@ -1037,7 +1037,10 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                 let rx = x + px(line.x + run.x) - dx;
                 let w = px(run.width);
                 if let Some(drawn) = &run.drawn {
-                    drawn.paint(p, rx, ly, h, run.style);
+                    // Those of a wide table are painted as they come in sight.
+                    if region.is_none_or(|(r, _)| rx + w >= r.x && rx <= r.x + r.width) {
+                        drawn.paint(p, rx, ly, h, run.style);
+                    }
                     continue;
                 }
                 if run.code {
