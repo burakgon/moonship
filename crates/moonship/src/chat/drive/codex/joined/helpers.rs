@@ -66,6 +66,12 @@ impl Joined {
         self.helping.values().any(|helper| helper.turn.is_some())
     }
 
+    /// Whether one works on what it was given in `turn` or since.
+    pub(super) fn helped_since(&self, turn: &str) -> bool {
+        let turn = named(turn);
+        self.helping.values().filter(|helper| helper.turn.is_some()).filter_map(|helper| helper.step.as_ref()?.str("turn")).any(|of| of >= turn.as_str())
+    }
+
     /// The step the sub-agent of `thread` works on.
     pub(super) fn helper_step(&self, thread: &str) -> Option<&str> {
         self.helping.get(thread).filter(|helper| helper.turn.is_some())?.step.as_ref()?.str("id")
@@ -174,6 +180,8 @@ impl Joined {
     fn helper_over(&mut self, thread: &str, (how, why): (&'static str, Option<String>), ms: Option<f64>) {
         let Some(helper) = self.helping.get_mut(thread) else { return };
         let (turn, said) = (helper.turn.take(), std::mem::take(&mut helper.said));
+        // It may have been the last that ran in one that was left.
+        self.holds.values_mut().for_each(|at| *at = Instant::now());
         let (Some((_, began)), Some(step)) = (turn, helper.step.as_mut()) else { return };
         step.set("title", "Asked a sub-agent");
         step.set("state", how);
@@ -195,9 +203,10 @@ impl Joined {
         self.events.push(Event::Set(step));
     }
 
-    /// Joined, also again: the server is asked of those whose conversations
-    /// are `active`, and of those that worked when this was joined last,
-    /// whether they work and else how that ended.
+    /// Joined, also again, or at another conversation: the server is asked
+    /// of those whose conversations are `active`, and of those that worked
+    /// when this was joined last, whether they work and else how that ended.
+    /// This is on each that works then: its server ends one nobody is on.
     pub(super) fn helpers_there(&mut self, active: &[String], until: Instant) {
         let worked = self.helping.iter().filter(|(thread, helper)| helper.turn.is_some() && !active.contains(thread)).map(|(thread, _)| thread.clone());
         for thread in active.iter().cloned().chain(worked).collect::<Vec<_>>() {
@@ -210,7 +219,6 @@ impl Joined {
             };
             let id = turn.str("id").unwrap_or_default();
             if turn.str("status") == Some("inProgress") {
-                // One of a conversation that was left for a new one.
                 if !active.contains(&thread) {
                     let _ = self.exchange("thread/resume", of.with("excludeTurns", true), until);
                 }

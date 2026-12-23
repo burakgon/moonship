@@ -2,7 +2,9 @@
 //! full it is, the types of sub-agents it keeps in files, and those that
 //! work now, over the stand-ins of each way a chat drives an agent.
 use super::claude::{quiet, send};
-use super::joined::{anew, joined, turn};
+use super::doors;
+use super::follow::say;
+use super::joined::{anew, codex_terminal, joined, talks, turn};
 use super::own::{chat, logs, program, server, stand_in};
 use super::setup::process;
 use super::*;
@@ -191,6 +193,64 @@ fn a_sub_agent_of_codexs_is_found_at_work_again_and_one_that_ended_meanwhile_say
     ms.ok(&["write", &id, "/back\r"]);
     let ended = ends(&mut client, &step, "done");
     assert!(item(&ended, &step).unwrap().contains(r#""ms":"#), "{ended}");
+}
+
+/// What a conversation in a Terminal left running goes on, a sub-agent too:
+/// in sight of its chat for as long as the turn that began it is there.
+#[test]
+fn a_codex_in_its_terminal_goes_back_while_a_sub_agent_works_but_not_past_the_message_that_began_it() {
+    let ms = doors::lab();
+    let (_, mut client, _) = doors::codex(&ms, &[], &["one"]);
+    let (step, begun) = helped(&mut client);
+    send(&mut client, "two");
+    let said = turn(&mut client, "done") + &quiet(&mut client);
+    let gave = doors::message(&begun, "spawn slow words");
+    let (_, answer) = doors::back(&mut client, &gave);
+    assert!(answer.contains(r#""error":"It works now: stop it first.""#), "{answer}");
+    let (lines, answer) = doors::back(&mut client, &doors::message(&said, "two"));
+    let lines = lines.join("\n");
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    assert!(state(&lines).contains(r#""background":1"#) && item(&lines, &step).is_none_or(|step| step.contains(r#""state":"doing""#)), "{lines}");
+    end_them(&ms);
+    let ended = ends(&mut client, &step, "done");
+    assert!(item(&ended, &step).unwrap().contains(r#""out":"word0 "#), "{ended}");
+    client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
+    // Nothing works now: its step goes with its turn, and comes back with it.
+    let (lines, answer) = doors::back(&mut client, &gave);
+    let lines = lines.join("\n");
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    assert!(lines.lines().any(|l| l.contains(r#""gone":["#) && l.contains(&step)) && item(&lines, &step).is_none(), "{lines}");
+    let lines = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(item(&lines, &step).is_some_and(|step| step.contains(r#""title":"Asked a sub-agent""#)), "{lines}");
+}
+
+/// Left for a new conversation it is above that, at work until it ends; and
+/// the chat stays there for it, with nobody at it too, and no longer.
+#[test]
+fn a_sub_agent_of_a_conversation_that_was_left_in_the_terminal_goes_on_and_says_how_it_ended() {
+    let ms = doors::lab();
+    doors::told(&ms, "codex-closes", "1.5");
+    doors::draws(&ms);
+    let id = codex_terminal(&ms, &[]);
+    say(&ms, &id, "one", "• You said: one", 1);
+    talks(&ms, &id);
+    let mut reader = Follower::start(&ms, &id, 300);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    let (step, _) = helped(&mut client);
+    let lines = client.ask_lines(r#"{"do":"clear"}"#).join("\n");
+    assert!(lines.contains(r#""ok":true"#) && state(&lines).contains(r#""background":1"#) && !lines.contains(r#""gone":["#), "{lines}");
+    end_them(&ms);
+    ends(&mut client, &step, "done");
+    client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
+    send(&mut client, "again");
+    turn(&mut client, "done");
+    helped(&mut client);
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+    drop(client);
+    std::thread::sleep(Duration::from_millis(3000));
+    assert!(reader.runs());
+    end_them(&ms);
+    reader.ended(Duration::from_secs(5));
 }
 
 #[test]

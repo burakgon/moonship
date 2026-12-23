@@ -1774,8 +1774,10 @@ impl Driver for Joined {
         Ok(())
     }
 
+    /// In a Terminal what a sub-agent does goes on by itself, whatever the
+    /// program there shows.
     fn busy(&self) -> bool {
-        self.active || self.helped()
+        self.active || self.own_ref().is_some() && self.helped()
     }
 
     fn can_go_back(&self) -> bool {

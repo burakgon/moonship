@@ -469,6 +469,10 @@ has no `turn`; a message sent into a running turn has it.
             that gave it that. It ends `done`, `stopped` or `failed` with its `ms`; with Codex `out` is what the
             sub-agent said last or why it failed ("Codex’s server stopped in the middle of this turn."). Antigravity
             tells one step for all that it began, done once each of them is. A sub-agent's own sub-agents are not told.
+            One goes on while a Codex in its Terminal goes back or begins a new conversation, as a command it left running
+            does: its step stays, or stands above the new conversation. Before the message that gave it its work, or an
+            earlier one, that Codex does not go back meanwhile ("It works now: stop it first."); in a chat of Codex's own
+            it goes back once none works.
             An agent over ACP that lost sight of one ends it `stopped`: "Kimi no longer knows whether it works."
             `"stop":true` (0.29) while such a step can be stopped by itself, the conversation going on:
             {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then; since 0.38 a

@@ -176,7 +176,11 @@ impl Joined {
             return Err(open::asks());
         }
         if let Open::Before { message, .. } = what {
-            self.began_with(message)?;
+            let turn = self.began_with(message)?;
+            // It would go on with nothing left here to stop it by.
+            if self.helped_since(&turn) {
+                return Err(open::works());
+            }
         }
         let session = self.session.clone();
         let Holder::Terminal { watch, pid } = &mut self.holder else { return Err(crate::chat::drive::ELSEWHERE.into()) };
@@ -427,6 +431,8 @@ impl Joined {
             }
         }
         self.events.push(Event::Opened(Ok(session)));
+        // The program left those at work, too, with what they are of.
+        self.helpers_there(&[], now + JOIN);
         for message in shows.early {
             self.hear(&message);
         }
@@ -503,9 +509,9 @@ impl Joined {
         self.look(now);
     }
 
-    /// What runs in `thread`, one that was left.
+    /// What runs in `thread`, one that was left: a sub-agent of it does, too.
     pub(super) fn runs(&mut self, thread: &str, listed: Option<&J>) {
-        if listed.is_none_or(|listed| listed.arr("data").is_empty()) {
+        if listed.is_none_or(|listed| listed.arr("data").is_empty()) && !self.helped() {
             self.holds.remove(thread);
         }
     }

@@ -86,10 +86,13 @@ fn a_sub_agent_works_on_the_step_that_gave_it_work_until_its_own_turn_ends() {
     ended(&mut j, "root", "T1", "completed");
     says(&mut j, "K", "T2", "Two tests fail.");
     assert_eq!(said(&mut j), Vec::<String>::new());
-    assert!(j.busy() && !j.active);
+    // In a Terminal it is no reason to wait with going back, but to before
+    // the message that began it.
+    assert!(j.helped() && !j.active && !j.busy());
+    assert_eq!(["T0", "T1", "T2"].map(|turn| j.helped_since(turn)), [true, true, false]);
     ended(&mut j, "K", "T2", "completed");
     assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests done 4000 Two tests fail. +background"]);
-    assert_eq!((at_work_now(&mut j), j.busy()), (None, false));
+    assert_eq!((at_work_now(&mut j), j.helped(), j.helped_since("T0")), (None, false, false));
 }
 
 #[test]
@@ -169,8 +172,16 @@ fn of_a_conversation_left_for_a_new_one_those_at_work_go_on_and_no_other_begins_
     said(&mut j);
     began(&mut j, "K", "T4", None);
     assert_eq!((said(&mut j), at_work_now(&mut j)), (Vec::new(), Some(1.0)));
+    // This stays on the one that was left for as long.
+    let later = Instant::now() + std::time::Duration::from_secs(30);
+    j.holds.insert("left".into(), later);
+    j.runs("left", None);
+    assert_eq!(j.holds.get("left"), Some(&later));
     ended(&mut j, "L", "T3", "completed");
     assert_eq!((said(&mut j), at_work_now(&mut j)), (vec!["b Asked a sub-agent Survey the tests done 4000 +background".to_owned()], None));
+    assert!(j.holds["left"] < later, "asked at once what runs there still");
+    j.runs("left", None);
+    assert!(j.holds.is_empty());
 }
 
 #[test]
