@@ -249,7 +249,7 @@ fn try_again_draws_what_was_left_while_the_helper_was_away() {
     program(&helper, "exit 1");
     let mut app = with(&host, &helper);
     see(&mut app, "\ntalk-drawing-button x0/try-again ");
-    until(|| lines(&mut app, "talk-drawing-not x0 ").len() == 2);
+    until(|| lines(&mut app, "talk-drawing-not x0 ").len() == 2 && lines(&mut app, "talk-drawing-waits x0 ").is_empty());
     assert!(lines(&mut app, "talk-drawing x0 ").is_empty());
     program(&helper, &HELPER.replace('@', &host.0.display().to_string()));
     app.click("talk-drawing-button x0/try-again");
