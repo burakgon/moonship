@@ -100,11 +100,31 @@ impl Ship {
         shell_in(&host, &folder);
         prepare(&host, &folder);
         host.ok(&["focus", "1"]);
-        let mut app = App::start(&host, &["app", "--control"]);
+        let app = Self::window(&host);
+        Self { app, host, folder }
+    }
+
+    fn window(host: &Client) -> App {
+        let mut app = App::start(host, &["app", "--control"]);
         app.ask("resize 1280 800");
         app.ask("focus in");
         see(&mut app, "\nship branch ");
-        Self { app, host, folder }
+        app
+    }
+
+    /// Quits as a person does, and opens the next window once `between` is
+    /// done.
+    fn next_window(&mut self, between: impl FnOnce(&Client)) {
+        use std::io::Write;
+        writeln!(self.app.child.stdin.as_mut().unwrap(), "quit").unwrap();
+        until(|| self.app.child.try_wait().unwrap().is_some());
+        between(&self.host);
+        self.app = Self::window(&self.host);
+    }
+
+    /// How many workspaces have words that wait for the next window.
+    fn waiting(&self) -> usize {
+        std::fs::read_dir(self.host.0.join("state/commits")).map_or(0, Iterator::count)
     }
 
     /// The same at github.com, where everything is pushed, and what that
@@ -798,6 +818,29 @@ fn an_amend_closes_where_another_commit_came_and_gives_the_message_back() {
     assert_eq!(ship.git(&["log", "-1", "--format=%s"]), "Theirs");
 }
 
+/// What is written for a commit is there again in the next window, also once
+/// the Terminals began anew. It goes with its commit.
+#[test]
+fn a_message_outlives_the_window_and_goes_with_its_commit() {
+    let mut ship = Ship::with(|_, folder| std::fs::write(folder.join("README.md"), "two\n").unwrap());
+    ship.see("\nship message ");
+    ship.app.click("ship message");
+    ship.app.ask("commit Draw less");
+    ship.next_window(|host| drop(host.ok(&["shutdown"])));
+    ship.see("\nship message ");
+    assert_eq!(ship.message(), "Draw less");
+    ship.app.click("ship stage-all");
+    ship.see(" Commit 1 File\n");
+    ship.app.click("ship message");
+    ship.app.ask(RETURN);
+    until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Draw less |")));
+    assert_eq!(ship.waiting(), 0);
+    ship.write("README.md", "three\n");
+    ship.next_window(|_| {});
+    ship.see("\nship message ");
+    assert_eq!(ship.message(), "");
+}
+
 #[test]
 fn a_push_is_made_with_one_press_and_one_refused_says_why() {
     let mut ship = Ship::with(|host, folder| {
@@ -1384,6 +1427,26 @@ fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
     ship.see(" View #128\n");
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
     assert_eq!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().matches("createPullRequest(").count(), 1);
+}
+
+/// What is written for a pull request is there again in the next window until
+/// it is open, also where its card stood open as Moonship was quit.
+#[test]
+fn the_words_of_a_pull_request_outlive_the_window_until_it_is_open() {
+    let mut ship = Ship::at_github("");
+    github_opens(&ship.host, &ship.folder, false);
+    ship.see(" Open Pull Request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    ship.app.ask("commit  faster");
+    ship.next_window(|_| {});
+    ship.see(" Open Pull Request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    assert!(request(&mut ship.app).contains(&"title focus text Draw less faster".to_owned()), "{:?}", request(&mut ship.app));
+    ship.app.ask(RETURN);
+    ship.see(" View #128\n");
+    assert_eq!(ship.waiting(), 0);
 }
 
 #[test]

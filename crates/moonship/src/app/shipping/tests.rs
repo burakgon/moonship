@@ -1058,3 +1058,42 @@ fn a_message_an_agent_wrote_is_committed_unread_only_where_the_commit_waited_for
     amend.put_away();
     assert_eq!(message(&amend.works[0]), Some((true, "Retry uploads".into())));
 }
+
+/// With an amend open, the next window has what was put by for it: an amend's
+/// own words are of a commit there is. What cannot be read is all someone may
+/// have, and is not written over.
+#[test]
+fn the_words_kept_for_the_next_window_are_the_next_commits() {
+    use crate::app::kept;
+    let folder = std::env::temp_dir().join(format!("moonship-commit-words-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+    let one = files_of(&[file("a", 'M', true, false)]);
+    let here = || work(state(&[("next", "\"commit\""), ("files", "1"), ("changes", &one)]), None);
+    let next = || here().with_kept_words().draft.map(|draft| draft.field.value);
+    let mut left = here();
+    left.keep_words();
+    assert_eq!(next(), None);
+    let mut write = |words: &str| {
+        let form = left.form.as_mut().unwrap();
+        form.text = Editor::commit(words.into());
+        form.edited();
+        left.keep_words();
+    };
+    write("Draw less\n\nHalf a word");
+    assert_eq!(next().as_deref(), Some("Draw less\n\nHalf a word"));
+    left.draft = left.form.take().and_then(Form::draft);
+    left.form = Some(Form::amending("0123456789".into()));
+    let form = left.form.as_mut().unwrap();
+    form.text = Editor::commit("Start over".into());
+    form.edited();
+    left.keep_words();
+    assert_eq!(next().as_deref(), Some("Draw less\n\nHalf a word"));
+    let kept_at = kept::path(WORDS, &["local", ID]).unwrap();
+    let large = kept::MOST + 1;
+    std::fs::File::create(&kept_at).unwrap().set_len(large).unwrap();
+    left.keep_words();
+    assert_eq!((std::fs::metadata(&kept_at).unwrap().len(), next()), (large, None));
+    kept::TESTS.with(|t| *t.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&folder);
+}

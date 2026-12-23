@@ -9,6 +9,7 @@ mod onward;
 mod scene;
 mod state;
 mod switch;
+mod words;
 #[cfg(test)]
 mod tests;
 use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::request, sidebar::Rect, text_field::visible, theme::Theme};
@@ -23,6 +24,7 @@ pub use scene::Look as Seeing;
 pub use state::{Commit, Opens, Pull, Step, age};
 pub use onward::Stash;
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
+pub use words::KIND as WORDS;
 use onward::{Branches, Fetched};
 pub use switch::{Switcher, Switched};
 use std::collections::VecDeque;
@@ -910,6 +912,9 @@ impl Work {
                 self.draft = written.or_else(|| self.draft.take());
             }
         }
+        if goes {
+            self.keep_words();
+        }
         (self.plan, self.trouble, self.refused) = (None, None, None);
         self.scroll = 0.;
         self.notice = words.map(|words| (words, None));
@@ -1357,7 +1362,7 @@ impl Shipping {
             }
             let work = match self.works.iter().position(|work| work.is(&front)) {
                 Some(at) => self.works.remove(at),
-                None => Work::new(&front),
+                None => Work::new(&front).with_kept_words(),
             };
             self.works.insert(0, work);
             self.works.truncate(KEPT);
@@ -1494,6 +1499,12 @@ impl Shipping {
         self.work().is_some_and(Work::turns)
     }
 
+    /// Keeps what was written for commits and pull requests and not used for
+    /// the next window.
+    pub fn keep_words(&self) {
+        self.works.iter().for_each(Work::keep_words);
+    }
+
     /// Whether a commit or a push is on its way anywhere.
     pub fn busy(&self) -> bool {
         self.works.iter().any(|work| work.doing().is_some())
@@ -1516,6 +1527,7 @@ impl Shipping {
         match outcome {
             Some(Ok(pull)) => {
                 work.request = None;
+                work.keep_words();
                 let Some(mut state) = work.here.clone() else { return };
                 (state.pull, state.next, state.checked) = (Some(pull), Some(Step::View), true);
                 state.reason.clear();

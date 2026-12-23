@@ -49,6 +49,26 @@ pub struct Draft {
     draft: bool,
 }
 
+impl Draft {
+    /// As it is kept for the next window.
+    pub fn json(&self) -> J {
+        let mut kept = J::obj().with("draft", self.draft);
+        for (name, words) in [("title", &self.title), ("body", &self.body)] {
+            if let Some(words) = words {
+                kept.set(name, words.as_str());
+            }
+        }
+        kept
+    }
+
+    /// As `json` had it, if anything is written in it.
+    pub fn of(kept: &J) -> Option<Self> {
+        let words = |name| kept.str(name).map(str::to_owned);
+        let draft = Self { title: words("title"), body: words("body"), draft: kept.flag("draft") };
+        (draft != Self::default()).then_some(draft)
+    }
+}
+
 /// What the computer proposes, with the key that says yes to it, and what
 /// goes in: the commits and the files.
 #[derive(Clone, Debug, PartialEq, Eq)]

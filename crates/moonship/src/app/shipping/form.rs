@@ -59,7 +59,13 @@ impl Form {
 
     /// What is kept once the form is put away.
     pub fn draft(self) -> Option<Editor> {
-        (self.written && !self.text.field.value.trim().is_empty() && !self.amend).then_some(self.text)
+        self.words().is_some().then_some(self.text)
+    }
+
+    /// What the user wrote for the next commit, if anything: not the words
+    /// of an amend.
+    pub fn words(&self) -> Option<&Editor> {
+        (self.written && !self.text.field.value.trim().is_empty() && !self.amend).then_some(&self.text)
     }
 
     /// What the commit is of, since 0.31: what is staged, as the person

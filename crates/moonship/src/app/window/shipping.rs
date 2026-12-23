@@ -637,6 +637,15 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// What was written for a commit or for a pull request, also on a card
+    /// that is open, waits for the next window.
+    pub(super) fn keep_shipping_words(&mut self) {
+        for card in self.pull_request.iter().chain(&self.pull_requests) {
+            self.shipping.requested(&card.connection, &card.id, None, card.kept());
+        }
+        self.shipping.keep_words();
+    }
+
     /// Takes what the computers said of pull requests.
     pub(super) fn tend_requests(&mut self, view: View) {
         if let Some(card) = &mut self.pull_request

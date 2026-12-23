@@ -470,7 +470,7 @@ fn open(
         bar.named.used = super::sidebar::named::used();
         bar
     });
-    for kind in ["notes", "forms"] {
+    for kind in ["notes", "forms", super::shipping::WORDS] {
         super::kept::tidy(kind);
     }
     // What was typed in files and the notes on them go by age only where
@@ -4319,6 +4319,7 @@ impl Viewer {
         // for an update, closes its lists (0.29).
         super::talk::let_go_pending();
         super::line_notes::flush_waiting();
+        self.keep_shipping_words();
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }
