@@ -3,6 +3,7 @@
 //! committed, under a name that says where it came from. Undo applies that
 //! entry again, exactly it, and only then drops it.
 use super::*;
+use crate::chat::checkpoint::Scratch;
 
 const NOTHING: &str = "Nothing changed here since the last commit.";
 const NONE_LEFT: &str = "The chosen files have no changes any more.";
@@ -119,30 +120,48 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     let label: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let message = format!("Discarded from {}", if label.trim().is_empty() { preview.branch.as_str() } else { label.trim() });
     let before = ids(&root);
-    // Git's stash fails halfway on a file whose deletion is staged, as the
-    // old name of a renamed one: the index has none of that name. It is put
-    // back there first, and is then deleted in the folder alone.
-    let staged = read(&root, &["diff", "--cached", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=D", "HEAD", "--"])?;
-    let gone: Vec<&str> = staged.split_terminator('\0').filter(|path| chosen.contains(path)).collect();
-    if !gone.is_empty() {
-        update(command(&root)?.args(["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"]), Some(&literal(&gone)), 60, KEEP_FAILED)?;
-    }
+    // Git keeps the whole index in a stash entry, whatever files it is given,
+    // and others that are staged would come back with these. So it is given a
+    // copy of the index that has the others as the last commit does, and also
+    // what of these is to be deleted: on a name the index lacks it fails halfway.
+    let listed = read(&root, &["diff", "--cached", "--name-status", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--"])?;
+    let listed: Vec<&str> = listed.split_terminator('\0').collect();
+    let staged = |which: &dyn Fn(&str, &str) -> bool| listed.as_chunks::<2>().0.iter().filter(|[how, path]| which(how, path)).map(|[_, path]| *path).collect::<Vec<_>>();
+    let index = read(&root, &["rev-parse", "--git-path", "index"])?;
+    let copy = Scratch::index(&Path::new(&root).join(index.trim_end_matches('\n'))).map_err(|_| KEEP_FAILED)?;
+    let aside = staged(&|how, path| how == "D" || !chosen.contains(&path));
+    stage_as(&root, Some(&copy.0), "HEAD", &aside, KEEP_FAILED)?;
     let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
     // Stopped after Git kept them, the files may have left the folder for
     // the stash: that is said, with the entry.
-    if update(&mut git, Some(&literal(&chosen)), 60, KEEP_FAILED).is_err() {
-        if pushed(&root, &before, &preview.branch, &message).is_some() {
-            return Err(super::KEPT_CUT);
-        }
-        // Nothing was discarded: what was staged is so again.
-        if !gone.is_empty() {
-            let _ = update(command(&root)?.args(["rm", "--cached", "--quiet", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"]), Some(&literal(&gone)), 60, KEEP_FAILED);
-        }
-        return Err(KEEP_FAILED);
+    if update(git.env("GIT_INDEX_FILE", &copy.0), Some(&literal(&chosen)), 60, KEEP_FAILED).is_err() {
+        return Err(if pushed(&root, &before, &preview.branch, &message).is_some() { super::KEPT_CUT } else { KEEP_FAILED });
     }
+    // The folder has them as the last commit does, and now the index, too.
+    stage_as(&root, None, "HEAD", &staged(&|_, path| chosen.contains(&path)), super::KEPT_CUT)?;
     let kept = pushed(&root, &before, &preview.branch, &message).ok_or(KEEP_FAILED)?;
     Ok((kept, chosen.len()))
+}
+
+/// Has the index, or a `copy` of it, hold `paths` as `source` has them.
+fn stage_as(root: &str, copy: Option<&Path>, source: &str, paths: &[&str], failure: &'static str) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let once = || {
+        let mut git = command(root)?;
+        git.args(["restore", "--staged", &format!("--source={source}"), "--pathspec-from-file=-", "--pathspec-file-nul"]);
+        if let Some(copy) = copy {
+            git.env("GIT_INDEX_FILE", copy);
+        }
+        update(&mut git, Some(&literal(paths)), 60, failure)
+    };
+    // Another Git can hold the lock of the index for a moment.
+    once().or_else(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        once()
+    })
 }
 
 /// Paths as Git reads them from a list, each by itself and no pattern.
@@ -214,19 +233,24 @@ fn drop_entry(root: &str, id: &str) -> Vec<String> {
     lost
 }
 
+/// The names that two of Git's trees have otherwise, or one and the index.
+fn differ(root: &str, which: &[&str]) -> Result<Vec<String>> {
+    let args = [&["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames"], which, &["--"]].concat();
+    Ok(read(root, &args)?.split_terminator('\0').map(str::to_owned).collect())
+}
+
 /// The paths a stash entry holds: its changes to tracked files, and the new
 /// files it kept. Git keeps the whole index in an entry, also where only some
 /// files were put in it: one that stands in the index now as it did then, and
 /// whose file the entry has no other way, was never taken from the folder.
 fn held(root: &str, id: &str) -> Result<(Vec<String>, Vec<String>)> {
-    let named = |more: &[&str]| -> Result<Vec<String>> {
-        let args = [&["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames"], more, &["--"]].concat();
-        Ok(read(root, &args)?.split_terminator('\0').map(str::to_owned).collect())
-    };
-    let index = format!("{id}^2");
-    let mut tracked = named(&[&format!("{id}^1"), id])?;
-    let (apart, moved) = (named(&[&index, id])?, named(&["--cached", &index])?);
+    let (then, index) = (format!("{id}^1"), format!("{id}^2"));
+    let (mut tracked, staged) = (differ(root, &[&then, id])?, differ(root, &[&then, &index])?);
+    let (apart, moved) = (differ(root, &[&index, id])?, differ(root, &["--cached", &index])?);
     tracked.retain(|path| apart.contains(path) || moved.contains(path));
+    // Staged, and in the folder as the last commit has it.
+    let more: Vec<String> = staged.into_iter().filter(|path| moved.contains(path) && !tracked.contains(path)).collect();
+    tracked.extend(more);
     let mut new = Vec::new();
     if read(root, &["rev-parse", "--quiet", "--verify", &format!("{id}^3^{{commit}}")]).is_ok() {
         let kept = read(root, &["ls-tree", "-r", "-z", "--name-only", &format!("{id}^3"), "--"])?;
@@ -254,25 +278,15 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
     if rows.iter().any(|row| holds(&row.path) || row.from.as_ref().is_some_and(holds)) {
         return Err(MOVED);
     }
-    let apply = |index: bool| {
-        let mut git = command(root)?;
-        git.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet"]);
-        if index {
-            git.arg("--index");
-        }
-        git.arg(id);
-        update(&mut git, None, 60, BACK_FAILED)
-    };
-    if apply(true).is_err() {
-        apply(false)?;
-        // Git brings an index back whole or not at all, and not beside other
-        // files that are staged: these alone are staged as they were.
-        if !tracked.is_empty() {
-            let mut git = command(root)?;
-            git.args(["restore", "--staged", &format!("--source={id}^2"), "--pathspec-from-file=-", "--pathspec-file-nul"]);
-            update(&mut git, Some(&literal(&tracked)), 60, BACK_FAILED)?;
-        }
-    }
+    // What was staged or committed since the discard stays: only what the index
+    // has as that left it is staged again as it was. And not by `--index`, with
+    // which Git takes back what else is staged where one file is in its way.
+    let (then, index) = (format!("{id}^1"), format!("{id}^2"));
+    let since: std::collections::HashSet<String> = differ(root, &["--cached", &then])?.into_iter().collect();
+    let staged = differ(root, &[&then, &index])?;
+    let again: Vec<&str> = staged.iter().map(String::as_str).filter(|path| !since.contains(*path)).collect();
+    update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet", id]), None, 60, BACK_FAILED)?;
+    stage_as(root, None, &index, &again, BACK_FAILED)?;
     // The entry goes only now, and only it.
     let lost = drop_entry(root, id);
     Ok((tracked.len() + new.len(), lost))

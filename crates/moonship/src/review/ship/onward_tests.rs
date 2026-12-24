@@ -103,6 +103,80 @@ fn a_discarded_file_comes_back_while_another_one_is_staged() {
     });
 }
 
+/// What goes on between a discard and its Undo stays, in the index and in the
+/// folder: Undo staged another file as it was staged at the discard over the
+/// commit made of it since, met with it in a conflict, had one gone that was
+/// back in the index, and took back what was staged since.
+#[test]
+fn undo_leaves_what_was_staged_or_committed_since_a_discard_as_it_is() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let lines = |changed: &[usize]| (1..=12).map(|n| if changed.contains(&n) { format!("line {n} changed\n") } else { format!("line {n}\n") }).collect::<String>();
+        for name in ["a", "b"] {
+            repo.save(name, lines(&[]));
+        }
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        let base = repo.git(&["rev-parse", "HEAD"]);
+        // A file is written, or Git is told to do something.
+        let does = |steps: &[(&str, String)]| {
+            for (name, what) in steps {
+                if name.is_empty() { drop(repo.git(&what.split(' ').collect::<Vec<_>>())) } else { repo.save(name, what) }
+            }
+        };
+        let git = |what: &str| ("", what.to_owned());
+        let of_others = || (repo.git(&["ls-files", "-s", "b", "new"]), ["b", "new"].map(|name| fs::read_to_string(repo.0.join(name)).ok()));
+        let others = [
+            // Staged, worked on in another place and committed.
+            (vec![("b", lines(&[2])), git("add b")], vec![("b", lines(&[2, 10])), git("commit -qam more")]),
+            // A new one, written anew.
+            (vec![("new", "one\n".into()), git("add new")], vec![("new", "another\n".into()), git("commit -qam new")]),
+            // Taken out of the index, and back in it.
+            (vec![git("rm -q --cached b")], vec![git("reset -q -- b")]),
+            // Staged only since, and worked on.
+            (vec![("b", lines(&[2]))], vec![git("add b"), ("b", lines(&[2, 10]))]),
+        ];
+        for (before, since) in others {
+            does(&before);
+            does(&[("a", lines(&[2])), git("add a"), ("a", lines(&[2, 6]))]);
+            let (kept, _) = discard(discard_preview(root).unwrap(), Some(&["a"]), "x").unwrap();
+            does(&since);
+            let was = of_others();
+            assert_eq!(restore(root, &kept), Ok((1, vec![])), "{before:?}");
+            assert_eq!(of_others(), was, "{before:?}: {}", repo.git(&["status", "--porcelain"]));
+            assert_eq!((repo.git(&["show", ":a"]), fs::read_to_string(repo.0.join("a")).unwrap()), (lines(&[2]), lines(&[2, 6])), "{before:?}");
+            does(&[git(&format!("reset -q --hard {}", base.trim())), git("clean -fdq")]);
+        }
+        // The file itself, in another place: its older version is not staged
+        // over the commit.
+        does(&[("a", lines(&[2])), git("add a")]);
+        let (kept, _) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+        does(&[("a", lines(&[11])), git("commit -qam more")]);
+        assert_eq!(restore(root, &kept), Ok((1, vec![])));
+        assert_eq!((repo.git(&["show", ":a"]), fs::read_to_string(repo.0.join("a")).unwrap()), (lines(&[11]), lines(&[2, 11])));
+    });
+}
+
+#[test]
+fn undo_stages_again_what_was_staged_though_the_folder_had_the_file_as_the_last_commit() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.save("b", "two\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.save("a", "one changed\n");
+        repo.git(&["add", "a"]);
+        repo.save("a", "one\n");
+        repo.save("b", "two changed\n");
+        let (kept, count) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+        assert_eq!((count, repo.git(&["status", "--porcelain"]).as_str()), (2, ""));
+        assert_eq!(restore(root, &kept), Ok((2, vec![])));
+        assert_eq!(repo.git(&["status", "--porcelain"]), "MM a\n M b\n");
+        assert_eq!(repo.git(&["show", ":a"]), "one changed\n");
+    });
+}
+
 /// As `git rm` and `git mv` leave them: Git kept such files in its stash and
 /// then failed, with the files still changed.
 #[test]

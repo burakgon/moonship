@@ -1854,12 +1854,21 @@ fn safe_path(path: &str) -> bool {
 
 /// A copy of an index, in a folder of Moonship's own held while it is in
 /// use: removed when it goes.
-struct Scratch(PathBuf, #[allow(dead_code)] Aside);
+pub(crate) struct Scratch(pub(crate) PathBuf, #[allow(dead_code)] Aside);
 
 impl Scratch {
     fn new() -> Result<Scratch, String> {
         let held = Aside::new(&scratch()?, "moonship-index")?;
         Ok(Scratch(held.0.join("index"), held))
+    }
+
+    /// One that begins as the person's, at `path`.
+    pub(crate) fn index(path: &Path) -> Result<Scratch, String> {
+        let index = Scratch::new()?;
+        match copy_regular(path, &index.0) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(index),
+        }
     }
 }
 
