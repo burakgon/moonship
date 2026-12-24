@@ -21,6 +21,36 @@ struct Row {
     folder: String,
     branch: String,
     terminals: usize,
+    /// The folder around the worktrees of a work of several repositories;
+    /// else nothing.
+    place: String,
+    /// Each repository it has: the one its folder is, where it is no work of
+    /// several.
+    parts: Vec<Part>,
+}
+
+/// A worktree, and the folder of its repository in the project.
+struct Part {
+    id: String,
+    folder: String,
+    source: String,
+    branch: String,
+}
+
+impl Row {
+    fn several(&self) -> bool {
+        !self.place.is_empty()
+    }
+
+    /// Every folder it has files in, none inside another of them.
+    fn folders(&self) -> Vec<&Path> {
+        if !self.several() {
+            return vec![Path::new(&self.folder)];
+        }
+        let place = Path::new(&self.place);
+        let beside = self.parts.iter().map(|part| Path::new(&part.folder)).filter(|folder| !folder.starts_with(place));
+        std::iter::once(place).chain(beside).collect()
+    }
 }
 
 fn rows(listing: &str) -> Vec<Row> {
@@ -36,7 +66,16 @@ fn rows(listing: &str) -> Vec<Row> {
                 Some(Kind::Array(ids)) => ids.len(),
                 _ => 0,
             };
-            let row = Row { id: text("id")?, name: text("name")?, root: text("root")?, folder: text("folder")?, branch: text("branch").unwrap_or_default(), terminals };
+            let (id, root, folder, branch) = (text("id")?, text("root")?, text("folder")?, text("branch").unwrap_or_default());
+            let place = text("place").unwrap_or_default();
+            let parts = match item.get("repositories").map(|v| &v.kind) {
+                Some(Kind::Array(all)) if !place.is_empty() => all.iter().filter_map(|one| {
+                    let text = |key: &str| one.get(key).and_then(Value::as_str).map(str::to_owned);
+                    Some(Part { id: text("id")?, folder: text("folder")?, source: text("source")?, branch: text("branch").unwrap_or_default() })
+                }).collect(),
+                _ => vec![Part { id: id.clone(), folder: folder.clone(), source: root.clone(), branch: branch.clone() }],
+            };
+            let row = Row { id, name: text("name")?, root, folder, branch, terminals, place, parts };
             (row.root != row.folder).then_some(row)
         })
         .collect()
@@ -47,6 +86,8 @@ struct Found {
     row: Row,
     plan: Result<Plan, String>,
     merged: String,
+    /// The repositories whose commits GitHub merged, by their ids.
+    pushed: Vec<String>,
     /// When anything in it last changed: Git, a file Git sees, an agent's
     /// conversation; whether every file was looked at; whether an agent's
     /// program has a conversation of it open.
@@ -62,13 +103,20 @@ struct Plan {
     key: String,
     fate: String,
     uncommitted: u64,
-    commits: u64,
+    /// The commits that are nowhere else, by the id of each repository.
+    commits: Vec<(String, u64)>,
     lost: u64,
 }
 
 fn read_plan(answer: &str) -> Option<Plan> {
     let value = json::parse(answer)?;
-    let number = |key: &str| value.get(key).filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| answer[v.start..v.end].parse::<u64>().ok());
+    let of = |value: &Value, key: &str| value.get(key).filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| answer[v.start..v.end].parse::<u64>().ok());
+    let number = |key: &str| of(&value, key);
+    let id = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    let commits = match value.get("repositories").map(|v| &v.kind) {
+        Some(Kind::Array(all)) => all.iter().map(|one| Some((id(one, "id")?, of(one, "commits")?))).collect::<Option<Vec<_>>>()?,
+        _ => vec![(id(&value, "workspace")?, number("commits")?)],
+    };
     let lost = match value.get("lost").map(|v| &v.kind) {
         Some(Kind::Array(names)) => names.len() as u64,
         _ => 0,
@@ -77,7 +125,7 @@ fn read_plan(answer: &str) -> Option<Plan> {
         key: value.get("key")?.as_str()?.to_owned(),
         fate: value.get("folder")?.as_str()?.to_owned(),
         uncommitted: number("uncommitted")?,
-        commits: number("commits")?,
+        commits,
         lost,
     })
 }
@@ -99,6 +147,12 @@ fn touched(folder: &Path) -> u64 {
         newest = newest.max(at);
     }
     newest
+}
+
+/// When what stands at the top of `folder` last changed.
+fn modified_in(folder: &Path) -> u64 {
+    let modified = |entry: std::fs::DirEntry| entry.path().symlink_metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|at| at.as_secs());
+    std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(modified).max().unwrap_or(0)
 }
 
 /// When a file Git sees in `folder` last changed, those it keeps and those
@@ -133,25 +187,53 @@ fn default_branch(root: &Path) -> Option<String> {
     ["main", "master"].into_iter().find(|name| git(root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")], limit).is_some()).map(str::to_owned)
 }
 
-/// Whether the work of `folder` is in the project's default branch: its
-/// last commit is there, and it made one at all. Where Moonship did not
+/// Where the commits a worktree was given are.
+#[derive(Clone, Debug, PartialEq)]
+enum Merged {
+    /// In its own branch alone, as far as can be told.
+    No,
+    /// It was given none.
+    Nothing,
+    /// In the default branch, by its name.
+    Here(String),
+    /// GitHub merged them there.
+    OnGithub(String),
+}
+
+/// Whether the work of `folder` is in the default branch of its repository:
+/// its last commit is there, and it made one at all. Where Moonship did not
 /// note where its branch began, as for a workspace made before 0.29, that
 /// cannot be told, and it is not merged.
-fn merged_here(root: &Path, folder: &Path, branch: &str, default: &str) -> bool {
+fn merged_here(root: &Path, folder: &Path, branch: &str, default: &str) -> Merged {
     if branch.is_empty() {
-        return false;
+        return Merged::No;
     }
-    let Some(head) = git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)) else { return false };
-    let Some(start) = git(root, &["config", "--local", "--get", &format!("branch.{branch}.moonshipStart")], Duration::from_secs(5)).filter(|start| !start.trim().is_empty()) else { return false };
+    let Some(head) = git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)) else { return Merged::No };
+    let Some(start) = git(root, &["config", "--local", "--get", &format!("branch.{branch}.moonshipStart")], Duration::from_secs(5)).filter(|start| !start.trim().is_empty()) else { return Merged::No };
     if head.trim() == start.trim() {
-        return false;
+        return Merged::Nothing;
     }
     // On the remote's default branch, or on the project's own: either way
     // its commits are somewhere else than its branch.
-    [format!("refs/remotes/origin/{default}"), format!("refs/heads/{default}")].iter().any(|target| {
+    let there = [format!("refs/remotes/origin/{default}"), format!("refs/heads/{default}")].iter().any(|target| {
         git(root, &["show-ref", "--verify", "--quiet", target], Duration::from_secs(5)).is_some()
             && git(root, &["merge-base", "--is-ancestor", head.trim(), target], Duration::from_secs(10)).is_some()
-    })
+    });
+    if there { Merged::Here(default.to_owned()) } else { Merged::No }
+}
+
+/// Where a workspace as a whole was merged, in words: nowhere while one of
+/// its repositories has commits that were not.
+fn merged_whole(parts: &[Merged]) -> String {
+    if parts.contains(&Merged::No) {
+        return String::new();
+    }
+    let said = parts.iter().find_map(|part| match part {
+        Merged::Here(default) => Some(default.clone()),
+        Merged::OnGithub(default) => Some(format!("{default} on GitHub")),
+        _ => None,
+    });
+    said.unwrap_or_default()
 }
 
 /// The branches GitHub merged, each with the last commit it merged: a
@@ -185,28 +267,46 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
     let deadline = Instant::now() + Duration::from_secs(40);
     let wanted: Vec<Row> = rows(&listing).into_iter().filter(|row| of == "all" || row.root == of).collect();
     let roots: BTreeSet<String> = wanted.iter().map(|row| row.root.clone()).collect();
-    let defaults: BTreeMap<String, String> = roots.iter().map(|root| (root.clone(), default_branch(Path::new(root)).unwrap_or_else(|| "main".into()))).collect();
+    let sources: BTreeSet<&str> = wanted.iter().flat_map(|row| &row.parts).map(|part| part.source.as_str()).collect();
+    let defaults: BTreeMap<String, String> = sources.into_iter().map(|root| (root.to_owned(), default_branch(Path::new(root)).unwrap_or_else(|| "main".into()))).collect();
     let mut github: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     // Agents' conversations, wherever their programs run: a workspace one
     // was used in lately is not untouched.
     let conversations = if wanted.is_empty() { Vec::new() } else { super::resuming::homes(core).map(|others| crate::conversations::list(&others).0).unwrap_or_default() };
     for row in wanted {
-        let folder = Path::new(&row.folder);
         let plan = core.try_clone().map_err(|_| super::UPDATE.to_owned()).and_then(|stream| deletion::delete(stream, &row.id, None)).and_then(|answer| read_plan(&answer).ok_or_else(|| super::UPDATE.to_owned()));
-        let default = defaults.get(&row.root).cloned().unwrap_or_default();
-        let mut merged = if merged_here(Path::new(&row.root), folder, &row.branch, &default) { default.clone() } else { String::new() };
-        if merged.is_empty() && !row.branch.is_empty() {
-            let on_github = github.entry(row.root.clone()).or_insert_with(|| merged_on_github(Path::new(&row.root)));
-            let head = git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)).unwrap_or_default();
-            if on_github.get(&row.branch).is_some_and(|merged| *merged == head.trim()) {
-                merged = format!("{default} on GitHub");
+        let mut look = |part: &Part| {
+            let (source, folder) = (Path::new(&part.source), Path::new(&part.folder));
+            let default = defaults.get(&part.source).cloned().unwrap_or_default();
+            let here = merged_here(source, folder, &part.branch, &default);
+            // Of several, one without a commit of its own has none to ask
+            // for; one alone may be from before that was noted.
+            if matches!(here, Merged::Here(_)) || part.branch.is_empty() || row.several() && here == Merged::Nothing {
+                return here;
             }
+            let on_github = github.entry(part.source.clone()).or_insert_with(|| merged_on_github(source));
+            let head = git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)).unwrap_or_default();
+            if on_github.get(&part.branch).is_some_and(|merged| *merged == head.trim()) { Merged::OnGithub(default) } else { here }
+        };
+        let parts: Vec<Merged> = row.parts.iter().map(&mut look).collect();
+        let folders = row.folders();
+        let within = |most: u64| (Instant::now() + Duration::from_secs(most)).min(deadline.max(Instant::now()));
+        let (mut bytes, mut more) = (0, false);
+        for folder in folders.iter().filter(|folder| folder.is_dir()) {
+            let (size, cut) = super::bring::size(folder, within(2));
+            (bytes, more) = (bytes + size, more | cut);
         }
-        let (bytes, more) = if folder.is_dir() { super::bring::size(folder, (Instant::now() + Duration::from_secs(2)).min(deadline.max(Instant::now()))) } else { (0, false) };
-        let files = if folder.is_dir() { newest_file(folder, (Instant::now() + Duration::from_secs(3)).min(deadline.max(Instant::now()))) } else { None };
-        let (used, talking) = talked(folder, &conversations);
-        let touched = touched(folder).max(files.unwrap_or(0)).max(used);
-        found.push(Found { touched, whole: files.is_some(), talking, row, plan, merged, bytes, more });
+        let there: Vec<&Path> = row.parts.iter().map(|part| Path::new(&part.folder)).filter(|folder| !row.several() || folder.is_dir()).collect();
+        let files: Option<Vec<u64>> = there.iter().map(|folder| if folder.is_dir() { newest_file(folder, within(3)) } else { None }).collect();
+        let talks: Vec<(u64, bool)> = folders.iter().map(|folder| talked(folder, &conversations)).collect();
+        let (used, talking) = (talks.iter().map(|(used, _)| *used).max().unwrap_or(0), talks.iter().any(|(_, talking)| *talking));
+        // What stands beside the worktrees is in no repository.
+        let beside = if row.several() { modified_in(Path::new(&row.place)) } else { 0 };
+        let newest = files.iter().flatten().copied().max().unwrap_or(0);
+        let touched = there.iter().map(|folder| touched(folder)).max().unwrap_or(0).max(newest).max(used).max(beside);
+        // Commits GitHub merged as they are were pushed.
+        let pushed = row.parts.iter().zip(&parts).filter(|(_, merged)| matches!(merged, Merged::OnGithub(_))).map(|(part, _)| part.id.clone()).collect();
+        found.push(Found { touched, whole: files.is_some(), talking, plan, merged: merged_whole(&parts), pushed, row, bytes, more });
     }
     let now = now();
     let items: Vec<String> = found
@@ -223,21 +323,20 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
             };
             let (key, fate, holds, problem, safe, counts) = match &f.plan {
                 Ok(plan) => {
+                    let commits: u64 = plan.commits.iter().filter(|(id, _)| !f.pushed.contains(id)).map(|(_, commits)| commits).sum();
                     // Open Terminals are no work: Delete closes them, and
                     // says so. Only what would be gone keeps a tick off.
                     let mut holds = Vec::new();
                     if plan.uncommitted > 0 {
                         holds.push(if plan.uncommitted == 1 { "1 uncommitted file".to_owned() } else { format!("{} uncommitted files", plan.uncommitted) });
                     }
-                    // Commits GitHub merged as they are were pushed.
-                    if plan.commits > 0 && !f.merged.ends_with("on GitHub") {
-                        holds.push(if plan.commits == 1 { "1 commit only here".to_owned() } else { format!("{} commits only here", plan.commits) });
+                    if commits > 0 {
+                        holds.push(if commits == 1 { "1 commit only here".to_owned() } else { format!("{commits} commits only here") });
                     }
                     if plan.lost > 0 {
                         holds.push(if plan.lost == 1 { "1 ignored file only here".to_owned() } else { format!("{} ignored files only here", plan.lost) });
                     }
                     let safe = holds.is_empty() && plan.fate == "deleted";
-                    let commits = if f.merged.ends_with("on GitHub") { 0 } else { plan.commits };
                     (plan.key.clone(), plan.fate.clone(), holds.join(", "), String::new(), safe, (plan.uncommitted, commits, plan.lost))
                 }
                 Err(problem) => (String::new(), String::new(), String::new(), problem.clone(), false, (0, 0, 0)),
@@ -329,6 +428,28 @@ mod tests {
     #[test]
     fn what_delete_would_keep_is_read_from_its_plan() {
         let plan = read_plan(r#"{"version":1,"key":"k","workspace":"w","name":"n","folder":"deleted","terminals":[],"uncommitted":2,"branch":"ms/n","commits":1,"lost":["a","b"],"more":3}"#).unwrap();
-        assert_eq!((plan.key.as_str(), plan.fate.as_str(), plan.uncommitted, plan.commits, plan.lost), ("k", "deleted", 2, 1, 5));
+        assert_eq!((plan.key.as_str(), plan.fate.as_str(), plan.uncommitted, plan.commits, plan.lost), ("k", "deleted", 2, vec![("w".into(), 1)], 5));
+        // Of several repositories, each one's.
+        let plan = read_plan(r#"{"version":1,"key":"k","workspace":"w","name":"n","folder":"deleted","terminals":[],"uncommitted":2,"branch":"ms/n","commits":3,"lost":[],"more":0,"repositories":[{"id":"w","name":"web","commits":1},{"id":"s","name":"server","commits":2}],"loose":[]}"#).unwrap();
+        assert_eq!(plan.commits, [("w".to_owned(), 1), ("s".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn a_workspace_is_merged_once_every_repository_with_commits_is() {
+        let (here, github) = (Merged::Here("main".into()), Merged::OnGithub("trunk".into()));
+        assert_eq!(merged_whole(&[Merged::Nothing]), "");
+        assert_eq!(merged_whole(std::slice::from_ref(&here)), "main");
+        assert_eq!(merged_whole(&[here.clone(), Merged::No]), "");
+        assert_eq!(merged_whole(&[Merged::Nothing, github, here]), "trunk on GitHub");
+        assert_eq!(merged_whole(&[Merged::Nothing, Merged::Nothing]), "");
+    }
+
+    #[test]
+    fn the_worktrees_of_a_workspace_are_read_with_their_repositories() {
+        let listing = r#"{"version":1,"workspaces":[{"id":"b","name":"fix","root":"/o/web","folder":"/w/fix/web","branch":"ms/fix","terminals":[],"deletable":true,"place":"/w/fix","repositories":[
+            {"id":"b","name":"web","at":".","folder":"/w/fix/web","source":"/o/web","branch":"ms/fix"},{"id":"c","name":"server","at":"../server","folder":"/w/fix/server","source":"/o/server","branch":"ms/fix"}]}]}"#;
+        let rows = rows(listing);
+        assert_eq!(rows[0].parts.iter().map(|part| (part.id.as_str(), part.source.as_str())).collect::<Vec<_>>(), [("b", "/o/web"), ("c", "/o/server")]);
+        assert_eq!(rows[0].folders(), [Path::new("/w/fix")]);
     }
 }

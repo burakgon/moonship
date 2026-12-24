@@ -43,6 +43,26 @@ fn age(folder: &std::path::Path) {
     }
 }
 
+/// Commits a file in the workspace at `folder`, two days ago.
+#[track_caller]
+fn done_days_ago(folder: &std::path::Path) {
+    std::fs::write(folder.join("done.txt"), "done\n").unwrap();
+    git(folder, &["add", "done.txt"]);
+    let (_, date) = days_ago();
+    let made = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("HOME", folder)
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .current_dir(folder)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "Done"])
+        .status()
+        .unwrap();
+    assert!(made.success());
+}
+
 fn terminals(row: &str) -> Vec<String> {
     let list = row.split_once(r#""terminals":["#).unwrap().1.split_once(']').unwrap().0;
     list.split(',').filter(|n| !n.is_empty()).map(str::to_owned).collect()
@@ -60,21 +80,7 @@ fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself
     let folder = |name: &str| PathBuf::from(field(item(&list, name), "folder"));
     let (merged, dirty, ahead) = (folder("Merged"), folder("Dirty"), folder("Ahead"));
     // Merged: its one commit, made two days ago, is on main too.
-    std::fs::write(merged.join("done.txt"), "done\n").unwrap();
-    git(&merged, &["add", "done.txt"]);
-    let (_, date) = days_ago();
-    let made = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("HOME", &merged)
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_DATE", &date)
-        .env("GIT_COMMITTER_DATE", &date)
-        .current_dir(&merged)
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "Done"])
-        .status()
-        .unwrap();
-    assert!(made.success());
+    done_days_ago(&merged);
     git(&repo, &["merge", "--quiet", "--ff-only", field(item(&list, "Merged"), "branch")]);
     // Dirty: a file never committed. Ahead: a commit found only there.
     std::fs::write(dirty.join("draft.txt"), "half a thought\n").unwrap();
@@ -120,4 +126,45 @@ fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself
     assert!(list.contains(r#""name":"Dirty""#) && list.contains(r#""name":"Ahead""#) && !list.contains(r#""name":"Merged""#));
     // What went is told, for the page to say.
     assert!(host.ok(&["projects", "cleanup", root]).contains(r#""last":{"at":"#));
+}
+
+/// One of several repositories is merged as a whole once each that has
+/// commits of its own is, and goes with every folder it has.
+#[test]
+fn a_workspace_of_several_repositories_is_safe_once_every_one_is_merged() {
+    let two = super::together::Two::new();
+    let (host, project) = (&two.host, two.web.to_str().unwrap());
+    git(&two.server, &["branch", "main"]);
+    two.create("Fix login", &[]);
+    let place = two.place("fix-login");
+    let (web, server) = (place.join("web"), place.join("server"));
+    let row = || {
+        let said = host.ok(&["projects", "cleanup", project]);
+        item(&said, "Fix login").to_owned()
+    };
+    // Nothing made in it yet: nothing was merged either.
+    assert!(row().contains(r#""merged":"""#) && row().contains(r#""safe":true"#), "{}", row());
+    for folder in [&web, &server] {
+        done_days_ago(folder);
+    }
+    assert!(row().contains(r#""safe":false"#) && row().contains(r#""commits":2"#), "{}", row());
+    git(&two.web, &["merge", "--quiet", "--ff-only", "ms/fix-login"]);
+    let one = row();
+    assert!(one.contains(r#""merged":"""#) && one.contains(r#""commits":1"#) && field(&one, "holds").contains("1 commit only here"), "{one}");
+    git(&two.server, &["branch", "--force", "main", "ms/fix-login"]);
+    let both = row();
+    assert!(both.contains(r#""merged":"main""#) && both.contains(r#""safe":true"#), "{both}");
+
+    // By itself once nobody has touched any of them for a day.
+    host.ok(&["projects", "settings", project, "cleanup-auto", "on"]);
+    host.ok(&["close", "1"]);
+    until(|| terminals(item(&host.ok(&["projects", "list"]), "Fix login")).is_empty());
+    age(&web);
+    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#), "server changed today");
+    age(&server);
+    std::fs::write(place.join("notes.md"), "Ask about the limits\n").unwrap();
+    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#), "what stands beside them is nowhere else");
+    std::fs::remove_file(place.join("notes.md")).unwrap();
+    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":["Fix login"]"#));
+    assert!(!place.exists());
 }
