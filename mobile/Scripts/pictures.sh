@@ -2,8 +2,8 @@
 # The picture lab: the real phone app on a disposable computer, photographed
 # on the folding iPhone's cover, its inner screen, and a standard iPhone.
 #
-#   pictures.sh up [--tree DIR] [--app APP] [--bin MOONSHIP] [--scene main|gh] [--hours N] [--sim duo|phone]
-#                  [--direct]
+#   pictures.sh up [--tree DIR] [--app APP] [--bin MOONSHIP] [--scene main|gh|several]
+#                  [--hours N] [--sim duo|phone] [--direct]
 #       Starts the lab in the background: integration.sh and simulator.sh of
 #       DIR (default: the tree this script is in) on a loopback sshd, with
 #       stand-in agents only and the scene's believable data, then wires both
@@ -16,9 +16,12 @@
 #       chats, tasks, conversations to resume, a dirty repository);
 #       gh = MS_TEST_SCENE=list MS_TEST_STAND_INS=1 MS_TEST_GH=lab
 #       MS_TEST_CHAT_AGENT=1 MS_TEST_TASKS=1 MS_TEST_CHAT_PLAY=round (adds shop
-#       with pull request #128 from a printing stand-in of gh). The lab ends
-#       by itself after N hours (default 4). --sim names the simulator the
-#       harness hands the lab to (default duo); the other is wired after it.
+#       with pull request #128 from a printing stand-in of gh);
+#       several = MS_TEST_PROJECTS=1 MS_TEST_REPOSITORIES=1
+#       MS_TEST_CHAT_AGENT=1 (projects with several Git repositories, as
+#       repositories.py makes them). The lab ends by itself after N hours
+#       (default 4). --sim names the simulator the harness hands the lab to
+#       (default duo); the other is wired after it.
 #       --direct also runs the lab's own Moonship Direct (direct-fixture.sh,
 #       with the debug build of DIR/mobile/Host), on 127.0.0.1 and with
 #       stand-in screens alone. The app pairs with it when it is launched with
@@ -155,7 +158,8 @@ up() {
     case $scene in
     main) vars+=(MS_TEST_PROJECTS=1 MS_TEST_CONVERSATIONS=1) ;;
     gh) vars+=(MS_TEST_STAND_INS=1 MS_TEST_GH=lab) ;;
-    *) die "scene main or gh" ;;
+    several) vars=(MS_TEST_PROJECTS=1 MS_TEST_REPOSITORIES=1 MS_TEST_CHAT_AGENT=1) ;;
+    *) die "scene main, gh or several" ;;
     esac
     mkdir -p -m 700 "$state"
     chmod 700 "$state"

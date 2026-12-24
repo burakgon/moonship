@@ -7807,6 +7807,365 @@ final class Flows: XCTestCase {
         capture("What stayed of it", fold: false)
     }
 
+    /// Projects with several repositories in pictures, each state under the
+    /// name that Android's picture of it has (TourRepositories.kt), so that
+    /// both can be laid beside each other. MS_TEST_PARTS names the parts and
+    /// their order: list, changes, folder, gone, requests, files, column,
+    /// pulls, alone, then those that change what the others show: work,
+    /// join, together, deletion; and chats, with MS_TEST_CHAT_AGENT=1.
+    /// MS_TEST_TURKISH=1 and MS_TEST_LARGE=1 show them in Turkish and in the
+    /// largest text.
+    func testSeveralRepositoriesInPictures() throws {
+        try needs(["MS_TEST_REPOSITORIES": "1", "MS_TEST_PROJECTS": "1"])
+        let environment = ProcessInfo.processInfo.environment
+        guard let parts = environment["MS_TEST_PARTS"] else { throw XCTSkip("Name the parts in MS_TEST_PARTS.") }
+        try start(
+            turkish: environment["MS_TEST_TURKISH"] == "1", large: environment["MS_TEST_LARGE"] == "1", list: true)
+        continueAfterFailure = true
+        for part in parts.components(separatedBy: ",") {
+            switch part {
+            case "list": severalInTheList()
+            case "changes": severalInChanges()
+            case "folder": severalInAFolder()
+            case "gone":
+                changesOfSeveral("app", "engine", folder: true)
+                picture("gone", after: 2)
+            case "requests": requestsOfSeveral()
+            case "files": filesOfSeveral()
+            case "column": severalInTheColumn()
+            case "pulls":
+                openMore("more-pulls")
+                XCTAssertTrue(element("pull-row-server #8").waitForExistence(timeout: 40), app.debugDescription)
+                picture("pulls", after: 2)
+                homeTab("agents")
+            case "alone": theOnlyOneOfAFolder()
+            case "work": workInSeveral()
+            case "join": joinsSeveral()
+            case "together": severalTogether()
+            case "deletion": deletesSeveral()
+            case "chats": chatsInSeveral()
+            default: XCTFail("There is no part \(part).")
+            }
+            if !listStandsHere() { backToList() }
+        }
+    }
+
+    private func picture(_ name: String, after seconds: UInt32 = 1) {
+        sleep(seconds)
+        capture("repos-" + name, fold: false)
+    }
+
+    /// A menu's words in the language of the pictures.
+    private func either(_ english: String, _ turkish: String) -> String {
+        ProcessInfo.processInfo.environment["MS_TEST_TURKISH"] == "1" ? turkish : english
+    }
+
+    /// Something of a page that may stand further down.
+    private func further(_ id: String) -> XCUIElement {
+        let found = element(id)
+        for _ in 0..<8 where !(found.waitForExistence(timeout: 1) && found.isHittable) { presentedContent().swipeUp() }
+        XCTAssertTrue(found.exists, app.debugDescription)
+        return found
+    }
+
+    /// The session of a piece of work, or that in the folder of a project.
+    private func sessionOfSeveral(_ name: String, folder: Bool = false) {
+        let row = listed(name)
+        if folder { openFolder(name) } else { row.tap() }
+        XCTAssertTrue(app.buttons["workspace-new-tab"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+    }
+
+    /// Its Changes, once `first` has its heading there.
+    private func changesOfSeveral(_ name: String, _ first: String, folder: Bool = false) {
+        sessionOfSeveral(name, folder: folder)
+        sessionMenu().tap()
+        menuButton(either("Changes", "Değişiklikler")).tap()
+        XCTAssertTrue(element("changes-repository-" + first).waitForExistence(timeout: 20), app.debugDescription)
+    }
+
+    private func menuOfSeveral(_ name: String) -> XCUIElement {
+        let row = listed(name)
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(menuButton(either("Delete…", "Sil…")).exists, app.debugDescription)
+        return row
+    }
+
+    private func severalInTheList() {
+        _ = listed("Sign in once")
+        picture("list", after: 3)
+        _ = menuOfSeveral("Sign in once")
+        picture("list-menu")
+        dismissMenu()
+    }
+
+    private func severalInChanges() {
+        changesOfSeveral("Keep the login", "server")
+        picture("changes", after: 2)
+        pageMenu().tap()
+        picture("menu")
+        dismissMenu()
+        further("changes-repository-server").tap()
+        picture("second", after: 2)
+        button("next-step").tap()
+        let message = element("commit-message")
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        message.typeText("Give back a hundred rows")
+        picture("message")
+        button("commit-cancel").tap()
+        sleep(1)
+        pageMenu().tap()
+        menuButton(either("Commit 4 Files in web and server…", "web ve server: 4 Dosyayı Commit Et…")).tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
+        picture("both")
+        button("commit-cancel").tap()
+        sleep(1)
+        for _ in 0..<3 { presentedContent().swipeDown() }
+        further("changes-file-web:src/app/session.ts").tap()
+        XCTAssertTrue(diffLine("lasts").waitForExistence(timeout: 10), app.debugDescription)
+        picture("diff")
+        leavePages()
+    }
+
+    private func severalInAFolder() {
+        changesOfSeveral("acme", "api", folder: true)
+        picture("folder", after: 2)
+        let more = further("changes-more-repositories")
+        picture("folder-end")
+        more.tap()
+        picture("folder-all")
+        leavePages()
+    }
+
+    private func requestsOfSeveral() {
+        changesOfSeveral("Sign in once", "server")
+        let line = element("changes-pull-request")
+        XCTAssertTrue(line.waitForExistence(timeout: 30), app.debugDescription)
+        picture("requests", after: 4)
+        line.tap()
+        let (server, web) = (element("pull-beside-server #8"), element("pull-beside-web #12"))
+        XCTAssertTrue(server.waitForExistence(timeout: 30), app.debugDescription)
+        picture("request", after: 3)
+        server.tap()
+        XCTAssertTrue(web.waitForExistence(timeout: 30), app.debugDescription)
+        picture("request-second", after: 3)
+        leavePages()
+        sessionMenu().tap()
+        picture("session-menu")
+        dismissMenu()
+    }
+
+    private func filesOfSeveral() {
+        sessionOfSeveral("Keep the login")
+        sessionMenu().tap()
+        menuButton(either("Files", "Dosyalar")).tap()
+        let second = element("file-repository-server")
+        XCTAssertTrue(second.waitForExistence(timeout: 20), app.debugDescription)
+        picture("files", after: 2)
+        second.tap()
+        picture("files-second", after: 2)
+        back()
+        element("project-search").tap()
+        element("project-search").typeText("log")
+        XCTAssertTrue(
+            app.buttons["project-file-server/src/routes/login.py"].firstMatch.waitForExistence(timeout: 15),
+            app.debugDescription)
+        picture("find")
+        backToList()
+    }
+
+    /// The column beside the work, where the screen has room for one: on a
+    /// smaller one only while the list is away. Somebody has to open it first.
+    private func severalInTheColumn() {
+        let signs = ["Hide Sidebar", "Show Sidebar", "Kenar Çubuğunu Gizle", "Kenar Çubuğunu Göster"]
+        let list = app.buttons.matching(
+            NSPredicate(format: "identifier == 'ToggleSidebar' OR label IN %@", signs)
+        ).firstMatch
+        let (side, changes) = (app.buttons["panel-toggle"].firstMatch, app.buttons["panel-changes"].firstMatch)
+        func bringList() { if !listStandsHere(), list.exists { list.tap() } }
+        func open(_ work: String) -> Bool {
+            bringList()
+            sessionOfSeveral(work)
+            if !side.waitForExistence(timeout: 5), list.exists { list.tap() }
+            guard side.waitForExistence(timeout: 5) else { return false }
+            if !changes.exists { side.tap() }
+            return changes.waitForExistence(timeout: 5)
+        }
+        defer { bringList() }
+        guard open("Sign in once") else { return }
+        button("panel-pull").tap()
+        XCTAssertTrue(element("pull-beside-server #8").waitForExistence(timeout: 30), app.debugDescription)
+        picture("column-request", after: 3)
+        XCTAssertTrue(open("Keep the login"), app.debugDescription)
+        button("panel-files").tap()
+        picture("column-files", after: 3)
+        button("panel-changes").tap()
+    }
+
+    /// A folder without Git that holds one repository.
+    private func theOnlyOneOfAFolder() {
+        sessionOfSeveral("sketch", folder: true)
+        sessionMenu().tap()
+        menuButton(either("Changes", "Değişiklikler")).tap()
+        let file = element("changes-file-src/draw.ts")
+        XCTAssertTrue(file.waitForExistence(timeout: 20), app.debugDescription)
+        picture("alone", after: 2)
+        file.tap()
+        XCTAssertTrue(diffLine("line10").waitForExistence(timeout: 10), app.debugDescription)
+        picture("alone-diff")
+        leavePages()
+        sessionMenu().tap()
+        menuButton(either("Files", "Dosyalar")).tap()
+        XCTAssertTrue(element("project-search").waitForExistence(timeout: 20), app.debugDescription)
+        picture("alone-files", after: 2)
+        element("project-search").tap()
+        element("project-search").typeText("draw")
+        XCTAssertTrue(
+            app.buttons["project-file-pages/src/draw.ts"].firstMatch.waitForExistence(timeout: 15),
+            app.debugDescription)
+        picture("alone-find")
+        backToList()
+        listed("sketch").tap()
+        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
+        picture("alone-work", after: 2)
+    }
+
+    /// The page of new work, New Branch chosen, its ticks and the branches of one of them.
+    private func workInSeveral() {
+        for (project, name) in [("web", "work"), ("acme", "work-folder"), ("app", "work-lacks")] {
+            listed(project).tap()
+            XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
+            keyboardDown()
+            picture(name, after: 3)
+            ticksOfSeveral(name)
+            if project == "web" {
+                further("start-from-server").tap()
+                XCTAssertTrue(element("branch-next").waitForExistence(timeout: 10), app.debugDescription)
+                picture("work-branches")
+                further("branch-next").tap()
+                picture("work-ticks-next")
+            }
+            putAway()
+            if project == "web" {
+                element("new-workspace-task").tap()
+                element("new-workspace-task").typeText("Turn the pages")
+                picture("work-keyboard")
+            }
+            backToList()
+        }
+        _ = menuOfSeveral("Show the plan")
+        picture("work-menu")
+        menuButton(either("New Workspace from Here…", "Buradan Yeni Çalışma Alanı…")).tap()
+        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
+        picture("work-here", after: 3)
+        workspacePlace("branch").tap()
+        XCTAssertTrue(element("start-repository-server").waitForExistence(timeout: 10), app.debugDescription)
+        picture("work-here-ticks")
+        putAway()
+    }
+
+    /// A press on New Branch chooses it, and one more opens the ticks.
+    private func ticksOfSeveral(_ name: String) {
+        onANewBranch()
+        picture(name + "-branch")
+        workspacePlace("branch").tap()
+        let ticks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-repository-'"))
+        XCTAssertTrue(ticks.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        picture(name + "-ticks")
+    }
+
+    private func joinsSeveral() {
+        _ = menuOfSeveral("Show the plan")
+        menuButton(either("Add Repository", "Depo Ekle")).tap()
+        _ = menuButton("docs")
+        picture("join-menu")
+        menuButton("docs").tap()
+        XCTAssertTrue(holds(element("list-said"), either("docs was", "docs ekl"), timeout: 60), app.debugDescription)
+        picture("joined")
+    }
+
+    /// One message to two of them, and to two of which the second refuses.
+    private func severalTogether() {
+        func commit(_ step: String, _ words: String) {
+            pageMenu().tap()
+            menuButton(step).tap()
+            let message = element("commit-message")
+            XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
+            message.typeText(words)
+            sleep(1)
+            button("commit-confirm").tap()
+        }
+        changesOfSeveral("Keep the login", "server")
+        commit(
+            either("Commit 4 Files in web and server…", "web ve server: 4 Dosyayı Commit Et…"),
+            "Remember who signed in")
+        XCTAssertTrue(holds(element("changes-result"), "server", timeout: 40), app.debugDescription)
+        picture("done")
+        pageMenu().tap()
+        picture("done-menu")
+        dismissMenu()
+        backToList()
+        changesOfSeveral("store", "stock", folder: true)
+        commit(
+            either("Commit 2 Files in store and stock…", "store ve stock: 2 Dosyayı Commit Et…"),
+            "Count what is on the shelf")
+        let fine = questionButton("OK", either("OK", "Tamam"))
+        XCTAssertTrue(fine.waitForExistence(timeout: 40), app.debugDescription)
+        picture("refused")
+        fine.tap()
+        picture("refused-after")
+    }
+
+    private func deletesSeveral() {
+        let row = menuOfSeveral("Keep the login")
+        menuButton(either("Delete…", "Sil…")).tap()
+        let confirm = questionButton(
+            "confirm-delete-workspace", either("Delete Workspace", "Çalışma Alanını Sil"))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20), app.debugDescription)
+        picture("delete")
+        confirm.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 60), app.debugDescription)
+        picture("deleted")
+    }
+
+    /// The question before an agent gets both folders, what a turn changed
+    /// in both, and going back over it in both.
+    private func chatsInSeveral() {
+        sessionOfSeveral("Trust both")
+        XCTAssertTrue(element("ask-folder-1").waitForExistence(timeout: 60), app.debugDescription)
+        keyboardDown()
+        picture("trust")
+        backToList()
+        sessionOfSeveral("Ask for the password")
+        let allow = app.buttons["ask-allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 60), app.debugDescription)
+        press(allow)
+        typeInChat(
+            "writes notes.txt asks, src/app/password.tsx form, ../server/notes.txt asks, ../server/src/password.py check"
+        )
+        button("chat-send").tap()
+        let files = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chat-files-'")).firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 60), app.debugDescription)
+        keyboardDown()
+        toEnd()
+        picture("turn")
+        files.tap()
+        picture("turn-files", after: 4)
+        leavePages()
+        toEnd()
+        button("chat-edit-from-here").tap()
+        let back = app.buttons[either("Take the Files Back Too", "Dosyaları da Geri Al")].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        picture("back")
+        back.tap()
+        let undo = app.buttons["note-action-undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 40), app.debugDescription)
+        keyboardDown()
+        picture("back-gone")
+        undo.tap()
+        XCTAssertTrue(files.waitForExistence(timeout: 40), app.debugDescription)
+        picture("back-undone", after: 2)
+    }
+
     /// The system ends an app that is not in front. What was written in
     /// Changes is where it was: the note on a line, and a commit's message,
     /// which is gone for good once it was committed.
