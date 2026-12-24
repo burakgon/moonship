@@ -74,11 +74,12 @@ impl Viewer {
             }
             menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
         }
-        // The same conversation in the agent's own program, where it has one.
+        // The same conversation in the agent's own program, where it has one,
+        // as the tab's menu says it.
         if let Some(bar) = &self.bar
             && self.talks.forms(route, bar, id) == Some(true)
         {
-            menu.add("Continue in a Terminal", Offer::Show(id, false));
+            menu.keyed("Show Terminal", Offer::Show(id, false), Command::SwitchForm);
         }
         // What the agent's program does to the conversation itself.
         let (compact, clear) = (self.talks.can(route, id, "compact"), self.talks.can(route, id, "clear"));

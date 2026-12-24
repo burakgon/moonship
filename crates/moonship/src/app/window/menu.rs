@@ -969,8 +969,8 @@ impl Viewer {
         // What belongs to a tab (0.30): the agent's panels are on the line
         // above its field, and what goes on from a chat is in its head.
         match self.talks.forms(&self.connection, bar, id) {
-            Some(true) => menu.add("Show Terminal", Offer::Show(id, false)),
-            Some(false) => menu.add("Show Chat", Offer::Show(id, true)),
+            Some(true) => menu.keyed("Show Terminal", Offer::Show(id, false), Command::SwitchForm),
+            Some(false) => menu.keyed("Show as Chat", Offer::Show(id, true), Command::SwitchForm),
             None => {}
         }
         menu.add("Rename…", rename);
