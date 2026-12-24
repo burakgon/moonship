@@ -72,8 +72,9 @@ internal class RemoveProject(val host: Computer, val root: String, val name: Str
 internal enum class Weight { Lost, Warns, Plain }
 
 /** What the question says, each line a sentence of its own, in the order of what matters most: what is lost, who still works there, what closes, what
- * goes, and what stays. [names] and [rows] are what the person knows the tabs and the rows by, and [files] those with something not saved. */
-internal fun Removal.lines(changed: Boolean, words: Boolean, files: List<String>, working: List<String>, names: List<String>, rows: List<String>, computer: String): List<Pair<Say, Weight>> {
+ * goes, and what stays. [names] and [rows] are what the person knows the tabs and the rows by, [folders] how many the rows have between them, and [files] those with
+ * something not saved. */
+internal fun Removal.lines(changed: Boolean, words: Boolean, files: List<String>, working: List<String>, names: List<String>, rows: List<String>, folders: Int, computer: String): List<Pair<Say, Weight>> {
     if (waits) return listOf(Say.some(R.plurals.remove_close_first, tabs.size, computer) to Weight.Plain)
     return buildList {
         if (changed) add(Say.of(R.string.remove_changed) to Weight.Warns)
@@ -86,7 +87,7 @@ internal fun Removal.lines(changed: Boolean, words: Boolean, files: List<String>
         val pages = settings.mapNotNull { page(it) }
         if (pages.isNotEmpty()) add(Say.of(R.string.remove_settings_of, joined(pages)) to Weight.Plain)
         else if (older || settings.isNotEmpty()) add(Say.of(R.string.remove_settings) to Weight.Plain)
-        add(Say.of(if (this@lines.rows.size > 1) R.string.remove_folders_stay else R.string.delete_kept) to Weight.Plain)
+        add(Say.of(if (folders > 1) R.string.remove_folders_stay else R.string.delete_kept) to Weight.Plain)
     }
 }
 
@@ -119,7 +120,8 @@ private fun RemoveProject.lines(plan: Removal, untitled: String): List<Pair<Say,
     val rows = plan.rows.mapNotNull { id -> host.projects.listing.workspaces.firstOrNull { it.id == id } }
     return plan.lines(changed, words = sessions.any { it.holdsWords }, files = sessions.flatMap { it.unwrittenFiles(untitled) }.distinct().map(::visibleText),
         working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.tabTitle) }, names = sessions.map { visibleText(it.tabTitle) },
-        rows = rows.mapIndexed { at, row -> visibleText(if (at == 0 && row.folder == row.root) row.project else row.displayName) }, computer = visibleText(host.profile.name))
+        rows = rows.mapIndexed { at, row -> visibleText(if (at == 0 && row.folder == row.root) row.project else row.displayName) }, folders = rows.distinctBy { it.folder }.size,
+        computer = visibleText(host.profile.name))
 }
 
 @Composable

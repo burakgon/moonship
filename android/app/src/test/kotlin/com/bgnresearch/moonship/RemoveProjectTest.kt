@@ -27,8 +27,8 @@ class RemoveProjectTest {
         ProjectDirectory { throw LinkException(Failure.Remote, "Unknown Projects command.") }.removal("/orbit", ProjectListing(rows))
     }
     private fun Removal.says(changed: Boolean = false, words: Boolean = false, files: List<String> = emptyList(), working: List<String> = emptyList(),
-        names: List<String> = listOf("zsh", "Fix login", "npm run dev", "Codex", "Pi", "top", "vim").take(tabs.size), rows: List<String> = listOf("orbit", "Fix login").take(this.rows.size)) =
-        lines(changed, words, files, working, names, rows, "studio").map { it.first }
+        names: List<String> = listOf("zsh", "Fix login", "npm run dev", "Codex", "Pi", "top", "vim").take(tabs.size), rows: List<String> = listOf("orbit", "Fix login").take(this.rows.size),
+        folders: Int = this.rows.size) = lines(changed, words, files, working, names, rows, folders, "studio").map { it.first }
     private val row = Say.some(R.plurals.remove_rows, 1, "orbit")
     private val stays = Say.of(R.string.delete_kept)
 
@@ -39,6 +39,8 @@ class RemoveProjectTest {
         assertEquals(listOf(Say.some(R.plurals.remove_tabs, 3, Say.of(R.string.task_and, "zsh, Fix login", "npm run dev")),
             Say.some(R.plurals.remove_rows, 2, Say.of(R.string.task_and, "orbit", "Fix login")),
             Say.of(R.string.remove_settings_of, pages.reduce { before, one -> Say.of(R.string.remove_and_on, before, one) }), Say.of(R.string.remove_folders_stay)), all)
+        // Two that work in the project's own folder have one between them.
+        assertEquals(listOf(Say.some(R.plurals.remove_rows, 2, Say.of(R.string.task_and, "orbit", "Fix login")), stays), told("\"o\",\"f\"").says(folders = 1))
         // Four names at most.
         assertEquals(Say.some(R.plurals.remove_tabs, 7, Say.of(R.string.remove_and_more, "zsh, Fix login, npm run dev, Codex", 3)), told(tabs = "1,2,3,4,5,6,7").says().first())
         // One that is not known here is counted all the same.
@@ -53,7 +55,7 @@ class RemoveProjectTest {
     @Test fun whatIsLostAndWhoStillWorksStandFirst() {
         val removal = told(tabs = "1,2")
         val rest = removal.says()
-        val lines = removal.lines(changed = true, words = true, files = listOf("draw.rs"), working = listOf("Codex"), names = listOf("zsh", "Codex"), rows = listOf("orbit"), computer = "studio")
+        val lines = removal.lines(changed = true, words = true, files = listOf("draw.rs"), working = listOf("Codex"), names = listOf("zsh", "Codex"), rows = listOf("orbit"), folders = 1, computer = "studio")
         assertEquals(listOf(Say.of(R.string.remove_changed) to Weight.Warns, Say.of(R.string.session_close_words) to Weight.Lost, Say.of(R.string.session_close_files, "draw.rs") to Weight.Lost,
             Say.of(R.string.delete_working_one, "Codex") to Weight.Warns), lines.take(4))
         assertEquals(rest.drop(1), lines.drop(5).map { it.first })
