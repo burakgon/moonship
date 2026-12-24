@@ -1047,7 +1047,8 @@ final class Flows: XCTestCase {
                 for number in [3, 2, 6, 5, 4, 1] {
                     let next = app.buttons["workspace-tab-\(number)"].firstMatch
                     if number == 2, UIDevice.current.userInterfaceIdiom == .pad, !next.exists { continue }
-                    if next.frame.midX < strip.frame.minX { selected.swipeRight() }
+                    // One whose middle lies at the strip's very edge is not reached there either.
+                    if next.frame.midX < strip.frame.minX + 16 { selected.swipeRight() }
                     next.tap()
                     XCTAssertTrue(next.wait(for: \.isSelected, toEqual: true, timeout: 4))
                     selected = next

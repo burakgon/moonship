@@ -5,7 +5,8 @@
 # what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
 # server alone in the background, as a chat of its own does, `app-server daemon restart` in place of the one that
 # runs, once its turns have ended (codex-forces: the seconds after which it is ended with one, a minute as Codex
-# 0.179; codex-turns: a conversation's id and words, said there just before); files in HOME make it a Codex nobody signed in
+# 0.179; codex-turns: a conversation's id and words, said there just before; codex-tells-late: the seconds until it
+# tells the server to end); files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
 # or one that takes no settings for one conversation (codex-no-config); codex-policy is its person's own rule for
@@ -524,6 +525,7 @@ sub serve {
         my $until = Time::HiRes::time() + told('codex-forces', 60);
         if (rename "$ENV{HOME}/codex-turns", "$home/stand-in-say") { Time::HiRes::sleep(0.05) while -e "$home/stand-in-say" }
         my $runs = told('.codex/stand-in-server.pid', 0);
+        Time::HiRes::sleep(told('codex-tells-late', 0));
         kill 'TERM', $runs;
         while (kill 0, $runs) {
             if (Time::HiRes::time() > $until) { logged('forced', $runs); kill 'KILL', $runs }
@@ -550,7 +552,7 @@ sub serve {
     $SIG{TERM} = sub { $leaves = 1 };
     kept();
     opens();
-    if (open my $file, '>', "$home/stand-in-server.pid") { print $file $$; close $file }
+    if (open my $file, '>', "$home/stand-in-server.new") { print $file $$; close $file; rename "$home/stand-in-server.new", "$home/stand-in-server.pid" }
 }
 
 # Its Terminal's side.

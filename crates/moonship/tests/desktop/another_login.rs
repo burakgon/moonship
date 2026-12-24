@@ -827,12 +827,12 @@ fn a_turn_that_begins_just_as_codexs_server_is_begun_anew_goes_on_to_its_end() {
     shared.begins("hello");
     until(|| shared.kept().contains(r#""status":"completed""#));
     let before = shared.pid();
-    // Codex's own command would cut it after a second and a half.
-    std::fs::write(shared.home.client.0.join("codex-forces"), "1.5").unwrap();
+    // Codex's own command would cut it after four seconds.
+    std::fs::write(shared.home.client.0.join("codex-forces"), "4").unwrap();
     std::fs::write(shared.home.client.0.join("codex-turns"), format!("{}\nslow words", Shared::ID)).unwrap();
-    let _app = shared.window(700);
+    let _app = shared.window(2000);
     until(|| shared.commands().len() == 2);
-    std::thread::sleep(Duration::from_millis(2000));
+    std::thread::sleep(Duration::from_millis(5000));
     assert_eq!((shared.pid(), shared.commands()), (before, vec!["start".to_owned(), "restart".to_owned()]));
     // The first that starts the next takes too long, and is cut.
     let slow = shared.home.client.0.join("codex-slow");
@@ -845,6 +845,25 @@ fn a_turn_that_begins_just_as_codexs_server_is_begun_anew_goes_on_to_its_end() {
     assert!(commands[..2] == ["start", "restart"] && commands[2..].iter().all(|what| what == "start"), "{commands:?}");
     let kept = shared.kept();
     assert!(kept.matches(r#""status":"completed""#).count() >= 2 && !kept.contains("interrupted"), "{kept}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_of_codexs_that_was_never_told_to_end_is_begun_anew_all_the_same() {
+    let shared = Shared::new();
+    shared.begins("hello");
+    until(|| shared.kept().contains(r#""status":"completed""#));
+    let before = shared.pid();
+    // The command is cut before it comes to that.
+    let late = shared.home.client.0.join("codex-tells-late");
+    std::fs::write(&late, "30").unwrap();
+    let _app = shared.window(1000);
+    until(|| shared.commands().len() == 2);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!((shared.pid(), shared.commands().len()), (before, 2));
+    std::fs::remove_file(late).unwrap();
+    until(|| shared.pid() != before && runs(shared.pid()));
+    assert!(!runs(before) && shared.commands()[..3] == ["start", "restart", "restart"], "{:?}", shared.commands());
 }
 
 #[cfg(target_os = "linux")]

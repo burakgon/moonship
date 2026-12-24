@@ -103,8 +103,33 @@ struct Servers {
     /// Those of this login, and those Codex does not begin anew, by the
     /// sockets they made: not asked again.
     known: HashMap<PathBuf, (u64, i64, i64)>,
-    /// Those that end once a turn has, with what the next is given.
-    ending: HashMap<PathBuf, Marks>,
+    /// Those that end once a turn has.
+    ending: HashMap<PathBuf, Ending>,
+}
+
+/// A server that was told to end, or was to be told so.
+struct Ending {
+    /// What the next is given.
+    marks: Marks,
+    /// When Codex's command for it was last cut, and how often one was.
+    since: Instant,
+    cut: u8,
+}
+
+impl Ending {
+    /// How often a command that takes too long is given another try.
+    const TRIES: u8 = 5;
+
+    fn new(marks: Marks, cut: u8) -> Self {
+        Self { marks, since: Instant::now(), cut }
+    }
+
+    /// Whether the server at `path` was told, as far as can be seen, and is
+    /// left to end. One that is at nothing and still there was not: the
+    /// command was cut before it came to that.
+    fn told(&self, path: &Path) -> bool {
+        self.cut >= Self::TRIES || self.since.elapsed() < times().1 || !at_nothing(path).unwrap_or(false)
+    }
 }
 
 impl Servers {
@@ -133,23 +158,23 @@ impl Servers {
             (None, _) => {
                 // A start that took too long may have begun one or not: the
                 // next look tells, and starts it once more if there is none.
-                if let Some(marks) = self.ending.remove(&home)
+                if let Some(Ending { marks, cut, .. }) = self.ending.remove(&home)
                     && run(daemon(marked(codex(), &marks), "start")).is_none()
+                    && cut < Ending::TRIES
                 {
-                    self.ending.insert(home, marks);
+                    self.ending.insert(home, Ending::new(marks, cut + 1));
                 }
             }
             (Some((_, pid)), Some(made)) if !login::another(pid) => {
                 self.ending.remove(&home);
                 self.known.insert(home, made);
             }
-            // It ends already, or stays.
-            (Some(_), _) if self.ending.contains_key(&home) => {}
+            (Some((path, _)), _) if self.ending.get(&home).is_some_and(|ending| ending.told(&path)) => {}
             (Some((_, pid)), made) => {
-                let marks = marks(pid);
+                let (marks, cut) = (marks(pid), self.ending.get(&home).map_or(0, |ending| ending.cut));
                 match renew(&home, || daemon(marked(codex(), &marks), "restart")) {
                     Renewed::Here | Renewed::Left => {}
-                    Renewed::Ends => drop(self.ending.insert(home, marks)),
+                    Renewed::Ends => drop(self.ending.insert(home, Ending::new(marks, cut + 1))),
                     Renewed::Refused => drop(made.and_then(|made| self.known.insert(home, made))),
                 }
             }
