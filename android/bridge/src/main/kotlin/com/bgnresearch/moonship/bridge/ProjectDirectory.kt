@@ -102,10 +102,13 @@ class ProjectListing(
     val arranges: Boolean = false,
     /** The groups a person put its projects in, in the order of the list. */
     val groups: List<ProjectGroup> = emptyList(),
+    /** It gives each workspace with a folder of its own ports of its own, and tells what has them. */
+    val ports: Boolean = false,
 ) {
     /** The same list with other rows or profiles: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
-        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups)
+        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups,
+        ports)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -256,6 +259,15 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         return call(*args.toTypedArray()) { Resumed(terminal(), enabled("open")) }
     }
 
+    /** The ports of [workspace] that programs of its Terminals have, by the Terminal: of several the first. What runs outside Moonship is left out, and one
+     * without ports of its own has none. Only read. */
+    suspend fun servers(workspace: String): Map<Int, Int> = call("ports", workspace) {
+        optJSONArray("inUse").objects().mapNotNull { taken ->
+            val port = (taken.opt("port") as? Int)?.takeIf { it in 1..65535 } ?: return@mapNotNull null
+            (taken.opt("terminal") as? Int)?.takeIf { it > 0 }?.let { it to port }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.min() }
+    }
+
     /** A command of 0.29's whose answer the app reads member by member (actions, pull requests): the answer of version 1
      * whole, or the computer's words as a [LinkException] of [Failure.Remote]. */
     suspend fun answer(vararg args: String): JSONObject = call(*args) { this }
@@ -323,7 +335,7 @@ private fun JSONObject.rows(): ProjectListing {
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
         LastStart.of(opt("lastStart")), enabled("actions"), arranges,
-        if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList())
+        if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"))
 }
 
 private fun JSONObject.programs(field: String): List<String> {

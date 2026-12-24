@@ -16,6 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.kit.Answer
@@ -45,6 +48,11 @@ internal fun SessionTop(state: WorkspaceState, back: Boolean) = OneRow {
     val actions = remember(host) { ProjectActions(state.fleet, host) }
     val ws = host.projects.active?.takeIf { it.id.isNotEmpty() && host.board.able }
     LaunchedEffect(actions, ws?.folder, host.connectionId, host.interactive) { if (ws != null) actions.read(ws) }
+    val running = ws?.let(actions::running).orEmpty()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(actions, ws?.id, host.connectionId, host.interactive, running) {
+        if (ws != null && running.isNotEmpty()) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { actions.follow(ws, running) }
+    }
     val chips = tabs.mapNotNull { tab -> chip(host, tab) } + files.map { chip(it, files) }
     fun file(id: String) = files.firstOrNull { it.chipId == id }
     fun session(id: String) = tabs.firstOrNull { it.chipId == id }?.let { host.sessions[it.target] }

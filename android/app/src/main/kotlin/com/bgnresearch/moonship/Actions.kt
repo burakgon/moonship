@@ -33,6 +33,7 @@ import com.bgnresearch.moonship.kit.StatusGlyph
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,10 +53,32 @@ internal class ProjectAction(json: JSONObject) {
     fun same(other: ProjectAction) = hash == other.hash && command == other.command && deleting == other.deleting
 }
 
-/** The newest tab an action runs in, or ran in and is still there. */
-internal class ActionTab(val id: Int, val running: Boolean, val code: Int? = null) {
+/** The newest tab an action runs in, or ran in and is still there; and the [port] its server listens on there. */
+internal class ActionTab(val id: Int, val running: Boolean, val code: Int? = null, val port: Int? = null) {
     /** It ended by itself and not well. 130 is what Ctrl-C leaves, by which a person stops one. */
     val failed get() = !running && code != null && code != 0 && code != 130
+}
+
+/** The ports that servers listen on, by the tab each runs in, as a computer told them on one connection. */
+@Stable
+internal class ActionPorts {
+    private var told by mutableStateOf(0L to emptyMap<Int, Int>())
+    fun on(connection: Long) = told.takeIf { it.first == connection }?.second.orEmpty()
+
+    /** Asks for them as long as one of the tabs that run has none yet, for a server needs a while until it listens: [every] so many ms, [times] at most. */
+    suspend fun follow(connection: Long, running: Set<Int>, every: Long = 3_000, times: Int = 60, ask: suspend () -> Map<Int, Int>) {
+        repeat(times) {
+            if (on(connection).keys.containsAll(running)) return
+            try {
+                told = connection to ask()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The next one asks again.
+            }
+            delay(every)
+        }
+    }
 }
 
 /** A project's actions from a phone: read as its workspace comes in front and again as the menu opens, run, stopped, and allowed. */
@@ -65,6 +88,7 @@ internal class ProjectActions(private val fleet: Fleet, private val host: Comput
     private class Read(val folder: String, val list: List<ProjectAction> = emptyList(), val broken: Boolean = false, val trouble: String? = null)
     private var read by mutableStateOf<Read?>(null)
     private var asking = 0
+    private val ports = ActionPorts()
     /** Why the last thing that was asked of one of them was not done. */
     var refused by mutableStateOf<String?>(null)
     /** The one that is asked about: whether it may run by itself. */
@@ -83,7 +107,15 @@ internal class ProjectActions(private val fleet: Fleet, private val host: Comput
     /** Its newest tab in this workspace tells how it stands. */
     fun tab(ws: WorkspaceInfo, action: ProjectAction): ActionTab? =
         ws.terminals.mapNotNull(host.sessions::get).filter { it.facts.program == "action:${action.id}" && !it.closing }.maxByOrNull { it.id }
-            ?.let { ActionTab(it.id, it.facts.exitStatus == null, it.facts.exitCode) }
+            ?.let { ActionTab(it.id, it.facts.exitStatus == null, it.facts.exitCode, ports.on(host.connectionId)[it.id]) }
+
+    /** The tabs in which one of them runs now, whoever started it. */
+    fun running(ws: WorkspaceInfo): Set<Int> = list(ws).mapNotNullTo(mutableSetOf()) { action -> tab(ws, action)?.takeIf { it.running }?.id }
+
+    /** Has the computer tell what the servers of the [running] ones listen on, where it gives its workspaces ports. */
+    suspend fun follow(ws: WorkspaceInfo, running: Set<Int>) {
+        if (host.interactive && host.projects.listing.ports) ports.follow(host.connectionId, running) { ProjectDirectory(host::request).servers(ws.id) }
+    }
 
     fun read(ws: WorkspaceInfo) {
         if (!host.interactive) return
@@ -132,6 +164,13 @@ internal class ProjectActions(private val fleet: Fleet, private val host: Comput
 
     fun show(tab: ActionTab) { fleet.show(host, tab.id) }
 
+    /** The page of its server, as an address in a Terminal opens in the app: through a tunnel, which is asked about first. */
+    fun open(port: Int) {
+        val page = BrowserPage(host)
+        fleet.open(page)
+        page.visit("http://localhost:$port/")
+    }
+
     /** As Ctrl-C in its Terminal does, whichever tab is in front: a Terminal itself takes keys only where it is seen. */
     fun stop(tab: ActionTab) {
         if (tab.id in host.sessions && host.bridge?.takeIf { host.interactive }?.write(tab.id, byteArrayOf(3)) != true) host.notice = R.string.failure_offline
@@ -171,15 +210,16 @@ internal fun MenuRows.projectRows(actions: ProjectActions, ws: WorkspaceInfo, tr
         when (act) {
             ActionAct.Run -> actions.run(ws, action)
             ActionAct.Ask -> actions.question(action)
+            ActionAct.Open -> if (tab?.port != null) actions.open(tab.port)
             ActionAct.Show -> if (tab != null) actions.show(tab)
             ActionAct.Stop -> if (tab != null) actions.stop(tab)
         }
     }
 
-internal enum class ActionAct { Run, Ask, Show, Stop }
+internal enum class ActionAct { Run, Ask, Open, Show, Stop }
 
-/** A press runs an action. One that runs, that failed, or that asks to run by itself opens what else there is to do with it. [said] is
- * what is to be known of all of them, and [again] reads them once more where there is none. */
+/** A press runs an action. One that runs, that failed, or that asks to run by itself opens what else there is to do with it; one that runs is named with the
+ * port of its server, once that is up. [said] is what is to be known of all of them, and [again] reads them once more where there is none. */
 internal fun MenuRows.projectRows(list: List<ProjectAction>, tab: (ProjectAction) -> ActionTab?, said: String?, again: () -> Unit,
     act: (ProjectAction, ActionTab?, ActionAct) -> Unit) = group(said) {
     for (action in list) {
@@ -187,8 +227,10 @@ internal fun MenuRows.projectRows(list: List<ProjectAction>, tab: (ProjectAction
         val at = tab(action)
         val show: MenuGroup.() -> Unit = { item(t(R.string.session_action_show), G.SquareTerminal, "action-terminal-$id") { act(action, at, ActionAct.Show) } }
         when {
-            at?.running == true -> more(action.name, tag = "action-$id", note = t(R.string.action_running), mark = { ActionSign(Status.Working) }) {
+            at?.running == true -> more(if (at.port == null) action.name else "${action.name} · ${at.port}", tag = "action-$id", note = t(R.string.action_running),
+                mark = { ActionSign(Status.Working) }) {
                 group {
+                    if (at.port != null) item(t(R.string.open), G.Globe, "action-open-$id") { act(action, at, ActionAct.Open) }
                     show()
                     item(t(R.string.action_stop), G.CircleStop, "action-stop-$id", danger = true) { act(action, at, ActionAct.Stop) }
                 }

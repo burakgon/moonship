@@ -342,7 +342,7 @@ class Request private constructor(
     internal val blocksRecovery get() = when (tag) {
         8, 11, 21, 39, 42, 64, 130 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
-        56 -> directoryOperation !in setOf("list", "ship", "bases", "conversations")
+        56 -> directoryOperation !in setOf("list", "ship", "bases", "conversations", "ports")
         else -> true
     }
     internal val blocksUpgrade get() = tag != 8 && tag != 21

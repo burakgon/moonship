@@ -46,6 +46,25 @@ class ProjectDirectoryTest {
         Unit
     }
 
+    /** What has a workspace's ports: the first that a Terminal's programs have; one of no Terminal, and what is no port, are left out. */
+    @Test fun theFirstPortOfATerminalsProgramsIsTheOneOfItsServer() = runBlocking {
+        val asked = mutableListOf<Request>()
+        suspend fun told(answer: String) = ProjectDirectory { asked += it; Reply.Text(answer) }.servers("one")
+        assertEquals(mapOf(7 to 21340, 12 to 21344), told("""{"version":1,"port":21340,"inUse":[
+            {"port":21342,"program":"node","terminal":7},{"port":21340,"program":"node","terminal":7},{"port":21344,"terminal":12},
+            {"port":21341,"program":"ruby"},{"port":0,"terminal":8},{"port":65536,"terminal":8},{"port":21343,"terminal":-1},{"terminal":9},"x"]}"""))
+        assertEquals("A workspace without ports of its own", emptyMap<Int, Int>(), told("""{"version":1}"""))
+        // Only read: it may be asked again on the next connection, and holds up no other way to the computer.
+        assertEquals(listOf(false, false), asked.map { it.blocksRecovery })
+    }
+
+    @Test fun aComputerSaysThatItGivesItsWorkspacesPorts() = runBlocking {
+        suspend fun list(more: String) = ProjectDirectory { Reply.Text(listing.replace("\"bots\":[]", "\"bots\":[]$more")) }.list()!!
+        assertFalse(list("").ports)
+        val giving = list(""","ports":true""")
+        assertTrue(giving.ports && giving.with(workspaces = giving.workspaces.take(1)).ports)
+    }
+
     /** New work in a project's own folder has a row there with the same folder: by that alone a tab opened from it came under the project's. */
     @Test fun aNewTabOpensInTheRowItWasAskedFromWhereTwoHaveOneFolder() {
         fun row(id: String, terminal: Int) = WorkspaceInfo(id, "orbit", "/w/orbit", id, "/w/orbit", "main", listOf(terminal), shared = true)

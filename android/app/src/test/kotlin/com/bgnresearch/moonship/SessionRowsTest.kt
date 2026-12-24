@@ -2,8 +2,11 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.kit.MenuRow
 import com.bgnresearch.moonship.kit.MenuRows
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,6 +125,49 @@ class SessionRowsTest {
         inside.row("action-stop-dev").run()
         inside.row("action-terminal-dev").run()
         assertEquals(listOf("Stop dev 7", "Show dev 7"), ran)
+    }
+
+    /** Its row is the same one as its server comes up, so that a menu that is open on it stays. */
+    @Test fun anActionWhoseServerListensIsNamedWithItsPortAndOpensItsPage() {
+        val before = actions(action("dev"), tab = ActionTab(7, running = true)).row("action-dev")
+        assertEquals("Dev", before.words)
+        val rows = actions(action("dev"), tab = ActionTab(7, running = true, port = 21340))
+        val row = rows.row("action-dev")
+        assertEquals("Dev · 21340" to words(R.string.action_running), row.words to row.note)
+        assertEquals(before.key, row.key)
+        val inside = rows.at(listOf("action-dev")).second
+        assertEquals(listOf(listOf("action-open-dev", "action-terminal-dev", "action-stop-dev")), tags(inside))
+        assertEquals(words(R.string.open), inside.row("action-open-dev").words)
+        inside.row("action-open-dev").run()
+        assertEquals(listOf("Open dev 7"), ran)
+        // One that ended listens no more, whatever was told of it before.
+        val ended = actions(action("dev"), tab = ActionTab(7, running = false, code = 1, port = 21340))
+        assertEquals("Dev", ended.row("action-dev").words)
+        assertEquals(listOf(listOf("action-run-dev", "action-terminal-dev")), tags(ended.at(listOf("action-dev")).second))
+    }
+
+    /** A server needs a while until it listens: its port is asked for until it is there, also where the computer did not answer once. */
+    @Test fun thePortOfAServerIsAskedForUntilItListens() = runBlocking {
+        val ports = ActionPorts()
+        val answers = ArrayDeque(listOf<Map<Int, Int>?>(emptyMap(), null, mapOf(9 to 21341), mapOf(9 to 21341, 7 to 21340)))
+        val computer: suspend () -> Map<Int, Int> = { answers.removeFirst() ?: throw LinkException(Failure.Ended) }
+        ports.follow(1, setOf(7, 9), every = 0, times = 10, ask = computer)
+        assertEquals(emptyList<Any>(), answers.toList())
+        assertEquals(mapOf(9 to 21341, 7 to 21340), ports.on(1))
+        // All that run have theirs: nothing is asked, until one more runs.
+        ports.follow(1, setOf(7), every = 0, times = 10, ask = computer)
+        answers += mapOf(7 to 21340, 12 to 21350)
+        ports.follow(1, setOf(7, 12), every = 0, times = 10, ask = computer)
+        assertEquals(21350, ports.on(1)[12])
+        // On another connection the same numbers may be other Terminals.
+        assertEquals(emptyMap<Int, Int>(), ports.on(2))
+    }
+
+    /** One that never listens, as a test that runs, is not asked for without end. */
+    @Test fun anActionWithoutAServerIsAskedForOnlyForAWhile() = runBlocking {
+        var asked = 0
+        ActionPorts().follow(1, setOf(7), every = 0, times = 5) { asked++; emptyMap() }
+        assertEquals(5, asked)
     }
 
     @Test fun anActionThatFailedSaysSoAndRunsAgainOrShowsWhatItSaid() {

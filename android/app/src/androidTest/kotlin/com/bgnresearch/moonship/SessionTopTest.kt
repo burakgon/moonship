@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.bgnresearch.moonship.bridge.Endpoint
+import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.Request
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -478,6 +479,42 @@ internal class SessionTopTest : Tour() {
         actions("action-run-bench")
         shot("session-action-stopped")
         away("menu-back")
+    }
+
+    /** Of a computer that gives its workspaces ports of their own. Its server is one of Python's. */
+    @Test fun anActionWhoseServerListensIsNamedWithItsPortAndOpensItsPage() {
+        begin()
+        open("Flaky test")
+        val root = ui.runOnUiThread { checkNotNull(host.projects.active).root }
+        assertTrue("This computer gives no ports", ui.runOnUiThread { host.projects.listing.ports })
+        runBlocking(Dispatchers.Main) {
+            ProjectDirectory(host::request).answer("actions", root, "add", "Serve", "exec python3 -m http.server --bind 127.0.0.1 \"\$PORT\"")
+        }
+        actions("action-run-serve")
+        tap("action-run-serve")
+        waitFor("its own tab in front", 20_000) { host.selectedSession?.facts?.program == "action:serve" }
+        actions("action-serve")
+        // The menu stays open as the port comes.
+        val named = Regex("Serve · (\\d+)")
+        fun port() = ui.onAllNodes(hasText("Serve · ", substring = true)).fetchSemanticsNodes()
+            .firstNotNullOfOrNull { node -> node.config.getOrNull(SemanticsProperties.Text)?.firstNotNullOfOrNull { named.find(it.text) } }?.groupValues?.get(1)
+        ui.waitUntil(20_000) { port() != null }
+        val port = port()
+        shot("session-action-port")
+        tap("action-serve")
+        wait("action-open-serve")
+        shot("session-action-serves")
+        tap("action-open-serve")
+        // As any address of the computer is opened: through a tunnel, which is asked about. The computer of these tests lets none through but to pages of its own.
+        wait("preview-start")
+        assertTrue(asked("http://localhost:$port"))
+        shot("session-action-page")
+        main { fleet.panel?.let(fleet::close) }
+        actions("action-serve")
+        tap("action-serve")
+        wait("action-stop-serve")
+        tap("action-stop-serve")
+        waitFor("it was stopped", 15_000) { host.sessions.values.none { it.facts.program == "action:serve" && it.facts.exitStatus == null } }
     }
 
     @Test fun anActionOfTheRepositoryIsAllowedWithTheWholeOfItInSight() {
