@@ -1151,6 +1151,9 @@ mod tests {
                 assert!(Instant::now() < deadline, "{:?}", sys::program_path(pid));
                 std::thread::sleep(Duration::from_millis(10));
             }
+            // It has its path before it begins: macOS ends one whose file
+            // goes in its first milliseconds.
+            std::thread::sleep(Duration::from_millis(100));
             update(&dir);
             let after = sys::program_path(pid);
             let still = moonship(pid);
