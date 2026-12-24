@@ -177,6 +177,11 @@ final class Flows: XCTestCase {
         let named = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", words, words + ",")
         let item = app.cells.buttons.matching(named).firstMatch
         if item.waitForExistence(timeout: 4) { return item }
+        // At the largest text a long menu has only the rows that show.
+        if app.cells.buttons.firstMatch.exists {
+            presentedContent().swipeUp()
+            if item.waitForExistence(timeout: 2) { return item }
+        }
         return button(words)
     }
 
@@ -5698,7 +5703,9 @@ final class Flows: XCTestCase {
         XCTAssertEqual(count("after the night"), 1, app.debugDescription)
         capture("Woken by a message", fold: false)
         button("change-form").tap()
-        XCTAssertTrue(holds(grid, "after the night"), grid.debugDescription)
+        // Its field is there again, without the words that were lost.
+        XCTAssertTrue(holds(grid, "for shortcuts"), grid.debugDescription)
+        XCTAssertFalse(holds(grid, "half a thought", timeout: 1), grid.debugDescription)
         XCTAssertFalse(line.exists, app.debugDescription)
         endTheAgent()
     }
@@ -5758,6 +5765,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(grid, "for shortcuts"), grid.debugDescription)
         app.typeText("begun in a terminal\n")
         XCTAssertTrue(holds(grid, "answered"), grid.debugDescription)
+        // It tells that its turn ended, as Claude Code does: only then does the
+        // list hear anew whether it can sleep.
+        app.typeText("status idle\n")
+        XCTAssertTrue(holds(grid, "told"), grid.debugDescription)
         return grid
     }
 
@@ -9511,7 +9522,12 @@ final class Flows: XCTestCase {
     /// Puts an open menu away with a tap beside it.
     private func dismissMenu() {
         let beside = app.otherElements["PopoverDismissRegion"].firstMatch
-        if beside.exists { beside.tap() }
+        if beside.exists {
+            beside.tap()
+        } else {
+            // The menu of a "…" names nothing beside it: it opens at the top and at the right.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.33)).tap()
+        }
         sleep(1)
     }
 
