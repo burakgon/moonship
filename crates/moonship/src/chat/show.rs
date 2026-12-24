@@ -416,7 +416,7 @@ fn render_alone(item: &J) -> Option<String> {
                 (end, _) => format!("  {end}"),
             };
             let line = match (item.num("files"), item.num("add"), item.num("del")) {
-                (Some(files), Some(add), Some(del)) => format!("{line} · {files} files +{add} −{del}"),
+                (Some(files), Some(add), Some(del)) if files > 0. => format!("{line} · {files} {} +{add} −{del}", if files == 1. { "file" } else { "files" }),
                 _ => line,
             };
             match item.get("ran").and_then(super::ran::words) {
@@ -536,6 +536,9 @@ mod tests {
         let read = |more: &str| render(&J::parse(&format!(r#"{{"id":"t1","kind":"turn","end":"done","ms":184000{more}}}"#)).unwrap()).unwrap();
         assert_eq!(read(r#","files":3,"add":64,"del":12,"ran":{"line":"stale","about":"tests","was":"passed"}"#), "\x1b[2m  Worked for 3 m 4 s · 3 files +64 −12 · Tests passed before the last change\x1b[0m");
         assert_eq!(read(r#","ran":{"line":"then","about":"tests","then":"cargo\u001b fmt"}"#), "\x1b[2m  Worked for 3 m 4 s · Tests passed, then cargo fmt ran\x1b[0m");
+        // One file is one, and none is not told.
+        assert_eq!(read(r#","files":1,"add":2,"del":0"#), "\x1b[2m  Worked for 3 m 4 s · 1 file +2 −0\x1b[0m");
+        assert_eq!(read(r#","files":0,"add":0,"del":0"#), read(""));
         // One of before has nothing said of it, nor has a word not known.
         assert_eq!(read(""), read(r#","ran":{"line":"sorted"}"#));
     }
