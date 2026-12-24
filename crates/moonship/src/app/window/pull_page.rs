@@ -75,7 +75,7 @@ impl Viewer {
         let (page_id, number) = (page.id.clone(), page.number);
         self.pull_pages.insert(0, page);
         self.open_pull_tab(view, &page_id, number, &url_given);
-        if let Some(key) = self.pull_tabs.iter().find(|tab| tab.workspace == page_id && tab.computer == self.connection.name()).map(|tab| tab.tab) {
+        if let Some(key) = pull_tabs::tab_of(self.connection.name(), &page_id) {
             self.show_pull_tab(view, key);
         }
         self.tell_page_its_agent();
@@ -161,7 +161,7 @@ impl Viewer {
     /// The tab in front, its key.
     pub(super) fn pull_in_front(&self) -> Option<u64> {
         let page = self.pull_page.as_ref().filter(|page| page.connection.same(&self.connection))?;
-        self.pull_tabs.iter().find(|tab| tab.workspace == page.id && tab.computer == self.connection.name()).map(|tab| tab.tab)
+        pull_tabs::tab_of(self.connection.name(), &page.id)
     }
 
     /// Whether what is typed goes to the page: not to what is over it, to a

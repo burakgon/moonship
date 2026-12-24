@@ -641,8 +641,6 @@ fn open(
         pull_requests: Vec::new(),
         pull_page: None,
         pull_pages: Vec::new(),
-        pull_tabs: Vec::new(),
-        pull_tabs_read: false,
         pull_focus: false,
         missed: false,
         commit_writing: None,
@@ -1366,11 +1364,8 @@ struct Viewer {
     /// The page of a pull request, and those closed, with what was written.
     pull_page: Option<super::pull_page::PullPage>,
     pull_pages: Vec<super::pull_page::PullPage>,
-    /// The pull requests open as tabs of their workspaces (0.31), whether
-    /// those kept before were read, and whether the keys go to the one in
-    /// front rather than to the chat beside it.
-    pull_tabs: Vec<pull_tabs::PullTab>,
-    pull_tabs_read: bool,
+    /// Whether the keys go to the one in front, in its tab, rather than to
+    /// the chat beside it (0.31).
     pull_focus: bool,
     /// A press is held that was meant for a button which had just gone from
     /// under it.

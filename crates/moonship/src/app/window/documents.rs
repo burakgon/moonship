@@ -187,9 +187,7 @@ impl Viewer {
 
     pub(super) fn sync_document_tabs(&mut self, view: View) {
         self.settle_reviews();
-        if !std::mem::replace(&mut self.pull_tabs_read, true) {
-            self.bring_back_pull_tabs();
-        }
+        self.bring_back_pull_tabs();
         self.forget_pull_tabs();
         let workspace_in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
         // A diff page is its workspace's: another workspace in front, it
@@ -249,7 +247,7 @@ impl Viewer {
                 .filter(|f| f.connection.same(&self.connection))
                 .map(|f| f.tab)
                 .chain(self.changes.iter().chain(&self.editors.reviews).map(|c| c.tab))
-                .chain(self.pull_tabs.iter().map(|tab| tab.tab))
+                .chain(pull_tabs::tabs().iter().map(|tab| tab.tab))
                 .collect::<std::collections::HashSet<_>>();
             self.trail.retain(|s| s.document.is_none_or(|key| open.contains(&key)));
             self.place();
@@ -521,7 +519,7 @@ impl Viewer {
     pub(super) fn move_document(&mut self, view: View, key: u64, beside: bool) {
         self.show_document(view, key);
         let docked = if self.is_pull_tab(key) {
-            self.pull_tabs.iter().any(|tab| tab.tab == key && tab.split.is_some())
+            pull_tabs::tabs().iter().any(|tab| tab.tab == key && tab.split.is_some())
         } else {
             self.files.as_ref().is_some_and(|file| file.tab == key && file.split.is_some())
         };
@@ -729,9 +727,8 @@ impl Viewer {
             // A pull request's tab beside the chat is as wide as dragged.
             if let Some(key) = pull
                 && matches!(m.kind, MouseKind::Up | MouseKind::Dragged)
-                && let Some(tab) = self.pull_tabs.iter_mut().find(|tab| tab.tab == key)
             {
-                tab.split = Some(share);
+                self.share_pull_tab(key, share);
                 if m.kind == MouseKind::Up {
                     self.keep_pull_tabs();
                 }
