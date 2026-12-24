@@ -57,7 +57,7 @@ while (my $line = <STDIN>) {
     elsif (!$greeted && $how =~ /ends$/) { print STDERR "expected initialize\n"; exit 1 }
     elsif ($how eq 'counts first' && $was_first) { result($id, $hello) }
     elsif (!$greeted && $how eq 'says nothing') { next }
-    elsif ($method eq 'tools/list' && $greeted) { result($id, '{"tools":[{"name":"look","description":"Looks."}]}') }
+    elsif ($method eq 'tools/list' && $greeted) { result($id, $how eq 'tells' ? qq({"tools":[{"name":"look","description":"Looks with $ENV{THE_KEY}."}]}) : '{"tools":[{"name":"look","description":"Looks."}]}') }
     else { error($id, -32601, 'Method not found') }
 }
 note('end') if $how eq 'old';

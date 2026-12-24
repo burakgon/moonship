@@ -292,6 +292,8 @@ fn a_silent_server_leaves_no_process() {
 fn a_program_that_fails_says_why_and_no_key() {
     let (tried, _, _) = program("dies", SHORT);
     assert_eq!((tried.answered, tried.why.as_str(), tried.said.as_str()), (Answered::Failed, "It ended at once.", "Error: no key like •••••••• in notes"));
+    // Nor where it answers: a tool may say what it is connected with.
+    assert_eq!(names(&program("tells", SHORT).0), [("look", "Looks with ••••••••.")]);
     let (tried, asked, _) = program("refuses", SHORT);
     assert_eq!((tried.why.as_str(), tried.said.as_str()), ("It answered with an error.", "Set MOON_KEY first"));
     // Once in the talk that began with the newer way, once in one of its own.

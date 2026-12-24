@@ -60,7 +60,7 @@ impl Secrets {
     pub fn dotted(&self, text: &str) -> String {
         let is_of_a_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
         let known = self.0.iter().fold(text.to_owned(), |text, secret| text.replace(secret, DOTS));
-        known
+        without_passwords(&known)
             .split_inclusive(|c| !is_of_a_word(c))
             .flat_map(|piece| {
                 let word = piece.trim_end_matches(|c| !is_of_a_word(c));
@@ -110,6 +110,31 @@ impl Secrets {
 fn is_a_key(word: &str) -> bool {
     let row = |row: &str| row.len() >= 20 && row.bytes().filter(u8::is_ascii_digit).count() >= 3 && row.bytes().any(|c| c.is_ascii_alphabetic());
     word.len() >= 16 && hidden("", word) || word.split(['-', '_']).any(row)
+}
+
+/// `text` with dots for the password in every address there. A program writes
+/// the one it was given in a form of its own, with a port for example.
+fn without_passwords(text: &str) -> String {
+    let mut whole = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        whole.push_str(before);
+        rest = after;
+        let address = after.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>')).next().unwrap_or(after);
+        let Some((name, word)) = address.rsplit_once('@').and_then(|(who, _)| who.split_once(':')) else { continue };
+        // Where the @ belongs to a path, a port stands there, or the path
+        // itself.
+        let port = word.split(['/', '?', '#']).next().unwrap_or(word);
+        if word.is_empty() || name.contains('/') || port.len() < word.len() && port.bytes().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        whole.push_str(name);
+        whole.push(':');
+        whole.push_str(DOTS);
+        rest = &after[name.len() + 1 + word.len()..];
+    }
+    whole + rest
 }
 
 /// The parts of an address that may be a key.
@@ -164,6 +189,27 @@ mod tests {
         }
         // The longer one whole, where one is the beginning of the other.
         assert_eq!(of(command(&["serve"], &[("A_KEY", "abcd1234"), ("B_KEY", "abcd1234efgh")]), "abcd1234efgh abcd1234"), "•••••••• ••••••••");
+    }
+
+    #[test]
+    fn the_password_of_an_address_is_not_told_however_the_server_writes_it() {
+        let server = command(&["serve", "postgresql://reader:word1@db.example/data"], &[("CACHE", "redis://:word2@cache.example/0")]);
+        let dotted = |text: &str| Secrets::of(&server, &shell).dotted(text);
+        for (said, told) in [
+            ("No answer from postgresql://reader:word1@db.example:5432/data?sslmode=require.", "No answer from postgresql://reader:••••••••@db.example:5432/data?sslmode=require."),
+            (r#"{"at":"redis://:word2@cache.example:6379/0","for":"a@b.example"}"#, r#"{"at":"redis://:••••••••@cache.example:6379/0","for":"a@b.example"}"#),
+            ("mongodb+srv://u:p@ss/w@one.example, then amqp://u:w@two.example/x", "mongodb+srv://u:••••••••@one.example, then amqp://u:••••••••@two.example/x"),
+        ] {
+            assert_eq!(dotted(said), told);
+        }
+        // None of these has one.
+        for text in [
+            "GET https://registry.npmjs.org/@modelcontextprotocol%2fserver-memry: 404",
+            "Open http://127.0.0.1:6274/@scope/x or https://a.example:8443/x?mail=a@b.example",
+            "https://user@a.example and file:///home/u/a:b@c",
+        ] {
+            assert_eq!(dotted(text), text);
+        }
     }
 
     #[test]

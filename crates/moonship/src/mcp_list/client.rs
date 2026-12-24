@@ -119,7 +119,11 @@ fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
     };
     let mut tried = Tried { at: crate::versions::now(), answered: Answered::Works, why: String::new(), said: String::new(), version: String::new(), tools: Vec::new() };
     match found {
-        Ok(found) => (tried.version, tried.tools) = (found.version, found.tools),
+        Ok(found) => {
+            tried.version = found.version;
+            // Some say there what they are connected to.
+            tried.tools = found.tools.into_iter().map(|tool| Tool { about: secrets.dotted(&tool.about), ..tool }).collect();
+        }
         Err(Over::SignIn) => tried.answered = Answered::SignIn,
         Err(Over::Failed { why, said }) => (tried.answered, tried.why, tried.said) = (Answered::Failed, secrets.dotted(&why), secrets.dotted(&said)),
     }
