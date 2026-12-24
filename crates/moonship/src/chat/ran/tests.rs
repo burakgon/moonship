@@ -701,6 +701,11 @@ fn what_stands_after_the_tests_in_their_own_line_may_have_changed_files() {
     let line = |what: &str, latest: f64, out: &str| Turn::new().step("run", what, &format!(r#""exit":0,"ms":800,"out":{}"#, J::from(out).text())).looked(2, latest);
     let cargo = passes(42);
     let sharp = |turn: Turn| turn.with(|turn| drop(turn.steps[0].item.remove("ms")));
+    let codex = |turn: Turn| turn.with(|turn| {
+        turn.agent = "codex";
+        turn.steps[0].here = Some(FOLDER.to_owned());
+        turn.steps[0].item.set("ms", 0.0);
+    });
     hold(vec![
         (line("cargo test && cargo fmt", 900.0, &cargo), "then tests cargo fmt"),
         (line("npm test && npx prettier --write . && git commit -qam x", 900.0, "42 passed in 0.1s"), "then tests prettier --write"),
@@ -726,6 +731,9 @@ fn what_stands_after_the_tests_in_their_own_line_may_have_changed_files() {
         // One that ran beside them, in a step of its own.
         (line("cargo test", 900.0, &cargo).ran("./tools/gen.sh", 0, "").with(|turn| turn.steps[1].ended = Some(950.0)), "then tests ./tools/gen.sh"),
         (line("cargo test", 100.0, &cargo).ran("./tools/gen.sh", 0, "").with(|turn| turn.steps[1].ended = Some(950.0)), "passed tests 42"),
+        // Codex tells of a short one as it ends.
+        (codex(line("cargo test && cargo fmt", 900.0, &cargo)), "then tests cargo fmt"),
+        (codex(line("cargo test && cargo fmt", -900.0, &cargo)), "passed tests 42"),
     ]);
 }
 

@@ -23,6 +23,11 @@ const RUNS: usize = 12;
 const CLIPS: usize = 4;
 const ANSWERS: usize = 5;
 
+/// How long after a command began Codex tells of it, at the most (ms): 0.15
+/// seconds, or as it ends where that is sooner (0.180.0), and more on a busy
+/// computer.
+const TOLD_LATE: f64 = 1000.0;
+
 /// What a driver sets on an item for this program alone, and what is never
 /// told to a client: that its agent cut a step's output in the middle or at
 /// the end; when the step ended (ms), where it is told later than that; the
@@ -761,7 +766,8 @@ impl Seen {
             // Of what stands in its own line, which ended with it, and of
             // what ran beside it, the look tells whether something changed
             // since it began, and no more.
-            let since = look.is_some_and(|(look, _)| run.from.is_none_or(|from| look.latest >= from));
+            let late = if facts.agent == "codex" { TOLD_LATE } else { 0.0 };
+            let since = look.is_some_and(|(look, _)| run.from.is_none_or(|from| look.latest >= from - late));
             let then = (run.how == How::Passed && !stale).then(|| {
                 let own = self.writes.iter().find(|write| {
                     // A file that is gone is not among those looked at.
