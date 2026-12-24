@@ -124,4 +124,27 @@ import XCTest
         XCTAssertEqual(opened, "ring")
         XCTAssertNotEqual(stage.host.state, .idle)
     }
+
+    /// So does a row of Notifications, to its tab, and where that was closed
+    /// since to the one its work was left at.
+    func testARowOfNotificationsLeadsThereTooAndItsComputerIsReached() async throws {
+        let stage = try await stage()
+        defer { stage.close() }
+        let news = #"""
+            {"version":1,"unread":0,"revision":1,"notifications":[
+            {"number":2,"kind":"done","title":"Codex finished","at":2,"read":true,"terminal":9,"workspace":"shop"},
+            {"number":1,"kind":"done","title":"Claude Code finished","at":1,"read":true,"terminal":3,"workspace":"orbit"}]}
+            """#
+        let inbox = stage.host.inbox
+        inbox.take(try JSONDecoder().decode(ListNotices.self, from: Data(news.utf8)), asked: inbox.ask())
+        stage.show(InboxPage())
+
+        for (row, tab) in [("tab-3", TerminalID(3)), ("tab-9", 1)] {
+            stage.host.disconnect()
+            stage.fleet.panel = nil
+            try await stage.press("inbox-row-" + row)
+            XCTAssertEqual(stage.host.selected, tab, row)
+            XCTAssertNotEqual(stage.host.state, .idle, row)
+        }
+    }
 }
