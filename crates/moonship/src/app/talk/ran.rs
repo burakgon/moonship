@@ -384,9 +384,11 @@ impl Line {
     }
 }
 
-/// Whether a row of the conversation shows the ring of tests that still run.
+/// Whether a row of the conversation shows the ring of tests that still
+/// run, or of an agent on its way awake.
 pub fn turns(row: &Body) -> bool {
     match row {
+        Body::Note { tone, .. } => tone == "waking",
         Body::Ran { sign, .. } => *sign == Sign::Running,
         Body::WhatRan { lines } => lines.iter().any(|line| line.sign == Some(Sign::Running)),
         _ => false,

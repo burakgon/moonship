@@ -1121,7 +1121,7 @@ impl Talk {
             }
             let (rx, ry) = (px - row.x, py - row.y);
             if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
-                return Some(found);
+                return Some(found).filter(|found| !self.off(found));
             }
         }
         None
@@ -1600,6 +1600,7 @@ impl Talk {
                 },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
                 copied,
+                lost: self.lost.is_some(),
             };
             // A plan with notes, or that takes some: their lines on a ground
             // under its words, and their cards in the room between them. One
@@ -1755,13 +1756,17 @@ impl Talk {
                     let _ = writeln!(out, "talk-held {}/{what} {} {} {} {} {name}", row.id, x + px(left), y + px(top), px(wide), px(HELD_BUTTON));
                 }
             }
-            // A note's buttons.
-            if let Body::Note { laid, actions, .. } = &row.body {
+            // A note's sign, by its tone, and its buttons.
+            if let Body::Note { laid, tone, actions } = &row.body {
                 let px = |v: f64| (v * scale).round() as i32;
+                if tone != "plain" {
+                    let _ = writeln!(out, "talk-note-sign {} {x} {} {} {} {tone}", row.id, y + px(2.), px(15.), px(20.));
+                }
                 let mut at = 0.;
                 for (action, name) in actions {
                     let wide = note_button_width(name);
-                    let _ = writeln!(out, "talk-note-button {}/{action} {} {} {} {} {name}", row.id, x + px(at), y + px(laid.height.max(20.) + 16.), px(wide), px(32.));
+                    let off = if self.off(&Hit::Act(Act::Note(row.id.clone(), action.clone()))) { " off" } else { "" };
+                    let _ = writeln!(out, "talk-note-button {}/{action} {} {} {} {} {name}{off}", row.id, x + px(at), y + px(laid.height.max(20.) + 16.), px(wide), px(32.));
                     at += wide + NOTE_GAP;
                 }
             }
@@ -2268,6 +2273,8 @@ struct Near<'s> {
     code: Option<&'s str>,
     over: bool,
     copied: Option<&'s str>,
+    /// The computer cannot be reached.
+    lost: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2498,7 +2505,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let (icon, ink) = match tone.as_str() {
                 "warn" => (Some(Icon::Question), Ink::Amber),
                 "bad" => (Some(Icon::Warn), Ink::Red),
-                _ => (None, Ink::Secondary),
+                quiet => (super::asleep::sign(quiet, spin), Ink::Secondary),
             };
             let left = if icon.is_some() { px(24.) } else { 0 };
             if let Some(icon) = icon {
@@ -2521,7 +2528,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let bw = note_button_width(name);
                 let b = Rect { x: x + px(at), y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
                 let lit = hovered.is_some_and(|h| matches!(h, Act::Note(item, action) if *item == row.id && action == id));
-                crate::app::look::button(p, b, name, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(lit), t);
+                crate::app::look::button(p, b, name, None, crate::app::look::Kind::Plain, super::asleep::button(id, near.lost, lit), t);
                 at += bw + NOTE_GAP;
             }
         }
@@ -2883,7 +2890,7 @@ mod tests {
                 let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
                 let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale, window, line: false };
                 let mut marks = Vec::new();
-                let near = Near { lit: false, act: None, code: None, over: false, copied: None };
+                let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false };
                 paint_row(&row, 0, &mut Paint { marks: &mut marks, scale }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
                 let ends: Vec<(i32, i32)> = marks.iter().filter_map(|m| if let Mark::Rect { y, height, color: [_, _, _, 0x24], .. } = m { Some((*y, y + i32::from(*height))) } else { None }).collect();
                 assert!(ends.len() == 9 && ends.windows(2).all(|two| two[0].1 == two[1].0), "{points} at {window}: {ends:?}");
@@ -2910,7 +2917,7 @@ mod tests {
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
             let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
             let mut marks = Vec::new();
-            let near = Near { lit: false, act: None, code: None, over: false, copied: None };
+            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false };
             let fold = row(width, Body::Fold { label: "Worked for 1 m 12 s · 2 steps".into(), open: false, warn: false });
             paint_row(&fold, 0, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
             let arrows: Vec<i32> = marks.iter().filter_map(|m| if let Mark::Icon { x, side, .. } = m { Some(x + i32::from(*side)) } else { None }).collect();

@@ -216,6 +216,9 @@ impl Talk {
         if let Some(why) = self.not_now("model") {
             return Some(why);
         }
+        if let Some(asleep) = self.sleeps() {
+            return Some(asleep.to_owned());
+        }
         if self.helper() {
             return Some("A Helper keeps the model it was opened with".to_owned());
         }
@@ -1923,7 +1926,7 @@ impl Talk {
         self.dock_hits.iter().find(|(p, _)| p == press).map_or(self.dock.card, |(_, r)| *r)
     }
 
-    fn dock_press(&mut self, press: Press) {
+    pub(super) fn dock_press(&mut self, press: Press) {
         match press {
             Press::Field => {}
             // What fills the conversation, where the agent tells it (0.30).
@@ -1932,8 +1935,8 @@ impl Talk {
             Press::Plus if self.dock.folded => self.offer_folded(),
             Press::Plus => self.choose_files(),
             // One that changes in its Terminal shows the Terminal; a Helper's
-            // never changes.
-            Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() && self.not_now("model").is_none() => {
+            // never changes, nor does that of an agent asleep.
+            Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() && self.not_now("model").is_none() && self.sleeps().is_none() => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
             Press::Model if self.model_locked() => {}

@@ -7,6 +7,7 @@
 pub(crate) mod access;
 mod answers;
 mod asking;
+mod asleep;
 pub(crate) mod chips;
 mod closing;
 pub(crate) mod composer;
@@ -709,7 +710,7 @@ impl Talks {
                             // Why the model cannot change here (write); else the
                             // chip's dot in words, where the plan runs low (profiles).
                             (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
-                            (Some(composer::Press::Access | composer::Press::Mode), _) => talk.not_now("mode"),
+                            (Some(composer::Press::Access | composer::Press::Mode), _) => talk.not_now("mode").or_else(|| talk.sleeps().map(str::to_owned)),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::More))) => Some("More: find, fork, continue elsewhere, the steps shown and the agent's panels".to_owned()),

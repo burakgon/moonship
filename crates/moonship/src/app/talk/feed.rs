@@ -1449,7 +1449,7 @@ impl<'a> Builder<'a> {
                 let act = actions.first().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
                 // Once the plan is back, a record in the quiet ink: a plan
                 // that ran out was no failure to warn of.
-                let tone = if plan_note(item) { "plain" } else { item.str("tone") };
+                let tone = if plan_note(item) { "plain" } else { super::asleep::tone(item) };
                 self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: tone.to_owned(), actions }, act);
                 self.laid_by(Lay::Note(room));
             }
