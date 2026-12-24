@@ -418,3 +418,39 @@ fn a_press_that_leads_to_a_window_that_closes_is_done_in_the_main_one() {
     until(|| in_front(&mut app) == Some(1) && app.row("local.Search").is_some_and(|row| row.front));
     assert_eq!(numbers(&mut app), [1]);
 }
+
+/// The folders to choose a project from are over all of a window. What is
+/// brought to it from another window, and what a press on a notification
+/// leads to, is in front of them, and the next key is its.
+#[test]
+fn the_folders_to_choose_from_give_way_to_what_is_brought_to_the_window() {
+    let host = Client::new();
+    let asks = agent(&host, "Orbit", ASKS);
+    let mut app = main_window(&host, &asks);
+    app.ask("notify-auth granted");
+    let browses = |app: &mut App| {
+        app.ask("browse-folders");
+        see(app, "\npicker card ");
+    };
+    let has_the_keys = |app: &mut App, words: &str| {
+        until(|| !app.scene().contains("\npicker card ") && app.scene().contains(&format!("\npane {asks} ")));
+        app.ask(&format!("commit {words}"));
+        until(|| host.ok(&["read", &asks]).contains(words));
+    };
+    // Its one project is in a window of its own: the main one has nothing.
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(1));
+    until(|| !app.scene().contains("\npane "));
+    browses(&mut app);
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| app.ask("command 346"));
+    until(|| numbers(&mut app) == [1]);
+    has_the_keys(&mut app, "brought");
+
+    browses(&mut app);
+    keys_to(&mut app, None);
+    host.ok(&["write", &asks, "\r"]);
+    until(|| rung(&mut app).1.contains(&format!("{asks}*")));
+    app.ask(&format!("notify-click {asks}"));
+    has_the_keys(&mut app, "pressed");
+}

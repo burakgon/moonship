@@ -3256,6 +3256,7 @@ impl Viewer {
     /// whatever was in front, as with a command that goes to a Terminal.
     fn clear_front(&mut self, view: View) {
         self.put_away_cards(view);
+        self.starting.put_folders_away();
         self.finding = None;
         self.agent_picker = None;
         self.agents_card = None;

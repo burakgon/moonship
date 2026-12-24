@@ -148,6 +148,14 @@ impl Starting {
         self.folders.is_some()
     }
 
+    /// Puts them away with none chosen. The system's own panel is no part of
+    /// the window: what is chosen there still comes.
+    pub(super) fn put_folders_away(&mut self) {
+        if self.folders.take().is_some() {
+            self.wanted = None;
+        }
+    }
+
     pub(super) fn card(&self) -> Option<&NewWorkspace> {
         self.card.as_ref()
     }
@@ -695,10 +703,7 @@ impl Viewer {
             self.copy_told(view, event);
             match outcome {
                 folders::Outcome::Stay => {}
-                folders::Outcome::Close => {
-                    self.starting.folders = None;
-                    self.starting.wanted = None;
-                }
+                folders::Outcome::Close => self.starting.put_folders_away(),
                 folders::Outcome::Chosen(path) => self.folder_chosen(view, Some(path)),
             }
             return true;
