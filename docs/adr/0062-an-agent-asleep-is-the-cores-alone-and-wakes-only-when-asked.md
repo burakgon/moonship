@@ -26,6 +26,7 @@ A person can therefore **put an agent to sleep**:
 
 - Measured on Linux with the agents' own programs: they were gone 0.01 to 0.6 seconds after their Terminal was hung up, and took a key again 0.13 to 0.3 seconds after they were started. At rest Codex held 109 MiB, Pi 169, Claude Code 186, Antigravity 234 to 245.
 - What an agent brings back by itself differs. Codex and Pi come back with their model and effort. Claude Code keeps an effort for each model and not for each conversation, and Antigravity keeps neither model, effort nor mode: these are read before its program ends and given to it again as words.
+- Whether an agent works is what its Status says (ADR-0004). One that tells none, as an old version or one behind a wrapper, is offered it all the same, and its screen is looked at as it is put to sleep: where an answer runs there, or anything is still drawn, it stays awake and is said to work. No Status is made of that.
 - A command that Codex left running lives in the server its conversations share and would outlive its Terminal, so that server is asked to end it.
 - An agent has to tell how its conversation is opened again. OpenCode does not, as of its version 2.6.7, and is not offered it.
 - A loop that sets its own pace ends, and tasks at set times miss those the agent slept through. Variables set by hand in its shell are gone, as after a restart, but for the ones that say where the agent keeps its own.
