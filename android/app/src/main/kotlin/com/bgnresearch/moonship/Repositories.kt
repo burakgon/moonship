@@ -431,9 +431,14 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     }
 
     private fun go(on: ProjectRepository, saying: Say?) {
-        turn(on.id)
-        bring = Bring(on.id)
+        goTo(on.id)
         tell(saying)
+    }
+
+    /** One is chosen by itself: it comes into sight. */
+    private fun goTo(id: String) {
+        turn(id)
+        bring = Bring(id)
     }
 
     private fun tell(words: Say?) {
@@ -486,9 +491,16 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     /** A step for several can begin. */
     val ready: Boolean get() = round == null && desk.ready && desk.book(chosen).step == null
 
-    /** Opens the field for the message of such a step. */
+    /** Opens the field for the message of such a step. An amend that is open in one of them, or in sight, comes first: a commit would take the place of
+     * what it is for. That one is chosen then, and says so. */
     fun write(step: Together) {
         if (!ready || !takesPress) return
+        val amends = (listOf(chosen) + step.ids).firstOrNull { desk.book(it).field == ChangesBook.Writing.Amend }
+        if (amends != null) {
+            goTo(amends)
+            said = RepositoryWords.of(name(amends), Say.of(R.string.repository_amend_first))
+            return
+        }
         said = null
         message.choose()
         writing = step.ids
@@ -587,7 +599,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     /** Says how far it got. The one that refused is chosen. */
     private fun end(went: List<String>, stop: Stop?, pushed: Boolean) {
-        if (stop != null) turn(stop.id)
+        if (stop != null) goTo(stop.id)
         val first = if (went.isEmpty()) null else RepositoryWords.done(pushed, went)
         val last = stop?.let { RepositoryWords.of(name(it.id), it.why) }
         tell(if (first != null && last != null) Say.all(first, " ", last) else first ?: last)

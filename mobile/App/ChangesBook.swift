@@ -510,8 +510,10 @@ final class ChangesBook {
         }
     }
 
-    /// The field takes the main action's place, and the keyboard.
+    /// The field takes the main action's place, and the keyboard. That of one
+    /// message to several is put away for it.
     func begin(_ what: Writing) {
+        several?.stopWriting()
         writing = what
         focusRequests += 1
     }
@@ -571,8 +573,12 @@ final class ChangesBook {
         )
     }
 
-    /// Puts the field away; what was written in it stays for the next time.
-    func stopWriting() { writing = nil }
+    /// Puts the field away; what was written in it stays for the next time,
+    /// and what was said over it goes with it.
+    func stopWriting() {
+        writing = nil
+        several?.forgetSaid()
+    }
 
     /// Commits the files that are ticked, as they are ticked.
     func commit() {
@@ -722,6 +728,18 @@ final class ChangesBook {
 
     // MARK: Push and pull request
 
+    /// What is asked before a step in this one, with its name. The yes to it
+    /// is a press on that name: it chooses this one, as a tick in it does.
+    private func asked(
+        _ title: String, _ message: String, _ button: String, destructive: Bool = true,
+        yes: @escaping @MainActor () -> Void
+    ) -> ChangesQuestion {
+        ChangesQuestion(title: named(title), message: message, button: button, destructive: destructive) { [self] in
+            several?.turn(to: key)
+            yes()
+        }
+    }
+
     /// Goes at once; asks first only where hooks run there.
     func push() {
         run(.pushing) { [self] item, host in
@@ -733,9 +751,9 @@ final class ChangesBook {
             }
             var message = String(localized: "Hooks run on \(computer) before it goes to \(preview.destination).")
             if preview.signed { message += " " + String(localized: "The commits are signed there.") }
-            question = ChangesQuestion(
-                title: named(String(localized: "Push \(preview.branch) to \(preview.remote)?")), message: message,
-                button: String(localized: "Push")
+            question = asked(
+                String(localized: "Push \(preview.branch) to \(preview.remote)?"), message,
+                String(localized: "Push"), destructive: false
             ) { [self] in
                 run(.pushing) { item, host in
                     guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
@@ -859,7 +877,7 @@ final class ChangesBook {
         func question(_ title: String, _ message: String, _ button: String, _ words: [String], destructive: Bool = true)
             -> ChangesQuestion
         {
-            ChangesQuestion(title: named(title), message: message, button: button, destructive: destructive) { [self] in
+            asked(title, message, button, destructive: destructive) { [self] in
                 run(working) { [self] _, host in
                     // What changed while it was asked is asked again, as it is now.
                     if await finish(words, on: host) == .moved { again = onward }
@@ -940,10 +958,12 @@ final class ChangesBook {
         }
     }
 
-    /// Undo of a discard: its files come back from Git's stash.
+    /// Undo of a discard: its files come back from Git's stash. That is done
+    /// in this one, and chooses it.
     func undoDiscard() {
         guard let stash else { return }
         let said = result
+        several?.turn(to: key)
         run(.bringingBack) { [self] _, host in
             guard await !bringBack(stash, on: host) else { return }
             // They are in the stash still, and Undo is asked again.
@@ -992,11 +1012,11 @@ final class ChangesBook {
         guard ready, step == nil || step == .settling, !settling.contains(where: { $0.path == path }) else { return }
         if !sure, how == "undo", ship?.paused?.conflicts.contains(path) == true {
             let name = ReviewSource.visible((path as NSString).lastPathComponent)
-            question = ChangesQuestion(
-                title: named(String(localized: "Undo the resolution of “\(name)”?")),
-                message: String(
+            question = asked(
+                String(localized: "Undo the resolution of “\(name)”?"),
+                String(
                     localized: "Git’s markers come back, and what was written in it to resolve the conflict is lost."),
-                button: String(localized: "Undo Resolution"), destructive: true
+                String(localized: "Undo Resolution")
             ) { [self] in settle(path, how, sure: true) }
             return
         }

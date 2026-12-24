@@ -50,6 +50,8 @@
     <string name="repository_commits_unpushed">Unpushed commits</string>
     <!-- What is done in several, one after another. -->
     <string name="repository_own_words">Left empty, each gets a message of its own.</string>
+    <!-- Behind the name of one whose last commit is being amended, where a commit in several was asked for. -->
+    <string name="repository_amend_first">Finish or cancel the amend first.</string>
     <string name="repository_push">Push %1$s</string>
     <string name="repository_push_ask">Push %1$s?</string>
     <string name="repository_hooks">Hooks run on %1$s before anything goes to a remote.</string>
@@ -84,8 +86,6 @@
     <string name="delete_whose_s">%1$s’</string>
     <string name="delete_all_go">The folders and branches of %1$s go.</string>
     <string name="delete_folders_of_go">The folders of %1$s go.</string>
-    <!-- What becomes of the branches follows: one of the next lines, or two with a semicolon between them. -->
-    <string name="delete_folders_go">Their folders go. %1$s.</string>
     <!-- Where the folders of the others were gone before: what becomes of the only one that is there, and that nothing is deleted of those. The second of a
          kind is for a name that ends in s. -->
     <string name="delete_both_of_go">The folder and the branch of %1$s go.</string>
@@ -94,6 +94,8 @@
     <string name="delete_gone">%1$s’s folder is gone already: nothing of it is deleted.</string>
     <string name="delete_gone_s">%1$s’ folder is gone already: nothing of it is deleted.</string>
     <string name="delete_gone_all">The folders of %1$s are gone already: nothing of them is deleted.</string>
+    <!-- What becomes of the branches follows: one of the next lines, or two with a semicolon between them. -->
+    <string name="delete_folders_go">Their folders go. %1$s.</string>
     <string name="delete_one_goes">%1$s branch %2$s goes too</string>
     <!-- The first is the branch, the second is "in web and server". -->
     <string name="delete_branch_goes">The branch %1$s goes too %2$s</string>

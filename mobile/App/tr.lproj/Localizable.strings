@@ -1483,6 +1483,7 @@
 "%lld more files on GitHub" = "GitHub’da %lld dosya daha";
 "Older commits on GitHub" = "Eski commit’ler GitHub’da";
 "The last commit is another one now: the amend was closed." = "Son commit artık başka bir commit: düzeltme kapatıldı.";
+"Finish or cancel the amend first." = "Önce son commit’i düzeltmeyi bitirin ya da vazgeçin.";
 "The push did not go." = "Gönderilemedi.";
 "in %@" = "%@ içinde";
 "That line is no longer in the diff. Press the line you mean now." = "O satır artık farkta yok. Şimdi hangi satırsa ona basın.";

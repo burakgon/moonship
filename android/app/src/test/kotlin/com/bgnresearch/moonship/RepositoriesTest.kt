@@ -363,6 +363,62 @@ class RepositoriesTest {
         assertEquals("" to null, several.message.text to several.field)
     }
 
+    /** A commit would take the place of the one that is amended: nothing goes anywhere, that repository is chosen, and its field says why. */
+    @Test fun anAmendThatIsOpenComesBeforeACommitInAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to true, "api.rs" to false) }) {
+        open()
+        val server = changes("server")
+        server.begin(Writing.Amend)
+        several.write(checkNotNull(several.together(push = false)))
+        assertEquals(null to "server", several.field to chosen)
+        assertEquals(server.id, several.bring?.id)
+        assertEquals("server: Finish or cancel the amend first." to "server: Önce son commit’i düzeltmeyi bitirin ya da vazgeçin.", says(several.said))
+        assertEquals(Writing.Amend, server.field)
+        // What was said over the field goes with it.
+        server.stopWriting()
+        assertNull(several.said)
+        commitAll("Both")
+        assertEquals(listOf("commit web: Both", "commit server: Both"), did)
+    }
+
+    /** There is one field at the foot: that of a step in one alone takes the place of the one for all, whose words wait. */
+    @Test fun theFieldOfOneTakesThePlaceOfTheOneForAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to true) }) {
+        open()
+        several.write(checkNotNull(several.together(push = false)))
+        several.message.type("Both")
+        val web = changes("web")
+        web.begin(Writing.Amend)
+        assertEquals(null to Writing.Amend, several.field to web.field)
+        web.stopWriting()
+        several.write(checkNotNull(several.together(push = false)))
+        assertEquals("Both" to listOf("web", "server"), several.message.text to several.field?.names)
+    }
+
+    /** What is done in one chooses it, as a tick does: the yes to a question that has its name, and Undo of what was thrown away there. */
+    @Test fun whatIsDoneInOneChoosesIt() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        answers["discard"] = {
+            if (it.size == 2) """{"version":1,"key":"$KEY","paths":["db.rs"]}""" else """{"version":1,"kept":"$KEY","stash":"stash@{0}","message":"Discarded 1 file."}"""
+        }
+        answers["restore"] = { """{"version":1,"message":"Brought 1 file back."}""" }
+        open()
+        // It is asked in server while its person went on in web.
+        val server = changes("server")
+        server.take(Onward.Discard, listOf("db.rs"))
+        until { server.question != null && server.step == null }
+        val asks = checkNotNull(server.question)
+        server.question = null
+        assertEquals("web", chosen)
+        asks.yes()
+        assertEquals("server", chosen)
+        until { server.step == null }
+        several.turn(id("web"))
+        val (name, other) = several.undos.single()
+        assertEquals("server" to server, name to other)
+        other.undoDiscard()
+        assertEquals("server", chosen)
+        until { server.step == null }
+        assertEquals(Say.theirs("Brought 1 file back.") to null, server.result to server.stash)
+    }
+
     /** One that cannot be read is not left out without a word: it goes no further than there, and the message waits. */
     @Test fun oneThatCannotBeReadStopsACommitInAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
         val answer = checkNotNull(answers["ship"])

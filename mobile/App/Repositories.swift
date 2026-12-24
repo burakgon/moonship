@@ -428,9 +428,14 @@ final class Repositories {
     }
 
     private func go(on one: ProjectRepository, saying words: String?) {
-        turn(to: one.id.key)
-        bring = Bring(one.id.key)
+        go(to: one.id.key)
         tell(words)
+    }
+
+    /// One is chosen by itself: it comes into sight.
+    private func go(to key: Data) {
+        turn(to: key)
+        bring = Bring(key)
     }
 
     private func tell(_ words: String?) { (said, tells) = (words, page == nil) }
@@ -505,9 +510,16 @@ final class Repositories {
     /// A step for several can begin.
     var ready: Bool { round == nil && host?.canInteract == true && book(chosen)?.step == nil }
 
-    /// Opens the field for the message of such a step.
+    /// Opens the field for the message of such a step. An amend that is open in
+    /// one of them, or in sight, comes first: a commit would take the place of
+    /// what it is for. That one is chosen then, and says so.
     func write(_ step: Together) {
         guard ready, takesPress else { return }
+        if let amends = ([chosen] + step.keys).first(where: { book($0)?.field == .amend }) {
+            go(to: amends)
+            said = RepositoryWords.of(name(of: amends), String(localized: "Finish or cancel the amend first."))
+            return
+        }
         said = nil
         writing = step.keys
         keyboard = true
@@ -614,7 +626,7 @@ final class Repositories {
 
     /// Says how far it got. The one that refused is chosen.
     private func end(_ went: [String], _ done: RepositoryWords.Done, _ stop: Stop?) {
-        if let stop { turn(to: stop.key) }
+        if let stop { go(to: stop.key) }
         let first = went.isEmpty ? [] : [RepositoryWords.done(done, went)]
         let last = stop.map { [RepositoryWords.of(name(of: $0.key), ChatWords.sentences($0.why))] } ?? []
         tell((first + last).joined(separator: " ").nilIfEmpty)

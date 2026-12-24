@@ -402,8 +402,9 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         }
     }
 
-    /** The field takes the main action's place, and the keyboard. */
+    /** The field takes the main action's place, and the keyboard. That of one message to several is put away for it. */
     fun begin(what: Writing) {
+        several?.stopWriting()
         (if (what == Writing.Commit) message else amended).choose()
         writing = what
         asksKeyboard++
@@ -442,9 +443,10 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         return true
     }
 
-    /** Puts the field away; what was written in it stays for the next time. */
+    /** Puts the field away; what was written in it stays for the next time, and what was said over it goes with it. */
     fun stopWriting() {
         writing = null
+        several?.forgetSaid()
     }
 
     /** Commits the files that are ticked, as they are ticked. */
@@ -566,12 +568,18 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
 
     // Push and pull request.
 
+    /** What is asked before a step in this one, with its name. The yes to it is a press on that name: it chooses this one, as a tick in it does. */
+    private fun asked(title: Say, lines: List<Say>, button: Say, danger: Boolean = false, yes: () -> Unit) = ChangesQuestion(title.within(name), lines, button, danger) {
+        several?.turn(id)
+        yes()
+    }
+
     /** Goes at once; asks first only where hooks run there. With [open] the pull request's form comes after it. */
     fun push(open: Boolean = false) {
         run(Step.Pushing) { item ->
             val preview = api.pushPreview(item.id)
             if (!preview.hooks) return@run send(preview, open)
-            question = ChangesQuestion(Say.of(R.string.changes_push_ask, visibleText(Conflict.plain(preview.branch)), visibleText(preview.remote)).within(name),
+            question = asked(Say.of(R.string.changes_push_ask, visibleText(Conflict.plain(preview.branch)), visibleText(preview.remote)),
                 listOfNotNull(Say.of(R.string.changes_push_hooks, desk.computer, visibleText(preview.destination)), Say.of(R.string.changes_push_signed).takeIf { preview.signed }),
                 Say.of(R.string.changes_push_yes)) { run(Step.Pushing) { send(preview, open) } }
         }
@@ -673,7 +681,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** What is asked before the step, by its preview; none where it goes at once. */
     private fun asking(onward: Onward, preview: GitPreview, paths: List<String>): ChangesQuestion? {
         val operation = preview.json.optString("operation", "merge")
-        fun ask(title: Say, lines: List<Say>, button: Say, danger: Boolean = true, vararg more: String) = ChangesQuestion(title.within(name), lines, button, danger) {
+        fun ask(title: Say, lines: List<Say>, button: Say, danger: Boolean = true, vararg more: String) = asked(title, lines, button, danger) {
             run(working(onward)) {
                 val ending = if (onward == Onward.Discard) finish("discard") {
                     val kept = api.discard(preview, paths)
@@ -732,10 +740,11 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         refresh(github = verb in REACHES)
     }
 
-    /** Undo of a discard: its files come back from Git's stash. */
+    /** Undo of a discard: its files come back from Git's stash. That is done in this one, and chooses it. */
     fun undoDiscard() {
         val kept = stash ?: return
         val said = result
+        several?.turn(id)
         run(Step.BringingBack) { item ->
             if (bringBack(item, kept)) return@run
             // They are in the stash still, and Undo is asked again.
@@ -768,7 +777,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     fun settle(path: String, how: String, sure: Boolean = false) {
         if (!ready || step != null && step != Step.Settling || settling.any { it.first == path }) return
         if (!sure && how == "undo" && ship?.paused?.conflicts?.contains(path) == true) {
-            question = ChangesQuestion(Say.of(R.string.changes_undo_ask, visibleText(path.substringAfterLast('/'))).within(name),
+            question = asked(Say.of(R.string.changes_undo_ask, visibleText(path.substringAfterLast('/'))),
                 listOf(Say.of(R.string.changes_undo_line)), Say.of(R.string.changes_undo_yes), danger = true) { settle(path, how, sure = true) }
             return
         }

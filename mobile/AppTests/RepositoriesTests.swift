@@ -415,6 +415,77 @@ import Testing
         #expect(several.message.text.isEmpty && several.field == nil)
     }
 
+    /// A commit would take the place of the one that is amended: nothing goes
+    /// anywhere, that repository is chosen, and its field says why.
+    @Test func anAmendThatIsOpenComesBeforeACommitInAll() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        there.repositories[1].files = [("db.rs", true), ("api.rs", false)]
+        let several = try await there.open()
+        let server = there.book("server")
+        server.begin(.amend)
+        several.write(try #require(several.together(push: false)))
+        #expect(several.field == nil && several.chosen == server.key && server.field == .amend)
+        #expect(several.bring?.key == server.key)
+        let says = either(
+            "server: Finish or cancel the amend first.",
+            "server: Önce son commit’i düzeltmeyi bitirin ya da vazgeçin.")
+        #expect(says.contains(several.said ?? ""))
+        // What was said over the field goes with it.
+        server.stopWriting()
+        #expect(several.said == nil)
+        try await commitAll("Both", there, several)
+        #expect(there.did == ["commit web: Both", "commit server: Both"])
+    }
+
+    /// There is one field at the foot: that of a step in one alone takes the
+    /// place of the one for all, whose words wait.
+    @Test func theFieldOfOneTakesThePlaceOfTheOneForAll() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        there.repositories[1].files = [("db.rs", true)]
+        let several = try await there.open()
+        several.write(try #require(several.together(push: false)))
+        several.message = CommitWords(text: "Both", proposed: "")
+        let web = there.book("web")
+        web.begin(.amend)
+        #expect(several.field == nil && web.field == .amend)
+        web.stopWriting()
+        several.write(try #require(several.together(push: false)))
+        #expect(several.message.text == "Both" && several.field?.names == ["web", "server"])
+    }
+
+    /// What is done in one chooses it, as a tick does: the yes to a question
+    /// that has its name, and Undo of what was thrown away there.
+    @Test func whatIsDoneInOneChoosesIt() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        there.computer.answers["discard"] = {
+            $0.count == 2
+                ? #"{"version":1,"key":"\#(ScriptedComputer.key)","paths":["db.rs"]}"#
+                : #"{"version":1,"kept":"\#(ScriptedComputer.key)","message":"Discarded 1 file."}"#
+        }
+        there.computer.answers["restore"] = { _ in #"{"version":1,"message":"Brought 1 file back."}"# }
+        let several = try await there.open()
+        // It is asked in server while its person went on in web.
+        let (web, server) = (there.key("web"), there.book("server"))
+        server.take(.discard)
+        try await there.computer.until { server.question != nil && server.step == nil }
+        let asks = try #require(server.question)
+        server.question = nil
+        #expect(several.chosen == web)
+        asks.yes()
+        #expect(several.chosen == server.key)
+        await server.ended()
+        several.turn(to: web)
+        let other = try #require(several.undos.first)
+        #expect(several.undos.count == 1 && other.name == "server" && other.book === server)
+        other.book.undoDiscard()
+        #expect(several.chosen == server.key)
+        await server.ended()
+        #expect(server.result == "Brought 1 file back." && server.stash == nil)
+    }
+
     /// One that cannot be read is not left out without a word: it goes no
     /// further than there, and the message waits.
     @Test func oneThatCannotBeReadStopsACommitInAll() async throws {
