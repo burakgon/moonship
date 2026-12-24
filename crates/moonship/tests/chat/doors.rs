@@ -273,8 +273,13 @@ fn a_new_conversation_begins_in_the_terminal_with_what_was_said_above_it() {
     let (mut client, first) = Client::reach(&ms, &id);
     assert!(!first.join("\n").contains("You said"), "{first:?}");
     let sent = send(&mut client, "anew");
-    let anew = turn(&mut client, "done");
-    assert!(anew.contains("You said: anew") && !anew.contains("You said: one"), "{anew}");
+    let mut anew = turn(&mut client, "done");
+    if !anew.contains("You said: anew") {
+        // The turn may have ended while the chat read it in: its answer is
+        // told right after it then.
+        anew += &client.until(|l| l.contains("You said: anew")).join("\n");
+    }
+    assert!(!anew.contains("You said: one"), "{anew}");
     assert_eq!(heard(&ms).pop().unwrap(), (new.clone(), "anew".to_owned()));
     // Its first message has nothing before it.
     let (_, answer) = back(&mut client, &sent);

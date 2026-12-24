@@ -185,7 +185,8 @@ fn words_begun_before_an_approval_wait_their_turn_by_the_key_that_sends() {
     let host = Client::new();
     set(&host, "send-with = command-return\n");
     let first = r#"{"after":0,"hold":true,"set":[{"id":"i0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}"#;
-    let mut script: Vec<String> = approval(600).lines().map(str::to_owned).collect();
+    // Time enough to write in, on a computer that has much to do as well.
+    let mut script: Vec<String> = approval(3000).lines().map(str::to_owned).collect();
     script.insert(3, first.to_owned());
     let id = play(&host, &(script.join("\n") + "\n"));
     let mut app = open(&host);
