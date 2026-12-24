@@ -814,7 +814,8 @@ fn without_rule(text: &str, list: &str, rule: &str) -> Result<String, &'static s
 /// The commands and skills Claude Code is given for `folder` by files:
 /// the project's and the person's `commands` (a folder within names it
 /// `folder:name`) and `skills`, each with the line it says of itself and
-/// the hint of what follows it, as `{"commands":[{name,about,hint}]}`.
+/// the hint of what follows it, as `{"commands":[{name,about,hint}]}`. A
+/// skill whose folder has another name goes by that, `also`.
 pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
     if agent != "claude" {
         return Vec::new();
@@ -827,12 +828,16 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
     // The home folder's own are the person's, also where it is a project.
     places.retain(|place| homes.claude.as_ref() != Some(place));
     let mut rows: Vec<J> = Vec::new();
-    let mut add = |name: String, text: &str| {
+    let mut add = |name: String, also: Option<String>, text: &str| {
         if rows.len() >= FILES || rows.iter().any(|r| r.str("name") == Some(&name)) {
             return;
         }
         let (fields, body) = front(text);
-        rows.push(J::obj().with("name", name).with("about", about(&fields, body)).with("hint", field(&fields, "argument-hint").unwrap_or_default()));
+        let row = J::obj().with("name", name).with("about", about(&fields, body)).with("hint", field(&fields, "argument-hint").unwrap_or_default());
+        rows.push(match also {
+            Some(also) => row.with("also", also),
+            None => row,
+        });
     };
     let (mut of_project, mut of_own) = (LOOKED_AT, LOOKED_AT);
     for (place, own) in places.iter().map(|place| (place, false)).chain(homes.claude.iter().map(|place| (place, true))) {
@@ -847,7 +852,7 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
             let Ok(rest) = path.strip_prefix(&commands) else { continue };
             let name = rest.with_extension("").components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join(":");
             if let Some(text) = read(&path) {
-                add(format!("/{name}"), &text);
+                add(format!("/{name}"), None, &text);
             }
         }
         let Ok(skills) = std::fs::read_dir(place.join("skills")) else { continue };
@@ -857,9 +862,10 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
         for path in skills {
             let Some(text) = read(&path) else { continue };
             let (fields, _) = front(&text);
-            let name = field(&fields, "name").map(str::to_owned).or_else(|| path.parent()?.file_name()?.to_str().map(str::to_owned)).unwrap_or_default();
+            let of_folder = path.parent().and_then(|dir| dir.file_name()?.to_str()).unwrap_or_default();
+            let name = field(&fields, "name").unwrap_or(of_folder);
             if !name.is_empty() {
-                add(format!("/{name}"), &text);
+                add(format!("/{name}"), (name != of_folder).then(|| format!("/{of_folder}")), &text);
             }
         }
     }
@@ -998,6 +1004,20 @@ mod tests {
         let told: Vec<(String, String)> = commands("claude", &base.display().to_string(), &homes).iter().map(|c| (c.str("name").unwrap().to_owned(), c.str("hint").unwrap().to_owned())).collect();
         let told: Vec<(&str, &str)> = told.iter().map(|(name, hint)| (name.as_str(), hint.as_str())).collect();
         assert_eq!(told, [("/fix", "[issue-number]"), ("/review", "[pr-number] [priority]"), ("/say", "one of 'a' or 'b'"), ("/tag", "add [name] | remove [name]"), ("/test", "[pattern]")]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Claude Code 2.1.357 runs a skill by either.
+    #[test]
+    fn a_skill_goes_by_its_own_name_and_by_its_folders() {
+        let base = lab("skill-names");
+        for (folder, says) in [("resume", "name: cv-writer\n"), ("same", "name: same\n"), ("unnamed", "")] {
+            std::fs::create_dir_all(base.join("own/skills").join(folder)).unwrap();
+            std::fs::write(base.join("own/skills").join(folder).join("SKILL.md"), format!("---\n{says}description: One\n---\nDo it.\n")).unwrap();
+        }
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        let names: Vec<String> = commands("claude", &base.display().to_string(), &homes).iter().map(|c| format!("{} {}", c.str("name").unwrap(), c.str("also").unwrap_or("-"))).collect();
+        assert_eq!(names, ["/cv-writer /resume", "/same -", "/unnamed -"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

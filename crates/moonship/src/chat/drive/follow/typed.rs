@@ -121,7 +121,7 @@ impl Line {
 /// that none of the person's `own` commands and skills goes by: it runs
 /// theirs in place of the one it came with.
 pub(super) fn free(names: &[&'static str], own: &[J]) -> Option<&'static str> {
-    names.iter().copied().find(|name| own.iter().all(|one| one.str("name") != Some(name)))
+    names.iter().copied().find(|name| !own.iter().any(|one| [one.str("name"), one.str("also")].contains(&Some(name))))
 }
 
 /// A command whose sign comes from elsewhere: another conversation is open.
@@ -470,6 +470,8 @@ mod tests {
             assert_eq!(line(Command::resume("a-1", &own(names))).as_deref(), resume, "{names:?}");
             assert_eq!(line(Command::clear(&own(names))).as_deref(), clear, "{names:?}");
         }
+        let skill = [J::obj().with("name", "/cv-writer").with("also", "/resume")];
+        assert_eq!(line(Command::resume("a-1", &skill)).as_deref(), Some("/continue a-1"));
     }
 
     /// What a person typed right before shows only after the command went in:
