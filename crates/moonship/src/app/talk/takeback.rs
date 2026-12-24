@@ -105,7 +105,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     }
     match under {
         Under::Said if editable(conv, item) => {
-            all.push(Action { id: EDIT.into(), icon: Icon::Pencil, words: Some("Edit from Here".into()), tip: "Change this message and go on from it".into() });
+            all.push(Action { id: EDIT.into(), icon: Icon::Pencil, words: Some("Edit from Here".into()), tip: "Edit this message and go on from it".into() });
         }
         Under::Said => {}
         Under::Answer => {

@@ -107,6 +107,18 @@ fn stayed_words(stayed: usize, of: usize) -> String {
     }
 }
 
+/// An item of a menu for `rows`: one row's shows its key, that of several
+/// says how many they are, as in "Archive 2 Rows".
+fn rows_item(menu: &mut Menu, rows: &[(String, Row)], (does, rest, how): (&str, &str, How), key: Option<Command>) {
+    let offer = Offer::List(Action::Put { rows: rows.to_vec(), how });
+    let space = if rest.is_empty() || rest == "…" { "" } else { " " };
+    match key {
+        Some(key) if rows.len() == 1 => menu.keyed(format!("{does}{space}{rest}"), offer, key),
+        None if rows.len() == 1 => menu.add(format!("{does}{space}{rest}"), offer),
+        _ => menu.add(format!("{does} {} Rows{space}{rest}", rows.len()), offer),
+    }
+}
+
 impl Viewer {
     /// The connection to a computer by its name in the list.
     pub(super) fn route_of(&self, computer: &str) -> Option<Connection> {
@@ -211,7 +223,7 @@ impl Viewer {
                 self.put_rows(view, rows, how);
             }
             Command::MuteWorkspace if !rows.is_empty() => {
-                let muted = rows.iter().all(|(computer, row)| self.bar.as_ref().and_then(|bar| bar.muted_of(computer, row)).is_some_and(|(_, muted)| muted));
+                let muted = self.all_muted(&rows);
                 self.put_rows(view, rows, How::Mute(!muted));
             }
             Command::Notifications => self.toggle_bell(view),
@@ -364,13 +376,8 @@ impl Viewer {
         if rows.is_empty() {
             return;
         }
-        let put = |how: How| Offer::List(Action::Put { rows: rows.clone(), how });
         let mut menu = Menu::new();
-        menu.add("Snooze…", put(How::SnoozeMenu));
-        self.sleep_item(&mut menu, &self.agents_in(&rows), rows.len());
-        if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
-            menu.add("Archive", put(How::Archive));
-        }
+        self.rows_items(&mut menu, &rows, true);
         self.offer_at(view, menu, more);
         if let Some(more) = more {
             self.menu_over(more);
@@ -415,18 +422,7 @@ impl Viewer {
             return false;
         };
         let rows = self.rows_for(Some((computer.to_owned(), row.clone())));
-        let many = if rows.len() > 1 { format!(" {} Rows", rows.len()) } else { String::new() };
-        let put = |how: How| Offer::List(Action::Put { rows: rows.clone(), how });
-        // One row's items show their keys; many rows' say how many.
         let one = rows.len() == 1;
-        let item = |menu: &mut Menu, title: &str, offer: Offer, command: Command| {
-            if one {
-                menu.keyed(title, offer, command);
-            } else {
-                let (head, tail) = title.split_once(' ').unwrap_or((title, ""));
-                menu.add(format!("{head}{many} {tail}").trim_end().to_owned(), offer);
-            }
-        };
         // One row put away says why, and until when.
         if one && let Some(mark) = bar.mark_of(computer, &row) {
             use crate::rows::Why;
@@ -444,33 +440,39 @@ impl Viewer {
         if let Some((title, offer)) = first {
             menu.add(title, offer);
         }
-        if self.all_put(&rows, |put| put == Put::Done) {
-            item(menu, "Mark as Not Done", put(How::Back), Command::MarkDone);
-        } else {
-            item(menu, "Mark as Done", put(How::Done), Command::MarkDone);
+        let done = if self.all_put(&rows, |put| put == Put::Done) { ("Mark", "as Not Done", How::Back) } else { ("Mark", "as Done", How::Done) };
+        rows_item(menu, &rows, done, Some(Command::MarkDone));
+        self.rows_items(menu, &rows, !agent || !one);
+        !one
+    }
+
+    /// What is done with `rows` besides Done, in a row's menu and in that of
+    /// the bar of the rows chosen: the same items in the same words. Whether
+    /// an agent sleeps its own row says further down (`sleeps`).
+    fn rows_items(&self, menu: &mut Menu, rows: &[(String, Row)], sleeps: bool) {
+        if self.all_put(rows, |put| matches!(put, Put::Snoozed(_))) {
+            rows_item(menu, rows, ("Bring", "Back Now", How::Back), None);
         }
-        if self.all_put(&rows, |put| matches!(put, Put::Snoozed(_))) {
-            menu.add(format!("Bring{many} Back Now"), put(How::Back));
+        rows_item(menu, rows, ("Snooze", "…", How::SnoozeMenu), Some(Command::Snooze));
+        if rows.iter().any(|(computer, row)| self.bar.as_ref().is_some_and(|bar| bar.muted_of(computer, row).is_some())) {
+            let muted = self.all_muted(rows);
+            menu.add(if muted { "Unmute Notifications" } else { "Mute Notifications" }, Offer::List(Action::Put { rows: rows.to_vec(), how: How::Mute(!muted) }));
         }
-        if one {
-            menu.keyed("Snooze…", put(How::SnoozeMenu), Command::Snooze);
-        } else {
-            menu.add(format!("Snooze{many}…"), put(How::SnoozeMenu));
-        }
-        if let Some((_, muted)) = bar.muted_of(computer, &row) {
-            menu.add(if muted { "Unmute Notifications" } else { "Mute Notifications" }, put(How::Mute(!muted)));
-        }
-        if !agent || !one {
-            self.sleep_item(menu, &self.agents_in(&rows), rows.len());
+        if sleeps {
+            self.sleep_item(menu, &self.agents_in(rows), rows.len());
         }
         if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
-            if self.all_put(&rows, |put| put == Put::Archived) {
-                menu.add(format!("Restore{many}"), put(How::Back));
+            if self.all_put(rows, |put| put == Put::Archived) {
+                rows_item(menu, rows, ("Restore", "", How::Back), None);
             } else {
-                item(menu, "Archive", put(How::Archive), Command::Archive);
+                rows_item(menu, rows, ("Archive", "", How::Archive), Some(Command::Archive));
             }
         }
-        !one
+    }
+
+    /// Whether the notifications of all of them are muted.
+    fn all_muted(&self, rows: &[(String, Row)]) -> bool {
+        rows.iter().all(|(computer, row)| self.bar.as_ref().and_then(|bar| bar.muted_of(computer, row)).is_some_and(|(_, muted)| muted))
     }
 
     fn toggle_bell(&mut self, view: View) {

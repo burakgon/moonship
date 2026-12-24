@@ -500,7 +500,7 @@ fn a_workspace_and_chosen_rows_sleep_at_one_press_and_undo_wakes_them() {
     }
     app.click("button list-chosen-more");
     until(|| !app.menu().is_empty());
-    assert_eq!(app.menu(), ["Snooze…", "Put 2 Rows to Sleep"]);
+    assert_eq!(app.menu(), ["Snooze 2 Rows…", "Mute Notifications", "Put 2 Rows to Sleep"]);
     app.choose("Put 2 Rows to Sleep");
     until(|| toasts(&mut app) == ["2 agents are asleep. | Undo"]);
     assert!(super::list::chosen(&mut app).is_none(), "{}", app.scene());

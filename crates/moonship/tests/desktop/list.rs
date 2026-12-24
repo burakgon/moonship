@@ -857,17 +857,17 @@ fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
     let menu = app.menu_of("workspace local.Draw");
     assert!(["Rename…", "Move Up", "Mark as Done", "Delete…"].iter().all(|item| menu.iter().any(|known| known == item)), "{menu:?}");
     send_key(&mut app, 0x35, 0);
-    // Its "…": Snooze… and, both being workspaces, Archive; over the bar,
-    // from the "…"'s left edge.
+    // Its "…" has the same besides Done, which is a button of the bar; over
+    // the bar, from the "…"'s left edge.
     both(&mut app);
     app.click("button list-chosen-more");
-    until(|| app.menu() == ["Snooze…", "Archive"]);
+    until(|| app.menu() == ["Snooze 2 Rows…", "Mute Notifications", "Archive 2 Rows"]);
     until(|| app.scene().lines().any(|line| line.starts_with("menu-from ") && line.ends_with(" lit")));
     let scene = app.scene();
     let (bar, more, menu) = (rect_of(&scene, "button list-chosen "), rect_of(&scene, "button list-chosen-more "), rect_of(&scene, "menu shown "));
     assert!(menu[0] == more[0] && menu[1] + menu[3] <= bar[1], "{menu:?} over {bar:?}: {scene}");
-    // Snooze… offers the times to snooze them until; Esc puts it away.
-    app.choose("Snooze…");
+    // Snooze offers the times to snooze them until; Esc puts it away.
+    app.choose("Snooze 2 Rows…");
     until(|| app.menu().last().is_some_and(|item| item == "Until a Time…"));
     see(&mut app, "\nmenu shown ");
     send_key(&mut app, 0x35, 0);
@@ -879,8 +879,8 @@ fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
         both(&mut app);
     }
     app.click("button list-chosen-more");
-    until(|| app.menu() == ["Snooze…", "Archive"]);
-    app.choose("Archive");
+    until(|| app.menu() == ["Snooze 2 Rows…", "Mute Notifications", "Archive 2 Rows"]);
+    app.choose("Archive 2 Rows");
     until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains(" Archived ") && line.ends_with(" | Undo")));
     until(|| {
         let rows = rows(&mut app);
@@ -905,8 +905,8 @@ fn a_row_refused_leaves_the_others_chosen_with_it_to_be_snoozed() {
         until(|| chosen(&mut app).as_deref() == Some(all));
     }
     app.click("button list-chosen-more");
-    until(|| app.menu() == ["Snooze…", "Archive"]);
-    app.choose("Snooze…");
+    until(|| app.menu() == ["Snooze 2 Rows…", "Mute Notifications", "Archive 2 Rows"]);
+    app.choose("Snooze 2 Rows…");
     until(|| app.menu().first().is_some_and(|item| item.starts_with("In 1 Hour")));
     let list = host.ok(&["projects", "list"]);
     let search = list.split(r#"{"id":""#).find(|one| one.contains(r#""name":"Search""#)).unwrap().split('"').next().unwrap();
