@@ -499,6 +499,7 @@ impl Viewer {
 
     pub(super) fn document_opened(&mut self, view: View, previous: Option<Box<Files>>, line: usize) {
         self.park_review();
+        self.park_pull();
         if let Some(old) = previous {
             self.editors.parked.push_back(old);
         }

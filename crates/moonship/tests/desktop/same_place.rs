@@ -208,6 +208,40 @@ fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_not
     assert!(row(0).contains(" | Checks failed, and the agent was not told | ") && row(0).contains(&format!(" | {untold}")), "{scene}");
 }
 
+/// A file comes in front of the page from Files and from Changes, and the
+/// page is found in its tab again.
+#[test]
+fn a_file_comes_in_front_of_a_pull_request() {
+    let host = Client::new();
+    let (_, mut app) = at_orbit(&host, TOLD);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "new\n").unwrap();
+    let page = |app: &mut App| {
+        app.ask("command 120");
+        see(app, "\npr page ");
+    };
+    let file = |app: &mut App| until(|| {
+        let scene = app.scene();
+        scene.contains("\nfiles-lines ") && !scene.contains("\npr page ")
+    });
+    page(&mut app);
+    // The panel looks again as its window has the keys again.
+    app.ask("focus out");
+    app.ask("focus in");
+    until(|| super::shipping::panel_of(&mut app).iter().any(|line| line.starts_with("file 0 ") && line.contains(" notes.txt")));
+    app.menu_of("ship-file 0");
+    app.choose("Open File");
+    file(&mut app);
+    page(&mut app);
+    app.show_files("file draw.rs");
+    app.click("explorer-file draw.rs");
+    file(&mut app);
+    app.click("pull-tab pull1");
+    until(|| {
+        let scene = app.scene();
+        scene.contains("\npr page ") && !scene.contains("\nfiles-lines ")
+    });
+}
+
 /// What is open, a file alone in front or beside the chat or a diff, gives
 /// way to the page from everywhere and is found in its tab again.
 #[test]
