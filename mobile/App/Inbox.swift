@@ -80,15 +80,6 @@ extension ListNotice {
 
     /// The second it came, by its computer's clock.
     var second: Double { at > 1e11 ? at / 1000 : at }
-
-    /// What it says of a pull request, and of which repository, whose name
-    /// stands before it where the workspace has several ("server: Merged").
-    var pullNews: (repository: String?, said: String) {
-        guard kind == .checks, !byProgram, let colon = title.range(of: ": ", options: .backwards) else {
-            return (nil, title)
-        }
-        return (String(title[..<colon.lowerBound]), String(title[colon.upperBound...]))
-    }
 }
 
 /// What a scheduled task's notification says, in its parts.
@@ -471,13 +462,7 @@ struct InboxComputer {
     /// What was said, under a name: the notification's words, else what it
     /// is titled.
     private func said(_ notice: ListNotice) -> String {
-        notice.body.isEmpty ? title(notice) : words.sentences(notice.body)
-    }
-
-    /// What it is titled, after the name of the repository it is of.
-    private func title(_ notice: ListNotice) -> String {
-        let (repository, said) = notice.pullNews
-        return [repository.map(ReviewSource.visible), words.local(said)].compactMap(\.self).joined(separator: ": ")
+        notice.body.isEmpty ? words.local(notice.title) : words.sentences(notice.body)
     }
 
     /// A tab whose agent waits for nobody now, or that was closed.
@@ -513,44 +498,49 @@ struct InboxComputer {
     private func pull(_ link: String, _ item: InboxNews.Item) -> InboxRow {
         let notice = item.newest
         let number = URL(string: link).flatMap { Int($0.lastPathComponent) }
-        let (repository, news) = notice.pullNews
+        let there = repositories[notice.workspace] ?? [:]
+        // The name of a repository there stands before what is said ("server:
+        // Merged into main."). Any other belongs to the words, as that of
+        // whoever wrote a comment does; the repository is then the one whose
+        // request this is.
+        let named = there.filter { notice.body.hasPrefix("\($0.key): ") }.max { $0.key.count < $1.key.count }
+        let said = String(notice.body.dropFirst(named.map { $0.key.count + 2 } ?? 0))
+        let one = named ?? there.first { notice.page != nil && pulls[$0.value.word]?.page == notice.page }
         // Each repository of several has a note of its own, and so has the
         // only one in a folder without Git.
-        let there = repositories[notice.workspace] ?? [:]
-        let one = if let repository { there[repository] } else { there.count == 1 ? there.values.first : nil }
-        let key = one?.word ?? (repository == nil ? notice.workspace : nil)
+        let key = there.isEmpty ? notice.workspace : one?.value.word
         let note = key.flatMap { pulls[$0] }.flatMap { $0.number == number ? $0 : nil }
-        let merged = news == "Merged"
+        let merged = notice.title == "Merged"
         let waits = !merged && note?.waits == true
-        let asks = news == "A review came" || news.hasPrefix("Comments came")
+        let asks = notice.title == "A review came" || notice.title.hasPrefix("Comments came")
         // Why its agent was not told stands beside what came. A reason that
         // begins with it says it alone.
         let untold = ", and the agent was not told"
-        let why = news.hasSuffix(untold) && !notice.body.isEmpty
-        let says = notice.body.hasPrefix("The agent was not told")
-        let came = says ? String(news.dropLast(untold.count)) : news
-        let told = notice.body.isEmpty ? words.local(news) : said(notice)
+        let why = notice.title.hasSuffix(untold) && !said.isEmpty
+        let says = said.hasPrefix("The agent was not told")
+        let came = says ? String(notice.title.dropLast(untold.count)) : notice.title
+        let told = said.isEmpty ? words.local(notice.title) : words.sentences(said)
         let workspace = workspaces[notice.workspace]
-        let titled = ReviewSource.visible(note?.title ?? "")
-        let called = titled.isEmpty ? workspace?.name ?? notice.about : titled
         // The only one goes without its name.
-        let named = one != nil && there.count == 1 ? nil : repository.map(ReviewSource.visible)
-        let name = [named, number.map { "#\($0)" }, called].compactMap(\.self).filter { !$0.isEmpty }
+        let several = there.count > 1 ? one : nil
+        let title = ReviewSource.visible(note?.title ?? "")
+        let called = title.isEmpty ? workspace?.name ?? notice.about : title
+        let name = [several.map { ReviewSource.visible($0.key) }, number.map { "#\($0)" }, called]
+            .compactMap(\.self).filter { !$0.isEmpty }
         let project = workspace?.project ?? ""
         // Of a workspace, or of a repository in it, that is no more: its page
         // of the web is what is left.
-        let gone = workspace == nil || repository != nil && one == nil
+        let gone = workspace == nil || !there.isEmpty && one == nil
         return row(
             item, "\(id)-pull-\(link)", .symbol("arrow.triangle.pull"),
-            name.isEmpty ? title(notice) : name.joined(separator: " "),
+            name.isEmpty ? words.local(notice.title) : name.joined(separator: " "),
             // The project's own folder is called as the project is: that once.
             place: project == called ? "" : project,
             line: why ? "\(words.local(came)) · \(told)" : told,
             merged ? .done : asks ? .question : .failed, past: !merged && !waits, waits: waits,
             gone
                 ? notice.page.map(InboxRow.Goes.page) ?? .gone
-                : .pull(
-                    workspace: notice.workspace, repository: there.count == 1 ? nil : one?.key, page: notice.page))
+                : .pull(workspace: notice.workspace, repository: several?.value.key, page: notice.page))
     }
 
     /// A task's news that left no tab. One an agent made, or that switched
@@ -620,7 +610,7 @@ struct InboxComputer {
         // A banked reset in its last day is gone unless the person uses it.
         let waits = notice.kind == .resets && !item.unread.isEmpty
         return row(
-            item, "\(id)-\(notice.number)", mark, title(notice),
+            item, "\(id)-\(notice.number)", mark, words.local(notice.title),
             place: workspaces[notice.workspace]?.project ?? "", line: line.joined(separator: " · "), sign,
             past: sign == .limit && !waits, waits: waits, goes)
     }

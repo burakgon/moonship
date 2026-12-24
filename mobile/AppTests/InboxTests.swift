@@ -326,23 +326,26 @@ extension Refusal {
 
     /// The only repository in a folder without Git is not named, and its
     /// request has a note by an id of its own.
-    /// Its computer may say the name.
-    @Test(arguments: ["Checks failed", "web: Checks failed"])
+    @Test(arguments: ["lint failed.", "web: lint failed."])
     func theOnlyRepositoryOfAFolderHasItsOwnNote(_ said: String) throws {
         let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", "beside")).utf8))
         let web = list.workspaces[0].repos[0].id
         var mac = try computer(
-            notice(4, "checks", said, #""workspace":"row","link":"https://github.com/acme/web/pull/7""#, at: 1500))
+            notice(
+                4, "checks", "Checks failed",
+                #""body":"\#(said)","workspace":"row","link":"https://github.com/acme/web/pull/7""#, at: 1500))
         mac.workspaces = ["row": ("acme", "acme")]
         mac.repositories = ["row": ["web": web]]
         func row(_ checks: String) throws -> InboxRow {
             mac.pulls = PullNote.list(
-                try told(#"{"pulls":[{"workspace":"\#(web.word)","number":7,"state":"open","checks":"\#(checks)"}]}"#))
+                try told(
+                    #"{"pulls":[{"workspace":"\#(web.word)","number":7,"url":"https://github.com/acme/web/pull/7","state":"open","checks":"\#(checks)"}]}"#
+                ))
             return try #require(mac.rows().first)
         }
         #expect(try row("failing").waits && !row("passing").waits)
         let failing = try row("failing")
-        #expect(failing.title == "#7 acme" && failing.line == "Checks failed")
+        #expect(failing.title == "#7 acme" && failing.line == "lint failed.")
         #expect(
             failing.goes
                 == .pull(workspace: "row", repository: nil, page: URL(string: "https://github.com/acme/web/pull/7")))
@@ -358,17 +361,19 @@ extension Refusal {
         var mac = try computer(
             [
                 notice(
-                    4, "checks", "server: Checks failed",
-                    #""workspace":"\#(row)","link":"https://github.com/acme/server/pull/8""#, at: 1500),
+                    4, "checks", "Checks failed",
+                    #""body":"server: lint failed.","workspace":"\#(row)","link":"https://github.com/acme/server/pull/8""#,
+                    at: 1500),
                 notice(
-                    3, "checks", "web: Merged",
-                    #""workspace":"\#(row)","link":"https://github.com/acme/web/pull/12""#, at: 1400),
+                    3, "checks", "Merged",
+                    #""body":"web: Merged into main.","workspace":"\#(row)","link":"https://github.com/acme/web/pull/12""#,
+                    at: 1400),
             ].joined(separator: ","))
         mac.workspaces = [row: ("web", "Fix")]
         mac.repositories = [row: ["web": web, "server": server]]
         let rows = mac.rows()
         #expect(rows.map(\.title) == ["server #8 Fix", "web #12 Fix"] && rows.map(\.place) == ["web", "web"])
-        #expect(rows.map(\.line) == ["Checks failed", "Merged"])
+        #expect(rows.map(\.line) == ["lint failed.", "Merged into main."])
         #expect(rows.map(\.sign) == [.failed, .done] && rows.map(\.waits) == [false, false])
         #expect(
             rows.map(\.goes) == [
@@ -394,12 +399,55 @@ extension Refusal {
         marking.pulls[computer] = try notes("failing", "passing")
         #expect(marking.pull(of: item, on: computer)?.number == 12)
         // That repository is no more of it, or the workspace is gone: its
-        // page of the web is what is left, by its own name.
+        // page of the web is what is left, and the words as they came.
         let page = InboxRow.Goes.page(try #require(URL(string: "https://github.com/acme/server/pull/8")))
         mac.repositories = [row: ["web": web]]
+        #expect(mac.rows()[0].title == "#8 Fix" && mac.rows()[0].line == "server: lint failed.")
         #expect(mac.rows()[0].goes == page && !mac.rows()[0].waits)
         mac.workspaces = [:]
-        #expect(mac.rows()[0].title == "server #8" && mac.rows()[0].goes == page)
+        #expect(mac.rows()[0].title == "#8" && mac.rows()[0].line == "server: lint failed.")
+        #expect(mac.rows()[0].goes == page)
+    }
+
+    /// Before the words stands a repository's name only where the workspace
+    /// has one of that name: who wrote a comment is named there too.
+    @Test func aNameBeforeTheWordsIsARepositoryOnlyWhereTheWorkspaceHasIt() throws {
+        let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", "beside")).utf8))
+        let item = list.workspaces[1]
+        let (row, web, server) = (item.id.word, item.repos[0].id, item.repos[1].id)
+        let (eight, twelve) = ("https://github.com/acme/server/pull/8", "https://github.com/acme/web/pull/12")
+        func said(_ title: String, _ body: String, several: Bool = true, read: Bool = false) throws -> InboxRow {
+            var mac = try computer(
+                notice(
+                    4, "checks", title, #""body":"\#(body)","workspace":"\#(row)","link":"\#(eight)""#, at: 1500))
+            mac.workspaces = [row: ("web", "Fix")]
+            if several { mac.repositories = [row: ["web": web, "server": server]] }
+            if read {
+                let notes = try told(
+                    #"{"pulls":[{"workspace":"\#(web.word)","number":12,"url":"\#(twelve)"},{"workspace":"\#(server.word)","number":8,"url":"\#(eight)"}]}"#
+                )
+                mac.pulls = PullNote.list(notes)
+            }
+            return try #require(mac.rows().first)
+        }
+        let its = InboxRow.Goes.pull(workspace: row, repository: server.key, page: URL(string: eight))
+        let review = try said("A review came", "server: ada: Is it kept?")
+        #expect(review.title == "server #8 Fix" && review.line == "ada: Is it kept?")
+        #expect(review.sign == .question && review.goes == its)
+        let untold = try said("Checks failed, and the agent was not told", "server: No agent runs there.")
+        #expect(untold.title == "server #8 Fix" && untold.sign == .failed && untold.goes == its)
+        #expect(untold.line == "Checks failed, and the agent was not told · No agent runs there.")
+        // One that names none is of the repository whose request it is;
+        // before that was read, its page of the web is certain.
+        let bare = try said("A review came", "ada: Is it kept?")
+        #expect(bare.title == "#8 Fix" && bare.line == "ada: Is it kept?")
+        #expect(bare.goes == .page(try #require(URL(string: eight))))
+        let known = try said("A review came", "ada: Is it kept?", read: true)
+        #expect(known.title == "server #8 Fix" && known.line == "ada: Is it kept?" && known.goes == its)
+        // With one repository the words are as they came.
+        let alone = try said("Checks failed", "server: lint failed.", several: false)
+        #expect(alone.title == "#8 Fix" && alone.line == "server: lint failed.")
+        #expect(alone.goes == .pull(workspace: row, repository: nil, page: URL(string: eight)))
     }
 
     /// A task an agent made waits for the person's switch, and one that

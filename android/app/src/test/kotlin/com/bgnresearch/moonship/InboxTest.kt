@@ -203,32 +203,54 @@ class InboxTest {
         val (web, server) = item.repositories.map { it.id }
         val (eight, twelve) = listOf("https://github.com/acme/server/pull/8", "https://github.com/acme/web/pull/12")
         val told = news(
-            notice(4, "checks", "server: Checks failed", """"workspace":"${item.id}","link":"$eight"""", at = 1500),
-            notice(3, "checks", "web: Merged", """"workspace":"${item.id}","link":"$twelve"""", at = 1400))
+            notice(4, "checks", "Checks failed", """"body":"server: lint failed.","workspace":"${item.id}","link":"$eight"""", at = 1500),
+            notice(3, "checks", "Merged", """"body":"web: Merged into main.","workspace":"${item.id}","link":"$twelve"""", at = 1400))
         val place = InboxComputer.Place("web", "Fix", repositories = item.repositories.associate { it.name to it.id })
         fun rows(vararg checks: Pair<String, String>, of: InboxComputer.Place? = place) = computer(told, workspaces = if (of == null) emptyMap() else mapOf(item.id to of),
             pulls = checks.associate { (id, checks) -> id to PullNote(if (id == web) 12 else 8, "open", checks, false, of = id) })
         val rows = rows()
         assertEquals(listOf("server #8 Fix", "web #12 Fix") to listOf("web", "web"), rows.map { it.title } to rows.map { it.place })
-        assertEquals(listOf("Checks failed", "Merged"), rows.map { it.line.text })
+        assertEquals(listOf("lint failed.", "Merged into main."), rows.map { it.line.text })
         assertEquals(listOf(Signal.Failed, Signal.Done) to listOf(false, false), rows.map { it.sign } to rows.map { it.waits })
         assertEquals(listOf(Goes.Pull(item.id, 8, eight, server), Goes.Pull(item.id, 12, twelve, web)), rows.map { it.goes })
         // What the other one's checks do says nothing of this one.
         assertTrue(rows(web to "failing", server to "passing")[0].let { !it.waits && it.past })
         assertTrue(rows(web to "passing", server to "failing")[0].waits)
-        // Its workspace is gone, or that repository is no more of it: what is left is its page of the web, by its own name.
-        assertEquals("server #8" to Goes.Page(eight), rows(of = null)[0].let { it.title to it.goes })
-        assertEquals("server #8 Fix" to Goes.Page(eight), rows(of = InboxComputer.Place("web", "Fix", repositories = mapOf("web" to web)))[0].let { it.title to it.goes })
+        // Its workspace is gone, or that repository is no more of it: what is left is its page of the web, and the words as they came.
+        assertEquals(listOf("#8", "server: lint failed.", Goes.Page(eight)), rows(of = null)[0].let { listOf(it.title, it.line.text, it.goes) })
+        assertEquals(listOf("#8 Fix", "server: lint failed.", Goes.Page(eight)),
+            rows(of = InboxComputer.Place("web", "Fix", repositories = mapOf("web" to web)))[0].let { listOf(it.title, it.line.text, it.goes) })
     }
 
-    /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. Its computer may say the name. */
+    /** Before the words stands a repository's name only where the workspace has one of that name: who wrote a comment is named there too. */
+    @Test fun aNameBeforeTheWordsIsARepositoryOnlyWhereTheWorkspaceHasIt() {
+        val (eight, twelve) = listOf("https://github.com/acme/server/pull/8", "https://github.com/acme/web/pull/12")
+        val several = InboxComputer.Place("web", "Fix", repositories = mapOf("web" to "row", "server" to "second"))
+        fun row(title: String, body: String, place: InboxComputer.Place = several, read: Boolean = false) = computer(
+            news(notice(4, "checks", title, """"body":"$body","workspace":"row","link":"$eight"""", at = 1500)), workspaces = mapOf("row" to place),
+            pulls = if (!read) emptyMap() else mapOf("row" to PullNote(12, "open", "none", false, link = twelve),
+                "second" to PullNote(8, "open", "none", false, link = eight))).single()
+        fun InboxRow.says() = listOf(title, line.text, sign, goes)
+        val server = Goes.Pull("row", 8, eight, "second")
+        assertEquals(listOf("server #8 Fix", "ada: Is it kept?", Signal.Waiting, server), row("A review came", "server: ada: Is it kept?").says())
+        assertEquals(listOf("server #8 Fix", "Checks failed, and the agent was not told · No agent runs there.", Signal.Failed, server),
+            row("Checks failed, and the agent was not told", "server: No agent runs there.").says())
+        // One that names none is of the repository whose request it is; before that was read, its page of the web is certain.
+        assertEquals(listOf("#8 Fix", "ada: Is it kept?", Signal.Waiting, Goes.Page(eight)), row("A review came", "ada: Is it kept?").says())
+        assertEquals(listOf("server #8 Fix", "ada: Is it kept?", Signal.Waiting, server), row("A review came", "ada: Is it kept?", read = true).says())
+        // With one repository the words are as they came.
+        assertEquals(listOf("#8 Fix", "server: lint failed.", Signal.Failed, Goes.Pull("row", 8, eight)),
+            row("Checks failed", "server: lint failed.", InboxComputer.Place("web", "Fix")).says())
+    }
+
+    /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. */
     @Test fun theOnlyRepositoryOfAFolderHasItsOwnNote() {
-        for (said in listOf("Checks failed", "web: Checks failed")) {
-            val told = news(notice(4, "checks", said, """"workspace":"row","link":"$pull7"""", at = 1500))
+        for (said in listOf("lint failed.", "web: lint failed.")) {
+            val told = news(notice(4, "checks", "Checks failed", """"body":"$said","workspace":"row","link":"$pull7"""", at = 1500))
             fun row(checks: String) = computer(told, workspaces = mapOf("row" to InboxComputer.Place("acme", "acme", repositories = mapOf("web" to "one"))),
-                pulls = mapOf("one" to PullNote(7, "open", checks, false))).single()
+                pulls = mapOf("one" to PullNote(7, "open", checks, false, link = pull7))).single()
             assertTrue(row("failing").waits && !row("passing").waits)
-            assertEquals(listOf("#7 acme", "Checks failed", Goes.Pull("row", 7, pull7, "one")), row("failing").let { listOf(it.title, it.line.text, it.goes) })
+            assertEquals(listOf("#7 acme", "lint failed.", Goes.Pull("row", 7, pull7, "one")), row("failing").let { listOf(it.title, it.line.text, it.goes) })
         }
     }
 

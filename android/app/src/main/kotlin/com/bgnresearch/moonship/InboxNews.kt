@@ -75,12 +75,6 @@ private val FROM_TERMINAL = Regex("From Terminal [0-9]+")
 /** The second it came, by its computer's clock. */
 internal val Notice.second get() = if (at > 100_000_000_000) at / 1000 else at
 
-/** What a notification says of a pull request, and of which repository, whose name stands before it where the workspace has several ("server: Merged"). */
-internal val Notice.pullNews: Pair<String?, String> get() {
-    val end = if (kind == "checks" && !byProgram) title.lastIndexOf(": ") else -1
-    return if (end < 0) null to title else title.substring(0, end) to title.substring(end + 2)
-}
-
 /** What a scheduled task's notification says, in its parts. */
 internal data class TaskNews(val name: String, val what: What) {
     enum class What(val ending: String) {
@@ -259,11 +253,7 @@ internal class InboxComputer(
 
     private fun since(notice: Notice) = notice.second.takeIf { it > 0 }?.let { it - ahead }
 
-    /** What it is titled, after the name of the repository it is of. */
-    private fun title(notice: Notice): String {
-        val (repository, news) = notice.pullNews
-        return listOfNotNull(repository, words.say(news)).joinToString(": ")
-    }
+    private fun title(notice: Notice) = words.say(notice.title)
 
     /** What was said, under a name, in one line: the notification's words, else what it is titled. */
     private fun said(notice: Notice) = words.sentences(notice.body).summaryLine().ifEmpty { title(notice) }
@@ -303,23 +293,27 @@ internal class InboxComputer(
     private fun pull(link: String, item: InboxNews.Item): InboxRow {
         val notice = item.newest
         val number = link.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').toLongOrNull()
-        val (repository, news) = notice.pullNews
         val workspace = workspaces[notice.workspace]
+        val there = workspace?.repositories.orEmpty()
+        // The name of a repository there stands before what is said ("server: Merged into main."). Any other belongs to the words, as that of whoever wrote
+        // a comment does; the repository is then the one whose request this is.
+        val named = there.entries.filter { notice.body.startsWith(it.key + ": ") }.maxByOrNull { it.key.length }
+        val said = notice.body.drop(named?.let { it.key.length + 2 } ?: 0)
+        val one = named ?: there.entries.firstOrNull { pulls[it.value]?.link == link }
         // Each repository of several has a note of its own, and so has the only one in a folder without Git.
-        val of = if (repository == null) workspace?.repositories?.values?.singleOrNull() ?: notice.workspace else workspace?.repositories?.get(repository)
+        val of = if (there.isEmpty()) notice.workspace else one?.value
         val note = of?.let { pulls[it] }?.takeIf { it.number == number }
-        val merged = news == "Merged"
+        val merged = notice.title == "Merged"
         val waits = !merged && note?.waits == true
-        val asks = news == "A review came" || news.startsWith("Comments came")
+        val asks = notice.title == "A review came" || notice.title.startsWith("Comments came")
         // Why its agent was not told stands beside what came. A reason that begins with that says it alone.
         val untold = ", and the agent was not told"
-        val why = news.endsWith(untold) && notice.body.isNotEmpty()
-        val came = if (notice.body.startsWith("The agent was not told")) news.removeSuffix(untold) else news
-        val told = if (notice.body.isEmpty()) words.say(news) else said(notice)
+        val why = notice.title.endsWith(untold) && said.isNotEmpty()
+        val came = if (said.startsWith("The agent was not told")) notice.title.removeSuffix(untold) else notice.title
+        val told = words.sentences(said).summaryLine().ifEmpty { title(notice) }
         val called = note?.title?.let(::visibleText).orEmpty().ifEmpty { workspace?.name ?: notice.about }
         // The only one goes without its name.
-        val named = repository?.takeIf { workspace?.repositories?.keys != setOf(it) }.orEmpty()
-        val name = listOf(named, number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
+        val name = listOf(one?.key?.takeIf { there.size > 1 }.orEmpty(), number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
         return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
             // The project's own folder is called as the project is: that once.
             workspace?.project?.takeIf { it != called }.orEmpty(),
