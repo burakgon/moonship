@@ -214,6 +214,11 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             #","changes":[{"path":"a","from":"","status":"U","staged":true,"unstaged":false},{"path":"b","from":"","status":"M","staged":true,"unstaged":false}]"#
         )
         #expect(left.conflicts == 1 && left.staged == 1 && left.paused.isEmpty)
+        // Of one without a remote both say where its commits are alone.
+        let reason = #","reason":"Add a Git remote named origin or set the upstream in Terminal.""#
+        let alone = try look(#","remoteless":true"# + reason)
+        #expect(alone.ahead == 0 && alone.problem == "Only on this computer")
+        #expect(try look(reason).problem.isEmpty && look(#","remoteless":true"#).problem.isEmpty)
     }
 
     @Test func twoLooksSawTheSameWhereTheyCountTheSame() {

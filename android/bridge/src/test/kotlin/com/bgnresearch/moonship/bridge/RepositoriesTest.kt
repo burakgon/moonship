@@ -181,6 +181,11 @@ class RepositoriesTest {
         // A conflict that no operation waits for, as one that came back from the stash: Git has it staged, and it cannot be committed.
         val left = look(""","changes":[${file("a", 'U', true)},${file("b", 'M', true)}]""")
         assertEquals(Triple(1, 1, ""), Triple(left.conflicts, left.staged, left.paused))
+        // Of one without a remote both say where its commits are alone.
+        val reason = "Add a Git remote named origin or set the upstream in Terminal."
+        val alone = RepositoryLook.of(asked.copy(ahead = 2, remoteless = true, reason = reason))
+        assertEquals(0 to "Only on this computer", alone.ahead to alone.problem)
+        assertEquals(listOf("", ""), listOf(asked.copy(reason = reason), asked.copy(remoteless = true)).map { RepositoryLook.of(it).problem })
     }
 
     /** What a computer answers about work in several, and the words it was asked with. */

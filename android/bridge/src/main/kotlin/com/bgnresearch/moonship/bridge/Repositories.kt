@@ -133,7 +133,7 @@ data class RepositoryLook(
     val paused: String = "",
     /** Its pull request as the computer saw it last. */
     val pull: PullRequest? = null,
-    /** Why it cannot be read; "" where it can. */
+    /** Why it cannot be read, or what stands in the way; "" where nothing is said. */
     val problem: String = "",
     /** Its own programs, such as its hooks, wait for a person's yes. */
     val waits: Boolean = false,
@@ -147,6 +147,9 @@ data class RepositoryLook(
         (!complete || !other.complete || added == other.added && removed == other.removed)
 
     companion object {
+        /** What a computer says of the next step where there is no remote to go to. */
+        private const val NO_REMOTE = "Add a Git remote named origin or set the upstream in Terminal."
+
         /** The same of a repository that was read whole. Its pull request stays as it was known [before] where this look asked no server, for as long as
          * the branch is the same. */
         fun of(ship: ShipStatus, before: RepositoryLook? = null): RepositoryLook {
@@ -157,7 +160,8 @@ data class RepositoryLook(
                 changes.count { it.staged && it.status != 'U' }, ship.added, ship.removed, ship.linesComplete,
                 if (ship.remoteless) 0 else ship.ahead, ship.behind, ship.paused?.unresolved?.size ?: changes.count { it.status == 'U' },
                 ship.paused?.operation.orEmpty(), ship.pr ?: before?.takeIf { !ship.checked && it.branch == ship.branch }?.pull,
-                waits = ship.programs?.allowed == false,
+                // The one reason that is as true of it once it is read whole.
+                if (ship.remoteless && ship.reason == NO_REMOTE) "Only on this computer" else "", ship.programs?.allowed == false,
             )
         }
 

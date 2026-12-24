@@ -62,7 +62,8 @@ public struct RepositoryLook: Sendable, Equatable {
     public let paused: String
     /// Its pull request as the computer saw it last.
     public let pull: PullNote?
-    /// Why it cannot be read; empty where it can.
+    /// Why it cannot be read, or what stands in the way; empty where nothing
+    /// is said.
     public let problem: String
     /// Its own programs, such as its hooks, wait for a person's yes.
     public let waits: Bool
@@ -100,8 +101,13 @@ public struct RepositoryLook: Sendable, Equatable {
             complete: ship.linesComplete, ahead: ship.remoteless ? 0 : ship.ahead, behind: ship.behind,
             conflicts: ship.paused?.unresolved.count ?? changes.count { $0.status == "U" },
             paused: ship.paused?.operation ?? "", pull: ship.pr.map { PullNote($0, of: id.word) } ?? known,
+            // The one reason that is as true of it once it is read whole.
+            problem: ship.remoteless && ship.reason == Self.noRemote ? "Only on this computer" : "",
             waits: ship.programs?.allowed == false)
     }
+
+    /// What a computer says of the next step where there is no remote to go to.
+    private static let noRemote = "Add a Git remote named origin or set the upstream in Terminal."
 
     /// There is something to commit in it, or Git waits in it.
     public var changed: Bool { files > 0 || !paused.isEmpty }
