@@ -204,8 +204,8 @@ fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_not
     see(&mut app, "\nbell-row 1 ");
     let scene = app.scene();
     let row = |at: usize| scene.lines().find(|line| line.starts_with(&format!("bell-row {at} "))).unwrap();
-    assert!(row(1).contains(" | Checks failed | ") && row(1).ends_with(" · Orbit: CI / test failed."), "{scene}");
-    assert!(row(0).contains(" | Checks failed, and the agent was not told | ") && row(0).contains(&format!(" · {untold}")), "{scene}");
+    assert!(row(1).contains(" | Checks failed | ") && row(1).ends_with(" | Orbit: CI / test failed."), "{scene}");
+    assert!(row(0).contains(" | Checks failed, and the agent was not told | ") && row(0).contains(&format!(" | {untold}")), "{scene}");
 }
 
 /// What is open, a file alone in front or beside the chat or a diff, gives
