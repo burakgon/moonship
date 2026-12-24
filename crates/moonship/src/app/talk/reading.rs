@@ -1119,12 +1119,14 @@ impl Talk {
                 if hover == Some(&Spot::File(path.clone())) {
                     p.fill(Rect { x: r.x - p.px(6.), width: r.width + p.px(12.), ..r }, 6., c.hover);
                 }
-                let counts = format!("+{add} −{del}");
-                let place = right(p, &counts, Style::Note);
-                let added = format!("+{add}");
-                let added_wide = p.px(Style::Note.wide(&added) + 4.);
-                p.text(Rect { width: added_wide, ..place }, &added, Style::Note, Align::Start, c.status[3]);
-                p.text(Rect { x: place.x + added_wide, width: place.width - added_wide, ..place }, &format!("−{del}"), Style::Note, Align::Start, c.status[4]);
+                let counts = super::feed::counted(*add as u64, *del as u64);
+                let place = right(p, &counts.iter().map(|(words, _)| words.as_str()).collect::<Vec<_>>().join(" "), Style::Note);
+                let mut at = place.x;
+                for (words, came) in &counts {
+                    let wide = p.px(Style::Note.wide(words) + 4.);
+                    p.text(Rect { x: at, width: place.x + place.width - at, ..place }, words, Style::Note, Align::Start, c.status[if *came { 3 } else { 4 }]);
+                    at += wide;
+                }
                 let name = path.rsplit('/').next().unwrap_or(path);
                 let x = r.x;
                 let name_wide = p.px(Style::Mono.wide(name) + 8.).min(place.x - x - p.px(8.));

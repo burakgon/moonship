@@ -2529,7 +2529,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let mut at = x + px(11.);
             p.sized(Rect { x: at, width: px(14.), ..r }, Icon::Branch, 14., c.label);
             at += px(14. + 8.);
-            for (words, ink) in [(feed::of_files(*files), c.label), (format!("+{add}"), c.status[3]), (format!("−{del}"), c.status[4])] {
+            let counts = feed::counted(*add, *del).into_iter().map(|(words, came)| (words, c.status[if came { 3 } else { 4 }]));
+            for (words, ink) in std::iter::once((feed::of_files(*files), c.label)).chain(counts) {
                 let ww = text::wide(Style::Entry, &words);
                 p.text(Rect { x: at, width: px(ww) + 2, ..r }, &words, Style::Entry, Align::Start, ink);
                 at += px(ww + 8.);

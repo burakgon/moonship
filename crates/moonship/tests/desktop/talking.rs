@@ -2430,7 +2430,7 @@ fn what_a_turn_in_a_terminal_changed_stands_under_it_in_its_chat() {
     app.ask("focus in");
     show_chat(&mut app, "1 file +1 −1");
     say("writes new.txt after", "wrote after");
-    see(&mut app, "1 file +1 −0");
+    see(&mut app, "1 file +1\n");
     let scene = app.scene();
     let under: Vec<&str> = scene.lines().filter(|line| line.starts_with("talk-changes ")).collect();
     assert_eq!(under.len(), 2, "{scene}");

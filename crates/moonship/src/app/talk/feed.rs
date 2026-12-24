@@ -251,6 +251,12 @@ pub fn copied(item: &Item) -> &str {
     }
 }
 
+/// "+42" and "−7", and whether it says what came: the lines of a change, each
+/// side where it is not nought, as Changes says them.
+pub fn counted(add: u64, del: u64) -> Vec<(String, bool)> {
+    [(add, '+', true), (del, '−', false)].into_iter().filter(|(lines, ..)| *lines > 0).map(|(lines, sign, came)| (format!("{sign}{lines}"), came)).collect()
+}
+
 /// How many files a turn changed, in words.
 pub fn of_files(n: u64) -> String {
     format!("{n} file{}", if n == 1 { "" } else { "s" })
@@ -889,7 +895,8 @@ impl<'a> Builder<'a> {
                 && files > 0.
             {
                 let label = of_files(files as u64);
-                let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + 8. + text::wide(Style::Entry, &format!("+{add}")) + 8. + text::wide(Style::Entry, &format!("−{del}")) + 11.;
+                let counts = counted(add as u64, del as u64);
+                let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
                 self.push(turn, 2, Kind::Summary, 30., 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
             }
             // What it came to can be copied: beside what it changed, where
@@ -1663,7 +1670,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, .. } => label.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
-        Body::Summary { files, add, del } => format!("{} +{add} −{del}", of_files(*files)),
+        Body::Summary { files, add, del } => std::iter::once(of_files(*files)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
         Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }
@@ -1841,6 +1848,18 @@ mod tests {
         let ask = |choice: &str| format!(r#"{{"n":1,"set":[{{"id":"trust-1","kind":"ask","at":1,"of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","state":"answered","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}]}}"#);
         let said = |choice: &str| build(&conversation(&[&ask(choice)]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>();
         assert_eq!((said("trust"), said("deny")), (vec!["Trusted orbit · you, on Ada".to_owned()], vec!["Not trusted: orbit · you, on Ada".to_owned()]));
+    }
+
+    #[test]
+    fn a_turn_says_what_came_and_what_went_each_where_there_is_any() {
+        let said = |add: u64, del: u64| {
+            let turn = format!(r#"{{"n":1,"set":[{{"id":"t1","kind":"turn","at":1,"began":0,"ms":72000,"end":"done","files":1,"add":{add},"del":{del}}},{{"id":"a","kind":"text","turn":"t1","at":2,"text":"Done."}}]}}"#);
+            let feed = build(&conversation(&[&turn]), &mut Cache::default(), &Opened::default(), 600., 0.);
+            feed.rows.iter().find(|row| matches!(row.body, Body::Summary { .. })).map(|row| (words(row), row.width)).unwrap()
+        };
+        assert_eq!([said(42, 7).0, said(3, 0).0, said(0, 1).0, said(0, 0).0], ["1 file +42 −7", "1 file +3", "1 file −1", "1 file"]);
+        // Its button is as wide as its words.
+        assert!(said(0, 0).1 < said(3, 0).1 && said(3, 0).1 < said(42, 7).1);
     }
 
     #[test]

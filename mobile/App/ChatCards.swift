@@ -522,9 +522,9 @@ struct ChatApprovalCard: View {
             return count == 0 ? nil : Text(count == 1 ? "1 step" : "\(count) steps")
         }
         guard asked["diff"] != nil else { return nil }
-        let added = lines.filter { $0.tone == 1 }.count
-        let removed = lines.filter { $0.tone == 2 }.count
-        return Text(verbatim: "+\(added) −\(removed)")
+        let (added, removed) = (lines.count { $0.tone == 1 }, lines.count { $0.tone == 2 })
+        let sides = [added > 0 ? "+\(added)" : "", removed > 0 ? "−\(removed)" : ""].filter { !$0.isEmpty }
+        return sides.isEmpty ? nil : Text(verbatim: sides.joined(separator: " "))
     }
 
     var body: some View {
