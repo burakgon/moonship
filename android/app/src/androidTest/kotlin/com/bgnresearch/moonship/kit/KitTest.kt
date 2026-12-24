@@ -342,6 +342,23 @@ internal class KitTest {
         assertEquals(bounds("pair").width, bounds("pair-main").width, 0f)
     }
 
+    @Test fun wordsOverTheirButtonKeepAsMuchFreeAtTheirEndAsItHasRoundIts() {
+        var width by mutableStateOf(160.dp)
+        draw {
+            Box(Modifier.width(width).testTag("line")) {
+                WordsAndEnd(Type.row, hang = 20.dp, end = { Text("Try Again", Modifier.testTag("end"), style = Type.row) }) {
+                    Text("Its folder is no longer there, and nobody can say where it went.", Modifier.fillMaxWidth().testTag("words"), style = Type.row)
+                }
+            }
+        }
+        assertTrue(bounds("words").bottom < bounds("end").bottom)
+        assertEquals(140 * density, bounds("words").width, 1f)
+        // One that comes in from the side has no width at first.
+        width = 0.dp
+        ui.waitForIdle()
+        assertEquals(0f, bounds("line").width, 0f)
+    }
+
     @Test fun anAnswerThatIsOffOrUnderWayTakesNoPress() {
         draw {
             Column {

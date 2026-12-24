@@ -56,7 +56,7 @@ internal fun endBeside(longest: Int, lines: Int, alone: Int, room: Int): Boolean
  *
  * Beside the words the end stands in their middle, or at their [first] line. [around] is what the words keep free over and under
  * themselves. An end that goes under them comes [below] them and [hang] further out: one that is pressed has room round its words,
- * and these then begin where the words over them do. */
+ * and these then begin where the words over them do, which keep that room free at the other side. */
 @Composable
 internal fun WordsAndEnd(style: TextStyle, modifier: Modifier = Modifier, gap: Dp = Measure.gap, around: Dp = 0.dp, below: Dp = 2.dp, hang: Dp = 0.dp,
     first: Boolean = false, end: (@Composable () -> Unit)?, words: @Composable () -> Unit) {
@@ -74,7 +74,9 @@ internal fun WordsAndEnd(style: TextStyle, modifier: Modifier = Modifier, gap: D
         val own = tail.maxIntrinsicWidth(Constraints.Infinity)
         val left = room - own - space
         fun lines(width: Int) = ceil((body.minIntrinsicHeight(width) - around.toPx() * 2) / line - .2f).toInt()
-        val beside = !constraints.hasBoundedWidth || left > 0 && endBeside(body.minIntrinsicWidth(Constraints.Infinity), lines(left), lines(room), left)
+        // A line on its way in has no width yet.
+        val alone = (room - hang.roundToPx()).coerceAtLeast(0)
+        val beside = !constraints.hasBoundedWidth || left > 0 && endBeside(body.minIntrinsicWidth(Constraints.Infinity), lines(left), lines(alone), left)
         if (beside) {
             val last = tail.measure(loose)
             val said = body.measure(if (constraints.hasBoundedWidth) loose.copy(maxWidth = (room - last.width - space).coerceAtLeast(0)) else loose)
@@ -85,7 +87,7 @@ internal fun WordsAndEnd(style: TextStyle, modifier: Modifier = Modifier, gap: D
                 last.placeRelative(wide - last.width, if (first) (around.toPx() + (line - last.height) / 2).toInt().coerceAtLeast(0) else (high - last.height) / 2)
             }
         } else {
-            val said = body.measure(loose)
+            val said = body.measure(loose.copy(maxWidth = alone))
             val last = tail.measure(loose)
             layout(room, said.height + below.roundToPx() + last.height) {
                 said.placeRelative(0, 0)
