@@ -167,6 +167,12 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
     Some(command.iter().map(|&s| s.to_owned()).collect())
 }
 
+/// Whether `argv` tells a way back that is only not [`trusted`] for what a Pi
+/// was started with: something that gives it more, as a file of code.
+pub fn with_more(argv: &[String]) -> bool {
+    trusted(argv).is_none() && argv.get(..3).and_then(trusted).is_some_and(|command| command[0] == "pi")
+}
+
 /// The `words` a Pi was started with, if each only takes something from it: its
 /// tools, or what it reads of its own accord. The servers of the person's list,
 /// which Moonship adds as an extension of its own, are none of them: it adds
@@ -423,7 +429,10 @@ mod tests {
         assert_eq!(pi("--tools read,grep -ne --no-approve").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d --tools read,grep -ne --no-approve"));
         for words in ["--approve", "--tools", "--tools --approve", "--no-tools /x", "--extension /x/own.mjs", "-nt -e /x/own.mjs", "--skill /x", "--append-system-prompt hello"] {
             assert_eq!(pi(words), None, "{words}");
+            let argv: Vec<String> = ["pi", "--session", uuid].into_iter().chain(words.split_whitespace()).map(str::to_owned).collect();
+            assert!(with_more(&argv) && !with_more(&argv[..3]) && !with_more(&argv[..2]), "{words}");
         }
+        assert!(!with_more(&["codex", "resume", uuid, "--yolo"].map(str::to_owned)));
         // The servers of the list are given it anew.
         assert_eq!(pi("--extension /run/moonship-pi-mcp-0123.mjs").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
         assert_eq!(pi("-nt --extension /run/moonship-pi-mcp-0123.mjs -ns").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d -nt -ns"));

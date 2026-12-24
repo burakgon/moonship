@@ -1035,6 +1035,19 @@ fn a_pi_comes_back_with_the_mcp_servers_of_now_and_without_the_tools_it_was_to_h
     assert_eq!(given(2), ([true, false], back.to_owned()), "{}", ms.ok(&["read", &id]));
 }
 
+/// Code of a person's own that a Pi was given at its start is not run again
+/// by itself: that Pi stays awake, and its row says for what.
+#[test]
+fn a_pi_that_was_given_more_at_its_start_stays_awake_and_says_so() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/pi"), include_bytes!("../chat/pi-tui.pl"));
+    let id = ms.open(&["pi", "--skill", "/own"]);
+    until("its words", || { let shown = ms.ok(&["read", &id]); wanted(!shown.trim().is_empty(), || shown) });
+    ms.ok(&["write", &id, "hello\r"]);
+    let why = "It was started with options that Moonship cannot give it again.";
+    until("why it stays awake", || { let out = ms.run(&["sleep", &id]); let said = String::from_utf8_lossy(&out.stderr).into_owned(); wanted(!out.status.success() && said.contains(why), || format!("{out:?}")) });
+}
+
 #[test]
 fn no_other_account_is_ever_taken() {
     let ms = person_of_several();
