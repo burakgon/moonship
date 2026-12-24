@@ -566,7 +566,7 @@ fn what_was_typed_for_one_is_its_own() {
 /// A step for several that is at the first of these.
 fn round(push: bool, left: &[(&str, &str)], turn: Turn) -> Round {
     let left = left.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
-    Round { push, left, went: Vec::new(), passed: Vec::new(), message: String::new(), turn }
+    Round { push, left, went: Vec::new(), passed: Vec::new(), message: String::new(), writer: None, turn }
 }
 
 /// What one says at its end is where it went, which it passed by and why, and
@@ -638,4 +638,44 @@ fn the_words_for_all_are_given_to_each_that_has_none_of_its_own() {
     assert_eq!(given("", false), ["In both", ""]);
     assert_eq!(given("Of its own", false), ["Of its own", ""]);
     assert_eq!(given("Of the last one", true), ["Of the last one", "In both"]);
+}
+
+/// A commit that waited for its words goes once they are there, in whichever
+/// repository or workspace it was pressed, and after a tick that is on its
+/// way. That of a step for several is left to that.
+#[test]
+fn a_commit_goes_where_its_words_are_wherever_its_person_is() {
+    let files = three();
+    let (ones, light) = many(&[("web", 3), ("server", 1)]);
+    let mut panel = panel_of("row", ones, light, &web(&files));
+    let [web_id, server_id] = [0, 1].map(|at| format!("{at:032x}"));
+    read_whole(&mut panel, &server_id, &web(&files));
+    let mut elsewhere = whole("another", "another", &web(&files));
+    elsewhere.connection = panel.works[0].connection.clone();
+    panel.works.push(elsewhere);
+    assert_eq!((panel.due(), panel.busy()), (None, false));
+    for at in 0..3 {
+        // It counts as on its way from the press on: no update restarts
+        // Moonship then.
+        panel.works[at].commit_written = true;
+        assert_eq!((panel.due(), panel.busy()), (None, true));
+        (panel.works[at].commit_written, panel.works[at].commit_go) = (false, true);
+        assert_eq!((panel.due(), panel.busy()), (Some(at), true));
+        let (_tick, answer) = mpsc::channel();
+        panel.works[at].job = Some(Job { what: Some(Doing::Stage), answer, round: false });
+        assert_eq!(panel.due(), None);
+        panel.works[at].job = None;
+        assert_eq!(panel.due(), Some(at));
+        panel.works[at].commit_go = false;
+    }
+    let writer = Writer { profile: "claude".into(), title: "Claude Code".into() };
+    let mut at_it = round(false, &[(&server_id, "server"), (&web_id, "web")], Turn::Writes);
+    at_it.writer = Some(writer.clone());
+    panel.several[0].round = Some(at_it);
+    panel.works[1].commit_written = true;
+    // Who writes is known also in front of another computer.
+    let (_, id, by) = panel.wants_words().unwrap();
+    assert_eq!((id, by), (server_id.clone(), Some(writer)));
+    (panel.works[1].commit_written, panel.works[1].commit_go) = (false, true);
+    assert_eq!(panel.due(), None);
 }

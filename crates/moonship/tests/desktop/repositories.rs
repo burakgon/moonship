@@ -14,6 +14,17 @@ const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 /// has begun (`Both::holds`).
 const HOLDS: &str = "#!/bin/sh\n: > \"$HOME/holds\"\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n";
 
+/// An agent that writes the message of a commit: for the server at once, for
+/// `web` as the test says so.
+const WRITES: &str = r#"#!/bin/sh
+[ "$1" = -p ] || exit 0
+case "$(cat)" in
+    *notes.txt*) says="Draw twice" ;;
+    *) says="Say two"; while [ ! -e "$HOME/go-on" ]; do /bin/sleep 0.05; done ;;
+esac
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}' "$says"
+"#;
+
 /// `web`, with a shell in it, and `server` beside it in one project: each on
 /// a branch of its own, with a server in a folder.
 pub(super) struct Both {
@@ -100,6 +111,19 @@ impl Both {
         both
     }
 
+    /// The same with an agent that writes their messages, and beside them
+    /// another project with a Terminal of its own.
+    fn with_an_agent() -> Self {
+        let mut both = Self::with_all_staged(|host, _, _| {
+            install_in(host, ".local/bin/claude", WRITES);
+            let notes = repository(host, "notes");
+            shell_in(host, &notes);
+            host.ok(&["projects", "add", notes.to_str().unwrap()]);
+        });
+        see(&mut both.app, "\nship write ");
+        both
+    }
+
     /// Chooses a row of the menu under the button, once that takes a press.
     #[track_caller]
     fn choose(&mut self, row: &str) {
@@ -117,6 +141,13 @@ impl Both {
         see(&mut self.app, "\nship question ");
         self.app.click("ship confirm");
         self.says(&format!("programs-allowed Allowed for {name}."));
+    }
+
+    /// To the Terminal of a project, which has several repositories or one.
+    #[track_caller]
+    fn go_to(&mut self, terminal: &str, several: bool) {
+        self.host.ok(&["focus", terminal]);
+        until(|| self.app.scene().contains("\nship-repository 0 ") == several);
     }
 
     /// The commit has come to its hook, which holds it there.
@@ -493,50 +524,61 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
 /// came of it is said as they come back, once.
 #[test]
 fn a_commit_in_both_has_words_for_each_and_goes_on_while_its_person_is_elsewhere() {
-    // It waits with the first until they have left.
-    const WRITES: &str = r#"#!/bin/sh
-[ "$1" = -p ] || exit 0
-case "$(cat)" in
-    *notes.txt*) says="Draw twice" ;;
-    *) says="Say two"; while [ ! -e "$HOME/go-on" ]; do /bin/sleep 0.05; done ;;
-esac
-printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}' "$says"
-"#;
-    let mut both = Both::with(|host, web, server| {
-        changed(host, web, server);
-        install_in(host, ".local/bin/claude", WRITES);
-        let notes = repository(host, "notes");
-        shell_in(host, &notes);
-        host.ok(&["projects", "add", notes.to_str().unwrap()]);
-    });
-    both.app.click("ship-box 0");
-    both.app.click("ship-box 1.0");
-    both.says("next Commit 1 File in server");
-    both.app.click("ship-box 1");
-    both.says("next Commit 2 Files in server");
-    both.app.click("ship-repository 0");
-    both.says("next Commit 1 File in web");
-    see(&mut both.app, "\nship write ");
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    both.app.menu_from("ship more");
-    both.app.choose("Commit 3 Files in web and server");
+    let mut both = Both::with_an_agent();
+    both.choose("Commit 3 Files in web and server");
     both.says("busy Committing…");
-    // To the Terminal of the other project, and back.
-    let goes = |both: &mut Both, terminal: &str, several: bool| {
-        both.host.ok(&["focus", terminal]);
-        until(|| both.app.scene().contains("\nship-repository 0 ") == several);
-    };
-    goes(&mut both, "2", false);
-    std::fs::write(both.host.0.join("go-on"), "").unwrap();
+    // The words of the first are written as they have left.
+    both.go_to("2", false);
+    both.go_on();
     until(|| both.last() == ["Say two", "Draw twice"]);
-    goes(&mut both, "1", true);
+    both.go_to("1", true);
     both.says("said Committed in web and server.");
     // Neither has anything to commit, so the choice stays where it was.
     both.says("next Push Branch in web");
-    goes(&mut both, "2", false);
-    goes(&mut both, "1", true);
+    both.go_to("2", false);
+    both.go_to("1", true);
     let panel = panel_of(&mut both.app);
     assert!(!panel.iter().any(|line| line.starts_with("said ")), "{panel:#?}");
+}
+
+/// While the agent writes for a commit in one, a commit in the other has its
+/// own words written: each goes as those are there, also where its person is
+/// in another workspace by then.
+#[test]
+fn a_commit_that_waits_for_its_words_goes_on_beside_one_in_the_other() {
+    let mut both = Both::with_an_agent();
+    both.press("Commit 1 File in web");
+    both.app.click("ship-repository 1");
+    both.says("repository 0 web, 1 file, 1 added, 1 removed | open | Committing…");
+    both.press("Commit 2 Files in server");
+    until(|| both.last() == ["Start", "Draw twice"]);
+    both.go_to("2", false);
+    both.go_on();
+    until(|| both.last() == ["Say two", "Draw twice"]);
+    both.go_to("1", true);
+    until(|| panel_of(&mut both.app).iter().filter(|line| line.starts_with("repository ") && line.ends_with(", 1 commit to push")).count() == 2);
+    let panel = panel_of(&mut both.app);
+    assert!(!panel.iter().any(|line| line.starts_with("reason ")), "{panel:#?}");
+}
+
+/// The words of the first are still written as a person looks at the other,
+/// whose star writes nothing then: the step for both writes there as well.
+#[test]
+fn a_commit_in_both_writes_for_the_one_that_is_looked_at_in_its_turn() {
+    let mut both = Both::with_an_agent();
+    both.choose("Commit 3 Files in web and server");
+    both.says("busy Committing…");
+    both.app.click("ship-repository 1");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    if both.app.scene().contains("\nship write ") {
+        both.app.click("ship write");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(both.last(), ["Start", "Start"]);
+    both.go_on();
+    until(|| both.last() == ["Say two", "Draw twice"]);
+    both.says("said Committed in web and server.");
 }
 
 /// An amend that was left open comes first, in whichever of them it is: a

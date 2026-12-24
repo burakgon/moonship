@@ -1754,9 +1754,10 @@ impl Shipping {
         self.works.iter().for_each(Work::keep_words);
     }
 
-    /// Whether a commit or a push is on its way anywhere.
+    /// Whether a commit or a push is on its way anywhere, a commit also while
+    /// an agent writes its message.
     pub fn busy(&self) -> bool {
-        self.works.iter().any(|work| work.doing().is_some()) || self.several.iter().any(|several| several.at_it().is_some())
+        self.works.iter().any(|work| work.doing().is_some() || work.commit_written || work.commit_go) || self.several.iter().any(|several| several.at_it().is_some())
     }
 
     /// Where a pull request of a repository in front would go, and what was
@@ -2432,15 +2433,24 @@ impl Shipping {
                 });
             }
         }
-        // It goes where it was pressed for, whichever is chosen by now. One
-        // in several repositories goes on by itself.
-        let (shown, chosen) = (self.shown_front(), self.chosen().map(str::to_owned));
-        let round = self.several().and_then(|several| Some(several.at_it()?.1.to_owned()));
-        for work in self.of_row().filter(|work| round.as_ref() != Some(&work.id)) {
-            if (shown || chosen.as_ref() != Some(&work.id)) && std::mem::take(&mut work.commit_go) {
+        while let Some(at) = self.due() {
+            let work = &mut self.works[at];
+            work.commit_go = false;
+            // An amend that was opened meanwhile is not what waited.
+            if !work.amends() {
                 let _ = work.commit(view, work.commit_push, work.open_after);
             }
         }
+    }
+
+    /// Where a commit has the words it waited for. It goes there wherever its
+    /// person is by now, and after what was pressed there meanwhile; one in
+    /// several repositories goes on by itself.
+    fn due(&self) -> Option<usize> {
+        self.works.iter().position(|work| {
+            let round = |several: &Several| several.is(&work.connection, &work.row) && several.at_it().is_some_and(|(_, id)| id == work.id);
+            work.commit_go && (work.doing().is_none() || work.offline()) && !self.several.iter().any(round)
+        })
     }
 
     /// A choice of one of the panel's menus.

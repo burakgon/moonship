@@ -467,7 +467,9 @@ impl Shipping {
                 let left_out = |state: &State| state.files.iter().any(|row| !row.staged || row.unstaged);
                 let stage = state.filter(|_| d.away.is_none()).map(|state| if left_out(state) { ("Stage All", Action::StageAll) } else { ("Unstage All", Action::UnstageAll) });
                 let at_it = several.at_it().filter(|(_, id)| *id == one.of.id).map(|(push, _)| if push { Doing::Push.says() } else { Doing::Commit.says() });
-                let doing = its.and_then(Work::doing).filter(|doing| *doing != Doing::Stage).map(Doing::says).or(at_it).filter(|_| !chosen);
+                // A commit that an agent writes the message of is on its way.
+                let waits = its.filter(|its| its.commit_written).map(|_| Doing::Commit.says());
+                let doing = its.and_then(Work::doing).filter(|doing| *doing != Doing::Stage).map(Doing::says).or(at_it).or(waits).filter(|_| !chosen);
                 let told = d.among.as_ref().is_some_and(|among| among.told);
                 heading(d, rect, &Head { at, one, brief: briefs[at].as_ref(), chosen, open: several.opened(at), stage, beside, doing, told }, look.step);
             }

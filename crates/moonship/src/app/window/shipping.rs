@@ -675,9 +675,11 @@ impl Viewer {
         }
     }
 
-    /// A step for several repositories, one after the other.
+    /// A step for several repositories, one after the other. Who writes for
+    /// them is asked here: it goes on also in front of another computer.
     pub(super) fn take_step_for_all(&mut self, view: View, all: All) {
-        self.shipping.begin_all(view, all);
+        let writer = self.shipping.chosen().and_then(|of| self.writer_of(&self.connection, of));
+        self.shipping.begin_all(view, all, writer);
         self.tend_shipping(view);
     }
 

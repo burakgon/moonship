@@ -11,6 +11,7 @@ use super::*;
 use crate::app::page;
 use crate::app::projects::{GONE, Repository, array, read, text};
 use crate::app::pull_marks::Mark as PullMark;
+use crate::app::writer::Writer;
 use crate::json::Value;
 
 /// How often all are looked at while an agent works in sight.
@@ -315,8 +316,10 @@ struct Round {
     went: Vec<String>,
     /// Those it passed by, and why.
     passed: Vec<(String, String)>,
-    /// The message of each that has no words of its own.
+    /// The message of each that has no words of its own, and who writes one
+    /// where that is empty.
     message: String,
+    writer: Option<Writer>,
     turn: Turn,
 }
 
@@ -1112,9 +1115,10 @@ impl Shipping {
     }
 
     /// Begins a step in several repositories. The message in sight goes to
-    /// each that has no words of its own. An amend that is open in one of
-    /// them comes first: it is chosen, and nothing is committed anywhere.
-    pub fn begin_all(&mut self, view: View, all: All) {
+    /// each that has no words of its own, and `writer` writes one where that
+    /// is empty. An amend that is open in one of them comes first: it is
+    /// chosen, and nothing is committed anywhere.
+    pub fn begin_all(&mut self, view: View, all: All, writer: Option<Writer>) {
         view.request_frame();
         let Some(several) = self.several().filter(|several| several.round.is_none() && !several.lost) else { return };
         let left: VecDeque<(String, String)> = all.ids.iter().map(|id| (id.clone(), several.name(id))).collect();
@@ -1133,18 +1137,20 @@ impl Shipping {
             }
         }
         if let Some(several) = self.several_mut() {
-            several.round = Some(Round { push: all.push, left, went: Vec::new(), passed: Vec::new(), message, turn: Turn::Begins });
+            several.round = Some(Round { push: all.push, left, went: Vec::new(), passed: Vec::new(), message, writer, turn: Turn::Begins });
         }
         view.waker().wake();
     }
 
     /// The commit of one in a step for several waits for the agent's words:
-    /// its computer and id. The window has it write, and hands them over.
-    pub fn wants_words(&self) -> Option<(Connection, String)> {
+    /// its computer and id, and who writes. The window has it write, and
+    /// hands them over.
+    pub fn wants_words(&self) -> Option<(Connection, String, Option<Writer>)> {
         self.several.iter().find_map(|several| {
-            let (id, _) = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?.left.front()?;
+            let round = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?;
+            let (id, _) = round.left.front()?;
             let work = self.works.iter().find(|work| work.id == *id && several.is(&work.connection, &work.row)).filter(|work| work.commit_written)?;
-            Some((work.connection.clone(), work.id.clone()))
+            Some((work.connection.clone(), work.id.clone(), round.writer.clone()))
         })
     }
 
@@ -1308,7 +1314,7 @@ impl Shipping {
 
     /// Whether anything turns beside the chosen one.
     pub(super) fn at_work(&self, several: &Several) -> bool {
-        several.round.is_some() || several.ones.iter().filter_map(|one| self.work_of(&one.of.id)).any(|work| work.doing().is_some())
+        several.round.is_some() || several.ones.iter().filter_map(|one| self.work_of(&one.of.id)).any(|work| work.doing().is_some() || work.commit_written)
     }
 
     /// A question of the panel with the name of the repository it is about,

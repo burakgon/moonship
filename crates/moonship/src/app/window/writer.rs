@@ -40,21 +40,21 @@ impl Viewer {
     }
 
     /// The button was pressed: the agent writes the message of the files
-    /// chosen, or stops writing it.
+    /// chosen, or stops writing it. What is written for a commit elsewhere
+    /// goes on.
     pub(super) fn write_commit(&mut self, view: View) {
-        let front = self.shipping.to_write();
-        let here = front.as_ref().and_then(|(connection, id, _)| self.commit_writing.iter().find(|writing| writing.is(connection, id)));
-        if let Some(writing) = here.or(self.commit_writing.first()) {
+        let Some((connection, id, files)) = self.shipping.to_write() else { return };
+        if let Some(writing) = self.commit_writing.iter().find(|writing| writing.is(&connection, &id)) {
             return writing.stop();
         }
-        let Some((connection, id, files)) = front else { return };
-        self.write_for(view, connection, id, files);
+        let writer = self.writer_of(&connection, &id);
+        self.write_for(view, connection, id, files, writer);
     }
 
     /// The agent writes a message for the repository of this id. Where none
     /// can, the message is the person's to write, and is asked for.
-    fn write_for(&mut self, view: View, connection: Connection, id: String, files: Vec<String>) {
-        let started = match self.writer_of(&connection, &id) {
+    fn write_for(&mut self, view: View, connection: Connection, id: String, files: Vec<String>, writer: Option<Writer>) {
+        let started = match writer {
             Some(writer) => Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files, self.settings.git.told()).ok_or("This computer has no room for another task right now."),
             None => Err("Write a commit message first."),
         };
@@ -67,10 +67,10 @@ impl Viewer {
 
     /// A commit in several repositories came to one without a message.
     pub(super) fn write_for_all(&mut self, view: View) {
-        if let Some((connection, id)) = self.shipping.wants_words()
+        if let Some((connection, id, writer)) = self.shipping.wants_words()
             && !self.commit_writing.iter().any(|writing| writing.is(&connection, &id))
         {
-            self.write_for(view, connection, id, Vec::new());
+            self.write_for(view, connection, id, Vec::new(), writer);
         }
     }
 
