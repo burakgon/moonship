@@ -133,7 +133,22 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
     val folder: File,
     /** The run of the computer's Terminals this chat is in: once they were started anew, a chat without one may only not be back yet. */
     private val run: String? = null) {
-    private val id = "$computer.$chat"
+    private val prefix = "$computer."
+    private var id = prefix + chat
+
+    /** What is kept here is kept as [chat] from here on: the same conversation, which has another name now. Not where something is kept by that name
+     * already. */
+    fun goesOn(chat: String): Boolean {
+        val next = prefix + chat
+        if (next == id) return true
+        if (WORDS.any { store["$it.$next"] != null }) return false
+        for (name in WORDS + BESIDE) {
+            store["$name.$next"] = store["$name.$id"]
+            store["$name.$id"] = null
+        }
+        id = next
+        return true
+    }
 
     var draft: String
         get() = store["draft.$id"].orEmpty()
@@ -192,6 +207,11 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
         try { store["$name.$id"]?.let { JSONObject().put("all", JSONArray(it)).list("all").map(read) }.orEmpty() } catch (_: Exception) { emptyList() }
 
     companion object {
+        /** By which names what a person wrote is kept, */
+        private val WORDS = listOf("draft", "beside", "editing", "away", "outbox", "questions")
+        /** and what is known of it. */
+        private val BESIDE = listOf("agreed", "synced", "told", "run", "shot")
+
         /** The chats in which something was said in this [run] of [computer] that has not gone. */
         fun said(store: ChatStore, computer: String, run: String): List<String> =
             "run.$computer.".let { prefix -> store.names(prefix).filter { store[it] == run }.map { it.removePrefix(prefix) } }

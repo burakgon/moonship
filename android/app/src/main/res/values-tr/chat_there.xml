@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="there_back">Geri dönülüyor…</string>
+    <string name="there_undo">Geri alınıyor…</string>
+    <string name="there_new">Yeni bir konuşma başlatılıyor…</string>
+    <string name="there_rewind_line">%1$s değiştirilip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner, Terminal’inde de. Geri Al hepsini geri getirir.</string>
+    <string name="there_rewind_files_line">Dosyaları da Geri Al, ajanın o zamandan beri dosyalarda değiştirdiklerini de geri alır. Ondan sonra değişen bir dosya olduğu gibi kalır ve adıyla söylenir. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>
+    <string name="rewind_files_why">Dosyalar geri alınamaz: %1$s</string>
+    <string name="rewind_no_checkpoint_plain">Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı.</string>
+    <string name="there_set_up">Kur…</string>
+    <string name="there_set_up_go">Kur</string>
+    <string name="there_set_up_title">%1$s için kurulum yapılsın mı?</string>
+    <string name="there_set_up_file">Moonship, %1$s için kendi eklentisini ekler:</string>
+    <string name="there_set_up_loads">%1$s onu /reload ile yükler; Moonship bunu şimdi oraya yazar.</string>
+</resources>

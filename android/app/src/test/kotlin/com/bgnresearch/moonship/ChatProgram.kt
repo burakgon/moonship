@@ -18,6 +18,10 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     fun did(what: String) = did.filter { it.getString("do") == what }
     /** What it refuses and with which words, by what is asked. */
     val refuses = HashMap<String, String>()
+    /** What helps where it refuses, by what is asked. */
+    val offers = HashMap<String, String>()
+    /** The conversation its Terminal shows once it was had to show another. */
+    var session: String? = null
     var phase = "working"
     /** When the turn that runs began. */
     var began = 1L
@@ -104,6 +108,11 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     private fun say(json: JSONObject) { tell?.invoke(json) }
     private fun numbered() = JSONObject().put("n", ++n)
     fun tellState() = say(numbered().put("state", state()))
+    /** The program in its Terminal is had to show another conversation now: "back", "undo" or "new"; none once it does. */
+    fun going(what: String?) {
+        if (what == null) tells.remove("going") else tells.put("going", what)
+        tellState()
+    }
     private fun state() = JSONObject(tells.toString()).put("phase", phase).put("can", JSONArray(can)).put("queue", JSONArray(queue)).putOpt("held", held)
         .put("asks", JSONArray(items.values.filter { it.optString("kind") == "ask" && it.optString("state") == "open" }.map { it.getString("id") }.filter { it !in passed }))
         .put("turn", JSONObject().put("began", began))
@@ -163,7 +172,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             act(request, answer.put("ok", true))
         } catch (refused: Refused) {
             answer.remove("ok")
-            answer.put("error", refused.words)
+            answer.put("error", refused.words).putOpt("offer", offers[request.getString("do")])
         }
         answers[key] = answer.toString()
         say(answer)
@@ -218,8 +227,9 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 val id = request.getString("id")
                 val message = items[id] ?: throw Refused("There is no such message.")
                 leaves(items.keys.dropWhile { it != id })
-                answer.put("text", message.getString("text")).put("files", message.optJSONArray("files") ?: JSONArray())
+                answer.put("text", message.getString("text")).put("files", message.optJSONArray("files") ?: JSONArray()).putOpt("session", session)
             }
+            "undo", "clear" -> answer.putOpt("session", session)
             "commands" -> answer.put("commands", JSONArray(listOf(JSONObject().put("name", "/review").put("about", "Reviews"))))
             "item" -> answer.put("item", request.getString("id").let { wholes[it] ?: items[it] } ?: throw Refused("There is no such item."))
             "stop" -> {

@@ -151,9 +151,10 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         runs = writing.alone && room.ours(writing.draft) != null, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
     val found = if (focused) suggestions(room, session) else null
     val going = room.background()
+    val changing = goingWords(room.inTerminal.going)
     val ended = stood(room.ended)
     val tight = crowded()
-    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, chat?.working == true || going.isNotEmpty())
+    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, changing != null || chat?.working == true || going.isNotEmpty())
     var page by remember { mutableStateOf<FootPage?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val opens: (FootPage) -> Unit = { next ->
@@ -175,7 +176,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
             Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins)) { focuses.clearFocus() }
             Over.Ways -> WaysOn(room, saying, does, line)
-            Over.Step -> WorkLine(room, saying.working, going, line.yields(), opens)
+            Over.Step -> if (changing != null) StepLine(t(changing), line.yields(), "chat-changing") else WorkLine(room, saying.working, going, line.yields(), opens)
             Over.Nothing -> Unit
         }
         FootNotes(room, margins)
@@ -366,7 +367,11 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
 private fun FootNotes(room: ChatRoom, modifier: Modifier) {
     val writing = room.writing
     writing.note?.let { FootNote(t(it.words), ink.warning, "chat-field-note", modifier) { writing.note = null } }
-    writing.problem?.let { FootNote(said(it), ink.danger, "chat-problem", modifier) { writing.problem = null } }
+    writing.problem?.let { why ->
+        FootNote(saidSentences(why), ink.danger, "chat-problem", modifier) { writing.problem = null }
+        // Its word stands where theirs begin.
+        room.offer?.let { offer -> WordButton(t(offer.title), "chat-offer", modifier.padding(start = 4.dp)) { room.take(offer) } }
+    }
 }
 
 @Composable

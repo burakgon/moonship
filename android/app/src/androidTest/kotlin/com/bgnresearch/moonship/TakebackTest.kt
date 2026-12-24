@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +33,20 @@ internal class TakebackTest {
             MoonTheme(settings) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) { chat.Rows() }
                 RewindQuestion(chat.room)
+            }
+        }
+        ui.waitForIdle()
+    }
+
+    /** Draws the foot of a chat that goes on in its agent's own Terminal, with the questions that stand over it. */
+    private fun drawFoot(vararg can: String, tells: ToldChat.() -> Unit) {
+        val settings = Preferences(ui.activity)
+        ui.runOnUiThread { chat = ToldChat(ui.activity, *can, follows = true).apply(tells) }
+        ui.setContent {
+            MoonTheme(settings) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) { chat.Page(0.dp, 0.dp) }
+                RewindQuestion(chat.room)
+                SetUpQuestion(chat.room)
             }
         }
         ui.waitForIdle()
@@ -129,7 +144,73 @@ internal class TakebackTest {
         assertFalse(there("answer-more-x1"))
     }
 
+    /** What was said there tells the program that reads it, where that is one that can: to an agent that forks nothing too. */
+    @Test fun anAgentInItsOwnProgramGoesOnWithAnotherWhereItsComputerCanTellWhatWasSaid() {
+        draw("queue", "room", "agents", follows = true) { talked() }
+        tap("answer-more-x1")
+        seen("continue-list")
+        assertFalse(there("fork-here"))
+    }
+
     // Going back
+
+    /** One that was typed there is as good as one that a phone sent, and what was changed since by somebody else stays. */
+    @Test fun anAgentInItsTerminalGoesBackThere() {
+        draw("queue", "back", follows = true) { talked(); tells(said("u2", 4, "And a visible one?", key = null).put("by", "Terminal")) }
+        tap("said-u2")
+        tap("said-edit")
+        says("“And a visible one?”")
+        says(text(R.string.there_rewind_line, "“And a visible one?”"))
+        says(text(R.string.rewind_no_checkpoint_plain))
+        tap("rewind-cancel")
+        gone("rewind-keep")
+        ask()
+        says(text(R.string.there_rewind_files_line))
+        answer("rewind-keep")
+        ui.waitUntil("its words are in the field", 5_000) { chat.room.draft == FIRST }
+        assertFalse(chat.heard("rewind").single().has("files"))
+    }
+
+    @Test fun whatItsTerminalIsHadToShowStandsOverTheField() {
+        drawFoot("queue", "back") { talked() }
+        for ((going, words) in listOf("back" to R.string.there_back, "undo" to R.string.there_undo, "new" to R.string.there_new)) {
+            main { chat.tells(more = JSONObject().put("going", going)) }
+            seen("chat-changing")
+            says(text(words))
+        }
+        main { chat.tells() }
+        gone("chat-changing")
+    }
+
+    /** Where no message can be gone back to a press says why and asks nothing; what the agent needs first is asked with its file named. */
+    @Test fun anAgentThatNeedsMoonshipsExtensionSaysSoAndIsAskedAboutFirst() {
+        val why = "Going back in Pi needs Moonship's extension."
+        val file = "~/.pi/agent/extensions/moonship.js"
+        drawFoot("queue", "back") { talked(); tells(more = JSONObject().put("back", JSONObject().put("why", why).put("offer", "set-up").put("file", file))) }
+        main { chat.room.askToGoBack(chat.room.items.first { it.id == "u2" }) }
+        says(why)
+        assertNull(chat.room.rewinding)
+        tap("chat-offer")
+        says(file)
+        assertNull("the words went with the press", chat.room.problem)
+        assertEquals(0, chat.heard("set-up").size)
+        answer("set-up-go")
+        ui.waitUntil("it was asked for", 5_000) { chat.heard("set-up").size == 1 }
+        // Set up, it says so no more, and the question comes.
+        main { chat.tells(); chat.room.askToGoBack(chat.room.items.first { it.id == "u2" }) }
+        seen("rewind-keep")
+    }
+
+    /** What stands in the agent's own prompt is the person's: the words say so, and the button beside them leads there. */
+    @Test fun theButtonThatHelpsStandsUnderWhyItWasNotDone() {
+        drawFoot("queue", "back") { talked(); refuses["rewind"] = "There is unsent text in the Terminal's own prompt."; offers["rewind"] = "terminal" }
+        main { chat.room.rewind(chat.room.items.first { it.id == "u2" }, files = false) }
+        seen("chat-offer")
+        assertTrue("nothing is cut", ui.cutIn("chat-problem").isEmpty())
+        // Other words have none.
+        main { chat.room.problem = "It was not sent." }
+        gone("chat-offer")
+    }
 
     @Test fun theQuestionNamesTheMessageAndItsWordsStandBeforeWhatIsWritten() {
         draw("rewind") { talked() }
@@ -147,7 +228,7 @@ internal class TakebackTest {
     @Test fun whereNoFilesWereKeptItSaysSoAndLeavesThem() {
         draw("rewind") { talked(kept = false) }
         ask()
-        says(text(R.string.rewind_no_checkpoint))
+        says(text(R.string.rewind_no_checkpoint_plain))
         assertFalse(there("rewind-files"))
         answer("rewind-keep")
         ui.waitUntil("it went back", 5_000) { left().isEmpty() }
@@ -184,7 +265,7 @@ internal class TakebackTest {
         main { other = ToldChat(ui.activity).apply { tells(more = working) } }
         val message = chat.room.items.first { it.id == "u1" }
         val both = listOf(chat.room, other.room)
-        assertEquals(R.string.rewind_another_works, chat.room.filesStay(message, both))
+        assertEquals(Stays(R.string.rewind_another_works), chat.room.filesStay(message, both))
         main { other.tells() }
         assertNull(chat.room.filesStay(message, both))
         // Its own work is no other's.

@@ -150,6 +150,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     invitation?.let { WebReview(it) { invitation = null } }
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
     RewindQuestion(room)
+    SetUpQuestion(room)
     // Where its plan ran out in the middle of the work, the other one is told to go on with it.
     if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
 }

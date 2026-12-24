@@ -256,6 +256,38 @@ class ChatGrowthTest {
         stop.cancel()
     }
 
+    /** Why its program cannot go back, what it is had to show, and what helps beside a refusal; rubbish in their place is none of it. */
+    @Test fun whatAChatInItsTerminalTellsOfGoingBackIsRead() = runBlocking<Unit> {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone", meant = "s1")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f","git":false}""",
+            """{"n":1,"state":{"phase":"quiet","can":["back"],"going":"back","back":{"why":"Going back in Pi needs Moonship's extension.","offer":"set-up","file":"~/x.js"}}}""")
+        assertEquals(false, line.hello!!.git)
+        assertEquals("back", line.state!!.going)
+        assertEquals(listOf("Going back in Pi needs Moonship's extension.", "set-up", "~/x.js"), line.state!!.back!!.run { listOf(why, offer, file) })
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f","git":"no"}""",
+            """{"n":2,"state":{"phase":"quiet","can":["back"],"going":null,"back":{"offer":"set-up"}}}""")
+        assertNull(line.hello!!.git)
+        assertNull(line.state!!.going)
+        assertNull(line.state!!.back)
+        var why: ChatRefusal? = null
+        val asked = launch(start = CoroutineStart.UNDISPATCHED) { try { line.setUp() } catch (refused: ChatRefusal) { why = refused } }
+        val request = loop.said.last { it.has("do") }
+        assertEquals("set-up", request.getString("do"))
+        say("""{"re":"${request.getString("key")}","error":"There is unsent text in the Terminal's own prompt.","offer":"terminal"}""")
+        asked.join()
+        assertEquals("terminal", why!!.offer)
+        assertEquals(why, line.refusal)
+        // The Terminal shows another one, by a chat's own word: what is asked from here on is meant for that.
+        line.meant = "s2"
+        val next = launch(start = CoroutineStart.UNDISPATCHED) { line.stop() }
+        assertEquals("s2", loop.said.last().getString("for"))
+        next.cancel()
+    }
+
     @Test fun whatStoodInTheFieldAndWhatNobodyWaitsForAreNotSaidAgain() = runBlocking<Unit> {
         val loop = Loop()
         val line = ChatLine(4, "test", "phone")

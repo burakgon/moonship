@@ -23,22 +23,34 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     /** How much later it is than the clock of this machine says. */
     var later = 0L
     private val clock = { System.nanoTime() / 1_000_000 + later }
-    val line = ChatLine(1, "test", "Ada's phone")
+    val line = ChatLine(1, "test", "Ada's phone", meant = "9f".takeIf { follows })
     /** Why requests that were neither a message nor an answer did not go. */
     val refused = ArrayList<String>()
     val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written() }, { it.startsWith("/bench") },
         { away, why -> val card = away.card; if (card != null) asks.answered(card, why) else if (why != null) refused += why }, { "It was not sent." }, clock,
         pause = PAUSE, lull = LULL)
     val asks: ChatAsking = ChatAsking(line, keep, writing, scope, { "It was not sent." }, clock)
+    /** What the program in its Terminal is had to show. */
+    val there = ChatThere(line, keep, writing, scope, LULL)
+    private val back = ChatBack(line, scope, { there.answered(it); writing.rewound(it.optString("text"), emptyList()) }) { refused += it }
+    fun goesBack(message: String) = back.go(message, files = false)
+    /** The computer names [chat] for the Terminal: whether this one goes on with it. */
+    fun goesOn(chat: String) = there.goesOn(chat, back.waits).also { if (it) line.meant = chat }
 
     init {
         writing.resume()
         line.onChange = { change ->
             asks.told(change)
+            there.told()
+            if (change.ready) back.ready()
             // Nothing that is told of a conversation that is over brings back what it asked.
             if (line.state?.phase == "ended") asks.end()
         }
-        line.onEnd = { asks.rest() }
+        line.onEnd = {
+            asks.rest()
+            there.lost()
+            back.lost()
+        }
     }
 
     val words get() = writing.draft
@@ -56,7 +68,7 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
 
 /** A chat in a test: its [program], and the phones that open it. */
 internal class ChatCase(val scope: CoroutineScope, val program: ChatProgram, private val files: File) {
-    fun phone(store: KeptWords = KeptWords()) = ChatPhone(scope, files, store).also { program.connect(it.line) }
+    fun phone(store: KeptWords = KeptWords(), follows: Boolean = false) = ChatPhone(scope, files, store, follows).also { program.connect(it.line) }
     /** Everything under way has come through, and no pause is still running. */
     suspend fun settled() = delay(ChatPhone.PAUSE * 3)
     suspend fun soon() = delay(ChatPhone.PAUSE / 6)

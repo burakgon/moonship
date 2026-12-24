@@ -114,10 +114,22 @@ class ChatState internal constructor(val json: JSONObject) {
     /** The conversation goes on in its Terminal's own program (0.19): this only shows it, and types there. */
     val follows: Boolean = json.optBoolean("follows")
     val working get() = phase in setOf("starting", "working", "asking", "compacting", "stopping")
+    /** The program in its Terminal cannot go back to before a message, and why; none where it can or where that is not known. */
+    val back: Unable? = json.optJSONObject("back")?.let(::Unable)?.takeIf { it.why.isNotEmpty() }
+    /** What a chat has the program in its Terminal show now: "back" to before a message, "undo" of that, a "new" conversation. */
+    val going: String? = (json.opt("going") as? String)?.ifEmpty { null }
     /** The queue waits since a person stopped the agent (0.29), as against a turn that failed: [ChatLine.go] lets it go. */
     val paused get() = held?.startsWith("Paused") == true
 
     fun option(id: String) = options.firstOrNull { it.id == id }
+}
+
+/** Why something cannot be done, in words a person can read, and what helps: "terminal", its Terminal shown; "set-up", that Moonship puts what
+ * the agent needs into [file]. */
+class Unable internal constructor(json: JSONObject) {
+    val why: String = json.opt("why") as? String ?: ""
+    val offer: String? = (json.opt("offer") as? String)?.ifEmpty { null }
+    val file: String? = (json.opt("file") as? String)?.ifEmpty { null }
 }
 
 /** Who the chat is: the program's hello. */
@@ -131,6 +143,8 @@ class ChatHello internal constructor(json: JSONObject) {
     /** Where a fork, a side question or a continuation comes from (0.29): `as` is fork, side or continue. */
     val from: JSONObject? = json.optJSONObject("from")
     val side get() = from?.optString("as") == "side"
+    /** Whether its folder lies in a Git repository, where that is told: no checkpoint of the files is kept outside of one. */
+    val git: Boolean? = json.opt("git") as? Boolean
 }
 
 /** What a batch of lines changed, for whoever draws the chat. */
@@ -146,8 +160,8 @@ class ChatChange internal constructor(
     val draft: Boolean = false,
 )
 
-/** An answer the program refused, in words a person can read. */
-class ChatRefusal(val words: String) : Exception(words)
+/** An answer the program refused, in words a person can read, and what helps there ([Unable.offer]). */
+class ChatRefusal(val words: String, val offer: String? = null) : Exception(words)
 
 /** The client of one chat (CONTRACT §3), on the dispatcher of the Bridge it
  * is opened over. It keeps the items it was told, numbered by [n] within an
@@ -162,8 +176,9 @@ class ChatLine(
     private val by: String,
     private val last: Int = 40,
     /** The session of a conversation that goes on in its Terminal. What is asked is meant for it: should the Terminal
-     * show another by the time it comes there, it is refused (0.19.1). */
-    private val meant: String? = null,
+     * show another by the time it comes there, it is refused (0.19.1). Another one from the moment a chat had the
+     * Terminal show that. */
+    var meant: String? = null,
 ) {
     var hello: ChatHello? = null
         private set
@@ -186,6 +201,9 @@ class ChatLine(
     var refused: String? = null
         private set
     val connected get() = pipe != null
+    /** What it refused last. */
+    var refusal: ChatRefusal? = null
+        private set
 
     /** In their order (by `at`). */
     val items: List<ChatItem> get() = order
@@ -256,7 +274,7 @@ class ChatLine(
     suspend fun ask(request: JSONObject): JSONObject {
         val key = request.optString("key").ifEmpty { UUID.randomUUID().toString() }
         request.put("key", key)
-        if (meant != null) request.put("for", meant)
+        meant?.let { request.put("for", it) }
         val existing = waiting[key]
         val pending = existing ?: Pending(request, CompletableDeferred()).also { waiting[key] = it }
         if (existing == null) pipe?.write(line(request))
@@ -303,6 +321,8 @@ class ChatLine(
         if (key != null) put("key", key)
     })
     suspend fun undo() = ask(JSONObject().put("do", "undo"))
+    /** Has Moonship put what its agent needs to go back in its Terminal into [Unable.file]. */
+    suspend fun setUp() = ask(JSONObject().put("do", "set-up"))
     /** One of the agent's panels as it is now (0.29): status, context, mcp. */
     suspend fun look(at: String) = ask(JSONObject().put("do", "look").put("at", at))
     suspend fun mcp(server: String, act: String) = ask(JSONObject().put("do", "mcp").put("server", server).put("act", act))
@@ -399,7 +419,8 @@ class ChatLine(
         }
         if (json.has("re")) {
             val pending = waiting.remove(json.optString("re")) ?: return
-            if (json.has("error")) pending.answer.completeExceptionally(ChatRefusal(json.optString("error")))
+            if (json.has("error")) pending.answer.completeExceptionally(
+                ChatRefusal(json.optString("error"), (json.opt("offer") as? String)?.ifEmpty { null }).also { refusal = it })
             else {
                 pending.then?.invoke(json)
                 pending.answer.complete(json)

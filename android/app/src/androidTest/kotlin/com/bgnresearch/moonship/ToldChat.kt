@@ -77,6 +77,8 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     fun heard(what: String) = heard.filter { it.getString("do") == what }
     /** What it refuses and with which words, by what is asked. */
     val refuses = HashMap<String, String>()
+    /** What helps where it refuses, by what is asked. */
+    val offers = HashMap<String, String>()
     /** What it has no answer to until [answers] is called, as an agent that is busy. */
     val waits = HashSet<String>()
     private val asked = mutableListOf<JSONObject>()
@@ -93,6 +95,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there, and only the app in front of a person.
         now("phase", Phase.Online)
         now("background", false)
+        if (follows) now("sidebar", host.sidebar.copy(talks = mapOf(TERMINAL to room.chat)))
         room.line.connect { _, receive, over ->
             tell = receive
             end = over
@@ -165,7 +168,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         val what = request.getString("do")
         val answer = JSONObject().put("re", request.getString("key"))
         val why = refuses[what]
-        if (why != null) return say(answer.put("error", why))
+        if (why != null) return say(answer.put("error", why).putOpt("offer", offers[what]))
         when (what) {
             "answer" -> {
                 val given = JSONObject().put("by", "Ada’s phone")

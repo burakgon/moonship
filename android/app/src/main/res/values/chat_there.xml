@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The chat of an agent in its own Terminal, where the program there is had to show another conversation. -->
+    <string name="there_back">Going back…</string>
+    <string name="there_undo">Undoing…</string>
+    <string name="there_new">Beginning a new conversation…</string>
+    <string name="there_rewind_line">%1$s returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back.</string>
+    <string name="there_rewind_files_line">Take the Files Back Too also undoes what the agent changed in the files since then. A file changed after that stays as it is and is named. Files Git ignores stay as they are.</string>
+    <!-- %1$s says why, as the computer does. -->
+    <string name="rewind_files_why">The files cannot be taken back: %1$s</string>
+    <string name="rewind_no_checkpoint_plain">The files cannot be taken back: no checkpoint of them was kept when it was sent.</string>
+    <string name="there_set_up">Set Up…</string>
+    <string name="there_set_up_go">Set Up</string>
+    <!-- %1$s is the agent in all of these: "Pi". -->
+    <string name="there_set_up_title">Set up %1$s?</string>
+    <string name="there_set_up_file">Moonship adds its extension to %1$s:</string>
+    <string name="there_set_up_loads">%1$s loads it with /reload, which Moonship types there now.</string>
+</resources>

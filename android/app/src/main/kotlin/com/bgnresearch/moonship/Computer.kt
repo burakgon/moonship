@@ -192,7 +192,7 @@ internal class Computer(
     /** The conversation that goes on in Terminal [id], as a chat. One that ended stays for as long as something written for it has not gone. */
     fun talk(id: Int): ChatRoom? {
         if (id in sidebar.chats) return null
-        val chat = sidebar.talks[id] ?: return rooms[id]?.takeIf { it.follows && it.writing.unsaid }
+        val chat = sidebar.talks[id] ?: return rooms[id]?.takeIf { it.follows && (it.writing.unsaid || it.inTerminal.changes) }
         return room(id, chat, follows = true)
     }
 
@@ -764,6 +764,7 @@ internal class Computer(
         if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
         val before = sidebar
         sidebar = layout.byClock(System.currentTimeMillis() / 1000)
+        for ((id, room) in rooms) if (room.keeper == profile.greeting) sidebar.talks[id]?.let(room::goesOn)
         // A tone that waited for this answer: its plan's stop, where it names one, decides.
         for (id in hold.answered()) attend(id)
         val ids = layout.ordered.toSet()

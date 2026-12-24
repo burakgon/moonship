@@ -25,6 +25,7 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatOption
 import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.PlanReading
@@ -49,25 +50,44 @@ internal fun ChatRoom.copied(item: ChatItem): Boolean {
     return items.any { it.kind == "note" && it.id.startsWith("from-") && it.at > item.at }
 }
 
-/** Whether a person's message can be gone back to: it began a turn that went to the agent, nothing runs, nothing is asked. One that its agent's own
- * record brought has no key, and is no place the chat goes back to. */
-internal fun ChatRoom.editable(item: ChatItem): Boolean {
-    val chat = state ?: return false
-    return item.kind == "user" && item.turn == null && item.state in setOf("sent", "unsure") && item.json.optString("key").isNotEmpty() &&
-        "rewind" in chat.can && !chat.working && chat.asks.isEmpty() && !follows && !copied(item)
+/** Whether a person's message can be gone back to. */
+internal fun ChatRoom.editable(item: ChatItem): Boolean = state?.let { goesBackTo(item, it, follows) } == true && !copied(item)
+
+/** Whether [chat] goes back to before [item]: it began a turn that went to the agent, nothing runs, nothing is asked. To its own program one that the
+ * agent's record brought has no key, and is no place it goes back to; in the agent's own Terminal one that was typed there is as good. */
+internal fun goesBackTo(item: ChatItem, chat: ChatState, follows: Boolean): Boolean {
+    if (item.kind != "user" || item.turn != null || item.state !in setOf("sent", "unsure") || chat.working || chat.asks.isNotEmpty()) return false
+    return if ("back" in chat.can) chat.going == null else "rewind" in chat.can && !follows && item.json.optString("key").isNotEmpty()
+}
+
+/** Why the files stay as they are: in [words] of the app, with what the computer [told] of it, or in the computer's alone. */
+internal data class Stays(@param:StringRes val words: Int?, val told: String = "")
+
+@Composable
+private fun Stays.said(): String = when {
+    words == null -> saidSentences(told)
+    told.isEmpty() -> t(words)
+    else -> t(words, said(told))
 }
 
 /** Why the files cannot be taken back with the conversation to before [item]; none where they can. The chat's program looks again itself, and at more
  * than at the chats that were opened here. */
-@StringRes
-internal fun ChatRoom.filesStay(item: ChatItem, others: Collection<ChatRoom> = host.openChats): Int? {
+internal fun ChatRoom.filesStay(item: ChatItem, others: Collection<ChatRoom> = host.openChats): Stays? {
     val folder = hello?.folder.orEmpty()
-    val turn = items.firstOrNull { it.kind == "turn" && it.at > item.at }
-    return when {
-        others.any { it !== this && it.ready && it.state?.working == true && overlap(it.hello?.folder.orEmpty(), folder) } -> R.string.rewind_another_works
-        turn?.json?.optJSONObject("checkpoint")?.optString("before").isNullOrEmpty() -> R.string.rewind_no_checkpoint
-        else -> null
-    }
+    if (others.any { it !== this && it.ready && it.state?.working == true && overlap(it.hello?.folder.orEmpty(), folder) }) return Stays(R.string.rewind_another_works)
+    return unkept(items, items.firstOrNull { it.kind == "turn" && it.at > item.at }, hello?.git)
+}
+
+/** Why no checkpoint of before [turn] was kept, none where one was: as the turn itself says, or the note under it, or the conversation's; or that its
+ * folder is in no Git repository, where its program told that ([git]). Never a reason that is not known to be the one. */
+internal fun unkept(items: List<ChatItem>, turn: ChatItem?, git: Boolean?): Stays? {
+    fun words(of: JSONObject?, name: String) = (of?.opt(name) as? String)?.trim()?.ifEmpty { null }
+    val checkpoint = turn?.json?.optJSONObject("checkpoint")
+    if (words(checkpoint, "before") != null) return null
+    val why = words(checkpoint, "why") ?: words(turn?.let { one -> items.firstOrNull { it.id == "unrecorded-" + one.id } }?.json, "why")
+    if (why != null) return Stays(R.string.rewind_files_why, why)
+    items.firstOrNull { it.id == "checkpoints-off" }?.text?.trim()?.ifEmpty { null }?.let { return Stays(null, it) }
+    return Stays(if (git == false) R.string.rewind_no_checkpoint else R.string.rewind_no_checkpoint_plain)
 }
 
 /** Whether what is done in one of two folders is done in the other too: they are one, or one lies in the other. */
@@ -86,17 +106,18 @@ internal val ChatRoom.ways: List<GoOn> get() = goingOn(hello?.chat, hello?.side 
 
 /** How a new chat can go on from [chat]: as a copy of it (Claude Code, Codex and Pi; Antigravity forks nothing), and with another agent, which is told what was
  * said. A [side] question ends beside its chat, and nothing goes on from there. A conversation in its agent's own program in a Terminal ([follows]) is no
- * chat a computer keeps: a new one finds it only where it tells that it can be copied. */
+ * chat a computer keeps: what was said there tells the program that reads it, where that is one that can. Such a one tells of the conversation's room or
+ * of the agent's sub-agents too. */
 internal fun goingOn(chat: String?, side: Boolean, can: Collection<String>, follows: Boolean): List<GoOn> = when {
     chat.isNullOrEmpty() || side -> emptyList()
     "fork" in can -> listOf(GoOn.Fork, GoOn.Continue)
-    follows -> emptyList()
+    follows && "room" !in can && "agents" !in can -> emptyList()
     else -> listOf(GoOn.Continue)
 }
 
 /** Goes back to before a message, one at a time. What the chat was not there to hear it does not hear later: all that came since would go too. Where it
- * did hear it and only its answer was lost with the line, that message is out of the conversation and its words are nowhere: they are asked for once more
- * as soon as the chat is there. */
+ * did hear it and only its answer was lost with the line, that message is out of the conversation, or the program in its Terminal is at it still, and
+ * its words are nowhere: they are asked for once more as soon as the chat is there. */
 internal class ChatBack(private val line: ChatLine, private val scope: CoroutineScope,
     /** It went back: the chat's answer has the words and the files of that message. */
     private val back: (JSONObject) -> Unit,
@@ -108,6 +129,7 @@ internal class ChatBack(private val line: ChatLine, private val scope: Coroutine
     /** What was asked, until it is answered. */
     private var asked: Asked? = null
     private var asking: Job? = null
+    val waits: Boolean get() = asked != null
 
     fun go(message: String, files: Boolean) {
         if (asked == null && line.ready) ask(Asked(message, files, UUID.randomUUID().toString()))
@@ -131,7 +153,8 @@ internal class ChatBack(private val line: ChatLine, private val scope: Coroutine
 
     fun ready() {
         val one = asked ?: return
-        if (line.item(one.message) == null) ask(one, again = true) else asked = null
+        val gone = line.item(one.message) == null
+        if (gone || line.state?.going != null) ask(one, again = gone) else asked = null
     }
 
     /** The chat knows nothing any more of what was asked before: another conversation goes on in it, or its program was started anew. */
@@ -156,13 +179,15 @@ internal fun RewindQuestion(room: ChatRoom) {
     val item = room.rewinding ?: return
     // Settled as the question comes: an answer that came or went later would move the others under the finger.
     val stay = remember(item.id) { room.filesStay(item) }
-    val there = room.ready
+    val ready = room.ready
     val answers = buildList {
-        add(Answer(t(R.string.rewind_keep), "rewind-keep", danger = false, enabled = there) { room.rewind(item, files = false) })
-        if (stay == null) add(Answer(t(R.string.rewind_files), "rewind-files", enabled = there) { room.rewind(item, files = true) })
+        add(Answer(t(R.string.rewind_keep), "rewind-keep", danger = false, enabled = ready) { room.rewind(item, files = false) })
+        if (stay == null) add(Answer(t(R.string.rewind_files), "rewind-files", enabled = ready) { room.rewind(item, files = true) })
     }
+    val there = room.goesBackThere
     AskBeside(t(R.string.rewind_title), answers, { room.rewinding = null }, tag = "rewind",
-        lines = listOf(t(R.string.rewind_line, messageName(item)), t(stay ?: R.string.rewind_files_line)))
+        lines = listOf(t(if (there) R.string.there_rewind_line else R.string.rewind_line, messageName(item)),
+            stay?.said() ?: t(if (there) R.string.there_rewind_files_line else R.string.rewind_files_line)))
 }
 
 /** What a press on a message of the person's own offers: Copy, Edit from Here where it can be gone back to, and Repeat
@@ -173,10 +198,7 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
     MenuPopup(open, dismiss) {
         group {
             item(t(R.string.copy), G.Copy, "said-copy") { context.copy(message.text) }
-            if (room.editable(message)) item(t(R.string.rewind_edit), G.Pencil, "said-edit", enabled = room.ready) {
-                room.problem = null
-                room.rewinding = message
-            }
+            if (room.editable(message)) item(t(R.string.rewind_edit), G.Pencil, "said-edit", enabled = room.ready) { room.askToGoBack(message) }
         }
         if (repeat != null && room.repeats(message)) group { item(t(R.string.task_repeat), G.RotateCcwClock, "said-repeat") { repeat() } }
     }

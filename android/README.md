@@ -54,6 +54,8 @@ An agent that runs as a chat shows its answers as text; the steps of a finished 
 
 **About**, in the **…** of a chat, says what the conversation is: its agent, how full it is and what it used, what runs in it and can be stopped, what is still to do, and its MCP servers, which are turned on and off there. **/status**, **/context**, **/todos** and **/mcp** open it where they are.
 
+Tap a message of yours for **Edit from Here**: the conversation goes back to before it, and its words stand in the field. **Undo** in the chat brings everything back until you send something. An agent in its own terminal does this too, and its terminal shows it. Where it cannot, a line over the field says why, with a button to its terminal.
+
 Under an answer, **Fork** goes on from there in a new chat, with the same agent or with another one that is told what was said.
 
 New work starts its agent as a chat; choose **Terminal** beside the agent if you want that, and the phone remembers it once it starts. The round button left of the field, or of the keys, shows a conversation in its other form, also one typed in a shell. It asks first while the agent works.

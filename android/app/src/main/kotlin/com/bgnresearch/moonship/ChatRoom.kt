@@ -31,9 +31,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
  * next one it says hello with what it holds and hears only what changed. */
-internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
+internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The conversation goes on in its Terminal's own program: this shows it, and what is written is typed there. */
     val follows: Boolean = false) {
+    /** The conversation, as the computer names it: another one once a chat had the program in its Terminal go on with that. */
+    var chat by mutableStateOf(chat)
+        private set
     /** How this phone signs its answers. */
     val by: String = deviceName(host.app)
     /** The computer as it was started then: after another start the number of this Terminal is another's. */
@@ -86,7 +89,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** The conversation that went on in the Terminal ended. */
     val over get() = follows && (refused != null || state?.phase == "ended")
     /** It ended, or its Terminal goes on with another one. */
-    val ended get() = over || follows && host.sidebar.talks[terminal] != chat
+    val ended get() = over || follows && host.sidebar.talks[terminal] != chat && !inTerminal.changes
     /** Whether something can be written to the agent here: to one in its Terminal only where its computer types it there. */
     val writes get() = !follows || state?.can?.contains("queue") == true
 
@@ -97,6 +100,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
     /** What the agent asks, and what is given for an answer here. */
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
+    /** What the program in its Terminal is had to show, where the conversation goes on there. */
+    val inTerminal: ChatThere = ChatThere(line, keep, writing, host.scope)
     val draft: String get() = writing.draft
     val files get() = writing.files
     val outbox get() = writing.outbox
@@ -118,6 +123,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         if (from.follows) writing.takeFrom(from.writing)
     }
 
+    /** The computer names [chat] for the Terminal. Where a chat had the program there show that one, this goes on with it. */
+    fun goesOn(chat: String) {
+        if (!follows || chat == this.chat || !inTerminal.goesOn(chat, back.waits)) return
+        this.chat = chat
+        line.meant = chat
+    }
+
     /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. */
     fun send(now: Boolean) = asks.send(now)
 
@@ -134,9 +146,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         // Signing in is done in the agent's own program, in the Terminal.
         if (action == "signin" || action == TERMINAL) return showTerminal()
         actProblem.remove(item.id)
+        // The Undo of a going back is the chat's own request (0.29), as the window asks it: why it was not done stands where a going back says so.
+        if (action == "undo") return request { inTerminal.undo() }
         host.scope.launch {
-            // The Undo of a going back is the chat's own request (0.29), as the window asks it.
-            try { if (action == "undo") { line.undo(); writing.unwound() } else line.act(item.id, action) }
+            try { line.act(item.id, action) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
             catch (_: Exception) {}
@@ -278,6 +291,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         val now = android.os.SystemClock.elapsedRealtime()
         for (id in change.items) if (line.item(id)?.state == "doing") seen.putIfAbsent(id, now)
         asks.told(change)
+        inTerminal.told()
         if (over) asks.end()
         if (change.ready) {
             stops.ready()
@@ -334,6 +348,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         asks.rest()
         stops.lost()
         back.lost()
+        inTerminal.lost()
     }
 
     /** Its tab is gone. The words that nobody has, those for what it asked too, to be taken along. */
@@ -372,9 +387,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** Why a request of the queue, a takeback or a compaction was refused, in the chat's words. */
     var problem by writing::problem
 
-    private fun request(work: suspend () -> Unit): Job {
+    private fun request(work: suspend () -> Unit) {
         problem = null
-        return host.scope.launch {
+        host.scope.launch {
             try { work() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { problem = refused.words }
@@ -394,13 +409,20 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     /** The message asked about for Edit from Here, while the question is open. */
     var rewinding by mutableStateOf<ChatItem?>(null)
-    private val back = ChatBack(line, host.scope, { writing.rewound(it.optString("text"), it.optJSONArray("files").objects()) }) { problem = it }
+    private val back = ChatBack(line, host.scope, {
+        inTerminal.answered(it)
+        writing.rewound(it.optString("text"), it.optJSONArray("files").objects())
+    }) { problem = it }
 
     /** Back to before [item]: what came since goes, its words come into the field; the files too where [files]. */
     fun rewind(item: ChatItem, files: Boolean) {
         problem = null
         back.go(item.id, files)
     }
+
+    /** The file that the agent in the Terminal gets before it can go back there, while that is asked about. */
+    var settingUp by mutableStateOf<String?>(null)
+    fun setUp() = request { line.setUp() }
 
     /** What the agent tells of itself and of the conversation once it is asked. */
     val tells = ChatTells(line, host.scope)
@@ -412,7 +434,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     fun compact() = request { line.compact() }
 
-    fun clear() = request { line.control("clear") }
+    fun clear() = request { inTerminal.begin() }
 
     /** The picker of Continue with Another Agent is open, because its plan ran out. */
     var continuing by mutableStateOf(false)
