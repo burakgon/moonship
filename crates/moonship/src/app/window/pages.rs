@@ -178,7 +178,7 @@ impl Viewer {
     /// at its address: the browser remembers no private page, and none that
     /// had no address.
     fn page_closed(&mut self, view: View, number: u32) {
-        if self.hidden_gone(number) {
+        if self.hidden_gone(view, number) {
             return;
         }
         let Some(bar) = &mut self.bar else { return };

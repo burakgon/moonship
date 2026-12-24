@@ -39,8 +39,9 @@ const ASKS: &str = "(() => {
 
 #[derive(Default)]
 pub(super) struct Closings {
-    /// What was closed last, while it can be brought back.
-    held: Option<Held>,
+    /// What was closed while it can be brought back, the last one last: the
+    /// line in the corner offers that one, and the one before it after.
+    held: Vec<Held>,
     /// What is being ended, until its computer says so.
     ending: Vec<Ending>,
     /// The page asked whether its site asks before it is left.
@@ -54,6 +55,8 @@ struct Held {
     /// The computer it is on, by the connection it was closed over.
     route: Connection,
     name: String,
+    /// The line that offers it back.
+    says: (Icon, String),
     what: What,
     stood: Stood,
     /// What stood in the fields of its chats, put aside in the drafts of
@@ -135,7 +138,6 @@ impl Viewer {
     /// of the project; where it cannot, the user is asked first, unless that
     /// was `asked` already.
     pub(super) fn close_terminals(&mut self, view: View, ids: &[u32], helpers: &[u32], asked: bool) {
-        self.end_held(view);
         let Some(bar) = &mut self.bar else { return };
         let Some(&first) = ids.first() else { return };
         // One made a tab of its own while the question stood stays open.
@@ -173,8 +175,17 @@ impl Viewer {
             let _ = self.requests.send((Request::Focus { id: now }, None));
         }
         let says = if aside { format!("{}. {ASIDE}", closed(&name)) } else { closed(&name) };
-        self.offer_undo(view, icon, says);
-        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Terminals { ids: all, requests }, stood, written });
+        self.closings.held.push(Held { route: self.connection.clone(), name, says: (icon, says), what: What::Terminals { ids: all, requests }, stood, written });
+        self.offer_last(view);
+    }
+
+    /// The line in the corner is of what was closed last of all that can
+    /// still be brought back.
+    fn offer_last(&mut self, view: View) {
+        self.withdraw_undo();
+        if let Some((icon, says)) = self.closings.held.last().map(|held| held.says.clone()) {
+            self.offer_undo(view, icon, says);
+        }
     }
 
     /// Closes a page, as its cross or ⌘W does. One whose site asks before it
@@ -218,7 +229,6 @@ impl Viewer {
             let _ = self.browser(view, &format!("close {number}"));
             return;
         }
-        self.end_held(view);
         let Some(bar) = &self.bar else { return };
         let (name, stood) = (bar.name(key).into_owned(), bar.stood(&[key]));
         let hushed = bar.browsers.state(key).is_none_or(|state| !state.muted);
@@ -226,16 +236,17 @@ impl Viewer {
         if hushed {
             let _ = self.browser(view, &format!("perform {number} mute"));
         }
-        self.offer_undo(view, Icon::Browser, closed(&name));
-        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Page { number, hushed }, stood, written: Vec::new() });
+        let says = (Icon::Browser, closed(&name));
+        self.closings.held.push(Held { route: self.connection.clone(), name, says, what: What::Page { number, hushed }, stood, written: Vec::new() });
+        self.offer_last(view);
         view.request_frame();
     }
 
-    /// Brings back what was closed last, as it was: whether there was
-    /// anything to bring back.
+    /// Brings back what was closed last, as it was, and offers what was
+    /// closed before it: whether there was anything to bring back.
     pub(super) fn undo_close(&mut self, view: View) -> bool {
-        let Some(mut held) = self.closings.held.take() else { return false };
-        self.withdraw_undo();
+        let Some(mut held) = self.closings.held.pop() else { return false };
+        self.offer_last(view);
         // What was written in one that ended by itself meanwhile stays in
         // the drafts.
         let bar = self.bar_of(&held.route);
@@ -291,11 +302,15 @@ impl Viewer {
         });
     }
 
-    /// Ends what was closed last: its line went, another tab was closed, or
-    /// the window quits.
+    /// Ends what was closed: its line went, or the window quits.
     pub(super) fn end_held(&mut self, view: View) {
-        let Some(mut held) = self.closings.held.take() else { return };
-        self.withdraw_undo();
+        for held in std::mem::take(&mut self.closings.held) {
+            self.withdraw_undo();
+            self.end(view, held);
+        }
+    }
+
+    fn end(&mut self, view: View, mut held: Held) {
         let here = self.connection.same(&held.route);
         match &mut held.what {
             What::Page { number, .. } => {
@@ -325,12 +340,12 @@ impl Viewer {
 
     /// A page out of sight went by itself, and nothing brings it back as it
     /// was: whether it was one.
-    pub(super) fn hidden_gone(&mut self, number: u32) -> bool {
+    pub(super) fn hidden_gone(&mut self, view: View, number: u32) -> bool {
         if !self.bar.as_mut().is_some_and(|bar| bar.browsers.gone(number)) {
             return false;
         }
-        if self.closings.held.take_if(|held| matches!(held.what, What::Page { number: page, .. } if page == number)).is_some() {
-            self.withdraw_undo();
+        if let Some(at) = self.closings.held.iter().position(|held| matches!(held.what, What::Page { number: page, .. } if page == number)) {
+            self.let_go_of(view, at);
         }
         true
     }
@@ -349,35 +364,44 @@ impl Viewer {
                 self.leave_site(view, number, asks);
             }
         }
-        if let Some((route, ids)) = self.closings.held.as_ref().map(|held| (held.route.clone(), held.what.terminals().to_vec())) {
-            let bar = self.bar_of(&route);
-            let gone = !ids.is_empty() && bar.as_ref().is_some_and(|bar| !ids.iter().any(|&id| bar.closes(id)));
-            if gone {
+        if !self.closings.held.is_empty() && !self.undo_stands() {
+            self.end_held(view);
+        }
+        let mut at = 0;
+        while let Some((route, ids)) = self.closings.held.get(at).map(|held| (held.route.clone(), held.what.terminals().to_vec())) {
+            match self.bar_of(&route).map(|bar| ids.is_empty() || ids.iter().any(|&id| bar.closes(id))) {
+                Some(true) => at += 1,
                 // It ended by itself, or was closed on another screen: there
                 // is nothing to bring back.
-                self.withdraw_undo();
-                if let Some(mut held) = self.closings.held.take() {
+                Some(false) => {
+                    let mut held = self.let_go_of(view, at);
                     self.talks.forget_written(&route, &mut held.written);
                 }
-            } else if bar.is_none() {
                 // Its computer was left, or reached anew: what is open there
                 // is told anew too.
-                self.withdraw_undo();
-                if let Some(mut held) = self.closings.held.take() {
+                None => {
+                    let mut held = self.let_go_of(view, at);
                     self.not_closed(view, &mut held, None);
                 }
-            } else if !self.undo_stands() {
-                self.end_held(view);
             }
         }
         self.hear_endings(view);
         self.pages_left(view);
     }
 
+    /// Takes one out of what can be brought back: its line goes with it.
+    fn let_go_of(&mut self, view: View, at: usize) -> Held {
+        let held = self.closings.held.remove(at);
+        if at == self.closings.held.len() {
+            self.offer_last(view);
+        }
+        held
+    }
+
     /// Whether what was closed has ended, for its computer too: until then it
     /// would count it among what is open.
     pub(super) fn closings_over(&self) -> bool {
-        self.closings.held.is_none() && self.closings.ending.is_empty()
+        self.closings.held.is_empty() && self.closings.ending.is_empty()
     }
 
     fn hear_endings(&mut self, view: View) {
@@ -436,7 +460,7 @@ impl Viewer {
     /// Whether something closed can still be brought back: a window that
     /// opens itself anew waits for that.
     pub(super) fn holds_a_close(&self) -> bool {
-        self.closings.held.is_some()
+        !self.closings.held.is_empty()
     }
 }
 

@@ -131,9 +131,10 @@ fn a_closed_tab_can_be_brought_back_for_some_seconds_with_its_program_as_it_was(
     assert_eq!(tabs(&mut app).0, ["1", "3"]);
 }
 
-/// Closed in a row, each ends the one before it, and the last can come back.
+/// Closed in a row, each can come back, the last one first: the line offers
+/// the one before it then. Left alone, they end once the line is gone.
 #[test]
-fn a_second_close_ends_the_first_and_only_the_last_comes_back() {
+fn tabs_closed_in_a_row_come_back_one_after_the_other() {
     let host = Client::new();
     let mut app = window(&host);
     shell(&host, "Third");
@@ -142,22 +143,27 @@ fn a_second_close_ends_the_first_and_only_the_last_comes_back() {
     until(|| tabs(&mut app).1 == "1");
     app.click("button 2.close");
     until(|| tabs(&mut app).0 == ["1", "3"]);
-    assert!(lives(&host, "2"));
-    let second = Instant::now();
-    app.click("button 3.close");
-    until(|| tabs(&mut app).0 == ["1"] && !lives(&host, "2"));
-    assert!(second.elapsed() < Duration::from_secs(5) && lives(&host, "3"));
-    assert_eq!(toasts(&mut app), ["Closed “Third” | Undo"]);
-    app.ask("command 60");
-    until(|| tabs(&mut app) == (vec!["1".into(), "3".into()], "1".into()));
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(lives(&host, "3") && toasts(&mut app).is_empty(), "{}", app.scene());
-    // By the time it closes for good the work is where it was.
     app.click("button 3.close");
     until(|| tabs(&mut app).0 == ["1"]);
+    assert_eq!(toasts(&mut app), ["Closed “Third” | Undo"]);
+    assert!(lives(&host, "2") && lives(&host, "3"));
+    app.ask("command 60");
+    until(|| tabs(&mut app) == (vec!["1".into(), "3".into()], "1".into()));
+    assert_eq!(toasts(&mut app), ["Closed “Server” | Undo"]);
+    press_offer(&mut app);
+    until(|| tabs(&mut app) == (vec!["1".into(), "2".into(), "3".into()], "1".into()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(lives(&host, "2") && lives(&host, "3") && toasts(&mut app).is_empty(), "{}", app.scene());
+    // One that ends by itself meanwhile is offered no more; the other is.
+    app.click("button 2.close");
+    until(|| tabs(&mut app).0 == ["1", "3"]);
+    app.click("button 3.close");
+    until(|| tabs(&mut app).0 == ["1"]);
+    host.ok(&["write", "3", "exit\r"]);
+    until(|| toasts(&mut app) == ["Closed “Server” | Undo"]);
+    // By the time they close for good the work is where it was.
     app.click("button 1.close");
-    until(|| !lives(&host, "3"));
-    until(|| !lives(&host, "1"));
+    until(|| !lives(&host, "2") && !lives(&host, "1"));
     assert!(!host.ok(&["layout"]).contains("tab "), "{}", host.ok(&["layout"]));
 }
 
