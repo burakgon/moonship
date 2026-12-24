@@ -327,10 +327,11 @@ impl Viewer {
 
     /// Files open on a computer whose Terminals began anew stand beside those
     /// of their folder, with what is typed in them.
-    pub(super) fn move_files(&mut self, old: &Connection) {
-        let Some(bar) = &self.bar else { return };
-        for file in self.files.iter_mut().chain(&mut self.editors.parked).filter(|file| file.connection.same(old)) {
-            file.connection = self.connection.clone();
+    pub(super) fn move_files(&mut self) {
+        let (Some(bar), here) = (&self.bar, &self.connection) else { return };
+        let before = |file: &&mut Box<Files>| file.connection.name() == here.name() && !file.connection.same(here);
+        for file in self.files.iter_mut().chain(&mut self.editors.parked).filter(before) {
+            file.connection = here.clone();
             file.id = bar.ids().into_iter().find(|&id| bar.works_in(id) == Some(file.folder.as_str())).unwrap_or(0);
         }
     }

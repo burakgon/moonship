@@ -5,6 +5,7 @@
 //! where the next one ended at once too, a button begins it.
 use super::computers::{Doing, Then};
 use super::*;
+use crate::app::pull_page::PullPage;
 use crate::app::question::{Question, Tone, Words};
 use crate::bridge::Keeper;
 
@@ -146,13 +147,15 @@ impl Viewer {
         })
     }
 
-    /// What the window holds of the computer in front goes on with the next
-    /// way to it, `old` being the one before.
-    pub(super) fn carry_over(&mut self, old: &Connection) {
-        for page in self.pull_page.iter_mut().chain(&mut self.pull_pages).filter(|page| page.connection.same(old)) {
-            page.connection = self.connection.clone();
+    /// What the window holds of the computer in front goes on with this way
+    /// to it, where it came by one before.
+    pub(super) fn carry_over(&mut self) {
+        let here = &self.connection;
+        let before = |page: &&mut PullPage| page.connection.name() == here.name() && !page.connection.same(here);
+        for page in self.pull_page.iter_mut().chain(&mut self.pull_pages).filter(before) {
+            page.connection = here.clone();
         }
-        self.move_files(old);
+        self.move_files();
     }
 }
 

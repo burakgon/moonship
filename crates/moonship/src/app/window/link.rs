@@ -55,7 +55,7 @@ impl Viewer {
             return None;
         }
         Some(match self.connection.host() {
-            Some(host) if self.fleet.connected(&host.name) == Some(false) => (format!("{} is not connected", host.name), Some("Connect")),
+            Some(host) if self.fleet.waits(&self.connection) => (format!("{} is not connected", host.name), Some("Connect")),
             Some(host) => (format!("Reconnecting to {}…", host.name), None),
             None => self.ended_word().map(|(says, button)| (says.to_owned(), button.then_some("Start Again")))?,
         })

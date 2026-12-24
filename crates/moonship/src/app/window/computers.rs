@@ -32,6 +32,9 @@ pub(super) struct Fleet {
     /// What was asked for a computer while a job went on, done after it.
     then: HashMap<String, Doing>,
     after: Option<(String, Then, Instant)>,
+    /// The way to the computer in front that leads nowhere any more, as
+    /// another Keeper runs there since.
+    left_behind: Option<Connection>,
 }
 
 /// What is done to a saved computer, beside the window: SSH and the
@@ -147,15 +150,18 @@ struct Scan {
     hosts: Vec<Computer>,
     incoming: Vec<Computer>,
     opened: Vec<(Connection, UnixStream)>,
-    obsolete: Vec<Connection>,
+    /// The ways that lead nowhere now, and whether that is so for good, as
+    /// another Keeper runs there.
+    obsolete: Vec<(Connection, bool)>,
 }
 impl Scan {
     fn read(known: HashMap<String, Connection>, active: String, requested: Option<String>) -> Option<Self> {
         let (incoming, hosts): (Vec<Computer>, Vec<Computer>) = bridge::computers().ok()?.into_iter().partition(|h| h.name.starts_with('@'));
         let mut obsolete = Vec::new();
         for (name, c) in &known {
-            if c.outdated() || (c.remote() && !hosts.iter().any(|h| h.name == *name && h.state != "offline")) {
-                obsolete.push(c.clone());
+            let outdated = c.outdated();
+            if outdated || (c.remote() && !hosts.iter().any(|h| h.name == *name && h.state != "offline")) {
+                obsolete.push((c.clone(), outdated));
             }
         }
         let mut opened = Vec::new();
@@ -164,7 +170,7 @@ impl Scan {
                 continue;
             }
             if let Some(route) = known.get(name)
-                && !obsolete.iter().any(|old| old.same(route))
+                && !obsolete.iter().any(|(old, _)| old.same(route))
             {
                 continue;
             }
@@ -284,6 +290,12 @@ impl Fleet {
     /// Whether a saved computer is one to connect to, or to disconnect.
     pub(super) fn connected(&self, name: &str) -> Option<bool> {
         self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")
+    }
+
+    /// Whether what is lost of the computer in front waits for a person: else
+    /// it goes on by itself.
+    pub(super) fn waits(&self, route: &Connection) -> bool {
+        self.connected(route.name()) == Some(false) || self.left_behind.as_ref().is_some_and(|left| left.same(route))
     }
 
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
@@ -482,9 +494,13 @@ impl Fleet {
                     self.incoming = scan.incoming;
                     // One connected since is no longer failed.
                     self.errors.retain(|name, _| self.hosts.iter().any(|h| &h.name == name && h.state == "offline"));
-                    for old in scan.obsolete {
+                    self.left_behind = None;
+                    for (old, outdated) in scan.obsolete {
                         crate::app::forwards::with(|open| open.stop_route(&old));
                         let name = old.name();
+                        if outdated && old.same(active) {
+                            self.left_behind = Some(active.clone());
+                        }
                         if self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
                             self.others.remove(name);
                             old.retire();
@@ -1086,8 +1102,8 @@ impl Viewer {
         std::mem::swap(&mut self.trail, &mut next.trail);
         std::mem::swap(&mut self.alerts, &mut next.alerts);
         std::mem::swap(&mut self.told, &mut next.told);
+        self.carry_over();
         if next.connection.name() == name {
-            self.carry_over(&next.connection);
             next.connection.retire();
         } else {
             self.fleet.others.insert(next.connection.name().to_owned(), next);

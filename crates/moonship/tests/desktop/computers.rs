@@ -25,7 +25,7 @@ fn rows(app: &mut App) -> Vec<String> {
 /// Waits until this workspace is in front, and what is typed goes to its
 /// Terminal alone.
 #[track_caller]
-fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &str) {
+pub(super) fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &str) {
     let (computer, _) = name.split_once('.').unwrap();
     see(app, &format!("active-computer {computer} "));
     let deadline = patience();

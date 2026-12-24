@@ -90,14 +90,14 @@ fn workspace(host: &Client, folder: &str) -> String {
 
 /// Opens a file from the panel and waits for its text.
 #[track_caller]
-fn open_file(app: &mut App, name: &str) {
+pub(super) fn open_file(app: &mut App, name: &str) {
     app.show_files(&format!("file {name}"));
     app.click(&format!("explorer-file {name}"));
     until(|| app.scene().contains("\nfiles-lines ") && app.scene().contains(&format!("\nfile-tab {name} ")));
 }
 
 /// What the file in front says.
-fn text(app: &mut App) -> String {
+pub(super) fn text(app: &mut App) -> String {
     app.ask("select-all");
     app.ask("copy").trim_start_matches("ok ").trim_end().trim_end_matches("\\n").to_owned()
 }

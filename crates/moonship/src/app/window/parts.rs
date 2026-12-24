@@ -270,7 +270,7 @@ impl Viewer {
         }
         self.join_documents(view, documents, here);
         if renewed {
-            self.carry_over(&route);
+            self.carry_over();
         }
         // What is written for a commit is on the disk: another way to its
         // computer has its own of it.
