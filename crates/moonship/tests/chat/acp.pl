@@ -68,11 +68,12 @@ while (defined(my $in = take())) {
         }
         logged('servers', $json->encode($in->{params}{mcpServers}));
         # How it takes servers: after `slow N` seconds, in which it reads nothing, or not at all, with the words after
-        # `refuse`.
-        if (@{ $in->{params}{mcpServers} } && open my $how, '<', "$ENV{HOME}/servers") {
+        # `refuse`. After `lost` it says those of every conversation, with servers or without.
+        if (open my $how, '<', "$ENV{HOME}/servers") {
             my ($word, $rest) = <$how> =~ /^(\S+) ?(.*)$/;
-            select undef, undef, undef, $rest if $word eq 'slow';
-            if ($word eq 'refuse') { out({ id => $id, error => { code => -32602, message => $rest } }); next }
+            my $given = @{ $in->{params}{mcpServers} };
+            select undef, undef, undef, $rest if $given && $word eq 'slow';
+            if ($word eq 'lost' || $given && $word eq 'refuse') { out({ id => $id, error => { code => -32602, message => $rest } }); next }
         }
         # As Antigravity, which writes down the tools of a server of its own list once that has told them: each line of
         # `tells-tools` is such a folder under its home, and after how many seconds.

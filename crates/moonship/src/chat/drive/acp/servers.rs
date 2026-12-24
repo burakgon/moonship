@@ -29,7 +29,9 @@ pub(super) struct Told {
     /// The agent takes addresses as well as commands, once it said so.
     addresses: bool,
     said: bool,
-    /// It would open no conversation with them, and told the chat why.
+    /// Why it opened no conversation with them, until it has opened one
+    /// without; and whether that was said in the chat.
+    why: Option<String>,
     refused: bool,
     /// Since when its conversation is asked for with them, until it answers.
     opening: Option<Instant>,
@@ -142,17 +144,26 @@ impl Acp {
         self.ready && self.prompt.is_none() && self.own.is_none() && self.asks.is_empty() && !self.helpers.works()
     }
 
-    /// Its conversation is open, with the servers it was asked for with
-    /// `since`, if it was.
-    pub(super) fn has_opened(&mut self, since: Option<Instant>) {
-        if let Some(since) = since {
-            self.told.servers.came(since.elapsed(), Vec::new());
+    /// It would not open a conversation with them: it is asked for one
+    /// without. Where it opens that, they were the reason.
+    pub(super) fn opens_without_servers(&mut self, why: String) {
+        self.told.servers.in_vain();
+        self.told.why = Some(why);
+        self.open(J::Arr(Vec::new()));
+    }
+
+    /// Its conversation is `open`, or cannot be opened: with the servers it
+    /// was asked for with `since`, if it was.
+    pub(super) fn has_opened(&mut self, since: Option<Instant>, open: bool) {
+        match (since, self.told.why.take()) {
+            (Some(since), _) if open => self.told.servers.came(since.elapsed(), Vec::new()),
+            (None, Some(why)) if open => self.refuses_servers(&why),
+            _ => {}
         }
     }
 
-    /// It would not open a conversation with them: it is asked for one
-    /// without, and not with these again.
-    pub(super) fn refuses_servers(&mut self, why: &str) {
+    /// It takes none of them, and is not given these again.
+    fn refuses_servers(&mut self, why: &str) {
         self.told.servers.refused();
         self.told.refused = true;
         // It may say it with a part of what it was given.

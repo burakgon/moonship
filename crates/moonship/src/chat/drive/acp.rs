@@ -433,9 +433,9 @@ impl Acp {
                 if let Some(error) = error {
                     let signed_out = dialect::signed_out(self.who.name(), message.get("error").unwrap_or(&J::Null));
                     if with_servers.is_some() && !signed_out {
-                        self.refuses_servers(&error);
-                        return self.open(J::Arr(Vec::new()));
+                        return self.opens_without_servers(error);
                     }
+                    self.has_opened(None, false);
                     if signed_out {
                         self.signed_out();
                     } else {
@@ -455,7 +455,7 @@ impl Acp {
                     self.events.push(Event::State(J::obj().with("phase", J::Null)));
                     return;
                 }
-                self.has_opened(with_servers);
+                self.has_opened(with_servers, true);
                 // The chat has it from now on: another process that takes it
                 // up shows nothing of it again.
                 self.replay &= !loaded;

@@ -227,6 +227,14 @@ fn a_rule_against_it_ends_no_chat() {
     send(&mut client, "second");
     quiet(&mut client);
     assert_eq!(order(&ms, "acp"), ["begins", "some", "none", "first", "second"], "{}", log(&ms, "acp"));
+    let said = |ms: &Moonship| Client::hello(ms, "1", r#"{"hello":1,"app":"test","last":40}"#).1.concat();
+    assert_eq!(said(&ms).matches("Gemini CLI did not take your MCP servers. It says: mcpServers: not allowed here").count(), 1, "{}", said(&ms));
+    // They are not blamed where it opens none without them either.
+    std::fs::write(ms.dir.join("home/servers"), "lost There is no such session\n").unwrap();
+    list(&ms, &[&MEMORY.replace(r#""revision":3"#, r#""revision":4"#)]);
+    send(&mut client, "third");
+    client.until(|line| line.contains("Gemini CLI could not open this conversation: There is no such session"));
+    assert_eq!(said(&ms).matches("did not take your MCP servers").count(), 1, "{}", said(&ms));
 }
 
 /// A server that says nothing for a minute: the message goes after five
