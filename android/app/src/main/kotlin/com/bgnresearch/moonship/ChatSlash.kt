@@ -32,7 +32,7 @@ internal class Slash(
         val ALL = listOf(
             Slash("/clear", R.string.slash_clear, offered = { "clear" in it.can }, run = Run.Clear),
             Slash("/compact", R.string.slash_compact, offered = { "compact" in it.can }, run = Run.Compact),
-            Slash("/plan", R.string.slash_plan, R.string.slash_plan_hint, offered = { planChoice(it) != null }, run = Run.Plan),
+            Slash("/plan", R.string.slash_plan, R.string.slash_plan_hint, offered = { it.option("mode")?.locked == false && planChoice(it) != null }, run = Run.Plan),
             Slash("/model", R.string.slash_model, offered = { it.option("model")?.locked == false }, run = Run.Model),
             Slash("/fork", R.string.slash_fork, offered = { "fork" in it.can }, run = Run.Fork),
             Slash("/btw", R.string.slash_side, R.string.slash_side_hint, offered = { "side" in it.can }, run = Run.Side),

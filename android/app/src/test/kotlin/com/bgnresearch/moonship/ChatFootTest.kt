@@ -327,6 +327,25 @@ class ChatFootTest {
         assertEquals(null to "", modeWord(state(JSONObject())))
     }
 
+    /** As while its agent sleeps: what is locked says why, and its commands are not Moonship's to do. One that says why alone is as locked. */
+    @Test fun whatCannotBeChosenNowSaysWhyAndItsCommandsAreWordsForTheAgent() {
+        val why = "Asleep. Your next message wakes it."
+        fun told(vararg more: Pair<String, Any>) = state(mode("default").apply {
+            getJSONArray("options").put(JSONObject().put("id", "model").put("name", "Model").put("value", "opus")).let { all ->
+                for (at in 0 until all.length()) for ((name, value) in more) all.getJSONObject(at).put(name, value)
+            }
+        })
+        fun ours(state: ChatState) = listOf("/plan", "/model").filter { Slash.typed(it, "claude", state) != null }
+        assertEquals(listOf("/plan", "/model"), ours(told()))
+        assertEquals(null to false, Access.of(told())!!.let { it.why to it.locked })
+        for (state in listOf(told("locked" to true, "why" to why), told("why" to why))) {
+            assertEquals(emptyList<String>(), ours(state))
+            assertEquals(why to true, Access.of(state)!!.let { it.why to it.locked })
+            assertEquals(why to true, state.option("model")!!.let { it.why to it.locked })
+        }
+        assertEquals("a computer of before says no reason", null to true, told("locked" to true).option("model")!!.let { it.why to it.locked })
+    }
+
     @Test fun anAgentIsUsedUpByWhatHoldsForItsOwnModelAlone() {
         fun week(scope: String, used: Double, resets: Long? = 900) = PlanWindow(PlanWindow.Kind.Week, scope, used, resets, false)
         fun plan(vararg windows: PlanWindow, show: Int? = null) = PlanReading("Max", windows.toList(), show)
