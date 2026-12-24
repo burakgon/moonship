@@ -606,6 +606,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n
     };
+    # Its own box at the screen's foot, as Claude Code draws it: from the
+    # start where `boxed` is in its home, else once told `box`.
+    my $boxes = sub { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->() };
+    $boxes->() if -e "$ENV{HOME}/boxed";
     while ($read->(my $key)) {
         if ($key eq "\e") {
             # A paste comes whole between its marks; Esc alone stops.
@@ -703,7 +707,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # the Terminal ends a sleep.
         if ($line =~ s/^in (\d+) //) { my $then = time + $1; sleep 1 while time < $then }
         if ($line eq '/exit') { print "\e[r"; $unrecord->(); exit 0 }
-        if ($line eq 'box') { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->(); $say->('boxed'); next }
+        if ($line eq 'box') { $boxes->(); $say->('boxed'); next }
         # A new conversation, as /clear begins one: told the Terminal.
         # Told `slow`, the next /clear tells the Terminal only after the
         # message that follows it, as a slow hook of Claude Code's does.

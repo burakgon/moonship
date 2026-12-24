@@ -12,15 +12,28 @@ const QUIET: &str = "command 310";
 /// What is said of one whose folder went, and of one whose program did.
 pub(super) const GONE: &str = "Its folder is no longer there.";
 const REMOVED: &str = "Codex is not installed any more.";
+/// Where it is, which is where Moonship looks for it.
+const PROGRAM: &str = ".local/bin/codex";
 
 /// Codex as far as sleep goes: it tells by itself how its conversation goes
-/// on (OSC 7577), says again what it said last there, and works at each line
-/// it is given, until one says that it is done or has failed. Its conversation
-/// is a file of the title and those words.
+/// on (OSC 7577), says again what it said last there, has a prompt as Codex
+/// draws it, and works at each line it is given, until one says that it is
+/// done or has failed. Its conversation is a file of the title and those
+/// words. Opened again it says nothing as long as `waits` is there, and it
+/// holds as many megabytes as `heavy` says.
 const CODEX: &str = r#"#!/bin/sh
 encoded() { printf %s "$1" | base64 | tr -d '\n'; }
-id=${2:-$CONVERSATION}
+asks() { printf '› \033[2mAsk Codex to do anything\033[22m\033[3G'; }
 echo "codex $* in ${PWD##*/}" >> "$HOME/started"
+id=$CONVERSATION
+while [ $# -gt 0 ]; do
+    [ "$1" != resume ] || { id=$2; while [ -e "$HOME/waits" ]; do sleep 0.05; done; }
+    shift
+done
+if [ -e "$HOME/heavy" ]; then
+    perl -e 'my $held = "x" x ($ARGV[0] << 20); open my $told, ">", $ARGV[1]; close $told; sleep 600' "$(cat "$HOME/heavy")" "$HOME/held-$$" &
+    until [ -e "$HOME/held-$$" ]; do sleep 0.05; done
+fi
 { read -r title; read -r said; read -r more; } < "$HOME/conversations/$id"
 printf '\033]0;%s\007' "$title"
 report="pid=$$:time=$(date +%s):argv=$(encoded codex),$(encoded resume),$(encoded "$id")"
@@ -30,12 +43,16 @@ for n in 1 2 3 4 5 6 7 8 9; do echo "$n $title: what it did there, as long as a 
 echo "$said"
 [ -z "$more" ] || printf '%b\n' "$more"
 printf '\033]7501;state=idle:app=codex:msg=%s\007' "$(encoded "$said")"
+asks
 while read -r line; do
     echo "heard <$line>"
     case $line in done) set -- done "All done." ;; fail) set -- error "API Error: 529" ;; *) set -- working "On it" ;; esac
     printf '\033]7501;state=%s:app=codex:msg=%s\007' "$1" "$(encoded "$2")"
+    [ "$1" = working ] || asks
 done
 "#;
+/// What its prompt says where nothing is typed.
+const NOTHING_TYPED: &str = "› Ask Codex to do anything";
 
 /// A computer with Codex, the stand-in, and one Terminal of a shell.
 pub(super) fn computer() -> Client {
@@ -46,27 +63,60 @@ pub(super) fn computer() -> Client {
 }
 
 pub(super) fn furnish(host: &Client) {
-    install_in(host, "codex", CODEX);
+    install_in(host, PROGRAM, CODEX);
     std::fs::create_dir_all(host.0.join("conversations")).unwrap();
 }
 
 /// An agent in a tab of its own in a folder, that said something and waits
 /// for no one. `more` is what it says after that, its lines parted by `\n`.
 pub(super) fn agent(host: &Client, folder: &str, title: &str, said: &str, more: &str) -> String {
+    goes_on(host, folder, &conversation(host, title, said, more))
+}
+
+/// A conversation of its own, by its name.
+fn conversation(host: &Client, title: &str, said: &str, more: &str) -> String {
     let id = format!("0195f3a2-c4d6-7e8f-9a0b-{:012x}", std::fs::read_dir(host.0.join("conversations")).unwrap().count() + 1);
-    goes_on(host, folder, &id, title, said, more)
+    std::fs::write(host.0.join("conversations").join(&id), format!("{title}\n{said}\n{more}\n")).unwrap();
+    id
 }
 
 /// The same in a conversation of this name.
-pub(super) fn goes_on(host: &Client, folder: &str, id: &str, title: &str, said: &str, more: &str) -> String {
-    std::fs::write(host.0.join("conversations").join(id), format!("{title}\n{said}\n{more}\n")).unwrap();
+fn goes_on(host: &Client, folder: &str, id: &str) -> String {
     let path = host.0.join(folder);
     std::fs::create_dir_all(&path).unwrap();
-    let opened = host.command(&["open", "--tab", "--", "codex"]).current_dir(path).env("CONVERSATION", id).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    let opened = host.command(&["open", "--tab", "--", "codex"]).current_dir(path).env("CONVERSATION", id).env("PATH", path_with_codex(host)).output().unwrap();
     assert!(opened.status.success(), "{opened:?}");
     let terminal = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
-    until(|| rows_of(host, &terminal).contains(&said.replace(' ', "")));
+    until_written(host, &terminal, NOTHING_TYPED);
     terminal
+}
+
+fn path_with_codex(host: &Client) -> String {
+    format!("{}:/usr/bin:/bin", host.0.join(".local/bin").display())
+}
+
+/// An agent that is opened again from here on says nothing, until it is let
+/// go on.
+pub(super) fn hold(host: &Client) {
+    std::fs::write(host.0.join("waits"), "").unwrap();
+}
+
+fn let_go_on(host: &Client) {
+    std::fs::remove_file(host.0.join("waits")).unwrap();
+}
+
+/// Types words at an agent's prompt, and sends none of them.
+pub(super) fn type_there(host: &Client, id: &str, words: &str) {
+    host.ok(&["write", id, words]);
+    until_written(host, id, &format!("› {words}"));
+}
+
+/// Puts a menu away as another app that comes in front does: a key that the
+/// seam gives goes on to the Terminal under it.
+pub(super) fn put_away(app: &mut App) {
+    app.ask("focus out");
+    app.ask("focus in");
+    until(|| !app.scene().contains("\nmenu shown "));
 }
 
 /// The place of what a line of the scene names, in pixels.
@@ -250,21 +300,34 @@ fn return_wakes_it_and_nothing_else_that_is_done_there_does_or_is_typed() {
         lit(&mut app);
         dim(&mut app);
     }
-    // Its words can be chosen and copied.
+    // Its words can be found, where Return leads to the next, and chosen and
+    // copied.
+    app.ask("find");
+    see(&mut app, "\nfind bar ");
+    app.ask("commit login test");
+    until(|| app.scene().lines().any(|line| line.starts_with("find bar ") && line.contains(" found ") && line.ends_with(" text login test")));
+    send_key(&mut app, RETURN, 0);
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nfind bar "));
+    dim(&mut app);
     app.ask("select-all");
     assert!(app.ask("copy").contains("Fixed the login test."));
-    std::fs::write(host.0.join("r/play-wake"), "1200").unwrap();
+    hold(&host);
     send_key(&mut app, RETURN, 0);
     bar_says(&mut app, &login, "waking | Waking…");
     assert!(!app.scene().contains(&format!("\nsleeping-button {login} ")), "{}", app.scene());
     agent_reads(&mut app, &format!("local.{login}"), "waking front now Fix the login | Waking…");
     send_key(&mut app, RETURN, 0);
     app.ask("commit leaked");
+    let_go_on(&host);
     until(|| !app.scene().contains("\nsleeping-"));
     assert!(!rows_of(&host, &login).contains("heard"), "{}", host.ok(&["read", &login]));
+    until_written(&host, &login, NOTHING_TYPED);
     app.ask("commit go on");
     send_key(&mut app, RETURN, 0);
     until_written(&host, &login, "heard <go on>");
+    let started = std::fs::read_to_string(host.0.join("started")).unwrap();
+    assert_eq!(started.matches("codex resume ").count(), 1, "{started}");
     // Its button does as Return does, in whichever Pane it is.
     host.ok(&["join", &other, &login, "right"]);
     put(&mut app, &host, &other);
@@ -275,15 +338,26 @@ fn return_wakes_it_and_nothing_else_that_is_done_there_does_or_is_typed() {
     see(&mut app, &format!("\npane-keys {other} "));
 }
 
-/// It says why it did not wake, and tries again.
+/// Rests the pointer on the notice that says who sleeps, and offers to undo
+/// that: it stays as long as the pointer does, or until that is no longer so.
+fn rest_on_notice(app: &mut App) {
+    until(|| !toasts(app).is_empty());
+    let (x, y) = app.center_of("toast 0");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+}
+
+/// It says why it did not wake, and tries again. What said that it sleeps is
+/// gone as soon as it wakes.
 #[test]
 fn one_that_did_not_wake_says_why_and_tries_again() {
     let host = computer();
     let login = agent(&host, "Atlas", "Fix the login", "Fixed the login test.", "");
     let mut app = window(&host, 1280, 800);
     put(&mut app, &host, &login);
+    rest_on_notice(&mut app);
     std::fs::rename(host.0.join("Atlas"), host.0.join("Away")).unwrap();
     send_key(&mut app, RETURN, 0);
+    until(|| toasts(&mut app).is_empty());
     bar_says(&mut app, &login, &format!("not-woken | It did not wake | {GONE}"));
     see(&mut app, &format!(" Fix the login | It did not wake: {GONE}\n"));
     assert_eq!(told(&app.scene(), &format!("sleeping-button {login}")).as_deref(), Some("Try Again"));
@@ -313,9 +387,19 @@ fn offered(app: &mut App, what: &str) -> [String; 2] {
     app.menu_of(what);
     let rows = menu_rows(app);
     let at = rows.iter().position(|row| row.contains("Put to Sleep") || row.contains("Rows to Sleep") || row.contains("Wake")).unwrap_or_else(|| panic!("{what} has none: {rows:#?}"));
-    send_key(app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nmenu shown "));
+    put_away(app);
     [rows[at].clone(), rows.get(at + 1).cloned().unwrap_or_default()]
+}
+
+/// Waits until the menu of what is named so has this row. One that has just
+/// come back can be put to sleep again once it told its conversation.
+fn until_offered(app: &mut App, what: &str, row: &str) {
+    until(|| {
+        app.menu_of(what);
+        let there = menu_rows(app).iter().any(|offered| offered == row);
+        put_away(app);
+        there
+    });
 }
 
 /// An agent that says it is in a state, with nothing behind it that could
@@ -331,6 +415,7 @@ pub(super) fn state(host: &Client, folder: &str, state: &str, word: &str, title:
 #[test]
 fn the_menu_offers_it_where_it_can_be_done_and_says_why_not() {
     let host = computer();
+    std::fs::write(host.0.join("heavy"), "150").unwrap();
     let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
     let works = state(&host, "Orbit", "working", "Reading", "Write the guide");
     let asks = state(&host, "Orbit", "blocked", "May I?", "Sort the list");
@@ -348,13 +433,17 @@ fn the_menu_offers_it_where_it_can_be_done_and_says_why_not() {
     assert_eq!(offered(&mut app, &row(&new)), ["off Put to Sleep / It has no conversation yet.", close]);
     app.menu_of("tab 1");
     assert!(!menu_rows(&mut app).iter().any(|row| row.contains("Sleep") || row.contains("Wake")), "{:?}", menu_rows(&mut app));
-    send_key(&mut app, ESCAPE, 0);
+    put_away(&mut app);
     // Of a workspace it is above Archive, and for all its agents that can.
     assert_eq!(offered(&mut app, "workspace local.Orbit")[0], "Put to Sleep");
     // One press, and "Wake" stands in the same place.
     app.menu_of(&row(&login));
     app.choose("Put to Sleep");
-    until(|| toasts(&mut app) == ["“Fix the login” is asleep. About 640 MB is free again. | Undo"]);
+    until(|| !toasts(&mut app).is_empty());
+    let said = toasts(&mut app);
+    let freed = said[0].strip_prefix("“Fix the login” is asleep. About ").and_then(|said| said.strip_suffix(" MB is free again. | Undo")).unwrap_or_else(|| panic!("{said:?}"));
+    assert!((150..500).contains(&freed.parse().unwrap()), "{said:?}");
+    until_offered(&mut app, &row(&login), "Wake");
     for what in [row(&login), format!("tab {login}"), format!("pane {login}")] {
         assert_eq!(offered(&mut app, &what), ["Wake", close], "{what}");
     }
@@ -362,7 +451,7 @@ fn the_menu_offers_it_where_it_can_be_done_and_says_why_not() {
     assert!(!app.menu_of(&format!("pane {login}")).contains(&"Paste".to_owned()));
     app.choose("Wake");
     until(|| !app.scene().contains("\nsleeping-"));
-    assert_eq!(offered(&mut app, &row(&login))[0], "Put to Sleep");
+    until_offered(&mut app, &row(&login), "Put to Sleep");
 }
 
 /// Several go to sleep at one press and with no question: those that would
@@ -373,19 +462,22 @@ fn a_workspace_and_chosen_rows_sleep_at_one_press_and_undo_wakes_them() {
     let host = computer();
     let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
     let guide = agent(&host, "Orbit", "Write the guide", "Two parts are written.", "");
-    let server = agent(&host, "Orbit", "Try the server", "It listens.", r#"lost: {"kind":"runs","names":["npm"],"count":1}"#);
+    let server = agent(&host, "Orbit", "Try the server", "It listens.", "");
+    type_there(&host, &server, "half a");
     let atlas = agent(&host, "Atlas", "Sort the list", "It is sorted.", "");
     let mut app = window(&host, 1280, 860);
     let sleeping = |app: &mut App| [&login, &guide, &server, &atlas].map(|id| agent_row(app, &format!("local.{id}")).is_some_and(|row| row.starts_with("asleep ")));
     until(|| [&login, &guide, &server].iter().all(|id| agent_row(&mut app, &format!("local.{id}")).is_some()));
     app.menu_of("workspace local.Orbit");
     app.choose("Put to Sleep");
-    until(|| toasts(&mut app) == ["2 agents are asleep. About 1.2 GB is free again. 1 stays awake, or something would be lost. | Undo"]);
+    until(|| toasts(&mut app) == ["2 agents are asleep. 1 stays awake, or something would be lost. | Undo"]);
     assert!(!app.scene().contains("\nsleep card "), "{}", app.scene());
-    assert_eq!(sleeping(&mut app)[..3], [true, true, false], "{}", app.scene());
+    until(|| sleeping(&mut app) == [true, true, false, false]);
     press_offer(&mut app);
-    until(|| sleeping(&mut app)[..3] == [false; 3]);
-    until(|| agent_row(&mut app, &format!("local.{login}")).is_some_and(|row| row.starts_with("quiet ")));
+    until(|| sleeping(&mut app) == [false; 4]);
+    for id in [&login, &guide] {
+        until_offered(&mut app, &format!("agent local.{id}"), "Put to Sleep");
+    }
     // Rows chosen, one of another project among them.
     for (at, id) in [&guide, &atlas].iter().enumerate() {
         super::list::press_with_command(&mut app, &format!("agent local.{id}"));
@@ -395,9 +487,9 @@ fn a_workspace_and_chosen_rows_sleep_at_one_press_and_undo_wakes_them() {
     until(|| !app.menu().is_empty());
     assert_eq!(app.menu(), ["Snooze…", "Put 2 Rows to Sleep"]);
     app.choose("Put 2 Rows to Sleep");
-    until(|| toasts(&mut app) == ["2 agents are asleep. About 1.2 GB is free again. | Undo"]);
+    until(|| toasts(&mut app) == ["2 agents are asleep. | Undo"]);
     assert!(super::list::chosen(&mut app).is_none(), "{}", app.scene());
-    assert_eq!(sleeping(&mut app), [false, true, false, true], "{}", app.scene());
+    until(|| sleeping(&mut app) == [false, true, false, true]);
     press_offer(&mut app);
     until(|| sleeping(&mut app) == [false; 4]);
 }
@@ -409,23 +501,22 @@ fn quiet_agents_sleep_but_the_one_in_front() {
     let host = computer();
     let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
     let guide = agent(&host, "Orbit", "Write the guide", "Two parts are written.", "");
-    let atlas = agent(&host, "Atlas", "Sort the list", "It is sorted.", "");
+    agent(&host, "Atlas", "Sort the list", "It is sorted.", "");
     let works = state(&host, "Orbit", "working", "Reading", "Name the socket");
     let mut app = window(&host, 1280, 860);
     host.ok(&["focus", &login]);
     see(&mut app, &format!("\npane-keys {login} "));
     until(|| app.row("local.Atlas").is_some());
     app.ask(QUIET);
-    until(|| toasts(&mut app) == ["2 agents are asleep. About 1.2 GB is free again. | Undo"]);
+    until(|| toasts(&mut app) == ["2 agents are asleep. | Undo"]);
     let state = |app: &mut App, id: &str| agent_row(app, &format!("local.{id}")).unwrap().split(' ').next().unwrap().to_owned();
-    assert_eq!([&login, &guide, &works].map(|id| state(&mut app, id)), ["quiet", "asleep", "working"], "{}", app.scene());
-    assert_eq!(app.row("local.Atlas").unwrap().state, "asleep", "{atlas}: {}", app.scene());
+    until(|| [&login, &guide, &works].map(|id| state(&mut app, id)) == ["quiet", "asleep", "working"] && app.row("local.Atlas").unwrap().state == "asleep");
     app.ask(QUIET);
     until(|| toasts(&mut app).iter().any(|toast| toast == "No quiet agent here can be put to sleep."));
     // A computer's own menu has it above Disconnect, off while none is.
     app.menu_of("computer local");
     assert!(menu_rows(&mut app).iter().any(|row| row == "off Put Quiet Agents to Sleep"), "{:?}", menu_rows(&mut app));
-    send_key(&mut app, ESCAPE, 0);
+    put_away(&mut app);
     host.ok(&["focus", "1"]);
     see(&mut app, "\npane-keys 1 ");
     app.menu_of("computer local");
@@ -507,19 +598,54 @@ fn a_snoozed_row_is_brought_back_and_never_woken() {
     agent_reads(&mut app, &format!("local.{atlas}"), "asleep back now Sort the list | Asleep · It is sorted.");
 }
 
+/// Its tab closes unasked, as nothing runs there, and brought back it sleeps
+/// on.
+#[test]
+fn a_sleeper_that_was_closed_comes_back_asleep() {
+    let host = computer();
+    let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let mut app = window(&host, 1280, 800);
+    put(&mut app, &host, &login);
+    until(|| toasts(&mut app).is_empty());
+    app.ask("command 7");
+    until(|| !toasts(&mut app).is_empty());
+    assert!(!app.scene().contains(&format!("\ntab {login} ")), "{}", app.scene());
+    press_offer(&mut app);
+    see(&mut app, &format!("\npane-keys {login} "));
+    bar_says(&mut app, &login, "asleep | Asleep | Press Return to wake it");
+    agent_reads(&mut app, &format!("local.{login}"), "asleep front now Fix the login | Asleep · Fixed the login test.");
+}
+
+/// An agent as `agent` has it, typed to a shell, with these words more, after
+/// a command was left running there.
+pub(super) fn typed_after(host: &Client, folder: &str, command: &str, words: &str, title: &str, said: &str) -> String {
+    let id = conversation(host, title, said, "");
+    let path = host.0.join(folder);
+    let shell = host.lab().join("shell/sh");
+    let opened = host.command(&["open", "--tab", "--", shell.to_str().unwrap()]).current_dir(path).env("CONVERSATION", id).env("PATH", path_with_codex(host)).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
+    let terminal = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    host.ok(&["write", &terminal, &format!("{command} & codex {words}\r")]);
+    until_written(host, &terminal, NOTHING_TYPED);
+    terminal
+}
+
 /// What one would lose is asked about first, and nothing beside it: Cancel
 /// leaves it awake, and "Put to Sleep" puts it to sleep.
 #[test]
 fn one_that_would_lose_something_is_asked_about_first() {
     let host = computer();
-    let server = agent(&host, "Orbit", "Try the server", "It listens.", r#"lost: {"kind":"runs","names":["npm"],"count":1}"#);
+    let server = typed_after(&host, "Orbit", "sleep 600", "--full-auto", "Try the server", "It listens.");
     let mut app = window(&host, 1280, 800);
     host.ok(&["focus", &server]);
     see(&mut app, &format!("\npane-keys {server} "));
+    type_there(&host, &server, "half a");
     app.ask(SLEEP);
     see(&mut app, "\nsleep card ");
     let scene = app.scene();
-    assert!(scene.contains("Put “Try the server” to Sleep?") && scene.contains("npm is still running, and ends."), "{scene}");
+    for words in ["Put “Try the server” to Sleep?", "What you typed in “Try the server” and did not send is lost.", "sleep is still running, and ends.", "It comes back without “--full-auto”, which it was started with."] {
+        assert!(scene.contains(words), "no {words:?} in {scene}");
+    }
     app.click("sleep cancel");
     until(|| !app.scene().contains("\nsleep card "));
     assert!(!app.scene().contains("\nsleeping-") && toasts(&mut app).is_empty(), "{}", app.scene());
@@ -529,9 +655,10 @@ fn one_that_would_lose_something_is_asked_about_first() {
     bar_says(&mut app, &server, "asleep | Asleep | Press Return to wake it");
 }
 
-/// On another computer one sleeps and wakes as here, by its row or in front.
-/// While that computer is away its own line stands there, over the same grey
-/// and with no bar, and Return wakes nobody.
+/// On another computer one sleeps and wakes as here, by its row or in front,
+/// and what it would lose is asked about first. While that computer is away
+/// its own line stands there, over the same grey and with no bar, and Return
+/// wakes nobody.
 #[test]
 fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away() {
     let pair = Pair::new();
@@ -544,12 +671,22 @@ fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away()
     until(|| state(&mut app).as_deref() == Some("quiet"));
     assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Put to Sleep"));
     app.choose("Put to Sleep");
-    until(|| toasts(&mut app) == ["“Fix the login” is asleep. About 640 MB is free again. | Undo"]);
+    until(|| toasts(&mut app) == ["“Fix the login” is asleep. | Undo"]);
     agent_reads(&mut app, &name, "asleep back now Fix the login | Asleep · Fixed the login test.");
     see(&mut app, "active-computer local ");
     assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Wake"));
     app.choose("Wake");
-    until(|| state(&mut app).as_deref() == Some("quiet"));
+    until_offered(&mut app, &format!("agent {name}"), "Put to Sleep");
+    type_there(&pair.there, &login, "half a");
+    app.menu_of(&format!("agent {name}"));
+    app.choose("Put to Sleep");
+    see(&mut app, "\nsleep card ");
+    assert!(app.scene().contains("What you typed in “Fix the login” and did not send is lost."), "{}", app.scene());
+    app.click("sleep confirm");
+    until(|| state(&mut app).as_deref() == Some("asleep"));
+    app.menu_of(&format!("agent {name}"));
+    app.choose("Wake");
+    until_offered(&mut app, "computer studio", "Put Quiet Agents to Sleep");
     app.menu_of("computer studio");
     app.choose("Put Quiet Agents to Sleep");
     until(|| state(&mut app).as_deref() == Some("asleep"));
@@ -575,7 +712,8 @@ fn a_conversation_to_resume_that_sleeps_is_gone_to_and_wakes() {
     let host = computer();
     let folder = host.0.join("Orbit").canonicalize().unwrap();
     let id = codex_conversation(&host.0, folder.to_str().unwrap(), "Rename the socket", now(), 1);
-    let socket = goes_on(&host, "Orbit", &id, "Rename the socket", "It has a name.", "");
+    std::fs::write(host.0.join("conversations").join(&id), "Rename the socket\nIt has a name.\n\n").unwrap();
+    let socket = goes_on(&host, "Orbit", &id);
     let mut app = window(&host, 1280, 860);
     put(&mut app, &host, &socket);
     let row = "Rename the socket | Codex | Open";
@@ -593,12 +731,13 @@ fn a_conversation_to_resume_that_sleeps_is_gone_to_and_wakes() {
     app.still();
     bar_says(&mut app, &socket, "asleep | Asleep | Press Return to wake it");
     shell_first(&mut app);
-    std::fs::write(host.0.join("r/play-wake"), "1200").unwrap();
+    hold(&host);
     app.ask("command 83");
     until(|| app.picks().contains(&format!("*{row}")));
     send_key(&mut app, RETURN, 0);
     see(&mut app, &format!("\npane-keys {socket} "));
     bar_says(&mut app, &socket, "waking | Waking…");
+    let_go_on(&host);
     until(|| !app.scene().contains("\nsleeping-"));
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
 }
@@ -623,20 +762,21 @@ fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
     let host = computer();
     let (mut app, login) = beside_a_shell(&host);
     super::handing::note(&mut app, "Why this line?");
-    std::fs::rename(host.0.join("codex"), host.0.join("away")).unwrap();
+    std::fs::rename(host.0.join(PROGRAM), host.0.join("away")).unwrap();
     app.click("notes-head send");
     bar_says(&mut app, &login, &format!("not-woken | It did not wake | {REMOVED}"));
     see(&mut app, "\nopening failed ");
     assert!(app.scene().lines().any(|line| line.starts_with("opening failed ") && line.ends_with(REMOVED)), "{}", app.scene());
     let has_them = |host: &Client| rows_of(host, &login).contains("Whythisline?");
     assert!(!has_them(&host));
-    std::fs::rename(host.0.join("away"), host.0.join("codex")).unwrap();
-    std::fs::write(host.0.join("r/play-wake"), "1200").unwrap();
+    std::fs::rename(host.0.join("away"), host.0.join(PROGRAM)).unwrap();
+    hold(&host);
     // They wait to be sent still.
     app.ask("review-changes");
     app.click("notes-head send");
     bar_says(&mut app, &login, "waking | Waking…");
     assert!(!has_them(&host));
+    let_go_on(&host);
     until(|| has_them(&host));
     until(|| !app.scene().contains("\nsleeping-"));
     app.ask("review-changes");
@@ -646,7 +786,7 @@ fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
 
 /// A conversation as the computer tells it of an agent that sleeps in its
 /// Terminal, played in a tab: what was said, and last of all `note`.
-pub(super) fn chat_of_a_sleeper(host: &Client, name: &str, note: &str) -> String {
+fn chat_of_a_sleeper(host: &Client, name: &str, note: &str) -> String {
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
     let path = host.0.join(format!("{name}.jsonl"));
@@ -658,10 +798,10 @@ pub(super) fn chat_of_a_sleeper(host: &Client, name: &str, note: &str) -> String
     String::from_utf8(opened.stdout).unwrap().trim().to_owned()
 }
 
-pub(super) const RESTS: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"asleep","text":"Asleep. Your next message wakes it.","action":{"id":"wake","name":"Wake"},"actions":[{"id":"wake","name":"Wake"}]}"#;
-pub(super) const WAKES: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"waking","text":"Waking Claude Code…"}"#;
-pub(super) const FAILED: &str = r#"{"id":"asleep","kind":"note","tone":"bad","of":"asleep","text":"Claude Code did not wake: Its folder is no longer there.","action":{"id":"wake","name":"Try Again"},"actions":[{"id":"wake","name":"Try Again"},{"id":"terminal","name":"Show Terminal"}]}"#;
-pub(super) const ASKS: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"asks","text":"Claude Code asks something in the Terminal.","action":{"id":"terminal","name":"Show Terminal"},"actions":[{"id":"terminal","name":"Show Terminal"}]}"#;
+const RESTS: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"asleep","text":"Asleep. Your next message wakes it.","action":{"id":"wake","name":"Wake"},"actions":[{"id":"wake","name":"Wake"}]}"#;
+const WAKES: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"waking","text":"Waking Claude Code…"}"#;
+const FAILED: &str = r#"{"id":"asleep","kind":"note","tone":"bad","of":"asleep","text":"Claude Code did not wake: Its folder is no longer there.","action":{"id":"wake","name":"Try Again"},"actions":[{"id":"wake","name":"Try Again"},{"id":"terminal","name":"Show Terminal"}]}"#;
+const ASKS: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"asks","text":"Claude Code asks something in the Terminal.","action":{"id":"terminal","name":"Show Terminal"},"actions":[{"id":"terminal","name":"Show Terminal"}]}"#;
 
 /// The chat of a sleeper is there to be read, not faded; its last line has
 /// the moon and the button, and what it chose stays as it is: a press there
@@ -695,6 +835,75 @@ fn the_chat_of_a_sleeper_says_so_in_its_last_line() {
     app.still();
     // One whose Terminal is to be shown says so at once.
     assert!(app.scene().contains("\ntalk-note asleep "), "{}", app.scene());
+}
+
+/// Claude Code, the chats' stand-in, in a tab of its own, its box drawn,
+/// which answered once there. Opened again it says nothing as long as `waits`
+/// is there, and asks first where `asks` is.
+pub(super) fn claude(host: &Client) -> String {
+    const AGAIN: &str = r#"
+if (grep { $_ eq '--resume' } @ARGV) {
+    select undef, undef, undef, 0.05 while -e "$ENV{HOME}/waits";
+    if (-e "$ENV{HOME}/asks") { print "Do you trust the files in this folder?\n"; <STDIN> }
+}
+"#;
+    let program = include_str!("../chat/claude.pl").replacen("\nuse warnings;\n", &format!("\nuse warnings;\n{AGAIN}"), 1);
+    install_in(host, ".local/bin/claude", &program);
+    std::fs::write(host.0.join("boxed"), "").unwrap();
+    let opened = host.command(&["open", "--tab", "--", "claude"]).current_dir(host.0.join("Orbit")).env("PATH", path_with_codex(host)).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
+    let terminal = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    until_written(host, &terminal, "? for shortcuts");
+    host.ok(&["write", &terminal, "begun in a terminal\r"]);
+    until_written(host, &terminal, "answered");
+    terminal
+}
+
+/// Shows the agent of a Terminal as a chat.
+pub(super) fn chat_of(app: &mut App, host: &Client, id: &str) {
+    host.ok(&["focus", id]);
+    see(app, &format!("\npane {id} "));
+    super::talking::show_chat(app, "Terminal answer to: begun in a terminal");
+}
+
+/// The chat of one that sleeps in its Terminal can be opened, and says so in
+/// its last line, whose button wakes it. Put to sleep with its chat in front
+/// it has the moon in its row, and no bar. The next message wakes it, waits
+/// there until it is awake, and is answered.
+#[test]
+fn a_message_in_its_chat_wakes_an_agent_and_waits_until_it_is_awake() {
+    let host = computer();
+    let id = claude(&host);
+    let mut app = window(&host, 1280, 800);
+    let row = format!("local.{id}");
+    let state = |app: &mut App, wanted: &str| until(|| agent_row(app, &row).is_some_and(|row| row.starts_with(wanted)));
+    let note = |app: &mut App| told(&app.scene(), "talk-note asleep");
+    let says = |app: &mut App, words: &str| until(|| note(app).as_deref() == Some(words));
+    let resumed = || std::fs::read_to_string(host.0.join("claude.log")).unwrap().lines().filter(|line| line.starts_with("argv --resume ")).count();
+    until_offered(&mut app, &format!("agent {row}"), "Put to Sleep");
+    put(&mut app, &host, &id);
+    chat_of(&mut app, &host, &id);
+    says(&mut app, "Asleep. Your next message wakes it.");
+    assert!(!app.scene().contains("\nsleeping-"), "{}", app.scene());
+    app.click("talk-note-button asleep/wake");
+    until(|| note(&mut app).is_none());
+    assert_eq!(resumed(), 1);
+    until_offered(&mut app, &format!("agent {row}"), "Put to Sleep");
+    app.ask(SLEEP);
+    says(&mut app, "Asleep. Your next message wakes it.");
+    state(&mut app, "asleep front ");
+    rest_on_notice(&mut app);
+    hold(&host);
+    app.ask("commit go on");
+    send_key(&mut app, RETURN, 0);
+    says(&mut app, "Waking Claude Code…");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-waiting ") && line.ends_with(" go on")));
+    state(&mut app, "waking front ");
+    until(|| toasts(&mut app).is_empty());
+    let_go_on(&host);
+    see(&mut app, "Terminal answer to: go on");
+    until(|| note(&mut app).is_none() && !app.scene().contains("\ntalk-waiting "));
+    assert_eq!(resumed(), 2);
 }
 
 /// It is woken at its computer: while that is away its button is off.
