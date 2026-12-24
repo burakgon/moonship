@@ -529,9 +529,13 @@ impl Core {
                 saved.remove(id);
             }
         }
-        // An agent asleep sleeps on, by its record; a Core of before, which
-        // reads none, opens its conversation as of any agent.
+        // An agent asleep sleeps on, by its record, and what nobody read of it
+        // waits on; a Core of before, which reads neither, opens its
+        // conversation as of any agent.
         for (id, sleeper) in self.sleepers().filter(|(id, _)| saved.contains(*id)).collect::<Vec<_>>() {
+            if self.layout.unseen(id) {
+                saved.waits_on(id);
+            }
             saved.set_resume(id, 0, Resume { started: 0, depth: 0, uid: sys::uid(), time: 0, argv: sleeper.command.clone(), cwd: sleeper.folder.clone(), folder: String::new() });
         }
         saved
@@ -1047,6 +1051,9 @@ impl Core {
             if let Some(sleeper) = asleep.remove(&old) {
                 let workspace = saved.workspaces.get(&old).filter(|workspace| self.projects.contains(workspace)).cloned();
                 let id = self.lay_back(sleeper, lasting.as_deref(), (saved.profile(old), saved.extras(old)), workspace);
+                if saved.unseen(old) {
+                    self.layout.waits_on(id);
+                }
                 opened.insert(old, id);
                 ids.push(id);
                 continue;

@@ -1052,6 +1052,14 @@ impl Layout {
         self.fronts.get(&id).copied()
     }
 
+    /// What the agent in Terminal `id` came to waits to be looked at still,
+    /// as before the computer restarted.
+    pub fn waits_on(&mut self, id: u32) {
+        if self.contains(id) {
+            self.unseen.insert(id);
+        }
+    }
+
     /// Whether a Terminal waits to be looked at.
     pub fn unseen(&self, id: u32) -> bool {
         self.unseen.contains(&id)
