@@ -7,7 +7,7 @@
 use super::*;
 use crate::chat::holds::{self, Homes};
 use crate::chat::kept;
-use crate::chat::ran::{self, Facts, Kind, Look, Step};
+use crate::chat::ran::{self, Facts, Hooked, Kind, Look, Step};
 use crate::review::ship::programs::hooks_in;
 use std::collections::HashSet;
 
@@ -373,7 +373,7 @@ impl Talk {
         // As it began, for when it is made again.
         self.ran.here.entry(id.clone()).or_insert_with(|| stands.clone());
         let tests = || self.has_tests(together);
-        let hooked = |git: &[(String, String)]| self.hooked(together, git);
+        let hooked = |git: &[Hooked]| self.hooked(together, git);
         let told = ran::record(
             Facts {
                 agent: self.head.str("agent").unwrap_or_default(),
@@ -405,7 +405,7 @@ impl Talk {
 
     /// Whether a hook may have run tests that no step tells of: one of the
     /// agent's own, or one of the repository's as Git did these.
-    fn hooked(&self, together: &Together, git: &[(String, String)]) -> bool {
+    fn hooked(&self, together: &Together, git: &[Hooked]) -> bool {
         let head = |key: &str| self.head.str(key).unwrap_or_default();
         let (agent, folder) = (head("agent"), head("folder"));
         let own = || {

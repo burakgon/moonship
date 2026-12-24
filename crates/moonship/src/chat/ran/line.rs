@@ -68,6 +68,10 @@ pub enum Sight {
     Whole,
 }
 
+/// What was done with Git that hooks of the repository's run with: in which
+/// folder, and Git's own word for it, `commit`.
+pub type Hooked = (String, String);
+
 /// One command of a line: a test or a check, or another.
 #[derive(Debug, Clone)]
 pub struct Part {
@@ -108,9 +112,7 @@ pub struct Part {
     /// those it is one of.
     pub breaks: Option<usize>,
     pub held: Vec<usize>,
-    /// What it does with Git that hooks of the repository's run with: in which
-    /// folder, and Git's own word for it.
-    pub hooks: Option<(String, String)>,
+    pub hooks: Option<Hooked>,
     /// It prints what others wrote.
     prints: bool,
     pipe: usize,
@@ -636,7 +638,7 @@ struct Is {
     idle: bool,
     tame: bool,
     prints: bool,
-    hooks: Option<(String, String)>,
+    hooks: Option<Hooked>,
 }
 
 fn check(kind: Kind, tool: Tool) -> Is {

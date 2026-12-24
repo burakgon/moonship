@@ -14,7 +14,7 @@ mod tests;
 
 use super::js::J;
 use ends::{Own, Said, Tool};
-pub use line::{Kind, Left};
+pub use line::{Hooked, Kind, Left};
 use line::{End, Part, Sight, Why};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,7 +109,7 @@ pub struct Facts<'a> {
     pub tests: &'a dyn Fn() -> bool,
     /// Whether hooks may have run some that no step tells of: the agent's own,
     /// or the repository's as Git did these, each in its folder.
-    pub hooked: &'a dyn Fn(&[(String, String)]) -> bool,
+    pub hooked: &'a dyn Fn(&[Hooked]) -> bool,
 }
 
 /// How a run ended.
@@ -504,8 +504,7 @@ struct Seen {
     unsure: bool,
     /// A sub-agent worked out of sight.
     unseen: bool,
-    /// What was done with Git that runs hooks.
-    hooks: Vec<(String, String)>,
+    hooks: Vec<Hooked>,
 }
 
 /// What ran in these steps. `stands` is the folder their agent's shell stood

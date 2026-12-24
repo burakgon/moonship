@@ -526,7 +526,7 @@ impl Turn {
     /// Its record, and where its agent's shell stands after it.
     fn ends_in(&self) -> (Option<J>, String) {
         let mut stands = self.stands.to_owned();
-        let hooked = |git: &[(String, String)]| {
+        let hooked = |git: &[Hooked]| {
             self.asked.replace(git.to_vec());
             false
         };
