@@ -407,6 +407,29 @@ fn what_is_kept_nowhere_is_known() {
     assert_eq!(page.unkept(|computer| computer != "local"), Unkept::default());
 }
 
+/// Add a Server pressed the moment the page is there, before the computer
+/// told its list, is not lost.
+#[test]
+fn the_form_that_was_asked_for_too_early_comes_with_the_list() {
+    let waker = &Waker::default();
+    let mut page = page_of(&[("local", "This Mac", EVERY), ("studio", "studio", EVERY)]);
+    let late: Vec<Option<Told>> = page.computers.iter_mut().map(|computer| computer.told.take()).collect();
+    page.begin(waker);
+    assert!(!page.forming());
+    // Whoever went to another computer meanwhile gets none there.
+    page.go_to_tab(1, waker);
+    for (computer, told) in page.computers.iter_mut().zip(late) {
+        computer.told = told;
+    }
+    page.show_wanted(waker);
+    assert!(!page.forming());
+    let told = page.computers[1].told.take();
+    page.begin(waker);
+    page.computers[1].told = told;
+    page.show_wanted(waker);
+    assert!(page.forming() && page.focus == Some(Spot::Paste));
+}
+
 /// The menu of a row has the words its page has on its buttons.
 #[test]
 fn a_rows_menu_says_what_the_buttons_of_its_page_say() {

@@ -747,6 +747,7 @@ impl McpPage {
         }
         self.blur(waker);
         self.put_form_away();
+        self.wants = None;
         self.tab = at;
         (self.list_top, self.detail_top) = (0, 0);
         if let Some(computer) = self.computer_mut() {
@@ -766,8 +767,13 @@ impl McpPage {
     }
 
     /// Add a Server…: the form, as it was left where something is written
-    /// in it, its text with the keys.
+    /// in it, its text with the keys. Pressed before the computer told its
+    /// list, it comes with that.
     fn begin(&mut self, waker: &Waker) {
+        if self.computer().is_some_and(Computer::reading) {
+            self.wants = Some(Show::Add);
+            return;
+        }
         self.blur(waker);
         let Some(computer) = self.computer_mut() else { return };
         if computer.told.as_ref().is_none_or(|told| !told.problem.is_empty()) {
