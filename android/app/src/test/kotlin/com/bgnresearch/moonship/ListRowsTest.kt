@@ -175,8 +175,8 @@ class ListRowsTest {
         assertEquals(Signal.Failed, Tab.of(stopped.copy(status = "error", message = "It failed.")).signal)
     }
 
-    /** One asleep is found by that word in both languages, also while its answer is unread and in a task of its own; one whose computer stopped it for its
-     * plan sleeps all the same. */
+    /** One asleep is found by that word in both languages, also while its answer is unread and in a task of its own; one that its plan stopped keeps that
+     * sign until somebody read it, as one that is awake, and says that it sleeps. */
     @Test fun anAgentAsleepIsFoundByThatWordAndSaysItBeforeAnythingElse() {
         fun row(name: String) = Facts(0, title = name, program = "claude", app = "claude-code", status = "idle", message = "Asleep · Press Return to wake it")
         val all = mapOf(
@@ -196,8 +196,15 @@ class ListRowsTest {
         // Its last words are searched as any row's; two letters look for a name.
         assertEquals(listOf("Fix the list"), found("14 tests"))
         assertEquals(emptyList<String>(), found("uy"))
-        val planned = Tab.of(row("Fix the list").copy(id = 1, status = "error", sleep = Sleep.Asleep, sleepSays = "Done"), unseen = true,
-            plan = PlanStop(PlanStop.Case.GoesOn, 9_000, "5-hour limit"), now = 1)
-        assertEquals(Signal.Failed to Said("Done", sleep = Sleep.Asleep), planned.signal to planned.says)
+        fun planned(status: String, case: PlanStop.Case, sleep: Sleep = Sleep.Asleep) =
+            Tab.of(row("Fix the list").copy(id = 1, status = status, sleep = sleep, sleepSays = "Done"), plan = PlanStop(case, 9_000, "5-hour limit"), now = 1)
+        val signs = listOf(Signal.Plan to PlanStop.Case.GoesOn, Signal.PlanNeedsYou to PlanStop.Case.WillNotTerminal)
+        for ((sign, case) in signs) {
+            val one = planned("error", case)
+            assertEquals(sign to Said("Done", sleep = Sleep.Asleep), one.signal to one.says)
+            assertEquals(Signal.Asleep, planned("idle", case).signal)
+            // That it did not wake is a failure, whatever its plan has left.
+            assertEquals(Signal.Failed, planned("error", case, Sleep.NotWoken).signal)
+        }
     }
 }

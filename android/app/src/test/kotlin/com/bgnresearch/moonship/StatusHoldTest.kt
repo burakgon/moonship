@@ -50,11 +50,16 @@ class StatusHoldTest {
         assertEquals(Signal.Failed, late.row(failed, told, now = 1).first)
     }
 
-    @Test fun oneThatDidNotWakeIsSaidToHaveFailedAtOnce() {
+    @Test fun oneThatDidNotWakeIsSaidToHaveFailedAtOnceAndRingsWhateverItsPlanHasLeft() {
         val slept = failed.copy(sleep = Sleep.NotWoken, sleepSays = "Its conversation is gone.")
         val hold = StatusHold()
         assertEquals(false, hold.told(working, slept, told, now = 0))
         assertEquals(Signal.Failed to Said("Its conversation is gone.", sleep = Sleep.NotWoken), hold.row(slept, told, now = 1))
+        assertEquals(true, StatusHold.rings(slept, stop, 1))
+        // One that sleeps and was stopped by its plan before is no failure either.
+        val planless = failed.copy(sleep = Sleep.Asleep, sleepSays = "Building")
+        assertEquals(true, StatusHold().told(working, planless, told, now = 0))
+        assertEquals(false, StatusHold.rings(planless, stop, 1))
     }
 
     @Test fun nothingWaitsWhereThePlansCameFirstOrTheComputerTellsNone() {

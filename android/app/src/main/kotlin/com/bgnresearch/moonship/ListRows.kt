@@ -26,21 +26,28 @@ internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean =
     if (facts.sleep.off) return when {
         facts.sleep == Sleep.Waking -> Signal.Waking
         facts.sleep == Sleep.NotWoken -> Signal.Failed
-        // An answer or a failure nobody looked at keeps its sign; the moon comes once it was read.
-        facts.status == "error" -> Signal.Failed
+        // An answer or a failure nobody looked at keeps its sign, as of any agent; the moon comes once it was read.
+        facts.status == "error" -> failure(plan, now)
         turn?.unread == true || facts.status == "done" && unseen -> Signal.Done
         else -> Signal.Asleep
     }
     return when {
         // A question that is open waits for the person, however the rest goes.
         facts.openAsyncQuestions > 0 -> Signal.Waiting
-        plan != null && facts.status == "error" -> if (plan.needsYou(now)) Signal.PlanNeedsYou else Signal.Plan
-        facts.status == "error" || turn?.state == Turn.State.Failed -> Signal.Failed
+        facts.status == "error" -> failure(plan, now)
+        turn?.state == Turn.State.Failed -> Signal.Failed
         turn?.waiting == true || facts.status == "blocked" -> Signal.Waiting
         turn?.pending == true || facts.status == "working" -> Signal.Working
         turn?.unread == true || facts.status == "done" && unseen -> Signal.Done
         else -> Signal.None
     }
+}
+
+/** The sign of one that stopped with an error: that is no failure where its plan stopped it. */
+private fun failure(plan: PlanStop?, now: Long) = when {
+    plan == null -> Signal.Failed
+    plan.needsYou(now) -> Signal.PlanNeedsYou
+    else -> Signal.Plan
 }
 
 /** A line of a row: the words its computer or its agent gave, one of the app's own, or the way its plan's stop waits, which

@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Sleep
 
 /** A Status that turned to `error` while its computer's Sidebar named no plan's stop of that Terminal (0.29): the plan's stop
  * comes in the Sidebar answer after the status, and a conversation its plan stopped is never said as a failure, also for a
@@ -21,7 +22,7 @@ internal class StatusHold {
      * passed; the tone of one held waits for [answered] or [expire]. */
     fun told(old: Facts?, value: Facts, sidebar: Sidebar, now: Long, due: Boolean = false): Boolean {
         // One that did not wake failed, whatever its plan has left.
-        if (value.status != "error" || value.exitStatus != null || value.sleep.off) {
+        if (value.status != "error" || value.exitStatus != null || value.sleep == Sleep.NotWoken) {
             held.remove(value.id)
             return false
         }
@@ -65,7 +66,7 @@ internal class StatusHold {
          * read), so that one which goes on by itself, or waits for its plan until a time told, is silent; every other Status
          * that needs attention rings. */
         fun rings(facts: Facts, plan: PlanStop?, now: Long): Boolean =
-            plan == null || facts.status != "error" || facts.exitStatus != null || plan.needsYou(now)
+            plan == null || facts.status != "error" || facts.exitStatus != null || facts.sleep == Sleep.NotWoken || plan.needsYou(now)
 
         /** Whether the person muted Terminal [id] on its computer: its workspace, or the agent it hangs from, which is itself where nobody
          * opened it. A Helper is as quiet as the agent that opened it. */
