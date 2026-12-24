@@ -515,7 +515,9 @@ impl Talk {
         Ok(())
     }
 
-    /// Keeps a draft beside the conversation, whole or not at all. Only a
+    /// Keeps a draft beside the conversation, whole or not at all, and on the
+    /// disk by the time it is answered: a window tells one once a second at
+    /// most, and keeps its own copy without waiting for the disk. Only a
     /// conversation kept on the disk keeps its draft there.
     fn keep_draft(&self, draft: &J) -> Result<(), String> {
         let (None, Some(path)) = (&self.files, draft_path(&self.chat)) else { return Ok(()) };
@@ -525,9 +527,10 @@ impl Talk {
         let partial = path.with_extension("partial");
         let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
             use std::io::Write;
-            f.write_all(draft.text().as_bytes())
+            f.write_all(draft.text().as_bytes()).and_then(|()| f.sync_data())
         });
-        written.and_then(|()| std::fs::rename(&partial, &path)).map_err(io)
+        // Its name is the folder's, and flushed with it.
+        written.and_then(|()| std::fs::rename(&partial, &path)).and_then(|()| std::fs::File::open(folder)?.sync_all()).map_err(io)
     }
 
     fn settle_after_open(&mut self) {
@@ -761,7 +764,8 @@ impl Talk {
         let place = if streams {
             None
         } else {
-            let sync = kind == "user" && item.str("state") == Some("sending");
+            // What a person said is nowhere else once the field is empty.
+            let sync = kind == "user" && matches!(item.str("state"), Some("sending" | "waiting"));
             self.journal.append(&item.text(), sync).ok()
         };
         if !streams {
