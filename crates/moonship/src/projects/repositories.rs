@@ -447,11 +447,7 @@ impl Kept {
 
     /// A folder moved: every path at it or below it follows.
     fn moved(&mut self, from: &str, to: &str) {
-        let follow = |path: &mut String| {
-            if holds(from, path) {
-                *path = format!("{to}{}", &path[from.len()..]);
-            }
-        };
+        let follow = |path: &mut String| follow(path, from, to);
         for project in &mut self.projects {
             follow(&mut project.root);
             project.listed.iter_mut().for_each(|listed| follow(&mut listed.folder));
@@ -573,6 +569,14 @@ impl KeptRow {
 pub(crate) enum Holder<'a> {
     Project(&'a str),
     Work(&'a str),
+}
+
+/// Takes `path` along where the folder `from` moved to `to` and it is that
+/// folder or lies in it.
+pub(super) fn follow(path: &mut String, from: &str, to: &str) {
+    if holds(from, path) {
+        *path = format!("{to}{}", &path[from.len()..]);
+    }
 }
 
 /// Whether `folder` is `at` or below it, both whole paths.

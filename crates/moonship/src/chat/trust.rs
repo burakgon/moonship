@@ -384,11 +384,15 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
 /// agent that starts there is given with it, `agent` may not have without
 /// asking: each as the person is asked about it, once. What lies in `folder`
 /// it has by where it starts, as its own program does: the yes for that is
-/// enough. Any other repository has its own. What is among the `known` is not
-/// asked for again, and what is found trusted joins them.
+/// enough. A workspace holds worktrees of repositories that lie elsewhere,
+/// too, and the yes for its project is none for these: any other repository
+/// has its own. What is among the `known` is not asked for again, and what is
+/// found trusted joins them.
 pub fn untrusted(agent: Agent, folder: &Path, places: &[Place], config: Option<&Path>, known: &mut Vec<PathBuf>) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let others = places.iter().map(|place| place.folder.as_path()).filter(|other| !other.starts_with(folder));
+    let asked = shown(folder);
+    let itself = asked == real(folder);
+    let others = places.iter().map(|place| place.folder.as_path()).filter(|other| !(other.starts_with(folder) && (itself || shown(other).starts_with(&asked))));
     for folder in std::iter::once(folder).chain(others) {
         let shown = shown(folder);
         if found.contains(&shown) || known.contains(&shown) {

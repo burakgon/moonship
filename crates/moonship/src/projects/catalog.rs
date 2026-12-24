@@ -1059,9 +1059,8 @@ impl Catalog {
     /// A project's folder moved: it stands where it stood, in its group,
     /// and has the repositories it had.
     pub fn moved(&mut self, from: &str, to: &str) {
-        for root in self.roots.values_mut().filter(|root| *root == from) {
-            *root = to.to_owned();
-        }
+        // A project inside it moved along.
+        self.roots.values_mut().for_each(|root| super::repositories::follow(root, from, to));
         if self.repositories.moved(from, to) {
             self.changed();
         }

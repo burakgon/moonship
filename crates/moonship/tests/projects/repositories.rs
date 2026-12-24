@@ -1348,3 +1348,24 @@ fn a_pull_request_opened_here_is_known_at_once_and_named_in_the_text_of_the_next
         assert_eq!((rung(&bell), field(&bell, "workspace")), (vec![("Checks failed", "web: test failed.")], row.as_str()), "{bell}");
     }
 }
+
+/// `acme` has no Git and holds web and api. web is a project by itself too,
+/// with a server that stands elsewhere. Then `acme` gets another name.
+#[test]
+fn a_project_inside_a_folder_that_moved_keeps_its_repositories() {
+    let host = Host::new();
+    let web = repository(&host, "acme/web", "main");
+    repository(&host, "acme/api", "main");
+    let server = repository(&host, "server", "main");
+    let (acme, company) = (host.0.join("acme"), host.0.join("company"));
+    add(&host, &acme);
+    add(&host, &web);
+    of(&host, &web, &["add", server.to_str().unwrap()]);
+    assert_eq!(listed(&row(&host.ok(&["projects", "list"]), &web)), ["web", "server"]);
+    std::fs::rename(&acme, &company).unwrap();
+    let said = host.ok(&["projects", "relocate", acme.to_str().unwrap(), company.to_str().unwrap()]);
+    let moved = company.join("web");
+    let then = host.run(&["projects", "relocate", web.to_str().unwrap(), moved.to_str().unwrap(), "--anyway"]);
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!(listed(&row(&list, &moved)), ["web", "server"], "{said}\n{then:?}\n{list}");
+}

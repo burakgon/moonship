@@ -236,6 +236,16 @@ pub(crate) fn identity(folder: &Path) -> super::settings::Identity {
     super::settings::Identity { first, remote, device, inode, tips }
 }
 
+/// Notes what tells the repository at `folder` from a copy of it, as a
+/// project's page does of the project's own: of one that is in a workspace
+/// beside it, for the day its folder moved.
+pub(super) fn note(folder: &str) {
+    let identity = identity(Path::new(folder));
+    if !identity.first.is_empty() {
+        super::settings::note_identity(folder, &identity);
+    }
+}
+
 /// Where a project whose folder moved may be now.
 pub(super) enum Found {
     /// One folder holds its repository: the same first commit and origin;
@@ -354,7 +364,7 @@ pub(super) fn find(core: &mut std::os::unix::net::UnixStream, root: &str, store:
 /// How the repository at `to` differs from the one the project had, as a
 /// person reads it before joining its workspaces to it; none where nothing
 /// says it is another.
-fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
+pub(super) fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
     if known.first.is_empty() {
         return Some("Moonship never noted this project’s first commit, so it cannot tell whether that folder holds the same repository.".into());
     }

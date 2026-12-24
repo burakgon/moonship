@@ -405,3 +405,33 @@ fn a_project_without_git_is_asked_about_once_for_all_its_workspaces() {
         assert!(asked.contains(&format!(r#""what":"{}""#, folder.display())), "{asked}");
     }
 }
+
+/// `acme` has no Git and holds api. The person said yes to acme, and then
+/// added server to it, which stands elsewhere and to which nobody said yes.
+#[test]
+fn one_added_from_elsewhere_is_asked_about_in_a_workspace_as_in_the_project() {
+    let ms = untrusted();
+    let api = repository(&ms.dir.join("folder/acme/api"));
+    let server = repository(&ms.dir.join("folder/server"));
+    let acme = api.parent().unwrap().to_owned();
+    project(&ms, &acme, &[]);
+    let (_, mut client, first) = chat_in(&ms, &acme, Some("first words"));
+    let one = card(&mut client, &first);
+    assert!(one.contains(&format!(r#""what":"{}""#, acme.display())), "{one}");
+    client.say(&format!(r#"{{"key":"yes","do":"answer","ask":"{}","choice":"trust"}}"#, field(&one, "id").unwrap()));
+    client.until(|l| l.contains("You said: first words"));
+    project(&ms, &acme, &[&server]);
+    let id = id_of(&ms.ok(&["projects", "list"]), &acme);
+    let work = workspace(&ms, &id, "One", &[]).1;
+    assert!(work.join("server/.git").exists() && work.join("api/.git").exists());
+    let mut said = Vec::new();
+    for folder in [&acme, &work] {
+        let (_, mut client, first) = chat_in(&ms, folder, Some("more words"));
+        let mut turn = first.join("\n");
+        if !turn.contains("Do you trust") && !turn.contains("You said: more words") {
+            turn += &client.until(|l| l.contains("Do you trust") || l.contains("You said: more words")).join("\n");
+        }
+        said.push((folder.display().to_string(), turn.contains("Do you trust this folder?") && turn.contains(&format!(r#""what":"{}""#, server.display())), turn.contains("You said: more words")));
+    }
+    assert!(said.iter().all(|(_, asked, went)| *asked && !went), "asked about server, and the words went: {said:?}");
+}

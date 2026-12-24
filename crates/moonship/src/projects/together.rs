@@ -314,6 +314,7 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
         if options.repositories.is_some() {
             tick(&mut core, project, &parts);
         }
+        each(&parts, |part| super::making::note(&part.one.folder));
         if terminal == 0 {
             return Err("Workspace saved. Open it from Projects to retry the terminal.".into());
         }
@@ -484,6 +485,7 @@ pub(super) fn join(mut core: UnixStream, row: &str, id: &str, from: Option<Key>)
         Err(why) if why == super::CHECK || was_there => return Err(why),
         Err(why) => return Err(format!("{why} {}", after(making::unmake(&sought)))),
     };
+    super::making::note(&one.folder);
     // Its id in this piece of work, and the tab its setup runs in.
     let (id, terminal) = told.split_once('\n').ok_or(super::CHECK)?;
     let warning = if warnings.is_empty() { String::new() } else { format!(r#","warning":{}"#, quoted(&warnings.join(" "))) };

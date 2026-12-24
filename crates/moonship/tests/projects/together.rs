@@ -1104,3 +1104,24 @@ fn one_inside_another_is_deleted_by_itself_and_never_as_a_file_of_that() {
         until(|| fs::read_dir(place.parent().unwrap()).unwrap().next().is_none());
     }
 }
+
+/// The drive of server is away, and a person adds the backup they have of it
+/// here, of before the work was done.
+#[test]
+fn a_copy_added_while_the_original_is_away_takes_no_workspace_from_it() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let at = two.place("fix-login").join("server");
+    let copy = two.server.with_file_name("backup");
+    assert!(Command::new("cp").arg("-a").arg(&two.server).arg(&copy).status().unwrap().success());
+    fs::write(at.join("fix"), "mine\n").unwrap();
+    git(&at, &["add", "fix"]);
+    git(&at, &["commit", "--quiet", "-m", "An hour of work"]);
+    let mine = head(&at);
+    let away = two.server.with_file_name("away");
+    fs::rename(&two.server, &away).unwrap();
+    let said = two.host.run(&["projects", "repositories", text(&two.web), "add", text(&copy)]);
+    fs::rename(&away, &two.server).unwrap();
+    let list = two.host.ok(&["projects", "repositories", text(&two.web)]);
+    assert_eq!(head(&at), mine, "{said:?}\n{list}\n{}", fs::read_to_string(at.join(".git")).unwrap());
+}
