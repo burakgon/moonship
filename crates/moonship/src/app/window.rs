@@ -2206,7 +2206,11 @@ impl Viewer {
                 self.pressed = None;
             }
         }
-        if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
+        if self.connection.remote()
+            && let Event::Browser { id, action } = event
+        {
+            return self.page_told_meanwhile(view, id, action);
+        }
         if self.connection.stale() {
             // A lost connection must not keep the user here: Search and the
             // keys for the list's rows lead to other computers.

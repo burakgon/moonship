@@ -122,6 +122,37 @@ impl Viewer {
         self.select(view, key, keys);
     }
 
+    /// What the browser told of a page while another computer is in front: it
+    /// waits here until this one is again. That of an agent in a window of
+    /// its own has nothing to wait for, and one that closed goes.
+    pub(super) fn page_told_meanwhile(&mut self, view: View, number: u32, what: u32) {
+        let Some(route) = self.route_of("local") else { return };
+        let Some(browsers) = self.bar_of(&route).map(|bar| &mut bar.browsers) else { return };
+        match what {
+            told::CLOSED => {
+                if let Some(was) = browsers.close(number, None) {
+                    browsers.remember(was);
+                }
+            }
+            _ if browsers.key(number).is_none() && !browsers.hides(number) => {
+                self.goes_to_its_agent(view, number);
+            }
+            _ => {}
+        }
+    }
+
+    /// Has the page that an agent opened go to the other window that has the
+    /// agent: the browser tells of each new one here first. Whether there is
+    /// such a window.
+    fn goes_to_its_agent(&mut self, view: View, number: u32) -> bool {
+        let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
+        let there = match origin.split(' ').collect::<Vec<_>>()[..] {
+            ["agent" | "agent-background", terminal] => terminal.parse().ok().and_then(|id| self.window_of_agent(id)),
+            _ => None,
+        };
+        there.is_some_and(|there| windows::tell(there, windows::Word::Page(number)).is_ok())
+    }
+
     /// What the browser told of a page.
     pub(super) fn page_told(&mut self, view: View, number: u32, what: u32) {
         if self.browser_news(view, number, what) {
@@ -137,15 +168,11 @@ impl Viewer {
             // One opened while another computer was in front comes as it
             // tells something next.
             _ if key.is_none() && what != told::CLOSED => {
-                let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
-                let words: Vec<_> = origin.split(' ').collect();
-                // An agent's comes to the main window, whichever has that.
-                if let ["agent" | "agent-background", terminal] = words[..]
-                    && let Some(there) = terminal.parse().ok().and_then(|id| self.window_of_agent(id))
-                {
-                    let _ = windows::tell(there, windows::Word::Page(number));
+                if self.goes_to_its_agent(view, number) {
                     return;
                 }
+                let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
+                let words: Vec<_> = origin.split(' ').collect();
                 let Some(bar) = &self.bar else { return };
                 let (opener, opening) = match words[..] {
                     ["agent", terminal] => (terminal.parse().unwrap_or(0), Opening::Agent { background: false }),

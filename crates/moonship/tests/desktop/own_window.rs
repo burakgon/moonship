@@ -8,6 +8,8 @@ mod beside;
 mod deleting;
 #[path = "own_window/life.rs"]
 mod life;
+#[path = "own_window/pages.rs"]
+mod pages;
 #[path = "own_window/pictures.rs"]
 mod pictures;
 #[path = "own_window/roads.rs"]
