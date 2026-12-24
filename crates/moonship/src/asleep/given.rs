@@ -157,10 +157,11 @@ fn has_it_ask(again: &mut Vec<String>, folder: &str) {
 /// What becomes of the words `agent` was started with, `argv`, in `folder`.
 /// Those its `profile` gives it, it has at every start, so that none of them
 /// is lost, whoever knows it, but one that would let it do more than it did.
-/// Others may stand before them: in one that woke once already, the words that
-/// opened its conversation. The words that have it work as it does now,
-/// `works`, come last. `taken_back`: whether a person may have taken back what
-/// a word of those let it do.
+/// Others stand before them: the folders of its project's other repositories,
+/// and in one that woke once already the words that opened its conversation.
+/// The words that have it work as it does now, `works`, come last.
+/// `taken_back`: whether a person may have taken back what a word of those let
+/// it do.
 pub(super) fn given(agent: Agent, argv: &[String], profile: &[String], folder: &str, mut works: Works, taken_back: impl Fn() -> bool) -> Given {
     let options = match agent {
         Agent::Claude => CLAUDE,
@@ -417,5 +418,22 @@ mod tests {
         let of = |line: &str| given(Agent::Claude, &words(line), &words("--effort high --moon full"), "/w", now("--effort low"), || false);
         assert_eq!(of("claude --effort high --moon full high full"), Given { again: words("--moon full --effort low"), lost: vec![] });
         assert_eq!(of("claude --resume 7b1 --moon full --effort low"), Given { again: words("--moon full --effort low"), lost: vec![] });
+    }
+
+    /// They stand between its MCP servers and what its profile gives it.
+    #[test]
+    fn an_agent_has_the_folders_of_its_projects_other_repositories_again_as_it_fell_asleep() {
+        let file = std::env::temp_dir().join(format!("moonship-mcp-{}-several.json", std::process::id()));
+        std::fs::write(&file, r#"{"mcpServers":{}}"#).unwrap();
+        let line = format!("claude --mcp-config={} --add-dir=/dev/server --add-dir=/srv/docs --verbose --ide fix", file.display());
+        let claude = |taken_back: bool| given(Agent::Claude, &words(&line), &words("--verbose"), "/dev/web", now(""), || taken_back);
+        assert_eq!(claude(false), Given { again: words("--add-dir=/dev/server --add-dir=/srv/docs --verbose --ide"), lost: vec![] });
+        assert_eq!(claude(true), Given { again: words("--verbose --ide"), lost: words("--add-dir=/dev/server --add-dir=/srv/docs") });
+        std::fs::remove_file(&file).unwrap();
+        // The same as it sleeps once more.
+        let again = given(Agent::Claude, &words("claude --resume 7b1 --add-dir=/dev/server --verbose --permission-mode default"), &words("--verbose"), "/dev/web", now("--permission-mode default"), || false);
+        assert_eq!(again, Given { again: words("--add-dir=/dev/server --verbose --permission-mode default"), lost: vec![] });
+        let agy = given(Agent::Antigravity, &words("agy --add-dir /dev/server --moon --conversation 7b1"), &words("--moon"), "/dev/web", now("--mode plan"), || false);
+        assert_eq!(agy, Given { again: words("--add-dir /dev/server --moon --mode plan"), lost: vec![] });
     }
 }

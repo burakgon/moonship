@@ -8,11 +8,12 @@ use super::doors::draws;
 use super::follow::say;
 use super::joined::{answer, talks};
 use super::own::log;
+use super::servers::{MEMORY, list};
 use super::several::{turn_in, two};
 use super::trust::asked;
 use super::*;
 
-const WORDS: &str = "This work has several Git repositories: web (here), server (../server). Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.md before you change it, and commit inside it.";
+pub(super) const WORDS: &str = "This work has several Git repositories: web (here), server (../server). Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.md before you change it, and commit inside it.";
 const CODEX: &str = include_str!("shared.pl");
 
 /// A chat with `agent` in `folder`: its Terminal, a client of it and what it
@@ -31,7 +32,7 @@ pub(super) fn trusts(ms: &Moonship, all: &[&PathBuf]) {
 }
 
 /// Makes the repository `name` beside the others and puts it in the project.
-fn joins(ms: &Moonship, all: &[PathBuf; 2], name: &str) -> PathBuf {
+pub(super) fn joins(ms: &Moonship, all: &[PathBuf; 2], name: &str) -> PathBuf {
     let at = repository(&ms.dir.join("folder").join(name));
     project(ms, &all[0], &[&at]);
     at
@@ -46,7 +47,7 @@ fn joins_trusted(ms: &Moonship, all: &[PathBuf; 2], name: &str) -> PathBuf {
 }
 
 /// Our words of the two, and `docs` beside them.
-fn with_docs() -> String {
+pub(super) fn with_docs() -> String {
     WORDS.replace("server (../server)", "server (../server), docs (../docs)")
 }
 
@@ -369,5 +370,30 @@ fn an_agent_over_acp_has_the_folders_it_takes_and_hears_of_them_once() {
         assert_eq!(heard.matches("argv ").count(), if only { 1 } else { 2 }, "{agent}: {heard}");
         assert_eq!(heard.contains(&format!("folders session/resume {server} {}\n", docs.display())), takes, "{agent}: {heard}");
         assert_eq!(heard.contains(&format!("--include-directories {server} --include-directories {} --acp", docs.display())), agent == "qwen", "{agent}: {heard}");
+    }
+}
+
+/// The servers of the person's list reach them as in a project with one
+/// repository, beside the folders, also as one that joins has the agent begin
+/// anew.
+#[test]
+fn the_lists_servers_reach_the_agents_of_several_repositories() {
+    for (agent, name, stand_in, log, given) in [
+        ("claude", "claude", STAND_IN, "claude", "control mcp_set_servers {\"servers\":{\"memory\""),
+        ("pi", "pi", include_str!("pi.pl"), "pi", " --extension "),
+        ("kimi", "kimi", include_str!("acp.pl"), "acp", "servers [{"),
+    ] {
+        let (ms, all) = two(name, stand_in);
+        std::fs::write(ms.dir.join("home/acp-folders"), "").unwrap();
+        list(&ms, &[MEMORY]);
+        let (_, mut client, _) = chat_in(&ms, &all[0], agent);
+        said(&mut client, "hello there", "You said: hello there");
+        joins_trusted(&ms, &all, "docs");
+        said(&mut client, "and now", "You said: and now");
+        let log = std::fs::read_to_string(ms.dir.join(format!("home/{log}.log"))).unwrap();
+        assert_eq!(log.matches(given).count(), 2, "{agent}: {log}");
+        let server = all[1].display().to_string();
+        let both = |line: &&str| if agent == "pi" { line.contains("server (../server)") } else { line.contains(&server) && !line.starts_with("servers ") };
+        assert!(log.lines().filter(both).any(|line| line.contains("docs")), "{agent}: {log}");
     }
 }

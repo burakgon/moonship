@@ -3,8 +3,11 @@
 //! their chats are tried with; the Core puts them to sleep and wakes them as a
 //! person's.
 use super::claude::STAND_IN;
+use super::folders::{WORDS, joins, with_docs};
 use super::follow::{records, say, tool, user};
 use super::joined::{anew, listed, talks};
+use super::servers::{self, LINEAR, MEMORY};
+use super::several::two;
 use super::*;
 
 /// Every agent whose conversation in a Terminal is shown as a chat.
@@ -26,38 +29,48 @@ impl Agent {
         }
     }
 
+    /// The name of its program, and the stand-in for that.
+    fn program(self) -> (&'static str, &'static str) {
+        match self {
+            Agent::Claude => ("claude", STAND_IN),
+            Agent::Codex => ("codex", include_str!("shared.pl")),
+            Agent::Pi => ("pi", include_str!("pi-tui.pl")),
+            Agent::Antigravity => ("agy", include_str!("agy.pl")),
+        }
+    }
+
     fn answer(self, words: &str) -> String {
         format!("{}: {words}\"", if self == Agent::Claude { "Terminal answer to" } else { "You said" })
     }
 
     /// Opens it in a Terminal and says `words` there: the Terminal.
     fn begins(self, ms: &Moonship, words: &str) -> String {
-        let bin = |name: &str, stand_in: &str| write_program(&ms.dir.join("bin").join(name), stand_in.as_bytes());
-        let (command, begun) = match self {
+        self.begins_in(ms, &ms.dir.join("folder"), words)
+    }
+
+    /// The same in `folder`.
+    fn begins_in(self, ms: &Moonship, folder: &std::path::Path, words: &str) -> String {
+        let (command, stand_in) = self.program();
+        write_program(&ms.dir.join("bin").join(command), stand_in.as_bytes());
+        let begun = match self {
             Agent::Claude => {
-                bin("claude", STAND_IN);
                 // It draws its own field from the start, also as it wakes.
                 home(ms, "boxed", "");
-                ("claude", "? for shortcuts")
+                "? for shortcuts"
             }
             Agent::Codex => {
-                bin("codex", include_str!("shared.pl"));
                 // Its server in the background goes on as its program ends.
                 let up = ms.command_from(&ms.dir.join("bin/codex"), &["app-server", "daemon", "start"]).output().unwrap();
                 assert!(up.status.success(), "{up:?}");
-                ("codex", "Stand-in Codex in a terminal")
+                "Stand-in Codex in a terminal"
             }
             Agent::Pi => {
-                bin("pi", include_str!("pi-tui.pl"));
                 ms.ok(&["skill", "setup", "--agent", "pi"]);
-                ("pi", "pi stand-in")
+                "pi stand-in"
             }
-            Agent::Antigravity => {
-                bin("agy", include_str!("agy.pl"));
-                ("agy", "Stand-in Antigravity in a terminal")
-            }
+            Agent::Antigravity => "Stand-in Antigravity in a terminal",
         };
-        let id = ms.open(&[command]);
+        let id = super::apart::open(ms, folder.to_str().unwrap(), &[command], &[]);
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains(begun)));
         if self == Agent::Codex {
             // Of one begun with /new it tells which it is.
@@ -78,6 +91,19 @@ impl Agent {
         let more = client.told(&told, |l| l.contains(&answer));
         told.extend(more);
         (id, client, told.join("\n"))
+    }
+
+    /// The words its program was started with, each time.
+    fn starts(self, ms: &Moonship) -> Vec<String> {
+        let (wrote, mark) = match self {
+            Agent::Claude => ("claude.log", "argv "),
+            Agent::Codex => ("codex.log", "argv "),
+            Agent::Pi => ("pi-words", ""),
+            Agent::Antigravity => ("agy.log", "argv "),
+        };
+        let wrote = std::fs::read_to_string(ms.dir.join("home").join(wrote)).unwrap_or_default();
+        let other = |words: &&str| words.starts_with("app-server") || words.starts_with("--version");
+        wrote.lines().filter_map(|line| line.strip_prefix(mark)).filter(|words| !other(words)).map(|words| words.trim().to_owned()).collect()
     }
 
     /// How often the agent itself was given a message with `words`, by what
@@ -180,6 +206,95 @@ fn says(agent: Agent, client: &mut Client, words: &str) -> (String, String) {
     let answer = agent.answer(words);
     lines.extend(client.until(|l| l.contains(&answer)));
     (sent, lines.join("\n"))
+}
+
+/// Puts the agent in Terminal `id` to sleep and wakes it, once `meanwhile` is
+/// done: the words its program is started with then.
+fn wakes_after(agent: Agent, ms: &Moonship, id: &str, meanwhile: impl FnOnce()) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ms.run(&["sleep", id, "--anyway"]).status.success() {
+        assert!(Instant::now() < deadline, "{:?}", ms.run(&["sleep", id]));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    meanwhile();
+    let before = agent.starts(ms).len();
+    ms.ok(&["wake", id]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(woken) = agent.starts(ms).get(before) {
+            // In its conversation.
+            assert!(["--resume ", "resume ", "--session ", "--conversation "].iter().any(|word| woken.contains(word)), "{woken}");
+            return format!("{woken} ");
+        }
+        assert!(Instant::now() < deadline, "{:?}\n{}", agent.starts(ms), ms.ok(&["read", id]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Of a project with several repositories it wakes with the folders it had:
+/// each said once more on its line, and none that joined the project while it
+/// slept. Codex keeps them with the conversation, and does not start where it
+/// is told them again; Pi, which is given no folder, is told of all there are.
+fn wakes_with_its_folders(agent: Agent) {
+    let (program, stand_in) = agent.program();
+    let (ms, all) = two(program, stand_in);
+    let id = agent.begins_in(&ms, &all[0], "hello");
+    let server = all[1].display();
+    let (began, back) = match agent {
+        Agent::Claude => (format!("--add-dir={server}"), format!(" --add-dir={server} ")),
+        Agent::Codex => (format!("--add-dir {server}"), String::new()),
+        Agent::Pi => (format!("--append-system-prompt {WORDS}"), format!("--append-system-prompt {} --session ", with_docs())),
+        Agent::Antigravity => (format!("--add-dir {server}"), format!(" --add-dir {server} ")),
+    };
+    assert_eq!(agent.starts(&ms), [began.as_str()]);
+    let woken = wakes_after(agent, &ms, &id, || drop(joins(&ms, &all, "docs")));
+    assert!(woken.contains(&back) && woken.matches("--add-dir").count() == back.matches("--add-dir").count(), "{woken}");
+    // Nor is one lost as it sleeps once more.
+    let again = wakes_after(agent, &ms, &id, || ());
+    assert_eq!(again, woken);
+}
+
+#[test]
+fn claude_code_wakes_with_the_folders_it_had() {
+    wakes_with_its_folders(Agent::Claude);
+}
+
+#[test]
+fn codex_wakes_with_the_folders_it_had() {
+    wakes_with_its_folders(Agent::Codex);
+}
+
+#[test]
+fn pi_wakes_with_the_words_on_every_repository() {
+    wakes_with_its_folders(Agent::Pi);
+}
+
+#[test]
+fn antigravity_wakes_with_the_folders_it_had() {
+    wakes_with_its_folders(Agent::Antigravity);
+}
+
+/// The servers of the person's list reach it there as in a project with one
+/// repository, beside its folders: as it begins, and as the list is by then,
+/// once it wakes.
+#[test]
+fn an_agent_of_several_repositories_begins_and_wakes_with_the_lists_servers() {
+    for (agent, option, beside) in [(Agent::Claude, "--mcp-config=", "--add-dir="), (Agent::Pi, "--extension ", "--append-system-prompt ")] {
+        let (program, stand_in) = agent.program();
+        let (ms, all) = two(program, stand_in);
+        servers::list(&ms, &[MEMORY]);
+        let id = agent.begins_in(&ms, &all[0], "hello");
+        // Before every other word, in a file of its own.
+        let given = |words: &str| {
+            let file = words.strip_prefix(option).and_then(|after| after.split(' ').next()).unwrap_or_else(|| panic!("{words}"));
+            let given = std::fs::read_to_string(file).unwrap();
+            assert!(words.contains(&format!(" {beside}")), "{words}");
+            ["memory", "linear"].map(|name| given.contains(name))
+        };
+        assert_eq!(given(&agent.starts(&ms)[0]), [true, false]);
+        let woken = wakes_after(agent, &ms, &id, || servers::list(&ms, &[LINEAR]));
+        assert_eq!(given(&woken), [false, true]);
+    }
 }
 
 /// What the item `id` was, one after another, by its member `name`.

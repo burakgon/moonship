@@ -3,8 +3,8 @@
 use super::claude::{STAND_IN, logged, quiet, send};
 use super::*;
 
-const MEMORY: &str = r#"{"name":"memory","command":["npx","-y","server-memory"],"variables":{"TOKEN":"hunter-two"},"revision":3}"#;
-const LINEAR: &str = r#"{"name":"linear","url":"https://mcp.linear.app/mcp","headers":{"Authorization":"Bearer hunter-two"},"revision":1}"#;
+pub(super) const MEMORY: &str = r#"{"name":"memory","command":["npx","-y","server-memory"],"variables":{"TOKEN":"hunter-two"},"revision":3}"#;
+pub(super) const LINEAR: &str = r#"{"name":"linear","url":"https://mcp.linear.app/mcp","headers":{"Authorization":"Bearer hunter-two"},"revision":1}"#;
 
 /// The list has `servers` from now on, in a file put in the place of the one
 /// before, as Moonship writes it.

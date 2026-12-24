@@ -332,12 +332,13 @@ not get the message. The folder server is not trusted." Of a repository whose fo
 not given to the agent.
 
 What it is given of them is read from the project each time its program starts, new, resumed, as a fork or a side
-question, and is kept nowhere else. The folders that lie neither where it starts nor below go to it as its own program
-takes them: Claude Code `--add-dir=FOLDER` for each, with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`; Codex
-`runtimeWorkspaceRoots`, the conversation's own folder first, with `thread/start` and `thread/fork`, and with a turn where
-the conversation lacks one, but never with `thread/resume`, as it has them from its record with any that a person gave
-it; its own program in a Terminal `--add-dir FOLDER` for each as a conversation begins there, but beside the name of a
-server and with one of its own (`--no-daemon`), where it asks before it writes in them; an agent over ACP
+question, and is kept nowhere else; one that wakes has those it had as it fell asleep, and one that joined the project
+meanwhile comes as it does to an agent that runs. The folders that lie neither where it starts nor below go to it as its
+own program takes them: Claude Code `--add-dir=FOLDER` for each, with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`;
+Codex `runtimeWorkspaceRoots`, the conversation's own folder first, with `thread/start` and `thread/fork`, and with a
+turn where the conversation lacks one, but never with `thread/resume`, as it has them from its record with any that a
+person gave it; its own program in a Terminal `--add-dir FOLDER` for each as a conversation begins there, but beside the
+name of a server and with one of its own (`--no-daemon`), where it asks before it writes in them; an agent over ACP
 `additionalDirectories` with each session where its `sessionCapabilities` name them; Gemini CLI, five at most, and Qwen
 Code `--include-directories FOLDER`. A Codex that refuses them goes on without, and a plain note says "This Codex works
 in one folder. It may ask before it changes files in server."

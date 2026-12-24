@@ -316,6 +316,19 @@ pub(crate) mod tests {
         }
     }
 
+    /// As it fell asleep it had them on its line, and wakes with those.
+    #[test]
+    fn one_that_wakes_is_given_no_folder_by_the_project() {
+        let all = folders("/dev/web", &["/dev/web", "/dev/server"]);
+        for agent in super::super::OFFERED {
+            let mut command = Command::new("agent");
+            command.env_clear();
+            all.give_again(agent, &mut command);
+            let words = if agent == Agent::Pi { vec!["--append-system-prompt".to_owned(), all.words().unwrap()] } else { vec![] };
+            assert_eq!((args(&command), command.get_envs().count()), (words, usize::from(agent == Agent::Claude)), "{agent:?}");
+        }
+    }
+
     #[test]
     fn in_a_project_with_one_repository_no_agent_is_given_or_told_anything() {
         let one = folders("/dev/web", &["/dev/web"]);
