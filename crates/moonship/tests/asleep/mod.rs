@@ -1091,7 +1091,7 @@ fn one_typed_to_a_shell_that_cannot_follow_it_wakes_alone() {
     claude.falls_asleep();
     claude.wakes(2);
     claude.tells("", "", 1, "");
-    claude.says("after its sleep");
+    claude.settles();
     claude.falls_asleep();
     claude.wakes(3);
     claude.types("/exit\r");
