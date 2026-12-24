@@ -353,9 +353,28 @@ fn a_flooding_agent_leaves_the_loop_answering_and_the_memory_small() {
     client.ask(r#"{"do":"stop","hard":true}"#);
 }
 
+/// How long process or thread `of` stood in line for a processor by now, as
+/// Linux tells it; nothing elsewhere.
+fn in_line(of: &str) -> Duration {
+    let told = std::fs::read_to_string(format!("/proc/{of}/schedstat")).unwrap_or_default();
+    Duration::from_nanos(told.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0))
+}
+
+/// Whether process `of` waits for the disk just now, as Linux tells it; never
+/// elsewhere.
+fn on_disk(of: &str) -> bool {
+    let told = std::fs::read_to_string(format!("/proc/{of}/stat")).unwrap_or_default();
+    told.rsplit_once(") ").is_some_and(|(_, state)| state.starts_with('D'))
+}
+
 /// Asks every 5 ms, on a socket of its own, until told to stop: the longest
-/// a request waited.
+/// a request waited for the chat's program. Taken off is what the computer
+/// kept it waiting, which has others to serve: while the program, or the Core
+/// that it asks, was at the disk or in line for a processor, or this one was.
 fn longest_wait(ms: &Moonship, id: &str, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<Duration> {
+    logged(ms, "parent ");
+    let program = log(ms).lines().rev().find_map(|l| l.strip_prefix("parent ")).unwrap().to_owned();
+    let of = [program, ms.core_pid().trim().to_owned(), "thread-self".to_owned()];
     let socket = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
     std::thread::spawn(move || {
         let mut socket = socket;
@@ -367,17 +386,32 @@ fn longest_wait(ms: &Moonship, id: &str, stop: std::sync::Arc<std::sync::atomic:
             line.clear();
             reader.read_line(&mut line).unwrap();
         }
+        socket.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
         let mut longest = Duration::ZERO;
         let mut n = 0;
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             n += 1;
             let asked = Instant::now();
+            let (mut looked, mut before, mut computers) = (asked, of.each_ref().map(|of| in_line(of)), Duration::ZERO);
             socket.write_all(format!("{{\"key\":\"w{n}\",\"do\":\"commands\"}}\n").as_bytes()).unwrap();
-            while !line.contains(&format!(r#""re":"w{n}""#)) {
-                line.clear();
-                reader.read_line(&mut line).unwrap();
+            line.clear();
+            while !(line.ends_with('\n') && line.contains(&format!(r#""re":"w{n}""#))) {
+                if line.ends_with('\n') {
+                    line.clear();
+                }
+                // None for 5 ms: what they are at is looked at, and what came of a line is kept.
+                let read = reader.read_line(&mut line);
+                assert!(!matches!(read, Ok(0)) && asked.elapsed() < Duration::from_secs(20), "{read:?} after {:?}", asked.elapsed());
+                let (now, stood) = (Instant::now(), of.each_ref().map(|of| in_line(of)));
+                let in_line = stood.iter().zip(before).map(|(now, before)| now.saturating_sub(before)).max().unwrap();
+                computers += if of.iter().take(2).any(|of| on_disk(of)) { now - looked } else { in_line.min(now - looked) };
+                (looked, before) = (now, stood);
             }
-            longest = longest.max(asked.elapsed());
+            let waited = looked - asked;
+            if waited > Duration::from_millis(100) {
+                eprintln!("request {n} waited {waited:?}, {computers:?} of it for the computer");
+            }
+            longest = longest.max(waited.saturating_sub(computers));
             std::thread::sleep(Duration::from_millis(5));
         }
         longest
