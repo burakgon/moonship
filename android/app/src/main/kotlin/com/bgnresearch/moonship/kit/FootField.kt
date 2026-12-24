@@ -38,8 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -58,7 +56,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,14 +63,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.Glyph
 import com.bgnresearch.moonship.R
 import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.t
-import java.util.WeakHashMap
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -233,33 +227,6 @@ internal fun afterSent(written: String, sent: String): String {
     val words = written.trimStart()
     return if (went.isEmpty() || !words.startsWith(went)) written else words.drop(went.length).trimStart()
 }
-
-/** [field] takes the keyboard as it comes, where it [asks] for it. Where the app is made anew around it (a fold, a turn, another text
- * size) it has the keyboard again if it had it then, with the same words chosen, and if the person had put it away it stays away. */
-@Composable
-internal fun Modifier.keepsFocus(field: TextFieldState, asks: Boolean, focus: FocusRequester, told: (Boolean) -> Unit = {}): Modifier {
-    val before = remember(field) { gone.remove(field) }
-    var has by remember(field) { mutableStateOf(false) }
-    LaunchedEffect(field, focus) {
-        if (!(before?.keyboard ?: asks)) return@LaunchedEffect
-        focus.requestFocus()
-        // Only where the caret stands as the going focus left it: else the page has chosen since.
-        if (before != null && field.selection == TextRange(before.chosen.max)) field.edit { selection = before.chosen }
-    }
-    // The window stops before its page is taken down: then the focus goes, and with the focus what was chosen.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { gone[field] = Gone(has, field.selection) }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { gone.remove(field) }
-    return focusRequester(focus).onFocusChanged {
-        has = it.isFocused
-        told(it.isFocused)
-    }
-}
-
-/** How a field was when its window stopped: whether it had the keyboard, and what was chosen in it. */
-private class Gone(val keyboard: Boolean, val chosen: TextRange)
-
-/** The fields whose window stopped, by themselves and not by their place in it: on the unfolded phone a page lies elsewhere. */
-private val gone = WeakHashMap<TextFieldState, Gone>()
 
 /** Calls [leave] once nobody is [writing] in an empty field any more: its keyboard was put away, or something else took the focus. Another
  * window in front (a menu, another app) is no reason; the keyboard comes back after it. */

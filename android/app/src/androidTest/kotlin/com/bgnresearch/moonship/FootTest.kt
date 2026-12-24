@@ -116,7 +116,8 @@ internal class FootTest : Tour() {
 
     // What is written.
 
-    /** Android makes the app anew each time a phone is opened, turned or folded. */
+    /** Android makes the app anew each time a phone is opened, turned or folded. The keyboard stays with the field all the while: it is waited for, and what comes
+     * late is no less there. */
     @Test fun whatIsWrittenStaysThroughFoldsAndTurns() {
         val room = works()
         write(FIELD)
@@ -129,7 +130,7 @@ internal class FootTest : Tour() {
             settle(12)
             assertEquals("Check the cover too", words())
             assertEquals(TextRange(6), caret())
-            assertTrue("its keyboard is up again on $width × $height", ime() > 0)
+            waitFor("the keyboard on $width × $height") { ime() > 0 }
             assertTrue(exists("chat-files"))
             assertEquals(listOf("frames.txt"), ask { room.files.map { it.name } })
             // Written on where one was.
@@ -148,6 +149,51 @@ internal class FootTest : Tour() {
         seen(FIELD)
         assertEquals("Check the cover too", words())
         main { room.writing.remove(room.files.single()) }
+        room.emptied()
+    }
+
+    /** Twelve folds, for it stayed away only after some: the system takes the keyboard from a window that comes to the front with nothing to write in, and that
+     * order can come after the field asked for it. */
+    @Test fun theKeyboardComesBackAfterEachFold() {
+        val room = works()
+        write(FIELD)
+        type("Check the cover too")
+        val without = (1..4).flatMap { round -> FOLDS.map { round to it } }.filter { (_, fold) ->
+            unfold(fold.first, fold.second)
+            seen(FIELD)
+            // The order comes in the first moment.
+            Thread.sleep(700)
+            val until = System.currentTimeMillis() + 5_000
+            while (ime() == 0 && System.currentTimeMillis() < until) Thread.sleep(50)
+            (ime() == 0).also { if (it) write(FIELD) }
+        }
+        assertEquals("folds without a keyboard", emptyList<Any>(), without)
+        refolded()
+        room.emptied()
+    }
+
+    /** Who reads on with the keyboard put away, and opens the phone for it, is not met by it again. */
+    @Test fun aKeyboardThatWasPutAwayStaysAwayThroughFolds() {
+        val room = works()
+        write(FIELD)
+        type("Check the cover too")
+        back()
+        waitFor("the keyboard is away") { ime() == 0 }
+        // Not in the moment in which the system takes it by itself.
+        settle(20)
+        for ((width, height) in FOLDS) {
+            unfold(width, height)
+            seen(FIELD)
+            for (moment in 1..20) {
+                Thread.sleep(100)
+                assertEquals("the keyboard came up on $width × $height", 0, ime())
+            }
+            assertEquals("Check the cover too", words())
+        }
+        refolded()
+        // A press on the field has it again.
+        tap(FIELD)
+        waitFor("the keyboard") { ime() > 0 }
         room.emptied()
     }
 

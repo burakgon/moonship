@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -74,6 +73,7 @@ import com.bgnresearch.moonship.kit.SwitchRow
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.WordsRow
+import com.bgnresearch.moonship.kit.fieldKeyboard
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.inPage
 import com.bgnresearch.moonship.kit.keepsFocus
@@ -153,16 +153,14 @@ private fun SaysCard(form: TaskForm) {
     val free = !draft.going
     val name = remember { FocusRequester() }
     val words = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
+    val keyboard = fieldKeyboard()
     LaunchedEffect(form.missing) {
         val lacking = when (form.missing) {
             TaskLack.Name -> name
             TaskLack.Words, TaskLack.Shorter -> words
             else -> null
         }
-        lacking?.requestFocus()
-        // It can have the focus already, and only its keyboard was put away.
-        if (lacking != null) keyboard?.show()
+        if (lacking != null) keyboard.to(lacking)
         form.missing = null
     }
     val files = draft.files

@@ -20,6 +20,7 @@ import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.PageHead
 import com.bgnresearch.moonship.kit.SearchField
+import com.bgnresearch.moonship.kit.fieldKeyboard
 import kotlinx.coroutines.launch
 
 /** The computers the list shows: one chosen in the head, else all of them. */
@@ -140,9 +141,10 @@ internal fun SearchRow(fleet: Fleet, beside: Boolean) {
             }
         }
     }
+    val keyboard = fieldKeyboard()
     LaunchedEffect(fleet.searchFocus) {
         if (!fleet.searchFocus) return@LaunchedEffect
-        focus.requestFocus()
+        keyboard.to(focus)
         fleet.searchFocus = false
     }
     // Back first shows the whole list again; beside the work only while one is at it.

@@ -25,6 +25,7 @@ import com.bgnresearch.moonship.kit.FootChip
 import com.bgnresearch.moonship.kit.FootField
 import com.bgnresearch.moonship.kit.MainAction
 import com.bgnresearch.moonship.kit.PageFoot
+import com.bgnresearch.moonship.kit.fieldKeyboard
 
 /** Whether anything stands at the foot of Changes. [away]: its computer has not been reached for a moment. */
 internal fun ChangesPage.hasFoot(away: Boolean): Boolean =
@@ -48,10 +49,11 @@ internal fun ChangesFoot(fleet: Fleet, page: ChangesPage, away: Boolean, aside: 
     val typing = focused && WindowInsets.isImeVisible
     // The field takes the keyboard as it is opened, and not again where the page around it is only drawn anew.
     var asked by rememberSaveable(book) { mutableIntStateOf(book.asksKeyboard) }
+    val keyboard = fieldKeyboard()
     LaunchedEffect(book, book.asksKeyboard) {
         if (asked == book.asksKeyboard) return@LaunchedEffect
         asked = book.asksKeyboard
-        if (book.field != null) focus.requestFocus()
+        if (book.field != null) keyboard.to(focus)
     }
     BackHandler(field != null && book.step == null && (!aside || focused)) { book.stopWriting() }
     // What comes next can change by itself, as when an agent commits: a press on words that only just came is not meant.

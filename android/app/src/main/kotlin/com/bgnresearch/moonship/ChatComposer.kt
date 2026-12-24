@@ -43,8 +43,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +57,7 @@ import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.fieldKeyboard
 import com.bgnresearch.moonship.kit.keepsFocus
 import org.json.JSONObject
 
@@ -207,7 +206,7 @@ private fun ChatField(room: ChatRoom, hints: List<String>, focus: FocusRequester
     // What the keyboard writes is told as it is written; what is taken back with Ctrl-Z comes by no keyboard, and is seen here.
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
-    BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus, focused).onPreviewKeyEvent { keys.key(it) }
+    BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus, told = focused).onPreviewKeyEvent { keys.key(it) }
         .semantics { contentDescription = hints.first() }.testTag("chat-field"),
         inputTransformation = remember(writing) { InputTransformation { writing.typed(asCharSequence().toString()) } },
         textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
@@ -221,17 +220,11 @@ private fun ChatField(room: ChatRoom, hints: List<String>, focus: FocusRequester
 }
 
 /** Brings the keyboard up for a field where something was put into it to go on with: a waiting message, a turn gone back to, an "@"; or as its page opens to be
- * written in. [calls] counts how often that was asked, and [called] is told that it was heeded. What asked for it may still hold the window's focus, as a menu does on
- * its way out. A field that is not [there] yet has it once it is. */
+ * written in. [calls] counts how often that was asked, and [called] is told that it was heeded. A field that is not [there] yet has it once it is. */
 @Composable
 internal fun KeyboardOnCall(calls: Int, focus: FocusRequester, there: Boolean = true, called: () -> Boolean) {
-    val front = LocalWindowInfo.current.isWindowFocused
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(calls, front, there) {
-        if (!front || !there || !called()) return@LaunchedEffect
-        focus.requestFocus()
-        keyboard?.show()
-    }
+    val keyboard = fieldKeyboard()
+    LaunchedEffect(calls, there) { if (there && called()) keyboard.to(focus) }
 }
 
 /** "+": what goes with the words, and the two ways to name something in them. */

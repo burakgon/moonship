@@ -49,7 +49,7 @@ internal fun SearchField(field: TextFieldState, name: String, tag: String = "sea
     val within = remember(most) { most?.let { letters -> InputTransformation { if (length > letters) revertAllChanges() } } }
     Row(Modifier.padding(start = Measure.margin, end = Measure.margin, bottom = Measure.gap).fillMaxWidth().heightIn(min = Measure.target)
         .background(Plane.field, CircleShape), verticalAlignment = Alignment.CenterVertically) {
-        BasicTextField(field, Modifier.weight(1f).keepsFocus(field, asks = false, focus, typing).onPreviewKeyEvent { key ->
+        BasicTextField(field, Modifier.weight(1f).keepsFocus(field, asks = false, focus, told = typing).onPreviewKeyEvent { key ->
             if (key.key != Key.Escape) return@onPreviewKeyEvent false
             if (key.type == KeyEventType.KeyDown) if (field.text.isEmpty()) manager.clearFocus() else field.clearText()
             true

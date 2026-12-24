@@ -37,7 +37,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +57,7 @@ import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.RoundControl
 import com.bgnresearch.moonship.kit.Settled
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.fieldKeyboard
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.footGround
 import com.bgnresearch.moonship.kit.grown
@@ -117,7 +117,7 @@ internal fun CommandRow(state: WorkspaceState, session: Session) {
                 plainEnabled = whole, mainEnabled = session.acceptsInput && written, plainTag = "compose-insert", mainTag = "compose-send")
         }
     }, {
-        BasicTextField(field, Modifier.background(Plane.field, RoundedCornerShape(Measure.target / 2)).keepsFocus(field, asks = true, focus) { focused = it }
+        BasicTextField(field, Modifier.background(Plane.field, RoundedCornerShape(Measure.target / 2)).keepsFocus(field, asks = true, focus, shows = session.keyboard) { focused = it }
             .onPreviewKeyEvent(::keyed).semantics { contentDescription = hint }.tagged("draft"),
             textStyle = words, cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, 5), inputTransformation = WRITTEN,
             // Quotes, dashes and the first letter stay as they are typed.
@@ -178,14 +178,10 @@ private fun KeepsCommand(session: Session) {
 /** A press on the work over an open field asks for that field's keyboard ([Session.raiseField]): here it comes. */
 @Composable
 internal fun KeyboardAsked(session: Session, focus: FocusRequester) {
-    val keyboard = LocalSoftwareKeyboardController.current
+    val keyboard = fieldKeyboard()
     val asked = session.raised
     val before = remember(session) { asked }
-    LaunchedEffect(session, asked) {
-        if (asked == before) return@LaunchedEffect
-        focus.requestFocus()
-        keyboard?.show()
-    }
+    LaunchedEffect(session, asked) { if (asked != before) keyboard.to(focus) }
 }
 
 /** The ground of a row that goes up over the Terminal's last lines: it is theirs, and they fade out in the gap over it. No press goes
