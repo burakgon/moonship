@@ -166,6 +166,76 @@ class RepositoriesTest {
         assertEquals(Triple(1, 1, ""), Triple(left.conflicts, left.staged, left.paused))
     }
 
+    /** What a computer answers about work in several, and the words it was asked with. */
+    private fun <T> works(name: String, change: (JSONObject) -> Unit = {}, asked: MutableList<List<String>> = mutableListOf(), ask: suspend ProjectDirectory.() -> T): T = runBlocking {
+        ProjectDirectory { request ->
+            val wire = Reader(request.frame.copyOfRange(4, request.frame.size))
+            assertEquals(56, wire.byte())
+            asked += List(wire.int()) { wire.string() }
+            Reply.Text(told("works", name).also(change).toString())
+        }.ask()
+    }
+    private fun id(at: Int) = "%032x".format(at)
+    private fun key(at: Int) = "%064x".format(at)
+
+    @Test fun eachRepositorySaysWhereANewBranchWouldStart() {
+        val read = works("bases") { bases(id(1)) }
+        assertEquals(listOf("half-done", "main") to 0, read.bases.map { it.name } to read.changed)
+        assertEquals(listOf("web" to true, "server" to true, "notes" to false), read.repositories.map { it.name to it.ticked })
+        assertEquals(listOf("main" to "half-done", "develop" to "develop", null to null), read.repositories.map { it.from?.name to it.here?.name })
+        assertEquals(listOf("", "", "Make the first commit there to start branches."), read.repositories.map { it.why })
+        assertTrue(read.loose.isEmpty() && read.large.isEmpty())
+        val folder = works("bases in a folder") { bases(id(1)) }
+        assertEquals(listOf("README.md", "docs") to listOf("recording.mov"), folder.loose to folder.large)
+        assertEquals(listOf(key(1), key(2)), folder.repositories.map { it.from?.key })
+        // One without a place to start from has no tick, whatever is told, and one that says neither where nor why cannot be offered.
+        assertFalse(works("bases", { it.getJSONArray("repositories").getJSONObject(2).put("ticked", true) }) { bases(id(1)) }.repositories[2].ticked)
+        for (change in listOf<(JSONArray) -> Unit>({ it.getJSONObject(1).remove("from") }, { it.getJSONObject(1).put("here", "main") }, { it.getJSONObject(2).remove("why") },
+            { it.getJSONObject(1).put("id", id(1)) }, { it.getJSONObject(1).getJSONObject("from").put("key", "main") }))
+            assertThrows(LinkException::class.java) { works("bases", { change(it.getJSONArray("repositories")) }) { bases(id(1)) } }
+        // One repository, and a computer that keeps one for each project.
+        assertTrue(works("bases", { it.remove("repositories") }) { bases(id(1)) }.repositories.isEmpty())
+    }
+
+    @Test fun aStartNamesTheRepositoriesAndWhereItBeginsInEach() {
+        val asked = mutableListOf<List<String>>()
+        fun start(several: BranchInEach?, base: String? = null) = works("created", asked = asked) { start(id(1), "Fix login", base, latest = true, agent = "claude", task = "Fix it", several = several) }
+        assertEquals(1 to "Fix login", start(BranchInEach()).let { it.terminal to it.name })
+        start(BranchInEach(listOf(id(1), id(2)), listOf(id(2) to key(3))))
+        start(null, key(2))
+        val end = listOf("--agent", "claude", "--task", "Fix it")
+        assertEquals(listOf(listOf("create", id(1), "Fix login") + end,
+            listOf("create", id(1), "Fix login", "--repositories", id(1) + "," + id(2), "--from", id(2), key(3)) + end,
+            listOf("create", id(1), "Fix login", "--latest", key(2)) + end), asked)
+    }
+
+    @Test fun oneMoreJoinsAPieceOfWork() {
+        val asked = mutableListOf<List<String>>()
+        val joined = works("joined", asked = asked) { join(id(4), id(3)) }
+        assertEquals(listOf("notes", "/home/dev/Moonship Workspaces/web-0000/fix-login/notes", ""), listOf(joined.name, joined.folder, joined.warning))
+        assertEquals(listOf(listOf("join", id(4), id(3))), asked)
+        assertEquals("notes could not be copied.", works("joined", { it.put("warning", "notes could not be copied.") }) { join(id(4), id(3)) }.warning)
+        assertThrows(LinkException::class.java) { works("joined", { it.put("folder", "notes") }) { join(id(4), id(3)) } }
+        // As long as for new work: a large repository is checked out.
+        assertEquals(155_000L, Request.projects(arrayOf("join", id(4), id(3))).timeout)
+    }
+
+    @Test fun aDeletionTellsWhatGoesOfEachAndWhatIsKept() {
+        val seen = works("deletion") { deletion(id(4)) }
+        assertEquals(listOf(1, 1, 1) to listOf("server/.env.local", "notes.md"), listOf(seen.uncommitted, seen.commits, seen.terminals) to seen.lost)
+        assertEquals(listOf(RepositoryLoss("web", 0, "ms/fix-login", 1, emptyList(), 0), RepositoryLoss("server", 1, "ms/fix-login", 0, listOf(".env.local"), 0),
+            RepositoryLoss("notes", 0, "ms/fix-login", 0, emptyList(), 0)), seen.repositories)
+        assertEquals(listOf("notes.md"), seen.loose)
+        val kept = works("deleted") { delete(seen) }
+        assertEquals("Moonship workspace \"Fix login\"" to "ms/fix-login", kept.stash to kept.branch)
+        assertEquals(listOf("web" to "ms/fix-login", "server" to "", "notes" to ""), kept.repositories.map { it.name to it.branch })
+        assertEquals(kept.stash, kept.repositories[1].stash)
+        // With one repository there is none of it.
+        fun one(answer: JSONObject) = listOf("repositories", "loose").forEach(answer::remove)
+        assertTrue(works("deletion", ::one) { deletion(id(4)) }.let { it.repositories.isEmpty() && it.loose.isEmpty() })
+        assertTrue(works("deleted", ::one) { delete(seen) }.repositories.isEmpty())
+    }
+
     @Test fun twoLooksSawTheSameWhereTheyCountTheSame() {
         val one = RepositoryLook("main", 2, 0, 4, 1, ahead = 1)
         assertTrue(one.changed && one.counts(one.copy()))

@@ -42,6 +42,69 @@ data class ProjectRepository(
 /** How many of a row are read. */
 private const val MOST = 64
 
+/** One repository of a project with several, as a new branch would start in it. */
+data class RepositoryBase(
+    /** Its id in the project, by which a start names it. */
+    val id: String,
+    val name: String,
+    /** It gets one unless something else is said. */
+    val ticked: Boolean,
+    /** Where that starts by itself: at its default branch. None where no branch can start there. */
+    val from: BranchBase?,
+    /** What is checked out there where it was asked. */
+    val here: BranchBase?,
+    /** Why no branch can start there. */
+    val why: String = "",
+) {
+    internal companion object {
+        /** None where the project has one repository, or its computer keeps one for each. */
+        fun list(answer: JSONObject): List<RepositoryBase> = answer.each { ids ->
+            val from = (opt("from") as? JSONObject)?.base()
+            val here = (opt("here") as? JSONObject)?.base()
+            val why = (opt("why") as? String).orEmpty().take(2000)
+            verify(from != null && here != null || why.isNotEmpty())
+            RepositoryBase(text("id"), text("name"), opt("ticked") == true && from != null, from, here, why).also { verify(it.id.safeLabel() && ids.add(it.id)) }
+        }
+    }
+}
+
+/** A new branch in several repositories at once. */
+class BranchInEach(
+    /** Those that get it, by their ids in the project, which the next one is made in too; none: those the computer has it made in by itself. */
+    private val repositories: List<String>? = null,
+    /** Where it starts in those that do not start from their default branch, by the key of a branch there. */
+    private val from: List<Pair<String, String>> = emptyList(),
+) {
+    internal val words get() = repositories?.let { listOf("--repositories", it.joinToString(",")) }.orEmpty() + from.flatMap { (id, key) -> listOf("--from", id, key) }
+}
+
+/** What goes with one repository of a piece of work that is deleted. */
+data class RepositoryLoss(val name: String, val uncommitted: Int, val branch: String, val commits: Int, val lost: List<String>, val more: Int) {
+    internal companion object {
+        fun list(answer: JSONObject): List<RepositoryLoss> = answer.each {
+            val lost = getJSONArray("lost")
+            verify(lost.length() <= 100)
+            RepositoryLoss(text("name"), count("uncommitted"), text("branch"), count("commits"), List(lost.length()) { lost.getString(it) }, count("more"))
+        }
+    }
+}
+
+/** What its computer kept of one: "" for what it did not. */
+data class RepositoryKept(val name: String, val stash: String, val branch: String) {
+    internal companion object {
+        fun list(answer: JSONObject): List<RepositoryKept> = answer.each { RepositoryKept(text("name"), text("stash"), text("branch")) }
+    }
+}
+
+/** What an answer tells of each repository, in its order; none where it tells of none. */
+private fun <T> JSONObject.each(read: JSONObject.(ids: MutableSet<String>) -> T): List<T> {
+    if (!has("repositories")) return emptyList()
+    val rows = getJSONArray("repositories")
+    verify(rows.length() <= MOST, Failure.Overflow)
+    val ids = mutableSetOf<String>()
+    return List(rows.length()) { rows.getJSONObject(it).read(ids) }
+}
+
 /** The bytes the 32 digits of an id stand for, as the review of changes and the files of a folder are asked for by it. */
 internal fun String.idBytes(): ByteArray {
     verify(length == 32 && all { it in '0'..'9' || it in 'a'..'f' })

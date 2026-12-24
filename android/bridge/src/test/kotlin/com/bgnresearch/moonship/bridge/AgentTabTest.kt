@@ -38,6 +38,9 @@ class AgentTabTest {
             assertEquals(AgentProgram.Claude, AgentProgram.told(app, program))
         assertEquals(AgentProgram.Antigravity, AgentProgram.told("antigravity", "moonship"))
         assertNull(AgentProgram.told("", "zsh"))
+        // Also one that this app opens as a chat alone, by a computer's name for it.
+        for ((app, program, name) in listOf(Triple("claude-code", "zsh", "claude"), Triple("", "/opt/bin/agy", "antigravity"), Triple("kimi", "zsh", "kimi"),
+            Triple("", "/opt/bin/droid", "droid"), Triple("", "zsh", null))) assertEquals(name, AgentProgram.running(app, program))
     }
 
     @Test fun aTabIsCalledByItsConversationWhicheverAgentItIsWith() {

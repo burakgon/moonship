@@ -32,6 +32,9 @@ data class WorkspaceInfo(
      * agents start in comes first. A project of one repository has none here: the row alone stands for it. */
     val repositories: List<ProjectRepository> = emptyList(),
 ) {
+    /** Work here has something to do with Git: its folder is a repository, or holds some. */
+    val hasGit get() = git || repositories.isNotEmpty()
+
     /** One of its [repositories] as a workspace of its own, for what is done in that one alone: with its id, its folder and its branch, and with the
      * Terminals of the row, whose agents work in all of them. That of the row's own folder is the row itself. */
     fun alone(repository: ProjectRepository): WorkspaceInfo = if (repository.id == id) this else copy(
@@ -167,18 +170,14 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
 
     suspend fun create(workspace: String, name: String) = call("create", workspace, name) { terminal() }
 
-    /** The branches a new workspace can start from (`bases ID`). */
+    /** The branches a new workspace can start from (`bases ID`). In a project with several repositories they are those of the first that gets one, or of the
+     * repository that [workspace] names. */
     suspend fun bases(workspace: String): BaseList = call("bases", workspace) {
         val rows = getJSONArray("bases")
         verify(rows.length() <= 256, Failure.Overflow)
         val keys = mutableSetOf<String>()
-        BaseList(List(rows.length()) { i ->
-            with(rows.getJSONObject(i)) {
-                val key = text("key")
-                verify(key.length == 64 && key.hexId() && keys.add(key))
-                BranchBase(key, text("name").take(512), text("detail").take(96), text("short").take(12))
-            }
-        }, (opt("changed") as? Number)?.toInt()?.takeIf { it >= 0 })
+        BaseList(List(rows.length()) { i -> rows.getJSONObject(i).base().also { verify(keys.add(it.key)) } },
+            (opt("changed") as? Number)?.toInt()?.takeIf { it >= 0 }, RepositoryBase.list(this), beside("loose"), beside("large"))
     }
 
     /** One write, never repeated: `create` with a branch of its own, or `share`
@@ -187,12 +186,15 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         workspace: String, name: String, base: String?, latest: Boolean, agent: String?, task: String?,
         /** What is said with the agent (0.25): `--model M --effort E`. */
         choice: List<String> = emptyList(),
+        /** With a branch in each of several repositories: each says for itself where that starts, and [base] nothing. */
+        several: BranchInEach? = null,
     ): Started {
         verify(name.isEmpty() && task != null || name.safeLabel(512) && '\n' !in name)
         verify(task == null || agent != null && task.isNotBlank() && '\u0000' !in task &&
             task.encodeToByteArray().size <= TASK_LIMIT)
         val args = buildList {
-            if (base != null) addAll(listOf("create", workspace, name, if (latest) "--latest" else "--base", base))
+            if (several != null) addAll(listOf("create", workspace, name) + several.words)
+            else if (base != null) addAll(listOf("create", workspace, name, if (latest) "--latest" else "--base", base))
             else addAll(listOf("share", workspace, name))
             if (agent != null) addAll(listOf("--agent", agent) + choice)
             if (task != null) addAll(listOf("--task", task))
@@ -200,6 +202,12 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         return call(*args.toTypedArray()) {
             Started(terminal(), optString("name", "").take(512), optString("warning", "").take(1024))
         }
+    }
+
+    /** One more [repository] of its project, by its id there, for the work of [workspace]: a branch of the same name in a folder beside its others. One write,
+     * never repeated. */
+    suspend fun join(workspace: String, repository: String): Joined = call("join", workspace, repository) {
+        Joined(text("name").take(512), text("folder").also { verify(it.validFolder()) }, optString("warning", "").take(1024))
     }
 
     suspend fun rename(workspace: String, name: String): ProjectListing {
@@ -214,12 +222,12 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         val lost = getJSONArray("lost")
         verify(lost.length() <= 100)
         Deletion(workspace, receipt(), fate, getJSONArray("terminals").length(), count("uncommitted"),
-            text("branch"), count("commits"), List(lost.length()) { lost.getString(it) }, count("more"))
+            text("branch"), count("commits"), List(lost.length()) { lost.getString(it) }, count("more"), RepositoryLoss.list(this), beside("loose"))
     }
 
     suspend fun delete(preview: Deletion): Kept = call("delete", preview.workspace, preview.key) {
         verify(get("deleted") == true)
-        Kept(text("stash"), text("branch"))
+        Kept(text("stash"), text("branch"), RepositoryKept.list(this))
     }
 
     /** What goes as the project in the folder [root] is taken out of Moonship; nothing changes by it. An older computer takes one out only while
@@ -370,6 +378,16 @@ private fun JSONObject.words(field: String): List<String> = getJSONArray(field).
     List(all.length()) { all.get(it) as? String ?: throw LinkException(Failure.Invalid) }
 }
 
+/** Names of what lies beside the repositories of a folder: none where the computer tells of none. */
+private fun JSONObject.beside(field: String): List<String> = if (has(field)) words(field).also { verify(it.size <= 1024, Failure.Overflow) } else emptyList()
+
+/** A branch new work can start from. */
+internal fun JSONObject.base(): BranchBase {
+    val key = text("key")
+    verify(key.length == 64 && key.hexId())
+    return BranchBase(key, text("name").take(512), text("detail").take(96), text("short").take(12))
+}
+
 private fun JSONObject.numbers(field: String): List<Int> = getJSONArray(field).let { all ->
     List(all.length()) { (all.get(it) as? Int ?: throw LinkException(Failure.Invalid)).also { one -> verify(one > 0) } }
 }
@@ -390,16 +408,29 @@ class BranchBase(val key: String, val name: String, val detail: String, val shor
 }
 
 class BaseList(val bases: List<BranchBase>,
-    /** How many files of the folder are not committed; null where the computer does not tell. */
-    val changed: Int? = null)
+    /** How many files of the folder are not committed, of several repositories in all of them; null where the computer does not tell. */
+    val changed: Int? = null,
+    /** Those of a project with several, in its order: each says for itself where a new branch starts, and [bases] are those of the first that gets one. */
+    val repositories: List<RepositoryBase> = emptyList(),
+    /** What lies beside them in a folder without Git: what goes along into the folder of new work, */
+    val loose: List<String> = emptyList(),
+    /** and what is too large for that. */
+    val large: List<String> = emptyList())
 
 class Started(val terminal: Int, val name: String, val warning: String)
 
 class Deletion internal constructor(
     val workspace: String, internal val key: String, val folder: String, val terminals: Int, val uncommitted: Int,
     val branch: String, val commits: Int, val lost: List<String>, val more: Int,
+    /** What goes of each repository, where the work has several: the numbers above are those of all of them together. */
+    val repositories: List<RepositoryLoss> = emptyList(),
+    /** What was made or changed beside them, which Git knows nothing of. */
+    val loose: List<String> = emptyList(),
 )
-class Kept(val stash: String, val branch: String)
+class Kept(val stash: String, val branch: String, val repositories: List<RepositoryKept> = emptyList())
+
+/** A repository that joined a piece of work, by its name and its folder there. */
+class Joined(val name: String, val folder: String, val warning: String)
 
 /** What taking the project in the folder [root] out of Moonship closes and lets go. */
 class Removal(

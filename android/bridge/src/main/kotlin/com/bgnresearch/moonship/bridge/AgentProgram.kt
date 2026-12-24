@@ -36,6 +36,8 @@ enum class AgentProgram(val command: String, val label: String) {
             val name = if (app == "claude-code") "claude" else app
             return entries.firstOrNull { it.command == name || it.chatName == name } ?: named(program.substringAfterLast('/'))
         }
+        /** The one in a tab by the name a computer has for it among its chats: also one that opens as a chat alone, where a person started it by its command. */
+        fun running(app: String, program: String): String? = told(app, program)?.chatName ?: listOf(app, program.substringAfterLast('/')).firstOrNull { it in CHATS }
         /** Those that are a chat alone, by a computer's names for them. */
         internal val CHATS = mapOf("gemini" to "Gemini CLI", "qwen" to "Qwen Code", "auggie" to "Auggie", "kimi" to "Kimi", "cline" to "Cline", "droid" to "Droid")
         private val OPEN_CODE = Regex("ses_[0-9a-f]{12}[a-zA-Z0-9]{14}")

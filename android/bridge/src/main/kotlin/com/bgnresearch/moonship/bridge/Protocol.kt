@@ -338,7 +338,7 @@ class Request private constructor(
             // takes less.
             "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches", "refused" -> 205_000L
             // The conversation of each agent that falls asleep is kept first.
-            "create", "share", "delete", "remove", "push", "commit", "sleep" -> 155_000L
+            "create", "share", "join", "delete", "remove", "push", "commit", "sleep" -> 155_000L
             else -> 20_000L
         }
         else -> 20_000L
