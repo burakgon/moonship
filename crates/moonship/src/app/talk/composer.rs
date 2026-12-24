@@ -515,10 +515,12 @@ impl Composer {
         // One notion of empty for both: words are kept only beside a draft.
         if self.empty() && self.editing.is_none() {
             // The words go first: a window that ends between leaves a draft
-            // that says they were written, read as emptied.
+            // that says they were written, read as emptied. And with them
+            // what a window that ended while it wrote them left half written.
             if let Err(e) = gone(words).and_then(|()| gone(path)) {
                 return failed(e);
             }
+            let _ = gone(&path.with_extension("partial"));
             return Written::Yes;
         }
         let mut draft = J::parse(whole).unwrap_or_else(J::obj).with("at", self.at);
@@ -1455,6 +1457,27 @@ mod tests {
         assert!(!c.moves(disk("other")));
         assert_eq!((kept("other").0.as_str(), kept("new").0.as_str()), ("its own", "half a thought, and more"));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A window that ends while it writes a draft leaves half of it in a file
+    /// beside it: that goes with the words, once they are sent or cleared.
+    #[test]
+    fn what_a_window_left_half_written_goes_with_the_words_of_its_field() {
+        let folder = std::env::temp_dir().join(format!("ms-half-written-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let field = || Composer::kept_in(&folder, "c0ffee");
+        let mut c = field();
+        c.set("private words");
+        assert_eq!(c.keep(), Kept::Yes);
+        // Ended while it wrote the draft again.
+        std::fs::write(folder.join("c0ffee.partial"), "private wo").unwrap();
+        let mut c = field();
+        assert_eq!(c.text(), "private words");
+        c.clear();
+        assert_eq!(c.keep(), Kept::Yes);
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// A disk nearly full takes the small file of words and refuses the

@@ -548,8 +548,11 @@ fn what_an_earlier_window_kept_of_a_chat_goes_to_the_drafts_too() {
     app.ask("focus in");
     see(&mut app, "\ntalk-composer ");
     app.ask("commit from before");
-    until(|| kept(&host, "drafts").contains("from before"));
+    until(|| kept(&host, "drafts").matches("from before").count() == 2);
     drop(app);
+    // As one that ends while it writes the draft again leaves it.
+    let words = std::fs::read_dir(host.0.join("state/drafts")).unwrap().flatten().map(|entry| entry.path()).find(|path| path.extension().is_some_and(|e| e == "txt")).unwrap();
+    std::fs::write(words.with_extension("partial"), "from before").unwrap();
     let shell = shell(&host, "Editor");
     host.ok(&["focus", &shell]);
     let mut app = open(&host);
