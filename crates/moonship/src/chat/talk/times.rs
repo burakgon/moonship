@@ -96,8 +96,9 @@ impl Talk {
     }
 
     /// What is kept of the files of each of these turns, whatever was told
-    /// of it before.
-    pub fn files_there(&mut self, all: Vec<(String, Option<kept::Files>)>) {
+    /// of it before. Turn `late` ended a moment ago and those after it are
+    /// still being kept: what ran in it comes with them (`records`).
+    pub fn files_there(&mut self, all: Vec<(String, Option<kept::Files>)>, late: Option<&str>) {
         let Some(times) = self.times.as_mut() else { return };
         let mut changed = Vec::new();
         for (turn, files) in all {
@@ -112,7 +113,10 @@ impl Talk {
         let together = self.together(changed.iter().map(|(turn, ..)| turn.as_str()));
         for (turn, files, counted) in changed {
             let Some(mut item) = self.item(&turn) else { continue };
-            self.looked(&turn, files.as_ref().and_then(|files| files.look));
+            let waits = late == Some(turn.as_str());
+            if !waits {
+                self.looked(&turn, files.as_ref().and_then(|files| files.look));
+            }
             let (checkpoint, counts) = files.map_or((J::obj(), None), |files| (files.checkpoint, files.counts));
             item.set(CHECKPOINT, checkpoint);
             if let Some((files, add, del)) = counts.or(counted.then_some((0, 0, 0))) {
@@ -120,7 +124,7 @@ impl Talk {
                 item.set("add", add);
                 item.set("del", del);
             }
-            if self.record_due(&item) {
+            if !waits && self.record_due(&item) {
                 item = self.recorded(item, &together);
             }
             self.put(item);

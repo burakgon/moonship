@@ -118,6 +118,40 @@ fn what_ran_in_a_turn_comes_with_the_files_it_changed() {
     assert_eq!(t.told("t1"), "passed tests 42");
 }
 
+/// A turn in a Terminal is seen to end while its files are still being kept:
+/// those of before it are told by then, and those after it a moment later.
+#[test]
+fn what_ran_in_a_terminal_comes_once_with_the_files_of_after_the_turn() {
+    let files = |after: bool| {
+        let checkpoint = J::obj().with("before", "aa").with("head", "hh");
+        let look = Look { latest: js::now_ms(), whole: true };
+        let checkpoint = if after { checkpoint.with("after", "bb") } else { checkpoint };
+        Some(crate::chat::kept::Files { checkpoint, counts: after.then_some((1, 1, 0)), look: after.then_some(look), all: None })
+    };
+    let mut t = lab("late-files", "claude");
+    t.ran.there = true;
+    t.keep_times();
+    for (turn, comes) in [("t1", true), ("t2", false)] {
+        t.turn(turn);
+        t.ran(&format!("{turn}-s"), "cargo test", 0, OK);
+        t.settle("done");
+        t.none_looks();
+        t.lines_of(turn);
+        t.files_there(vec![(turn.into(), files(false))], Some(turn));
+        t.records(Some(turn));
+        let item = t.item(turn).unwrap();
+        assert_eq!((t.told(turn), item.get(CHECKPOINT).unwrap().str("before"), t.lines_of(turn)), (String::new(), Some("aa"), 1));
+        // They are kept; or that takes too long, and what ran is told
+        // without them.
+        if comes {
+            t.files_there(vec![(turn.into(), files(true))], None);
+        }
+        t.records(None);
+        let changed = t.item(turn).unwrap().num("files");
+        assert_eq!((t.told(turn).as_str(), changed, t.lines_of(turn)), ("passed tests 42", comes.then_some(1.0), 1));
+    }
+}
+
 #[test]
 fn a_run_that_goes_on_past_its_turn_is_told_as_it_ends_with_the_edits_of_meanwhile() {
     let mut t = lab("behind", "pi");
