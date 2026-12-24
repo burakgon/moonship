@@ -71,6 +71,8 @@ internal class TerminalFindTest : ShellTour() {
         stands("1/3")
         tap("terminal-find-next")
         stands("3/3")
+        // The count is there before the rows are, which the computer has yet to send.
+        waitFor("the oldest in sight again") { owner.shows() && owner.history != null }
         // What is nowhere moves nothing.
         val top = ui.runOnUiThread { owner.history?.top }
         assertNotNull(top)

@@ -24,6 +24,8 @@ internal class TourTerminal : Tour() {
     }
 
     private fun keyboard() {
+        // After a menu the window has the keys again only some moments later, and until then the keyboard is not raised.
+        ui.waitUntil(8_000) { ui.runOnUiThread { ui.activity.hasWindowFocus() } }
         if (ime() == 0) tap("terminal-keyboard")
         ui.waitUntil(8_000) { ime() > 0 }
         Thread.sleep(700)
