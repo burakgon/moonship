@@ -527,6 +527,23 @@ fn in_a_narrow_window_the_list_lies_over_a_pull_request_a_file_and_a_diff() {
     list_heading(&host, &mut app);
     app.click("button sidebar");
     assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
+    // So it does over the pages of the window's middle, which stay: Escape
+    // and a press beside it put it away, and one on a row leaves the page.
+    for (page, front) in [("command 400", "\ntasks page "), ("command 121", "\npulls page ")] {
+        app.ask(page);
+        see(&mut app, front);
+        app.ask("toggle-sidebar");
+        assert!(heading_drawn(&host, &mut app) == terminal, "the list is behind {front}");
+        assert!(app.scene().contains(front), "{}", app.scene());
+        app.ask("key down 35 0 1b 1b 1b");
+        assert!(!app.scene().contains("\nworkspace ") && app.scene().contains(front), "{}", app.scene());
+        app.ask("toggle-sidebar");
+        app.ask("click 900 700");
+        assert!(!app.scene().contains("\nworkspace ") && app.scene().contains(front), "{}", app.scene());
+        app.ask("toggle-sidebar");
+        app.click("workspace local.Orbit");
+        until(|| !app.scene().contains(front));
+    }
 }
 
 /// A picture pasted while a pull request's page has the keys goes to no

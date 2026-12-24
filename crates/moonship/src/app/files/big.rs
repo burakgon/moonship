@@ -1224,6 +1224,12 @@ impl Big {
 }
 
 impl Files {
+    /// Whether what is shown has no lines: a picture, a PDF, or a file that
+    /// is said for what it is.
+    pub fn lineless(&self) -> bool {
+        self.editor.is_none() && self.seen.is_some() && self.big().is_none()
+    }
+
     pub(super) fn big(&self) -> Option<&Big> {
         self.seen.as_deref().filter(|_| self.editor.is_none()).and_then(|s| s.big.as_deref())
     }

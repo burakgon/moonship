@@ -7,7 +7,9 @@ impl Viewer {
     pub(super) fn does_not_fit(&mut self, view: View, command: Command) {
         // A chat in front answers its own commands, once it has opened.
         let opening = self.bar.as_ref().is_some_and(|bar| !bar.file_replaces_terminal() && self.talks.typing(&self.connection, bar));
+        let lineless = self.changes.is_none() && self.lineless();
         let why = match command {
+            _ if lineless && Self::of_lines(command) => "Open a text file first.",
             Command::PreviousMessage | Command::NextMessage | Command::AboutConversation if opening => "This chat is still opening.",
             Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => "Show a chat first.",
             Command::GoToLine
@@ -39,6 +41,20 @@ impl Viewer {
             Some(id) if self.talks.state(&self.connection, id).is_none_or(|(agent, _)| agent.is_empty()) => "This chat is still opening.",
             Some(_) => "This agent works only as a chat.",
         }
+    }
+
+    /// Whether the file in front has no lines, as a picture and a PDF.
+    pub(super) fn lineless(&self) -> bool {
+        self.files.as_ref().is_some_and(|file| file.lineless())
+    }
+
+    /// Whether a command is about the lines of a file.
+    pub(super) fn of_lines(command: Command) -> bool {
+        Self::only_of_a_file(command)
+            || matches!(
+                command,
+                Command::Find | Command::FindNext | Command::FindPrevious | Command::UseSelectionForFind | Command::NextChange | Command::PreviousChange | Command::WordWrap
+            )
     }
 
     /// Whether a command is a file's alone: a review and a pull request's

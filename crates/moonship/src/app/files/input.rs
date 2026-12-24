@@ -143,6 +143,10 @@ impl Files {
             Part::Check => return None,
         })
     }
+    /// Whether it is a file's own key for Go to Line.
+    pub fn is_line_key(k: &Key) -> bool {
+        k.modifiers & (CONTROL | COMMAND | SHIFT) == CONTROL && k.base.eq_ignore_ascii_case("g")
+    }
     fn key(&mut self, view: View, k: &Key, b: Bounds) -> Option<Action> {
         use Action::*;
         if k.composing {
@@ -181,7 +185,7 @@ impl Files {
         }
         // Go to Line, as editors have it: ⌃G; on Linux Ctrl+G while
         // nothing is found, as it goes to the next match then.
-        if ctrl && !cmd && !shift && k.base.eq_ignore_ascii_case("g") && (cfg!(target_os = "macos") || self.current().is_none_or(|e| e.find.is_none())) {
+        if Self::is_line_key(k) && (cfg!(target_os = "macos") || self.current().is_none_or(|e| e.find.is_none())) {
             return Some(OpenGoing);
         }
         if k.code == 0x35 {

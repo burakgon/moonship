@@ -207,6 +207,18 @@ impl Viewer {
         true
     }
 
+    /// The same over a page in the middle, and so does Escape.
+    pub(super) fn over_middle_input(&mut self, view: View, event: &Event) -> bool {
+        if !self.middle_open() || !self.bar.as_ref().is_some_and(Bar::peeking) {
+            return false;
+        }
+        match event {
+            Event::Mouse(m) if m.kind == MouseKind::Down => self.puts_away(view, m.x),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing => self.let_go(view),
+            _ => false,
+        }
+    }
+
     /// The same over the page new work is written on, which is given a press
     /// before the window is: one meant for the list's way back is no press
     /// on Start.

@@ -170,7 +170,7 @@ impl Viewer {
                     return true;
                 }
                 Some(Command::ClearScrollback) => return true,
-                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::PullRequests) | None => return false,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::PullRequests | Command::ToggleSidebar) | None => return false,
                 Some(_) => {
                     self.close_pulls_page(view);
                     return false;

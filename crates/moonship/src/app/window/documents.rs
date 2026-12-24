@@ -640,7 +640,9 @@ impl Viewer {
         // The keys a Terminal would take as shortcuts are the same here.
         let command = match event {
             Event::Command(n) => Command::numbered(*n),
-            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => shortcut_of(k),
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
+                shortcut_of(k).or_else(|| (self.changes.is_none() && self.lineless() && Files::is_line_key(k)).then_some(Command::GoToLine))
+            }
             _ => None,
         };
         let in_front = self.files.is_some() || self.changes.is_some();
@@ -671,7 +673,10 @@ impl Viewer {
                 _ => command.reach(),
             };
             if reach == Reach::Document {
-                let unfit = self.changes.is_some() && Self::only_of_a_file(command);
+                let unfit = match &self.changes {
+                    Some(_) => Self::only_of_a_file(command),
+                    None => self.lineless() && Self::of_lines(command),
+                };
                 if unfit {
                     self.does_not_fit(view, command);
                 }

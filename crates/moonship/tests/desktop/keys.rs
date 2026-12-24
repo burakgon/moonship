@@ -59,6 +59,29 @@ fn a_command_that_nothing_in_front_is_for_says_what_it_needs() {
     }
 }
 
+/// On a picture, which has no lines, those of a file's lines say so, from
+/// the menu and with the file's own key.
+#[test]
+fn what_is_done_with_a_files_lines_says_on_a_picture_that_it_needs_a_text_file() {
+    let host = Client::new();
+    let mut app = window(&host);
+    std::fs::write(host.0.join("Orbit/shot.png"), super::talking::png(8, 8)).unwrap();
+    app.show_files("file shot.png");
+    app.click("explorer-file shot.png");
+    see(&mut app, "\nfile-tab shot.png ");
+    // What was said last: a notice before it can stand there still.
+    let says = |app: &mut App, words: &str| app.scene().lines().filter(|line| line.starts_with("toast ")).last().is_some_and(|line| line.contains(words));
+    for command in [322, 323, 326, 327, 328, 329, 331] {
+        app.ask(&format!("command {command}"));
+        until(|| says(&mut app, " Open a text file first."));
+        app.ask("command 302");
+        until(|| says(&mut app, " Choose a workspace "));
+    }
+    key(&mut app, 0x05, CONTROL, "g");
+    until(|| says(&mut app, " Open a text file first."));
+    assert!(app.scene().contains("\nfile-tab shot.png "), "{}", app.scene());
+}
+
 #[test]
 fn a_search_on_the_shortcuts_page_finds_a_places_keys_and_opens_its_fold() {
     let host = Client::new();

@@ -198,8 +198,14 @@ fn page_words(app: &mut App) -> String {
 /// they are drawn then.
 #[track_caller]
 fn list_heading(host: &Client, app: &mut App) -> Vec<u8> {
-    let frame = host.0.join("list.png");
     app.click("button sidebar");
+    heading_drawn(host, app)
+}
+
+/// The same of the list as it is out.
+#[track_caller]
+fn heading_drawn(host: &Client, app: &mut App) -> Vec<u8> {
+    let frame = host.0.join("list.png");
     see(app, "\ncomputer local ");
     let [x, y, width, height] = rect_of(&app.scene(), "computer local ").map(|side| side as usize);
     app.ask(&format!("frame {}", frame.display()));

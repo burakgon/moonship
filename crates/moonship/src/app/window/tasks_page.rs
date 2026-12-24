@@ -168,7 +168,7 @@ impl Viewer {
                     return true;
                 }
                 Some(Command::ClearScrollback) => return true,
-                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::ScheduledTasks) | None => return false,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::ScheduledTasks | Command::ToggleSidebar) | None => return false,
                 Some(_) => {
                     self.close_tasks_page(view);
                     return false;

@@ -38,9 +38,11 @@ impl Viewer {
     /// sidebar's edge over the page, and a field of the page beside it.
     pub(super) fn for_middle(&mut self, event: &Event) -> bool {
         let room = self.middle_room();
+        // Nor is what is done while the list lies over it.
+        let under = self.bar.as_ref().is_some_and(Bar::peeking);
         match event {
             Event::Mouse(mouse) => {
-                let within = room.contains(mouse.x, mouse.y);
+                let within = !under && room.contains(mouse.x, mouse.y);
                 match mouse.kind {
                     MouseKind::Down => self.middle_pressed = within,
                     MouseKind::Dragged | MouseKind::Up => return self.middle_pressed,
@@ -48,7 +50,7 @@ impl Viewer {
                 }
                 within
             }
-            Event::Scroll(scroll) => room.contains(scroll.x, scroll.y),
+            Event::Scroll(scroll) => !under && room.contains(scroll.x, scroll.y),
             _ => true,
         }
     }
