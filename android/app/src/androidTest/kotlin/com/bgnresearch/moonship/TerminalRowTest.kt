@@ -160,6 +160,8 @@ internal class TerminalRowTest : ShellTour() {
         wait("attach-file")
         touch(esc)
         gone("attach-file")
+        // Until the menu's window is away what is touched here still goes to it.
+        ui.waitUntil(8_000) { ui.activity.hasWindowFocus() }
         Thread.sleep(400)
         assertEquals("", heard(owner))
         touch(esc)
@@ -175,6 +177,20 @@ internal class TerminalRowTest : ShellTour() {
         main { fleet.back() }
         ui.waitForIdle()
         assertEquals("^[", heard(owner))
+    }
+
+    /** A menu has the window's keys for some moments more after it closed. A press on the keyboard's key by then is heard once the Terminal has them. */
+    @Test fun theKeyboardsKeyIsHeardInTheMomentAfterAMenu() {
+        shell()
+        hide()
+        ui.waitUntil(8_000) { ime() == 0 }
+        tap("terminal-attach")
+        wait("attach-file")
+        assertFalse(ui.runOnUiThread { ui.activity.hasWindowFocus() })
+        main { node("terminal-keyboard").fetchSemanticsNode().config[SemanticsActions.OnClick].action?.invoke() }
+        back()
+        gone("attach-file")
+        ui.waitUntil(8_000) { ime() > 0 }
     }
 
     @Test fun theDirectionKeyAndTheKeyboardsKeyAreInSightOnEveryWidth() {
