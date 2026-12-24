@@ -367,13 +367,14 @@ class ReelTest {
 
     /** A flick that ran into what looked as the end goes on once there are more rows, and does not turn round there. */
     @Test fun aFlickGoesOnWhereTheEndWasNone() {
-        for (sign in listOf(1, -1)) {
+        // The rows come soon, or once the text has long come to rest.
+        for (frames in listOf(30, 240)) for (sign in listOf(1, -1)) {
             fun ends(far: Double, end: Boolean) = if (sign > 0) ReelMotion.Ends(far, newer = -90.0, view = 30.0, first = end)
                 else ReelMotion.Ends(older = 90.0, -far, view = 30.0, last = end)
             val motion = ReelMotion(30.0, friction = friction)
             motion.release(sign * Glide.speed(40.0, friction), now = 1.0, least = 3.0)
             assertEquals(sign * 40.0, motion.goal, 0.0)
-            repeat(30) { motion.step(1 / 60.0, ends(9.0, end = true)) }
+            repeat(frames) { motion.step(1 / 60.0, ends(9.0, end = true)) }
             assertEquals(sign * 9.0, motion.goal, 0.0)
             assertTrue(motion.rests(0.001))
             var place = motion.place * sign

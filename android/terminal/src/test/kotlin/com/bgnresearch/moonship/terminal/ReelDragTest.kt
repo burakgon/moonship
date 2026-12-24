@@ -487,6 +487,21 @@ class ReelDragTest {
         check()
     }
 
+    /** A program can be so late with its first answer that its text is taken to end where it stands. The fling goes on once the rows come. */
+    @Test fun aFlingGoesOnWithAVeryLateFirstAnswer() {
+        for (seed in 1..TEXTS) {
+            lateinit var program: Claude
+            val all = ReelTrial(0.012, listOf(Finger("flung up", 60.0, 0.1, flings = true)), seed * 77L, claude = true, limit = 60.0, lenient = true) {
+                program = Claude(document(600, it), 33, takes = 0.7, seed = it)
+                program
+            }.run()
+            note("text $seed", all)
+            val far = program.many - program.view - program.top
+            if (far < 12) wrong += "text $seed: it went $far rows"
+        }
+        check()
+    }
+
     /** The first answer can come once the finger has turned: it is one all the same. */
     @Test fun aFingerThatTurnsBeforeTheFirstAnswerHoldsTheText() {
         for (trip in listOf(0.18, 0.3)) for (finger in listOf(
