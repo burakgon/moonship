@@ -20,12 +20,17 @@ pub(super) fn list(ms: &Moonship, servers: &[&str]) {
 
 /// A chat with `agent`, whose program is `stand_in`.
 pub(super) fn chat(ms: &Moonship, agent: &str, program: &str, stand_in: &str) -> Client {
+    begun(ms, agent, &[], program, stand_in)
+}
+
+/// The same, begun with `more` words.
+fn begun(ms: &Moonship, agent: &str, more: &[&str], program: &str, stand_in: &str) -> Client {
     write_program(&ms.dir.join("bin").join(program), stand_in.as_bytes());
     let kept = ms.dir.join("home/.local/state/moonship");
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::write(kept.join("trusted"), format!("{}\n", ms.dir.join("folder").canonicalize().unwrap().display())).unwrap();
     let exe = ms.dir.join("moonship");
-    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", agent]);
+    let id = ms.open(&[&[exe.to_str().unwrap(), "chat", "--agent", agent], more].concat());
     Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#).0
 }
 
@@ -116,6 +121,24 @@ fn a_change_is_there_with_the_next_message() {
     let said = log(&ms, "acp");
     assert_eq!(order(&ms, "acp"), ["begins", "none", "first", "begins", "some", "second", "third"], "{said}");
     assert!(said.contains("session session/new") && said.contains("session session/resume"), "{said}");
+}
+
+/// One found in History is told by its agent as that takes it up: once, though
+/// it begins again for each change of the list.
+#[test]
+fn a_conversation_found_again_is_shown_once() {
+    let ms = agents();
+    let mut client = begun(&ms, "opencode", &["--resume", "ses_0123456789abAbCdEfGhIjKlMn"], "opencode", include_str!("acp.pl"));
+    for (servers, text) in [(&[][..], "first"), (&[MEMORY], "second"), (&[LINEAR], "third")] {
+        list(&ms, servers);
+        send(&mut client, text);
+        client.until(|line| line.contains(&format!("You said: {text}")));
+        quiet(&mut client);
+    }
+    let (_, all) = Client::hello(&ms, "1", r#"{"hello":1,"app":"test","last":400}"#);
+    let all = all.concat();
+    let times = ["an older question", "first", "second", "third"].map(|text| all.matches(&format!("You said: {text}")).count());
+    assert_eq!(times, [1; 4], "{}\n{all}", log(&ms, "acp"));
 }
 
 #[test]

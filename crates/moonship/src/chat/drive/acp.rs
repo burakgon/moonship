@@ -423,10 +423,10 @@ impl Acp {
             }
             "session" => {
                 // What a load told is whole by its answer.
-                if self.loading {
+                let loaded = std::mem::take(&mut self.loading);
+                if loaded {
                     self.close_words();
                 }
-                self.loading = false;
                 let with_servers = self.opened();
                 if let Some(error) = error {
                     let signed_out = dialect::signed_out(self.who.name(), message.get("error").unwrap_or(&J::Null));
@@ -453,6 +453,9 @@ impl Acp {
                     self.events.push(Event::State(J::obj().with("phase", J::Null)));
                     return;
                 }
+                // The chat has it from now on: another process that takes it
+                // up shows nothing of it again.
+                self.replay &= !loaded;
                 if let Some(session) = result.str("sessionId").filter(|s| *s != self.session) {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
@@ -1252,32 +1255,31 @@ mod tests {
 
     #[test]
     fn a_conversation_loaded_again_is_shown_only_where_the_chat_has_none_of_it() {
-        let load = r#"{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"loadSession":true}}}"#;
         let told = [
             r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Fix the list"}}}}"#,
             r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}"#,
-            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ses_1"}}"#,
         ];
         for replay in [false, true] {
             let mut a = Acp::new("opencode", "0123456789abcdef0123456789abcdef", "/tmp/orbit", "ses_1", None, None);
             a.replays(replay);
-            a.pending.insert(1, "initialize");
-            a.next = 1;
-            a.line(load);
-            assert!(a.loading);
-            for line in told {
-                a.line(line);
+            // Its process, and the one after it, as once it has rested or is to
+            // have other servers: that one tells it all again.
+            for first in [true, false] {
+                a.ready = false;
+                a.call("initialize", J::obj(), "initialize", true);
+                a.line(&format!(r#"{{"jsonrpc":"2.0","id":{},"result":{{"agentCapabilities":{{"loadSession":true}}}}}}"#, a.next));
+                assert!(a.loading);
+                for line in told {
+                    a.line(line);
+                }
+                a.line(&format!(r#"{{"jsonrpc":"2.0","id":{},"result":{{"sessionId":"ses_1"}}}}"#, a.next));
+                let mut said: Vec<String> = a.events().into_iter().filter_map(|e| if let Event::Set(item) = e { item.str("kind").map(str::to_owned) } else { None }).collect();
+                said.dedup();
+                assert_eq!(said, if replay && first { vec!["user", "text"] } else { vec![] }, "{replay} {first}");
+                assert!(!a.loading && a.ready);
+                // It can take the conversation up again, so it may rest.
+                assert_eq!(a.resume, Some("session/load"));
             }
-            let mut said: Vec<String> = a.events().into_iter().filter_map(|e| if let Event::Set(item) = e { item.str("kind").map(str::to_owned) } else { None }).collect();
-            said.dedup();
-            if replay {
-                assert_eq!(said, ["user", "text"]);
-            } else {
-                assert!(said.is_empty(), "{said:?}");
-            }
-            assert!(!a.loading && a.ready);
-            // It can take the conversation up again, so it may rest.
-            assert_eq!(a.resume, Some("session/load"));
         }
     }
 }

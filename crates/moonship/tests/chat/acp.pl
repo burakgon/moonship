@@ -56,9 +56,16 @@ while (defined(my $in = take())) {
         my %can = -e "$ENV{HOME}/begins-anew" ? () : (loadSession => JSON::PP::true, sessionCapabilities => { resume => {} });
         $can{mcpCapabilities} = { http => JSON::PP::true, sse => JSON::PP::false } if -e "$ENV{HOME}/takes-addresses";
         out({ id => $id, result => { protocolVersion => 1, agentCapabilities => \%can, agentInfo => { name => 'Stand-in ACP' } } });
-    } elsif ($method eq 'session/new' || $method eq 'session/resume') {
+    } elsif ($method =~ m{^session/(?:new|resume|load)$}) {
         $session = $in->{params}{sessionId} // sprintf('0db659c0-9820-4d54-a333-%012x', $$);
         logged('session', $method, $session);
+        # A load tells all of the conversation: a message of before this chat, and those it was given since.
+        if ($method eq 'session/load' && open my $log, '<', "$ENV{HOME}/acp.log") {
+            for my $said ('an older question', map { /^prompt (.*)$/ ? $1 : () } <$log>) {
+                update({ sessionUpdate => 'user_message_chunk', content => { type => 'text', text => $said } });
+                chunk("You said: $said");
+            }
+        }
         logged('servers', $json->encode($in->{params}{mcpServers}));
         # How it takes servers: after `slow N` seconds, in which it reads nothing, or not at all, with the words after
         # `refuse`.
