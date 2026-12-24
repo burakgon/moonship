@@ -5,7 +5,7 @@
 //! in the middle of it says what is known and offers to run it again.
 
 use super::process::{Guarded, MARK};
-use super::{Driver, Event, Message};
+use super::{open, Driver, Event, Message};
 use crate::chat::js::J;
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
@@ -262,6 +262,15 @@ impl Driver for Setup {
         self.inner.terminal()
     }
 
+    /// A setup does not go on through a change of form: it is stopped first.
+    fn keeps(&self) -> bool {
+        matches!(self.phase, Phase::Done) && self.inner.keeps()
+    }
+
+    fn steers_anew(&self) -> bool {
+        self.inner.steers_anew()
+    }
+
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
         self.inner.reader(after)
     }
@@ -362,6 +371,10 @@ impl Driver for Setup {
         self.inner.stop(hard)
     }
 
+    fn withdraw(&mut self, id: &str) -> bool {
+        self.inner.withdraw(id)
+    }
+
     fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
         self.inner.option(id, value)
     }
@@ -395,6 +408,15 @@ impl Driver for Setup {
         self.inner.commands()
     }
 
+    /// What asks the agent itself starts it, which the setup comes before.
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        let known = what == "listed-agents" || what == "look" && request.str("at") == Some("status");
+        if !known && !matches!(self.phase, Phase::Done) {
+            return Err("The agent has not started yet: the setup comes first.".into());
+        }
+        self.inner.asks(key, what, request)
+    }
+
     fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
         self.inner.control(what, request)
     }
@@ -405,5 +427,105 @@ impl Driver for Setup {
             guard.done(b"end");
         }
         self.inner.end();
+    }
+
+    fn closed(&mut self) {
+        self.inner.closed();
+    }
+
+    fn follows(&self) -> bool {
+        self.inner.follows()
+    }
+
+    fn conversation(&self) -> Option<String> {
+        self.inner.conversation()
+    }
+
+    fn home(&self) -> Option<std::path::PathBuf> {
+        self.inner.home()
+    }
+
+    fn serves(&mut self, session: &str) -> bool {
+        self.inner.serves(session)
+    }
+
+    fn helper(&self) -> bool {
+        self.inner.helper()
+    }
+
+    fn take_back(&mut self, id: &str) -> Result<(), String> {
+        self.inner.take_back(id)
+    }
+
+    fn go_on(&mut self) -> Result<(), String> {
+        self.inner.go_on()
+    }
+
+    fn refuses(&self, inside: bool, what: &str, request: &J) -> Option<String> {
+        self.inner.refuses(inside, what, request)
+    }
+
+    fn over(&self) -> bool {
+        self.inner.over()
+    }
+
+    fn clients(&mut self, count: usize) {
+        self.inner.clients(count);
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.inner.can_go_back()
+    }
+
+    fn knows_typed(&self) -> bool {
+        self.inner.knows_typed()
+    }
+
+    fn go_back(&mut self, back: &super::Back) -> Result<(), String> {
+        self.inner.go_back(back)
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        self.inner.undo_back(was)
+    }
+
+    fn opens(&self) -> bool {
+        self.inner.opens()
+    }
+
+    fn may_open(&mut self, what: &open::Open) -> Result<(), open::Refusal> {
+        self.inner.may_open(what)
+    }
+
+    fn open(&mut self, what: open::Open) -> Result<(), open::Refusal> {
+        self.inner.open(what)
+    }
+
+    fn went_back(&self) -> Option<bool> {
+        self.inner.went_back()
+    }
+
+    fn takes_a_moment(&self, what: &str) -> bool {
+        self.inner.takes_a_moment(what)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// One that is not handed on answers as an agent that cannot do it: a
+    /// chat begun with a setup could not go back, nor stop a Codex whose tab
+    /// was closed (0.38).
+    #[test]
+    fn every_function_of_an_agent_is_handed_on() {
+        let names = |source: &str, from: &str| -> Vec<String> {
+            let (_, body) = source.split_once(from).expect(from);
+            let (body, _) = body.split_once("\n}\n").expect("its end");
+            body.lines().filter_map(|line| line.strip_prefix("    fn ")?.split('(').next().map(str::to_owned)).collect()
+        };
+        let agent = names(include_str!("mod.rs"), "\npub trait Driver {\n");
+        let setup = names(include_str!("setup.rs"), "\nimpl Driver for Setup {\n");
+        assert!(agent.len() > 40, "{agent:?}");
+        let left: Vec<_> = agent.iter().filter(|name| !setup.contains(name)).collect();
+        assert!(left.is_empty(), "not handed on: {left:?}");
     }
 }

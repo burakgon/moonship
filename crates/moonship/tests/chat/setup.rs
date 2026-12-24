@@ -1,7 +1,7 @@
 //! A new workspace's setup in a chat whose program went in the middle of
 //! it: opened again, the chat says the setup may have run and offers to run
 //! it again; it never runs twice by itself, nor outlives the program.
-use super::claude::{log, STAND_IN};
+use super::claude::{log, quiet, send, STAND_IN};
 use super::*;
 
 /// The process whose command line is `words` exactly: its number.
@@ -219,4 +219,55 @@ fn a_codex_chats_setup_runs_before_codex_is_asked_anything() {
     let at = |wanted: &str| lines.iter().position(|line| line.starts_with(wanted)).unwrap_or_else(|| panic!("no {wanted}: {log}"));
     assert!(at("setup ran") < at("argv app-server daemon start") && at("argv app-server daemon start") < at("thread/start"), "{log}");
     assert_eq!(log.matches("setup ran").count(), 1, "{log}");
+}
+
+/// What an agent can do in a chat it can do in one that began with a setup,
+/// too: its panels, a command of the person's own, going back. While the
+/// setup runs, a panel does not start the agent before it.
+#[test]
+fn a_chat_with_a_setup_has_its_agents_panels_and_goes_back() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let hang = ms.dir.join("home/hang");
+    std::fs::write(&hang, "").unwrap();
+    let command = format!("echo installing; while [ -e '{}' ]; do sleep 0.05; done; echo installed", hang.display());
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let id = ms.open(&[exe, "chat", "--agent", "claude", "--first", "one", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "one"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    installing(&mut client, &first);
+    let early = client.ask(r#"{"do":"look","at":"mcp"}"#);
+    assert!(early.contains("The agent has not started yet: the setup comes first."), "{early}");
+    assert!(client.ask(r#"{"do":"look","at":"status"}"#).contains(r#""ok":true"#));
+    assert!(!log(&ms).contains("argv "), "it started before its setup ended: {}", log(&ms));
+    std::fs::remove_file(&hang).unwrap();
+    client.until(|l| l.contains("You said: one"));
+    quiet(&mut client);
+    for at in ["mcp", "context", "status"] {
+        let told = client.ask(&format!(r#"{{"do":"look","at":"{at}"}}"#));
+        assert!(told.contains(r#""ok":true"#), "{at}: {told}");
+    }
+    let two = send(&mut client, "two");
+    quiet(&mut client);
+    let back = client.ask_lines(&format!(r#"{{"do":"rewind","id":"{two}"}}"#)).join("\n");
+    assert!(back.contains(r#""ok":true"#) && back.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{back}");
+    let undone = client.ask(r#"{"do":"undo"}"#);
+    assert!(undone.contains(r#""ok":true"#), "{undone}");
+}
+
+/// Codex works at its server, which goes on whoever leaves: a chat that is
+/// closed ends its turn there, whatever it began with.
+#[test]
+fn closing_a_chat_with_a_setup_stops_codex() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let id = ms.open(&[exe, "chat", "--agent", "codex", "--first", "slow words", "--setup", "echo installed", "--setup-root", folder, "--setup-path", folder, "--setup-name", "slow words"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.told(&first, |l| l.contains("word3"));
+    ms.ok(&["close", &id]);
+    super::own::logs(&ms, "turn/interrupt ");
 }
