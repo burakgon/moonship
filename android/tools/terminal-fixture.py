@@ -211,6 +211,10 @@ def relay(core):
                     documents[stream] = (terminal, None)
             if tag == 8:
                 event(f"trace-{terminal}", "resize")
+            # The size in which a phone shows it: in a file of its own, for the lines above are counted.
+            if tag == 42 and len(data) >= 17:
+                size = struct.unpack_from("<I", data, 13)[0]
+                event(f"sizes-{terminal}", f"{size >> 16} x {size & 0xffff}")
             if tag == 57 and len(data) >= 49 and struct.unpack_from("<I", data, 9)[0] == 32:
                 if struct.unpack_from("<I", data, 45)[0] == 1:
                     event(f"trace-{terminal}", "commit")

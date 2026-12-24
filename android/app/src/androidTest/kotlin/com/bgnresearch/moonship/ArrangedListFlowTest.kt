@@ -56,6 +56,32 @@ internal class ArrangedListFlowTest : Tour() {
         }
     }
 
+    private val finger by lazy { Finger(ui, "workspace-list") }
+    private fun bounds(tag: String) = node(tag).fetchSemanticsNode().boundsInRoot
+
+    /** Holds a row, takes it to that share of the height of another one, and lets it go there, or once it [rests] there for a while. */
+    private fun take(row: String, over: String, share: Float, rests: Boolean = false) {
+        see(row)
+        finger.hold(bounds(row))
+        // The first steps show how all of it stands then: what is under a heading went into that. What is not in sight is further down.
+        finger.go(finger.at.y + if (!exists(over) || bounds(over).top > bounds(row).top) 40f else -40f)
+        finger.pass(300)
+        // The list goes on by itself at its edge, until that is there.
+        val list = bounds("workspace-list")
+        fun seen() = exists(over) && bounds(over).let { it.height > 0 && it.bottom < list.bottom }
+        if (!seen()) finger.go(list.bottom - 10f)
+        repeat(100) { if (!seen()) finger.pass(50) }
+        fun there() = bounds(over).let { it.top + it.height * share }
+        if (rests) {
+            finger.follow(::there)
+            finger.pass(800)
+        } else finger.go(there())
+        finger.up()
+    }
+
+    /** What TalkBack can do with a row. */
+    private fun actions(row: String) = node(row).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+
     /** Writes a group's name in its question, and gives it. */
     private fun name(words: String) {
         wait("group-name-field")
@@ -131,21 +157,22 @@ internal class ArrangedListFlowTest : Tour() {
         assertEquals(before, projects())
     }
 
-    /** A person makes a group of a project, puts another one in it and arranges both by their menus, each change once and kept by the computer. */
-    @Test fun aGroupIsMadeOfAProjectAndArrangedByItsMenus() {
+    /** A person makes a group of a project, puts another one in it and moves both with the finger, each change once and kept by the computer. */
+    @Test fun aGroupIsMadeOfAProjectAndArrangedWithTheFinger() {
         scene()
         awaits("orbit atlas ledger notes")
         val (orbit, atlas, ledger) = listOf("orbit", "atlas", "ledger").map(::heading)
-        // Where nothing stands above a project it is not offered to go there.
+        // A finger moves a row, and its menu has nothing for that. TalkBack has, but not where nothing stands above a project.
         see(orbit)
         hold(orbit)
-        wait("row-down")
-        assertFalse(exists("row-up"))
+        wait("row-pin")
+        assertFalse(exists("row-up") || exists("row-down"))
         back()
-        gone("row-down")
-        pick(atlas, "row-down")
+        gone("row-pin")
+        assertTrue(words(R.string.list_down) in actions(orbit) && words(R.string.list_up) !in actions(orbit))
+        take(atlas, over = heading("notes"), share = 0f)
         awaits("orbit ledger atlas notes")
-        pick(atlas, "row-up")
+        take(atlas, over = ledger, share = 0f)
         awaits("orbit atlas ledger notes")
 
         // Without a group there is none to choose, and none to leave.
@@ -161,12 +188,12 @@ internal class ArrangedListFlowTest : Tour() {
         assertEquals("Work", groups().single().name)
         pick(orbit, "row-group", "to-group-Work")
         awaits("[Work] atlas orbit ledger notes")
-        pick(orbit, "row-up")
+        take(orbit, over = atlas, share = 0f)
         awaits("[Work] orbit atlas ledger notes")
-        // The group goes past a project, a project past the whole group.
-        pick("group-Work", "row-down")
+        // The group goes past a project, a project past the whole group. The last one would make way once the edge of the group is past its middle.
+        take("group-Work", over = heading("notes"), share = -.3f)
         awaits("ledger [Work] orbit atlas notes")
-        pick(ledger, "row-down")
+        take(ledger, over = heading("notes"), share = 0f)
         awaits("[Work] orbit atlas ledger notes")
 
         pick("group-Work", "group-colour", "colour-pink")
@@ -206,6 +233,43 @@ internal class ArrangedListFlowTest : Tour() {
         awaits("[WORK] orbit atlas ledger notes")
         waitFor("the colour it had") { groups().single().let { it.color == WorkspaceInfo.COLORS.indexOf("pink") && it.projects == listOf(own("orbit").root) } }
         assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
+    }
+
+    /** Two projects make a group where one is held on the other, once that has a name. */
+    @Test fun twoProjectsMakeAGroupWhereOneIsHeldOnTheOther() {
+        scene()
+        awaits("orbit atlas ledger notes")
+        val (atlas, ledger) = listOf("atlas", "ledger").map(::heading)
+        take(ledger, over = atlas, share = .5f, rests = true)
+        wait("group-name-field")
+        back()
+        if (exists("group-name-field")) back()
+        gone("group-name-field")
+        assertEquals("orbit atlas ledger notes", order())
+        take(ledger, over = atlas, share = .5f, rests = true)
+        name("Work")
+        awaits("orbit [Work] atlas ledger notes")
+        assertEquals(listOf(own("atlas").root, own("ledger").root), groups().single().projects)
+        assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
+    }
+
+    /** The agents of a folder stand in the order of their tabs: one that is moved in the list has its tab moved, once, and it goes nowhere else. */
+    @Test fun anAgentIsMovedAmongThoseOfItsFolder() {
+        scene()
+        fun rows() = ui.runOnUiThread<List<AgentRow>> { putAway(host.rows(fleet, { "" }, "", host.folded), host.board.marks, 0).filterIsInstance<AgentRow>() }
+        fun beside(row: AgentRow) = rows().filter { it.among == row.among }.map { it.agent.terminal }
+        val last = rows().last { it.steps?.up != null }
+        val before = beside(last)
+        val first = before.first()
+        val id = last.agent.terminal
+        fun tabs() = ui.runOnUiThread<List<Int>> { host.sidebar.rows.flatMap { it.ids }.filter { it in before } }
+        take("agent-row-$id", over = "agent-row-$first", share = 0f)
+        waitFor("the agent before the others") { tabs() == listOf(id) + (before - id) }
+        ui.waitForIdle()
+        assertEquals(listOf(id) + (before - id), beside(last))
+        assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
+        take("agent-row-$id", over = "agent-row-${before[before.lastIndex - 1]}", share = 1f)
+        waitFor("the agent after the others") { tabs() == before }
     }
 
     /** What another group is called is refused as it is written. A name that the computer did not take is asked for again, with why. */
@@ -280,7 +344,6 @@ internal class ArrangedListFlowTest : Tour() {
         assertEquals(7, sum.agents)
         assertEquals(listOf(words(R.string.home_folded), context.resources.getQuantityString(R.plurals.list_agents, 7, 7), words(sum.signal.label)).joinToString(", "), state())
         // Under a folded group nothing is moved by itself; the group is.
-        fun actions(row: String) = node(row).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
         see(heading("orbit"))
         assertFalse(words(R.string.list_down) in actions(heading("orbit")))
         see("group-Work")

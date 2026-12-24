@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -617,6 +618,106 @@ internal class FrameTest : Tour() {
             languages.applicationLocales = spoken
             folded()
         }
+    }
+
+    /** On a wide screen the list goes with one press at the start of the work's head, and the rail with it, and comes with the same one. It stays as it was left over a fold and
+     * another place; Back brings it before anything is left, and with nothing in front it is there. What runs beside it hears of each new size once (`trace=yes`). */
+    @Test fun theListGoesAndComesWithOnePress() {
+        begin()
+        unfold(951, 669)
+        open("notes")
+        val owner = ui.runOnUiThread { session }
+        val terminal = "terminal-${owner.id}"
+        wait("workspace-list")
+        // Nobody asked for the panel at the other side yet.
+        assertFalse(exists("side-panel"))
+        val beside = bounds(terminal)
+        fun sign() = node("list-toggle").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+        val sizes = { if (options.getString("trace") != "yes") null else remoteFiles { it.revision("${it.list().path}/sizes-${owner.id}").bytes().decodeToString().lines().filter(String::isNotEmpty) } }
+        fun press(away: Boolean) {
+            val before = sizes()
+            tap("list-toggle")
+            ui.waitUntil(8_000) { exists("workspace-list") != away }
+            ui.waitForIdle()
+            Thread.sleep(1_500)
+            if (before != null) sizes()!!.let { now -> assertEquals("$before, then $now", before.size + 1, now.size) }
+        }
+        assertEquals(context.getString(R.string.session_hide_list), sign())
+        press(away = true)
+        assertEquals(context.getString(R.string.session_show_list), sign())
+        assertFalse(exists(HomeTab.Agents.tag))
+        assertTrue(bounds(terminal).width > beside.width + dp(240))
+        assertEquals(bounds(terminal).left, bounds("session-top").left, dp(12))
+        shot("frame-list-away", 400)
+        // Folded, the work has the window as ever, with its way back; opened again it has it as it was left.
+        folded()
+        wait("workspace-back")
+        assertFalse(exists("list-toggle"))
+        unfold(951, 669)
+        wait("list-toggle")
+        assertFalse(exists("workspace-list"))
+        back()
+        wait("workspace-list")
+        assertSame(owner, ui.runOnUiThread { session })
+        assertEquals(beside, bounds(terminal))
+        press(away = true)
+        main { fleet.home() }
+        wait("workspace-list")
+        open("notes")
+        ui.waitUntil(8_000) { !exists("workspace-list") }
+        press(away = false)
+        assertEquals(beside, bounds(terminal))
+        folded()
+    }
+
+    /** A foldable that is open and lies: list, work and the column beside it stand there at once. Each of the two at its sides is closed with a sign in sight, and stays closed when one
+     * turns to another session, folds and opens it, comes back to the app, or the system makes that anew; and each comes back with the same sign. */
+    @Test fun whatWasClosedStaysClosedWhereverOneComesFrom() {
+        begin()
+        unfold(1_080, 840)
+        open("notes")
+        val parts = listOf("workspace-list", "tab-bar", "side-panel")
+        fun seen() = parts.filter(::exists)
+        fun terminal() = bounds("terminal-${ui.runOnUiThread { session.id }}")
+        ui.waitUntil(8_000) { exists("workspace-list") }
+        assertFalse("nobody asked for the column yet", exists("side-panel"))
+        tap("panel-toggle")
+        wait("side-panel")
+        assertEquals(parts, seen())
+        shot("frame-three", 1_200)
+        val three = terminal()
+        tap("panel-toggle")
+        ui.waitUntil(8_000) { !exists("side-panel") }
+        tap("list-toggle")
+        ui.waitUntil(8_000) { !exists("workspace-list") }
+        shot("frame-one", 1_200)
+        val alone = terminal()
+        assertTrue("the work has their room: $alone, not $three", alone.width > three.width + dp(560))
+        fun still(after: String) {
+            ui.waitUntil(8_000) { exists("list-toggle") }
+            Thread.sleep(1_200)
+            ui.waitForIdle()
+            assertEquals(after, emptyList<String>(), seen())
+            assertEquals(after, alone.width, terminal().width, 1f)
+        }
+        open("Flaky test")
+        still("another session")
+        folded()
+        unfold(1_080, 840)
+        still("folded and opened")
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        Thread.sleep(1_000)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        still("back in the app")
+        ui.activityRule.scenario.recreate()
+        still("made anew")
+        tap("list-toggle")
+        wait("workspace-list")
+        assertEquals(listOf("workspace-list", "tab-bar"), seen())
+        tap("panel-toggle")
+        wait("side-panel")
+        assertEquals(parts, seen())
+        folded()
     }
 
     /** On a tablet: Changes, the pull request, About and Files in a column of their own, that is put away and comes back. What is half

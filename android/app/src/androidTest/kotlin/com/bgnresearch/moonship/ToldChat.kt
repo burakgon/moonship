@@ -60,6 +60,12 @@ import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 
+/** What only a connection tells of a computer. */
+@Suppress("UNCHECKED_CAST")
+internal fun <T> Computer.now(of: String, value: T) {
+    (Computer::class.java.getDeclaredField("$of\$delegate").apply { isAccessible = true }.get(this) as MutableState<T>).value = value
+}
+
 /** A chat that needs no computer: the test tells what its program tells, and what is asked of it is answered at once, with a refusal where the test
  * names one. So each card can be looked at and pressed at a chat's own foot, in a window of any size. It is made and told on the main thread. */
 internal class ToldChat(activity: ComponentActivity, vararg can: String,
@@ -143,10 +149,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** Its computer is away, or there again. */
     fun away(away: Boolean) = now("phase", if (away) Phase.Stopped else Phase.Online)
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> now(of: String, value: T) {
-        (Computer::class.java.getDeclaredField("$of\$delegate").apply { isAccessible = true }.get(host) as MutableState<T>).value = value
-    }
+    private fun <T> now(of: String, value: T) = host.now(of, value)
 
     private fun say(json: JSONObject) { tell?.invoke((json.toString() + "\n").toByteArray()) }
     private fun numbered() = JSONObject().put("n", ++n)
@@ -264,9 +267,16 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         for (row in chatRows(room.items, room.opened, room.state?.working == true)) key(row.key) { ChatRowView(room, session, state, row) {} }
     }
 
-    /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none. */
+    /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none before it [isThere]. */
     @Composable
     fun Screen() = ChatScreen(state, session, room)
+
+    /** Once its tab stands: the connection is there after all, and what is asked in it is heard. */
+    @Suppress("UNCHECKED_CAST")
+    fun isThere() {
+        returns()
+        (ChatRoom::class.java.getDeclaredField("connected\$delegate").apply { isAccessible = true }.get(room) as MutableState<Boolean>).value = true
+    }
 
     /** What waits in it, as it stands under the conversation. */
     @Composable

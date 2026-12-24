@@ -89,11 +89,11 @@ internal class SessionTopTest : Tour() {
             ui.waitForIdle()
             val row = bounds("session-top")
             assertEquals(dp(48), row.height, 1f)
-            val tools = bounds("workspace-tools")
-            for (tag in listOf("workspace-tabs", "workspace-new-tab", "workspace-tools"))
-                bounds(tag).let { assertTrue("$tag at $it in $row", it.top >= row.top - 1 && it.bottom <= row.bottom + 1) }
-            assertEquals("\"…\" ends the row", row.right, tools.right, dp(1))
-            assertEquals("\"+\" stands beside it", tools.left, bounds("workspace-new-tab").right, dp(1))
+            // Where there is room for a panel at the side, its sign stands between "+" and "…".
+            val signs = listOf("workspace-new-tab", "panel-toggle", "workspace-tools").filter(::exists)
+            for (tag in signs + "workspace-tabs") bounds(tag).let { assertTrue("$tag at $it in $row", it.top >= row.top - 1 && it.bottom <= row.bottom + 1) }
+            assertEquals("\"…\" ends the row", row.right, bounds(signs.last()).right, dp(1))
+            for ((one, next) in signs.zipWithNext()) assertEquals("$one stands beside $next", bounds(next).left, bounds(one).right, dp(1))
             val top = bounds(work).top
             // A tab on its way: a ring in the place of "+".
             main { host.beginOpening() }
@@ -119,13 +119,15 @@ internal class SessionTopTest : Tour() {
         begin()
         open("notes")
         node("workspace-back").assertIsDisplayed()
-        assertFalse(exists("workspace-list"))
+        assertFalse(exists("workspace-list") || exists("list-toggle"))
+        // Beside the list its place has the sign that puts that away.
         unfold(951, 669)
         wait("workspace-list")
+        node("list-toggle").assertIsDisplayed()
         assertFalse(exists("workspace-back"))
         unfold(669, 951)
         wait("workspace-back")
-        assertFalse(exists("workspace-list"))
+        assertFalse(exists("workspace-list") || exists("list-toggle"))
         folded()
         tap("workspace-back")
         wait("workspace-list")
