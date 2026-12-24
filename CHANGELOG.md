@@ -1,5 +1,130 @@
 # Moonship release notes
 
+## 0.38.0 · 2026-12-24
+
+- The chat of an agent you started in a terminal goes back to before any message of yours with Edit from Here, and Undo brings it all back: Claude Code, Codex and Pi. The agent’s own program stays open there, and the conversation it was stays whole. You had to know each program’s own command, or to have started it as a chat.
+- What each turn changed stands under it in those chats too, as “4 files +42 −7”, and Edit from Here takes the files back there where you ask for it.
+- Your list has your order. Drag a project, a workspace or a group to where you want it, and drop a project on another to make the two a group with a name and a colour.
+- The servers of two workspaces run at once. Each workspace with a folder of its own has ten ports of its own and keeps them, and you see which page is whose. Both asked for port 3000, and one of them failed.
+- You write notes on the lines of a plan an agent asks to start on, each under its line, and your answer takes them along. There was one field under the plan for all of it.
+- Search finds what was said in every conversation you had here, with every agent, and opens it at those very words.
+- A diagram an agent writes in Mermaid is drawn in its answer, and a formula in TeX is set as in a book.
+- Context and Sub-agents are there for every agent that tells of them. They were for Claude Code alone.
+
+### An agent in its own terminal
+
+- New Conversation, Compact, the model, how hard it thinks, what it may do unasked and Plan First are in the chat of a Claude Code in a terminal too, while it is quiet. A choice there is for that conversation alone, and your default stays as it is. Full Access is offered only where Claude Code was started with it. Going back needs Claude Code 2.1.336 or newer.
+- Moonship asks once whether to give Claude Code its mod. With it the chat goes back, begins anew and compacts without typing in the terminal, and Context shows what fills the conversation. The mod runs in Moonship’s terminals alone, and nothing of it is written into Claude Code’s settings. The command moonship skill remove takes it away again, as it does Pi’s extension.
+- Pi goes back in the same conversation, whose file keeps both ways. For that Pi loads Moonship’s extension, one file in Pi’s own folder, which you see before it is written. New Conversation, Compact, the model and how hard it thinks are in Pi’s chat with it and without it. With the extension a picture reaches Pi as a picture, in one message with your words. It went as the path of a file.
+- A chat started with Pi has Edit from Here with Undo too, and New Conversation. It had neither. A Pi that keeps its settings in a folder of its own, as one with a second account does, has a chat in its terminal, and a conversation in which you went back with /tree shows the way it goes on with. It showed what was said on every way, one after the other.
+- Fork and Ask on the Side go on from any answer of an agent in its own terminal, in a tab of their own with its account, model and effort. Nothing is typed there, and the agent may work on. New Conversation in the “…” of a Codex’s chat begins one in its terminal, and what stands in the field stays there.
+- What you type in a terminal while the chat types there waits a moment and arrives whole, in its order. A key could land inside the chat’s message, or get lost.
+- Where something cannot be done from the chat, the line over the field says why and has the button that leads on, such as Show Terminal. Continue with Another Agent works there too. It failed every time.
+- A change Claude Code asks for in its terminal stands on the chat’s card line by line, green where it is added and red where it is taken away, with the file above it. The card had the terminal’s rows in one colour. Where a row leaves open what the file will hold, it still has the rows as they are. A card that names a file or a folder with a long path shows the end of it. Of such a line only “hook…” was left.
+- An answer Claude Code did not take leaves the card open, and the card says so. The card said “answered”, and the terminal asked on. The chat of a Claude Code that left a server running says that its turn is over once it has answered. It stood at work for as long as the server ran.
+- A second message you send while Claude Code works in its terminal waits there behind the first. It could fail with “There is unsent text in the Terminal’s own prompt.” though nothing was typed there. One that Claude Code or Pi had not read when its terminal closed or the computer went down is there as not sent, to be sent again. One you take back into the prompt with Up goes from the chat too. What you wrote in the field of such a chat stays as well, also after the terminal has ended.
+- A session of Claude Code’s that you left with ← and opened again shows what was said in it, and takes what you write in its chat. The chat was empty, and every message waited. A command that was stopped while it ran says so. It stood there as one that was not allowed, though it could have changed files.
+
+### The files of a turn
+
+- What a turn changed is kept for a Claude Code, Codex, Pi or Antigravity in a terminal also while no chat is open there, for 30 days, outside your branches, your index and your stash. A press shows that turn in Changes. The folder has to be in a Git repository.
+- Only what the turns that go had changed goes back. A file you changed since stays as it is and is named, and Undo brings the others back. Where another agent worked in the folder at the same time, or you ran a command with “!” meanwhile, the files stay and the chat says why.
+
+### Notes on a plan
+
+- Point at a line of a plan that waits for your answer and press the + beside it, or drag beside several. Keep Planning with 3 Notes sends them as what to change, each with the lines it is on, and a yes takes them along too. They are still there after you quit, and you can write them while the plan’s computer is away.
+- A plan answered first on your phone or in its terminal loses none of your notes: they are in the chat’s field, which says who answered. A new plan begins without notes, and those of the plan before stay on it, with the time they were sent.
+- The plan that Qwen Code, Kimi Code and Gemini CLI ask to start on stands whole over its question, as Claude Code’s and Codex’s do. Only the question was there. What you answer in a chat to a question or a plan of a Claude Code in its terminal goes in alone, and what you type in that terminal at the same moment stands in its prompt afterwards. It could be sent along, or choose something else. A plan of Claude Code’s stands once in that chat. It stood there twice.
+
+### The list
+
+- A line shows where what you drag lands, and Escape leaves it where it was. A press on a group’s heading folds it: it says then how many agents are in it, and the rows that wait for you stay in sight. Take Group Apart has Undo, and so has Archive on a project.
+- Everything goes without dragging too: a project’s menu has Move to Group, Move Up and Move Down. On a Mac ⌃⌥⌘↑ and ⌃⌥⌘↓ move what you are in by one.
+- The computer that has the projects keeps their order and groups, so every window and phone shows the same, and so it does with a project you pin, archive, rename or colour. A computer with an earlier Moonship says that it has to be updated first. For scripts there are moonship projects order and moonship projects groups.
+
+### Ports
+
+- Next, Rails and every other server that reads PORT takes the workspace’s first port by itself, and MOONSHIP_PORT says it to scripts. Vite and Django are proposed with it in their action. Nothing is written into your repository.
+- Once a server says its address, the button reads “Dev · 21340”, the tab of its page ends with that number, and Search finds “localhost:21340” with the workspace’s name beside it. Where a port is in use, Moonship says who has it. Use Other Ports gives the workspace another ten and starts the action again.
+- Your project’s own folder stays as it is, with 3000 and 5173. If signing in to your app comes back to localhost:3000, set PORT to 3000 under Variables on the project’s page, or take the tick “Give each workspace ports of its own” away there.
+- An action that runs before a workspace is deleted has the project’s variables, and so has what Codex runs in a chat. Both went without them. An action or a setup kept with moonship projects from a linked folder, as every folder below /tmp is on a Mac, belongs to its project. No window showed it.
+
+### Search and Resume
+
+- What was said to Pi, OpenCode and Antigravity is found too, and the chats you had here with Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid. Under each line stands who said it and in which conversation. A conversation opened at its end; it opens at the words now.
+- Where nothing is found, Search says whose conversations it looked through, and what it did not.
+- A chat you had here with one of those six agents opens again as that chat for 30 days after you closed its tab. Where its agent cannot load it, you can still read it, and what you write next begins a new one. Resume a Conversation lists the conversations of OpenCode 2, which keeps them in a place of its own. None begun since it came was offered.
+
+### Diagrams and formulas
+
+- Flowcharts, sequence, class, state and entity diagrams, Gantt and pie charts, Git graphs and mindmaps are drawn in the colours of your chat, once the agent has written all of it. Copy, Show Text and Open Large stand over each.
+- A formula stands in a line or on lines of its own, also in lists, tables and headings. “$5 and $10” stays as it is. What cannot be drawn stays text and says why under it.
+- Moonship draws them itself, on the computer or phone in front of you, also without a connection. On a computer a small program of its own does it that can open no file and no connection.
+
+### Context and Sub-agents
+
+- The ring beside a chat’s field opens Context for Codex, Pi, OpenCode, Gemini CLI, Qwen Code and Kimi Code too, and for Antigravity in its terminal: what is used and what is free, tokens and cost where the agent counts them, and Compact where it can. What fills a conversation is shown only where the agent says it, as Claude Code does. The chat of OpenCode, or of another agent that counts its cost in dollars, shows what the conversation cost.
+- A sub-agent of Codex, and one of an Antigravity in its terminal, is seen for as long as it works, also after the answer that began it. It looked done the moment it began. Stop beside one of Codex ends that one alone, and in Codex’s terminal the chat goes back or begins anew while one works.
+- Sub-agents lists the types each agent keeps in your project and in your home folder, with Open and Use, and New Sub-agent makes a file where that agent looks.
+
+### After you log out of your Mac
+
+- Moonship says so when your terminals still run in an earlier login of your Mac, where ssh, the keychain and some sign-ins may not work. Start Again starts them in this one: your tabs come back, and your agents go on in the conversations that can be opened again. Before that it names what still runs, what you typed and did not send, and what does not come back. Quitting and opening Moonship changed nothing, and only moonship shutdown helped.
+- Later leaves a line under the list, Start the Terminals again…, for when your agents are done. Files you did not save, and what you wrote on a pull request’s page or in a scheduled task and did not send, hold it up until you have.
+- The computers you were connected to connect again by themselves when you open Moonship after logging out and in. They tried for ever and never came back. Codex runs its commands in the login you are in. The server its conversations share stayed in the one you had logged out of; it is started again in this one as soon as none of its conversations is at anything.
+
+### What you started survives
+
+- If Moonship’s background program is killed, the window begins it again by itself and brings your tabs, splits, folders and chats back, as after a restart. It says once what ended and what is back. The window stood there with dead tabs, or told you that your terminals keep running, which was untrue then. What you wrote and did not send is there again: in a chat, in an open file, in a review, on a pull request’s page, for a commit. Your programs still end with it.
+- After a power cut your tabs, splits and folders come back as they were a second or two before. They were not sure to be on the disk yet, and a cut could leave none of them. The same holds for a message that waits until your agent is free, and for the words in a chat’s field.
+- A full disk ends nothing. One line that no longer fitted in Moonship’s own log could end its background program, and every program in your terminals with it. Moonship opens on a full disk too, says so where it has to wait for room, brings your tabs back after a restart, and keeps what changed as soon as there is room.
+- What goes on and what does not when you quit, when Moonship updates, after a power cut or a log-out, on a full disk and when a connection breaks stands in one table: docs/survives.md. Whoever has the source can try all of it with tools/survives.sh. After moonship shutdown, Connect in this computer’s row brings your tabs back, as opening Moonship does. The list came up empty.
+
+### After an update
+
+- A chat that was at work while Moonship was updated takes up the new version two seconds after its agent is done, also when you never leave it. It kept the old one, and what the update had mended in chats did not reach it. While you read further up, have something open there or a file in the field, it waits. After that it still shows as much of the agent’s work as you chose in Settings; it showed everything until you opened Moonship again.
+- On Linux a window that is open while Moonship is updated goes on as before. Until you opened Moonship anew it could not clone a project, open an agent’s terminal as a chat, connect a computer, install the moonship command, or allow a repository’s own Git hooks. The same held for a computer that was updated while you were connected to it.
+
+### On the iPhone
+
+- A terminal scrolls as smoothly as every other list on the phone. The text goes with your finger by the point and coasts to its end as there, however slow the connection is: in Claude Code, in Codex and in a shell. It stays where you leave it. It went row by row, as the answers of the program came, and stood still between them.
+- Edit from Here is there for an agent in its own terminal, and says where its files stay. The “…” of the session in front has its Actions as the app starts, not only once another workspace had been in front. Chats Show decides how much of the work a chat shows. The phone went by Hide What Worked, whatever you had chosen.
+- The list stands in your order and shows your groups. Hold a project, a workspace or a group for Move Up and Move Down; Move to Group puts a project into a group or takes it out, and New Group… there makes one. A tap on a group’s heading folds it on this phone alone.
+- A project you pinned on a computer stands first in the list, and one you archived leaves it for one line at its end. The phone showed neither. Pin to Top and Archive there hold for every window and phone of that computer, with Undo.
+- Tap a line of a plan that waits for your answer, choose more lines if you like, and say what the agent should know. The notes wait under their lines, also without a connection, and your answer takes them along.
+- Context opens for every agent that says how full its conversation is. Sub-agents is there too: who works now, each with its stop, and the types your agent may hand work to, with Open, Use and New Sub-agent.
+- Resume a Conversation finds what was said in the conversations too, under the titles. The list has Pi’s and OpenCode’s, and the chats you had with Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid.
+- Diagrams and formulas are drawn there too: a tap opens a diagram large, two fingers come closer, and Share sends it. An action that runs is named with the port of its server, such as “Dev · 21340”, also when it was started on the computer, and Open shows its page.
+- A model, a mode or a way of access that cannot be chosen just now stands dim and says why, and /context or /agents typed to an agent that has none of it stays in the field, with the reason. A card for a change that only takes files away asks “Delete notes.md?”, and an answer of no leaves a cross. It asked “Edit notes.md?”, and left the green check.
+
+### On Android
+
+- The app has what the window and the iPhone got in 0.37. A project’s name in the list opens its page for new work and starts nothing, and that page is one card: what is to be done, who does it, and where, with Project Folder and New Branch side by side. What you write there waits with its photos and files, also while the app is closed, and a start that fails gives it back.
+- A terminal scrolls as smoothly as every other list on the phone, and the text stays where you leave it. It waited for the computer: it stood still, lagged behind your finger and leapt after it. Every letter arrives that you type while the keyboard comes up or goes, Find opens or closes, or the phone is turned. One in between was lost.
+- Edit from Here with Undo, New Conversation, Compact, Continue with Another Agent, Context and Sub-agents are in the chat of an agent in its own terminal, as on the iPhone. What cannot be chosen just now stands dim and says why. A change under an agent’s step shows every line, also one that begins with “--” or “++”.
+- Tap a line of a plan that waits for your answer and write a note on it; a tap on another line takes those between along. Your answer takes the notes with it.
+- The list stands in your order and shows your groups. Hold a project, a workspace or a group for Move Up, Move Down and Move to Group. A project is pinned, archived with Undo, or taken out of Moonship from its heading, and a group you take apart comes back with Undo. An agent that says nothing yet has its name beside its mark.
+- Once two workspaces use one folder, as new work in the project’s folder does, the list has all of it again: both rows, the accounts, the chats and the scheduled tasks. The app read a shorter list from then on and lost them.
+- Resume a Conversation finds what was said in the conversations, diagrams and formulas are drawn and shared, and an action that runs is named with the port of its server. A chat in which an agent put a table into a quote opens again. The app closed as it came to that answer.
+- A tab you close is closed once the time for Undo is over, and Undo alone calls it off. Its Helpers close with it unless you keep them. The question before it names the words you wrote there and did not send. A new page or another line at the foot called the close off without a word.
+- A file in conflict opens with what both sides wrote there, a picture opens as a picture, and a file you open from a diff or a chat opens each time. Now and then the list of its folder stood there instead.
+
+### Smaller things
+
+- Closing a terminal on Linux no longer ends programs you run in a container, such as one of Podman or Distrobox. It did, since 0.31, where the terminal in there had the same number as the one you closed. The list of servers no longer takes such a program for one of that terminal’s either.
+- In a worktree of a bare repository, as ~/git/orbit.git, a chat asks whether you trust that repository. It asked for the folder around it, ~/git, and your yes let every agent start in every project there. A yes you gave for such a folder stays until you take its line out of ~/.local/state/moonship/trusted. So with the worktrees of a submodule. A folder that only says of itself that it belongs to a repository you trust, as one you unpacked can, is asked about.
+- What you send on with Resume or Send Now while a chat takes your files back waits for that, and so does a message whose turn comes then. It went into the conversation you were leaving, and the agent worked on files that changed under it. Once such a message goes, Undo is gone, as after any other.
+- “Make This the Default for Work” keeps the model and the effort together. Pressed twice in a row, it could keep the one without the other. New Work starts with the agent you chose for it, also one you installed a moment ago. It could start a terminal alone. Words after /plan go once the agent plans, also while Codex works.
+- A message you send right after a turn failed goes to the agent as soon as it can. It could wait until you pressed Resume. Now and then the first message of a chat with Codex came back as not sent, though Codex was there. It goes now. Two pieces of news that come right after each other both ring and stand in the bell’s list at once.
+- New Sub-agent makes nothing in a project’s folder that is a link to somewhere outside the project, and says where it leads. The list after “/” in a chat of Claude Code no longer goes through everything that a link in a project’s .claude/commands leads to. A folder you open by a path that leads through a link, as every one below /tmp on a Mac, becomes a project. The window said that it could not add it.
+- A project’s variables no longer reach what Codex runs in another project, as the address of a database or a key could. In a chat, Codex’s commands have those of their own project; in a terminal they have none now, and the Variables page and New Work say so. Close a Codex that was open during the update and open it again: until then it keeps what it had.
+- A commit message you wrote and did not use, and the words of a pull request you have not opened yet, are there again when you open Moonship the next time, also after an update. They were lost without a word.
+- Every link in a table can be pressed and every cell marked, in an agent’s answer and in the preview of a Markdown file. Only the first column could. The list after “/” and “@” stays in its pane where that is low, with the chosen line in sight. What you type over a picture or a diagram shown large goes into the chat’s field. It was lost up to the first space.
+- A tab you drop beside another has the size of its pane at once, a picture attached to a message keeps its thumbnail while another chat with the same picture closes, and in a low window the page for new work stays above the bar at the foot.
+- What the window has to say stands whole, also where it is narrow, and lies on nothing you use: that a computer does not answer, over a chat’s field with Connect beside it; that the work went on with another account; that Moonship’s background program ended, with the button that starts it. It covered the model, the mode and Send, or was cut in the middle. One thing has one name now: Show Terminal and Show as Chat, Terminal Only, not connected, Not allowed.
+- A project’s name stands once on its line in the list. A shell that calls itself after its folder stood there as “Orbit Orbit”. A turn that only added lines says “+12”, as Changes does, and no longer “+12 −0”. The hint in an empty commit message stands whole.
+- On Linux, files you drop from the file manager come as files, in a chat, on the page for new work and in a terminal. They came as lines of text. Another button of the mouse pressed in the middle of a drag puts back what you drag there too, where it stayed on the pointer.
+
 ## 0.37.1 · 2026-12-24
 
 - What a Claude Code in its terminal asks you to allow stands on the chat’s card as the terminal shows it, and Allow allows just that. While one command ran and a sub-agent asked for another, the card showed the one that ran, and Allow allowed the other. Where the terminal does not show all of what is asked, as with a change longer than the screen, the card has no Allow and leads you to the terminal.
