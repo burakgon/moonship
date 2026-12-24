@@ -316,6 +316,26 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
                 "Git couldn’t delete the folder of web. Deleted so far: server, docs.",
                 "Git, web deposunun klasörünü silemedi. Şimdiye kadar silinenler: server, docs."
             ),
+            (
+                "No branch was made in server. Its folder is not there.",
+                "server deposunda dal açılmadı. Klasörü yerinde değil."
+            ),
+            (
+                "No branch was made in notes. Make the first commit there to start branches.",
+                "notes deposunda dal açılmadı. Dal açmak için orada ilk commit’i yapın."
+            ),
+            (
+                "server is not at /home/dev/server any more. Add it to the project from where it is now first.",
+                "server artık burada değil: /home/dev/server. Önce onu şimdi bulunduğu yerden projeye ekleyin."
+            ),
+            (
+                "The project’s folder is not at /home/dev/acme any more. Say on its page where it is now first.",
+                "Projenin klasörü artık burada değil: /home/dev/acme. Önce projenin sayfasında şimdi nerede olduğunu söyleyin."
+            ),
+            (
+                "server is a worktree of the same repository as web, which is in this project already.",
+                "server, bu projede zaten olan web ile aynı deponun bir worktree’si."
+            ),
             // What is said of one begins with its name, which stays as it is,
             // and so does what the table does not know.
             (
@@ -373,6 +393,26 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             (
                 "Those in server stay as they are: fatal: bad object.",
                 "server deposundakiler olduğu gibi kalıyor: fatal: bad object."
+            ),
+            (
+                "Those in server stay as they are: its Git repository has too many files to keep at every message.",
+                "server deposundakiler olduğu gibi kalıyor: Git deposunda her mesajda tutulamayacak kadar çok dosya var."
+            ),
+            (
+                "server could not be taken back: none of its files could be written. Nothing was changed.",
+                "server geri alınamadı: dosyalarının hiçbiri yazılamadı. Hiçbir şey değişmedi."
+            ),
+            (
+                "server could not be taken back: it is in a partial clone, whose files Git may fetch from the network to read them. Nothing was changed.",
+                "server geri alınamadı: kısmi bir klonda; Git dosyaları okumak için onları ağdan indirebilir. Hiçbir şey değişmedi."
+            ),
+            (
+                "Turns here cannot be taken back with their files in server: it is in a partial clone, whose files Git may fetch from the network to read them.",
+                "Buradaki turlar server deposundaki dosyalarıyla birlikte geri alınamaz: kısmi bir klonda; Git dosyaları okumak için onları ağdan indirebilir."
+            ),
+            (
+                "This turn could not be recorded in web, so its files there cannot be taken back: it was typed in the Terminal, where its files are not kept as a turn begins.",
+                "Bu tur web deposunda kaydedilemedi, bu yüzden oradaki dosyaları geri alınamaz: Terminal’de yazıldı; orada bir tur başlarken dosyaları tutulmuyor."
             ),
             // What an agent was told of them: our words to it stay as it got them.
             (
