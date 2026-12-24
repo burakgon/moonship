@@ -183,6 +183,13 @@ class Shipping(private val send: suspend (Request) -> Reply) {
         if (error.older()) null else throw error
     }
 
+    /** What waits in each repository of the row [workspace], by its id, in one look that asks no server; none from a computer that knows no such look. */
+    suspend fun looks(workspace: String): Map<String, RepositoryLook>? = try {
+        directory.call("ship", workspace, "--repositories") { RepositoryLook.all(this, workspace) }
+    } catch (error: LinkException) {
+        if (error.older()) null else throw error
+    }
+
     suspend fun pushPreview(workspace: String): PushPreview = directory.call("push", workspace) {
         PushPreview(workspace, receipt(), text("branch"), text("head"), text("remote"), text("target"),
             text("destination"), flag("setUpstream"), flag("hooks"), flag("signed"))
@@ -331,13 +338,13 @@ private fun JSONObject.paths(name: String): List<String> {
     }
 }
 
-private fun JSONObject.pull(): PullRequest {
+internal fun JSONObject.pull(): PullRequest {
     val number = count("number")
     val url = text("url")
     verify(url.startsWith("https://") && url.safeLabel(2048))
     val state = text("state").takeIf { it in setOf("open", "draft", "merged", "closed") } ?: "open"
     val checks = optString("checks", "none").takeIf { it in setOf("passing", "failing", "running", "none") } ?: "none"
-    return PullRequest(number, text("title").take(512), url, state, checks)
+    return PullRequest(number, (opt("title") as? String).orEmpty().take(512), url, state, checks)
 }
 
 private fun JSONObject.ship(workspace: String): ShipStatus {
@@ -371,9 +378,12 @@ private fun JSONObject.programs(): OwnPrograms? {
     return if (list.isEmpty()) null else OwnPrograms(opt("allowed") == true, list.all { it.opt("hook") == true })
 }
 
+/** What Git can be in the middle of. */
+internal val OPERATIONS = setOf("merge", "rebase", "cherry-pick", "revert")
+
 private val STEPS = setOf("commit", "push", "open", "view", "delete", "pull", "update", "replace", "continue", "none")
 
-private fun JSONObject.optCount(name: String) = ((opt(name) as? Number)?.toLong() ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+internal fun JSONObject.optCount(name: String) = ((opt(name) as? Number)?.toLong() ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
 private fun JSONObject.words(name: String, most: Int = 10_000): List<String> {
     val values = optJSONArray(name) ?: return emptyList()
@@ -382,7 +392,7 @@ private fun JSONObject.words(name: String, most: Int = 10_000): List<String> {
 }
 
 private fun JSONObject.paused(): GitPaused? {
-    val operation = (opt("operation") as? String)?.takeIf { it in setOf("merge", "rebase", "cherry-pick", "revert") } ?: return null
+    val operation = (opt("operation") as? String)?.takeIf { it in OPERATIONS } ?: return null
     val rows = optJSONArray("settled")
     val settled = if (rows == null) emptyList() else (0 until minOf(rows.length(), 10_000)).mapNotNull { i ->
         val row = rows.opt(i) as? JSONObject ?: return@mapNotNull null

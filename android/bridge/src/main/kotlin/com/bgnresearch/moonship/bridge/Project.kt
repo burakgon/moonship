@@ -8,7 +8,7 @@ import java.io.IOException
 enum class ProjectIssue {
     NotRepo, NoAccess, Changed, Missing, NoHistory, Conflict, Invalid, Unavailable, Launch, Check, Busy, Old,
     Offline, TooMany, InProject, Broken, Access, RepositoryChanged, SaveFailed, Full,
-    Moved, Unrelated, Stale, Large, Unsupported, MergeConflict, FolderChanged, UpdateFailed, Unconfirmed,
+    Moved, Unrelated, Stale, Large, Unsupported, MergeConflict, FolderChanged, UpdateFailed, Unconfirmed, Gone,
 }
 
 class ProjectException(val reason: ProjectIssue) : IOException(reason.name)
@@ -23,24 +23,31 @@ internal fun String.hexId() = all { it in '0'..'9' || it in 'a'..'f' || it in 'A
  * The caller captures a particular session and Keeper and rejects later links. */
 class Project private constructor(
     val terminal: Int, val folder: String, internal val workspaceId: String?,
+    /** The bytes of the id it is asked for by, in the place of its folder. */
+    private val named: ByteArray?,
     private val send: suspend (Request) -> Reply,
 ) {
-    constructor(terminal: Int, folder: String, send: suspend (Request) -> Reply) : this(terminal, folder, null, send)
+    constructor(terminal: Int, folder: String, send: suspend (Request) -> Reply) : this(terminal, folder, null, null, send)
     constructor(workspace: WorkspaceInfo, send: suspend (Request) -> Reply) :
-        this(0, workspace.folder, workspace.id, send)
+        this(0, workspace.folder, workspace.id, null, send)
+
+    /** The changes and the files of a workspace, or of one of its repositories, by its [id]. The computer finds its folder, and no Terminal has to
+     * stand there: the calls name Terminal 0. Each changed file is told once, against the last commit, whatever is staged of it, and none is staged
+     * this way. */
+    constructor(id: String, folder: String, send: suspend (Request) -> Reply) : this(0, folder, null, id.idBytes(), send)
     private val folderKey: ByteArray
 
     init {
-        if (workspaceId == null) verify(terminal > 0) else verify(workspaceId.safeLabel() && folder.safeLabel(4096))
+        if (workspaceId == null) verify(terminal > 0 || named != null) else verify(workspaceId.safeLabel() && folder.safeLabel(4096))
         verify(folder.startsWith('/') && '\u0000' !in folder)
         val bytes = validated { folder.encodeToByteArray(throwOnInvalidSequence = true) }
         verify(bytes.size <= 65_536)
-        folderKey = bytes.sha256()
+        folderKey = named ?: bytes.sha256()
     }
 
     val review: GitReview = CoreReview(this)
     fun commits(greeting: Greeting): ProjectCommits {
-        verify(workspaceId == null)
+        verify(workspaceId == null && named == null)
         return ProjectCommits(greeting, terminal, folderKey, send)
     }
 
@@ -52,6 +59,7 @@ class Project private constructor(
     internal suspend fun <T> call(
         tag: Int, changing: Boolean = false, command: Writer.() -> Unit, decode: Reader.(Int) -> T,
     ): T {
+        verify(named == null || tag == 45 && !changing)
         val request = Request.command(tag, terminal) {
             blob(folderKey)
             if (workspaceId != null) {
@@ -97,7 +105,8 @@ class Project private constructor(
                 "The change has moved on. Refresh to review it again." -> ProjectIssue.Stale
                 "No Git repository in this terminal’s folder." -> ProjectIssue.NotRepo
                 "This patch is too large to preview." -> ProjectIssue.Large
-                "Use Git to review this file type." -> ProjectIssue.Unsupported
+                "Use Git to review this file type.", "This file has no lines to show." -> ProjectIssue.Unsupported
+                "This workspace or its folder is gone. Refresh Changes." -> ProjectIssue.Gone
                 "Resolve the merge conflict before staging this file." -> ProjectIssue.MergeConflict
                 "Terminal folder changed. Reopen Changes from the terminal." -> ProjectIssue.FolderChanged
                 "Too many changes to display. Narrow the change in Git." -> ProjectIssue.TooMany

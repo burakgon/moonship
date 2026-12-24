@@ -25,5 +25,6 @@
     <string name="project_folder_changed">Terminal’in klasörü değişti. Bu aracı Terminal’den tekrar açın.</string>
     <string name="project_update_failed">Git hazırlama alanını güncelleyemedi. Yenileyip değişikliği inceleyin.</string>
     <string name="project_unconfirmed">Güncelleme onaylanmadı. Yeniden denemeden önce sayfayı yenileyip sonucu kontrol edin.</string>
+    <string name="project_gone">Klasörü artık yerinde değil.</string>
     <string name="project_opened">Çalışma alanı açıldı. Terminallerden erişebilirsiniz.</string>
 </resources>

@@ -28,7 +28,17 @@ data class WorkspaceInfo(
     /** Its place in the order in which the computer's workspaces were added, which it keeps wherever the list has it; none until something there was moved: they
      * are listed in that order then. */
     val added: Int? = null,
+    /** Its Git repositories, where the computer tells them: there are more than one, or its folder has no Git of its own and holds some. The one that
+     * agents start in comes first. A project of one repository has none here: the row alone stands for it. */
+    val repositories: List<ProjectRepository> = emptyList(),
 ) {
+    /** One of its [repositories] as a workspace of its own, for what is done in that one alone: with its id, its folder and its branch, and with the
+     * Terminals of the row, whose agents work in all of them. That of the row's own folder is the row itself. */
+    fun alone(repository: ProjectRepository): WorkspaceInfo = if (repository.id == id) this else copy(
+        id = repository.id, root = repository.source, folder = repository.folder, branch = repository.branch, git = true, lastStart = null,
+        repositories = emptyList(),
+    )
+
     companion object {
         /** The project settings' colours, in the window's order (`projects::settings::COLORS`). */
         val COLORS = listOf("blue", "orange", "purple", "teal", "red", "green", "pink", "yellow")
@@ -104,11 +114,13 @@ class ProjectListing(
     val groups: List<ProjectGroup> = emptyList(),
     /** It gives each workspace with a folder of its own ports of its own, and tells what has them. */
     val ports: Boolean = false,
+    /** A project can have several Git repositories there, and new work a branch in each. */
+    val holdsRepositories: Boolean = false,
 ) {
     /** The same list with other rows or profiles: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
         workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups,
-        ports)
+        ports, holdsRepositories)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -331,6 +343,7 @@ private fun JSONObject.rows(): ProjectListing {
                 (opt("color") as? String)?.let { WorkspaceInfo.COLORS.indexOf(it) }?.takeIf { it >= 0 },
                 WorkspaceInfo.markOf(opt("mark") as? String ?: ""),
                 opt("pinned") == true, opt("archived") == true, opt("added") as? Int,
+                ProjectRepository.list(opt("repositories")),
             )
         }
     }
@@ -340,7 +353,8 @@ private fun JSONObject.rows(): ProjectListing {
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
         LastStart.of(opt("lastStart")), enabled("actions"), arranges,
-        if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"))
+        if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"),
+        opt("projectRepositories") == true)
 }
 
 private fun JSONObject.programs(field: String): List<String> {

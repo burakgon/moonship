@@ -117,7 +117,8 @@ class ProjectDocuments internal constructor(
         verify(root.none { it.hiddenControl() } && (root == "/" || root.validFolder()))
         val project = reviewKey()
         val git = flag()
-        verify(folder == root || (git && (root == "/" || folder.startsWith("$root/"))))
+        // One that is asked for by its id has no Terminal in its folder: the computer says which that is.
+        verify(terminal == 0 || folder == root || (git && (root == "/" || folder.startsWith("$root/"))))
         val count = count(MAX_COUNT, 5)
         val paths = ArrayList<String>(count)
         var names = 0
