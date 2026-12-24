@@ -213,7 +213,7 @@ fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     assert!(before > 100, "{before}");
     pair.run(&["bridge", "disconnect", "studio"]);
     // For a moment it may say that it tries again.
-    see(&mut app, " studio is disconnected\n");
+    see(&mut app, " studio is not connected\n");
     let after = words(&mut app);
     // All but the cursor.
     assert!(after * 2 > before, "{after} of {before} pixels are left");
@@ -225,6 +225,41 @@ fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
     let text = pair.there.ok(&["read", "1"]);
     assert!(text.contains("said last") && !text.contains("LOST"), "{text}");
+}
+
+/// The word that a computer does not answer lay over the foot of the work:
+/// in a chat that is its field, with the model, the mode and Send.
+#[test]
+fn a_chat_says_over_its_field_that_its_computer_is_gone_and_nothing_lies_over_what_is_written() {
+    let pair = Pair::new();
+    super::talking::play(&pair.there, r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue"],"form":"chat","options":[{"id":"model","name":"Model","shown":"Opus 5.6","value":"opus","choices":[{"id":"opus","name":"Opus 5.6"}]}]}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Make it faster","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It is faster."}]}
+"#);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntalk-said i1 ");
+    app.ask("focus in");
+    app.ask("commit Words of mine");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    for size in ["1280 800", "620 700"] {
+        app.ask(&format!("resize {size}"));
+        until(|| app.scene().lines().any(|line| line.starts_with("talk-notice ") && line.ends_with(" lost | studio is not connected.")));
+        app.still();
+        let scene = app.scene();
+        assert!(!scene.contains("\nlink ") && !scene.contains("\nbutton connect "), "{scene}");
+        assert!(scene.contains("\ntalk-dock reach ") && scene.contains(" Connect\n"), "{scene}");
+        let (notice, button, send) = (rect_of(&scene, "talk-notice 1 "), rect_of(&scene, "talk-dock reach "), rect_of(&scene, "talk-dock send "));
+        assert!(button[1] >= notice[1] && button[1] + button[3] <= notice[1] + notice[3] && notice[1] + notice[3] < send[1], "{size}: {notice:?} {button:?} {send:?}");
+    }
+    // A page over the chat hides its line: there the word is at the foot.
+    app.ask("command 81");
+    see(&mut app, "\nbutton connect ");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nbutton connect ") && app.scene().contains("\ntalk-dock reach "));
+    app.click("talk-dock reach");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online") && !app.scene().contains("\ntalk-notice "));
+    assert_eq!(super::talking::composer(&mut app), "Words of mine");
 }
 
 #[test]

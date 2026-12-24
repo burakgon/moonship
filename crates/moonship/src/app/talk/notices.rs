@@ -3,8 +3,9 @@
 //! done about it. The agent signed out, the plan's stop, the queue held,
 //! the line to the chat lost, a word on what was just done: each is one
 //! line, and where more than one holds they stand one over another, in
-//! that order from the top. Only the last takes more lines where it needs
-//! them: why something was not done is said nowhere else.
+//! that order from the top. Two take more lines where they need them, for
+//! they are said nowhere else: why something was not done, and what is
+//! said of a computer that does not answer.
 
 use super::asking::Pick;
 use super::composer::Press;
@@ -61,6 +62,31 @@ pub(super) fn offered(offer: Offer) -> &'static str {
     }
 }
 
+/// Words laid out in `r` beside their button, and the lines they take: one
+/// where that has room for all.
+fn in_lines(words: &str, button: Option<&'static str>, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+    let laid = page::notice_at(r, &Notice { words, buttons: button.as_slice(), boxed: true, ..Notice::default() }, scale);
+    if laid.shown == words {
+        return (laid, vec![words.to_owned()]);
+    }
+    let lines = lines_of(words, Style::Entry, laid.spots.rect(Part::Words).unwrap_or_default().width, LINES, scale);
+    (laid, lines)
+}
+
+/// Draws a notice on the lines `one`, a line high, says it takes, as high
+/// upwards as they need: `lay` lays it out there, as it did the one.
+fn paint_lines(p: &mut Paint<'_, '_>, t: &Theme, one: (NoticeLaid, Vec<String>), n: &Notice<'_>, lit: Lit, lay: impl Fn(Rect) -> (NoticeLaid, Vec<String>)) -> NoticeLaid {
+    let (r, more) = (one.0.rect, p.px(LINE) * (one.1.len() as i32 - 1));
+    let (mut laid, lines) = lay(Rect { y: r.y - more, height: r.height + more, ..r });
+    laid.shown.clear();
+    page::notice(p, &laid, n, lit, t, &mut page::quiet);
+    let at = laid.spots.rect(Part::Words).unwrap_or_default();
+    for (k, line) in lines.iter().enumerate() {
+        p.text(Rect { y: at.y + p.px(LINE) * k as i32, height: at.height - more, ..at }, line, Style::Entry, Align::Start, t.chrome.label);
+    }
+    laid
+}
+
 impl Talk {
     /// The notices that hold now, from the top.
     fn notices_of(&self) -> Vec<Of> {
@@ -74,7 +100,7 @@ impl Talk {
         if self.conv.state.str("held").is_some() && !self.queued().is_empty() {
             of.push(Of::Held);
         }
-        if self.lost.is_some() {
+        if self.lost.is_some() || self.away.is_some() {
             of.push(Of::Lost);
         }
         if self.changing_words().is_some() {
@@ -90,21 +116,39 @@ impl Talk {
     /// points.
     pub(super) fn notices_height(&self, width: f64, scale: f64) -> f64 {
         let of = self.notices_of();
-        let more = if of.contains(&Of::Warning) { self.warned(Rect { width: (width * scale).round() as i32, ..Rect::default() }, scale).1.len() - 1 } else { 0 };
-        of.len() as f64 * (page::NOTICE + GAP) + more as f64 * LINE
+        let r = Rect { width: (width * scale).round() as i32, ..Rect::default() };
+        let more = |of: &Of| match of {
+            Of::Warning => self.warned(r, scale).1.len() - 1,
+            Of::Lost => self.said_lost(r, scale).1.len() - 1,
+            _ => 0,
+        };
+        of.len() as f64 * (page::NOTICE + GAP) + of.iter().map(more).sum::<usize>() as f64 * LINE
     }
 
     /// The warning laid out in `r`, with the button that helps where its
     /// answer named one, and its lines: one where that has room for all.
     pub(super) fn warned(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
-        let words = self.composer.warning.as_deref().unwrap_or_default();
-        let help = self.offer().map(offered);
-        let laid = page::notice_at(r, &Notice { words, buttons: help.as_slice(), boxed: true, ..Notice::default() }, scale);
-        if laid.shown == words {
-            return (laid, vec![words.to_owned()]);
+        in_lines(self.composer.warning.as_deref().unwrap_or_default(), self.offer().map(offered), r, scale)
+    }
+
+    /// That the chat does not answer, laid out as `warned` is: in the
+    /// window's words, with its button, where the computer does not.
+    fn lost_words(&self) -> (&str, Option<&'static str>) {
+        match &self.away {
+            Some((words, button)) => (words, *button),
+            None => (self.lost.as_deref().unwrap_or_default(), None),
         }
-        let lines = lines_of(words, Style::Entry, laid.spots.rect(Part::Words).unwrap_or_default().width, LINES, scale);
-        (laid, lines)
+    }
+
+    /// Whether the window's words of the computer stand over the field, as
+    /// it was drawn last.
+    pub fn says_away(&self) -> bool {
+        self.away.is_some() && self.notices_said.iter().any(|(name, ..)| *name == Of::Lost.name())
+    }
+
+    pub(super) fn said_lost(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        let (words, button) = self.lost_words();
+        in_lines(words, button, r, scale)
     }
 
     /// Draws the notices upwards from `bottom`, a column wide; the top of
@@ -181,10 +225,15 @@ impl Talk {
                     said.push((of, r, words));
                 }
                 Of::Lost => {
-                    let words = self.lost.clone().unwrap_or_default();
-                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Info), words: &words, buttons: &[], boxed: true };
-                    page::notice(p, &page::notice_at(r, &n, scale), &n, Lit::default(), t, &mut page::quiet);
-                    said.push((of, r, words));
+                    let (words, button) = self.lost_words();
+                    let (words, icon) = (words.to_owned(), if self.away.is_some() { Icon::Computers } else { Icon::Info });
+                    let laid = self.said_lost(r, scale);
+                    let n = Notice { tone: Tone::Plain, icon: Some(icon), words: &words, buttons: button.as_slice(), boxed: true };
+                    let lit = Lit::hover((self.dock_hover == Some(Press::Reach)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, laid, &n, lit, |r| self.said_lost(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Reach, b)));
+                    said.push((of, laid.rect, words));
                 }
                 Of::Changing => {
                     let words = self.changing_words().unwrap_or_default().to_owned();
@@ -195,20 +244,12 @@ impl Talk {
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();
                     let help = self.offer().map(offered);
-                    let more = px(LINE) * (self.warned(r, scale).1.len() as i32 - 1);
-                    let r = Rect { y: r.y - more, height: r.height + more, ..r };
-                    y = r.y;
-                    let (mut laid, lines) = self.warned(r, scale);
-                    laid.shown.clear();
                     let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: help.as_slice(), boxed: true };
                     let lit = Lit::hover((self.dock_hover == Some(Press::Offer)).then_some(Part::NoticeButton(0)));
-                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
-                    let at = laid.spots.rect(Part::Words).unwrap_or_default();
-                    for (k, line) in lines.iter().enumerate() {
-                        p.text(Rect { y: at.y + px(LINE) * k as i32, height: at.height - more, ..at }, line, Style::Entry, Align::Start, t.chrome.label);
-                    }
+                    let laid = paint_lines(p, t, self.warned(r, scale), &n, lit, |r| self.warned(r, scale));
+                    y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
-                    said.push((of, r, words));
+                    said.push((of, laid.rect, words));
                 }
             }
         }

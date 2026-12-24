@@ -164,6 +164,8 @@ pub(crate) struct Talks {
     asks_left: Vec<Gone>,
     /// The Terminal of the chat the pointer was pressed in, while it is held.
     held: Option<u32>,
+    /// A chat drawn last says that its computer does not answer.
+    said_away: std::cell::Cell<bool>,
 }
 
 /// Why words handed to a chat did not go into its field (`Talks::paste_now`):
@@ -1105,6 +1107,9 @@ impl Talks {
                 let _size = size::held();
                 talk.show_found(&frame);
                 talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
+                if talk.says_away() {
+                    self.said_away.set(true);
+                }
                 talk.older(&frame);
                 if talk.focused {
                     caret = talk.caret;
@@ -1112,6 +1117,20 @@ impl Talks {
             }
         }
         caret
+    }
+
+    /// What is said of a computer while it does not answer, with the button
+    /// that leads back to it: each of its chats says it over its field.
+    pub fn away(&self, route: &Connection, word: Option<&(String, Option<&'static str>)>) {
+        self.said_away.set(false);
+        for talk in self.talks.borrow_mut().iter_mut() {
+            talk.away = word.filter(|_| talk.route.same(route)).cloned();
+        }
+    }
+
+    /// Whether a chat as it was drawn last said it.
+    pub fn said_away(&self) -> bool {
+        self.said_away.get()
     }
 
     /// The card of each chat that asks, again, over the Panes faded for not

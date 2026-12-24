@@ -1,5 +1,7 @@
 //! While the computer in front does not answer: its Terminals stay as they
-//! were last seen, faded, and a word says what goes on and leads back.
+//! were last seen, faded, and a word says what goes on and leads back: at the
+//! foot of the work, or over the field of a chat, whose own buttons it would
+//! lie over there.
 use super::*;
 use crate::app::{
     card::{self, Paint},
@@ -46,16 +48,34 @@ impl Viewer {
         self.lost.is_some_and(|since| since.elapsed() >= SAY_AFTER)
     }
 
-    fn link_word(&self) -> Option<Word> {
-        // The card of the computers says it too, and is enough.
-        if !self.is_lost() || self.opening() || self.computers.is_some() {
+    /// What is said of the computer in front while it does not answer, and
+    /// the button that leads back to it: none while that goes on by itself.
+    fn lost_word(&self) -> Option<(String, Option<&'static str>)> {
+        if !self.is_lost() {
             return None;
         }
-        let (says, away, label) = match self.connection.host() {
-            Some(host) if self.fleet.connected(&host.name) == Some(false) => (format!("{} is disconnected", host.name), true, "Connect"),
-            Some(host) => (format!("Reconnecting to {}…", host.name), false, ""),
-            None => self.ended_word().map(|(says, button)| (says.to_owned(), button, "Start Again"))?,
-        };
+        Some(match self.connection.host() {
+            Some(host) if self.fleet.connected(&host.name) == Some(false) => (format!("{} is not connected", host.name), Some("Connect")),
+            Some(host) => (format!("Reconnecting to {}…", host.name), None),
+            None => self.ended_word().map(|(says, button)| (says.to_owned(), button.then_some("Start Again")))?,
+        })
+    }
+
+    /// Hands it to the chats, each of which says it in its sentence.
+    pub(super) fn tell_chats_of_link(&self) {
+        let word = self.lost_word().map(|(says, button)| (if says.ends_with('…') { says } else { says + "." }, button));
+        self.talks.away(&self.connection, word.as_ref());
+    }
+
+    fn link_word(&self) -> Option<Word> {
+        // The card of the computers says it too, and is enough. So is a chat
+        // that says it, where nothing lies over the chat.
+        let over_work = self.starting.writing() || self.changes.is_some() || self.files.is_some() || self.page_in_front();
+        if self.opening() || self.computers.is_some() || !over_work && self.talks.said_away() {
+            return None;
+        }
+        let (says, label) = self.lost_word()?;
+        let (away, label) = (label.is_some(), label.unwrap_or_default());
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
         let main = self.main_workspace();
         let button = if away { look::button_wide(label, false, self.glyphs.scale).max(px(75.)) + px(5.) } else { 0 };
@@ -74,14 +94,19 @@ impl Viewer {
         let Event::Mouse(m) = event else { return false };
         let Some(word) = self.link_word().filter(|word| word.card.contains(m.x, m.y)) else { return false };
         if m.kind == MouseKind::Down && word.button.is_some_and(|button| button.contains(m.x, m.y)) {
-            if self.connection.remote() {
-                let name = self.connection.name().to_owned();
-                self.reach(view, name);
-            } else {
-                self.begin_keeper(view);
-            }
+            self.reach_again(view);
         }
         true
+    }
+
+    /// Connects to the computer in front again, or begins what ended there.
+    pub(super) fn reach_again(&mut self, view: View) {
+        if self.connection.remote() {
+            let name = self.connection.name().to_owned();
+            self.reach(view, name);
+        } else {
+            self.begin_keeper(view);
+        }
     }
 
     pub(super) fn describe_link(&self, rows: &mut String) {

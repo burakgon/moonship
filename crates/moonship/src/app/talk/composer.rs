@@ -834,6 +834,9 @@ pub enum Press {
     /// The button beside why something could not be done: Show Terminal, or
     /// Set Up….
     Offer,
+    /// The button beside what is said of the computer while it does not
+    /// answer: Connect, or Start Again.
+    Reach,
     /// How full the conversation is: it only says so.
     Room,
     /// What the agent may do, and planning first in its menu.

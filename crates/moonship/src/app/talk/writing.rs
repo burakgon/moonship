@@ -427,6 +427,7 @@ impl Talk {
                 Press::Menu(n) => format!("menu-{n}"),
                 Press::Go => "go".to_owned(),
                 Press::Offer => "offer".to_owned(),
+                Press::Reach => "reach".to_owned(),
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
@@ -457,6 +458,7 @@ impl Talk {
                 Press::Plus if self.dock.folded => "folded".to_owned(),
                 Press::Go => self.conv.state.str("held").unwrap_or_default().to_owned(),
                 Press::Offer => self.offer().map(super::notices::offered).unwrap_or_default().to_owned(),
+                Press::Reach => self.away.as_ref().and_then(|(_, button)| *button).unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
                 _ => String::new(),
             };
@@ -2014,6 +2016,7 @@ impl Talk {
                 self.ask(J::obj().with("do", "go"));
             }
             Press::Offer => self.take_offer(),
+            Press::Reach => self.wants.push(Want::Reach),
         }
     }
 

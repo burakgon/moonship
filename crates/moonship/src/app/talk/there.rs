@@ -215,6 +215,28 @@ mod tests {
         assert!(talk.notices_height(1600., 2.) < before);
     }
 
+    /// While its computer does not answer, a chat says so in the window's
+    /// words, with the button that leads back, whole at any width; and no
+    /// more than once.
+    #[test]
+    fn a_computer_that_does_not_answer_is_said_over_the_field_with_the_way_back() {
+        let mut talk = chat();
+        talk.lost = Some("The connection to the chat was lost.".into());
+        let one = talk.notices_height(720., 2.);
+        for (says, button) in [("studio is not connected.", Some("Connect")), ("Moonship’s background program has ended.", Some("Start Again")), ("Reconnecting to studio…", None)] {
+            talk.away = Some((says.into(), button));
+            assert_eq!(talk.notices_height(720., 2.), one, "{says}");
+            for width in [720., 300., 200.] {
+                let (laid, lines) = talk.said_lost(Rect { width: (width * 2.) as i32, height: 68, ..Rect::default() }, 2.);
+                assert_eq!((lines.join(" ").as_str(), laid.spots.rect(Part::NoticeButton(0)).is_some()), (says, button.is_some()), "{width}");
+                assert!(!lines.iter().any(|line| line.contains('…')) || says.ends_with('…'), "{width} {lines:?}");
+            }
+        }
+        // Back, and the chat's own line not yet.
+        talk.away = None;
+        assert_eq!(talk.said_lost(Rect { width: 1440, height: 68, ..Rect::default() }, 2.).1, ["The connection to the chat was lost."]);
+    }
+
     /// The button belongs to the words it came with.
     #[test]
     fn the_button_goes_with_the_words_over_the_field() {
