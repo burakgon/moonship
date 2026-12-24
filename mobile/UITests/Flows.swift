@@ -7382,6 +7382,32 @@ final class Flows: XCTestCase {
         leavePages()
     }
 
+    /// A file in conflict that was resolved by hand can be taken back: it is
+    /// asked first, and then both sides stand in it again.
+    func testAConflictResolvedByHandIsTakenBack() throws {
+        try startChanges(
+            "git branch -D topic 2>/dev/null; git checkout -qb topic; echo theirs > other.txt; "
+                + "git commit -qam 'Say theirs'; git checkout -q main; echo ours > other.txt; "
+                + "git commit -qam 'Say ours'; git merge -q topic >/dev/null 2>&1; echo both > other.txt")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        let undo = app.buttons["conflict-undo-other.txt"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 12), app.debugDescription)
+        capture("A conflict resolved by hand", fold: false)
+        undo.tap()
+        XCTAssertTrue(said("Undo the resolution of “other.txt”?").waitForExistence(timeout: 5), app.debugDescription)
+        capture("Before a resolution is undone", fold: false)
+        app.buttons["Undo Resolution"].firstMatch.tap()
+        XCTAssertTrue(
+            app.buttons["conflict-ours-other.txt"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertFalse(undo.exists, app.debugDescription)
+        button("conflict-open-other.txt").tap()
+        let source = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue((source.value as? String ?? "").contains("ours\n=======\ntheirs"), app.debugDescription)
+        back()
+        leavePages()
+    }
+
     /// Moves the pull request's list until `row`, which is further down
     /// (`below`) or up, stands between its title and its foot.
     private func bring(_ row: XCUIElement, clearOf foot: XCUIElement, below: Bool) {
