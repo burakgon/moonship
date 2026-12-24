@@ -1711,20 +1711,20 @@ impl Drawable {
 }
 
 /// Wakes the main thread from any thread: the view gets an [`Event::Wake`].
-/// Wakes not yet delivered are one.
-#[derive(Debug, Clone)]
+/// Wakes not yet delivered are one. One made for no window wakes nobody.
+#[derive(Debug, Clone, Default)]
 pub struct Waker(Arc<Wake>);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Wake {
-    /// The view, which only the main thread touches.
+    /// The view, which only the main thread touches: null for none.
     view: usize,
     pending: AtomicBool,
 }
 
 impl Waker {
     pub fn wake(&self) {
-        if !self.0.pending.swap(true, Ordering::AcqRel) {
+        if self.0.view != 0 && !self.0.pending.swap(true, Ordering::AcqRel) {
             let context = Arc::into_raw(self.0.clone()).cast_mut().cast();
             // SAFETY: the main queue lives forever; the context is a
             // reference the function takes back.
@@ -1734,6 +1734,9 @@ impl Waker {
 
     /// Wakes the view `delay` from now, woken in between or not.
     pub fn wake_after(&self, delay: std::time::Duration) {
+        if self.0.view == 0 {
+            return;
+        }
         let context = Arc::into_raw(self.0.clone()).cast_mut().cast();
         // SAFETY: the main queue lives forever; the context is a reference
         // the function takes back.
