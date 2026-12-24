@@ -46,6 +46,8 @@ internal class StartSeveral private constructor(private val told: StartBranches,
         /** What its branches are asked for by: its id in the work that the page is of, where that has it. */
         val asks: String,
         val name: String,
+        /** The same as a row and a sentence of the card say it. */
+        val short: String,
         /** The project's own, in which its agents start. */
         val own: Boolean,
         val ticked: Boolean,
@@ -90,19 +92,19 @@ internal class StartSeveral private constructor(private val told: StartBranches,
             val known = project?.repositories?.let { rows -> rows.firstOrNull { it.id == one.id } ?: rows.firstOrNull { it.name == one.name } }
             val there = source.repositories.let { rows -> rows.firstOrNull { known != null && it.source == known.source } ?: rows.firstOrNull { it.name == one.name } }
             val own = at == 0 && (project ?: source).git
-            One(one.id, (if (there == null && own && source.repositories.isEmpty()) source.id else there?.id) ?: one.id, one.name, own,
+            One(one.id, (if (there == null && own && source.repositories.isEmpty()) source.id else there?.id) ?: one.id, one.name, RepositoryWords.short(one.name, told.repositories.map { it.name }), own,
                 one.why.isEmpty() && (own || chosen.on?.contains(one.id) ?: one.ticked), one.why, one.from, one.here, chosen.from[one.id], one.at)
         }
         // Somewhere it has to be.
         val first = if (all.none { it.ticked }) all.firstOrNull { it.why.isEmpty() } else null
-        ones = all.map { if (it === first) One(it.id, it.asks, it.name, it.own, true, it.why, it.usual, it.here, it.chosen, it.at) else it }
+        ones = all.map { if (it === first) One(it.id, it.asks, it.name, it.short, it.own, true, it.why, it.usual, it.here, it.chosen, it.at) else it }
     }
 
     val taking get() = ones.filter { it.ticked }
     /** Nothing is committed where a branch has to start: in the project's own, or in any of them where its folder is in no Git. */
     val stuck get() = ones.firstOrNull { it.own }?.why?.isNotEmpty() ?: ones.all { it.why.isNotEmpty() }
     /** The project's own, where it is the one that keeps the others from starting. */
-    val lacks: String? get() = ones.firstOrNull { it.own && it.why.isNotEmpty() }?.name
+    val lacks: String? get() = ones.firstOrNull { it.own && it.why.isNotEmpty() }?.short
     val loose get() = told.loose
     val large get() = told.large
     /** The branches that came along are of this one. */

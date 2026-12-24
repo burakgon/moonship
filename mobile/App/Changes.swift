@@ -830,7 +830,7 @@ private struct ChangesFoot: View {
             } else if let writing = book.field {
                 field(writing)
             } else if let ship, let main {
-                let title = ChangesSteps.title(main.step, ship, taking: choice.taken.count, in: book.name)
+                let title = ChangesSteps.title(main.step, ship, taking: choice.taken.count, in: book.short)
                 let ready = main.ready && !(main.step == .commit && choice.taken.isEmpty) && book.ready
                 MainAction(Text(verbatim: title), busy: book.step == .preparing) { take(main.step) }
                     .disabled(!ready)

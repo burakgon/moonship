@@ -413,7 +413,7 @@ extension ChatRan {
     /// the way there. Of one in none of them nothing is told but how it was
     /// typed; and that stands where one is not told whole.
     private func place(_ at: ChatValue?) -> (place: Run.Place, what: String)? {
-        guard let name = Self.plain(at?["name"]).map(RepositoryWords.short), let what = Self.plain(at?["what"])
+        guard let name = Self.plain(at?["name"]).map(turn.short), let what = Self.plain(at?["what"])
         else { return nil }
         let place = Run.Place(
             words: String(localized: "ran.in %@", defaultValue: "in \(name)", bundle: bundle),

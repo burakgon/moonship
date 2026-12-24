@@ -92,7 +92,7 @@ private fun OneFoot(book: ChangesBook, several: Repositories?, aside: Boolean, a
             next != null && ship != null -> {
                 val taken = book.choice.taken.size
                 val able = next.ready && book.ready && (next.step != MainStep.Commit || taken > 0)
-                MainAction(said(ChangesSteps.title(next.step, ship, taken, book.name)), tag = "next-step", busy = book.step == Step.Preparing, enabled = able) {
+                MainAction(said(ChangesSteps.title(next.step, ship, taken, book.short)), tag = "next-step", busy = book.step == Step.Preparing, enabled = able) {
                     if (SystemClock.elapsedRealtime() - since >= SETTLED) take(next.step)
                 }
             }

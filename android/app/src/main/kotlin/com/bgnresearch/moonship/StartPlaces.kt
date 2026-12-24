@@ -118,37 +118,34 @@ internal class StartWords(private val words: Words, locale: Locale) {
     /** What the branch starts from in one of them. */
     fun start(base: String) = say(R.string.place_from, from(base))
 
-    /** All of them by their names, as a sentence has them. */
-    private fun names(all: List<String>) = words.listed(all.map(RepositoryWords::short))
-
     /** What the project's own folders are on, each by its name, and their files; more than [MOST_NAMED] of them are counted. */
     fun folders(there: List<Pair<Head?, String>>, changed: Int?): List<String> {
         val files = files(changed)
         val counted = if ((changed ?: 0) > 0) say(R.plurals.place_count_files, there.size, files) else say(R.plurals.place_count_own, there.size)
         if (there.size > MOST_NAMED) return listOf(counted)
         val on = there.filter { it.first != null }.groupBy({ it.first }, { it.second }).map { (head, within) ->
-            say(R.string.place_each, if (head is Head.Commit) say(R.string.place_commit, head.name) else on((head as Head.Branch).name), names(within))
+            say(R.string.place_each, if (head is Head.Commit) say(R.string.place_commit, head.name) else on((head as Head.Branch).name), words.listed(within))
         }
         return if (on.isEmpty()) listOf(files.replaceFirstChar(Char::uppercaseChar)) else listOf(say(R.string.place_on, on.joinToString(", "), files), counted)
     }
 
     /** Where a new branch starts in those that get it, as "from" is followed by it: from the fullest that can be said of it to the shortest. */
     fun starts(taking: List<StartSeveral.One>): List<String> {
-        val groups = taking.groupBy({ it.from }, { it.name }).toList()
+        val groups = taking.groupBy({ it.from }, { it.short }).toList()
         val count = taking.size
         fun counted(from: String) = say(R.plurals.place_in_count, count, from)
         if (groups.size < 2) {
             val from = from(groups.firstOrNull()?.first ?: return emptyList())
             val whole = when {
-                count == 1 -> say(R.string.place_in_alone, from, names(groups[0].second))
-                count <= MOST_NAMED -> say(R.string.place_in_names, from, names(groups[0].second))
+                count == 1 -> say(R.string.place_in_alone, from, words.listed(groups[0].second))
+                count <= MOST_NAMED -> say(R.string.place_in_names, from, words.listed(groups[0].second))
                 else -> counted(from)
             }
             return listOf(whole, counted(from), from).filterIndexed { at, _ -> at != 1 || count in 2..MOST_NAMED }
         }
         val points = say(if (taking.any { it.commit }) R.plurals.place_points else R.plurals.place_bases, groups.size)
         return buildList {
-            if (count <= MOST_NAMED) add(groups.joinToString(", ") { (from, within) -> say(R.string.place_each, from(from), names(within)) })
+            if (count <= MOST_NAMED) add(groups.joinToString(", ") { (from, within) -> say(R.string.place_each, from(from), words.listed(within)) })
             if (groups.size == 2) add(counted(say(R.string.place_two_bases, short(groups[0].first, 16), BranchWords.from(short(groups[1].first, 16), turkish))))
             add(counted(points))
             add(points)
@@ -175,13 +172,13 @@ internal class StartWords(private val words: Words, locale: Locale) {
         !git -> say(R.string.place_no_git)
         lacks == null -> say(R.string.place_no_commit)
         lacks.isEmpty() -> say(R.string.place_no_commit_any)
-        else -> say(R.string.place_no_commit_in, RepositoryWords.short(lacks))
+        else -> say(R.string.place_no_commit_in, lacks)
     }
 
     /** Who is at work in a folder, or in the repositories [within] it: up to two by name, more as a number. They wait only where every one of them does. None: nobody is. */
     fun busy(there: List<Worker>, within: List<String> = emptyList()): String? {
         val waits = there.all { it.waits }
-        val place = if (within.isEmpty()) say(R.string.place_there) else words.within(within.map(RepositoryWords::short))
+        val place = if (within.isEmpty()) say(R.string.place_there) else words.within(within)
         return when {
             there.isEmpty() -> null
             there.size == 1 -> say(if (waits) R.string.place_waits else R.string.place_works, there[0].name, place)

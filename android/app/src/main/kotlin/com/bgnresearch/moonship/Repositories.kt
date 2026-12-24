@@ -39,6 +39,12 @@ internal val WorkspaceInfo.hasSeveral get() = repositories.size > 1
 internal fun WorkspaceInfo.called(id: String): String? =
     if (hasSeveral) repositories.firstOrNull { it.id == id }?.let { visibleText(it.name) } else null
 
+/** The same as a button says it. */
+internal fun WorkspaceInfo.short(id: String): String? = if (hasSeveral) repositories.firstOrNull { it.id == id }?.let(repositories::short) else null
+
+/** What a button and a row call [one] of them. */
+internal fun List<ProjectRepository>.short(one: ProjectRepository): String = RepositoryWords.short(one.name, map { it.name })
+
 /** This one where it is another than the workspace's own, in whose folder its agents begin. */
 internal fun ProjectRepository.beside(desk: ChangesDesk): ProjectRepository? = takeIf { desk.row(id)?.id != id }
 
@@ -453,7 +459,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     // Several at once.
 
-    /** What a step for several takes: those it goes through, by their ids and names. */
+    /** What a step for several takes: those it goes through, by their ids and by their names as a button says them. */
     data class Together(val push: Boolean, val ids: List<String>, val names: List<String>, val files: Int)
 
     /** The one that refused, and why. */
@@ -479,7 +485,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             if (if (push) look.ahead > 0 && look.behind == 0 else files > 0) one to files else null
         }
         if (parts.size < if (of == null) 2 else 1) return null
-        return Together(push, parts.map { it.first.id }, parts.map { it.first.name }, parts.sumOf { it.second })
+        return Together(push, parts.map { it.first.id }, parts.map { all.short(it.first) }, parts.sumOf { it.second })
     }
 
     /** What one message is written for: those it was begun for that still have something to commit. None joins them by itself. */
@@ -628,7 +634,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         val look = looks[one.id]
         val pull = look?.pull
         if (one.id == beside || look?.branch != branch || pull == null || pull.state != "open" && pull.state != "draft") null
-        else Request(one.id, pull.number.toLong(), RepositoryWords.short(one.name) + " #${pull.number}")
+        else Request(one.id, pull.number.toLong(), all.short(one) + " #${pull.number}")
     }
 
     /** How many files are changed in all of them, as their headings say it. */
@@ -654,12 +660,25 @@ internal object RepositoryWords {
     /** How many letters of a name a button has room for. */
     private const val MOST = 18
 
-    /** A name as a button says it: a long one is cut in its middle. */
-    fun short(name: String): String {
-        val letters = visibleText(name).codePoints().toArray()
-        if (letters.size <= MOST) return String(letters, 0, letters.size)
-        val end = MOST / 2 - 1
-        return String(letters, 0, MOST / 2) + "…" + String(letters, letters.size - end, end)
+    /** How many of them stand there of what sets a name apart from one that would read the same, and how many there are at least behind the cut. */
+    private const val APART = 3
+
+    /** A name as a button says it, beside the [names] of its project: a long one is cut in its middle or, where another of them would read the same, behind
+     * what sets the two apart, "customer-not…rvice" and "customer-pay…rvice". */
+    fun short(name: String, names: List<String> = emptyList()): String {
+        fun letters(of: String) = visibleText(of).codePoints().toArray()
+        val own = letters(name)
+        if (own.size <= MOST) return String(own, 0, own.size)
+        val others = names.map(::letters).filterNot { it.contentEquals(own) }
+        var head = MOST / 2
+        while (true) {
+            val tail = maxOf(MOST - 1 - head, APART)
+            fun cut(of: IntArray) = if (of.size <= head + 1 + tail) String(of, 0, of.size) else String(of, 0, head) + "…" + String(of, of.size - tail, tail)
+            val shown = cut(own)
+            val same = others.filter { cut(it) == shown }
+            if (same.isEmpty()) return shown
+            head = maxOf(head + 1, same.maxOf { other -> own.indices.takeWhile { other.getOrNull(it) == own[it] }.size } + APART)
+        }
     }
 
     /** [words] with what they are for: "Commit 3 Files in web…", "Discard 3 files in web?". What ends them stays at their end. */
@@ -668,13 +687,10 @@ internal object RepositoryWords {
         return say(R.string.repository_step, arrayOf(words.removeSuffix(end), name)) + end
     }
 
-    /** Those a step goes through: "web and server", and from three on how many they are. [title]: on a button, whose words begin in capitals. */
-    fun together(names: List<String>, title: Boolean = false): Say = when (names.size) {
-        0 -> Say.name("")
-        1 -> Say.name(short(names[0]))
-        2 -> Say.of(R.string.task_and, short(names[0]), short(names[1]))
-        else -> Say.some(if (title) R.plurals.repository_count_title else R.plurals.repository_count, names.size)
-    }
+    /** Those a step goes through, by their [names] as they are to stand there: "web and server", and from three on how many they are. [title]: on a button,
+     * whose words begin in capitals. */
+    fun together(names: List<String>, title: Boolean = false): Say = if (names.size < 3) listed(names) else
+        Say.some(if (title) R.plurals.repository_count_title else R.plurals.repository_count, names.size)
 
     /** What one waits for, and whether that holds a commit up. */
     data class Waiting(val words: Say, val held: Boolean, val conflict: Boolean = false) {
@@ -732,7 +748,7 @@ internal object RepositoryWords {
         for (head in listOf("Setting up ", "Setup of ")) {
             val rest = line.removePrefix(head).takeIf { it != line } ?: continue
             val name = names().filter { rest.startsWith(it) && rest.getOrNull(it.length) in listOf(':', ' ', null) }.maxByOrNull { it.length } ?: return line
-            return head + short(name) + rest.substring(name.length)
+            return head + short(name, names()) + rest.substring(name.length)
         }
         return line
     }

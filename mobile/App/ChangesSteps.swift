@@ -75,11 +75,12 @@ enum ChangesSteps {
         }
     }
 
-    /// The same with the name of its repository, where there are several:
-    /// "Commit 3 Files in web…". The workspace is deleted as a whole.
+    /// The same with the name of its repository as a button says it, where
+    /// there are several: "Commit 3 Files in web…". The workspace is deleted
+    /// as a whole.
     static func title(_ step: Main, _ ship: ShipStatus, taking count: Int, in repository: String?) -> String {
         let title = title(step, ship, taking: count)
-        guard let name = repository.map(RepositoryWords.short), step != .delete else { return title }
+        guard let name = repository, step != .delete else { return title }
         // A request has its repository's name before its number wherever it
         // is told of.
         if step == .view, let pull = ship.pr { return String(localized: "View #\(String(pull.number)) in \(name)") }

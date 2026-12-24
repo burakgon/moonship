@@ -57,6 +57,13 @@ import Testing
                 "checkpoint": ["name": "web", "others": [["name": "server", "files": 4, "add": 2, "del": 1]]],
             ]))
         #expect(["4 files in server", "server: 4 dosya"].contains(button(second)))
+        // Two that would read the same where their names are cut do not under
+        // an answer either.
+        let others = [["name": "customer-payments-service", "files": 4] as [String: Any]]
+        let place: [String: Any] = ["name": "customer-notifications-service", "others": others]
+        let long = try #require(ChatItem(json: ["id": "t", "kind": "turn", "files": 1, "checkpoint": place]))
+        let (one, two) = ("customer-not…rvice", "customer-pay…rvice")
+        #expect(["5 files in \(one) and \(two)", "\(one) ve \(two): 5 dosya"].contains(button(long)))
         // A project of one says its files as it did.
         let plain = try #require(ChatItem(json: ["id": "t", "kind": "turn", "files": 4, "add": 2, "del": 1]))
         #expect(["4 files", "4 dosya"].contains(button(plain)) && plain.changed.within.isEmpty)

@@ -294,6 +294,9 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** Its name, where its row has several repositories: then all that is said of it and asked says that name. */
     val name: String? get() = desk.row(id)?.called(id)
 
+    /** The same as a button says it. */
+    val short: String? get() = desk.row(id)?.short(id)
+
     /** Something is asked or told over the page, and waits for a person. */
     val asks: Boolean get() = question != null || issue != null || refused || proposing
 

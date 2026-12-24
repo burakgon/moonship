@@ -28,7 +28,7 @@ internal class ChatTurnPart(place: JSONObject?, counts: JSONObject) {
 /** What a turn changed in all repositories of its project together. */
 internal data class ChatTurnChange(
     val files: Int = 0, val added: Int = 0, val removed: Int = 0,
-    /** The names of those where it changed any, where the project has several. */
+    /** The names of those where it changed any, as a button says them, where the project has several. */
     val within: List<String> = emptyList(),
 )
 
@@ -48,11 +48,14 @@ internal val ChatItem.parts: List<ChatTurnPart> get() {
     return listOf(ChatTurnPart(first, json)) + (0 until (others?.length() ?: 0)).mapNotNull { others?.optJSONObject(it) }.map { ChatTurnPart(it, it) }
 }
 
+/** What a button and a row under this turn call the repository with this [name] beside the others. */
+internal fun ChatItem.short(name: String): String = RepositoryWords.short(name, parts.map { it.name })
+
 internal val ChatItem.changed: ChatTurnChange get() {
     val all = parts
     val changed = all.filter { (it.files ?: 0) > 0 }
     // The only one goes without its name.
-    val within = if (all.size > 1) changed.map { it.name }.filter { it.isNotEmpty() } else emptyList()
+    val within = if (all.size > 1) changed.map { it.name }.filter { it.isNotEmpty() }.map(::short) else emptyList()
     return ChatTurnChange(changed.sumOf { it.files ?: 0 }, changed.sumOf { it.added }, changed.sumOf { it.removed }, within)
 }
 

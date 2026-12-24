@@ -363,9 +363,9 @@ internal class RepositoriesFlowTest : Tour() {
         val seen = ui.runOnUiThread { checkNotNull((fleet.panel as DeleteWorkspace).preview) }
         assertEquals(listOf("web" to 3, "server" to 2), seen.repositories.map { it.name to it.uncommitted })
         assertEquals(listOf(0, 1), seen.repositories.map { it.commits })
-        val words = LossWords { id, values ->
+        val words = LossWords({ id, values ->
             if (context.resources.getResourceTypeName(id) == "plurals") context.resources.getQuantityString(id, values[0] as Int, *values) else context.getString(id, *values)
-        }
+        })
         assertTrue(told, words.goes(seen) in told && checkNotNull(words.stash(seen)) in told)
         Thread.sleep(500)
         tap("delete-confirm")

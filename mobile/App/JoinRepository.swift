@@ -119,7 +119,7 @@ struct JoinItems: View {
         } else if !more.isEmpty {
             Menu("Add Repository", systemImage: "folder.badge.plus") {
                 ForEach(more) { one in
-                    button(one, RepositoryWords.short(one.name))
+                    button(one, (more + item.repos).short(one))
                         .accessibilityIdentifier("row-add-\(one.name)")
                 }
             }

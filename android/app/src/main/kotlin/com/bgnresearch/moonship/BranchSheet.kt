@@ -188,7 +188,7 @@ private fun RepositoryTick(one: StartSeveral.One, why: String?, from: String?, f
             Box(Modifier.width(ChangesRow.words).padding(start = Measure.margin, end = 12.dp).alpha(if (free) 1f else .5f), contentAlignment = Alignment.Center) {
                 TickRound(if (one.ticked) Tick.On else Tick.Off)
             }
-            Text(RepositoryWords.short(name), Modifier.padding(vertical = 9.dp), color = if (one.ticked) ink.text else ink.muted, style = ChangesRow.name)
+            Text(one.short, Modifier.padding(vertical = 9.dp), color = if (one.ticked) ink.text else ink.muted, style = ChangesRow.name)
         }
         Box { if (why != null) NameText(why, Modifier.tagged("start-why-" + one.name).padding(end = Measure.margin, bottom = 9.dp), ink.muted, Type.second) }
         Box {

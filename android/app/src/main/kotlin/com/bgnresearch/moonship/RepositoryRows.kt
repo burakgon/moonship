@@ -83,7 +83,7 @@ private fun LazyListScope.heading(several: Repositories, one: ProjectRepository,
     // The branch on top of the page is not said once more.
     val branch = look?.branch?.takeIf { it.isNotEmpty() && it != several.looks[several.chosen]?.branch }?.let(Conflict::plain)
     RepositoryHeading(visibleText(one.name), look, gone = one.missing, there = several.isThere(one), chosen = chosen, changed = changed, open = several.isOpen(one.id),
-        branch = branch?.let(::visibleText), doing = if (chosen) null else several.doing(one.id) ?: several.book(one.id).doing) { several.press(one.id) }
+        branch = branch?.let(::visibleText), doing = if (chosen) null else several.doing(one.id) ?: several.book(one.id).doing, short = several.all.short(one)) { several.press(one.id) }
 }
 
 private fun LazyListScope.files(several: Repositories, one: ProjectRepository, look: (ChangesBook) -> ((String) -> Unit)?, open: (ChangesBook, ChangedFile) -> Unit) {
@@ -136,13 +136,14 @@ private fun FoldSign(open: Boolean) = Box(Modifier.width(ChangesRow.sign), conte
  * its pull request and its lines. A press chooses it. What has no room goes, the least of it first; its name and a conflict stay.
  *
  * [look] is what waits there; without one only the name is told. [gone]: its folder is not there any more. [there]: it can be chosen. [changed]: it has
- * something to commit, and its files stand under it. [doing] is what is done in it while another is chosen. */
+ * something to commit, and its files stand under it. [doing] is what is done in it while another is chosen. [short]: its name where the whole one has
+ * no room. */
 @Composable
 internal fun RepositoryHeading(name: String, look: RepositoryLook?, gone: Boolean, there: Boolean, chosen: Boolean, changed: Boolean, open: Boolean, branch: String?,
-    doing: Say?, press: () -> Unit) {
+    doing: Say?, short: String = RepositoryWords.short(name), press: () -> Unit) {
     val folds = (look?.files ?: 0) > 0
     val problem = if (gone) "Its folder is not there." else look?.takeIf { !it.changed }?.problem?.ifEmpty { null }
-    val heading = Heading(name, look?.files ?: 0, same = look != null && !look.changed, branch, look?.takeIf { there }?.let(RepositoryWords::waiting),
+    val heading = Heading(name, short, look?.files ?: 0, same = look != null && !look.changed, branch, look?.takeIf { there }?.let(RepositoryWords::waiting),
         look?.pull?.takeIf { there }?.let { PullNote(it.number.toLong(), it.state, it.checks, conflict = false) }, look?.added ?: 0, look?.removed ?: 0,
         counted = look?.complete == true, doing?.let { said(it) }, if (chosen) ink.text else ink.muted)
     val why = problem?.let { saidSentences(it) }
@@ -171,7 +172,7 @@ internal fun RepositoryHeading(name: String, look: RepositoryLook?, gone: Boolea
 private val NAME = Type.row.copy(fontWeight = FontWeight.SemiBold)
 
 /** What a heading has to say, for the line that says it. */
-private class Heading(val name: String, val files: Int, val same: Boolean, val branch: String?, val waiting: RepositoryWords.Waiting?, val pull: PullNote?,
+private class Heading(val name: String, val short: String, val files: Int, val same: Boolean, val branch: String?, val waiting: RepositoryWords.Waiting?, val pull: PullNote?,
     val added: Int, val removed: Int, val counted: Boolean, val doing: String?, val tint: Color) {
 
     /** How many files changed in it, or that none did; none of a merge whose files are all settled. */
@@ -214,7 +215,7 @@ private class Heading(val name: String, val files: Int, val same: Boolean, val b
     @Composable
     fun Line(modifier: Modifier) = Layout({
         Words(name, Modifier.layoutId(Part.Name), tint, NAME)
-        RepositoryWords.short(name).let { if (it != name) Words(it, Modifier.layoutId(Part.Short), tint, NAME) }
+        if (short != name) Words(short, Modifier.layoutId(Part.Short), tint, NAME)
         changes(words = true)?.let { Words(it, Modifier.layoutId(Part.Files)) }
         changes(words = false)?.let { Words(it, Modifier.layoutId(Part.Count)) }
         if (branch != null) Branch(Modifier.layoutId(Part.Branch))

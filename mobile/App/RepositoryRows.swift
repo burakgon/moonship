@@ -39,8 +39,9 @@ struct RepositorySections: View {
         let branch = look.flatMap { $0.branch.isEmpty || $0.branch == beside ? nil : Onward.plain($0.branch) }
         let doing = chosen ? nil : several.doing(in: key) ?? book(one).step?.words
         return RepositoryHeading(
-            name: ReviewSource.visible(one.name), look: look, gone: one.isMissing, there: several.isThere(one),
-            chosen: chosen, changed: changed, open: several.isOpen(key), branch: branch, doing: doing
+            name: ReviewSource.visible(one.name), short: several.all.short(one), look: look, gone: one.isMissing,
+            there: several.isThere(one), chosen: chosen, changed: changed, open: several.isOpen(key), branch: branch,
+            doing: doing
         ) {
             withAnimation(.snappy) { several.press(key) }
         }
@@ -128,6 +129,8 @@ private struct FoldSign: View {
 /// goes, the least of it first; its name and a conflict stay.
 struct RepositoryHeading: View {
     let name: String
+    /// Its name where the whole one has no room.
+    let short: String
     /// What waits there; nothing yet, and only the name is told.
     let look: RepositoryLook?
     /// Its folder is not there any more.
@@ -214,7 +217,7 @@ struct RepositoryHeading: View {
 
     private func line(_ fit: Fit) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            title(fit.short ? RepositoryWords.short(name) : name)
+            title(fit.short ? short : name)
             if let beside = beside(fit.words) {
                 Text(verbatim: beside).font(.subheadline).foregroundStyle(Ink.tertiary)
             }

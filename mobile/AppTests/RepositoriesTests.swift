@@ -14,7 +14,7 @@ import Testing
         let ship = try #require(book.ship)
         let count = book.choice.taken.count
         let main = try #require(ChangesSteps.main(ship))
-        return ChangesSteps.title(main.step, ship, taking: count, in: book.name)
+        return ChangesSteps.title(main.step, ship, taking: count, in: book.short)
     }
 
     private func either(_ english: String, _ turkish: String) -> [String] { [english, turkish] }
@@ -669,8 +669,8 @@ import Testing
         let look = try #require(several.looks[there.key("web")])
         func size(_ type: DynamicTypeSize, _ width: CGFloat, _ name: String) -> CGSize {
             let heading = RepositoryHeading(
-                name: name, look: look, gone: false, there: true, chosen: true, changed: true, open: true,
-                branch: "ms/a-branch-of-its-own", press: {})
+                name: name, short: RepositoryWords.short(name), look: look, gone: false, there: true, chosen: true,
+                changed: true, open: true, branch: "ms/a-branch-of-its-own", press: {})
             return UIHostingController(rootView: heading.dynamicTypeSize(type))
                 .sizeThatFits(in: CGSize(width: width, height: 10_000))
         }
@@ -728,6 +728,33 @@ import Testing
             ("Push Branch", "Push Branch in web", "web: Push Branch"), ("Commit…", "Commit in web…", "web: Commit…"),
             ("Discard?", "Discard in web?", "web: Discard?"),
         ] { #expect([english, turkish].contains(RepositoryWords.step(words, in: "web"))) }
+    }
+
+    /// Two whose names would read the same where they are cut are told apart
+    /// there by what sets them apart. A sentence has them whole.
+    @Test func twoLongNamesDoNotReadTheSame() async throws {
+        let (notes, payments) = ("customer-notifications-service", "customer-payments-service")
+        func shown(_ names: String...) -> [String] { names.map { RepositoryWords.short($0, among: names) } }
+        #expect(shown(notes, payments) == ["customer-not…rvice", "customer-pay…rvice"])
+        #expect(shown(payments, "customer-payouts-service") == ["customer-paymen…ice", "customer-payout…ice"])
+        // One that reads otherwise changes nothing.
+        #expect(shown(notes, "customer", "web") == ["customer-…-service", "customer", "web"])
+        let there = try await ToldRepositories("beside", row: 1, more: [notes, payments]) { all in
+            for at in all.indices { all[at].files = at < 2 ? [] : [("a.rs", false)] }
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        #expect(several.chosen == there.key(notes))
+        let one = "customer-not…rvice"
+        #expect(either("Commit 1 File in \(one)…", "\(one): 1 Dosyayı Commit Et…").contains(try button(there, several)))
+        let step = try #require(several.together(push: false))
+        #expect(step.names == [one, "customer-pay…rvice"] && step.files == 2)
+        try await commitAll("Fix", there, several)
+        let said = [
+            "Committed in customer-notifications-service and customer-payments-service.",
+            "customer-notifications-service ve customer-payments-service commit edildi.",
+        ]
+        #expect(said.contains(several.said ?? ""))
     }
 
     /// What is told of several, in the form of the app's own table.

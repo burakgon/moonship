@@ -347,6 +347,12 @@ final class Projects {
         return item.repos.first { $0.id.key == key }.map { ReviewSource.visible($0.name) }
     }
 
+    /// The same as a button says it.
+    func short(_ key: Data) -> String? {
+        guard let all = row(holding: key)?.workspace?.repos, all.count > 1 else { return nil }
+        return all.first { $0.id.key == key }.map(all.short)
+    }
+
     /// The repository with this key, of a row that names its repositories.
     func repository(_ key: Data) -> ProjectRepository? {
         row(holding: key)?.workspace?.repos.first { $0.id.key == key }

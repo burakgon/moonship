@@ -210,7 +210,8 @@ internal class StartNow(
         val there = there ?: return emptyList<Worker>() to emptyList()
         val root = source?.root ?: return emptyList<Worker>() to emptyList()
         val own = there.atWork(root)
-        val others = home?.repositories.orEmpty().filter { it.source != root }.map { it.name to there.atWork(it.source) }.filter { it.second.isNotEmpty() }
+        val all = home?.repositories.orEmpty()
+        val others = all.filter { it.source != root }.map { all.short(it) to there.atWork(it.source) }.filter { it.second.isNotEmpty() }
         return own + others.flatMap { it.second } to if (own.isEmpty()) others.map { it.first } else emptyList()
     }
     /** Someone is at work in the project's own folders. */
@@ -229,7 +230,7 @@ internal class StartNow(
         val home = home ?: return emptyList()
         val read = several?.takeIf { branches?.source == home.id }
         return home.repositories.filterNot { it.missing }.map { one ->
-            (read?.ones?.firstOrNull { it.id == one.id }?.here?.head ?: one.branch.ifEmpty { null }?.let(Head::Branch)) to one.name
+            (read?.ones?.firstOrNull { it.id == one.id }?.here?.head ?: one.branch.ifEmpty { null }?.let(Head::Branch)) to home.repositories.short(one)
         }
     }
 

@@ -67,6 +67,9 @@ class ChatTurnPartsTest {
         val second = turnOf("""{"id":"t","kind":"turn","files":0,"checkpoint":{"name":"web","others":[{"name":"server","files":4,"add":2,"del":1}]}}""")
         assertEquals("4 files in server" to "server: 4 dosya", button(second))
         assertEquals(ChatTurnChange(4, 2, 1, listOf("server")), second.changed)
+        // Two that would read the same where their names are cut do not under an answer either.
+        val long = turnOf("""{"id":"t","kind":"turn","files":1,"checkpoint":{"name":"customer-notifications-service","others":[{"name":"customer-payments-service","files":4}]}}""")
+        assertEquals("5 files in customer-not…rvice and customer-pay…rvice" to "customer-not…rvice ve customer-pay…rvice: 5 dosya", button(long))
         // A project of one says its files as it did.
         val plain = turnOf("""{"id":"t","kind":"turn","files":4,"add":2,"del":1}""")
         assertEquals("4 files" to "4 dosya", button(plain))

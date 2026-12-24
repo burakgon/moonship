@@ -29,7 +29,7 @@ class RepositoriesTest {
     private fun ToldRepositories.button(): Pair<String?, String?> {
         val book = changes(chosen)
         val ship = checkNotNull(book.ship)
-        return says(ChangesSteps.title(checkNotNull(ChangesSteps.main(ship)).step, ship, book.choice.taken.size, book.name))
+        return says(ChangesSteps.title(checkNotNull(ChangesSteps.main(ship)).step, ship, book.choice.taken.size, book.short))
     }
 
     /** Commits in the chosen one as the page's button and field do. */
@@ -618,6 +618,26 @@ class RepositoriesTest {
         assertEquals("Commit 9 Files in 3 Repositories…" to "3 Depo: 9 Dosyayı Commit Et…", says(RepositoryWords.title(three.copy(push = false))))
         assertEquals("Goes with server #8" to "server #8 ile birlikte", says(Say.of(R.string.repository_goes_with, "server #8")))
         assertEquals("5 more without changes" to "Değişiklik olmayan 5 depo daha", says(Say.some(R.plurals.repository_more, 5)))
+    }
+
+    /** Two whose names would read the same where they are cut are told apart there by what sets them apart. A sentence has them whole. */
+    @Test fun twoLongNamesDoNotReadTheSame() {
+        val (notes, payments, payouts) = listOf("customer-notifications-service", "customer-payments-service", "customer-payouts-service")
+        fun shown(vararg names: String) = names.map { RepositoryWords.short(it, names.asList()) }
+        assertEquals(listOf("customer-not…rvice", "customer-pay…rvice"), shown(notes, payments))
+        assertEquals(listOf("customer-paymen…ice", "customer-payout…ice"), shown(payments, payouts))
+        // One that reads otherwise changes nothing.
+        assertEquals(listOf("customer-…-service", "customer", "web"), shown(notes, "customer", "web"))
+        withRepositories("beside", 1, listOf(notes, payments), { all -> all.forEachIndexed { at, one -> one.files = if (at < 2) emptyList() else listOf("a.rs" to false) } }) {
+            open()
+            assertEquals(notes, chosen)
+            assertEquals("Commit 1 File in customer-not…rvice…" to "customer-not…rvice: 1 Dosyayı Commit Et…", button())
+            assertEquals("Commit 2 Files in customer-not…rvice and customer-pay…rvice…" to "customer-not…rvice ve customer-pay…rvice: 2 Dosyayı Commit Et…",
+                says(RepositoryWords.title(checkNotNull(several.together(push = false)))))
+            commitAll("Fix")
+            assertEquals("Committed in customer-notifications-service and customer-payments-service." to
+                "customer-notifications-service ve customer-payments-service commit edildi.", says(several.said))
+        }
     }
 
     /** What is said to an agent, which may have begun in another of them, names the one that is meant and its folder. */

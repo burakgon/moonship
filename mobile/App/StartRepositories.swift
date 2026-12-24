@@ -69,6 +69,8 @@ struct StartSeveral {
         /// page is of, where that has it.
         let asks: ProjectID
         let name: String
+        /// The same as a row and a sentence of the card say it.
+        let short: String
         /// The project's own, in which its agents start.
         let own: Bool
         fileprivate(set) var ticked: Bool
@@ -141,8 +143,9 @@ struct StartSeveral {
             let own = at == 0 && (project ?? source).isGit
             return One(
                 id: one.id, asks: there?.id ?? (own && source.repos.isEmpty ? source.id : one.id), name: one.name,
-                own: own, ticked: one.why.isEmpty && (own || chosen.on?.contains(one.id.word) ?? one.ticked),
-                why: one.why, usual: one.from, here: one.here, chosen: chosen.from[one.id.word], at: one.at)
+                short: RepositoryWords.short(one.name, among: told.repos.map(\.name)), own: own,
+                ticked: one.why.isEmpty && (own || chosen.on?.contains(one.id.word) ?? one.ticked), why: one.why,
+                usual: one.from, here: one.here, chosen: chosen.from[one.id.word], at: one.at)
         }
         // Somewhere it has to be.
         var ones = all
@@ -165,7 +168,7 @@ struct StartSeveral {
     }
     /// The project's own, where it is the one that keeps the others from
     /// starting.
-    var lacks: String? { ones.first { $0.own && !$0.why.isEmpty }?.name }
+    var lacks: String? { ones.first { $0.own && !$0.why.isEmpty }?.short }
 
     /// What "@" names files of in the new work: of the project's own, or of
     /// what goes along from the folder `source` where that is in no Git, and
@@ -405,7 +408,7 @@ struct RepositoryTick: View {
                         .foregroundStyle(one.ticked ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                         .opacity(why == nil ? 1 : 0.5)
                         .frame(width: ChangesRow.sign)
-                    Text(verbatim: RepositoryWords.short(name)).lineLimit(lines).truncationMode(.middle)
+                    Text(verbatim: one.short).lineLimit(lines).truncationMode(.middle)
                         .foregroundStyle(one.ticked ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
                 }
                 .padding(.leading, Measure.margin).padding(.vertical, 9)

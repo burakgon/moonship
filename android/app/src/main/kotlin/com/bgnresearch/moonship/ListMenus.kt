@@ -114,7 +114,7 @@ private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo
         item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { fleet.newBranch(host, ws) }
         val more = host.joins.offer(ws)
         fun MenuGroup.offer(words: (String) -> String) {
-            for (one in more) item(words(RepositoryWords.short(one.name)), tag = "row-add-${one.name}") { host.joins.join(ws, one) }
+            for (one in more) item(words((more + ws.repositories).short(one)), tag = "row-add-${one.name}") { host.joins.join(ws, one) }
         }
         if (more.isNotEmpty()) more(t(R.string.repository_add), G.FolderPlus, "row-add-repository",
             flat = { offer { t(R.string.repository_says, t(R.string.repository_add), it) } }) { group { offer { it } } }

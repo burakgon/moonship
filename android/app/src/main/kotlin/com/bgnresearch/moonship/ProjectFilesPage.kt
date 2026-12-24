@@ -84,8 +84,8 @@ internal class ProjectFilesPage(
     private val own get() = parts.firstOrNull { it.place === home }
     val catalog: ProjectCatalog? get() = own?.catalog
 
-    /** The names of those that are looked through together; none for the only one. */
-    val among: List<String> get() = parts.mapNotNull { it.name }
+    /** The names of those that are looked through together, as a row says them; none for the only one. */
+    val among: List<String> get() = parts.mapNotNull { it.name }.let { all -> all.map { RepositoryWords.short(it, all) } }
     var hits by mutableStateOf<ProjectHits?>(null)
         private set
     val query = TextFieldState()

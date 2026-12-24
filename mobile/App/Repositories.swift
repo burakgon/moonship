@@ -492,7 +492,7 @@ final class Repositories {
             let files = push ? 0 : takes(one.id.key, look)
             guard push ? look.ahead > 0 && look.behind == 0 : files > 0 else { continue }
             step.keys.append(one.id.key)
-            step.names.append(one.name)
+            step.names.append(all.short(one))
             step.files += files
         }
         return step.keys.count > (keys == nil ? 1 : 0) ? step : nil
@@ -663,7 +663,7 @@ final class Repositories {
             guard one.id.key != key, let look = looks[one.id.key], look.branch == branch, let pull = look.pull,
                 ["open", "draft"].contains(pull.state)
             else { return nil }
-            return Request(id: one.id.key, called: RepositoryWords.short(one.name) + " #\(pull.number)")
+            return Request(id: one.id.key, called: all.short(one) + " #\(pull.number)")
         }
     }
 
@@ -677,18 +677,40 @@ final class Repositories {
     }
 }
 
+extension [ProjectRepository] {
+    /// What a button and a row call one of them.
+    func short(_ one: ProjectRepository) -> String { RepositoryWords.short(one.name, among: map(\.name)) }
+}
+
 /// How the pages name one repository of several, and more of them together.
 enum RepositoryWords {
     /// How many letters of a name a button has room for.
     static let most = 18
+    /// How many of them stand there of what sets a name apart from one that
+    /// would read the same, and how many there are at least behind the cut.
+    private static let apart = 3
     /// So many of them a sentence about new work names; more are counted.
     static let named = 3
 
-    /// A name as a button says it: a long one is cut in its middle.
-    static func short(_ name: String) -> String {
-        let name = ReviewSource.visible(name)
-        guard name.count > most else { return name }
-        return name.prefix(most / 2) + "…" + name.suffix(most / 2 - 1)
+    /// A name as a button says it, beside the `names` of its project: a long
+    /// one is cut in its middle or, where another of them would read the same,
+    /// behind what sets the two apart, "customer-not…rvice" and
+    /// "customer-pay…rvice".
+    static func short(_ name: String, among names: [String] = []) -> String {
+        let own = Array(ReviewSource.visible(name))
+        guard own.count > most else { return String(own) }
+        let others = names.map { Array(ReviewSource.visible($0)) }.filter { $0 != own }
+        var head = most / 2
+        while true {
+            let tail = max(most - 1 - head, apart)
+            func cut(_ of: [Character]) -> String {
+                of.count <= head + 1 + tail ? String(of) : String(of.prefix(head)) + "…" + String(of.suffix(tail))
+            }
+            let shown = cut(own)
+            let alike = others.filter { cut($0) == shown }.map { zip($0, own).prefix { $0 == $1 }.count }.max()
+            guard let alike else { return shown }
+            head = max(head + 1, alike + apart)
+        }
     }
 
     /// What a row says of the setup of one of several, with a long name cut
@@ -696,11 +718,12 @@ enum RepositoryWords {
     static func ofSetup(_ line: String, names: () -> [String]) -> String {
         guard let head = ["Setting up ", "Setup of "].first(where: line.hasPrefix) else { return line }
         let rest = line.dropFirst(head.count)
-        let told = names().filter { name in
+        let all = names()
+        let told = all.filter { name in
             rest.hasPrefix(name) && [":", " ", nil].contains(rest.dropFirst(name.count).first)
         }
         guard let name = told.max(by: { $0.count < $1.count }) else { return line }
-        return head + short(name) + rest.dropFirst(name.count)
+        return head + short(name, among: all) + rest.dropFirst(name.count)
     }
 
     /// Words with what they are for: "Commit 3 Files in web…", "Discard 3
@@ -711,15 +734,13 @@ enum RepositoryWords {
         return String(localized: "repository.step %@ %@", defaultValue: "\(bare) in \(name)") + end
     }
 
-    /// Those a step goes through: "web and server", and from three on how
-    /// many they are. `title`: on a button, whose words begin in capitals.
+    /// Those a step goes through, by their names as they are to stand there:
+    /// "web and server", and from three on how many they are. `title`: on a
+    /// button, whose words begin in capitals.
     static func together(_ names: [String], title: Bool = false) -> String {
-        guard names.count > 1 else { return names.first.map(short) ?? "" }
-        guard names.count == 2 else {
-            return title
-                ? String(localized: "\(names.count) Repositories") : String(localized: "\(names.count) repositories")
-        }
-        return String(localized: "\(short(names[0])) and \(short(names[1]))")
+        guard names.count > 2 else { return listed(names) }
+        return title
+            ? String(localized: "\(names.count) Repositories") : String(localized: "\(names.count) repositories")
     }
 
     static func files(_ count: Int) -> String {

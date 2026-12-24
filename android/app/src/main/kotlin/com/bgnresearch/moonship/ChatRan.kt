@@ -179,7 +179,7 @@ internal class ChatRan private constructor(private val turn: ChatItem, private v
             told.number("began").takeIf { sign == Sign.Running }, more(told, how))
         // Of one in none of several repositories nothing is told but how it was typed; and that stands where one is not told whole.
         val at = told.optJSONObject("at")
-        val name = at?.plain("name")?.let(RepositoryWords::short) ?: return run
+        val name = at?.plain("name")?.let(turn::short) ?: return run
         return run.copy(what = at.plain("what") ?: return run, place = Run.Place(say(R.string.ran_in, name), say(R.string.ran_in_after, name)))
     }
 

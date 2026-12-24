@@ -19,7 +19,8 @@ struct ChatTurnChange: Equatable {
     var files = 0
     var added = 0
     var removed = 0
-    /// The names of those where it changed any, where the project has several.
+    /// The names of those where it changed any, as a button says them, where
+    /// the project has several.
     var within = [String]()
 }
 
@@ -58,9 +59,13 @@ extension ChatItem {
             sum.added += part.added
             sum.removed += part.removed
             // The only one goes without its name.
-            if parts.count > 1, !part.name.isEmpty { sum.within.append(part.name) }
+            if parts.count > 1, !part.name.isEmpty { sum.within.append(short(part.name)) }
         }
     }
+
+    /// What a button and a row under this turn call the repository of this
+    /// name beside the others.
+    func short(_ name: String) -> String { RepositoryWords.short(name, among: parts.map(\.name)) }
 }
 
 extension ChatFeed {
@@ -154,7 +159,7 @@ extension RepositoryWords {
     static func files(_ change: ChatTurnChange, named: Bool = true) -> String {
         let files = files(change.files)
         guard let first = change.within.first else { return files }
-        if change.within.count == 1 { return named ? step(files, in: short(first)) : files }
+        if change.within.count == 1 { return named ? step(files, in: first) : files }
         guard named, change.within.count == 2 else {
             return String(localized: "\(change.files) files in \(change.within.count) repositories")
         }

@@ -286,6 +286,8 @@ final class ChangesBook {
     private var several: Repositories? { host?.projects.repositories(holding: key) }
     /// Its name, where its row has several repositories.
     var name: String? { host?.projects.called(key) }
+    /// The same as a button says it.
+    var short: String? { host?.projects.short(key) }
     /// What a page that is about it names it by: nothing where it is alone.
     var among: Data? { name == nil ? nil : key }
     /// Something is asked or told over the page, and waits for a person.

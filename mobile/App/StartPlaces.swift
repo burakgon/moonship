@@ -138,8 +138,7 @@ enum PlaceWords {
                     localized: "Make the first commit in one of its repositories to start branches.", bundle: bundle)
             case let name?:
                 String(
-                    localized: "Make the first commit in \(RepositoryWords.short(name)) to start branches.",
-                    bundle: bundle)
+                    localized: "Make the first commit in \(name) to start branches.", bundle: bundle)
             }
         return (busy.map { $0 + "." } ?? String(localized: "Works in \(folder) itself.", bundle: bundle)) + " " + why
     }
@@ -153,7 +152,7 @@ enum PlaceWords {
         let place =
             within.isEmpty
             ? String(localized: "place.there", defaultValue: "there", bundle: bundle)
-            : RepositoryWords.within(within.map(RepositoryWords.short), bundle: bundle)
+            : RepositoryWords.within(within, bundle: bundle)
         if there.count == 1 {
             return waits
                 ? String(localized: "\(one.name) waits for you \(place)", bundle: bundle)
@@ -173,10 +172,6 @@ enum PlaceWords {
 /// The same of a project with several repositories. Where a sentence can be
 /// long it comes in several ways, from the fullest to the shortest.
 extension PlaceWords {
-    private static func names(_ all: [String], bundle: Bundle) -> String {
-        RepositoryWords.listed(all.map(RepositoryWords.short), bundle: bundle)
-    }
-
     /// The names of what is alike, in the order it first came in.
     private static func grouped<Kind: Equatable>(_ all: [(Kind, String)]) -> [(kind: Kind, names: [String])] {
         all.reduce(into: []) { groups, one in
@@ -206,7 +201,7 @@ extension PlaceWords {
                 case .commit(let name):
                     String(localized: "place.commit %@", defaultValue: "commit \(name)", bundle: bundle)
                 }
-            return each(place, names(within, bundle: bundle), bundle: bundle)
+            return each(place, RepositoryWords.listed(within, bundle: bundle), bundle: bundle)
         }
         guard !on.isEmpty else { return [folder(nil, changed: changed, bundle: bundle)] }
         return [String(localized: "On \(on.joined(separator: ", ")), \(files)", bundle: bundle), counted]
@@ -220,7 +215,7 @@ extension PlaceWords {
     /// Where a new branch starts in those that get it, as "from" is followed
     /// by it: from the fullest that can be said of it to the shortest.
     static func starts(_ taking: [StartSeveral.One], bundle: Bundle = .main) -> [String] {
-        let groups = grouped(taking.map { ($0.from, $0.name) })
+        let groups = grouped(taking.map { ($0.from, $0.short) })
         let count = taking.count
         func counted(_ from: String) -> String {
             String(localized: "\(from), in \(count) repositories", bundle: bundle)
@@ -228,7 +223,7 @@ extension PlaceWords {
         guard let first = groups.first else { return [] }
         guard groups.count > 1 else {
             let from = from(first.kind, bundle: bundle)
-            let named = names(first.names, bundle: bundle)
+            let named = RepositoryWords.listed(first.names, bundle: bundle)
             return switch count {
             case 1: [String(localized: "\(from), in \(named) alone", bundle: bundle), from]
             case ...RepositoryWords.named:
@@ -246,9 +241,11 @@ extension PlaceWords {
             : String(localized: "place.bases %lld", defaultValue: "\(groups.count) branches", bundle: bundle)
         var ways = [String]()
         if count <= RepositoryWords.named {
-            ways.append(
-                groups.map { each(from($0.kind, bundle: bundle), names($0.names, bundle: bundle), bundle: bundle) }
-                    .joined(separator: ", "))
+            let all = groups.map { group in
+                let names = RepositoryWords.listed(group.names, bundle: bundle)
+                return each(from(group.kind, bundle: bundle), names, bundle: bundle)
+            }
+            ways.append(all.joined(separator: ", "))
         }
         if groups.count == 2 {
             // In the language that has one the ending stands at the second alone.
@@ -348,7 +345,7 @@ extension StartNow {
         let read = branches?.source == home.id.key ? several : nil
         return home.repos.filter { !$0.isMissing }.map { one in
             let here = read?.ones.first { $0.id == one.id }?.here
-            return (here.map(Head.init) ?? one.branch.nilIfEmpty.map(Head.branch), one.name)
+            return (here.map(Head.init) ?? one.branch.nilIfEmpty.map(Head.branch), home.repos.short(one))
         }
     }
 
@@ -358,8 +355,9 @@ extension StartNow {
         guard let computer, let source else { return ([], []) }
         let listing = computer.listing
         let own = listing.atWork(in: source.root)
-        let others = (home?.repos ?? []).filter { !$0.source.utf8.elementsEqual(source.root.utf8) }
-            .map { (name: $0.name, who: listing.atWork(in: $0.source)) }.filter { !$0.who.isEmpty }
+        let all = home?.repos ?? []
+        let others = all.filter { !$0.source.utf8.elementsEqual(source.root.utf8) }
+            .map { (name: all.short($0), who: listing.atWork(in: $0.source)) }.filter { !$0.who.isEmpty }
         return (own + others.flatMap(\.who), own.isEmpty ? others.map(\.name) : [])
     }
     /// Someone is at work in the project's own folders.
