@@ -109,6 +109,10 @@ fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
         ("python3 tools/test-chromium.py", "tests"),
         ("bash -x ./test.sh", "tests"),
         ("./test", "tests"),
+        // The tests, a linter or all of it: nobody knows.
+        ("make check", "unknown"),
+        ("npm run check", "unknown"),
+        ("./check.sh -q", "unknown"),
         ("npm run dev", "unknown"),
         ("./scripts/run-all.sh", "unknown"),
         ("bin/tree", "unknown"),

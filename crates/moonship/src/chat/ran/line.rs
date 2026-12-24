@@ -668,6 +668,8 @@ fn by_name(name: &str, called: &str) -> Is {
             // It writes files, unless its name says that it only looks.
             "format" | "fmt" | "prettier" if !low.contains("check") => return Is { writes: Some(called.to_owned()), ..unknown() },
             "format" | "fmt" | "prettier" => Kind::Format,
+            // The tests as often as a linter, as `make check`, or all there is.
+            "check" => return unknown(),
             _ => Kind::Lint,
         },
         _ => return unknown(),
