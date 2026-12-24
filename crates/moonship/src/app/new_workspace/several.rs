@@ -487,7 +487,8 @@ impl Several {
     }
 
     /// What runs first in those that are ticked, as their setups are known.
-    pub fn setups(&self, known: &HashMap<String, Setup>) -> String {
+    /// None where none of them has one.
+    pub fn setups(&self, known: &HashMap<String, Setup>) -> Option<String> {
         let of = |on: bool| -> Vec<String> {
             let setups = self.taking().filter_map(|one| Some((one, known.get(&one.of.folder).filter(|setup| setup.on == on)?)));
             setups.map(|(one, setup)| format!("{} in {}", crate::projects::setup::short(&setup.command), one.name())).collect()
@@ -495,7 +496,7 @@ impl Several {
         let (runs, proposed) = (of(true), of(false));
         let mut says = Vec::new();
         match runs.len() {
-            0 if proposed.is_empty() => return "Nothing runs first.".into(),
+            0 if proposed.is_empty() => return None,
             0 => {}
             1 => says.push(format!("{} runs first.", runs[0])),
             2 | 3 => says.push(format!("{} run first.", names(&runs))),
@@ -507,7 +508,7 @@ impl Several {
             2 | 3 => says.push(format!("{} are proposed, not run.", names(&proposed))),
             n => says.push(format!("{n} setups are proposed, not run.")),
         }
-        says.join(" ")
+        Some(says.join(" "))
     }
 }
 
@@ -674,15 +675,15 @@ pub(super) mod tests {
         let folders: Vec<String> = each.ones.iter().map(|one| one.of.folder.clone()).collect();
         let setup = |command: &str, on: bool| Setup { command: command.into(), on, from: String::new() };
         let mut known = HashMap::new();
-        assert_eq!(each.setups(&known), "Nothing runs first.");
+        assert_eq!(each.setups(&known), None);
         known.insert(folders[0].clone(), setup("pnpm install --frozen-lockfile", true));
-        assert_eq!(each.setups(&known), "pnpm install in web runs first.");
+        assert_eq!(each.setups(&known).unwrap(), "pnpm install in web runs first.");
         known.insert(folders[1].clone(), setup("uv sync", false));
-        assert_eq!(each.setups(&known), "pnpm install in web runs first. uv sync in server is proposed, not run.");
+        assert_eq!(each.setups(&known).unwrap(), "pnpm install in web runs first. uv sync in server is proposed, not run.");
         known.insert(folders[1].clone(), setup("uv sync", true));
-        assert_eq!(each.setups(&known), "pnpm install in web and uv sync in server run first.");
+        assert_eq!(each.setups(&known).unwrap(), "pnpm install in web and uv sync in server run first.");
         each.turn(1);
-        assert_eq!(each.setups(&known), "pnpm install in web runs first.");
+        assert_eq!(each.setups(&known).unwrap(), "pnpm install in web runs first.");
     }
 
     #[test]

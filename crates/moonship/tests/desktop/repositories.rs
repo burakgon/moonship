@@ -774,7 +774,7 @@ fn a_new_branch_is_made_in_every_repository_that_is_ticked() {
     until(|| starting::half(app, "branch") == "New Branch | From main, in web and server");
     starting::options(app);
     until(|| details(app).len() >= 5);
-    assert_eq!(details(app), ["new-tick 0 on fixed web", "new-from-of 0 from main", "new-tick 1 on server", "new-from-of 1 from main", "new-setup Nothing runs first."]);
+    assert_eq!(details(app), ["new-tick 0 on fixed web", "new-from-of 0 from main", "new-tick 1 on server", "new-from-of 1 from main", "new-setup Nothing runs first ·"]);
     // The project's own stays; the other goes and comes back.
     app.click("new-tick 0");
     app.click("new-tick 1");

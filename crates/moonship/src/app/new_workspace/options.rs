@@ -645,7 +645,7 @@ impl NewWorkspace {
             let r = row(&mut opts, "Setup");
             let (says, link) = self.setup_says();
             let link_w = px(Style::Title.wide(&link)) + 2;
-            if self.several.is_some() {
+            if let Some(says) = self.setups_say() {
                 // What runs in each takes as many lines as it needs, the
                 // link one of its own.
                 let lines = super::card::wrapped(Style::Quiet, &says, r.width, scale);
@@ -668,14 +668,17 @@ impl NewWorkspace {
         (opts, height)
     }
 
+    /// What is said of the setups of several repositories, where one of them
+    /// has any.
+    fn setups_say(&self) -> Option<String> {
+        self.several.as_ref()?.setups(&self.known_setups)
+    }
+
     /// What the setup's line says, and its link.
     fn setup_says(&self) -> (String, String) {
         let project = self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
         let link = format!("Edit in {project}’s Settings…");
-        if let Some(several) = &self.several {
-            return (several.setups(&self.known_setups), link);
-        }
-        let says = match &self.setup {
+        let says = match self.setup.as_ref().filter(|_| self.several.is_none()) {
             Some(setup) if setup.on => format!("{} runs first ·", crate::projects::setup::short(&setup.command)),
             Some(setup) => format!("{} is proposed, not run ·", crate::projects::setup::short(&setup.command)),
             None => "Nothing runs first ·".into(),
