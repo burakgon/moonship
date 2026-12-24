@@ -1138,7 +1138,7 @@ fn as_a_terminal(run: &mut std::process::Command, folder: &str, ports: Option<u1
     let mut env = own.clone();
     super::ports::take_out(&mut env);
     super::variables::take_out(&mut env);
-    super::variables::give(&mut env, folder, &[]);
+    super::variables::give(&mut env, folder, None, &[]);
     if let Some(first) = ports {
         super::ports::tell(&mut env, first);
     }

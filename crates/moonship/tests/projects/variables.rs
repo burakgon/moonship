@@ -66,6 +66,40 @@ fn a_projects_settings_tell_whose_commands_go_without_its_variables_in_a_termina
 }
 
 /// An action that no Terminal runs, asked for from another project's.
+/// What a program finds as `API_URL` that one in `from` opens after a `cd` to
+/// `to`.
+fn told_after_cd(host: &Host, from: &std::path::Path, to: &std::path::Path) -> String {
+    let out = host.0.join("told");
+    let script = format!("cd '{}' && exec \"$MOONSHIP_EXE\" open -- tells '{}'", to.display(), out.display());
+    let opened = host.command(&["open", "--", "/bin/sh", "-c", &script]).current_dir(from).output().unwrap();
+    assert!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
+    until(|| out.exists());
+    let said = std::fs::read_to_string(&out).unwrap();
+    std::fs::remove_file(&out).unwrap();
+    said.split(' ').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_program_has_the_variables_of_the_project_its_folder_is_in_wherever_it_is_opened_from() {
+    let host = Host::new();
+    let (app, engine) = (host.0.join("app"), host.0.join("app/engine"));
+    for (folder, value) in [(&app, "API_URL=of-app"), (&engine, "API_URL=of-engine")] {
+        std::fs::create_dir_all(folder).unwrap();
+        git(folder, &["init", "--quiet", "-b", "main"]);
+        git(folder, &["commit", "--quiet", "--allow-empty", "-m", "Initial"]);
+        project(&host, folder, &[value]);
+    }
+    host.install("bin/tells", TELLS);
+    // A project inside another one that nobody put together, and a shell of
+    // the home folder that a person took to their project.
+    for (from, to, value) in [(&app, &app, "of-app"), (&app, &engine, "of-engine"), (&engine, &engine, "of-engine"), (&host.0, &app, "of-app"), (&host.0, &engine, "of-engine")] {
+        assert_eq!(told_after_cd(&host, from, to), value, "{} from {}", to.display(), from.display());
+    }
+    // Once a person put it in, it has those of the project it is opened from.
+    host.ok(&["projects", "repositories", app.to_str().unwrap(), "add", engine.to_str().unwrap()]);
+    assert_eq!([told_after_cd(&host, &app, &engine), told_after_cd(&host, &engine, &engine)], ["of-app", "of-engine"]);
+}
+
 #[test]
 fn an_action_before_a_workspace_is_deleted_has_its_own_projects_variables_and_no_others() {
     let host = Host::new();

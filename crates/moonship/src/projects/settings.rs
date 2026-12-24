@@ -739,6 +739,11 @@ pub fn variables_for(folder: &str) -> Vec<(String, String)> {
     root_of(folder, &store).and_then(|root| store.projects.get(&root).map(|p| p.variables.clone())).unwrap_or_default()
 }
 
+/// The same of the project at `root`, without a look at any folder.
+pub fn variables_of(root: &str) -> Vec<(String, String)> {
+    load().projects.get(root).map(|project| project.variables.clone()).unwrap_or_default()
+}
+
 /// Whether a project has variables at all. Where none has, no folder is looked
 /// at for them: one on a drive that does not answer holds up whoever looks.
 pub fn has_variables() -> bool {

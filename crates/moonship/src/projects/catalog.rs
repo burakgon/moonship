@@ -1004,14 +1004,12 @@ impl Catalog {
         self.repositories.kept().perhaps_several(folder)
     }
 
-    /// The project of workspace `id`, for what starts in `folder`: that is
-    /// where its agents start, in its place, or in one of its repositories,
-    /// also one that stands elsewhere.
-    pub fn project_for(&self, id: &str, folder: &str) -> Option<String> {
+    /// The project of workspace `id`, for what starts from it in `folder`,
+    /// where the folder does not say it itself: in the place of its work, or
+    /// in another repository of its project, also one that stands elsewhere.
+    pub fn project_for(&self, id: &str, folder: &str) -> Option<&str> {
         let w = self.data.workspaces.iter().find(|w| w.id == id)?;
-        let of = self.repositories.kept().row(id, &w.folder);
-        let within = |at: &str| !at.is_empty() && Path::new(folder).starts_with(at);
-        (within(&of.start) || within(&of.place) || of.repositories.iter().any(|one| within(&one.folder))).then_some(of.root)
+        self.repositories.kept().project_from(id, &w.folder, folder)
     }
 
     /// A project's folder moved: it stands where it stood, in its group,

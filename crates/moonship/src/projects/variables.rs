@@ -20,10 +20,11 @@ fn listed(names: &str) -> impl Iterator<Item = &str> {
     names.split(',').filter(|name| !name.is_empty())
 }
 
-/// Gives what starts in `folder` the variables of the project it is in, and
-/// then its `profile`'s: what an agent was set up with wins.
-pub(crate) fn give(env: &mut Vec<(String, String)>, folder: &str, profile: &[(String, String)]) {
-    let project = settings::variables_for(folder);
+/// Gives what starts in `folder` the variables of the project it is in, or of
+/// `project` where whoever starts it knows better, and then its `profile`'s:
+/// what an agent was set up with wins.
+pub(crate) fn give(env: &mut Vec<(String, String)>, folder: &str, project: Option<&str>, profile: &[(String, String)]) {
+    let project = project.map_or_else(|| settings::variables_for(folder), settings::variables_of);
     let names: Vec<&str> = project.iter().map(|(name, _)| name.as_str()).filter(|name| !profile.iter().any(|(theirs, _)| theirs == name)).collect();
     let list = (!names.is_empty()).then(|| (GIVEN.to_owned(), names.join(",")));
     for (name, value) in project.iter().chain(profile).cloned().chain(list) {

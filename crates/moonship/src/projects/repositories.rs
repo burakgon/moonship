@@ -222,6 +222,19 @@ impl Kept {
         self.work_at(folder).map(|work| work.root.clone())
     }
 
+    /// The project that what starts in `folder` from the row `id` in `own`
+    /// is of, where the folder does not say so itself: it is in the place of
+    /// the row's work, or in a repository the row's project has beside its
+    /// own. By what is kept alone, as the Core asks it.
+    pub fn project_from(&self, id: &str, own: &str, folder: &str) -> Option<&str> {
+        if let Some(work) = self.work(id, own) {
+            let within = holds(&work.place, folder) || work.parts.iter().any(|part| holds(&part.folder, folder));
+            return within.then_some(&work.root);
+        }
+        let project = self.projects.iter().find(|project| project.root == own)?;
+        project.listed.iter().any(|listed| !listed.has(TAKEN_OUT) && holds(&listed.folder, folder)).then_some(&project.root)
+    }
+
     /// The project row `id` in `folder` is of, as the list tells it.
     pub fn project_of(&self, id: &str, folder: &str) -> String {
         match self.work(id, folder) {
@@ -798,6 +811,25 @@ pub(super) mod tests {
         let mut out = kept;
         out.projects[0].listed.iter_mut().for_each(|listed| listed.flags |= TAKEN_OUT);
         assert!(!out.perhaps_several("/dev/web") && !out.perhaps_several("/dev/server") && !Kept::default().perhaps_several("/dev/web"));
+    }
+
+    #[test]
+    fn what_starts_from_a_row_is_of_its_project_only_where_its_repositories_are() {
+        let kept = full();
+        let from = |row: u8, own: &str, folder: &str| kept.project_from(&id(row), own, folder).map(str::to_owned);
+        // From a project's own folder: in another repository it has, and
+        // nowhere else, for its own folder says for itself.
+        assert_eq!(from(3, "/dev/web", "/dev/server/src").as_deref(), Some("/dev/web"));
+        assert_eq!(from(3, "/dev/acme", "/dev/acme/web").as_deref(), Some("/dev/acme"));
+        for (own, folder) in [("/dev/web", "/dev/web/engine"), ("/dev/web", "/dev"), ("/dev/acme", "/dev/acme/api"), ("/dev", "/dev/web"), ("/dev/server", "/dev/server")] {
+            assert_eq!(from(3, own, folder), None, "{own} {folder}");
+        }
+        // From a work, everywhere in it.
+        for folder in ["/w/web/fix", "/w/web/fix/web", "/w/web/fix/server/src"] {
+            assert_eq!(from(1, "/w/web/fix/web", folder).as_deref(), Some("/dev/web"), "{folder}");
+        }
+        assert_eq!(from(2, "/w/acme/fix", "/w/acme/fix/notes").as_deref(), Some("/dev/acme"));
+        assert_eq!(from(1, "/w/web/fix/web", "/dev/server"), None);
     }
 
     #[test]
