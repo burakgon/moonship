@@ -708,8 +708,11 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
                     match item.check {
                         Some(ticked) => laid.decos.push(Deco::Check { x: x + 2., y: top + 3., ticked }),
                         None => {
-                            let text = if *ordered { number(k) } else { "•".into() };
-                            laid.decos.push(Deco::Word { x, y: top, width: mark - 7., height: 22., text, style: Style::Body, ink: Ink::Secondary, align: if *ordered { Align::End } else { Align::Center } });
+                            // A number has room to spare on its left: in
+                            // whole pixels its own can come out narrower
+                            // than it is.
+                            let (text, spare, align) = if *ordered { (number(k), 2., Align::End) } else { ("•".into(), 0., Align::Center) };
+                            laid.decos.push(Deco::Word { x: x - spare, y: top, width: mark - 7. + spare, height: 22., text, style: Style::Body, ink: Ink::Secondary, align });
                         }
                     }
                     let before = laid.lines.len();
@@ -1242,7 +1245,10 @@ mod tests {
             for deco in &laid.decos {
                 let Deco::Word { width, text, .. } = deco else { panic!("only numbers") };
                 let needs = wide(Style::Body, text);
-                assert!(needs <= *width, "{text} needs {needs} of {width}");
+                // At every size of the text, in whole pixels.
+                for scale in (11..=20).flat_map(|points| [1., 1.25, 2.].map(|window| window * Size::of(points).by())) {
+                    assert!(needs * scale <= (width * scale).round(), "{text} needs {needs} of {width} at {scale}");
+                }
             }
             let words: Vec<_> = laid.lines.iter().map(|line| line.x).collect();
             assert!(words.len() == items && words.iter().all(|x| *x == words[0]), "{words:?}");
