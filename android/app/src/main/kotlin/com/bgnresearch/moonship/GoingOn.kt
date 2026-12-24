@@ -30,10 +30,10 @@ internal enum class Hindrance {
 }
 
 /** Of what a [chat] tells the first that keeps it from going on, at [now] by its computer's clock in ms. [noted] says of an action whether a
- * note in the conversation offers it. One that goes on in a Terminal says there that its plan ran out. */
+ * note in the conversation offers it. One that goes on in a Terminal says there that its plan ran out, but not that it is to go on at the reset. */
 internal fun hindranceOf(chat: ChatState, follows: Boolean, now: Long, noted: (String) -> Boolean): Hindrance? = when {
     chat.signin && !noted("signin") -> Hindrance.SignIn
-    chat.planStop != null && !chat.working && !follows -> Hindrance.Plan
+    chat.planStop?.takeIf { !follows || it.case == PlanStop.Case.GoesOn } != null && !chat.working -> Hindrance.Plan
     "move" !in chat.can && chat.planStop == null && (chat.limitUntil ?: 0) > now && !noted("continue-at-reset") -> Hindrance.Limit
     else -> null
 }

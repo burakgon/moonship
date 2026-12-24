@@ -1993,6 +1993,12 @@ impl Driver for Joined {
         }
     }
 
+    fn stays(&mut self, ordered: bool) {
+        if let Holder::Terminal { watch, .. } = &mut self.holder {
+            watch.stays(ordered);
+        }
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.socket.iter().map(Socket::fd).collect()
     }

@@ -320,3 +320,17 @@ fn a_turn_in_a_terminal_says_the_access_it_began_with_and_a_step_when_it_ended()
     hears(&mut j, "item/completed", &format!(r#"{{"threadId":"root","turnId":"T5","item":{run},"completedAtMs":1790000000000}}"#));
     assert_eq!(told(&mut j, "step").expect("a step").num(crate::chat::ran::ENDED), Some(1_790_000_000_000.0));
 }
+
+/// Its plan stopped it, and a person had it go on at the reset: its chat is
+/// there then, though nobody looks.
+#[test]
+fn it_stays_with_nobody_there_while_it_is_to_go_on_later() {
+    let mut j = joined();
+    let later = Instant::now() + std::time::Duration::from_secs(120);
+    j.stays(true);
+    j.tick(later);
+    assert!(!j.over());
+    j.stays(false);
+    j.tick(later);
+    assert!(j.over());
+}

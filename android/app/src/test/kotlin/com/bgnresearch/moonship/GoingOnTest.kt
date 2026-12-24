@@ -39,6 +39,8 @@ class GoingOnTest {
         assertEquals(Hindrance.Plan, hindrance(used, "move"))
         assertNull("it works again", hindrance(used, "move", phase = "working"))
         assertNull("its Terminal says so", hindrance(used, "move", follows = true))
+        val goes = JSONObject().put("planStop", JSONObject(used.getJSONObject("planStop").toString()).put("case", "goes-on"))
+        assertEquals("that it goes on at the reset its Terminal does not say", Hindrance.Plan, hindrance(goes, "move", follows = true))
         // An agent that is signed out does not go on at all, unless its own note says that already.
         val out = JSONObject(used.toString()).put("signin", true)
         assertEquals(Hindrance.SignIn, hindrance(out, "move"))

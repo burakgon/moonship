@@ -442,6 +442,13 @@ impl Driver for Asleep {
         }
     }
 
+    fn stays(&mut self, ordered: bool) {
+        self.watch.stays(ordered);
+        if let Some(inner) = &mut self.inner {
+            inner.stays(ordered);
+        }
+    }
+
     fn holds(&mut self, held: bool) {
         if std::mem::replace(&mut self.holds, held) != held && self.phase == Phase::Asleep {
             self.tell("");
@@ -696,7 +703,7 @@ mod tests {
     use super::super::watch::CLOSED;
     use super::*;
     use crate::asleep::{CONVERSATION_GONE, TALK_ASLEEP};
-    use crate::chat::talk::{FAILED, PAUSED, Talk, Who};
+    use crate::chat::talk::{FAILED, PAUSED, Talk, Who, reset_came};
     use crate::wire::{Reply, Request};
     use std::cell::RefCell;
     use std::os::unix::net::UnixStream;
@@ -861,6 +868,7 @@ mod tests {
         }
 
         fn settle(&mut self) {
+            self.talk.go_on_if_due(&mut self.driver);
             self.talk.send_next(&mut self.driver);
             for event in self.driver.events() {
                 self.talk.apply(event, &mut self.driver);
@@ -1182,6 +1190,45 @@ mod tests {
         assert_eq!((chat.queue(), chat.room.borrow().woken), (held(&["Third", "Second"]), 1));
         chat.wakes();
         assert_eq!((chat.room.borrow().given.len(), chat.queue()), (2, held(&["Second"])));
+    }
+
+    /// That it goes on at its plan's reset was ordered beforehand: it does,
+    /// once, though the agent sleeps and nobody looks. Until then the chat
+    /// says so, and it can be taken back.
+    #[test]
+    fn the_reset_of_its_plan_wakes_an_agent_that_is_to_go_on_then() {
+        let limit = |until: f64| J::obj().with("until", until).with("span", 18_000_000.0).with("name", "5-hour limit");
+        let asleep = || {
+            let limit = limit(crate::chat::js::now_ms() + 3_600_000.0);
+            let turn = J::obj().with("id", "t1").with("kind", "turn").with("began", 1.0);
+            let mut chat = Chat::awake(vec![Event::Session(SESSION.into()), Event::State(state().with("phase", "working").with("limit", limit)), Event::Set(turn)]);
+            chat.room.borrow_mut().tells = vec![Event::State(J::obj().with("usedUp", true)), Event::Ended("failed"), Event::State(state())];
+            chat.turn();
+            let armed = chat.asks("go-on", J::obj().with("at", "reset"));
+            assert!(armed.flag("ok"), "{armed:?}");
+            chat.sleeps();
+            chat.driver.clients(0);
+            chat.turns(Duration::from_secs(600));
+            assert!(!chat.driver.over() && chat.room.borrow().woken == 0);
+            let state = chat.talk.state();
+            assert!(state.get("goOn").is_some() && state.get("planStop").is_some(), "{state:?}");
+            chat
+        };
+        let mut chat = asleep();
+        reset_came(&mut chat.talk);
+        // Its limit is told with the rest again as it wakes: that same reset.
+        let came = chat.talk.state().get("usedUp").and_then(|used| used.num("until")).unwrap();
+        chat.driver.state.set("limit", limit(came));
+        chat.turns(Duration::from_secs(5));
+        assert_eq!((chat.room.borrow().woken, chat.note()), (1, note("waking", "Waking Claude Code…", &[])));
+        chat.wakes();
+        chat.turn();
+        chat.turn();
+        assert_eq!((chat.room.borrow().given.as_slice(), chat.room.borrow().woken), (["continue".to_owned()].as_slice(), 1));
+        let mut chat = asleep();
+        assert!(chat.asks("go-on", J::obj().with("at", "off")).flag("ok"));
+        chat.turns(Duration::from_secs(5));
+        assert!(chat.talk.state().get("goOn").is_none() && chat.driver.over() && chat.room.borrow().woken == 0);
     }
 
     #[test]

@@ -159,6 +159,53 @@ internal class SleepingChatTest {
         seen("queue-send-all")
     }
 
+    /** What is held wakes nothing: Resume and Send Now do. That it goes on at its plan's reset stands over the field, and is taken back there. */
+    @Test fun whatIsHeldThereWaitsForAPressAndWhatWasOrderedForLaterStandsOverTheField() {
+        val settings = Preferences(ui.activity)
+        val reset = System.currentTimeMillis() + 3_600_000
+        val held = options(HELD).put("held", "Paused since you stopped it.").put("queue", JSONArray(listOf("u2"))).put("can", JSONArray(listOf("queue", "steer", "move", "images")))
+        ui.runOnUiThread {
+            chat = ToldChat(ui.activity, "queue", "steer", "move", "images", follows = true).apply {
+                host.sessions[session.id] = session
+                session.talk.choose(true)
+                tells(JSONObject().put("id", "u1").put("kind", "user").put("at", 1).put("text", "Fix the login").put("state", "sent"), turn("t1").put("at", 2).put("end", "stopped"), words("x1", "All 14 tests pass."),
+                    note("asleep", HELD, "plain", "wake" to "Wake"), JSONObject().put("id", "u2").put("kind", "user").put("at", 10).put("text", "And say why").put("state", "waiting"), more = held)
+            }
+        }
+        ui.setContent {
+            MoonTheme(settings) {
+                InWindow(411.dp, 891.dp) {
+                    Column {
+                        Box(Modifier.height(330.dp)) { chat.Rows() }
+                        chat.Waits()
+                        chat.Page(over = 0.dp, under = 24.dp)
+                    }
+                }
+            }
+        }
+        seen("chat-go")
+        seen("note-asleep")
+        picture("asleep-held")
+        ui.onNodeWithTag("waiting-now-u2").performClick()
+        ui.waitUntil(5_000) { chat.heard("now").isNotEmpty() }
+        assertEquals("u2", chat.heard("now").single().getString("id"))
+        ui.onNodeWithTag("chat-go").performClick()
+        ui.waitUntil(5_000) { chat.heard("go").isNotEmpty() }
+
+        val stop = JSONObject().put("case", "goes-on").put("until", reset).put("limit", "5-hour limit")
+        main { chat.tells(more = options(ASLEEP).put("planStop", stop).put("goOn", JSONObject().put("at", reset))) }
+        seen(GoingWay.Off.tag)
+        picture("asleep-goes-on")
+        ui.onNodeWithTag(GoingWay.Off.tag).performClick()
+        ui.waitUntil(5_000) { chat.heard("go-on").isNotEmpty() }
+        assertEquals("off", chat.heard("go-on").single().getString("at"))
+        assertTrue("nothing woke it", chat.heard("act").isEmpty())
+        // That its plan is used up its Terminal says itself.
+        main { chat.tells(more = options(ASLEEP).put("planStop", JSONObject(stop.toString()).put("case", "used-up"))) }
+        gone(GoingWay.Off.tag)
+        gone("going-on")
+    }
+
     private fun picture(name: String) {
         ui.waitForIdle()
         val image = ui.picture()
@@ -167,5 +214,6 @@ internal class SleepingChatTest {
 
     private companion object {
         const val ASLEEP = "Asleep. Your next message wakes it."
+        const val HELD = "Asleep. A new message wakes it."
     }
 }

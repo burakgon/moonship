@@ -412,6 +412,10 @@ pub trait Driver {
     /// Whether messages wait there that something else holds, as a turn that
     /// was stopped does: they wake no agent that sleeps.
     fn holds(&mut self, _held: bool) {}
+    /// Whether the conversation is to go on by itself at its plan's reset:
+    /// what follows it in a Terminal does not end before that for want of
+    /// somebody who looks.
+    fn stays(&mut self, _ordered: bool) {}
     /// Whether the agent began with other MCP servers than the person's list
     /// gives it now, and takes them only as it begins: it rests before the
     /// next message then, where nothing runs, and begins with these.

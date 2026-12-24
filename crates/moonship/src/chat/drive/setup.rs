@@ -310,6 +310,10 @@ impl Driver for Setup {
         self.inner.holds(held);
     }
 
+    fn stays(&mut self, ordered: bool) {
+        self.inner.stays(ordered);
+    }
+
     fn outdated(&mut self) -> bool {
         self.inner.outdated()
     }

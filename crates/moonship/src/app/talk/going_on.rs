@@ -105,10 +105,11 @@ impl Talk {
     }
 
     /// Whether the notice stands over the field: its plan stopped it, or is
-    /// used up, and nothing runs or asks.
+    /// used up, and nothing runs or asks. A Terminal says so itself, but not
+    /// that the conversation is to go on at the reset.
     pub(super) fn going_shown(&self) -> bool {
         let quiet = self.conv.running().is_none() && !matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting");
-        quiet && !self.followed && (self.limit().is_some() || self.going_at().is_some() || self.used_up_read().is_some())
+        quiet && (self.going_at().is_some() || !self.followed && (self.limit().is_some() || self.used_up_read().is_some()))
     }
 
     /// What it says, the same said shorter for a narrow column, and its

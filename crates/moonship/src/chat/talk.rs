@@ -18,6 +18,8 @@ pub use ran::width;
 #[cfg(test)]
 pub(crate) use back::copied;
 mod going_on;
+#[cfg(test)]
+pub use going_on::reset_came;
 mod ran;
 mod there;
 pub use there::STAYED;
@@ -1252,6 +1254,7 @@ impl Talk {
     /// Asked once all that the agent told is taken in: what waited for one
     /// that did not wake is not sent then, and waits no more.
     pub fn rouse(&self, driver: &mut dyn Driver) {
+        driver.stays(self.goes_on_later());
         driver.holds(self.held.is_some() && !self.queue().is_empty());
         if driver.asleep() && self.unheld().next().is_some() {
             driver.waiting();

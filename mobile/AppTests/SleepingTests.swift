@@ -471,6 +471,29 @@ import Testing
         #expect(talk.asked("option").map { $0["value"] as? String } == ["edits"])
     }
 
+    /// That it goes on at its plan's reset stands over the field while it
+    /// sleeps, and is taken back there. That its plan is used up its Terminal
+    /// says itself.
+    @Test func thatASleeperGoesOnLaterIsSaidAndTakenBack() async throws {
+        let talk = try await ScriptedChat(follows: true)
+        defer { talk.end() }
+        talk.host.showTalk(5, as: .chat)
+        talk.begin(with: Self.said + [Self.note("asleep", Self.asleep, "plain", ["wake": "Wake"])])
+        try await talk.appear()
+        let reset = (Date.now.timeIntervalSince1970 + 3_600) * 1_000
+        func told(_ now: String) -> [String: Any] {
+            ["planStop": ["case": now, "until": reset, "limit": "5-hour limit"], "usedUp": ["until": reset]]
+        }
+        talk.plan(told("used-up"))
+        try await talk.until { talk.feed.state?["usedUp"] != nil }
+        #expect(!talk.shows("chat-going-now"))
+        talk.plan(told("goes-on").merging(["goOn": ["at": reset]]) { $1 })
+        try await talk.until { talk.shows("chat-going-off") }
+        try await talk.press("chat-going-off")
+        try await talk.until { talk.asked("go-on").last?["at"] as? String == "off" }
+        #expect(talk.computer.asked("wake").isEmpty)
+    }
+
     /// One line at the end says how it stands, with the moon its row has in
     /// the list. Its button wakes it, and only the one that says so shows its
     /// Terminal.

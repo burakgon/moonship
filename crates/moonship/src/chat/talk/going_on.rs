@@ -415,6 +415,11 @@ impl Talk {
         Some(Instant::now() + Duration::from_millis((at - now).max(0.0) as u64))
     }
 
+    /// Whether it is to go on by itself at the reset.
+    pub(super) fn goes_on_later(&self) -> bool {
+        self.going.armed.is_some()
+    }
+
     /// Sends "continue" once its time came, while its plan's stop is still
     /// the last thing that happened; else takes it off. While its agent
     /// cannot take a message yet, it waits as a message does, and asks
@@ -486,6 +491,22 @@ impl Talk {
         let limit = crate::plan_stop::called(stopped.name.as_deref(), stopped.span);
         let stop = crate::plan_stop::PlanStop::made(state.get("usedUp"), going_at, limit);
         state.set("planStop", stop.json());
+    }
+}
+
+/// The clock past the reset: every time kept moves back by as much, as if that
+/// much time had gone by.
+#[cfg(test)]
+pub fn reset_came(talk: &mut Talk) {
+    let Some(until) = talk.going.stopped.as_ref().and_then(|stopped| stopped.until) else { return };
+    let back = until + AFTER + 1.0 - js::now_ms();
+    if let Some(stopped) = talk.going.stopped.as_mut() {
+        stopped.at -= back;
+        stopped.until = Some(until - back);
+    }
+    if let Some(armed) = talk.going.armed.as_mut() {
+        armed.at -= back;
+        armed.since -= back;
     }
 }
 
@@ -574,21 +595,6 @@ mod tests {
     /// A reset a minute from now.
     fn later() -> f64 {
         js::now_ms() + 60_000.0
-    }
-
-    /// The clock past the reset: every time kept moves back by as much, as
-    /// if that much time had gone by.
-    fn reset_came(talk: &mut Talk) {
-        let Some(until) = talk.going.stopped.as_ref().and_then(|stopped| stopped.until) else { return };
-        let back = until + AFTER + 1.0 - js::now_ms();
-        if let Some(stopped) = talk.going.stopped.as_mut() {
-            stopped.at -= back;
-            stopped.until = Some(until - back);
-        }
-        if let Some(armed) = talk.going.armed.as_mut() {
-            armed.at -= back;
-            armed.since -= back;
-        }
     }
 
     fn person() -> Who {

@@ -1007,11 +1007,10 @@ struct ChatBlocked: View {
         func noted(_ action: String) -> Bool {
             feed.items.contains { $0.kind == "note" && $0["action"]?["id"]?.string == action }
         }
-        // Its plan stopped it, and nothing runs or asks.
-        let quiet =
-            !["working", "asking", "compacting", "stopping", "starting"].contains(feed.state?.phase ?? "")
-            && !terminal.followed
-        let usedUp = feed.state?["usedUp"].flatMap { $0.object == nil ? nil : $0 }
+        // Its plan stopped it, and nothing runs or asks. A Terminal says so
+        // itself, but not that the conversation is to go on at the reset.
+        let quiet = !["working", "asking", "compacting", "stopping", "starting"].contains(feed.state?.phase ?? "")
+        let usedUp = terminal.followed ? nil : feed.state?["usedUp"].flatMap { $0.object == nil ? nil : $0 }
         let limit = feed.state?["limit"].flatMap { $0 == .null ? nil : $0 }
         if feed.state?["signin"]?.bool == true, !noted("signin") { return .signIn }
         if quiet, usedUp != nil || feed.state?.goOn != nil { return .going }

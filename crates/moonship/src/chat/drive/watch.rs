@@ -154,6 +154,9 @@ pub struct Watch {
     next: Instant,
     pause: Duration,
     clients: usize,
+    /// Something is ordered there for later: it does not end for want of a
+    /// client.
+    stays: bool,
     alone: Option<Instant>,
     /// Since when the Core could not be reached, every time it was asked.
     away: Option<Instant>,
@@ -200,7 +203,7 @@ impl Watch {
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, shut: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
+        Watch { terminal, core, shut: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false, stays: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -469,9 +472,15 @@ impl Watch {
         self.next = at;
     }
 
-    /// Whether the last client has been gone for long enough.
+    /// Whether something is ordered there for later.
+    pub fn stays(&mut self, ordered: bool) {
+        self.stays = ordered;
+    }
+
+    /// Whether the last client has been gone for long enough, with nothing
+    /// ordered for later.
     pub fn left(&self, now: Instant) -> bool {
-        self.alone.is_some_and(|since| now >= since + self.alone_for)
+        !self.stays && self.alone.is_some_and(|since| now >= since + self.alone_for)
     }
 
     /// When the follower looks again, always after its last turn: at the
