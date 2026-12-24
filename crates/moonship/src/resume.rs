@@ -175,8 +175,9 @@ pub fn with_more(argv: &[String]) -> bool {
 
 /// The `words` a Pi was started with, if each only takes something from it: its
 /// tools, or what it reads of its own accord. The servers of the person's list,
-/// which Moonship adds as an extension of its own, are none of them: it adds
-/// them at each start, as the list is then.
+/// which Moonship adds as an extension of its own, are none of them, and
+/// neither are our words of a project's repositories: it adds them at each
+/// start, as they are then.
 fn narrowing<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
     let mut all = Vec::new();
     let mut words = words.iter().copied();
@@ -185,6 +186,7 @@ fn narrowing<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
             "--no-tools" | "-nt" | "--no-builtin-tools" | "-nbt" | "--no-extensions" | "-ne" | "--no-mcp" | "--no-skills" | "-ns" | "--no-prompt-templates" | "-np" | "--no-themes" | "--no-context-files" | "-nc" | "--no-approve" | "-na" => all.push(word),
             "--tools" | "-t" | "--exclude-tools" | "-xt" => all.extend([word, words.next().filter(|names| !names.starts_with('-'))?]),
             "--extension" | "-e" if words.next().is_some_and(crate::mcp_list::given::is_pis) => {}
+            "--append-system-prompt" if words.next().is_some_and(crate::agents::folders::ours) => {}
             _ => return None,
         }
     }
@@ -437,6 +439,14 @@ mod tests {
         assert_eq!(pi("--extension /run/moonship-pi-mcp-0123.mjs").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
         assert_eq!(pi("-nt --extension /run/moonship-pi-mcp-0123.mjs -ns").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d -nt -ns"));
         assert_eq!(trusted(&["codex", "resume", uuid, "--yolo"]), None);
+        // And our own words, which Pi repeats and has said again: never
+        // those a person had it start with.
+        let several = crate::agents::folders::tests::folders("/dev/web", &["/dev/web", "/dev/server"]).words().unwrap();
+        let words = |words: &str, more: &[&str]| trusted(&[&["/opt/bin/pi", "--session", uuid, "--append-system-prompt", words][..], more].concat());
+        assert_eq!(words(&several, &[]).as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
+        assert_eq!(words(&several, &["--tools", "read"]).as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d --tools read"));
+        assert_eq!((words("Be brief.", &[]), words(&several, &["--approve"])), (None, None));
+        assert_eq!(trusted(&["claude", "--resume", uuid, "--append-system-prompt", &several]), None);
     }
 
     #[test]

@@ -1,9 +1,12 @@
 //! What the agents of a chat are given and told of a project's repositories:
 //! each has all of them, in the way its program takes folders, hears of them
 //! once, and has one that joins the project with a later message.
+use super::apart::{began, open};
 use super::claude::send;
 use super::copies::{answered, goes_on};
-use super::joined::answer;
+use super::doors::draws;
+use super::follow::say;
+use super::joined::{answer, talks};
 use super::own::log;
 use super::several::{turn_in, two};
 use super::trust::asked;
@@ -118,6 +121,74 @@ fn codex_works_in_every_repository_of_its_project_and_asks_nothing_there() {
     // One that is opened again has them from its record, where a person may
     // have given it others: nothing is said.
     assert!(!requests(&ms, "thread/resume").iter().any(|line| line.contains("runtimeWorkspaceRoots")), "{}", log(&ms));
+}
+
+/// Given folders, Codex says no more how it is resumed: Moonship finds that
+/// out. The conversation keeps them, and does not start where they are said
+/// again.
+#[test]
+fn a_codex_given_the_folders_of_its_project_comes_back_in_its_conversation_after_a_reboot() {
+    let (ms, all) = two("codex", CODEX);
+    draws(&ms);
+    let id = open(&ms, all[0].to_str().unwrap(), &["codex"], &[]);
+    assert_eq!(began(&ms, &id).0, format!("--add-dir {}", all[1].display()));
+    say(&ms, &id, "hello", "• You said: hello", 1);
+    talks(&ms, &id);
+    let thread = super::doors::began(&ms);
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    assert_eq!(began(&ms, &back).0, format!("resume {thread}"));
+}
+
+/// Pi says our words with how it is resumed. It comes back all the same, and
+/// is told them once.
+#[test]
+fn a_pi_told_of_the_repositories_of_its_project_comes_back_in_its_conversation_after_a_reboot() {
+    let (ms, all) = two("pi", include_str!("pi-tui.pl"));
+    let id = open(&ms, all[0].to_str().unwrap(), &["agent:pi"], &[]);
+    talks(&ms, &id);
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    talks(&ms, &back);
+    let started = std::fs::read_to_string(ms.dir.join("home/pi-words")).unwrap();
+    let words = format!("--append-system-prompt {WORDS}");
+    assert_eq!(started.lines().collect::<Vec<_>>(), [words.clone(), format!("{words} --session 0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6")]);
+}
+
+/// Nor does a Codex say it that a chat of such a project runs in its
+/// Terminal, where nothing was said before: what is begun there is the
+/// chat's.
+#[test]
+fn what_is_begun_in_the_terminal_of_a_chat_with_several_repositories_is_the_chats() {
+    let (ms, all) = two("codex", CODEX);
+    let (id, mut client, first) = chat_in(&ms, &all[0], "codex");
+    // Once the server is there, which its program joins.
+    let shown = r#""shown":"GPT-6.3-Astra""#;
+    if !first.contains(shown) {
+        client.until(|line| line.contains(shown));
+    }
+    let to = |client: &mut Client, form: &str| {
+        let answer = client.ask(&format!(r#"{{"do":"form","form":"{form}"}}"#));
+        assert!(answer.contains(r#""ok":true"#), "{answer}");
+    };
+    to(&mut client, "terminal");
+    assert_eq!(began(&ms, &id).0, format!("--add-dir {}", all[1].display()));
+    // As a person does: not in the moment it opens.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.ok(&["write", &id, "typed there\r"]);
+    client.until(|line| line.contains("You said: typed there"));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("a new conversation")));
+    ms.ok(&["write", &id, "typed in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("typed: typed in the new one")));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default().contains("typed in the new one") {
+        assert!(Instant::now() < deadline, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    to(&mut client, "chat");
+    let back = client.until(|line| line.contains("You said: typed in the new one")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal."), "{back}");
 }
 
 /// The stand-in asks before it writes elsewhere, as Codex does: what the

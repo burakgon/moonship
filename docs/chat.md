@@ -93,12 +93,12 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   where two could be meant. So it does where a Codex takes back what it told (0.38), though it shows the same one still:
   until the end of a turn that may do other things than the one before, and for as long as it may write everywhere, as
   it is not to be brought back by that command then. And so it does where Moonship has it leave out another project's
-  variables (`--remote unix:// -c shell_environment_policy…`), which keeps it from telling: what is found is kept as if
-  it had told, so that it is resumed after a reboot and its chat knows what the Terminal showed last. An Antigravity is
-  there with the conversation whose lock (`presence/ID.lock`) it keeps open, while it has written down where its own
-  server is heard. A follower joins either's server as one more client (ADR-0023): nothing is typed into the Terminal
-  but, since 0.38, `/resume ID` and `/clear`, by which a Codex there shows another conversation when its chat is asked
-  to go back or to begin a new one.
+  variables (`--remote unix:// -c shell_environment_policy…`) or gives it the folders of the project's other repositories
+  (`--add-dir FOLDER`), which keeps it from telling: what is found is kept as if it had told, so that it is resumed
+  after a reboot and its chat knows what the Terminal showed last. An Antigravity is there with the conversation whose
+  lock (`presence/ID.lock`) it keeps open, while it has written down where its own server is heard. A follower joins
+  either's server as one more client (ADR-0023): nothing is typed into the Terminal but, since 0.38, `/resume ID` and
+  `/clear`, by which a Codex there shows another conversation when its chat is asked to go back or to begin a new one.
   `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what a hold keeps waiting goes on, `{"do":"go"}`;
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
@@ -335,9 +335,11 @@ question, and is kept nowhere else. The folders that lie neither where it starts
 takes them: Claude Code `--add-dir=FOLDER` for each, with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`; Codex
 `runtimeWorkspaceRoots`, the conversation's own folder first, with `thread/start` and `thread/fork`, and with a turn where
 the conversation lacks one, but never with `thread/resume`, as it has them from its record with any that a person gave
-it; an agent over ACP `additionalDirectories` with each session where its `sessionCapabilities` name them; Gemini CLI,
-five at most, and Qwen Code `--include-directories FOLDER`. A Codex that refuses them goes on without, and a plain note
-says "This Codex works in one folder. It may ask before it changes files in server."
+it; its own program in a Terminal `--add-dir FOLDER` for each as a conversation begins there, but beside the name of a
+server and with one of its own (`--no-daemon`), where it asks before it writes in them; an agent over ACP
+`additionalDirectories` with each session where its `sessionCapabilities` name them; Gemini CLI, five at most, and Qwen
+Code `--include-directories FOLDER`. A Codex that refuses them goes on without, and a plain note says "This Codex works
+in one folder. It may ask before it changes files in server."
 And it is told of them once in a conversation: "This work has several Git repositories: web (here), server (../server).
 Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.md before you change it, and commit inside
 it.", in a piece of work with ports of its own with how those are shared out. Claude Code and Codex hear it from

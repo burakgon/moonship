@@ -129,14 +129,16 @@ pub(crate) fn untold(pid: sys::Pid) -> bool {
     usual && silenced(&sys::arguments(pid))
 }
 
-/// Whether a Codex started with `arguments` has Moonship's words, with which
-/// it tells of no conversation it shows, and none of its person's that would
-/// be lost as it is resumed.
+/// Whether a Codex started with `arguments` has words with which it tells of
+/// no conversation it shows, though a plain `codex resume` brings that back
+/// as it is: Moonship's, and folders, which a conversation keeps that began
+/// with them. It has none of its person's that would be lost.
 pub(crate) fn silenced(arguments: &[String]) -> bool {
-    let Some(at) = arguments.windows(2).position(|two| two == JOINS) else { return false };
-    let mut words = arguments[at + 2..].iter().map(String::as_str).peekable();
+    let joins = arguments.windows(2).position(|two| two == JOINS);
+    let Some(from) = joins.map(|at| at + 2).or_else(|| arguments.iter().position(|word| word.starts_with('-'))) else { return false };
+    let mut words = arguments[from..].iter().map(String::as_str).peekable();
     let mut ours = false;
-    while words.next_if_eq(&"-c").is_some() {
+    while joins.is_some() && words.next_if_eq(&"-c").is_some() {
         if !words.next().is_some_and(|setting| setting.starts_with("shell_environment_policy.")) {
             return false;
         }
@@ -144,6 +146,7 @@ pub(crate) fn silenced(arguments: &[String]) -> bool {
     }
     while let Some(word) = words.next() {
         match word {
+            "--add-dir" => ours = words.next().is_some(),
             "-m" | "--model" | "-C" | "--cd" | "-i" | "--image" => drop(words.next()),
             "--no-alt-screen" | "--last" | "--all" => {}
             "--" => break,
@@ -258,9 +261,14 @@ fn begins(words: &[String]) -> bool {
 /// `words` the folders of the project's `other` repositories. One that goes
 /// on has them already, and Codex doesn't start where it is told a folder
 /// then, nor beside the name of a server: there it asks before it writes in
-/// them, until a message of the chat beside it gives them.
+/// them, until a message of the chat beside it gives them. So does one with a
+/// server of its own that tells how it is resumed: with a folder it would
+/// not, and of the conversations there nobody else finds out.
 pub(crate) fn folders<'a>(command: &mut Command, words: &[String], other: impl Iterator<Item = &'a str>) {
-    if begins(words) && !command.get_args().any(|word| word == JOINS[0]) {
+    let ours: Vec<&str> = command.get_args().filter_map(|word| word.to_str()).collect();
+    let alone = ours.iter().copied().chain(words.iter().map(String::as_str)).any(|word| word == "--no-daemon");
+    let tells = alone && ours.iter().all(|word| *word == "--no-daemon") && said(words).all(|word| !matches!(word, Said::Option(name, _) if !["--no-daemon", "-m", "--model"].contains(&name)));
+    if begins(words) && !tells && !ours.contains(&JOINS[0]) {
         command.args(other.flat_map(|folder| ["--add-dir", folder]));
     }
 }
@@ -417,7 +425,10 @@ mod tests {
         ] {
             assert!(given(&[], words).is_empty(), "{words:?}");
         }
-        assert_eq!(given(&["--no-daemon"], &[]), both, "it has a server of its own there already");
+        // One with a server of its own tells how it is resumed, unless
+        // something else keeps it from that already.
+        assert!(given(&["--no-daemon"], &[]).is_empty() && given(&["--no-daemon"], &["-m", "gpt-6", "Fix it"]).is_empty() && given(&[], &["--no-daemon"]).is_empty());
+        assert_eq!((given(&["--no-daemon", "-c", "mcp_servers.x={}"], &[]), given(&["--no-daemon"], &["--search"])), (both.map(str::to_owned).to_vec(), both.map(str::to_owned).to_vec()));
         assert!(given(&["--remote", "unix://", "-c", "shell_environment_policy.exclude=[\"API_KEY\"]"], &[]).is_empty());
     }
 
@@ -461,6 +472,14 @@ mod tests {
         }
         for start in [&["/x/codex"][..], &["/x/codex", "--remote", "unix://"], &["/x/codex", "--remote", "ws://x", "-c", "shell_environment_policy.exclude=[]"]] {
             assert!(!super::silenced(&all(start)), "{start:?}");
+        }
+        // The folders of a project's other repositories, as Moonship gives
+        // them, or any the person said: a conversation keeps them.
+        for words in [&["--add-dir", "/dev/server"][..], &["--add-dir", "/dev/server", "--add-dir", "/srv/docs", "-m", "gpt-6", "--", "Fix it"], &["-C", "/dev/web", "--add-dir", "/dev/server"]] {
+            assert!(super::silenced(&all(&[&["node", "/x/codex.js"], words].concat())), "{words:?}");
+        }
+        for words in [&["-a", "never", "--add-dir", "/dev/server"][..], &["--add-dir", "/dev/server", "--search"], &["--add-dir", "/dev/server", "-c", "shell_environment_policy.exclude=[]"], &["--no-daemon", "--add-dir", "/dev/server"], &["-m", "gpt-6"], &["--add-dir"]] {
+            assert!(!super::silenced(&all(&[&["/x/codex"], words].concat())), "{words:?}");
         }
     }
 

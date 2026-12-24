@@ -144,7 +144,7 @@ sub status {
 # Its title names the conversation it shows, once something was said.
 sub titled {
     my ($sign) = @_;
-    my $name = $thread ? $thread->{called} : $joins && !$anew && grep({ $_ eq 'resume' } @ARGV) ? $called // last_name($ARGV[-1]) : undef;
+    my $name = $thread ? $thread->{called} : $joins && !$anew ? $called // (grep({ $_ eq 'resume' } @ARGV) ? last_name($ARGV[-1]) : undef) : undef;
     if (defined $name) { $name = join ' ', split ' ', $name; $name = substr($name, 0, 45) . '...' if length $name > 48 }
     print "\e]0;$sign" . (defined $name ? "$name | $project" : $project) . "\a";
 }
@@ -670,6 +670,8 @@ sub line {
         # In the conversation it began there, or goes on with, said there.
         my $id = grep({ $_ eq 'resume' } @ARGV) ? $ARGV[-1] : '';
         if (open my $file, '>', "$home/stand-in-say.new") { print $file "$id\n$line"; close $file; rename "$home/stand-in-say.new", "$home/stand-in-say" }
+        # What is said in it first is what one that it began is called.
+        if (!$id && !defined $called) { $called = $line; titled('') }
         return shown("typed: $line");
     }
     if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; $next = uuid(); status('idle'); return shown('a new conversation') }
@@ -902,5 +904,6 @@ while (1) {
         unlink "$home/stand-in-say";
         my $t = $id ? $threads{$id} : $there;
         begins($t, [{ type => 'text', text => $line }], undef) if $t;
+        after(0.3, sub { name($t, $line) if !defined $t->{name} }) if $t && !$id;
     }
 }

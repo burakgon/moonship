@@ -92,7 +92,7 @@ fn beside_notes(ms: &Moonship) -> [(String, String); 2] {
 const ORBITS: &str = "API_URL=of-orbit DATABASE_URL=of-orbit";
 
 /// A Terminal of `words` in `folder`, opened by a shell with `with`.
-fn open(ms: &Moonship, folder: &str, words: &[&str], with: &[(&str, &str)]) -> String {
+pub(super) fn open(ms: &Moonship, folder: &str, words: &[&str], with: &[(&str, &str)]) -> String {
     let out = ms.command(&[&["open", "--"], words].concat()).current_dir(folder).envs(with.iter().copied()).output().unwrap();
     assert!(out.status.success(), "{words:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
@@ -100,7 +100,7 @@ fn open(ms: &Moonship, folder: &str, words: &[&str], with: &[(&str, &str)]) -> S
 
 /// Codex's own program in Terminal `id`: the words it was started with, and
 /// which of a test's variables it has.
-fn began(ms: &Moonship, id: &str) -> (String, String) {
+pub(super) fn began(ms: &Moonship, id: &str) -> (String, String) {
     ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.contains("Stand-in Codex in a terminal")));
     let log = log(ms);
     let last = |of: &str| log.lines().rev().find_map(|line| line.strip_prefix(of)).unwrap().trim().to_owned();

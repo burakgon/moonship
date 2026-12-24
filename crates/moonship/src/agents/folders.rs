@@ -14,6 +14,9 @@ use std::process::Command;
 /// Has Claude Code read the `CLAUDE.md` of the folders it is given as well.
 const READS_THEIRS: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
+/// How our words of them begin.
+const SEVERAL: &str = "This work has several Git repositories: ";
+
 /// The way to the one the agent starts in, as our words have it.
 const HERE: &str = "here";
 
@@ -91,7 +94,7 @@ impl Folders {
         let all: Vec<String> = self.all.iter().map(|one| format!("{} ({})", one.name, one.way)).collect();
         let ports = self.port.map_or_else(String::new, |first| format!(" It has ten ports of its own, {first} to {}: give each repository’s server one, in this order.", first + ports::TEN - 1));
         Some(format!(
-            "This work has several Git repositories: {}. Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.md before you change it, and commit inside it.{ports}",
+            "{SEVERAL}{}. Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.md before you change it, and commit inside it.{ports}",
             all.join(", ")
         ))
     }
@@ -185,6 +188,12 @@ impl Folders {
             args[at] = format!("{}\n\n{words}", args[at]);
         }
     }
+}
+
+/// Whether `words` are ours of a project's repositories, which an agent is
+/// given each time it starts.
+pub fn ours(words: &str) -> bool {
+    words.starts_with(SEVERAL)
 }
 
 /// Whether `message` is a command of the agent's own, as `/init`, which
