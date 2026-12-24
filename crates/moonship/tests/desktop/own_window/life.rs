@@ -245,6 +245,39 @@ fn the_main_window_closed_comes_back_and_the_last_one_closed_quits() {
     assert!(!away(&mut app), "{:?}", windows(&mut app));
 }
 
+/// Closed, it shows no page of the browser: neither the one that was in front
+/// nor one that an agent shows meanwhile, which would come on the screen
+/// without it. What is in front then is there with the window.
+#[test]
+fn the_main_window_closed_shows_no_page_until_it_is_there_again() {
+    let host = Client::new();
+    let mut app = super::super::pages::two(&host);
+    terminal_in(&host, "Atlas", "Notes");
+    until(|| app.row("local.Atlas").is_some());
+    keys_to(&mut app, Some(1));
+    let [first, second] = ["docs", "more"].map(|page| {
+        let told = app.ask(&format!("page agent 1 http://localhost:5173/{page}"));
+        told.trim_start_matches("ok").trim().to_owned()
+    });
+    // Whether the window has the page in front, and whether it shows it.
+    let shows = |app: &mut App, page: &str| {
+        let scene = app.scene();
+        let line = scene.lines().find(|line| line.starts_with(&format!("browser-pane {page} ")))?;
+        Some(!line.ends_with(" covered"))
+    };
+    until(|| shows(&mut app, &first) == Some(true));
+    let own = open(&mut app, &project(&host, "Atlas"));
+    keys_to(&mut app, Some(1));
+    app.ask(CLOSE);
+    until(|| in_front(&mut app) == Some(own));
+    assert_eq!(shows(&mut app, &first), Some(false), "{}", app.scene());
+    app.ask(&format!("page show {second}"));
+    until(|| shows(&mut app, &second).is_some());
+    assert_eq!(shows(&mut app, &second), Some(false), "{}", app.scene());
+    within(&mut app, own, |app| app.ask(MAIN));
+    until(|| shows(&mut app, &second) == Some(true));
+}
+
 /// Where a window of its own is the last one in sight, the key that closes a
 /// tab does nothing where none is open: Moonship would quit with it.
 #[test]

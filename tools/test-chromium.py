@@ -235,6 +235,37 @@ def check_moves(ask, run, page, other, type_z):
     print("A page went to another window and came back as it was", flush=True)
 
 
+def check_away(ask, run, page, other, folder):
+    """Closed while another window is open, the main one shows no page:
+    neither the one it had in front, whose recording ends, nor one an agent
+    shows meanwhile, which would come on a Mac's screen without it. What is
+    in front by then is there with the window."""
+    def shown(*pages):
+        return {str(p["page"]) for p in run("list") if p["visible"]} == set(pages)
+
+    def windows():
+        return ask("windows").replace("\\n", "\n")
+
+    own = ask(f"open-window project {folder}")
+    retry(lambda: re.search(rf"^window {own} (?!.* awaits )", windows(), re.M))
+    run("show", page)
+    retry(lambda: shown(page))
+    run("record", page, "start")
+    time.sleep(.25)
+    ask("command 347")
+    assert " everything away " in windows(), windows()
+    retry(lambda: shown() and not any(p["recording"] for p in run("list")))
+    run("record", page, "stop", str(folder / "clip.mp4"))
+    run("show", other)
+    time.sleep(.5)
+    assert shown(), run("list")
+    ask(f"window {own} command 348")
+    retry(lambda: shown(other))
+    ask(f"window {own} command 347")
+    retry(lambda: windows().count("window ") == 1)
+    print("A closed main window showed no page until it was there again", flush=True)
+
+
 def check_cover(path, share):
     """Read the PNG an agent actually received, including the boundary pixels."""
     with path.open("rb") as file:
@@ -1351,6 +1382,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
                 assert done["clicked"], what
 
         check_moves(ask, run, moving, tab, type_z)
+        beside = home / "Beside"
+        beside.mkdir()
+        subprocess.check_output([cli, "open", "--", "cat"], env=env, cwd=beside, timeout=12)
+        check_away(ask, run, moving, tab, beside.resolve())
         run("close", moving)
         retry(lambda: state()["pages"] == 1)
         assert url in ms("read", tid)
