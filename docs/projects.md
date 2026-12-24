@@ -292,6 +292,11 @@ Anyway** and **Run Again**, and Stop ends the setup. A chat that ended in the
 middle of its setup, because the computer restarted, says that it may have run,
 and runs it again only when you ask.
 
+In a workspace with several repositories each setup that runs is named: the row
+says **Setting up server: uv sync**, or **Setup of server failed**. Running it
+again runs that one alone. Return, or **Go On** in a chat, leaves it as it is
+and goes on with the next one, and the agent starts after the last.
+
 The command runs in the new folder with your own shell, as a login and
 interactive one, so it finds what your terminal finds: what `.zshrc` or
 `.bash_profile` puts on the PATH, and functions such as `nvm`. What those files

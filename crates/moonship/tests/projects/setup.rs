@@ -1,5 +1,6 @@
 //! A project's setup: proposed from its main checkout, saved by a person,
 //! shown in the list, and never changed by a program in a Terminal.
+use super::together::Two;
 use super::*;
 use std::fs;
 
@@ -323,4 +324,91 @@ fn in_a_chat_the_setup_is_the_first_step_with_what_zsh_finds_and_stop_ends_it() 
 #[test]
 fn in_a_chat_the_setup_is_the_first_step_with_what_bash_finds_and_stop_ends_it() {
     in_a_chat_with("/bin/bash", "6077");
+}
+
+/// A stand-in installer that says where it ran, and fails while
+/// `$HOME/fail-NAME` is there.
+const TOOL: &str = r#"#!/bin/sh
+tool=$(basename "$0")
+echo "$tool $* in $(pwd -P) root=$MOONSHIP_PROJECT_ROOT" >> "$HOME/setup-ran"
+if [ -e "$HOME/fail-$tool" ]; then echo "$tool found no server"; exit 1; fi
+echo "$tool is done"
+"#;
+
+/// A project of `web` and `server`, each with a setup of its own that a
+/// person ticked, by stand-ins.
+fn two_with_setups() -> Two {
+    let two = Two::new();
+    for (folder, command, program) in [(&two.web, "pnpm install", "bin/pnpm"), (&two.server, "uv sync", "bin/uv")] {
+        two.host.install(program, TOOL);
+        two.host.ok(&["projects", "setup", folder.to_str().unwrap(), "--set", command]);
+    }
+    two.host.install("bin/codex", AGENT);
+    two
+}
+
+/// Where `terminal` shows `words`, wherever its lines break in them.
+fn shows(host: &Host, terminal: &str, words: &str) -> Option<usize> {
+    let tight = |text: &str| text.split_whitespace().collect::<String>();
+    tight(&screen(host, terminal)).find(&tight(words))
+}
+
+#[test]
+fn in_a_terminal_each_repositorys_setup_runs_in_its_folder_and_the_one_that_fails_is_run_again_alone() {
+    let two = two_with_setups();
+    let host = &two.host;
+    let ran = || fs::read_to_string(host.0.join("setup-ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let create = |name: &str| integer(&two.create(name, &["--agent", "codex", "--task", "Go"]), "terminal").to_string();
+    // The second fails: it is named, and R runs it again and no other.
+    fs::write(host.0.join("fail-uv"), "").unwrap();
+    let terminal = create("Fix login");
+    let place = two.place("fix-login").canonicalize().unwrap();
+    let web = format!("pnpm install in {} root={}", place.join("web").display(), two.web.display());
+    let server = format!("uv sync in {} root={}", place.join("server").display(), two.server.display());
+    until(|| host.ok(&["status"]).contains(&format!("{terminal}\terror\t-\tcodex\tSetup of server failed")));
+    until(|| shows(host, &terminal, "Setup of server ended with 1. Press Return to start Codex anyway, R to run it again.").is_some());
+    let order = ["web $ pnpm install", "pnpm is done", "server $ uv sync", "uv found no server", "Setup of server ended"].map(|words| shows(host, &terminal, words));
+    assert!(order[0].is_some() && order.is_sorted(), "{order:?}: {}", screen(host, &terminal));
+    assert_eq!(ran(), [web.clone(), server.clone()]);
+    assert!(!host.0.join("agent-started").exists());
+    fs::remove_file(host.0.join("fail-uv")).unwrap();
+    host.ok(&["write", &terminal, "r"]);
+    until(|| host.0.join("agent-started").exists());
+    assert_eq!(ran(), [web, server.clone(), server]);
+    // The agent after the last, in the repository its work starts in.
+    until(|| fs::read_to_string(host.0.join("agent-started")).unwrap().ends_with("setup=3\n"));
+    assert!(fs::read_to_string(host.0.join("agent-started")).unwrap().contains(&format!(" in {} ", place.join("web").display())));
+
+    // The first fails: Return leaves it, and goes on with the second.
+    fs::write(host.0.join("fail-pnpm"), "").unwrap();
+    fs::remove_file(host.0.join("agent-started")).unwrap();
+    let terminal = create("Other");
+    until(|| shows(host, &terminal, "Setup of web ended with 1. Press Return to go on with server, R to run it again.").is_some());
+    assert!(shows(host, &terminal, "uv sync").is_none() && ran().len() == 4, "{:?}", ran());
+    host.ok(&["write", &terminal, "\r"]);
+    until(|| host.0.join("agent-started").exists());
+    assert!(shows(host, &terminal, "server $ uv sync uv is done").is_some(), "{}", screen(host, &terminal));
+    assert_eq!(ran().len(), 5);
+}
+
+/// The one setup that runs where a repository joins says which it is, as the
+/// project's list has it.
+#[test]
+fn the_setup_of_a_repository_that_joins_a_work_is_named_by_it() {
+    let two = two_with_setups();
+    let host = &two.host;
+    // A Terminal of this lab is not told where its Core keeps things: they
+    // are where a person's are.
+    fs::create_dir_all(host.0.join(".local/state")).unwrap();
+    std::os::unix::fs::symlink(host.0.join("state"), host.0.join(".local/state/moonship")).unwrap();
+    fs::write(host.0.join("fail-uv"), "").unwrap();
+    let made = two.create("Only web", &["--repositories", &two.row, "--agent", "codex", "--task", "Go"]);
+    let alone = integer(&made, "terminal").to_string();
+    until(|| host.0.join("agent-started").exists());
+    // Its work has one repository: as it always was.
+    assert!(shows(host, &alone, "$ pnpm install pnpm is done").is_some() && shows(host, &alone, "web $").is_none(), "{}", screen(host, &alone));
+    let work = super::repositories::id_of(&host.ok(&["projects", "list"]), &two.place("only-web").join("web"));
+    let joined = integer(&host.ok(&["projects", "join", &work, &two.other]), "terminal").to_string();
+    until(|| shows(host, &joined, "Setup of server ended with 1. Press Return to start").is_some());
+    assert!(shows(host, &joined, "server $ uv sync").is_some(), "{}", screen(host, &joined));
 }

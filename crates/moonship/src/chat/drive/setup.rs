@@ -3,12 +3,18 @@
 //! question of trust if there is one. The first words wait under it as
 //! queued messages do. It never runs twice by itself: a chat opened again
 //! in the middle of it says what is known and offers to run it again.
+//!
+//! Work in several repositories has a setup of each: a step of its own for
+//! every one, run one after the other, each in its folder. One that fails
+//! is run again alone, and those after it wait for the person's choice, as
+//! the agent does.
 
 use super::process::{Guarded, MARK};
 use super::watch::{Told, Watch};
 use super::{open, Driver, Event, Message};
 use crate::chat::holds::servers::Given;
 use crate::chat::js::J;
+use crate::chat::talk::Talk;
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 use std::process::{Child, Command};
@@ -22,16 +28,96 @@ pub struct Plan {
     pub root: String,
     pub path: String,
     pub name: String,
+    /// The repository it is of, where the work has several: empty else.
+    pub repository: String,
 }
 
 impl Plan {
-    /// As the chat's head keeps it.
-    pub fn json(&self) -> J {
-        J::obj().with("command", self.command.as_str()).with("root", self.root.as_str()).with("path", self.path.as_str()).with("name", self.name.as_str())
+    /// Takes `value` of `flag`, one of those the Core says the setups with
+    /// (`moonship begin`, `moonship chat`): a command begins the next one of
+    /// `all`. Whether it is one of them.
+    pub fn take(all: &mut Vec<Plan>, flag: &str, value: &str) -> bool {
+        if all.last().is_none_or(|last| flag == "--setup" && !last.command.is_empty()) {
+            all.push(Plan::default());
+        }
+        let Some(plan) = all.last_mut() else { return false };
+        let said = match flag {
+            "--setup" => &mut plan.command,
+            "--root" | "--setup-root" => &mut plan.root,
+            "--path" | "--setup-path" => &mut plan.path,
+            "--name" | "--setup-name" => &mut plan.name,
+            _ => return false,
+        };
+        value.clone_into(said);
+        true
     }
 
-    pub fn of(j: &J) -> Option<Plan> {
-        Some(Plan { command: j.str("command")?.to_owned(), root: j.str("root").unwrap_or_default().to_owned(), path: j.str("path").unwrap_or_default().to_owned(), name: j.str("name").unwrap_or_default().to_owned() })
+    /// Those of `all` that have something to run, each with the name of its
+    /// repository where the work has several, as the project lists it.
+    pub fn named(mut all: Vec<Plan>) -> Vec<Plan> {
+        all.retain(|plan| !plan.command.trim().is_empty());
+        let several = all.len() > 1;
+        for plan in &mut all {
+            let of = crate::projects::repositories::of(&plan.path);
+            let known = of.repositories.iter().find(|one| of.several() && one.folder == plan.path).map(|one| one.name.clone());
+            let folder = || std::path::Path::new(&plan.path).file_name().and_then(|name| name.to_str()).map(str::to_owned);
+            plan.repository = known.or_else(|| folder().filter(|_| several)).unwrap_or_default();
+        }
+        all
+    }
+
+    /// As the chat's head keeps it.
+    fn json(&self) -> J {
+        let kept = J::obj().with("command", self.command.as_str()).with("root", self.root.as_str()).with("path", self.path.as_str()).with("name", self.name.as_str());
+        if self.repository.is_empty() { kept } else { kept.with("repository", self.repository.as_str()) }
+    }
+
+    fn of(j: &J) -> Option<Plan> {
+        let text = |key: &str| j.str(key).unwrap_or_default().to_owned();
+        Some(Plan { command: j.str("command")?.to_owned(), root: text("root"), path: text("path"), name: text("name"), repository: text("repository") })
+    }
+
+    /// `all` in the head of a new chat: the first, and every one where there
+    /// are several, of which an earlier Moonship knows nothing.
+    pub fn keep(all: &[Plan], head: J) -> J {
+        match all {
+            [] => head,
+            [one] => head.with("setup", one.json()),
+            [first, ..] => head.with("setup", first.json()).with("setups", J::Arr(all.iter().map(Plan::json).collect())),
+        }
+    }
+
+    /// Those the chat of `head` began with.
+    fn kept(head: &J) -> Vec<Plan> {
+        match head.arr("setups") {
+            [] => head.get("setup").and_then(Plan::of).into_iter().collect(),
+            all => all.iter().filter_map(Plan::of).collect(),
+        }
+    }
+
+    /// What it does, on the row: "Setting up: pnpm install", of several
+    /// repositories "Setting up web: pnpm install".
+    pub fn doing(&self) -> String {
+        let short = crate::projects::setup::short(&self.command);
+        if self.repository.is_empty() { format!("Setting up: {short}") } else { format!("Setting up {}: {short}", self.repository) }
+    }
+
+    /// "Setup", of several repositories "Setup of web".
+    fn subject(&self) -> String {
+        if self.repository.is_empty() { "Setup".to_owned() } else { format!("Setup of {}", self.repository) }
+    }
+
+    /// How it ended: with a code, or stopped.
+    pub fn ended(&self, code: Option<i32>) -> String {
+        match code {
+            Some(code) => format!("{} ended with {code}.", self.subject()),
+            None => format!("{} was stopped.", self.subject()),
+        }
+    }
+
+    /// What the row says once it did.
+    pub fn failed(&self) -> String {
+        format!("{} failed", self.subject())
     }
 }
 
@@ -50,9 +136,15 @@ enum Phase {
     Done,
 }
 
-/// The setup's step and its note, by these ids in the conversation.
+/// The setup's step and its note, by these ids in the conversation. Those of
+/// the second repository's have a "-2" behind, and so on.
 pub const STEP: &str = "setup";
-pub const NOTE: &str = "setup-note";
+const NOTE: &str = "setup-note";
+
+/// `id` for the setup at place `at`.
+fn at_place(id: &str, at: usize) -> String {
+    if at == 0 { id.to_owned() } else { format!("{id}-{}", at + 1) }
+}
 
 /// Why what starts the agent is not done yet.
 const FIRST: &str = "The agent has not started yet: the setup comes first.";
@@ -67,52 +159,107 @@ pub struct Setup {
     inner: Box<dyn Driver>,
     /// The chat, whose mark its processes carry.
     chat: String,
-    plan: Plan,
+    /// The setup of each repository that has one, and the place of the one
+    /// it is at.
+    plans: Vec<Plan>,
+    at: usize,
     phase: Phase,
     events: Vec<Event>,
     /// Asked the inner driver for the folder's trust.
     asked: bool,
+    /// How many times one of them began.
     runs: u32,
     /// What this run said, as its step shows it.
     out: String,
 }
 
 impl Setup {
-    /// A chat whose setup is still to run.
-    pub fn new(inner: Box<dyn Driver>, chat: &str, plan: Plan) -> Setup {
-        Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Waiting, events: vec![], asked: false, runs: 0, out: String::new() }
+    /// The setups of a new chat, still to run; its agent alone where there
+    /// are none.
+    pub fn before(inner: Box<dyn Driver>, chat: &str, plans: Vec<Plan>) -> Box<dyn Driver> {
+        if plans.is_empty() { inner } else { Box::new(Setup::new(inner, chat, plans, 0, 0)) }
     }
 
-    /// A chat opened again whose setup began (`runs` times) and did not
-    /// end where it was seen: it may have run; the person chooses.
-    pub fn interrupted(inner: Box<dyn Driver>, chat: &str, plan: Plan, runs: u32) -> Setup {
-        let out = "It may have run: the chat ended in the middle of it.".to_owned();
-        let mut setup = Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Failed, events: vec![], asked: true, runs, out };
+    /// Those from place `at` on, still to run.
+    fn new(inner: Box<dyn Driver>, chat: &str, plans: Vec<Plan>, at: usize, runs: u32) -> Setup {
+        Setup { inner, chat: chat.to_owned(), plans, at, phase: Phase::Waiting, events: vec![], asked: false, runs, out: String::new() }
+    }
+
+    /// Those of a chat opened again: what is not known to have ended is not
+    /// run again by itself, and what had not begun runs as the first time.
+    /// Its agent alone where nothing is left of them.
+    pub fn again(inner: Box<dyn Driver>, talk: &Talk) -> Box<dyn Driver> {
+        let plans = Plan::kept(&talk.head);
+        if plans.is_empty() {
+            return inner;
+        }
+        // How many times one began and ended, as the journal has it: what
+        // began and did not end may have run.
+        let count = |key: &str| talk.head.num(key).filter(|n| *n >= 0. && *n <= f64::from(u32::MAX)).map_or(0, |n| n as u32);
+        let (began, ended) = (count("setupBegan"), count("setupEnded"));
+        let at = (count("setupAt") as usize).min(plans.len() - 1);
+        if began > ended {
+            return Box::new(Setup::interrupted(inner, &talk.chat, plans, at, began));
+        }
+        let state = talk.item(&at_place(STEP, at)).and_then(|step| step.str("state").map(str::to_owned));
+        let asks = || talk.item(&at_place(NOTE, at)).is_some_and(|note| note.str("kind") == Some("note"));
+        match state.as_deref() {
+            // None had begun, as while the question of trust waited: they
+            // run once that is answered, as the first time.
+            None if began == 0 => Box::new(Setup::new(inner, &talk.chat, plans, at, 0)),
+            Some("failed") if asks() => Box::new(Setup::undecided(inner, &talk.chat, plans, at, began)),
+            _ if at + 1 < plans.len() => Box::new(Setup::new(inner, &talk.chat, plans, at + 1, began)),
+            _ => inner,
+        }
+    }
+
+    /// A chat opened again whose setup at place `at` began, as the last of
+    /// `runs`, and did not end where it was seen: it may have run; the
+    /// person chooses.
+    fn interrupted(inner: Box<dyn Driver>, chat: &str, plans: Vec<Plan>, at: usize, runs: u32) -> Setup {
+        let mut setup = Setup { phase: Phase::Failed, asked: true, out: "It may have run: the chat ended in the middle of it.".to_owned(), ..Setup::new(inner, chat, plans, at, runs) };
         setup.step("failed", None);
-        setup.note("It may have run.");
+        let said = if setup.plan().repository.is_empty() { "It may have run.".to_owned() } else { format!("{} may have run.", setup.plan().subject()) };
+        setup.note(&said);
         setup.ended();
-        setup.state(None, Some("Setup failed"));
+        setup.state(None, Some(setup.plan().failed()));
         setup
     }
 
-    /// A chat opened again whose setup failed before, the person's choice
-    /// not yet made: it is still theirs, as the step and the note say.
-    pub fn undecided(inner: Box<dyn Driver>, chat: &str, plan: Plan, runs: u32) -> Setup {
-        let mut setup = Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Failed, events: vec![], asked: true, runs, out: String::new() };
-        setup.state(None, Some("Setup failed"));
+    /// A chat opened again whose setup at place `at` failed before, the
+    /// person's choice not yet made: it is still theirs, as the step and the
+    /// note say.
+    fn undecided(inner: Box<dyn Driver>, chat: &str, plans: Vec<Plan>, at: usize, runs: u32) -> Setup {
+        let mut setup = Setup { phase: Phase::Failed, asked: true, ..Setup::new(inner, chat, plans, at, runs) };
+        setup.state(None, Some(setup.plan().failed()));
         setup
+    }
+
+    /// The one it is at.
+    fn plan(&self) -> &Plan {
+        &self.plans[self.at]
+    }
+
+    /// Whether others wait for the one it is at.
+    fn more(&self) -> bool {
+        self.at + 1 < self.plans.len()
     }
 
     /// The step as it is now, in no turn: it is before the first.
     fn step(&mut self, state: &str, ms: Option<f64>) {
-        let title = if state == "doing" { "Running" } else { "Ran" };
+        let title = match (self.plan().repository.as_str(), state) {
+            ("", "doing") => "Running".to_owned(),
+            ("", _) => "Ran".to_owned(),
+            (repository, "doing") => format!("Setting up {repository}"),
+            (repository, _) => format!("Set up {repository}"),
+        };
         let mut item = J::obj()
-            .with("id", STEP)
+            .with("id", at_place(STEP, self.at))
             .with("kind", "step")
             .with("turn", J::Null)
             .with("verb", "run")
             .with("title", title)
-            .with("what", self.plan.command.as_str())
+            .with("what", self.plan().command.as_str())
             .with("state", state);
         if let Some(ms) = ms {
             item.set("ms", ms);
@@ -121,29 +268,31 @@ impl Setup {
         self.events.push(Event::Set(item));
     }
 
+    /// Asks what to do about it: where others wait, going on is with them.
     fn note(&mut self, text: &str) {
-        let start = J::obj().with("id", "start").with("name", "Start Anyway");
+        let start = J::obj().with("id", "start").with("name", if self.more() { "Go On" } else { "Start Anyway" });
         let again = J::obj().with("id", "again").with("name", "Run Again");
         self.events.push(Event::Set(
-            J::obj().with("id", NOTE).with("kind", "note").with("tone", "bad").with("text", text).with("action", start.clone()).with("actions", J::Arr(vec![start, again])),
+            J::obj().with("id", at_place(NOTE, self.at)).with("kind", "note").with("tone", "bad").with("text", text).with("action", start.clone()).with("actions", J::Arr(vec![start, again])),
         ));
     }
 
     /// What the row says: the setup under way, or that it failed.
-    fn state(&mut self, doing: Option<&str>, failed: Option<&str>) {
+    fn state(&mut self, doing: Option<String>, failed: Option<String>) {
+        let phase = if doing.is_some() { J::from("starting") } else { J::Null };
         let setup = match (doing, failed) {
             (Some(doing), _) => J::obj().with("doing", doing),
             (_, Some(failed)) => J::obj().with("failed", failed),
             _ => J::Null,
         };
-        let phase = if doing.is_some() { J::from("starting") } else { J::Null };
         self.events.push(Event::State(J::obj().with("setup", setup).with("phase", phase)));
     }
 
-    /// Tells the journal it begins; it runs at the next tick.
+    /// Tells the journal it begins, and which; it runs at the next tick.
     fn begin(&mut self) {
         self.runs += 1;
-        self.events.push(Event::Head(J::obj().with("setupBegan", f64::from(self.runs))));
+        let began = J::obj().with("setupBegan", f64::from(self.runs));
+        self.events.push(Event::Head(if self.at == 0 { began } else { began.with("setupAt", self.at as f64) }));
         self.phase = Phase::Starting;
     }
 
@@ -152,12 +301,20 @@ impl Setup {
         self.events.push(Event::Head(J::obj().with("setupEnded", f64::from(self.runs))));
     }
 
+    /// Why it could not begin at all.
+    fn not_run(&self, why: &std::io::Error) -> String {
+        match self.plan().repository.as_str() {
+            "" => format!("Moonship could not run the setup: {why}"),
+            repository => format!("Moonship could not run the setup of {repository}: {why}"),
+        }
+    }
+
     fn run(&mut self) {
         let (reader, writer) = match std::io::pipe() {
             Ok(pair) => pair,
-            Err(e) => return self.failed(None, &format!("Moonship could not run the setup: {e}")),
+            Err(e) => return self.failed(None, &self.not_run(&e)),
         };
-        let plan = &self.plan;
+        let plan = self.plan();
         let mut command = crate::projects::setup::runner(&plan.command, &plan.root, &plan.path, &plan.name);
         if let Ok(copy) = writer.try_clone() {
             command.stdout(copy);
@@ -171,19 +328,18 @@ impl Setup {
         // that goes, even killed, leaves no setup behind.
         let mark = format!("{}/setup.{}.{}", self.chat, std::process::id(), self.runs);
         command.env(MARK, &mark);
-        let short = crate::projects::setup::short(&self.plan.command);
         match command.spawn() {
             Ok(child) => {
                 drop(command);
                 let guard = Guarded::start(child.id() as crate::sys::Pid, &self.chat, &mark);
                 let _ = crate::sys::set_nonblocking(reader.as_raw_fd());
-                self.events.push(Event::Gone(vec![NOTE.into()]));
+                self.events.push(Event::Gone(vec![at_place(NOTE, self.at)]));
                 self.out.clear();
                 self.step("doing", None);
-                self.state(Some(&format!("Setting up: {short}")), None);
+                self.state(Some(self.plan().doing()), None);
                 self.phase = Phase::Running { child, out: reader, began: Instant::now(), stopping: None, guard };
             }
-            Err(e) => self.failed(None, &format!("Moonship could not run the setup: {e}")),
+            Err(e) => self.failed(None, &self.not_run(&e)),
         }
     }
 
@@ -192,7 +348,7 @@ impl Setup {
         self.step("failed", ms);
         self.note(said);
         self.ended();
-        self.state(None, Some("Setup failed"));
+        self.state(None, Some(self.plan().failed()));
     }
 
     fn read(&mut self) {
@@ -216,7 +372,7 @@ impl Setup {
                 }
                 self.out.drain(..cut);
             }
-            self.events.push(Event::Grow { id: STEP.into(), field: "out", text });
+            self.events.push(Event::Grow { id: at_place(STEP, self.at), field: "out", text });
         }
     }
 
@@ -245,11 +401,15 @@ impl Setup {
                 self.phase = Phase::Done;
                 self.step("done", Some(ms));
                 self.ended();
-                self.state(None, None);
+                // The next one's turn, else the agent's.
+                if self.more() {
+                    self.at += 1;
+                    self.begin();
+                } else {
+                    self.state(None, None);
+                }
             }
-            _ if stopped => self.failed(Some(ms), "Setup was stopped."),
-            Some(code) => self.failed(Some(ms), &format!("Setup ended with {code}.")),
-            None => self.failed(Some(ms), "Setup was stopped."),
+            code => self.failed(Some(ms), &self.plan().ended(code.filter(|_| !stopped))),
         }
     }
 }
@@ -410,27 +570,26 @@ impl Driver for Setup {
     }
 
     fn act(&mut self, item: &J, action: &str) -> Result<(), String> {
-        if item.str("id") != Some(NOTE) {
+        let note = at_place(NOTE, self.at);
+        if item.str("id") != Some(note.as_str()) {
             return self.inner.act(item, action);
         }
         if !matches!(self.phase, Phase::Failed) {
             return Ok(());
         }
         match action {
-            // Again past the question of trust, as the first time.
-            "again" => {
-                self.events.push(Event::Gone(vec![NOTE.into()]));
-                self.state(None, None);
+            "start" if !self.more() => self.phase = Phase::Done,
+            // This one alone, or the one that waited for it: past the
+            // question of trust, as the first time.
+            "again" | "start" => {
+                self.at += usize::from(action == "start");
                 self.asked = false;
                 self.phase = Phase::Waiting;
             }
-            "start" => {
-                self.phase = Phase::Done;
-                self.events.push(Event::Gone(vec![NOTE.into()]));
-                self.state(None, None);
-            }
             _ => return Err("Start Anyway or Run Again.".into()),
         }
+        self.events.push(Event::Gone(vec![note]));
+        self.state(None, None);
         Ok(())
     }
 
@@ -559,6 +718,57 @@ impl Driver for Setup {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn taken(words: &[[&str; 2]]) -> Vec<Plan> {
+        let mut all = Vec::new();
+        for [flag, value] in words {
+            assert!(Plan::take(&mut all, flag, value), "{flag}");
+        }
+        all
+    }
+
+    fn plan(command: &str, repository: &str) -> Plan {
+        let path = if repository.is_empty() { "/work/fix-login".to_owned() } else { format!("/work/fix-login/{repository}") };
+        Plan { command: command.into(), root: "/dev/web".into(), path, name: "Fix login".into(), repository: repository.into() }
+    }
+
+    #[test]
+    fn a_command_begins_the_setup_of_the_next_repository() {
+        for [root, path, name] in [["--setup-root", "--setup-path", "--setup-name"], ["--root", "--path", "--name"]] {
+            let said = |command, folder| [["--setup", command], [root, "/dev/web"], [path, folder], [name, "Fix login"]];
+            let one = Plan { path: "/work/fix-login".into(), ..plan("pnpm install", "") };
+            let two = Plan { path: "/work/server".into(), ..plan("uv sync", "") };
+            assert_eq!(taken(&said("pnpm install", "/work/fix-login")), std::slice::from_ref(&one));
+            assert_eq!(taken(&[said("pnpm install", "/work/fix-login"), said("uv sync", "/work/server")].concat()), [one, two]);
+        }
+        // Whatever comes before its command is said of the first one.
+        let [first] = &taken(&[["--root", "/dev/web"], ["--setup", "pnpm install"]])[..] else { panic!() };
+        assert_eq!((first.root.as_str(), first.command.as_str()), ("/dev/web", "pnpm install"));
+        assert!(!Plan::take(&mut Vec::new(), "--first", "Go"));
+    }
+
+    #[test]
+    fn a_work_in_one_repository_keeps_and_says_what_it_always_did() {
+        let one = plan("pnpm install --frozen-lockfile", "");
+        let head = Plan::keep(std::slice::from_ref(&one), J::obj().with("chat", "c"));
+        assert_eq!(head.text(), r#"{"chat":"c","setup":{"command":"pnpm install --frozen-lockfile","root":"/dev/web","path":"/work/fix-login","name":"Fix login"}}"#);
+        assert_eq!(Plan::kept(&head), std::slice::from_ref(&one));
+        assert_eq!([one.doing(), one.ended(Some(1)), one.ended(None), one.failed()], ["Setting up: pnpm install", "Setup ended with 1.", "Setup was stopped.", "Setup failed"]);
+        let none = Plan::keep(&[], J::obj().with("chat", "c"));
+        assert_eq!((none.text().as_str(), Plan::kept(&none)), (r#"{"chat":"c"}"#, vec![]));
+    }
+
+    #[test]
+    fn of_several_repositories_each_is_named_and_an_earlier_moonship_finds_the_first() {
+        let both = [plan("pnpm install --frozen-lockfile", "web"), plan("uv sync", "server")];
+        let head = Plan::keep(&both, J::obj());
+        assert_eq!(Plan::kept(&head), both);
+        assert_eq!(head.get("setup").and_then(Plan::of), Some(both[0].clone()));
+        assert_eq!([both[1].doing(), both[1].ended(Some(1)), both[1].ended(None), both[1].failed()], ["Setting up server: uv sync", "Setup of server ended with 1.", "Setup of server was stopped.", "Setup of server failed"]);
+        assert_eq!([0, 1, 2].map(|at| at_place(STEP, at)), ["setup", "setup-2", "setup-3"]);
+    }
+
     /// One that is not handed on answers as an agent that cannot do it: a
     /// chat begun with a setup could not go back, nor stop a Codex whose tab
     /// was closed (0.38).

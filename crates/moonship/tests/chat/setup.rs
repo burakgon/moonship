@@ -296,3 +296,138 @@ fn a_codex_does_not_start_in_its_terminal_before_its_setup_ended() {
     let there = client.ask(form);
     assert!(there.contains(r#""ok":true"#), "{there}");
 }
+
+/// A chat with the stand-in Claude Code whose work has two repositories,
+/// `folder`, where it starts, and `server`: its words, with the setup of
+/// each. One says in `setup-ran` that it ran, hangs while `hang-NAME` is
+/// there and ends with 4 while `fail-NAME` is.
+fn two_setups(ms: &Moonship, first: &str) -> Vec<String> {
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let home = ms.dir.join("home");
+    let exe = ms.dir.join("moonship");
+    let mut words: Vec<String> = [exe.to_str().unwrap(), "chat", "--agent", "claude", "--first", first].map(str::to_owned).into();
+    for name in ["folder", "server"] {
+        let at = ms.dir.join(name);
+        std::fs::create_dir_all(&at).unwrap();
+        let at = at.canonicalize().unwrap().display().to_string();
+        let command = format!(
+            "true {name}; echo \"{name} in $(pwd -P)\" >> '{0}/setup-ran'; if [ -e '{0}/hang-{name}' ]; then sleep 6097; fi; if [ -e '{0}/fail-{name}' ]; then echo {name} is old; exit 4; fi; echo {name} is there",
+            home.display()
+        );
+        words.extend(["--setup", &command, "--setup-root", &at, "--setup-path", &at, "--setup-name", first].map(str::to_owned));
+    }
+    words
+}
+
+fn words(program: &[String]) -> Vec<&str> {
+    program.iter().map(String::as_str).collect()
+}
+
+/// The names of the repositories whose setup ran, in that order, each in
+/// its own folder.
+fn set_up(ms: &Moonship) -> Vec<String> {
+    let ran = std::fs::read_to_string(ms.dir.join("home/setup-ran")).unwrap_or_default();
+    ran.lines()
+        .map(|line| {
+            let (name, at) = line.split_once(" in ").unwrap();
+            assert!(std::path::Path::new(at).ends_with(name), "{line}");
+            name.to_owned()
+        })
+        .collect()
+}
+
+/// Ends the chat whose words are `program` as nothing it could answer to.
+fn killed(program: &[String]) {
+    let pid = process(&program.join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+}
+
+#[test]
+fn the_second_setup_that_fails_is_run_again_alone() {
+    let ms = agents();
+    let program = two_setups(&ms, "Count the frames");
+    let fails = ms.dir.join("home/fail-server");
+    std::fs::write(&fails, "").unwrap();
+    let id = ms.open(&words(&program));
+    let (mut client, mut lines) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    lines.extend(client.told(&lines, |l| l.contains(r#""setup":{"failed":"Setup of server failed"}"#)));
+    let lines = lines.join("\n");
+    assert!(lines.contains(r#""setup":{"doing":"Setting up server: true server"}"#), "{lines}");
+    // A step for each, the one that failed with what to do about it.
+    let first = item(&lines, "setup").unwrap();
+    assert!(first.contains(r#""title":"Set up folder","what":"true folder; "#) && first.contains(r#""state":"done""#) && first.contains(r#""out":"folder is there\n""#), "{first}");
+    let second = item(&lines, "setup-2").unwrap();
+    assert!(second.contains(r#""title":"Set up server","what":"true server; "#) && second.contains(r#""state":"failed""#) && second.contains(r#""out":"server is old\n""#), "{second}");
+    let note = lines.rsplit(r#"{"id":"setup-note-2","#).next().unwrap();
+    assert!(note.contains(r#""text":"Setup of server ended with 4.","action":{"id":"start","name":"Start Anyway"},"actions":[{"id":"start","name":"Start Anyway"},{"id":"again","name":"Run Again"}]"#), "{note}");
+    assert!(!lines.contains("You said") && !lines.contains(r#""id":"setup-note""#), "{lines}");
+    assert_eq!(set_up(&ms), ["folder", "server"]);
+    std::fs::remove_file(&fails).unwrap();
+    let mut done = client.ask_lines(r#"{"do":"act","id":"setup-note-2","action":"again"}"#);
+    assert!(done.last().unwrap().contains(r#""ok":true"#), "{done:?}");
+    done.extend(client.told(&done, |l| l.contains("You said: Count the frames")));
+    let done = done.join("\n");
+    assert!(done.contains(r#""gone":["setup-note-2"]"#) && item(&done, "setup-2").unwrap().contains(r#""state":"done""#) && item(&done, "setup").is_none(), "{done}");
+    assert_eq!(set_up(&ms), ["folder", "server", "server"]);
+}
+
+#[test]
+fn past_a_first_setup_that_failed_the_second_runs_and_then_the_agent_also_in_a_chat_opened_again() {
+    let ms = agents();
+    let program = two_setups(&ms, "Count the beams");
+    std::fs::write(ms.dir.join("home/fail-folder"), "").unwrap();
+    let id = ms.open(&words(&program));
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.told(&first, |l| l.contains("Setup of folder failed"));
+    killed(&program);
+    drop(client);
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &only_chat(&ms)]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    // The other waits for the choice, which says so.
+    assert!(first.contains(r#""setup":{"failed":"Setup of folder failed"}"#) && !first.contains(r#""id":"setup-2""#), "{first}");
+    assert!(first.contains(r#""text":"Setup of folder ended with 4.","action":{"id":"start","name":"Go On"},"actions":[{"id":"start","name":"Go On"},{"id":"again","name":"Run Again"}]"#), "{first}");
+    assert_eq!(set_up(&ms), ["folder"]);
+    let mut done = client.ask_lines(r#"{"do":"act","id":"setup-note","action":"start"}"#);
+    done.extend(client.told(&done, |l| item(l, "setup-2").is_some_and(|step| step.contains(r#""state":"done""#))));
+    assert!(done.join("\n").contains(r#""gone":["setup-note"]"#), "{done:?}");
+    assert_eq!(set_up(&ms), ["folder", "server"]);
+    // What waited there goes once the person says so, as in any chat opened
+    // again.
+    client.ask(r#"{"do":"go"}"#);
+    client.until(|l| l.contains("You said: Count the beams"));
+}
+
+#[test]
+fn a_chat_that_went_in_the_middle_of_its_second_setup_asks_about_that_one_alone() {
+    let ms = agents();
+    let program = two_setups(&ms, "Count the frames");
+    let hangs = ms.dir.join("home/hang-server");
+    std::fs::write(&hangs, "").unwrap();
+    let id = ms.open(&words(&program));
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.told(&first, |l| l.contains(r#""doing":"Setting up server: "#));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while process("sleep 6097").is_none() {
+        assert!(Instant::now() < deadline, "the setup sleeps");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    killed(&program);
+    drop(client);
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &only_chat(&ms)]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(item(&first, "setup").unwrap().contains(r#""state":"done""#), "{first}");
+    let second = item(&first, "setup-2").unwrap();
+    assert!(second.contains(r#""state":"failed""#) && second.contains("It may have run: the chat ended in the middle of it."), "{first}");
+    assert!(first.contains(r#""text":"Setup of server may have run.""#) && first.contains(r#""name":"Start Anyway""#), "{first}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(set_up(&ms), ["folder", "server"]);
+    assert!(process("sleep 6097").is_none());
+    std::fs::remove_file(&hangs).unwrap();
+    let done = client.ask_lines(r#"{"do":"act","id":"setup-note-2","action":"again"}"#);
+    client.told(&done, |l| item(l, "setup-2").is_some_and(|step| step.contains(r#""state":"done""#)));
+    assert_eq!(set_up(&ms), ["folder", "server", "server"]);
+}

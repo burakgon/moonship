@@ -10,6 +10,8 @@ mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::fields::Works;
 pub use drive::setup::STEP as SETUP_STEP;
+/// What a setup runs and says of itself, in a chat and in a Terminal alike.
+pub(crate) use drive::setup::Plan as SetupPlan;
 /// What a chat says of going back in a Terminal, and the button beside why
 /// it did not: the window reads both.
 pub(crate) use drive::open;
@@ -389,11 +391,11 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--first" => new.message = Some(value),
                     // Words for the field of a copy, unsent (0.29).
                     "--draft" => new.draft = Some(value),
-                    // A new workspace's setup, run first.
-                    "--setup" => new.setup.get_or_insert_with(Default::default).command = value,
-                    "--setup-root" => new.setup.get_or_insert_with(Default::default).root = value,
-                    "--setup-path" => new.setup.get_or_insert_with(Default::default).path = value,
-                    "--setup-name" => new.setup.get_or_insert_with(Default::default).name = value,
+                    // A new workspace's setup, run first: of several
+                    // repositories each one's, which begins with its command.
+                    "--setup" | "--setup-root" | "--setup-path" | "--setup-name" => {
+                        SetupPlan::take(&mut new.setups, flag, &value);
+                    }
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -472,8 +474,8 @@ struct New<'a> {
     /// the agent starts here only once it is gone.
     after: Option<i32>,
     message: Option<String>,
-    /// What runs before the agent's first process.
-    setup: Option<Box<drive::setup::Plan>>,
+    /// What runs before the agent's first process, one after the other.
+    setups: Vec<SetupPlan>,
     /// A chat of this computer it begins as a copy of, up to the end of the
     /// turn of an item of it; and whether that is a side question.
     /// The chat, the item, and how (`--as`).
@@ -487,14 +489,11 @@ fn program(start: Start) -> Result<(), String> {
     let mut folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;
     // A new workspace's setup: kept in the head, run before the agent.
-    let setup = match &start {
-        Start::New(new) => new.setup.as_deref().cloned().filter(|plan| !plan.command.trim().is_empty()),
-        _ => None,
+    let (setups, again) = match &start {
+        Start::New(new) => (SetupPlan::named(new.setups.clone()), false),
+        _ => (Vec::new(), true),
     };
-    let with_setup = |head: J| match &setup {
-        Some(plan) => head.with("setup", plan.json()),
-        None => head,
-    };
+    let with_setup = |head: J| SetupPlan::keep(&setups, head);
     let (talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
         Start::Play(file) => {
             let (head, player) = play::load(file)?;
@@ -624,7 +623,7 @@ fn program(start: Start) -> Result<(), String> {
             // Begun empty, it finds the server at once, for what can be
             // chosen, and one found again for what was said; first words
             // and a setup come first.
-            if (first.is_none() || !session.is_empty()) && setup.is_none() {
+            if (first.is_none() || !session.is_empty()) && setups.is_empty() {
                 joined.start();
             }
             (talk, Box::new(joined))
@@ -672,7 +671,7 @@ fn program(start: Start) -> Result<(), String> {
             first = new.message.filter(|m| !m.trim().is_empty());
             // A new chat asks Pi what it offers at once; no turn runs.
             if first.is_none()
-                && setup.is_none()
+                && setups.is_empty()
                 && new.after.is_none()
                 && let Err(why) = pi.start()
             {
@@ -716,7 +715,7 @@ fn program(start: Start) -> Result<(), String> {
             acp.replays(new.resume.is_some());
             first = new.message.filter(|m| !m.trim().is_empty());
             if first.is_none()
-                && setup.is_none()
+                && setups.is_empty()
                 && let Err(why) = acp.start()
             {
                 eprintln!("moonship: {why}");
@@ -777,7 +776,7 @@ fn program(start: Start) -> Result<(), String> {
             // the journal.
             if new.resume.is_none()
                 && first.is_none()
-                && setup.is_none()
+                && setups.is_empty()
                 && let Err(why) = claude.start()
             {
                 eprintln!("moonship: {why}");
@@ -787,24 +786,7 @@ fn program(start: Start) -> Result<(), String> {
     };
     // The setup first, before the agent's first process; opened again in
     // the middle of it, it is not run again by itself.
-    // How many times it began and ended, as the journal has it: what
-    // began and did not end may have run.
-    let count = |key: &str| talk.head.num(key).filter(|n| *n >= 0. && *n <= f64::from(u32::MAX)).map_or(0, |n| n as u32);
-    let (began, ended) = (count("setupBegan"), count("setupEnded"));
-    let driver: Box<dyn drive::Driver> = match (setup, talk.head.get("setup").and_then(drive::setup::Plan::of)) {
-        (Some(plan), _) => Box::new(drive::setup::Setup::new(driver, &talk.chat, plan)),
-        (None, Some(plan)) if began > ended => Box::new(drive::setup::Setup::interrupted(driver, &talk.chat, plan, began)),
-        (None, Some(plan)) => match talk.item(drive::setup::STEP).as_ref().and_then(|step| step.str("state").map(str::to_owned)).as_deref() {
-            // It had not begun, as while the question of trust waited: it
-            // runs once that is answered, as the first time.
-            None if began == 0 => Box::new(drive::setup::Setup::new(driver, &talk.chat, plan)),
-            Some("failed") if talk.item(drive::setup::NOTE).is_some_and(|note| note.str("kind") == Some("note")) => {
-                Box::new(drive::setup::Setup::undecided(driver, &talk.chat, plan, began))
-            }
-            _ => driver,
-        },
-        _ => driver,
-    };
+    let driver = if again { drive::setup::Setup::again(driver, &talk) } else { drive::setup::Setup::before(driver, &talk.chat, setups) };
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
     let path = host::socket_path(&terminal);
     let listener = host::listen(&path, true)?;

@@ -482,6 +482,10 @@ STATE:
                                           while a turn runs or asks. `held`: "The last turn failed.", "Paused since it
                                           was stopped." or "Paused since it asked.", each until `go`; a person's next
                                           message ends the second, where all that waits is the person's
+     "setup":{"doing":"Setting up: pnpm install"}?|{"failed":"Setup failed"}?,   what a new workspace runs before the
+                                          agent's first start, while it runs and once it failed; the Terminal's Status
+                                          says the same. Of several repositories "Setting up server: uv sync" and "Setup
+                                          of server failed"
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -592,6 +596,13 @@ has no `turn`; a message sent into a running turn has it.
             run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an
             edit, with the reviewer's words in `out`. A line the person ran with `!` in a Codex chat is a `run` step
             `"by":"you"` with no `turn`, on its own line as in a Pi chat. A thought of Pi's and of Codex's has its `ms`.
+            The setup of a new workspace is a `run` step with `"turn":null`, the id "setup" and what it prints in `out`.
+            Work in several repositories has one for each that has a setup, "setup", "setup-2" and so on, titled "Setting
+            up server" and then "Set up server" in the place of "Running" and "Ran": they run one after the other, each in
+            its own folder, and the agent starts after the last. One that failed, was stopped or may have run has a note
+            under it, "setup-note", "setup-note-2" and so on ("Setup of server ended with 1."), with two actions: `again`
+            ("Run Again") runs that one alone, and `start` leaves it as it is, "Start Anyway" for the last and "Go On"
+            while others wait, which then run.
     ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers

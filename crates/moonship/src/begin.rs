@@ -1,33 +1,24 @@
 //! `moonship begin`: what a new workspace's Terminal runs first when its
 //! project has a setup, such as installing its packages, and then the
-//! agent, in the same Terminal. Ours alone, as `moonship chat` is. The
-//! agent's arguments, environment, resume data and hooks are exactly as
+//! agent, in the same Terminal. Of several repositories each one's, one
+//! after the other, in its own folder. Ours alone, as `moonship chat` is.
+//! The agent's arguments, environment, resume data and hooks are exactly as
 //! without it: this program becomes the agent.
 
+use crate::chat::SetupPlan;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-const USAGE: &str = "moonship begin --setup COMMAND --root FOLDER --path FOLDER --name NAME -- PROGRAM [ARGS...]";
-
-struct Setup<'a> {
-    command: &'a str,
-    root: &'a str,
-    path: &'a str,
-    name: &'a str,
-}
+const USAGE: &str = "moonship begin --setup COMMAND --root FOLDER --path FOLDER --name NAME [--setup COMMAND ...] -- PROGRAM [ARGS...]";
 
 pub fn run(args: &[&str]) -> Result<(), String> {
     let at = args.iter().position(|a| *a == "--").ok_or(USAGE)?;
     let (flags, program) = (&args[..at], &args[at + 1..]);
-    let mut setup = Setup { command: "", root: "", path: "", name: "" };
+    let mut setups = Vec::new();
     for pair in flags.chunks(2) {
-        match pair {
-            ["--setup", v] => setup.command = v,
-            ["--root", v] => setup.root = v,
-            ["--path", v] => setup.path = v,
-            ["--name", v] => setup.name = v,
-            _ => return Err(USAGE.into()),
+        if !matches!(pair, [flag, value] if SetupPlan::take(&mut setups, flag, value)) {
+            return Err(USAGE.into());
         }
     }
     let (first, rest) = program.split_first().ok_or(USAGE)?;
@@ -39,26 +30,27 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     };
     let app = std::path::Path::new(app).file_name().and_then(|n| n.to_str()).unwrap_or(app).to_owned();
     let title = crate::agents::Agent::named(&app).map_or_else(|| app.clone(), |agent| agent.title().to_owned());
-    if !setup.command.trim().is_empty() {
+    let setups = SetupPlan::named(setups);
+    for (at, setup) in setups.iter().enumerate() {
+        // The others wait for it, as the agent does.
+        let next = setups.get(at + 1).map_or_else(|| format!("start {title} anyway"), |next| format!("go on with {}", next.repository));
         loop {
-            status(&app, "working", &format!("Setting up: {}", crate::projects::setup::short(setup.command)));
-            let ended = run_setup(&setup);
+            status(&app, "working", &setup.doing());
+            let ended = run_setup(setup);
             if ended == Some(0) {
                 break;
             }
-            status(&app, "error", "Setup failed");
-            let said = match ended {
-                Some(code) => format!("Setup ended with {code}."),
-                None => "Setup was stopped.".to_owned(),
-            };
+            status(&app, "error", &setup.failed());
             let mut out = std::io::stdout().lock();
-            let _ = write!(out, "\r\n\x1b[1m{said}\x1b[0m Press Return to start {title} anyway, R to run it again.\r\n");
+            let _ = write!(out, "\r\n\x1b[1m{}\x1b[0m Press Return to {next}, R to run it again.\r\n", setup.ended(ended));
             let _ = out.flush();
             drop(out);
             if !again() {
                 break;
             }
         }
+    }
+    if !setups.is_empty() {
         status(&app, "idle", "");
     }
     crate::sys::ignore_interrupt(false);
@@ -79,15 +71,18 @@ fn status(app: &str, state: &str, msg: &str) {
 /// Runs the setup with the person's shell, as their own Terminal would
 /// (`projects::setup::runner`), in the front of this Terminal as a shell
 /// runs a program, so that Control-C ends it and all it started, and this
-/// program then asks. How it ended; none when it was stopped.
-fn run_setup(setup: &Setup<'_>) -> Option<i32> {
+/// program then asks. How it ended; none when it was stopped. Its command
+/// is shown as a shell shows one, after the name of the repository where the
+/// work has several.
+fn run_setup(setup: &SetupPlan) -> Option<i32> {
     let mut out = std::io::stdout().lock();
+    let of = if setup.repository.is_empty() { String::new() } else { format!("{} ", setup.repository) };
     for (k, line) in setup.command.lines().enumerate() {
-        let _ = write!(out, "\x1b[2m{} {line}\x1b[0m\r\n", if k == 0 { "$" } else { " " });
+        let _ = write!(out, "\x1b[2m{} {line}\x1b[0m\r\n", if k == 0 { format!("{of}$") } else { " ".to_owned() });
     }
     let _ = out.flush();
     drop(out);
-    let mut command = crate::projects::setup::runner(setup.command, setup.root, setup.path, setup.name);
+    let mut command = crate::projects::setup::runner(&setup.command, &setup.root, &setup.path, &setup.name);
     // Control-C is for the setup, never this program, which then asks.
     crate::sys::ignore_interrupt(true);
     let ended = crate::sys::in_front(&mut command).and_then(|mut child| child.wait());
