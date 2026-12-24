@@ -49,9 +49,9 @@ type Parts = Vec<(Connection, Vec<u32>)>;
 pub(super) struct Sleeping {
     /// What computers were asked and have not answered yet.
     asked: Vec<Asked>,
-    /// Whom each toast's Undo wakes, by the command it gives: the newest
-    /// last, as many as there are toasts at most.
-    undos: Vec<(isize, Parts)>,
+    /// What each toast's Undo wakes: the newest last, as many as there are
+    /// toasts at most.
+    undos: Vec<Undo>,
     told: isize,
     /// The Terminal whose bar's words are lit, and since when.
     lit: Option<(u32, Instant)>,
@@ -59,6 +59,15 @@ pub(super) struct Sleeping {
     /// press began on.
     over: Option<(f64, f64)>,
     pressed: Option<u32>,
+}
+
+/// Whom a toast's Undo wakes, by the command it gives.
+struct Undo {
+    command: isize,
+    slept: Parts,
+    /// The list has shown one of them asleep since: it hears of that by a way
+    /// of its own, which can be the slower one.
+    shown: bool,
 }
 
 struct Asked {
@@ -191,27 +200,12 @@ impl Placed {
     }
 }
 
-/// What a size of memory is as a person reads it, by 1024 as the system
-/// counts it: 640 MB, 1.8 GB. None of so little that it is not worth a word.
-fn memory(bytes: u64) -> Option<String> {
-    let mb = bytes as f64 / f64::from(1 << 20);
-    let tens = (mb / 10.).round() * 10.;
-    if mb < 50. {
-        return None;
-    }
-    if tens < 1000. {
-        return Some(format!("{tens:.0} MB"));
-    }
-    let gb = format!("{:.1}", mb / 1024.);
-    Some(format!("{} GB", gb.strip_suffix(".0").unwrap_or(&gb)))
-}
-
 /// What is said once agents sleep: who, by a name where it is one, or how
 /// many; about how much memory is free again; and how many stay awake, as
 /// they would lose something.
 fn slept_words(name: &str, slept: usize, freed: u64, awake: usize) -> String {
     let who = if slept == 1 { format!("“{name}” is asleep.") } else { format!("{slept} agents are asleep.") };
-    let free = memory(freed).map(|memory| format!("About {memory} is free again."));
+    let free = asleep::memory(freed).map(|memory| format!("About {memory} is free again."));
     let awake = (awake > 0).then(|| awake_words(awake));
     [Some(who), free, awake].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
@@ -220,18 +214,6 @@ fn awake_words(awake: usize) -> String {
     match awake {
         1 => "1 stays awake, or something would be lost.".into(),
         many => format!("{many} stay awake, or something would be lost."),
-    }
-}
-
-/// Why one stays awake, as a sentence: a menu's row has two words for it.
-fn why_awake(why: &str) -> &str {
-    match why {
-        asleep::WORKING => "It is working.",
-        asleep::ASKS => "It asks you something.",
-        asleep::STOPPED => "It is stopped with Ctrl-Z.",
-        asleep::LATER => "It goes on by itself later.",
-        asleep::HELPER => "It has a Helper.",
-        why => why,
     }
 }
 
@@ -538,6 +520,7 @@ impl Viewer {
             self.sleeping.lit = None;
             view.request_frame();
         }
+        self.withdraw_slept(view);
         let mut at = 0;
         while let Some(asked) = self.sleeping.asked.get_mut(at) {
             loop {
@@ -568,6 +551,25 @@ impl Viewer {
                 self.sleeping.asked[at].said = Some(said);
             }
             at += 1;
+        }
+    }
+
+    /// Takes away each toast that says who sleeps once none of them does any
+    /// more: woken in another way, there is nothing left to undo.
+    fn withdraw_slept(&mut self, view: View) {
+        let sleeps = |(route, ids): &(Connection, Vec<u32>)| {
+            let sleeps = |bar: &Bar, id: u32| bar.sleep(id).is_some_and(|(sleep, _)| sleep == asleep::ASLEEP);
+            self.list_of(route.name()).is_some_and(|(_, bar)| ids.iter().any(|&id| sleeps(bar, id)))
+        };
+        let asleep: Vec<bool> = self.sleeping.undos.iter().map(|undo| undo.slept.iter().any(sleeps)).collect();
+        for at in (0..asleep.len()).rev() {
+            if asleep[at] {
+                self.sleeping.undos[at].shown = true;
+            } else if self.sleeping.undos[at].shown {
+                let over = self.sleeping.undos.remove(at);
+                self.withdraw(over.command);
+                view.request_frame();
+            }
         }
     }
 
@@ -605,7 +607,8 @@ impl Viewer {
             asks.extend(told.asks.into_iter().map(|(id, more)| (route.clone(), id, more)));
             stays.extend(told.stays.into_iter().map(|(_, why)| why));
         }
-        if alone && let Some((route, id, more)) = asks.pop() {
+        // What a later version would name and this one cannot is no question.
+        if alone && let Some((route, id, more)) = asks.pop_if(|(.., more)| !more.is_empty()) {
             return self.ask_to_sleep(view, route, id, lost.into_iter().chain(more).collect());
         }
         let many: usize = slept.iter().map(|(_, ids)| ids.len()).sum();
@@ -613,7 +616,7 @@ impl Viewer {
             let name = self.sleeper_name(&slept[0].0, slept[0].1[0]);
             self.sleeping.told = (self.sleeping.told + 1) % 1000;
             let command = UNDO_SLEEP + self.sleeping.told;
-            self.sleeping.undos.push((command, slept));
+            self.sleeping.undos.push(Undo { command, slept, shown: false });
             if self.sleeping.undos.len() > 3 {
                 self.sleeping.undos.remove(0);
             }
@@ -623,8 +626,8 @@ impl Viewer {
         }
         // One alone says why it stays awake. Of several only what somebody
         // has to do something about: the list shows who began to work.
-        let why = if alone { stays.first() } else { stays.iter().find(|why| *why == asleep::NO_ROOM) };
-        if let Some(reason) = failed.or_else(|| why.map(|why| why_awake(why).to_owned())) {
+        let why = if alone { stays.first() } else { stays.iter().find(|why| [asleep::NO_ROOM, asleep::NO_TIME].contains(&why.as_str())) };
+        if let Some(reason) = failed.or_else(|| why.map(|why| asleep::why_awake(why).to_owned())) {
             self.toast_failed(view, reason);
         } else if many == 0 && asks.is_empty() {
             self.toast(view, None, NOBODY, None);
@@ -633,9 +636,8 @@ impl Viewer {
 
     /// Whether a command was a toast's Undo that wakes agents.
     pub(super) fn undo_sleep(&mut self, view: View, command: isize) -> bool {
-        let Some(at) = self.sleeping.undos.iter().position(|(number, _)| *number == command) else { return false };
-        let (_, slept) = self.sleeping.undos.remove(at);
-        for part in slept {
+        let Some(at) = self.sleeping.undos.iter().position(|undo| undo.command == command) else { return false };
+        for part in self.sleeping.undos.remove(at).slept {
             self.wake_part(view, part);
         }
         true
@@ -768,7 +770,7 @@ impl Viewer {
                 self.put_to_sleep(view, &agents, alone && rows.len() < 2);
                 self.let_go_of_rows(view);
             }
-            Some((Can::Not(why), _)) => self.toast_failed(view, why_awake(&why)),
+            Some((Can::Not(why), _)) => self.toast_failed(view, asleep::why_awake(&why)),
             Some(_) if let Some(id) = front.filter(|_| rows.is_empty()) => self.light_sleeper(view, id),
             _ => self.toast(view, None, NOBODY, None),
         }
@@ -837,12 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn what_was_freed_is_told_as_a_person_reads_it_and_not_where_it_is_little() {
-        assert_eq!(memory(640 << 20).as_deref(), Some("640 MB"));
-        assert_eq!(memory(49 << 20), None);
-        assert_eq!(memory(52 << 20).as_deref(), Some("50 MB"));
-        assert_eq!(memory(1000 << 20).as_deref(), Some("1 GB"));
-        assert_eq!(memory((1 << 30) / 10 * 18).as_deref(), Some("1.8 GB"));
+    fn what_came_of_it_is_told_in_one_sentence_or_two() {
         assert_eq!(slept_words("Fix the login", 1, 640 << 20, 0), "“Fix the login” is asleep. About 640 MB is free again.");
         assert_eq!(slept_words("", 9, (1 << 30) / 10 * 18, 3), "9 agents are asleep. About 1.8 GB is free again. 3 stay awake, or something would be lost.");
         assert_eq!(slept_words("Fix the login", 1, 0, 1), "“Fix the login” is asleep. 1 stays awake, or something would be lost.");
