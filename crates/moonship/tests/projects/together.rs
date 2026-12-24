@@ -1297,6 +1297,32 @@ fn a_copy_added_while_the_original_is_away_takes_no_workspace_from_it() {
     assert_eq!(head(&at), mine, "{said:?}\n{list}\n{}", fs::read_to_string(at.join(".git")).unwrap());
 }
 
+/// The same where server is a project of its own as well, which is in the
+/// list by a workspace alone: what a person set for that project.
+#[test]
+fn a_copy_added_while_the_original_is_away_takes_no_settings_from_its_project() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let own = add(&two.host, &two.server);
+    two.host.ok(&["projects", "create", &own, "Its own"]);
+    two.host.ok(&["projects", "forget", &own]);
+    two.host.ok(&["projects", "settings", text(&two.server), "cleanup-auto", "on"]);
+    let root = || {
+        let list = two.host.ok(&["projects", "list"]);
+        let row = list.split(r#"{"id":""#).skip(1).find(|row| row.contains(r#""name":"Its own""#)).unwrap_or_else(|| panic!("{list}")).to_owned();
+        field(&row, "root").to_owned()
+    };
+    assert_eq!(root(), text(&two.server));
+    let copy = two.server.with_file_name("backup");
+    assert!(Command::new("cp").arg("-a").arg(&two.server).arg(&copy).status().unwrap().success());
+    let away = two.server.with_file_name("away");
+    fs::rename(&two.server, &away).unwrap();
+    let said = two.host.run(&["projects", "repositories", text(&two.web), "add", text(&copy)]);
+    fs::rename(&away, &two.server).unwrap();
+    let auto = |of: &Path| two.host.ok(&["projects", "cleanup", text(of)]);
+    assert!(root() == text(&two.server) && auto(&two.server).contains(r#""auto":true"#), "{said:?}\n{}\n{}\n{}", root(), auto(&two.server), auto(&copy));
+}
+
 /// A repository got another name where it is kept, and so did its folder: the
 /// way a person renames one. Git's own folder in it is the one it was.
 #[test]
