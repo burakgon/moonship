@@ -373,9 +373,11 @@ private struct RepositoryTick: View {
     /// What keeps the tick as it is; nil: a press turns it.
     let why: String?
     let turn, open: () -> Void
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let name = ReviewSource.visible(one.name)
+        let lines = size.isAccessibilitySize ? 2 : 1
         TickLayout(words: ChangesRow.words) {
             Button(action: turn) {
                 HStack(spacing: 12) {
@@ -384,7 +386,7 @@ private struct RepositoryTick: View {
                         .foregroundStyle(one.ticked ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                         .opacity(why == nil ? 1 : 0.5)
                         .frame(width: ChangesRow.sign)
-                    Text(verbatim: RepositoryWords.short(name)).lineLimit(1)
+                    Text(verbatim: RepositoryWords.short(name)).lineLimit(lines).truncationMode(.middle)
                         .foregroundStyle(one.ticked ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
                 }
                 .padding(.leading, Measure.margin).padding(.vertical, 9)
@@ -393,7 +395,7 @@ private struct RepositoryTick: View {
             }
             .buttonStyle(TickStyle()).disabled(why != nil)
             .accessibilityLabel(Text(verbatim: [name, why].compactMap { $0 }.joined(separator: ", ")))
-            .accessibilityAddTraits(one.ticked ? [.isToggle, .isSelected] : .isToggle)
+            .accessibilityAddTraits(one.ticked ? .isSelected : [])
             .accessibilityIdentifier("start-repository-" + one.name)
             if let why {
                 Text(verbatim: why).font(.footnote).foregroundStyle(Ink.secondary)
@@ -406,7 +408,7 @@ private struct RepositoryTick: View {
                 let from = PlaceWords.start(ReviewSource.visible(one.from))
                 Button(action: open) {
                     HStack(spacing: 4) {
-                        Text(verbatim: from).font(.subheadline).lineLimit(1)
+                        Text(verbatim: from).font(.subheadline).lineLimit(lines).truncationMode(.middle)
                             .foregroundStyle(one.ticked ? Ink.secondary : Ink.tertiary)
                         WaySign()
                     }
