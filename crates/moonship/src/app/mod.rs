@@ -80,6 +80,7 @@ mod rings;
 pub(crate) mod welcome;
 pub(crate) mod voice;
 pub mod window;
+mod windows;
 mod actions;
 mod editors;
 

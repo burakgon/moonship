@@ -16,7 +16,9 @@ use super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgb, Rgba, Theme, scale},
+    windows::Each,
 };
+use std::cell::Cell;
 
 /// What floats, by the corners it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,28 +192,26 @@ impl State {
     }
 }
 
-thread_local! {
-    /// The button the window's open menu opened from, as it is drawn now.
-    static OPENED: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
-    /// Whether that button was drawn lit since the window told of it.
-    static LIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The button drawn under the pointer since then, not dim.
-    static OVER: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
-}
+/// The button the window's open menu opened from, as it is drawn now.
+static OPENED: Each<Cell<Option<Rect>>> = Each::new();
+/// Whether that button was drawn lit since the window told of it.
+static LIT: Each<Cell<bool>> = Each::new();
+/// The button drawn under the pointer since then, not dim.
+static OVER: Each<Cell<Option<Rect>>> = Each::new();
 
 /// The window tells, before it draws, which button its open menu opened
 /// from: none where no menu is open, or one opened at the pointer.
 pub fn set_opened(r: Option<Rect>) {
-    OPENED.with(|opened| opened.set(r));
-    LIT.with(|lit| lit.set(false));
-    OVER.with(|over| over.set(None));
+    OPENED.set(r);
+    LIT.set(false);
+    OVER.set(None);
 }
 
 /// How a button at `r` stands: the one under the pointer is remembered,
 /// and the one whose menu is open is lit as if it were.
 fn met(r: Rect, state: State) -> State {
     if state.hover && !state.off {
-        OVER.with(|over| over.set(Some(r)));
+        OVER.set(Some(r));
     }
     state.opened(r)
 }
@@ -219,7 +219,7 @@ fn met(r: Rect, state: State) -> State {
 /// The button the pointer is on in the last picture, for a menu that what
 /// it does opens later: it stands under the button that was pressed.
 pub fn under_pointer() -> Option<Rect> {
-    OVER.with(std::cell::Cell::get)
+    OVER.get()
 }
 
 /// Whether two places are one button's: a name beside it that is measured
@@ -233,9 +233,9 @@ fn same(a: Rect, b: Rect) -> bool {
 /// Whether the button at `r` opened the menu that is open: it shows lit,
 /// as under the pointer, until the menu goes.
 pub fn opened(r: Rect) -> bool {
-    let holds = r.width > 0 && OPENED.with(|opened| opened.get().is_some_and(|from| same(from, r)));
+    let holds = r.width > 0 && OPENED.get().is_some_and(|from| same(from, r));
     if holds {
-        LIT.with(|lit| lit.set(true));
+        LIT.set(true);
     }
     holds
 }
@@ -250,7 +250,7 @@ pub fn lit(r: Rect, hover: bool) -> bool {
 /// Whether the last picture had the open menu's button lit, as the
 /// window's tests read it.
 pub fn opener_lit() -> bool {
-    LIT.with(std::cell::Cell::get)
+    LIT.get()
 }
 
 /// The ring round a control the keys are on: the ink at a little over
@@ -1072,6 +1072,26 @@ pub fn told(p: &mut Paint<'_, '_>, at: &Told, theme: &Theme) {
 mod tests {
     use super::*;
     use crate::app::theme::{DARK, LIGHT, OLED};
+    use crate::app::windows::{Own, enter};
+
+    /// Two windows can have a button at the same place: the one whose menu
+    /// is open in the first is not lit in the second, and the one under the
+    /// pointer there is none of the first's.
+    #[test]
+    fn a_menu_open_in_one_window_lights_no_button_in_another() {
+        let button = Rect { x: 40, y: 8, width: 60, height: 26 };
+        let (one, other) = (Own::default(), Own::default());
+        let _here = enter(&one);
+        set_opened(Some(button));
+        {
+            let _here = enter(&other);
+            assert!(!lit(button, false) && !opener_lit());
+            assert!(lit(button, true) && under_pointer() == Some(button));
+            set_opened(None);
+        }
+        assert!(!opener_lit() && under_pointer().is_none());
+        assert!(lit(button, false) && opener_lit());
+    }
 
     #[test]
     fn every_look_has_planes_that_climb_and_an_edge_that_shows() {

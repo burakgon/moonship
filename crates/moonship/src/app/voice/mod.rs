@@ -27,7 +27,7 @@ pub mod words;
 
 pub use paint::{covers, dock, room, terminal};
 
-use crate::app::{connection::Connection, menus::Command, shortcuts::{self, Chord}, sidebar::Rect};
+use crate::app::{connection::Connection, menus::Command, shortcuts::{self, Chord}, sidebar::Rect, windows::Each};
 use desktop::window::{Key, KeyKind, Waker, modifiers};
 use ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
 use std::cell::RefCell;
@@ -784,9 +784,9 @@ fn level_line(bars: &[f32]) -> String {
 
 thread_local! {
     static KNOWN: RefCell<Known> = RefCell::default();
-    static LOOK: RefCell<Look> = RefCell::default();
-    static HITS: RefCell<Vec<(Hit, Rect)>> = const { RefCell::new(Vec::new()) };
 }
+static LOOK: Each<RefCell<Look>> = Each::new();
+static HITS: Each<RefCell<Vec<(Hit, Rect)>>> = Each::new();
 
 /// What the settings show of talking.
 pub fn known() -> Known {
@@ -2181,6 +2181,23 @@ fn usual(lang: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::windows::{Own, enter};
+
+    /// A press is for what was drawn of talking in the window it is in, and
+    /// a window that covers its own leaves the others'.
+    #[test]
+    fn a_microphone_is_hit_in_the_window_that_drew_it() {
+        let at = Rect { x: 10, y: 10, width: 20, height: 20 };
+        let (one, other) = (Own::default(), Own::default());
+        let _here = enter(&one);
+        drawn(Hit::Mic, at);
+        {
+            let _here = enter(&other);
+            assert_eq!((hit(15., 15.), hits().len()), (None, 0));
+            hide();
+        }
+        assert_eq!(hit(15., 15.), Some((Hit::Mic, at)));
+    }
 
     fn known(ids: &[&str]) -> Vec<Language> {
         ids.iter().map(|id| Language { id: (*id).into(), name: (*id).into(), on_device: true }).collect()

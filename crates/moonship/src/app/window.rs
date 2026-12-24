@@ -673,6 +673,7 @@ fn open(
         updates: Default::default(),
         writing: Default::default(),
         welcome: welcome::at_first_start(),
+        own: Default::default(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1431,6 +1432,8 @@ struct Viewer {
     writing: slash::Writing,
     /// The Welcome page, where it is open.
     welcome: Option<welcome::WelcomeCard>,
+    /// What the parts that draw keep of this window by themselves.
+    own: super::windows::Own,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1452,6 +1455,7 @@ struct Stats {
 
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
+        let _here = super::windows::enter(&self.own);
         // A quit asked for outside the window asks about what is not saved
         // as closing the window does.
         let event = if matches!(event, Event::Quit) { Event::Close } else { event };

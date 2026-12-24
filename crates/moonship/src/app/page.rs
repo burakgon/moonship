@@ -17,6 +17,7 @@ use super::{
     renderer::Align,
     sidebar::Rect,
     theme::{Rgb, Rgba, Theme, scale},
+    windows::Each,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -827,10 +828,9 @@ struct Drawn {
     buttons: Vec<(Instant, Buttons)>,
 }
 
-thread_local! {
-    static FRAME: Cell<u64> = const { Cell::new(0) };
-    static DRAWN: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
-}
+/// The frames the window drew, and the heads of the last.
+static FRAME: Each<Cell<u64>> = Each::new();
+static DRAWN: Each<RefCell<Vec<Drawn>>> = Each::new();
 
 /// The window draws anew: a head it does not draw this time is gone.
 pub fn new_frame() {
@@ -1369,6 +1369,7 @@ mod tests {
     use super::*;
     use crate::app::renderer::Mark;
     use crate::app::theme::{DARK, LIGHT, OLED};
+    use crate::app::windows::{Own, enter};
 
     const SCALE: f64 = 2.;
 
@@ -1430,6 +1431,28 @@ mod tests {
         new_frame();
         new_frame();
         assert!(DRAWN.with(|drawn| drawn.borrow().is_empty()));
+    }
+
+    /// A second window that draws meanwhile has nothing to do with which
+    /// button has only just come in the first.
+    #[test]
+    fn a_head_is_that_of_the_window_that_drew_it() {
+        let at = |name: &str| vec![(Rect { x: 200, y: 7, width: 90, height: 26 }, name.to_owned())];
+        let head = Rect { x: 0, y: 0, width: 600, height: 40 };
+        let now = Instant::now();
+        let (one, other) = (Own::default(), Own::default());
+        let _here = enter(&one);
+        for (name, came) in [("Edit", now), ("Delete", now + SETTLE)] {
+            new_frame();
+            keep(head, at(name), came);
+        }
+        {
+            let _here = enter(&other);
+            assert!(!came_by(240, 20, now + SETTLE));
+            new_frame();
+            new_frame();
+        }
+        assert!(came_by(240, 20, now + SETTLE));
     }
 
     /// A button is known by its words but for what they count, and the

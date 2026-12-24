@@ -4,27 +4,36 @@
 //! column too, so that a line keeps its words.
 
 use crate::app::glyphs::{Held, Size};
+use crate::app::windows::Each;
 use crate::settings::CHAT_TEXT_SIZES;
 use std::cell::Cell;
 
 thread_local! {
-    /// The size the settings keep, and the one this window shows, in points.
-    static SIZES: Cell<(u8, u8)> = const { Cell::new((14, 14)) };
+    /// The size the settings keep, in points.
+    static KEPT: Cell<u8> = const { Cell::new(14) };
+}
+/// The size this window shows, in points, after the settings' that it is of.
+static SIZES: Each<Cell<(u8, u8)>> = Each::new();
+
+/// The size the settings keep, and the one this window shows. What it made
+/// of a size that they no longer keep is gone with that.
+fn sizes() -> (u8, u8) {
+    let (kept, own) = (KEPT.get(), SIZES.get());
+    if own.0 == kept { own } else { (kept, kept) }
 }
 
-/// The chats' text is `points` large, as the settings say. What this window
+/// The chats' text is `points` large, as the settings say. What a window
 /// made of the size before goes with that.
 pub fn set_text_size(points: u8) {
-    if SIZES.get().0 != points {
-        SIZES.set((points, points));
-    }
+    KEPT.set(points);
+    SIZES.set(sizes());
 }
 
 /// Makes the text of this window's chats larger or smaller `by` points, or
 /// for nothing as large as the settings say. Whether it is another size
 /// then: at the largest and the smallest it stays as it is.
 pub fn zoom(by: i8) -> bool {
-    let (kept, before) = SIZES.get();
+    let (kept, before) = sizes();
     let now = if by == 0 { kept } else { before.saturating_add_signed(by).clamp(*CHAT_TEXT_SIZES.start(), *CHAT_TEXT_SIZES.end()) };
     SIZES.set((kept, now));
     now != before
@@ -32,7 +41,7 @@ pub fn zoom(by: i8) -> bool {
 
 /// Text is measured and drawn as large as the chats' while this lives.
 pub fn held() -> Held {
-    Size::of(SIZES.get().1).hold()
+    Size::of(sizes().1).hold()
 }
 
 /// The scale a chat, or a field like its own, is laid out and drawn in where
@@ -59,6 +68,7 @@ impl TextOf {
 #[cfg(test)]
 impl Drop for TextOf {
     fn drop(&mut self) {
+        KEPT.set(14);
         SIZES.set((14, 14));
     }
 }
@@ -73,6 +83,7 @@ mod tests {
             text::{self, Ink, Laid},
             view::Frame,
         },
+        windows::{Own, enter},
     };
 
     #[test]
@@ -90,6 +101,30 @@ mod tests {
         assert_eq!(now(), 11);
         set_text_size(12);
         assert_eq!(now(), 12);
+    }
+
+    #[test]
+    fn one_window_grows_its_text_alone() {
+        let _text = TextOf::points(16);
+        let (one, other) = (Own::default(), Own::default());
+        let shown = || {
+            [&one, &other].map(|window| {
+                let _here = enter(window);
+                sizes().1
+            })
+        };
+        {
+            let _here = enter(&one);
+            assert!(zoom(1) && zoom(1));
+        }
+        assert_eq!(shown(), [18, 16]);
+        // Another size in the settings is every window's, whichever of them
+        // read it.
+        {
+            let _here = enter(&other);
+            set_text_size(12);
+        }
+        assert_eq!(shown(), [12, 12]);
     }
 
     /// A Pane `width` points wide of a window at twice its points, its dock
