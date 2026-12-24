@@ -105,9 +105,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     }
 
     private fun begins(epoch: String) {
-        room.line.connect { _, receive, over ->
+        room.line.connect { owed, receive, over ->
             tell = receive
             end = over
+            hear(owed)
             object : ChatPipe {
                 override fun write(bytes: ByteArray): Boolean {
                     hear(bytes)
@@ -121,6 +122,16 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
 
     /** That this is all there is of it so far. */
     fun isReady() = say(numbered().put("ready", true))
+
+    /** The connection to it is lost, until it [returns]. */
+    fun leaves() {
+        tell = null
+        end(LinkException(Failure.Offline))
+    }
+    fun returns() {
+        begins("k")
+        isReady()
+    }
 
     /** Its program began anew: nothing of the conversation is there until it is told again. */
     fun beginsAnew() {

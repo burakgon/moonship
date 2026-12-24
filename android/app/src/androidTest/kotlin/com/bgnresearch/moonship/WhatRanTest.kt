@@ -375,6 +375,28 @@ internal class WhatRanTest {
         ui.onNodeWithTag("ran-cut").assertTextEquals("The first 2.5 MB are not shown.")
     }
 
+    /** Without a connection there are the rows, and of an output what the phone holds. The rest comes by itself with the next one, asked for once. */
+    @Test fun withoutAConnectionWhatIsHereIsReadAndTheRestComesWithTheNext() {
+        open(turn("t", 1, CHECKED), run("s1", "make check", lines(301..304)).put("cut", 7_000), answer("x", "t", 20))
+        main {
+            wholes["s1"] = run("s1", "make check", lines(1..304))
+            leaves()
+        }
+        assertEquals(listOf("run-s1 make check"), rows())
+        tap("ran-row-run-s1 make check")
+        seen("ran-again")
+        assertTrue(sees(304))
+        tap("ran-again")
+        assertEquals(0, main { heard("item") }.size)
+        main { returns() }
+        ui.waitUntil("it has come", 5_000) { main { room.ran.whole } != null }
+        gone("ran-again")
+        assertTrue(sees(304))
+        assertEquals(1, main { heard("item") }.size)
+        ui.onNodeWithTag("ran-output").performScrollToIndex(0)
+        assertTrue(sees(1))
+    }
+
     /** Of one that goes on the end is seen as more of it comes, until someone goes up, however little, and again once they are back at it. */
     @Test fun theEndOfAnOutputIsFollowedUntilSomeoneGoesUp() {
         fun goes(until: Int) = run("s1", "make check", lines(1..until)).put("state", "doing")
