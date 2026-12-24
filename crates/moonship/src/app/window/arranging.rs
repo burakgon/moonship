@@ -362,7 +362,7 @@ impl Viewer {
     /// The keys move what the lit row of the list is of, by one.
     pub(super) fn step_in_front(&mut self, view: View, command: Command) {
         let computer = self.connection.name().to_owned();
-        let Some(bar) = self.bar.as_ref().filter(|bar| bar.shows_all()) else { return self.does_not_fit(view, command) };
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.shows_all() && bar.picks().len() < 2) else { return self.does_not_fit(view, command) };
         let Some(thing) = bar.thing_in_front() else { return self.does_not_fit(view, command) };
         let [up, down] = bar.steps(&computer, &thing);
         let (side, beside) = if command == Command::MoveUp { ("before", up) } else { ("after", down) };

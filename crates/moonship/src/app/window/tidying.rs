@@ -118,7 +118,7 @@ impl Viewer {
 
     /// The rows a menu or a key acts on: those chosen with ⌘ or Shift where
     /// `row` is one of them, or `row` alone.
-    fn rows_for(&self, row: Option<(String, Row)>) -> Vec<(String, Row)> {
+    pub(super) fn rows_for(&self, row: Option<(String, Row)>) -> Vec<(String, Row)> {
         let Some(bar) = &self.bar else { return Vec::new() };
         let picks = bar.picks();
         match row {

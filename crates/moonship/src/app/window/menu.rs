@@ -1077,6 +1077,18 @@ impl Viewer {
     fn list_menu(&self, action: Action) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
+        // One of several rows chosen together has what is done with them all.
+        let row = match &action {
+            Action::Open { computer, workspace, .. } | Action::Work { computer, workspace } => Some((computer, crate::rows::Row::Workspace(workspace.clone()))),
+            Action::Agent { computer, terminal } => Some((computer, crate::rows::Row::Terminal(*terminal))),
+            _ => None,
+        };
+        if let Some((computer, row)) = row.and_then(|(computer, row)| Some((computer, bar.row_for(computer, row)?)))
+            && self.rows_for(Some((computer.clone(), row.clone()))).len() > 1
+        {
+            self.tidy_items(&mut menu, computer, row, None);
+            return menu;
+        }
         match action {
             // What a row's computer can do is known once it is in front.
             ref away @ (Action::Open { ref computer, ref workspace, .. } | Action::Work { ref computer, ref workspace }) if *computer != self.connection.name() => {
