@@ -119,7 +119,7 @@ extension Fleet {
         let away = { [weak self] in if self?.said == notice { self?.said = nil } }
         if !lasts {
             Task {
-                try? await Task.sleep(for: NoticeLine.shown)
+                try? await Task.sleep(for: undo == nil ? NoticeLine.shown : NoticeLine.undone)
                 away()
             }
         }

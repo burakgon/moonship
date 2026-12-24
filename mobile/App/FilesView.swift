@@ -537,7 +537,8 @@ struct FolderPage: View {
             }
         }
         .task(id: notice) {
-            guard (try? await Task.sleep(for: NoticeLine.shown)) != nil else { return }
+            let stays = notice == .copied ? NoticeLine.shown : NoticeLine.undone
+            guard (try? await Task.sleep(for: stays)) != nil else { return }
             if files.notice == notice { files.notice = nil }
         }
     }

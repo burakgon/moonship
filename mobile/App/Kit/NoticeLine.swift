@@ -7,6 +7,9 @@ import SwiftUI
 struct NoticeLine: View {
     /// How long a notice stays.
     static let shown: Duration = .seconds(6)
+    /// How long one stays that has an Undo, or another way on: as in the
+    /// window.
+    static let undone: Duration = .seconds(8)
 
     let text: Text
     /// What is left of the time before it happens, from 1 to 0; no ring without it.

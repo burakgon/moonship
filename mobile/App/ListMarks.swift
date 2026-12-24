@@ -308,7 +308,7 @@ struct ListSaid: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: said.id) {
                     guard !said.lasts else { return }
-                    try? await Task.sleep(for: NoticeLine.shown)
+                    try? await Task.sleep(for: said.undo == nil ? NoticeLine.shown : NoticeLine.undone)
                     if !Task.isCancelled, marking.said?.id == said.id { withAnimation { marking.said = nil } }
                 }
         }

@@ -92,7 +92,7 @@ internal fun NoticeSlot(notices: Notices, modifier: Modifier = Modifier) {
     SideEffect {
         notices.stay = { action ->
             Notices.time(action, listening = service?.isTouchExplorationEnabled == true,
-                asked = asked?.calculateRecommendedTimeoutMillis(Notices.SHOWN, containsText = true, containsControls = action) ?: 0)
+                asked = asked?.calculateRecommendedTimeoutMillis(Notices.usual(action), containsText = true, containsControls = action) ?: 0)
         }
     }
     val now = notices.shown

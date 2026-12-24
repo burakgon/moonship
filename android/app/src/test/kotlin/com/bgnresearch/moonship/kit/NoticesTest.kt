@@ -50,7 +50,7 @@ class NoticesTest {
         notices.say(Notice("Link copied"))
         notices.say(Notice("Path copied"))
         assertEquals("Marked done", notices.shown?.words)
-        pass(5_000)
+        pass(7_000)
         assertEquals("Path copied", notices.shown?.words)
         pass(6_000)
         assertNull(notices.shown)
@@ -63,10 +63,10 @@ class NoticesTest {
         sleeps = false
         pass(6_000)
         assertNull(notices.shown)
-        // Said while it is so, it stays its time as every other.
+        // Said while it is so, it stays its time as every other Undo.
         sleeps = true
         notices.say(Notice("“Bench” is asleep.", "Undo", still = { sleeps }))
-        pass(5_999)
+        pass(7_999)
         assertEquals("“Bench” is asleep.", notices.shown?.words)
     }
 
@@ -87,15 +87,15 @@ class NoticesTest {
         pass(1_000)
         notices.say(undo("Marked done"))
         assertEquals("Marked done", notices.shown?.words)
-        pass(6_000)
+        pass(8_000)
         assertSame(close, notices.shown)
-        assertEquals(13_000L, notices.left())
+        assertEquals(11_000L, notices.left())
     }
 
     @Test fun aCloseThatHappenedMeanwhileIsNotOfferedAgain() {
         notices.say(undo("Closing “Bench”", due = 5_000))
         notices.say(undo("Marked done"))
-        pass(6_000)
+        pass(8_000)
         assertNull(notices.shown)
     }
 
@@ -111,7 +111,7 @@ class NoticesTest {
         notices.say(undo("Archived"))
         notices.say(Notice("Path copied"))
         notices.say(Notice("The file could not be read", failed = true))
-        pass(6_000)
+        pass(8_000)
         assertEquals("The file could not be read", notices.shown?.words)
         pass(6_000)
         assertEquals("Path copied", notices.shown?.words)
@@ -178,8 +178,9 @@ class NoticesTest {
     }
 
     @Test fun somebodyWhoHasToHearItHasTwentySecondsForAnUndo() {
-        assertEquals(6_000L, Notices.time(action = true, listening = false, asked = 6_000))
-        assertEquals(20_000L, Notices.time(action = true, listening = true, asked = 6_000))
+        assertEquals(8_000L, Notices.time(action = true, listening = false, asked = 8_000))
+        assertEquals(8_000L, Notices.time(action = true, listening = false, asked = 0))
+        assertEquals(20_000L, Notices.time(action = true, listening = true, asked = 8_000))
         assertEquals(6_000L, Notices.time(action = false, listening = true, asked = 6_000))
         // The phone's own "time to take action" makes it longer, never shorter.
         assertEquals(60_000L, Notices.time(action = true, listening = true, asked = 60_000))

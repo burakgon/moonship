@@ -35,7 +35,7 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
     var shown by mutableStateOf<Notice?>(null)
         private set
     /** How long a notice stays, by whether something can be pressed in it. The slot asks the phone. */
-    var stay: (Boolean) -> Long = { SHOWN }
+    var stay: (Boolean) -> Long = { usual(it) }
     private var ends = 0L
     private val waiting = mutableListOf<Notice>()
 
@@ -96,13 +96,16 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
     }
 
     companion object {
-        /** How long a notice stays. */
+        /** How long a notice stays, and one with an Undo, or with another action: as in the window. */
         const val SHOWN = 6_000L
+        const val ACTION = 8_000L
         /** How long one with an action stays for somebody who has to hear it and find it first. */
         const val HEARD = 20_000L
 
+        fun usual(action: Boolean): Long = if (action) ACTION else SHOWN
+
         /** [asked] is what the phone's own "time to take action" makes of the usual time; some answer "for ever". */
         fun time(action: Boolean, listening: Boolean, asked: Long): Long =
-            maxOf(if (action && listening) HEARD else SHOWN, if (asked == Long.MAX_VALUE) HEARD else asked)
+            maxOf(if (action && listening) HEARD else usual(action), if (asked == Long.MAX_VALUE) HEARD else asked)
     }
 }
