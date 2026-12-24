@@ -20,6 +20,7 @@ use crate::chat::js::J;
 use crate::letters::{self, meant};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -470,8 +471,71 @@ fn hit(said: &Said, at: usize, words: &Words) -> Option<Hit> {
         spots
     };
     let (line, spots) = said.text.lines().map(|line| (line, spots_in(line))).find(|(_, spots)| !spots.is_empty())?;
-    let (line, spots) = cut(line, &spots);
+    // What a person wrote stands as they wrote it, here as in a conversation.
+    let (line, spots) = if said.you { (line.to_owned(), spots) } else { unsigned(line, spots) };
+    let (line, spots) = cut(&line, &spots);
     Some(Hit { you: said.you, at, line, spots })
+}
+
+/// An agent's line without the signs of bold, of code and of a heading: a
+/// conversation draws what they mean and never shows them. Where one of them
+/// was searched for, the line stays as it is.
+fn unsigned(line: &str, spots: Vec<(usize, usize)>) -> (String, Vec<(usize, usize)>) {
+    let signs = signs(line);
+    if signs.iter().any(|sign| spots.iter().any(|(at, end)| *at < sign.end && sign.start < *end)) {
+        return (line.to_owned(), spots);
+    }
+    let gone = |at: usize| signs.iter().take_while(|sign| sign.end <= at).map(ExactSizeIterator::len).sum::<usize>();
+    let spots = spots.into_iter().map(|(at, end)| (at - gone(at), end - gone(end))).collect();
+    let (mut words, mut from) = (String::with_capacity(line.len()), 0);
+    for sign in &signs {
+        words.push_str(&line[from..sign.start]);
+        from = sign.end;
+    }
+    words.push_str(&line[from..]);
+    (words, spots)
+}
+
+/// Where the signs of bold, of code and of a heading stand in a line, in
+/// order: only those that open and close something. What is in code is as it
+/// is, whatever stands there.
+fn signs(line: &str) -> Vec<Range<usize>> {
+    let mut signs = Vec::new();
+    let lead = line.len() - line.trim_start().len();
+    let level = line[lead..].len() - line[lead..].trim_start_matches('#').len();
+    let mut at = lead;
+    if (1..=6).contains(&level) && line[lead + level..].starts_with(' ') {
+        signs.push(lead..lead + level + 1);
+        at = lead + level + 1;
+    }
+    let mut bold = None;
+    while let Some(next) = line[at..].find(['`', '*']).map(|n| at + n) {
+        let rest = &line[next..];
+        at = if rest.starts_with('`') {
+            let run = rest.len() - rest.trim_start_matches('`').len();
+            match rest[run..].find(&rest[..run]) {
+                Some(code) if code > 0 => {
+                    let end = next + run + code;
+                    signs.extend([next..next + run, end..end + run]);
+                    end + run
+                }
+                _ => next + run,
+            }
+        } else if let Some(bolder) = rest.strip_prefix("**") {
+            match bold {
+                Some(open) if !line[..next].ends_with(char::is_whitespace) => {
+                    signs.extend([open..open + 2, next..next + 2]);
+                    bold = None;
+                }
+                _ => bold = bolder.starts_with(|c: char| !c.is_whitespace()).then_some(next),
+            }
+            next + 2
+        } else {
+            next + 1
+        };
+    }
+    signs.sort_unstable_by_key(|sign| sign.start);
+    signs
 }
 
 /// A line cut around its first spot, without the blanks it begins and ends
@@ -531,6 +595,31 @@ mod tests {
         assert!(hits(&talk, &Words::of("socket kernel")).is_empty());
         assert!(hits(&talk, &Words::of(r#""bridge fails""#)).is_empty());
         assert_eq!(hits(&talk, &Words::of(r#""bridge test""#)).len(), 1);
+    }
+
+    /// What an agent said is read in a list as in its conversation, without
+    /// the signs of bold and of code; its words are marked where they stand
+    /// then. A person's words, and what no sign was closed in, are as written.
+    #[test]
+    fn a_line_of_an_agents_is_shown_without_the_signs_its_conversation_draws() {
+        let found = |you: bool, line: &str, typed: &str| {
+            let talk = [message(you, line)];
+            let hit = hits(&talk.iter().collect::<Vec<_>>(), &Words::of(typed)).remove(0);
+            let spots = hit.spots.iter().map(|(at, end)| hit.line[*at..*end].to_owned()).collect::<Vec<_>>().join(" ");
+            (hit.line, spots)
+        };
+        let line = "1. Add **jitter** to `retry.rs`, so that **a hundred** clients do not come at once";
+        let plain = "1. Add jitter to retry.rs, so that a hundred clients do not come at once";
+        assert_eq!(found(false, line, "jitter clients"), (plain.into(), "jitter clients".into()));
+        assert_eq!(found(false, line, "hundred retry"), (plain.into(), "retry hundred".into()));
+        assert_eq!(found(true, line, "jitter"), (line.into(), "jitter".into()));
+        assert_eq!(found(false, "## The jitter", "jitter"), ("The jitter".into(), "jitter".into()));
+        for as_it_is in ["2 ** 3 is no jitter", "a jitter that is **never closed", "one ` jitter", "#jitter", "* a jitter *"] {
+            assert_eq!(found(false, as_it_is, "jitter").0, as_it_is);
+        }
+        // Code is as it is, and so is what was searched for.
+        assert_eq!(found(false, "Read `src/**/*.rs` and `tests/**` for jitter", "jitter").0, "Read src/**/*.rs and tests/** for jitter");
+        assert_eq!(found(false, line, "\"**jitter\"").0, line);
     }
 
     #[test]

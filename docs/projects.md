@@ -614,7 +614,8 @@ moonship projects remove FOLDER [--look | KEY]
   the words stands (`"two words"` together), each with up to three lines:
   `"hits":[{"you":true,"at":2,"line":"…","spots":[[9,15]]}]`, where `you` is
   on what the person said, `at` counts the messages from 0 and `spots` says in
-  bytes where in `line` the words stand. `--in FOLDER`, given as often as
+  bytes where in `line` the words stand. What an agent said is without the
+  signs of bold, of code and of a heading there. `--in FOLDER`, given as often as
   needed, keeps to conversations of those folders. It reads the newest first,
   for some 2.5 seconds once it has listed them, and answers what it found with
   `"read":N,"of":M`: where N is below M, `--from N` goes on from there. Each

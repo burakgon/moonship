@@ -368,14 +368,14 @@ fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very
     let mut said: Vec<&str> = picks[from + 1..].iter().map(|row| row.trim_start_matches('*')).collect();
     said.sort_unstable();
     assert_eq!(said, [
-        "1. Add **jitter**, so that a hundred clients do not come at once | Gemini CLI · Quiet the import | 3m",
+        "1. Add jitter, so that a hundred clients do not come at once | Gemini CLI · Quiet the import | 3m",
         "How much jitter? | You · Quiet the import | 3m",
         "With jitter it is quiet | Gemini CLI · Quiet the import | 3m",
     ]);
     maybe_save_frame(&mut app, &host.0, "said-in-conversations");
     // Its message is far before the last ones, which alone are told at
     // first: they come until it is there. Its agent is not started to read.
-    app.pick("1. Add **jitter**, so that a hundred clients do not come at once");
+    app.pick("1. Add jitter, so that a hundred clients do not come at once");
     until(|| open_in(&host, CHAT).is_some());
     let chat = open_in(&host, CHAT).unwrap();
     found_at(&mut app, &chat, "i3");
