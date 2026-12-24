@@ -37,7 +37,10 @@ struct ChatRanSheet: View {
             .background(theme.raisedSheet)
             .sheetTitle("What Ran")
             .navigationDestination(for: ChatRan.Run.self) {
-                ChatRanOutput(feed: feed, turn: turn, opened: $0).environment(\.pushedPage, true).sheetPage()
+                // On the ground of the rows, not on the grey the system gives a
+                // page over the first.
+                ChatRanOutput(feed: feed, turn: turn, opened: $0).environment(\.pushedPage, true)
+                    .containerBackground(theme.raisedSheet, for: .navigation)
             }
         }
         // Not said by the rows: with a run open from the start, as after a
