@@ -58,16 +58,25 @@ abstract class BuildTerminalNative @Inject constructor(
         }
         for ((abi, triple) in targets) {
             val out = libraries.get().dir(abi).asFile.apply { mkdirs() }
-            process.exec {
+            fun link(name: String, vararg parts: Any) = process.exec {
                 workingDir(module)
                 commandLine(clang, "--target=${triple}26", "-std=c17", "-O3", "-fPIC",
                     "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections",
-                    "-Wall", "-Wextra", "-Werror", "-shared", "-I../../mobile/Engine",
-                    "src/main/cpp/terminal.c", cargo.resolve("$triple/release/libmoonship_mobile.a"),
-                    "-Wl,-soname,libmoonship_terminal.so,--no-undefined,--exclude-libs,ALL,--gc-sections",
+                    "-Wall", "-Wextra", "-Werror", "-shared", "-I../../mobile/Engine", *parts,
+                    "-Wl,-soname,$name,--no-undefined,--exclude-libs,ALL,--gc-sections",
                     "-Wl,-z,relro,-z,now,-z,noexecstack,-z,max-page-size=16384,-z,common-page-size=16384",
-                    "-llog", "-ldl", "-lm", "-o", out.resolve("libmoonship_terminal.so"))
+                    "-llog", "-ldl", "-lm", "-o", out.resolve(name))
             }
+            link("libmoonship_terminal.so", "src/main/cpp/terminal.c", cargo.resolve("$triple/release/libmoonship_mobile.a"))
+            // What draws diagrams and formulas, a library of its own: its Rust catches a panic, the engine's
+            // ends the app at one, and a linker would take one for the other. It is loaded as it is first asked.
+            process.exec {
+                workingDir(module)
+                environment("ANDROID_NDK_HOME", ndk)
+                environment("CARGO_TARGET_DIR", cargo.resolve("draw"))
+                commandLine("sh", "../../tools/draw.sh", out, "android-${triple.substringBefore('-')}")
+            }
+            link("libmoonship_drawing.so", "src/main/cpp/draw.c", out.resolve("libmoonship_draw.so"))
         }
     }
 }
@@ -79,7 +88,8 @@ val nativeLibraries = tasks.register<BuildTerminalNative>("buildTerminalNative")
     sources.from(fileTree(repo) {
         include("Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", "crates/vt/src/**",
             "crates/moonship/src/app/boxes.rs", "crates/moonship/src/app/sprites.rs",
-            "mobile/Engine/Cargo.toml", "mobile/Engine/MoonshipVT.h", "mobile/Engine/src/**")
+            "mobile/Engine/Cargo.toml", "mobile/Engine/MoonshipVT.h", "mobile/Engine/src/**",
+            "draw/**", "tools/draw.sh", "tools/draw-notices.py")
     }, fileTree("src/main/cpp"))
     cargoTarget.set(layout.buildDirectory.dir("cargo"))
     libraries.set(layout.buildDirectory.dir("generated/terminalJni"))

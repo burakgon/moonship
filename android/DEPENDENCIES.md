@@ -27,6 +27,21 @@ stripped Android build with NDK 30.0.16248370 measured 8,159,648 bytes
 on arm64-v8a and 8,875,840 on x86_64 per library. Both use 16 KiB ELF
 alignment. Recheck package size when changing the Go toolchain or pins.
 
+## Diagrams and formulas
+
+What draws the diagrams and formulas of a chat is `draw/`, the code the
+desktop runs as a program of its own and the iPhone carries as a library:
+[merman and RaTeX](../docs/dependencies.md#diagrams-and-formulas), pinned by
+[their lock file](../draw/Cargo.lock). `tools/draw.sh` builds it with the NDK
+for both processors. It answers with shapes, words and numbers alone, which
+the app paints with the system's own lines and letters.
+
+It is a library apart from the engine, for a panic is caught in it and ends
+the app in that one. A chat loads it as it first has something to draw, so
+neither the app's start nor a Terminal waits for it. Built with NDK
+30.0.16248370 it measured 12,653,864 bytes on arm64-v8a and 15,400,736 on
+x86_64. [Its notices](../draw/NOTICES.txt) are in Settings.
+
 ## Android libraries
 
 Kotlin and AndroidX supply Compose, lifecycle integration, camera preview,

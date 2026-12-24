@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -100,6 +101,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             room.goTo = null
         }
     }
+    val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list) { follow }) { room.drawing = it } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var invitation by remember(room) { mutableStateOf<WebInvitation?>(null) }
@@ -126,13 +128,13 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         OverFoot(list, { follow }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } }) {
             Box(Modifier.fillMaxSize()) {
                 LazyColumn(
-                    Modifier.fillMaxSize().ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
+                    Modifier.fillMaxSize().onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = ENDS),
                 ) {
                     waits(room, waits)
                     if (compacting) item("compacting") { CompactingRow() }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                        ChatRowView(room, session, state, row, link)
+                        CompositionLocalProvider(LocalDraws provides draws) { ChatRowView(room, session, state, row, link) }
                     }
                     if (room.loadingOlder) item("older") {
                         Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) { TurningRing(size = 18.dp) }
@@ -149,6 +151,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     invitation?.let { WebReview(it) { invitation = null } }
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
+    room.drawing?.let { ChatDrawingLook(it) { room.drawing = null } }
     RewindQuestion(room)
     SetUpQuestion(room)
     PlanNoteSheet(state.fleet, room)

@@ -83,6 +83,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
     /** The one that was pressed, while it is looked at. */
     var looking by mutableStateOf<ChatPicture?>(null)
+    /** The diagram that was pressed, while it is looked at. */
+    var drawing by mutableStateOf<ChatDrawing?>(null)
     /** When each step was first seen doing something, for its running time. */
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null

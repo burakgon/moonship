@@ -17,21 +17,24 @@ class ChatMarkdownTest {
             if (s.strike) put("strike", true)
             if (s.code) put("code", true)
             if (s.link != null) put("link", s.link)
+            if (s.formula != null) put("formula", s.formula)
         })
     }
 
-    private fun json(blocks: List<MdBlock>): JSONArray = JSONArray().apply {
+    /** [drawn]: as a client tells them that draws diagrams and formulas. */
+    private fun json(blocks: List<MdBlock>, drawn: Boolean): JSONArray = JSONArray().apply {
         for (b in blocks) put(when (b) {
             is MdBlock.Paragraph -> JSONObject().put("kind", "paragraph").put("spans", spans(b.spans))
             is MdBlock.Heading -> JSONObject().put("kind", "heading").put("level", b.level).put("spans", spans(b.spans))
-            is MdBlock.Code -> JSONObject().put("kind", "code").put("lang", b.lang).put("text", b.text)
-            is MdBlock.Quote -> JSONObject().put("kind", "quote").put("blocks", json(b.blocks))
+            is MdBlock.Code -> JSONObject().put("kind", "code").put("lang", b.lang).put("text", b.text).apply { if (drawn && b.open) put("open", true) }
+            is MdBlock.Formula -> JSONObject().put("kind", "formula").put("text", b.text)
+            is MdBlock.Quote -> JSONObject().put("kind", "quote").put("blocks", json(b.blocks, drawn))
             is MdBlock.Listing -> JSONObject().put("kind", "list").put("ordered", b.ordered).apply {
                 if (b.ordered) put("start", b.start)
                 put("items", JSONArray().apply {
                     for (item in b.items) put(JSONObject().apply {
                         if (item.check != null) put("check", item.check)
-                        put("blocks", json(item.blocks))
+                        put("blocks", json(item.blocks, drawn))
                     })
                 })
             }
@@ -50,13 +53,16 @@ class ChatMarkdownTest {
         else -> value
     }
 
-    @Test fun everySharedCaseReadsAsItsBlocks() {
-        val all = JSONObject(cases.readText()).getJSONArray("cases")
-        assertTrue(all.length() >= 99)
+    @Test fun everySharedCaseReadsAsItsBlocks() = readsAll("cases", 99)
+    @Test fun everySharedCaseOfWhatIsDrawnReadsAsItsBlocks() = readsAll("drawn", 39)
+
+    private fun readsAll(list: String, least: Int) {
+        val all = JSONObject(cases.readText()).getJSONArray(list)
+        assertTrue(all.length() >= least)
         val wrong = ArrayList<String>()
         for (i in 0 until all.length()) {
             val case = all.getJSONObject(i)
-            val got = json(ChatMarkdown.read(case.getString("md"), case.optBoolean("open")))
+            val got = json(ChatMarkdown.read(case.getString("md"), case.optBoolean("open")), drawn = list == "drawn")
             val expected = case.getJSONArray("blocks")
             if (plain(expected) != plain(got)) wrong.add("${case.getString("name")}\n  md:   ${JSONObject.quote(case.getString("md"))}\n  want: $expected\n  got:  $got")
         }
@@ -78,6 +84,9 @@ class ChatMarkdownTest {
             many("[a]("), many("[a](<"), many("[](x \"", last = "'"), many("[a](b)"),
             "[a](".repeat(MANY / 8) + " ".repeat(MANY / 4) + "\"" + "a".repeat(MANY / 4),
             many("<a"), many("<a", last = ">"), many("<ab:"), many("http://"), many(")", "https://x"), many("(", "https://x"),
+            many("\\[x\n", last = "\\]"), many("\\[x\n", "- x\n", "\\]"), many("> > > \\[x\n", last = "> > > \\]"), many("\\[x\n"), many("$\$x\n", last = "$$"), many("$$\n"),
+            many("- \\[x\n"), many("$"), many("\$5 "), many("$\$a "), many("\\(a "), many("\\("), many("\\( \\) "), many("*\\(*\\) "),
+            many("\\(", "|a|\n|-|\n|", "\\|\\)|"), many("\$a\\|", "|a|\n|-|\n|"), many("\$a\$ "),
         )
         for (text in texts) for (open in listOf(false, true)) {
             val began = System.nanoTime()

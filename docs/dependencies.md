@@ -15,8 +15,8 @@ the program that hears a person's words with a downloaded model by
 `moonship-draw`, a program of its own that can reach no file, connection or
 other program, draws the diagrams and formulas of a chat
 ([ADR-0054](adr/0054-diagrams-and-formulas-are-drawn-by-outside-code-that-can-reach-nothing.md)).
-The iPhone's app carries the same code as a library, which is built for
-Android too. It comes from `draw/`, a workspace apart with [a lock file of
+The apps for iPhone and Android carry the same code as a library. It comes
+from `draw/`, a workspace apart with [a lock file of
 its own](../draw/Cargo.lock), and these crates:
 
 | Crates | Locked version | What they do |

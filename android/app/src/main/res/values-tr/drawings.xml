@@ -1,0 +1,21 @@
+<resources>
+    <string name="drawing_flowchart">Akış şeması</string>
+    <string name="drawing_sequence">Sıralama diyagramı</string>
+    <string name="drawing_class">Sınıf diyagramı</string>
+    <string name="drawing_state">Durum diyagramı</string>
+    <string name="drawing_entity">Varlık diyagramı</string>
+    <string name="drawing_gantt">Gantt şeması</string>
+    <string name="drawing_pie">Pasta grafik</string>
+    <string name="drawing_git">Git grafiği</string>
+    <string name="drawing_mindmap">Zihin haritası</string>
+    <string name="drawing_diagram">Diyagram</string>
+    <string name="drawing_text">Metni Göster</string>
+    <string name="drawing_show">Diyagramı Göster</string>
+    <string name="drawing_large">Büyüt</string>
+    <string name="drawing_not_line">Çizilmedi: %1$d. satır okunamadı.</string>
+    <string name="drawing_not_diagram">Çizilmedi: bu diyagram okunamadı.</string>
+    <string name="drawing_not_kind">Çizilmedi: Moonship bu türü henüz çizemiyor.</string>
+    <string name="drawing_not_size">Çizilmedi: çok büyük.</string>
+    <string name="drawing_not_formula">Çizilmedi: bu formül okunamadı.</string>
+    <string name="drawing_not">Çizilmedi.</string>
+</resources>

@@ -13,15 +13,21 @@ internal data class MdSpan(
     val code: Boolean = false,
     /** "" while its target is still being written. */
     val link: String? = null,
+    /** The formula it is, without its signs: its text has them, for where nothing draws it. */
+    val formula: String? = null,
 ) {
-    fun sameStyle(other: MdSpan) =
-        bold == other.bold && italic == other.italic && strike == other.strike && code == other.code && link == other.link
+    /** Whether the two are read as one. A formula is always one of its own. */
+    fun sameStyle(other: MdSpan) = bold == other.bold && italic == other.italic && strike == other.strike && code == other.code &&
+        link == other.link && formula == null && other.formula == null
 }
 
 internal sealed interface MdBlock {
     data class Paragraph(val spans: List<MdSpan>) : MdBlock
     data class Heading(val level: Int, val spans: List<MdSpan>) : MdBlock
-    data class Code(val lang: String, val text: String) : MdBlock
+    /** [open]: its fence is still to close, in a text that streams. */
+    data class Code(val lang: String, val text: String, val open: Boolean = false) : MdBlock
+    /** A formula on lines of its own, between `$$` and `$$` or `\[` and `\]`: what stands between the signs, and all of it as written. */
+    data class Formula(val text: String, val written: String) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
     data class Listing(val ordered: Boolean, val start: Int, val items: List<Item>) : MdBlock
     data class Item(val check: Boolean?, val blocks: List<MdBlock>)
@@ -100,6 +106,9 @@ internal object ChatMarkdown {
     internal fun blank(line: String) = line.isBlank()
 }
 
+/** The signs of a formula on lines of its own: what begins it, and what ends it. */
+private val SIGNS = listOf("$$" to "$$", "\\[" to "\\]")
+
 /** A cell under a table's head, and what stands between < and > where that is a link. */
 private val DASHES = Regex(":?-+:?")
 private val ADDRESS = Regex("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]+")
@@ -113,6 +122,8 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
     private val nests = depth < ChatMarkdown.DEEPEST
     private val n = lines.size
     private val out = ArrayList<MdBlock>()
+    /** For each pair of [SIGNS] the line before which no formula that begins closes on another. */
+    private val none = IntArray(SIGNS.size)
 
     fun read(): List<MdBlock> {
         var i = 0
@@ -141,6 +152,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         if (indent <= 3) {
             val text = ChatMarkdown.dedent(line, indent)
             fence(text)?.let { return code(i, indent, it) }
+            formula(i)?.let { (formula, next) -> out.add(formula); return next }
             heading(text)?.let { (level, words) ->
                 out.add(MdBlock.Heading(level, inline(words, isLastLine(i))))
                 return i + 1
@@ -168,7 +180,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         val indent = ChatMarkdown.indent(line)
         if (indent > 3) return false
         val text = ChatMarkdown.dedent(line, indent)
-        if (fence(text) != null || heading(text) != null || rule(text) || (nests && text.startsWith(">"))) return true
+        if (fence(text) != null || formula(j) != null || heading(text) != null || rule(text) || (nests && text.startsWith(">"))) return true
         if (nests) mark(line)?.let { m -> if (m.text && (!m.ordered || m.number == 1)) return true }
         return tableAt(j) || openHead(j)
     }
@@ -198,8 +210,39 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
             body.add(ChatMarkdown.dedent(lines[j], indent))
             j++
         }
-        out.add(MdBlock.Code(fence.lang, body.joinToString("\n")))
+        out.add(MdBlock.Code(fence.lang, body.joinToString("\n"), open && j == n))
         return if (j < n) j + 1 else j
+    }
+
+    /** The formula that the signs at the start of line [i] begin, and the line after it: nothing stands beside its signs, no line in it is blank, and it does
+     * close. */
+    private fun formula(i: Int): Pair<MdBlock.Formula, Int>? {
+        val first = lines[i].trim()
+        val pair = SIGNS.indexOfFirst { first.startsWith(it.first) }
+        if (pair < 0 || ChatMarkdown.indent(lines[i]) > 3) return null
+        val close = SIGNS[pair].second
+        val written = StringBuilder(first)
+        var next = i + 1
+        var inner = first.substring(2)
+        while (true) {
+            // Where the sign that closes stands in the line: at its end, or it is none of these.
+            val at = inner.indexOf(close)
+            if (at >= 0 && at + close.length < inner.length) return null
+            if (at >= 0) break
+            if (next < none[pair] || next >= n) {
+                none[pair] = maxOf(none[pair], next)
+                return null
+            }
+            inner = lines[next].trim()
+            if (inner.isEmpty() || inner.indexOf(close).let { it >= 0 && it + close.length < inner.length }) {
+                none[pair] = next
+                return null
+            }
+            written.append('\n').append(inner)
+            next++
+        }
+        val said = written.substring(2, written.length - 2).trim()
+        return if (said.isEmpty()) null else MdBlock.Formula(said, written.toString()) to next
     }
 
     private fun heading(text: String): Pair<Int, String>? {
@@ -308,11 +351,13 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         return column - end
     }
 
-    private fun startsBlock(line: String): Boolean {
+    private fun startsBlock(j: Int): Boolean {
+        val line = lines[j]
         val indent = ChatMarkdown.indent(line)
         if (indent > 3) return false
         val text = ChatMarkdown.dedent(line, indent)
-        return fence(text) != null || heading(text) != null || rule(text) || (nests && (text.startsWith(">") || mark(line) != null))
+        return fence(text) != null || formula(j) != null || heading(text) != null || rule(text) ||
+            (nests && (text.startsWith(">") || mark(line) != null))
     }
 
     private fun list(start: Int, first: Mark): Int {
@@ -346,7 +391,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
                     j++
                     continue
                 }
-                if (blanks == 0 && text && other == null && !startsBlock(line) && !tableAt(j)) {
+                if (blanks == 0 && text && other == null && !startsBlock(j) && !tableAt(j)) {
                     own.add(line.trim())
                     j++
                     continue
@@ -375,27 +420,35 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
 
     // Tables.
 
-    private fun cells(line: String): List<String> {
+    /** A table's cell, and which of its letters are a `|` that was written `\|`. */
+    private class Cell(val text: String, val pipes: Set<Int>)
+
+    private fun cells(line: String): List<Cell> {
         var text = line.trim()
         if (text.startsWith("|")) text = text.substring(1)
         if (text.endsWith("|") && !text.endsWith("\\|")) text = text.dropLast(1)
-        val cells = ArrayList<String>()
+        val cells = ArrayList<Cell>()
         val cell = StringBuilder()
+        val pipes = HashSet<Int>()
+        fun ends() {
+            val lead = cell.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            cells.add(Cell(cell.trim().toString(), pipes.mapTo(HashSet()) { it - lead }))
+            cell.clear()
+            pipes.clear()
+        }
         var at = 0
         while (at < text.length) {
             val c = text[at]
             if (c == '\\' && at + 1 < text.length && text[at + 1] == '|') {
+                pipes.add(cell.length)
                 cell.append('|')
                 at += 2
                 continue
             }
-            if (c == '|') {
-                cells.add(cell.toString().trim())
-                cell.clear()
-            } else cell.append(c)
+            if (c == '|') ends() else cell.append(c)
             at++
         }
-        cells.add(cell.toString().trim())
+        ends()
         return cells
     }
 
@@ -406,7 +459,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
 
     private fun delimiter(line: String, count: Int): List<String>? {
         if (!hasPipe(line) && count > 1) return null
-        val cells = cells(line)
+        val cells = cells(line).map(Cell::text)
         if (cells.size != count || cells.any { !DASHES.matches(it) }) return null
         return cells.map {
             when {
@@ -435,8 +488,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
             if (given > MOST_GIVEN) break
             val lastRow = open && j == n - 1
             rows.add(head.indices.map { c ->
-                val cell = row.getOrNull(c).orEmpty()
-                inline(cell, lastRow && c == minOf(row.size, head.size) - 1)
+                row.getOrNull(c)?.let { inline(it, lastRow && c == minOf(row.size, head.size) - 1) }.orEmpty()
             })
             j++
         }
@@ -459,11 +511,12 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
     }
 
     private fun inline(text: String, open: Boolean) = Inline(text, open).read()
+    private fun inline(cell: Cell, open: Boolean) = Inline(cell.text, open, cell.pipes).read()
 }
 
 /** Where what begins at each letter of src[from, to) ends, [to] where it does not: found once for all of them,
  * from the last to the first, so that a text of many marks that close nothing is read in a time in step with its length. */
-private class Ends(private val src: String, private val from: Int, private val to: Int) {
+private class Ends(private val src: String, private val from: Int, private val to: Int, private val formulas: IntArray? = null) {
     /** A place for each letter, and [to] past the last. */
     inner class Places {
         private val places = IntArray(to - from + 2) { to }
@@ -528,12 +581,19 @@ private class Ends(private val src: String, private val from: Int, private val t
     private val closers = HashMap<Pair<Char, Int>, Places>()
 
     /** In an emphasis of [run] marks [c]: the first later run of exactly as many after no space, else the start of the
-     * last [run] marks of the first longer one. */
+     * last [run] marks of the first longer one. Those in code and in a formula are none. */
     fun closer(c: Char, run: Int) = closers.getOrPut(c to run) {
         val longer = Places()
         val exact = Places()
         var marks = 0
         for (at in to - 1 downTo from) {
+            val formula = formulas?.get(at) ?: 0
+            if (formula in 1..to) {
+                marks = 0
+                exact[at] = exact[formula]
+                longer[at] = longer[formula]
+                continue
+            }
             marks = if (src[at] == c) marks + 1 else 0
             val after = at + marks
             val closes = marks > 0 && at > from && !src[at - 1].isWhitespace() && (c != '_' || after == to || !src[after].isLetterOrDigit())
@@ -551,9 +611,11 @@ private class Ends(private val src: String, private val from: Int, private val t
     }
 }
 
-/** The spans of a block's text. */
-private class Inline(val src: String, val open: Boolean) {
+/** The spans of a block's text. [pipes]: which of its letters are a `|` of a table's cell that was written `\|`. */
+private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = emptySet()) {
     private val out = ArrayList<MdSpan>()
+    /** Where the formula in a line that begins at each letter ends, 0 where none begins; none for a text without any. */
+    private val formulas = Formulas(src, pipes).ends
 
     fun read(): List<MdSpan> {
         parse(0, src.length, Style(), links = true, depth = 0)
@@ -580,11 +642,19 @@ private class Inline(val src: String, val open: Boolean) {
     private fun parse(start: Int, end: Int, style: Style, links: Boolean, depth: Int) {
         val nests = depth < ChatMarkdown.DEEPEST
         val openEnd = open && end == src.length
-        val ends by lazy(NONE) { Ends(src, start, end) }
+        val ends by lazy(NONE) { Ends(src, start, end, formulas) }
         val text = StringBuilder()
         var i = start
         while (i < end) {
             val c = src[i]
+            val formula = if (links && nests && formulas != null) formulas[i] else 0
+            if (formula in 1..end) {
+                emit(text, style); text.clear()
+                val signs = if (c == '\\' || src[i + 1] == '$') 2 else 1
+                out.add(MdSpan(src.substring(i, formula), style.bold, style.italic, style.strike, formula = src.substring(i + signs, formula - signs).trim()))
+                i = formula
+                continue
+            }
             if (c == '\\' && i + 1 < end) {
                 val next = src[i + 1]
                 if (next == '\n') { i++; continue }
@@ -753,11 +823,93 @@ private class Inline(val src: String, val open: Boolean) {
         val merged = ArrayList<MdSpan>()
         var at = 0
         while (at < spans.size) {
-            val first = spans[at]
-            val text = StringBuilder()
+            val first = spans[at++]
+            if (at == spans.size || !spans[at].sameStyle(first)) {
+                merged.add(first)
+                continue
+            }
+            val text = StringBuilder(first.text)
             while (at < spans.size && spans[at].sameStyle(first)) text.append(spans[at++].text)
             merged.add(first.copy(text = text.toString()))
         }
         return merged
+    }
+}
+
+/** The formulas in the lines of a text: `\(…\)`; and `$…$` or `$$…$$` with no space inside its signs, and nothing beside them that makes one the sign of a price
+ * or of a shell's variable. */
+private class Formulas(private val src: String, private val pipes: Set<Int>) {
+    private val n = src.length
+    /** Up to where no `\)`, and no `$`, comes any more on the line. */
+    private var noBracket = 0
+    private var noSign = 0
+
+    val ends: IntArray? = if ('$' in src || "\\(" in src) find() else null
+
+    private fun find(): IntArray {
+        val ends = IntArray(n)
+        val code by lazy(NONE) { Ends(src, 0, n).code }
+        var at = 0
+        while (at < n) {
+            val end = when (src[at]) {
+                '`' -> { at = code[at]; continue }
+                '\\' -> if (bracket(at, '(')) bracketed(at) else { at += 2; continue }
+                '$' -> signed(at)
+                else -> { at++; continue }
+            }
+            when {
+                end > 0 -> { ends[at] = end; at = end }
+                src[at] == '$' -> at += run(at)
+                else -> at += 2
+            }
+        }
+        return ends
+    }
+
+    private fun bracket(at: Int, bracket: Char) = src[at] == '\\' && at + 1 < n && src[at + 1] == bracket
+
+    /** Where the formula that `\(` at [at] begins ends: before one of the [pipes], for what was not written as it reads is no formula. */
+    private fun bracketed(at: Int): Int {
+        if (at < noBracket) return 0
+        var scan = at + 2
+        while (scan < n && src[scan] != '\n' && scan !in pipes) {
+            if (bracket(scan, ')')) return if (src.substring(at + 2, scan).isBlank()) 0 else scan + 2
+            scan += escape(scan)
+        }
+        noBracket = scan
+        return 0
+    }
+
+    /** Where the formula that the one or two `$` at [at] begin ends: at the very next of these signs, or it is none; before one of the [pipes] too. */
+    private fun signed(at: Int): Int {
+        val size = run(at)
+        if (at < noSign || size > 2 || at > 0 && plain(src[at - 1]) || at + size >= n || src[at + size].isWhitespace()) return 0
+        var scan = at + size
+        while (scan < n && src[scan] !in "`\n$" && scan !in pipes) scan += escape(scan)
+        if (scan >= n || src[scan] != '$') {
+            noSign = scan
+            return 0
+        }
+        val end = scan + size
+        if (run(scan) != size || src[scan - 1].isWhitespace()) return 0
+        // "$5-$10", "$HOME/bin:$PATH", "${a}${b}"; but the "$n$th" of many.
+        val word = src.substring(end, minOf(end + 3, n)).takeWhile(::plain)
+        return if (word !in AFTER || end < n && src[end] in "_{(") 0 else end
+    }
+
+    private fun plain(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+
+    private fun run(at: Int): Int {
+        var end = at
+        while (end < n && src[end] == '$') end++
+        return end - at
+    }
+
+    /** How many letters stand for one at [at]: two where a mark takes the other's meaning, but never the line's end. */
+    private fun escape(at: Int) = if (src[at] == '\\' && at + 1 < n && src[at + 1] != '\n') 2 else 1
+
+    private companion object {
+        /** What may follow a formula's last sign without a space, of letters and digits. */
+        val AFTER = setOf("", "th", "st", "nd", "rd", "s")
     }
 }

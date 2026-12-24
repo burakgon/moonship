@@ -1,0 +1,24 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- What a diagram in an answer is. -->
+    <string name="drawing_flowchart">Flowchart</string>
+    <string name="drawing_sequence">Sequence diagram</string>
+    <string name="drawing_class">Class diagram</string>
+    <string name="drawing_state">State diagram</string>
+    <string name="drawing_entity">Entity diagram</string>
+    <string name="drawing_gantt">Gantt chart</string>
+    <string name="drawing_pie">Pie chart</string>
+    <string name="drawing_git">Git graph</string>
+    <string name="drawing_mindmap">Mindmap</string>
+    <string name="drawing_diagram">Diagram</string>
+    <!-- Over it. -->
+    <string name="drawing_text">Show Text</string>
+    <string name="drawing_show">Show Diagram</string>
+    <string name="drawing_large">Open Large</string>
+    <!-- Under its text, where that stands in its place. -->
+    <string name="drawing_not_line" tools:ignore="PluralsCandidate">Not drawn: line %1$d could not be read.</string>
+    <string name="drawing_not_diagram">Not drawn: this diagram could not be read.</string>
+    <string name="drawing_not_kind">Not drawn: Moonship cannot draw this kind yet.</string>
+    <string name="drawing_not_size">Not drawn: it is too large.</string>
+    <string name="drawing_not_formula">Not drawn: this formula could not be read.</string>
+    <string name="drawing_not">Not drawn.</string>
+</resources>

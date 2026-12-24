@@ -9,11 +9,14 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -22,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.kit.InsidePage
+import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.terminal.TerminalCursor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -108,23 +112,20 @@ internal fun Terms(fleet: Fleet) {
         "Go · QUIC · SSH · LZ4" to "Transport.txt",
         "AndroidX · Kotlin · ZXing" to "Apache.txt",
         "Lucide · Feather" to "lucide_license",
+        "merman · RaTeX · KaTeX" to "NOTICES.txt",
     )
     val resources = LocalResources.current
     val name = selected
     if (name != null) {
-        val text by produceState("", name) {
+        val parts by produceState(emptyList<String>(), name) {
             value = withContext(Dispatchers.IO) {
                 val file = if (name == "lucide_license") resources.openRawResource(R.raw.lucide_license)
                     else context.assets.open(name)
-                file.bufferedReader().use { it.readText() }
+                noticeParts(file.bufferedReader().use { it.readText() })
             }
         }
         BackHandler { selected = null }
-        InsidePage {
-            Page(notices.first { it.second == name }.first, { selected = null }) {
-                SelectionContainer { Text(text, fontSize = 13.sp, lineHeight = 18.sp) }
-            }
-        }
+        InsidePage { Notice(notices.first { it.second == name }.first, parts) { selected = null } }
     } else Page(t(R.string.licenses), fleet::back) {
         Group {
             notices.forEachIndexed { i, (label, file) ->
@@ -134,3 +135,21 @@ internal fun Terms(fleet: Fleet) {
         }
     }
 }
+
+/** A notice by its [parts]: the longest is far higher than one text of a page may be. */
+@Composable
+private fun Notice(title: String, parts: List<String>, back: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(ink.base), horizontalAlignment = Alignment.CenterHorizontally) {
+        Top(title, leading = { Tool(G.ArrowLeft, t(R.string.back), onClick = back) })
+        SelectionContainer(Modifier.weight(1f)) {
+            LazyColumn(Modifier.widthIn(max = Measure.page).fillMaxSize().testTag("notice"), contentPadding = PaddingValues(20.dp, 13.dp, 20.dp, 48.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(parts) { Text(it, Modifier.fillMaxWidth(), fontSize = 13.sp, lineHeight = 18.sp) }
+            }
+        }
+    }
+}
+
+/** A notice in the parts that an empty line stands between, none of them longer than it takes to lay out at once. */
+internal fun noticeParts(text: String): List<String> =
+    text.trimEnd().split(Regex("\\n(?:[ \\t\\r]*\\n)+")).flatMap { part -> part.lines().chunked(200) { it.joinToString("\n") } }.filter { it.isNotBlank() }

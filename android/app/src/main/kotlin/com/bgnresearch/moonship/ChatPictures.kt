@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -499,8 +500,7 @@ internal fun ChatFileChip(name: String, modifier: Modifier = Modifier) {
 
 /** A picture large, over the app, and from there every other of the
  * conversation: a swipe to the next one, two fingers or two taps to come
- * closer, down to close, Share. It is dark in every theme: a picture is seen
- * best so, and its bar stays readable whatever lies under it. */
+ * closer, down to close, Share. */
 @Composable
 internal fun ChatLook(room: ChatRoom, picture: ChatPicture, close: () -> Unit) {
     // Those there were when it was pressed: none comes in between.
@@ -510,9 +510,30 @@ internal fun ChatLook(room: ChatRoom, picture: ChatPicture, close: () -> Unit) {
     val pages = rememberPagerState(pictures.indexOfFirst { it.id == picture.id }.coerceAtLeast(0)) { pictures.size }
     var bars by remember { mutableStateOf(true) }
     var closer by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val at = pages.currentPage.coerceIn(pictures.indices)
+    LaunchedEffect(at) {
+        closer = false
+        shelf.want(pictures[at], looked = true)
+        for (beside in listOf(at + 1, at - 1)) pictures.getOrNull(beside)?.let { shelf.want(it) }
+    }
+    DisposableEffect(Unit) { onDispose { shelf.done() } }
+    LookFrame(closer, close, beside = { by -> scope.launch { pages.animateScrollToPage((at + by).coerceIn(pictures.indices)) } },
+        bar = { if (bars) LookBar(said(pictures[at].name), t(R.string.chat_picture_place, at + 1, pictures.size), shelf.files[pictures[at].id], close) }) {
+        HorizontalPager(pages, Modifier.fillMaxSize(), userScrollEnabled = !closer, key = { pictures[it].id }) { page ->
+            LookPage(shelf, pictures[page], page == at, { closer = it }) { bars = !bars }
+        }
+    }
+}
+
+/** What is seen large, over the app, with its [bar] over it. It is dark in every theme: a picture is seen best so, and its bar stays readable whatever
+ * lies under it. Down closes it while it is not seen [closer], and the keys to either side go to what is [beside] it. */
+@Composable
+internal fun LookFrame(closer: Boolean, close: () -> Unit, beside: ((Int) -> Unit)? = null, bar: @Composable () -> Unit, look: @Composable () -> Unit) {
     // How far it was drawn down.
     var pull by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
+    val aside by rememberUpdatedState(beside)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         SideEffect {
@@ -521,24 +542,17 @@ internal fun ChatLook(room: ChatRoom, picture: ChatPicture, close: () -> Unit) {
                 WindowCompat.getInsetsController(window, view).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false }
             }
         }
-        val at = pages.currentPage.coerceIn(pictures.indices)
-        LaunchedEffect(at) {
-            closer = false
-            shelf.want(pictures[at], looked = true)
-            for (beside in listOf(at + 1, at - 1)) pictures.getOrNull(beside)?.let { shelf.want(it) }
-        }
-        DisposableEffect(Unit) { onDispose { shelf.done() } }
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
         Box(Modifier.fillMaxSize().testTag("look")
             .background(Color.Black.copy(alpha = 1f - min(.7f, pull / 1500f)))
             .focusRequester(focus).onKeyEvent { event ->
                 val by = when (event.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
-                if (by != 0 && event.type == KeyEventType.KeyDown) scope.launch { pages.animateScrollToPage((at + by).coerceIn(pictures.indices)) }
+                if (by != 0 && event.type == KeyEventType.KeyDown) aside?.invoke(by)
                 by != 0
             }.focusable()
             .pointerInput(closer) {
-                // Down, while none is seen closer.
+                // Down, while it is not seen closer.
                 if (!closer) detectVerticalDragGestures(
                     onDragEnd = { if (pull > 110.dp.toPx()) close() else scope.launch { animate(pull, 0f) { value, _ -> pull = value } } },
                     onDragCancel = { pull = 0f },
@@ -547,17 +561,15 @@ internal fun ChatLook(room: ChatRoom, picture: ChatPicture, close: () -> Unit) {
                     change.consume()
                 }
             }) {
-            HorizontalPager(pages, Modifier.fillMaxSize().offset { IntOffset(0, pull.roundToInt()) }, userScrollEnabled = !closer,
-                key = { pictures[it].id }) { page ->
-                LookPage(shelf, pictures[page], page == at, { closer = it }) { bars = !bars }
-            }
-            if (bars && pull == 0f) LookBar(shelf, pictures[at], at, pictures.size, close)
+            Box(Modifier.fillMaxSize().offset { IntOffset(0, pull.roundToInt()) }) { look() }
+            if (pull == 0f) bar()
         }
     }
 }
 
+/** What is seen large by its [name], its [place] among others where it has one, the way back, and Share once its [file] is here. */
 @Composable
-private fun LookBar(shelf: ChatShelf, picture: ChatPicture, at: Int, count: Int, close: () -> Unit) {
+internal fun LookBar(name: String, place: String?, file: File?, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ground = Color(0xD91C1C1E)
@@ -570,16 +582,15 @@ private fun LookBar(shelf: ChatShelf, picture: ChatPicture, at: Int, count: Int,
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         button(G.X, t(R.string.close), "look-close", close)
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(22.dp)).background(ground)
+            Column(Modifier.widthIn(max = 420.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(ground)
                 .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(22.dp)).padding(horizontal = 18.dp, vertical = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(said(picture.name), Modifier.testTag("look-name"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(name, Modifier.testTag("look-name"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.MiddleEllipsis, lineHeight = 18.sp)
-                Text(t(R.string.chat_picture_place, at + 1, count), Modifier.testTag("look-place"), color = Color.White.copy(alpha = .75f),
+                if (place != null) Text(place, Modifier.testTag("look-place"), color = Color.White.copy(alpha = .75f),
                     fontSize = 12.5.sp, lineHeight = 16.sp)
             }
         }
-        val file = shelf.files[picture.id]
         if (file == null) Box(Modifier.size(44.dp))
         else button(G.Share2, t(R.string.share), "look-share") {
             scope.launch {
@@ -620,7 +631,7 @@ internal class ChatLens {
     }
 }
 
-/** One picture, as large as its place and closer. */
+/** One picture of a conversation, as large as its place and closer. */
 @Composable
 private fun LookPage(shelf: ChatShelf, picture: ChatPicture, seen: Boolean, closer: (Boolean) -> Unit, tapped: () -> Unit) {
     val file = shelf.files[picture.id]
@@ -633,10 +644,16 @@ private fun LookPage(shelf: ChatShelf, picture: ChatPicture, seen: Boolean, clos
         image = read
         broken = read == null
     }
+    val why = shelf.lost[picture.id]?.let { said(it) } ?: if (broken) t(R.string.chat_picture_broken) else null
+    LookZoom(image, t(R.string.chat_picture, said(picture.name)), "look-picture", seen, closer, tapped, why)
+}
+
+/** A picture ([whole]) in the middle of its place: closer with two fingers or two taps, and whole again once it is no longer [seen]. Until it is
+ * here, that it is waited for, or [why] it does not come. */
+@Composable
+internal fun LookZoom(whole: ImageBitmap?, label: String, tag: String, seen: Boolean = true, closer: (Boolean) -> Unit, tapped: () -> Unit, why: String? = null) {
     val lens = remember { ChatLens() }
     LaunchedEffect(seen) { if (!seen) lens.back() }
-    val label = t(R.string.chat_picture, said(picture.name))
-    val whole = image
     // Each listens for itself: a touch is heard by both from the first one on.
     Box(Modifier.fillMaxSize()
         .pointerInput(whole) {
@@ -658,9 +675,8 @@ private fun LookPage(shelf: ChatShelf, picture: ChatPicture, seen: Boolean, clos
                 } while (event.changes.any { it.pressed })
             }
         }, contentAlignment = Alignment.Center) {
-        val why = shelf.lost[picture.id]?.let { said(it) } ?: if (broken) t(R.string.chat_picture_broken) else null
         when {
-            whole != null -> Image(whole, label, Modifier.fillMaxSize().testTag("look-picture").graphicsLayer {
+            whole != null -> Image(whole, label, Modifier.fillMaxSize().testTag(tag).graphicsLayer {
                 scaleX = lens.by; scaleY = lens.by; translationX = lens.to.x; translationY = lens.to.y
             }, contentScale = ContentScale.Fit, filterQuality = FilterQuality.High)
             why != null -> Text(why, Modifier.padding(24.dp), color = Color.White.copy(alpha = .75f), fontSize = 16.sp)

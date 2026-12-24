@@ -62,6 +62,8 @@ Tap a message of yours for **Edit from Here**: the conversation goes back to bef
 
 Under an answer, **Fork** goes on from there in a new chat, with the same agent or with another one that is told what was said.
 
+A diagram an agent writes in Mermaid and a formula it writes in TeX stand in its answer as pictures, drawn on the phone, also without a connection. Tap a diagram, or **Open Large**, to see it over the whole screen, closer with two fingers and with **Share**; **Show Text** brings its text. What cannot be drawn stays text and says why.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent if you want that, and the phone remembers it once it starts. The round button left of the field, or of the keys, shows a conversation in its other form, also one typed in a shell. It asks first while the agent works.
 
 ## Start something
@@ -107,7 +109,7 @@ Appearance (System, Light, Dark or OLED Black), text size, the key bar, notifica
 
 ## Build
 
-Use JDK 21 and the checked-in Gradle wrapper. Install Android SDK platforms 37 and 37.2, Build Tools 37.0.0, NDK 30.0.16248370, Go 1.27.5 and Rust 1.100.1. Point `ANDROID_HOME` or an untracked `local.properties` at the SDK. The native modules build for 64-bit ARM and x86-64. Android 8.0 (API 26) or later.
+Use JDK 21 and the checked-in Gradle wrapper. Install Android SDK platforms 37 and 37.2, Build Tools 37.0.0, NDK 30.0.16248370, Go 1.27.5, Rust 1.100.1 and Python 3. Point `ANDROID_HOME` or an untracked `local.properties` at the SDK. The native modules build for 64-bit ARM and x86-64. Android 8.0 (API 26) or later. The first build has Cargo fetch the pinned crates of what draws diagrams and formulas (`draw/`) once.
 
 ```sh
 rustup target add --toolchain 1.100.1 aarch64-linux-android x86_64-linux-android

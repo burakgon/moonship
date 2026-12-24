@@ -228,6 +228,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         for (row in chatRows(room.items, room.opened, room.state?.working == true)) key(row.key) { ChatRowView(room, session, state, row) {} }
     }
 
+    /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none. */
+    @Composable
+    fun Screen() = ChatScreen(state, session, room)
+
     /** What stands in the place of a conversation in which there is nothing. */
     @Composable
     fun Nothing() = Box(Modifier.fillMaxSize().background(chatGround())) { NothingSaid(room, session) }
