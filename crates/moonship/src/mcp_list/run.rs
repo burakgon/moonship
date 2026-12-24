@@ -215,8 +215,8 @@ enum Named {
     /// This, in its place.
     Is(OsString),
     /// A variable of the very program that reads the text, with this value:
-    /// the name stays. A shell fills it in itself, as many programs do with
-    /// a header; filled in here it would stand in the list of processes.
+    /// the name stays, in braces, as the programs that fill one in know it.
+    /// Filled in here it would stand in the list of processes.
     Stays(OsString),
     Unset,
 }
@@ -260,11 +260,11 @@ fn filled(text: &str, named: &dyn Fn(&str) -> Result<Named, String>) -> Result<O
             (Named::Is(value) | Named::Stays(value), Some(otherwise)) if value.is_empty() => whole.push(otherwise),
             (Named::Unset, Some(otherwise)) => whole.push(otherwise),
             (Named::Is(value), _) => whole.push(value),
-            // What is for an empty one is not needed, and few programs that
-            // fill in a name know it.
-            (Named::Stays(_), Some(_)) => whole.push(format!("${{{name}}}")),
+            // Neither without the braces nor with what is for an empty one:
+            // few programs that fill in a name know those forms.
+            (Named::Stays(_), _) => whole.push(format!("${{{name}}}")),
             (Named::Unset, None) if braced.is_some() || super::refers(text) => return Err(missing(name)),
-            (Named::Stays(_) | Named::Unset, None) => {
+            (Named::Unset, None) => {
                 whole.push("$");
                 continue;
             }
@@ -312,9 +312,10 @@ mod tests {
             ("a/~/b", "a/~/b"),
             ("~", "~"),
             // The program's own to fill in.
-            ("$OWN", "$OWN"),
+            ("$OWN", "${OWN}"),
+            ("Authorization:$OWN", "Authorization:${OWN}"),
             ("Authorization:${OWN}", "Authorization:${OWN}"),
-            ("${TOKEN}$OWN,${OWN}", "t0k$OWN,${OWN}"),
+            ("${TOKEN}$OWN,${OWN}", "t0k${OWN},${OWN}"),
             ("a${OWN:-other}b", "a${OWN}b"),
             ("${BARE:-other}", "other"),
             ("${BARE}", "${BARE}"),

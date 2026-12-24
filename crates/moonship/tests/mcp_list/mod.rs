@@ -284,10 +284,12 @@ done
     );
     let bin = ms.dir.join("bin").display().to_string();
     let remote = r#"{"name":"remote","command":["remote","https://a.example/mcp","--header","Authorization:${AUTH_HEADER}"],"variables":{"AUTH_HEADER":"Bearer ${TOKEN}","TOKEN":"value-one"}}"#;
+    let bare = remote.replace(r#""name":"remote""#, r#""name":"bare""#).replace("${AUTH_HEADER}", "$AUTH_HEADER");
     list(
         &ms,
         &[
             remote,
+            &bare,
             r#"{"name":"script","command":["/bin/sh","-c","for at in 1 2; do echo \"${at} ${TOKEN} $TOKEN\"; done"],"variables":{"TOKEN":"value-two"}}"#,
             r#"{"name":"words","command":["remote","$TOKEN","a${TOKEN:-none}","${EMPTY:-none}","${OTHER:-none}","${KIND}"],"variables":{"TOKEN":"value-three","EMPTY":""}}"#,
             &r#"{"name":"program","command":["${WHERE}/remote","${TOKEN}"],"variables":{"WHERE":"BIN","TOKEN":"${TOKEN}"}}"#.replace("BIN", &bin),
@@ -301,10 +303,14 @@ done
     // Whatever the agent has under that name is another's.
     let other = [("TOKEN", "value-four"), ("AUTH_HEADER", "value-five"), ("KIND", "kind")];
     for with in [&other[..], &other[2..]] {
-        assert_eq!(run("remote", with), "https://a.example/mcp|--header|Authorization:${AUTH_HEADER}|\nsends Authorization:Bearer value-one\n");
+        // Written without the braces it is handed on with them: mcp-remote
+        // fills in no other.
+        for name in ["remote", "bare"] {
+            assert_eq!(run(name, with), "https://a.example/mcp|--header|Authorization:${AUTH_HEADER}|\nsends Authorization:Bearer value-one\n", "{name}");
+        }
         assert_eq!(run("script", with), "1 value-two value-two\n2 value-two value-two\n");
         // One that fills in nothing itself has the name.
-        assert_eq!(run("words", with), "$TOKEN|a${TOKEN}|none|none|kind|\nsends avalue-three\n");
+        assert_eq!(run("words", with), "${TOKEN}|a${TOKEN}|none|none|kind|\nsends value-three\nsends avalue-three\n");
     }
     assert_eq!(run("program", &other), "${TOKEN}|\nsends value-four\n");
     // Each agent has the same of it: the word for it, and nothing of its own
