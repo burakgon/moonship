@@ -1348,12 +1348,13 @@ final class Flows: XCTestCase {
     }
 
     /// With MS_TEST_LOAD=transcript a program scrolls its text as a coding agent on the whole screen does, with
-    /// MS_TEST_LOAD=history the same text went by in a shell. It is dragged slowly and quickly, flung, and turned
-    /// round without a lift. The times of each go into the log: a film of the display is laid out by them.
+    /// MS_TEST_LOAD=claude it says which one it is, with MS_TEST_LOAD=history the same text went by in a shell. It
+    /// is dragged slowly and quickly, flung, and turned round without a lift. The times of each go into the log: a
+    /// film of the display is laid out by them.
     func testATextIsDraggedFlungAndTurnedRound() throws {
         let load = ProcessInfo.processInfo.environment["MS_TEST_LOAD"]
-        guard load == "transcript" || load == "history" else {
-            throw XCTSkip("Use the transcript or the history fixture.")
+        guard let load, ["transcript", "claude", "history"].contains(load) else {
+            throw XCTSkip("Use the transcript, the claude or the history fixture.")
         }
         try start()
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
@@ -1368,8 +1369,8 @@ final class Flows: XCTestCase {
             return try XCTUnwrap(Int(found.1))
         }
         func atItsEnd() -> Bool {
-            load == "transcript"
-                ? !text().contains("Jump to bottom") : !app.sliders["history-position"].firstMatch.exists
+            load == "history"
+                ? !app.sliders["history-position"].firstMatch.exists : !text().contains("Jump to bottom")
         }
         // Each display of a Duo is one of its own, with points of its own.
         let shown = try grid.snapshot() as AnyObject

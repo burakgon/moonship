@@ -22,6 +22,7 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
       "${MS_TEST_PROJECT_FILES:-}" == 1 || -n "${MS_TEST_RELEASE_PREVIEW:-}" ||
       "${MS_TEST_LONG_LIST:-}" == 1 || "${MS_TEST_LOAD:-}" == question || "${MS_TEST_LOAD:-}" == feedback ||
       "${MS_TEST_LOAD:-}" == offline-question || "${MS_TEST_LOAD:-}" == transcript || "${MS_TEST_LOAD:-}" == history ||
+      "${MS_TEST_LOAD:-}" == claude ||
       -n "${MS_TEST_CHAT_AGENT:-}" || -n "${MS_TEST_CHAT_PLAY:-}" || "${MS_TEST_CONVERSATIONS:-}" == 1 ||
       -n "${MS_TEST_SCENE:-}" || "${MS_TEST_PROFILES:-}" == 1 || "${MS_TEST_PROFILES:-}" == 2 ]]; then
     # Keep the test runner in sync with this temporary computer.
@@ -78,7 +79,7 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
         offline-question)
             plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_OFFLINE_CHOICES -string 1 "$tests"
             ;;
-        transcript|history)
+        transcript|claude|history)
             plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_LOAD -string "$MS_TEST_LOAD" "$tests"
             ;;
     esac

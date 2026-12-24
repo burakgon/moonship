@@ -171,10 +171,11 @@ def transcript_rows(columns):
     return rows, asked
 
 
-def transcript():
+def transcript(start=b""):
     """A program on the whole screen that scrolls as a coding agent does (measured on
-    Claude Code): its text over a prompt that stays, the person's last message over the
-    first row once it went by, a word over the last row while the end is out of sight.
+    Claude Code, and `start` can say that it is that one): its text over a prompt that
+    stays, the person's last message over the first row once it went by, a word over the
+    last row while the end is out of sight.
     A notch is one row; those that follow within 40 ms count for more and more, up to
     six; the first one after a turn counts for none. Many rows come in several frames
     some 4 ms apart, each the larger part of what is left."""
@@ -188,7 +189,7 @@ def transcript():
     word = " Jump to bottom (ctrl+end) ↓ "
     events = re.compile(rb"\x1b\[<(64|65);[0-9]+;[0-9]+M")
     tty.setraw(0)
-    os.write(1, b"\033]0;Transcript\007\033[?1049h\033[?1000h\033[?1002h\033[?1006h")
+    os.write(1, start + b"\033]0;Transcript\007\033[?1049h\033[?1000h\033[?1002h\033[?1006h")
     size = None
     rows, asked, shown = [], [], []
     top = left = way = 0
@@ -299,6 +300,9 @@ if __name__ == "__main__":
         raise SystemExit
     if sys.argv[2] == "transcript":
         transcript()
+        raise SystemExit
+    if sys.argv[2] == "claude":
+        transcript(b"\033]7501;state=idle:app=claude-code\007")
         raise SystemExit
     if sys.argv[2] == "history":
         history()
