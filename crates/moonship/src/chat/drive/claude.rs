@@ -868,10 +868,17 @@ impl Claude {
     }
 
     fn tool_done(&mut self, tool: Tool, block: &J, result: &J, frame: &J) {
-        let refused = frame.arr("tool_result_meta").iter().any(|m| m.str("non_execution_kind").is_some_and(|k| k.contains("reject")));
+        // One stopped while it ran is told as one that was not allowed, but
+        // for this word (2.1.357).
+        let meta = || frame.arr("tool_result_meta").iter().filter(|m| m.str("id").is_none_or(|id| id == tool.id));
+        let how = if meta().any(|m| m.str("call_ended") == Some("stopped_during_run")) {
+            Some("stopped")
+        } else {
+            meta().any(|m| m.str("non_execution_kind").is_some_and(|k| k.contains("reject"))).then_some("refused")
+        };
         let said = self.said_inside.get(&tool.id).map(String::as_str);
         let item = tool.item.with("ms", tool.began.elapsed().as_millis() as f64);
-        let mut item = step_end(item, &tool.name, &tool.input, block, result, refused, &self.folder, said);
+        let mut item = step_end(item, &tool.name, &tool.input, block, result, how, &self.folder, said);
         crate::chat::pictures::give(&mut item, block.get("content"), None);
         self.events.push(Event::Set(item));
     }
@@ -1959,18 +1966,20 @@ pub(super) fn held(usage: &J) -> f64 {
 
 /// A step whose tool's result came: its state, its title in the past,
 /// what it printed or changed (the diff), or the sub-agent's report alone,
-/// none where `said` inside the step is that report. `refused` where the
-/// person said no; `ms` is the caller's.
+/// none where `said` inside the step is that report. `how` where it did not
+/// come to its end: "refused", as the person said no, or "stopped" while it
+/// ran. `ms` is the caller's.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J, refused: bool, folder: &str, said: Option<&str>) -> J {
+pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J, how: Option<&str>, folder: &str, said: Option<&str>) -> J {
     let content = match block.get("content") {
         Some(J::Str(text)) => text.clone(),
         Some(J::Arr(parts)) => parts.iter().filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     };
-    let refused = refused || content.starts_with("The user doesn't want to proceed");
+    let no = content.starts_with("The user doesn't want to proceed");
+    let how = how.or(no.then_some("refused"));
     let failed = block.flag("is_error");
-    item.set("state", if refused { "refused" } else if failed { "failed" } else { "done" });
+    item.set("state", how.unwrap_or(if failed { "failed" } else { "done" }));
     let (_, _, done, _) = describe(name, input, folder);
     item.set("title", done);
     match name {
@@ -2012,6 +2021,10 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
         _ => {
             item.set("out", content);
         }
+    }
+    // Those words are for its agent, also of one that ran: none of its own.
+    if no && how == Some("stopped") {
+        item.remove("out");
     }
     item
 }

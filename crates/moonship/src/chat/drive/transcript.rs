@@ -686,14 +686,13 @@ impl Transcript {
             self.steps.insert(id, Open { item, behind: true, output, ..open });
             return;
         }
-        let stopped = record.str("toolCallEnded") == Some("stopped_during_run");
-        let refused = record.str("toolDenialKind").is_some() || told.as_str() == Some("User rejected tool use");
+        let how = match record.str("toolCallEnded") {
+            Some("stopped_during_run") => Some("stopped"),
+            _ => (record.str("toolDenialKind").is_some() || told.as_str() == Some("User rejected tool use")).then_some("refused"),
+        };
         let item = open.item.with("ms", (when - open.began).max(0.0));
-        let mut item = step_end(item, &open.name, &open.input, block, &result, refused && !stopped, &self.folder, None);
+        let mut item = step_end(item, &open.name, &open.input, block, &result, how, &self.folder, None);
         pictures::give(&mut item, block.get("content"), self.place(&id));
-        if stopped {
-            item.set("state", "stopped");
-        }
         if self.lean {
             item.remove("out");
             item.remove("diff");
@@ -1083,6 +1082,18 @@ mod tests {
         r#"{"type":"user","uuid":"r2","timestamp":"2026-12-16T23:13:27.000Z","message":{"role":"user","content":[{"tool_use_id":"toolu_w","type":"tool_result","content":"The user doesn't want to proceed with this tool use.","is_error":true}]},"toolUseResult":"User rejected tool use","toolDenialKind":"user-rejected"}"#,
         r#"{"type":"user","uuid":"i2","timestamp":"2026-12-16T23:13:27.100Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#,
     ];
+
+    /// Of a command that was stopped while it ran Claude Code 2.1.357 says
+    /// what it says of one that was not allowed, and then that this was not
+    /// so.
+    #[test]
+    fn a_command_stopped_while_it_ran_says_so_and_not_that_it_was_not_allowed() {
+        let ran = r#"{"type":"assistant","uuid":"a2","timestamp":"2026-12-16T23:13:26.000Z","message":{"id":"m2","content":[{"type":"tool_use","id":"toolu_w","name":"Bash","input":{"command":"cargo test"}}],"stop_reason":"tool_use"}}"#;
+        let ended = QUEUED[5].replace("this tool use.", "this tool use. The tool use was rejected. Correction to the text above: this call was stopped while running, not refused before it ran.").replace(r#""toolDenialKind""#, r#""toolCallEnded":"stopped_during_run","toolDenialKind""#);
+        let items = read(&[QUEUED[4], ran, &ended, QUEUED[6]]);
+        let step = items.iter().find(|item| item.str("id") == Some("toolu_w")).unwrap();
+        assert_eq!((step.str("state"), step.get("out"), step.num("ms")), (Some("stopped"), None, Some(1000.0)), "{}", step.text());
+    }
 
     #[test]
     fn a_message_typed_while_claude_works_is_told_once_and_a_refusal_and_an_interruption_end_their_turn() {

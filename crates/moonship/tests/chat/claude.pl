@@ -1217,6 +1217,26 @@ sub turn {
         }
         exit 0;
     }
+    if ($word eq 'nap') {
+        # A command that runs until it is stopped. As Claude Code 2.1.357
+        # tells of it: in the words of one that was not allowed, and then
+        # that it was not so.
+        begin_message($msg);
+        tool_use($msg, 'toolu_1', 'Bash', { command => 'sleep 600', description => 'Sleep' });
+        while (defined(my $next = take())) {
+            next unless ($next->{type} // '') eq 'control_request' && $next->{request}{subtype} eq 'interrupt';
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $next->{request_id}, response => { still_queued => [] } } });
+            my $said = "The user doesn't want to proceed with this tool use. The tool use was rejected. Correction to the text above: this call was stopped while running, not refused before it ran.";
+            out({ type => 'user', parent_tool_use_id => undef, message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => 'toolu_1', content => $said, is_error => JSON::PP::true }] },
+                  tool_use_result => 'User rejected tool use', tool_result_meta => [{ id => 'toolu_1', non_execution_kind => 'user-rejected', call_ended => 'stopped_during_run' }], common() });
+            out({ type => 'user', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] }, parent_tool_use_id => undef, common() });
+            out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, stop_reason => undef, terminal_reason => 'aborted_tools', common() });
+            out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', idle => JSON::PP::true, common() });
+            state('idle');
+            return;
+        }
+        exit 0;
+    }
     if ($word eq 'hang') {
         # Takes no notice of an interrupt: only a hard stop ends it.
         logged('took', $uuid);

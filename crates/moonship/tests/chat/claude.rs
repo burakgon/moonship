@@ -274,6 +274,18 @@ fn a_message_sent_into_a_turn_is_read_at_its_next_step_and_a_stop_ends_the_turn_
     assert!(log(&ms).contains("request interrupt"));
 }
 
+/// A command that is stopped while it runs did run: Claude Code says of it,
+/// as of one the person said no to, that they did not want it.
+#[test]
+fn a_command_stopped_while_it_ran_is_told_as_stopped_and_not_as_one_that_was_not_allowed() {
+    let (_ms, _, mut client) = claude_chat();
+    send(&mut client, "nap");
+    client.until(|l| l.contains(r#""what":"sleep 600""#));
+    let ended = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
+    let step = item(&ended, "toolu_1").unwrap_or_else(|| panic!("{ended}"));
+    assert!(step.contains(r#""state":"stopped""#) && !step.contains("proceed"), "{step}");
+}
+
 /// A message that waited as the conversation went back goes in the one it
 /// went back in, and makes that final: Undo would have Claude Code go on in
 /// the one before, which knows of neither the message nor its answer.
