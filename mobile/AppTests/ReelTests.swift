@@ -257,6 +257,32 @@ struct ReelTests {
         }
     }
 
+    /// A finger far beyond an end that is known flings the text away from there, as
+    /// any other list. One whose flick does not reach back to that end only lets go.
+    @Test(arguments: [1, -1] as [CGFloat]) func aFlickLeadsAwayFromFarBeyondAKnownEnd(sign: CGFloat) {
+        let ends =
+            sign > 0
+            ? ReelMotion.Ends(older: 90, newer: 0, view: 30, last: true)
+            : ReelMotion.Ends(older: 0, newer: -90, view: 30, first: true)
+        for (speed, goal) in [(100, 30), (60, 10), (30, 0)] as [(CGFloat, CGFloat)] {
+            var motion = ReelMotion(view: 30)
+            motion.step(0, within: ends)
+            for _ in 0..<20 {
+                motion.drag(-sign)
+                motion.step(1.0 / 60, within: ends)
+            }
+            var place = motion.place * sign
+            #expect(place < -5)
+            motion.release(sign * speed, at: 1, least: 7)
+            for _ in 0..<240 {
+                motion.step(1.0 / 60, within: ends)
+                #expect(motion.place * sign >= place - 0.001)
+                place = motion.place * sign
+            }
+            #expect(motion.place == sign * goal, "\(speed) rows a second")
+        }
+    }
+
     /// The text goes on the way that it was flung, also where the program cannot go
     /// to every row.
     @Test func aFlickNeverRoundsBack() {

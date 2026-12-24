@@ -506,19 +506,34 @@ struct ReelMotion {
         caught = nil
         let most = ends.view * Self.far
         let far = max(place - most, min(place + most, wanted + (abs(speed) > least ? speed / Self.decay : 0)))
+        from = place
         if wanted > ends.older && ends.first || wanted < ends.newer && ends.last {
             goal = wanted > ends.older ? ends.older : ends.newer
             self.speed = 0
             phase = .bouncing
             meant = near(far, 0)
+            goOnToMeant()
         } else if abs(speed) > least {
-            from = place
             goal = near(far, 0)
             if (goal - place) * speed < 0 { goal = near(far, speed < 0 ? -1 : 1) }
             phase = .coasting
         } else {
             land(on: near(place, 0))
         }
+    }
+
+    /// Where it was to come to rest lies away from the end that it is at: that
+    /// was none and only the rows were late, or it was flung back from beyond it.
+    /// It goes there once rows that way are known.
+    private mutating func goOnToMeant() {
+        guard phase == .bouncing || phase == .landing, let on = meant,
+            on > goal ? !ends.first && ends.older > goal : !ends.last && ends.newer < goal
+        else { return }
+        // From that end: beyond it, it would run into it again.
+        start(at: on > goal ? max(place, ends.newer) : min(place, ends.older))
+        goal = on
+        phase = .coasting
+        meant = nil
     }
 
     /// Comes to rest there instead: the program has no row nearer, or no more.
@@ -568,15 +583,7 @@ struct ReelMotion {
                 goal = max(from - most, min(from + most, goal)).rounded()
             }
             ends = next
-            if phase == .bouncing || phase == .landing, let on = meant,
-                on > goal ? !next.first && next.older > goal : !next.last && next.newer < goal
-            {
-                // It was none: only the rows were late, or the program's first answer.
-                goal = on
-                phase = .coasting
-                meant = nil
-                start(at: place)
-            }
+            goOnToMeant()
         }
         guard dt > 0 else { return }
         if phase == .coasting {

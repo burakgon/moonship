@@ -874,6 +874,23 @@ struct ProgramScrollTests {
         #expect(claude.top < claude.count - claude.view - 30, "\(claude.top) of \(claude.count)")
     }
 
+    /// So it is where that end is known from an earlier drag, and nothing new comes to
+    /// tell of it.
+    @Test(arguments: ["claude-code", "less"]) func aFlickAwayFromFarBeyondAKnownEndLeavesIt(app: String) throws {
+        let text = Self.conversation(900, seed: 7)
+        let program: Program = app == "less" ? Pager(text, view: 33) : Claude(text, view: 33)
+        let stage = try Stage(program, app: app)
+        defer { stage.session.fleet.shutdown() }
+        var seen = try drag(.init(name: "", speed: 25, seconds: 0.3), stage, trip: 0.04)
+        seen = try drag(.init(name: "", speed: -60, seconds: 0.4), stage, trip: 0.04, memory: seen.memory)
+        #expect(program.top == program.count - program.view)
+        // Twenty rows beyond it, and up.
+        let pull = Finger(name: "", speed: -100, seconds: 0.3, lets: true, turns: 0.25)
+        seen = try drag(pull, stage, trip: 0.04, memory: seen.memory)
+        #expect(seen.wrong == 0 && seen.back < 1.1, "\(seen.first), \(seen.back) rows back")
+        #expect(program.top < program.count - program.view - 10, "\(program.top) of \(program.count)")
+    }
+
     /// While Claude Code answers, its end goes on. Who comes back there stays with it.
     @Test(arguments: [0.2, 0.05]) func anAnswerGoesOnWhereTheFingerComesBackToItsEnd(every: Double) throws {
         let claude = Claude(Self.conversation(900, seed: 7), view: 33, count: 300, every: every)
