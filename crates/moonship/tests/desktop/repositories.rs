@@ -914,15 +914,22 @@ fn a_piece_of_work_gets_another_repository_of_its_project() {
         host.ok(&["projects", "create", web, "Fix login", "--repositories", web]);
     });
     let work = work_of(&both.host, "fix-login");
+    // One takes the folder as it starts; the other takes none, and tells
+    // nothing of how it is either.
     agent_there(&both.host, &work.join("web"), "claude");
+    install_in(&both.host, "bin/kimi", "#!/bin/sh\nread x\n");
+    let kimi = both.host.0.join("bin/kimi");
+    let opened = both.host.command(&["open", "--tab", "--", kimi.to_str().unwrap()]).current_dir(work.join("web")).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
     let app = &mut both.app;
-    see(app, "\nworkspace local.Fix_login ");
     until(|| app.scene().lines().any(|line| line.starts_with("workspace local.Fix_login ") && line.contains(" done ")));
+    both.host.ok(&["focus", String::from_utf8(opened.stdout).unwrap().trim()]);
+    until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.to_lowercase().ends_with(" front kimi")));
     until(|| app.menu_of("workspace local.Fix_login").iter().any(|item| item == "server"));
     assert!(adds_a_repository(app), "{}", app.scene());
     app.choose("server");
     // Nobody tells the agent that runs there: what does is said with it.
-    until(|| closing::toasts(app) == ["server was added. Start Claude Code again to give it the folder, or type /add-dir ../server."]);
+    until(|| closing::toasts(app) == ["server was added. Tell Kimi where it is: ../server. Start Claude Code again to give it the folder."]);
     assert_eq!(git_in(&work.join("server"), &both.host.0, &["branch", "--show-current"]), "ms/fix-login");
     until(|| app.menu_of("workspace local.Fix_login").iter().all(|item| item != "server"));
     assert!(!adds_a_repository(app), "{}", app.scene());

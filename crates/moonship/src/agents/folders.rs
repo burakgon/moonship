@@ -218,6 +218,16 @@ impl Folders {
     }
 }
 
+/// Whether `agent`'s own program has the folders of its project as it starts
+/// in a Terminal. Another has to be told there where they are.
+pub fn takes(agent: Agent) -> bool {
+    match agent {
+        Agent::Claude | Agent::Codex | Agent::Pi | Agent::Antigravity => true,
+        Agent::OpenCode => false,
+        Agent::Acp(at) => acp::spoken(at).is_some_and(|spoken| spoken.folders.is_some()),
+    }
+}
+
 /// Whether `words` are ours of a project's repositories, which an agent is
 /// given each time it starts.
 pub fn ours(words: &str) -> bool {
@@ -307,6 +317,11 @@ pub(crate) mod tests {
         }
         for name in ["codex", "opencode", "auggie", "kimi", "cline", "droid"] {
             assert_eq!(given(&all, Agent::offered(name).unwrap()), (vec![], false), "{name}");
+        }
+        // Who is given none as it starts there says so. Codex's program has
+        // them another way.
+        for agent in super::super::OFFERED {
+            assert_eq!(takes(agent), agent == Agent::Codex || !given(&all, agent).0.is_empty(), "{agent:?}");
         }
         // Above them all, they are below it: nothing is given, but said.
         let above = folders("/dev/acme", &["/dev/acme/web", "/dev/acme/api"]);

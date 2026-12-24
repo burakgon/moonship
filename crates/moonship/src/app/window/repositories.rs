@@ -7,7 +7,7 @@
 use super::menu::{Menu, Offer};
 use super::tidying::Back;
 use super::*;
-use crate::agents::Agent;
+use crate::agents::{Agent, folders};
 use crate::app::folders::Folders;
 use crate::app::icons::Icon;
 use crate::app::projects::{Workspace, way};
@@ -95,17 +95,27 @@ impl Repositories {
 
 /// Behind "server was added.": what gives the folder to the agents that run
 /// in a Terminal where it was. Nobody tells those by themselves, as a chat
-/// does. `way` leads there from the folder they work in, and one that lies in
-/// that is at hand already.
+/// does, and one that takes no folders is told where it is. `way` leads there
+/// from the folder they work in, and one that lies in that is at hand already.
 fn gives(agents: &[Agent], way: &str) -> String {
-    match agents {
-        _ if !way.starts_with("..") => String::new(),
-        [] => String::new(),
-        [agent @ (Agent::Claude | Agent::Antigravity)] => format!(" Start {} again to give it the folder, or type /add-dir {way}.", agent.title()),
-        [Agent::Codex] => " Send its next message from the chat, or start Codex again, to give it the folder.".to_owned(),
-        [agent] => format!(" Start {} again to give it the folder.", agent.title()),
-        _ => " Start its agents again to give them the folder.".to_owned(),
+    if !way.starts_with("..") {
+        return String::new();
     }
+    let (takes, told): (Vec<Agent>, Vec<Agent>) = agents.iter().copied().partition(|&agent| folders::takes(agent));
+    let tell = match told[..] {
+        [] => String::new(),
+        [_, _, ..] if takes.is_empty() => format!(" Tell its agents where it is: {way}."),
+        _ => format!(" Tell {} where it is: {way}.", crate::chat::several::named(told.iter().map(|agent| agent.title()))),
+    };
+    let start = match takes[..] {
+        [] => String::new(),
+        [agent @ (Agent::Claude | Agent::Antigravity)] if told.is_empty() => format!(" Start {} again to give it the folder, or type /add-dir {way}.", agent.title()),
+        [Agent::Codex] if told.is_empty() => " Send its next message from the chat, or start Codex again, to give it the folder.".to_owned(),
+        [agent] => format!(" Start {} again to give it the folder.", agent.title()),
+        _ if told.is_empty() => " Start its agents again to give them the folder.".to_owned(),
+        _ => " Start its other agents again to give them the folder.".to_owned(),
+    };
+    tell + &start
 }
 
 /// Whether the folder a computer's shells start in is the one at `root`.
@@ -404,8 +414,15 @@ mod tests {
         assert_eq!(says(&[Agent::Codex]), " Send its next message from the chat, or start Codex again, to give it the folder.");
         assert_eq!(says(&[Agent::Pi]), " Start Pi again to give it the folder.");
         assert_eq!(says(&[Agent::Claude, Agent::Codex]), " Start its agents again to give them the folder.");
+        // One that takes none is told of it, before what gives it to others.
+        let [kimi, gemini] = ["kimi", "gemini"].map(|name| Agent::offered(name).unwrap());
+        assert_eq!(says(&[gemini]), " Start Gemini CLI again to give it the folder.");
+        assert_eq!(says(&[kimi]), " Tell Kimi where it is: ../server.");
+        assert_eq!(says(&[Agent::OpenCode, kimi]), " Tell its agents where it is: ../server.");
+        assert_eq!(says(&[Agent::Claude, kimi]), " Tell Kimi where it is: ../server. Start Claude Code again to give it the folder.");
+        assert_eq!(says(&[Agent::Claude, Agent::OpenCode, Agent::Codex, kimi]), " Tell OpenCode and Kimi where it is: ../server. Start its other agents again to give them the folder.");
         // In the folder they work in they have it.
-        assert_eq!([gives(&[Agent::Claude], "vendor/server"), gives(&[Agent::Claude, Agent::Pi], "server")], ["", ""]);
+        assert_eq!([gives(&[Agent::Claude], "vendor/server"), gives(&[kimi, Agent::Pi], "server")], ["", ""]);
     }
 
     /// Another repository goes into a project of a computer that keeps several

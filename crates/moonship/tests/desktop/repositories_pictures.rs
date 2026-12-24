@@ -54,6 +54,50 @@ impl Pictures {
     }
 }
 
+/// A repository that joins while a chat goes on: what the chat says above the
+/// message that has it, and after a no.
+#[test]
+#[ignore = "pictures, by hand"]
+fn pictures_of_one_that_joins() {
+    let pictures = Pictures::new();
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    std::fs::create_dir_all(host.0.join(".local/state")).unwrap();
+    std::os::unix::fs::symlink(host.0.join("state"), host.0.join(".local/state/moonship")).unwrap();
+    let all = ["web", "server", "docs", "ui"].map(|name| repository(&host, name).canonicalize().unwrap());
+    let trust = |count: usize| {
+        let trusted = all[..count].iter().map(|folder| format!(r#""{}":{{"hasTrustDialogAccepted":true}}"#, folder.display())).collect::<Vec<_>>().join(",");
+        std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{trusted}}}}}"#)).unwrap();
+    };
+    let web = all[0].to_str().unwrap().to_owned();
+    let add = |at: usize| host.ok(&["projects", "repositories", &web, "add", all[at].to_str().unwrap()]);
+    trust(3);
+    host.ok(&["projects", "add", &web]);
+    add(1);
+    let chat = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", "claude"]).current_dir(&all[0]).output().unwrap();
+    assert!(chat.status.success(), "{chat:?}");
+    let mut app = super::talking::open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let says = |app: &mut App, words: &str| {
+        app.ask(&format!("commit {words}"));
+        super::talking::press(app, 0x24, 0, ["\r"; 3]);
+    };
+    says(&mut app, "Keep people signed in");
+    until(|| app.scene().contains("You said: Keep people signed in"));
+    add(2);
+    says(&mut app, "And say so in the docs");
+    until(|| app.scene().contains("You said: And say so in the docs"));
+    pictures.take(&mut app, "joins", &SIZES);
+    add(3);
+    says(&mut app, "And in the ui");
+    see(&mut app, "\ntalk-card choice-deny ");
+    pictures.take(&mut app, "joins-asks", &USUAL);
+    app.click("talk-card choice-deny");
+    until(|| app.scene().contains("did not get the message"));
+    pictures.take(&mut app, "joins-not", &SIZES);
+}
+
 /// The panel beside the card, or over it where there is no room beside it.
 fn open_panel(app: &mut App) {
     if !app.scene().contains("\npanel ") {

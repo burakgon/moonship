@@ -136,10 +136,11 @@ impl Bar {
         self.projects.workspace(id).or_else(|| self.projects.workspace(self.sidebar.helpers.root(id)))
     }
 
-    /// The agents, each once, that run in a Terminal of a workspace and not
-    /// as a chat: what one starts with is what it keeps until it ends.
+    /// The agents, each once, that a Terminal of a workspace has and no chat:
+    /// what one starts with is what it keeps until it ends, and has again as
+    /// it wakes. Many tell nothing of how they are.
     pub fn agents_in_terminals(&self, ws: &Workspace) -> Vec<crate::agents::Agent> {
-        let runs = |id: &&u32| self.chat_of(**id).is_none() && self.agent(**id).is_some_and(|facts| facts.exited.is_none());
+        let runs = |id: &&u32| self.chat_of(**id).is_none() && self.facts.get(*id).is_some_and(|facts| facts.exited.is_none());
         let mut agents: Vec<_> = Vec::new();
         for agent in ws.terminals.iter().filter(runs).filter_map(|&id| self.agent_in(id)) {
             if !agents.contains(&agent) {
@@ -307,5 +308,31 @@ impl Bar {
 
     pub(super) fn panel_texts() -> impl Iterator<Item = (Style, String)> {
         Panel::ALL.into_iter().map(|section| (SECTION, section.label().to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::Agent;
+
+    /// Also one that sleeps, or that never tells how it is; not a chat, a
+    /// shell or what has ended.
+    #[test]
+    fn a_workspace_has_the_agents_whose_terminals_have_not_ended() {
+        let mut bar = Bar::new(Default::default());
+        let mut told = |id: u32, facts: Facts| drop(bar.facts.insert(id, Facts { id, ..facts }));
+        told(1, Facts { program: "zsh".into(), app: "claude-code".into(), status: "done".into(), ..Facts::default() });
+        told(2, Facts { program: "zsh".into(), app: "codex".into(), status: "idle".into(), sleep: crate::asleep::ASLEEP, ..Facts::default() });
+        told(3, Facts { program: "zsh".into(), app: "kimi".into(), ..Facts::default() });
+        told(4, Facts { program: "opencode".into(), ..Facts::default() });
+        told(5, Facts { program: "pi".into(), exited: Some(0), ..Facts::default() });
+        told(6, Facts { program: "zsh".into(), ..Facts::default() });
+        told(7, Facts { program: "moonship".into(), app: "pi".into(), status: "done".into(), ..Facts::default() });
+        told(8, Facts { program: "claude".into(), ..Facts::default() });
+        bar.sidebar.chats = vec![(7, "a-chat".into())];
+        let ws = Workspace { terminals: (1..=8).collect(), ..crate::app::projects::told::rows("one").swap_remove(0) };
+        let kimi = Agent::offered("kimi").unwrap();
+        assert_eq!(bar.agents_in_terminals(&ws), [Agent::Claude, Agent::Codex, kimi, Agent::OpenCode]);
     }
 }
