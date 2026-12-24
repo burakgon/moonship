@@ -138,6 +138,9 @@ sub files_kept {
 my ($model, $level) = ($models[0], 'medium');
 my ($does, $until, $answers, $about, @steered) = ('', 0, '');
 my ($loaded, $runs, $busy, @held, @typed) = (0, 0, 0);
+# Since when it works on a message: it says so of one that it holds, too.
+my $works = 0;
+sub since { my $at = int(($works || time) * 1000); $works = 0; return $at }
 sub answered { my ($text, $why) = @_; entry({ type => 'message', message => { role => 'assistant', content => [{ type => 'text', text => $text }], stopReason => $why, provider => $model->{provider}, model => $model->{id}, usage => { input => 1000, output => 200, cacheRead => 0, cacheWrite => 0, cost => { total => 0.25 } } } }) }
 sub words { my ($content) = @_; return (split /\n/, join '', map { $_->{text} // '' } @$content)[0] // '' }
 sub begins {
@@ -147,6 +150,7 @@ sub begins {
     noted('pi-runs', "$runs " . words($content));
     return writes($text, $1, $2) if $text =~ /^writes (\S+) (.+)$/;
     return checks($text, $1, $2) if $text =~ /^checks (\d+) (.+)$/;
+    since();
     entry({ type => 'message', message => { role => 'user', content => $content } });
     report() if @{ [grep { written($_) } @rows] } == 1;
     ($does, $answers) = ('answers', join '', map { $_->{text} // '' } @$content);
@@ -156,7 +160,7 @@ sub begins {
 # A turn that writes a file of its folder, at the times it does; while `holds` is in its home it goes on.
 sub writes {
     my ($text, $path, $words) = @_;
-    my $since = int(time * 1000);
+    my $since = since();
     my $now = sub { my $t = time; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
     status('working');
     entry({ type => 'message', timestamp => $now->(), message => { role => 'user', content => [{ type => 'text', text => $text }] } });
@@ -177,7 +181,7 @@ sub printed { open my $from, '<', "$home/printed" or return "done\n"; local $/; 
 sub changed { return unless -e "$home/changes"; select(undef, undef, undef, 0.05); open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to time, "\n"; close $to }
 sub checks {
     my ($text, $exit, $command) = @_;
-    my $since = int(time * 1000);
+    my $since = since();
     my $now = sub { my $t = time; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
     my $says = sub { entry({ type => 'message', timestamp => $now->(), message => { @_ } }) };
     my @by = (provider => $model->{provider}, model => $model->{id});
@@ -207,7 +211,7 @@ sub message {
     if ($loaded && open my $in, '<', "$home/pi-holds") { $for = <$in> }
     if (!$does && ($for > 0 || @held)) {
         noted('pi-runs', 'holds ' . words($content));
-        if (!-e "$home/pi-older") { status('working') }
+        if (!-e "$home/pi-older") { $works ||= time; status('working') }
         elsif (!(my $pid = fork // die)) {
             open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>&', \*STDOUT;
             exec '/bin/sh', '-c', "sleep $for; :", 'moonship', 'chat', 'keep', 'pi', $id;

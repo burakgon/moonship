@@ -75,6 +75,9 @@ impl Talk {
     pub fn times_there(&self) -> kept::Told {
         let mut told = kept::Told::default();
         let Some(times) = &self.times else { return told };
+        if self.head.str("agent") == Some("pi") {
+            told.held = kept::HOLD_MOST.as_millis() as f64;
+        }
         let mut at: HashMap<&str, usize> = HashMap::new();
         for entry in self.entries.iter().filter(|entry| entry.at >= self.since && entry.kind == "turn") {
             let Some(time) = times.turns.get(&entry.id) else { continue };

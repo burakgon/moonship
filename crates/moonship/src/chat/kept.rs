@@ -47,7 +47,7 @@ const NEAR: f64 = 2_000.0;
 pub const LATE: f64 = 10_000.0;
 /// How long a message typed in a Terminal waits for its files at most, and
 /// for how long, in milliseconds, none does once one waited in vain.
-const HOLD_MOST: Duration = Duration::from_millis(4_500);
+pub const HOLD_MOST: Duration = Duration::from_millis(4_500);
 const HOLD_REST: f64 = 5.0 * 60.0 * 1_000.0;
 
 /// An agent at work in a Terminal, from where it began to where it rested:
@@ -303,6 +303,10 @@ pub struct Told {
     pub turns: Vec<Turn>,
     /// When the person ran commands of their own between the turns.
     pub ran: Vec<f64>,
+    /// How long the agent may have said that it works, in milliseconds, before
+    /// its record has the turn: none but Pi, which takes a message there only
+    /// once the files are kept ([`HOLD_MOST`]).
+    pub held: f64,
 }
 
 /// What is told of the files of a turn: its checkpoints as a turn's item has
@@ -467,7 +471,7 @@ impl<'a> Matched<'a> {
         let first = turns.first().map_or(stretch.from, |turn| turn.began);
         let between = turns.windows(2).any(|two| two[0].ended.is_some_and(|ended| two[1].began - ended > APART));
         let after = turns.last().and_then(|turn| turn.ended).is_some_and(|ended| stretch.last > ended + APART);
-        (first - stretch.from > APART || between || after).then_some(NO_END)
+        (first - stretch.from > APART + self.told.held || between || after).then_some(NO_END)
     }
 
     /// Whether stretch `k` was seen to begin so long after turn `turn` did

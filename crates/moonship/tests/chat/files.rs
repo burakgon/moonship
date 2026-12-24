@@ -363,9 +363,16 @@ fn the_files_go_back_in_a_conversation_of_pis_that_keeps_both_ways() {
     std::fs::create_dir_all(from.parent().unwrap()).unwrap();
     std::fs::write(&from, include_str!("../../extensions/pi-v2.js")).unwrap();
     let id = terminal(&ms, "pi");
-    for (n, (path, words)) in [("a.txt", "one"), ("b.txt", "two"), ("notes.txt", "three")].into_iter().enumerate() {
+    // The first message is held for a while, as in a big project: its turn
+    // begins only once the files are kept, and has them as those before it.
+    let holds = ms.dir.join("home/pi-holds");
+    std::fs::write(&holds, "3.6").unwrap();
+    ms.ok(&["write", &id, "writes a.txt one\r"]);
+    kept(&ms, 1);
+    std::fs::remove_file(&holds).unwrap();
+    for (n, (path, words)) in [("b.txt", "two"), ("notes.txt", "three")].into_iter().enumerate() {
         writes(&ms, &id, path, words);
-        kept(&ms, n + 1);
+        kept(&ms, n + 2);
     }
     std::fs::write(folder.join("mine.txt"), "mine\n").unwrap();
     talks(&ms, &id);

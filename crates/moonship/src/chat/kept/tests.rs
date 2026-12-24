@@ -16,7 +16,7 @@ fn stretch(from: f64, to: f64, a: char, b: char) -> Stretch {
 /// Turns by their beginning and end in seconds.
 fn told(turns: &[(f64, f64)]) -> Told {
     let turns = turns.iter().enumerate().map(|(n, (began, ended))| Turn { id: format!("t-{n}"), began: began * 1000.0, ended: Some(ended * 1000.0), ran: false }).collect();
-    Told { turns, ran: Vec::new() }
+    Told { turns, ..Told::default() }
 }
 
 /// What each turn is told: its `before` or, with a `!`, why it has none, its
@@ -49,6 +49,16 @@ fn each_turn_is_told_the_files_of_the_stretch_it_ran_in() {
     // A slash command, over at once: seen at work only after its record says
     // it was over.
     assert_eq!(said(&self::told(&[(10.0, 20.0), (22.0, 22.0)]), &[stretch(10.0, 20.1, 'a', 'b'), stretch(22.4, 23.0, 'b', 'c')]), ["a - b 2", "b - c 2"]);
+}
+
+/// Pi says that it works as it takes a message, and has the turn in its record
+/// only once the files are kept: the time between is accounted for.
+#[test]
+fn a_turn_whose_message_was_held_first_has_its_files() {
+    let kept = [stretch(10.0, 20.1, 'a', 'b')];
+    let told = told(&[(14.6, 20.0)]);
+    assert_eq!(said(&told, &kept), [format!("!{NO_END} a b 2")]);
+    assert_eq!(said(&Told { held: 4_500.0, ..told }, &kept), ["a - b 2"]);
 }
 
 /// Where a conversation goes back and stays the one it is, what the turns that
