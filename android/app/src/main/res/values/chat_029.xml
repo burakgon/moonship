@@ -172,7 +172,7 @@
     <string name="mcp_where_dynamic">Given at start</string>
     <string name="mcp_where_list">Your list</string>
     <string name="mcp_from_message">From your next message</string>
-    <string name="mcp_from_start">Once it is started again</string>
+    <string name="mcp_from_start">Once Moonship starts it again</string>
     <string name="mcp_from_chat">In a new chat</string>
     <string name="mcp_until_message">Until your next message</string>
     <string name="mcp_until_start">Until it is started again</string>

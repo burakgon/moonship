@@ -164,7 +164,7 @@
     <string name="mcp_where_dynamic">Başlarken verildi</string>
     <string name="mcp_where_list">Listenizden</string>
     <string name="mcp_from_message">Bir sonraki mesajınızla</string>
-    <string name="mcp_from_start">Yeniden başlatılınca</string>
+    <string name="mcp_from_start">Moonship yeniden başlatınca</string>
     <string name="mcp_from_chat">Yeni bir sohbette</string>
     <string name="mcp_until_message">Bir sonraki mesajınıza kadar</string>
     <string name="mcp_until_start">Yeniden başlatılana kadar</string>
