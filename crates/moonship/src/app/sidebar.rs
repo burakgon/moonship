@@ -358,9 +358,25 @@ pub struct Told {
     sidebar: Sidebar,
     /// The Core sent a complete layout, as it does after a handoff.
     snapshot: bool,
+    /// The Terminals it had in front, one after the other, since the window
+    /// last took what was told.
+    fronts: Vec<Option<u32>>,
     facts: HashMap<u32, Facts>,
     /// Something was told since the window last took it.
     changed: bool,
+}
+
+impl Told {
+    /// The Core tells its layout.
+    fn hears(&mut self, sidebar: Sidebar) {
+        // What a Terminal that is gone was, goes with it.
+        self.facts.retain(|&id, _| sidebar.contains(id));
+        if self.fronts.last() != Some(&sidebar.focus) {
+            self.fronts.push(sidebar.focus);
+        }
+        self.sidebar = sidebar;
+        (self.snapshot, self.changed) = (true, true);
+    }
 }
 
 pub type Shared = Arc<Mutex<Told>>;
@@ -391,10 +407,7 @@ pub fn follow(told: &Shared, line: &super::connection::Line, restore: bool) {
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
                         line.follow(true);
-                        // What a Terminal that is gone was, goes with it.
-                        told.facts.retain(|&id, _| sidebar.contains(id));
-                        told.sidebar = sidebar.by_clock(crate::core::seconds());
-                        told.snapshot = true;
+                        told.hears(sidebar.by_clock(crate::core::seconds()));
                     }
                     Some(Reply::Facts(facts)) => {
                         told.facts.insert(facts.id, facts);
@@ -1360,6 +1373,15 @@ impl Bar {
             return None;
         }
         let snapshot = std::mem::take(&mut told.snapshot);
+        // What the Core had in front in between, as what was asked for here
+        // before a program asked for another: that one is news then, though
+        // it was in front before.
+        for front in std::mem::take(&mut told.fronts).into_iter().filter(|front| *front != told.sidebar.focus) {
+            self.told_focus = front;
+            if let Some(at) = front.and_then(|id| self.asked.iter().position(|&asked| asked == id)) {
+                self.asked.drain(..=at);
+            }
+        }
         self.closing.retain(|id| told.sidebar.contains(id));
         let now = self.closing.leave_out(&told.sidebar, self.focus);
         let before = self.focus();

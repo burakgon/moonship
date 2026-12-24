@@ -318,9 +318,7 @@ mod tests {
     }
 
     fn tell(core: &Layout, bar: &mut Bar) -> Option<Update> {
-        let mut told = lock(&bar.told);
-        (told.sidebar, told.changed) = (core.sidebar(), true);
-        drop(told);
+        lock(&bar.told).hears(core.sidebar());
         bar.take()
     }
 
@@ -350,6 +348,29 @@ mod tests {
 
     fn source(bar: &Bar) -> Option<&str> {
         bar.creation_source().map(|ws| ws.id.as_str())
+    }
+
+    /// A window can hear of two Terminals in front at once: that of its own
+    /// press, and the one a program asked for right after, which was in front
+    /// before.
+    #[test]
+    fn what_a_program_asks_for_right_after_one_looked_elsewhere_comes_in_front() {
+        let mut core = core();
+        let mut bar = window(&core, MAIN, &[]);
+        assert_eq!(bar.focus(), Some(1));
+        bar.look_at(2);
+        core.focus(2).unwrap();
+        lock(&bar.told).hears(core.sidebar());
+        core.focus(1).unwrap();
+        tell(&core, &mut bar);
+        assert_eq!((bar.focus(), bar.told_focus), (Some(1), Some(1)));
+        // The press alone is no news as the Core tells of it, and what one
+        // looked at since stays.
+        bar.look_at(2);
+        bar.look_at(5);
+        core.focus(2).unwrap();
+        tell(&core, &mut bar);
+        assert_eq!((bar.focus(), bar.told_focus), (Some(5), Some(2)));
     }
 
     #[test]
