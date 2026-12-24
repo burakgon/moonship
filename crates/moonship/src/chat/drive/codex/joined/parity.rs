@@ -84,7 +84,7 @@ impl Joined {
     /// Codex's answer to a request of a panel's.
     pub(super) fn answered_for_panel(&mut self, key: String, what: &'static str, result: Result<J, String>) {
         // Servers read again are answered with how they are after.
-        if what == "reload" && result.is_ok() {
+        if what == "reload" && read_again(&result) {
             let mut params = J::obj().with("detail", "toolsAndAuthOnly").with("limit", 100.0);
             if !self.session.is_empty() {
                 params.set("threadId", self.session.as_str());
@@ -117,6 +117,15 @@ impl Joined {
         }
         Ok(INIT)
     }
+}
+
+/// Whether Codex has read its servers again, by what it answered to that. As
+/// one was just taken out of its list it may call that one an “invalid
+/// transport”: so it says of the short conversation its screen makes a title
+/// in, and every other has the new list by then. Of a list that is wrong
+/// itself it says so as its servers are asked for next.
+fn read_again(answer: &Result<J, String>) -> bool {
+    answer.as_ref().map_or_else(|why| why.contains("invalid transport") && why.contains("mcp_servers"), |_| true)
 }
 
 /// Codex's servers as the panel shows them.
@@ -179,5 +188,12 @@ mod tests {
         assert_eq!(rows[0].arr("tools")[0].str("name"), Some("search"));
         assert!(rows[1].arr("can").iter().any(|c| c.as_str() == Some("signin")));
         assert!(mcp_servers(&J::Null).arr("servers").is_empty());
+    }
+
+    #[test]
+    fn a_server_just_taken_out_is_no_failure_of_reading_again() {
+        assert!(read_again(&Ok(J::obj())));
+        assert!(read_again(&Err("failed to refresh MCP servers: invalid transport\nin `mcp_servers.alpha`\n".into())));
+        assert!(!read_again(&Err("failed to refresh MCP servers: failed to reload config".into())));
     }
 }
