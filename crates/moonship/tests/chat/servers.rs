@@ -66,6 +66,19 @@ fn comes_to(ms: &Moonship, of: &str, wanted: &[&str]) {
     }
 }
 
+/// Waits until the chat has heard that the stand-in `of` has its servers:
+/// who says something before that waits for them no second time, and has the
+/// agent begun again without them.
+fn has_them(ms: &Moonship, client: &mut Client, of: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !log(ms, of).lines().any(|line| line == "has its servers") {
+        assert!(Instant::now() < deadline, "{}", log(ms, of));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // What lies there as the chat looks for this is heard in the same turn.
+    client.ask(r#"{"do":"page","count":1}"#);
+}
+
 /// Sends `text`: how long its answer took.
 fn takes(client: &mut Client, text: &str) -> Duration {
     let began = Instant::now();
@@ -254,6 +267,7 @@ fn a_slow_server_holds_a_message_five_seconds() {
     let took = takes(&mut client, "first");
     assert!(five.contains(&took), "{took:?}");
     comes_to(&ms, "claude", &["begins", "some", "begins", "first", "some"]);
+    has_them(&ms, &mut client, "claude");
     takes(&mut client, "second");
     assert_eq!(order(&ms, "claude"), ["begins", "some", "begins", "first", "some", "second"], "{}", log(&ms, "claude"));
 
@@ -270,6 +284,7 @@ fn a_slow_server_holds_a_message_five_seconds() {
     let took = takes(&mut client, "first");
     assert!(five.contains(&took), "{took:?}");
     comes_to(&ms, "acp", &["begins", "some", "begins", "none", "first", "begins", "some"]);
+    has_them(&ms, &mut client, "acp");
     takes(&mut client, "second");
     assert_eq!(order(&ms, "acp"), ["begins", "some", "begins", "none", "first", "begins", "some", "second"], "{}", log(&ms, "acp"));
 }

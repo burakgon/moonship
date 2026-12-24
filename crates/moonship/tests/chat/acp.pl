@@ -93,6 +93,7 @@ while (defined(my $in = take())) {
         }
         out({ id => $id, result => { sessionId => $session, models => { availableModels => [{ modelId => 'neon-low', name => 'Neon (Low)' }], currentModelId => 'neon-low' },
             modes => { currentModeId => 'default', availableModes => [{ id => 'default', name => 'Default' }, { id => 'accept-edits', name => 'Accept edits' }, { id => 'plan', name => 'Plan' }] } } });
+        logged('has its servers') if @{ $in->{params}{mcpServers} };
     } elsif ($method eq 'session/prompt') {
         my $text = join '', map { $_->{text} // '' } @{ $in->{params}{prompt} };
         logged('prompt', $text);

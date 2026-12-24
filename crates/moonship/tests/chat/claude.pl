@@ -1450,6 +1450,7 @@ while (defined(my $in = take())) {
             my %answer = (subtype => 'success', response => $told);
             if ($sub eq 'mcp_reconnect' && open my $why, '<', "$ENV{HOME}/claude-mcp-refuses") { %answer = (subtype => 'error', error => join '', <$why>) }
             out({ type => 'control_response', response => { request_id => $in->{request_id}, %answer } });
+            logged('has its servers') if $sub eq 'mcp_set_servers';
         }
     } elsif ($type eq 'user') {
         if ($main::late) { $main::late = 0; state('idle'); }
