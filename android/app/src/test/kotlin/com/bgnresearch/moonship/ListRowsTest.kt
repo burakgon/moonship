@@ -53,6 +53,15 @@ class ListRowsTest {
         assertEquals(emptyList<String>(), rows(plain, "nothing like it"))
     }
 
+    /** Work in the project's own folder has a name of its own as well: the computer's two folders tell which has a copy. */
+    @Test fun onlyWorkInAFolderOfItsOwnHasTheSignOfACopy() {
+        val there = WorkspaceInfo("w4", "orbit", "/code/orbit", "Write the notes", "/code/orbit", "main", listOf(6))
+        fun signs(vararg list: WorkspaceInfo) = listRows(list.toList(), plain, tabs).filterIsInstance<TaskRow>().map { it.entry.name to it.copy }
+        assertEquals(listOf("Write the notes" to false, "Flaky test" to true), signs(orbit, there, flaky.copy(terminals = listOf(4))))
+        // Over the rows of several agents there is none.
+        assertEquals(listOf("Flaky test" to false), signs(orbit, flaky))
+    }
+
     @Test fun aPinnedTaskBringsItsProjectFirstAndStaysUnderIt() {
         val pinned = plain.copy(pins = setOf(6))
         assertEquals(listOf("project atlas", "0 agent Limits", "project orbit"), rows(pinned).take(3))

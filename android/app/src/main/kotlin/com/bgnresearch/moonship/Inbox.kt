@@ -334,14 +334,13 @@ private fun Computer.inboxRows(fleet: Fleet, words: InboxWords): List<InboxRow> 
         val project = visibleText(entry.workspace.project)
         // A workspace of one agent is called by its own name there.
         entry.agents.map {
-            InboxComputer.Agent(it.terminal, it.maker, if (it === entry.one) entry.name else it.name, project, it.line, it.signal, it.since, plans[it.terminal], !entry.own)
+            InboxComputer.Agent(it.terminal, it.maker, if (it === entry.one) entry.name else it.name, project, it.line, it.signal, it.since, plans[it.terminal], entry.workspace.apart)
         } + entry.helpers.map { InboxComputer.Agent(it.terminal, it.maker, it.name, project, it.line, it.signal, sidebar.since[it.terminal], plans[it.terminal]) }
     }
-    val apart = entries.filterNot { it.own }.map { it.workspace.id }.toSet()
     val listing = projects.listing.workspaces
     return InboxComputer(id, words, now = System.currentTimeMillis() / 1000, ahead = clockOffset ?: 0L, board.noticeBook.news ?: InboxNews(), agents,
         tabs = sessions.values.filterNot { it.closing }.map { it.id }.toSet(), unseen = sidebar.unseen,
-        workspaces = listing.associate { it.id to InboxComputer.Place(visibleText(it.project), visibleText(it.displayName), it.id in apart) },
+        workspaces = listing.associate { it.id to InboxComputer.Place(visibleText(it.project), visibleText(it.displayName), it.apart) },
         projects = listing.associate { it.root to visibleText(it.project) },
         pulls = board.pullsAt.takeIf { it > 0 }?.let { at -> InboxComputer.Read(board.pulls.keys.mapNotNull { of -> board.pull(of)?.let { of to it } }.toMap(), at) },
         tasks = schedule.tasks?.let { InboxComputer.Read(it, schedule.clock.now) }, mutes = board.noticeBook::mutes).rows()

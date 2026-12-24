@@ -191,7 +191,7 @@ internal class InboxComputer(
         val terminal: Int, val maker: AgentProgram?, val name: String, val project: String, val line: Said, val signal: Signal, val since: Long? = null,
         /** What its conversation waits for, where its plan stopped it. */
         val plan: PlanStop? = null,
-        /** Its workspace was made for one task. */
+        /** It works in a copy of its own. */
         val apart: Boolean = false,
     ) {
         /** Whether it cannot go on without the person: a question, a failure, a plan that ran out with nothing set to go on at its reset. */

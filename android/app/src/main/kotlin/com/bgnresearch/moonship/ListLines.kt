@@ -397,7 +397,7 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
         high = if (one != null || entry.says) ListSize.tall else ListSize.low, lit = lit(page, host, row), faded = faded(row, gone), press = press,
         menu = taskRows(page, host, row), asks = snoozes(page, host, mark), swipe = swipe(page, host, row), end = restore(host, row, page.searching),
         mark = { if (one != null) MakerMark(one.maker, ListSize.mark, ink.muted) else Glyph(G.GitBranch, tint = ink.muted, size = ListSize.mark) }) {
-        NameAndNews(page, name, copy = one != null, muted = muted, pull = pull, signal = signal, said = said, since = since, until = until)
+        NameAndNews(page, name, copy = row.copy, muted = muted, pull = pull, signal = signal, said = said, since = since, until = until)
     }
 }
 

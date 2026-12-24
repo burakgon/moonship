@@ -289,6 +289,9 @@ internal class GroupRow(key: String, val group: ProjectGroup, val roots: Set<Str
 
 /** A workspace made for a task: one row by its name, or with several agents its name on a line of its own. */
 internal class TaskRow(key: String, val entry: Entry) : Row(key, 0) {
+    /** Its one agent works in a copy of its own, which a sign at the row's end says. */
+    val copy get() = entry.one != null && entry.workspace.apart
+
     /** Where a press on it leads: to the agent it speaks of, once that wants the person or has something for them; else back to the tab used there [last]. Where each
      * agent has a row of its own, this one speaks of none. Without a tab it is the project's page, to begin there. */
     fun leads(last: Int?): Leads =
@@ -382,6 +385,9 @@ private fun stands(workspaces: List<WorkspaceInfo>, groups: List<ProjectGroup>, 
         Stand(top, pinned, all.any { it.archived }, grouped[root])
     }
 }
+
+/** A copy of its own and not work in the project's folder, by the two folders as the computer tells them. */
+internal val WorkspaceInfo.apart get() = folder != root
 
 /** Whether a workspace is its project's own folder. */
 private fun own(ws: WorkspaceInfo) = ws.folder == ws.root || ws.name == ws.project
