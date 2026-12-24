@@ -674,18 +674,15 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         let merged = try note(1, "merged")
         let plain = try note(2)
         let running = try note(3, "open", ["checks": "running"])
-        let asked = try note(4, "open", ["checks": "passing", "review": "changes"])
+        let waits = try note(4, "open", ["checks": "waiting"])
         let failing = try note(5, "draft", ["checks": "failing"])
         let conflict = try note(6, "open", ["conflict": true])
+        let order = [failing, conflict, waits, running, plain, merged, try note(8, "closed")]
+        for at in order.indices { #expect(PullNote.first(of: order[at...].reversed()) == order[at]) }
         #expect(PullNote.first(of: []) == nil)
-        #expect(PullNote.first(of: [merged, plain, running, asked, failing]) == failing)
-        #expect(PullNote.first(of: [merged, plain, running, asked]) == asked)
-        #expect(PullNote.first(of: [merged, plain, running]) == running)
-        #expect(PullNote.first(of: [merged, plain]) == plain)
-        #expect(PullNote.first(of: [merged]) == merged)
         // Of two alike the one that comes first.
-        #expect(
-            PullNote.first(of: [conflict, failing]) == conflict && PullNote.first(of: [failing, conflict]) == failing)
+        let asked = try note(9, "open", ["checks": "passing", "review": "changes"])
+        #expect(PullNote.first(of: [plain, asked]) == plain && PullNote.first(of: [asked, plain]) == asked)
         // One that is over says nothing of its checks.
         #expect(try PullNote.first(of: [note(7, "closed", ["checks": "failing"]), plain]) == plain)
     }

@@ -301,21 +301,22 @@ public struct PullNote: Equatable, Sendable {
         return notes
     }
 
-    /// The one of several that needs a look first: what fails, then what
-    /// waits for the person, what is on its way, what is open and what is
-    /// over. Of two alike the one that comes first.
+    /// The one of several that needs a look first: what fails, then what is
+    /// in conflict with its base, what waits for a person, what is on its way,
+    /// what is open and what is over. Of two alike the one that comes first.
     public static func first(of notes: [PullNote]) -> PullNote? {
         notes.enumerated().min { ($0.element.need, $0.offset) < ($1.element.need, $1.offset) }?.element
     }
 
     private var need: Int {
         switch state {
-        case "merged": 4
-        case "closed": 5
-        case _ where conflict || checks == "failing": 0
-        case _ where review == "changes": 1
-        case _ where checks == "running": 2
-        default: 3
+        case "merged": 5
+        case "closed": 6
+        case _ where checks == "failing": 0
+        case _ where conflict: 1
+        case _ where checks == "waiting": 2
+        case _ where checks == "running": 3
+        default: 4
         }
     }
 }

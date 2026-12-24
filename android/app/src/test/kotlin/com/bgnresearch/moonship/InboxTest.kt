@@ -281,11 +281,12 @@ class InboxTest {
     /** A row has one mark, however many repositories have a request: of the one that needs a look first. */
     @Test fun theRequestThatNeedsALookIsTheRowsMark() {
         fun note(of: String, state: String = "open", checks: String = "passing", conflict: Boolean = false, review: String = "none") = PullNote(1, state, checks, conflict, review, of = of)
-        val order = listOf(note("conflicts", conflict = true), note("asked", review = "changes"), note("running", checks = "running"), note("open"), note("merged", "merged", "failing"),
-            note("closed", "closed", "failing"))
+        val order = listOf(note("fails", checks = "failing"), note("conflicts", conflict = true), note("waits", checks = "waiting"), note("running", checks = "running"),
+            note("open"), note("merged", "merged", "failing"), note("closed", "closed", "failing"))
         for (at in order.indices) assertEquals(order[at].of, PullNote.first(order.drop(at).reversed())?.of)
         // Of two alike it is the one that the computer has first.
-        assertEquals("web", PullNote.first(listOf(note("web", checks = "failing"), note("server", conflict = true)))?.of)
+        assertEquals("web", PullNote.first(listOf(note("web", checks = "failing"), note("server", checks = "failing", conflict = true)))?.of)
+        assertEquals("web", PullNote.first(listOf(note("web"), note("server", review = "changes")))?.of)
         assertNull(PullNote.first(emptyList()))
         val item = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
         assertEquals(listOf("web", "server", null), item.repositories.map { item.called(it.id) } + item.called("none"))

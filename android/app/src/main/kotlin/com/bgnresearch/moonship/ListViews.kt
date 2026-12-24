@@ -53,14 +53,15 @@ internal class PullNote(val number: Long, val state: String, val checks: String,
     /** It cannot go on without somebody: it is open, and its checks fail, it conflicts with its base or changes are asked for. */
     val waits get() = (state == "open" || state == "draft") && (checks == "failing" || conflict || review == "changes")
 
-    /** What fails needs a look first, then what waits for the person, what is on its way, what is open and what is over. */
+    /** What fails needs a look first, then what is in conflict with its base, what waits for a person, what is on its way, what is open and what is over. */
     private val need get() = when {
-        state == "merged" -> 4
-        state == "closed" -> 5
-        conflict || checks == "failing" -> 0
-        review == "changes" -> 1
-        checks == "running" -> 2
-        else -> 3
+        state == "merged" -> 5
+        state == "closed" -> 6
+        checks == "failing" -> 0
+        conflict -> 1
+        checks == "waiting" -> 2
+        checks == "running" -> 3
+        else -> 4
     }
 
     companion object {
