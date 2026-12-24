@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 
 /* Every page of the app: the screen that draws it, and how it stands in the frame. A new page is told here, and only here. */
 
@@ -38,7 +39,8 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is TaskPage -> TaskScreen(fleet, page)
         is PullsPage -> PullsScreen(fleet, page)
         is ProjectsPage -> ProjectsScreen(fleet, page)
-        is NewWork -> NewWorkScreen(fleet, page)
+        // Another draft is another page: beside the list one opens in the place of the other, and the keyboard waits until its field is pressed.
+        is NewWork -> key(page.draft) { NewWorkScreen(fleet, page) }
         is Overlay -> Unit
     }
 }
