@@ -3,6 +3,7 @@
 //! interface, Claude does not ask, and a folder's settings, hooks and
 //! servers can run commands.
 use super::claude::{log, quiet, STAND_IN};
+use super::folders::{id_of, workspace};
 use super::several::{example, members};
 use super::*;
 
@@ -363,4 +364,44 @@ fn one_card_asks_for_every_folder_not_trusted() {
     let said = client.ask_lines(&answer(&one, "deny")).join("\n");
     assert!(said.contains("Claude Code did not get the message. The folder last is not trusted.") && said.contains(r#""state":"failed""#), "{said}");
     assert!(starts(&ms) == 1 && !log(&ms).contains("stdin ended") && !log(&ms).contains("turn third words"), "{}", log(&ms));
+}
+
+/// A project whose folder has no Git is asked about once, as one that is a
+/// repository: its yes is for the workspaces Moonship makes of it too. What
+/// has a `.git` there and is none of its worktrees is asked about by itself,
+/// and so is a folder that only looks like such a workspace.
+#[test]
+fn a_project_without_git_is_asked_about_once_for_all_its_workspaces() {
+    let ms = untrusted();
+    let [api, web] = ["api", "web"].map(|name| repository(&ms.dir.join("folder/acme").join(name)));
+    let acme = api.parent().unwrap().to_owned();
+    std::fs::write(acme.join("notes.txt"), "Beside them\n").unwrap();
+    project(&ms, &acme, &[]);
+    let id = id_of(&ms.ok(&["projects", "list"]), &acme);
+    let made = |name: &str| workspace(&ms, &id, name, &[]).1;
+    // The card names what the yes is kept for, as in a worktree.
+    let (_, mut client, first) = chat_in(&ms, &made("One"), Some("first words"));
+    let all = asked(&mut client, &first, "Do you trust these folders?");
+    assert!(all.contains(&format!(r#""folders":["{}","{}","{}"]"#, acme.display(), api.display(), web.display())), "{all}");
+    client.say(&format!(r#"{{"key":"yes","do":"answer","ask":"{}","choice":"trust"}}"#, field(&all, "id").unwrap()));
+    client.until(|l| l.contains("You said: first words"));
+    let two = made("Two");
+    assert!(two.join("notes.txt").is_file());
+    for folder in [&two, &acme] {
+        let (_, mut client, first) = chat_in(&ms, folder, Some("more words"));
+        let mut turn = first.join("\n");
+        if !turn.contains("You said: more words") {
+            turn += &client.until(|l| l.contains("You said: more words")).join("\n");
+        }
+        assert!(!turn.contains("Do you trust"), "{}: {turn}", folder.display());
+    }
+    let (stray, unpacked, copy) = (repository(&two.join("stray")), two.join("unpacked"), acme.with_file_name("copy"));
+    std::fs::create_dir(&unpacked).unwrap();
+    std::fs::copy(two.join("api/.git"), unpacked.join(".git")).unwrap();
+    assert!(Command::new("cp").arg("-R").args([&two, &copy]).status().unwrap().success());
+    for folder in [&stray, &unpacked, &copy] {
+        let (_, mut client, first) = chat_in(&ms, folder, None);
+        let asked = card(&mut client, &first);
+        assert!(asked.contains(&format!(r#""what":"{}""#, folder.display())), "{asked}");
+    }
 }

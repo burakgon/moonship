@@ -310,7 +310,10 @@ strictly as Codex reads it (a record it cannot read trusts nothing); and Moonshi
 there. A repository goes by its main folder; one that Git keeps as anything but the `.git` of a folder, a bare one or a
 submodule's, goes by where it is kept (`~/git/orbit.git`), as Claude Code names it, and never by the folder around
 that, which may hold other projects. A `.git` file counts as a worktree's only where the repository names that folder
-as well, among the `worktrees` it keeps itself. Where none says yes, the agent does not start: an ask of allow, with
+as well, among the `worktrees` it keeps itself. A project's folder that lies in no repository goes for the workspaces
+Moonship made of it too, by what it keeps of these and by nothing in their folders: the card there names the project's
+folder, and Moonship's yes for that is one for what lies in such a workspace outside its worktrees, down to where
+anything else has a `.git`. Where none says yes, the agent does not start: an ask of allow, with
 no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository (or the folder), `why` "Claude Code
 can read, change and run files here, and settings kept in the folder can run commands without asking.", choices
 `trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in the

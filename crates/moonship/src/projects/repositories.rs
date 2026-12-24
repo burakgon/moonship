@@ -687,6 +687,12 @@ pub(crate) fn root_of(folder: &str) -> Option<String> {
     Some(above.map_or(root.clone(), |project| project.root.clone()))
 }
 
+/// Of the work that `folder` is in the folder of its project, and the one
+/// Moonship made for it: none where it laid out no work there.
+pub(crate) fn work_of(folder: &str) -> Option<(String, String)> {
+    now().work_at(folder).map(|work| (work.root.clone(), work.place.clone()))
+}
+
 /// The project whose folder is `root`, with all its repositories, also where
 /// that folder stands in another project's.
 pub(super) fn project(root: &str) -> Of {

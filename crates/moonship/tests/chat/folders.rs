@@ -46,6 +46,21 @@ fn joins_trusted(ms: &Moonship, all: &[PathBuf; 2], name: &str) -> PathBuf {
     at
 }
 
+/// The id of the repository in `folder`, or of the project that has it, as
+/// `told` names both.
+pub(super) fn id_of(told: &str, folder: &std::path::Path) -> String {
+    let (before, _) = told.split_once(&format!(r#""folder":"{}""#, folder.display())).unwrap_or_else(|| panic!("{told}"));
+    field(&before[before.rfind(r#""id":""#).unwrap()..], "id").unwrap()
+}
+
+/// A new workspace of the project with this id: its own id, and its folder.
+pub(super) fn workspace(ms: &Moonship, project: &str, name: &str, more: &[&str]) -> (String, PathBuf) {
+    let id = field(&ms.ok(&[&["projects", "create", project, name], more].concat()), "workspace").unwrap();
+    let list = ms.ok(&["projects", "list"]);
+    let folder = field(list.split_once(&format!(r#""id":"{id}""#)).unwrap().1, "folder").unwrap();
+    (id, folder.into())
+}
+
 /// Our words of the two, and `docs` beside them.
 pub(super) fn with_docs() -> String {
     WORDS.replace("server (../server)", "server (../server), docs (../docs)")
@@ -145,13 +160,8 @@ fn a_repository_that_joins_has_claude_code_begin_anew_unless_its_own_work_runs()
 fn a_repository_that_joins_a_workspace_reaches_its_agent_with_the_next_message() {
     let (ms, all) = two("claude", STAND_IN);
     let told = ms.ok(&["projects", "repositories", all[0].to_str().unwrap()]);
-    let [web, server] = [&all[0], &all[1]].map(|at| {
-        let (before, _) = told.split_once(&format!(r#""folder":"{}""#, at.display())).unwrap_or_else(|| panic!("{told}"));
-        field(&before[before.rfind(r#""id":""#).unwrap()..], "id").unwrap()
-    });
-    let work = field(&ms.ok(&["projects", "create", &web, "Only web", "--repositories", &web]), "workspace").unwrap();
-    let list = ms.ok(&["projects", "list"]);
-    let own = PathBuf::from(field(list.split_once(&format!(r#""id":"{work}""#)).unwrap().1, "folder").unwrap());
+    let [web, server] = [&all[0], &all[1]].map(|at| id_of(&told, at));
+    let (work, own) = workspace(&ms, &web, "Only web", &["--repositories", &web]);
     let (id, mut client, _) = chat_in(&ms, &own, "claude");
     said(&mut client, "hello there", "You said: hello there");
     ms.ok(&["projects", "join", &work, &server]);

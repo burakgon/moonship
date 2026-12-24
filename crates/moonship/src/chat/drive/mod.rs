@@ -168,7 +168,8 @@ pub struct Gate {
     folder: std::path::PathBuf,
     config: Option<std::path::PathBuf>,
     /// What is not trusted of it, as the last look found: the repositories,
-    /// and the folder itself where it lies in none.
+    /// and where the folder lies in none that itself, or the project whose
+    /// workspace it is.
     untrusted: Vec<std::path::PathBuf>,
     /// The card that asks now, and what it names: a yes is for that alone.
     card: Option<(String, Vec<std::path::PathBuf>)>,

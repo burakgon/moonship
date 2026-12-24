@@ -10,7 +10,10 @@
 //! 2.1.349); for Antigravity only the folder it names. A yes given here is
 //! for the repository that the card names, with its worktrees, whichever
 //! agent works there: by its main folder, or, as Claude Code names one that
-//! has none, by the folder Git keeps it in. Codex asks only in a Git
+//! has none, by the folder Git keeps it in. One for a project's folder that
+//! lies in no repository is for the workspaces Moonship makes of it too,
+//! which have worktrees of its repositories, each with a yes of its own, and
+//! copies of what stands beside them. Codex asks only in a Git
 //! repository (outside one it does not ask and its server reads no folder's
 //! settings), its yes is for the repository's main folder with its
 //! subfolders and worktrees, and a yes it keeps for a folder inside one is
@@ -118,11 +121,22 @@ fn codexs_main(repository: &Path) -> Option<&Path> {
     (kept == repository).then_some(around)
 }
 
+/// The folder of the project, in no repository itself, that Moonship made the
+/// workspace of which `folder` is in: outside its worktrees, and outside
+/// whatever else brings a `.git` there. Only what Moonship keeps of its
+/// workspaces says so, and nothing in a folder does.
+fn made_of(folder: &Path) -> Option<PathBuf> {
+    let (project, place) = crate::projects::repositories::work_of(folder.to_str()?)?;
+    let project = real(Path::new(&project));
+    let bare = folder.starts_with(&place) && !folder.ancestors().take_while(|dir| dir.starts_with(&place)).any(|dir| dir.join(".git").symlink_metadata().is_ok());
+    (bare && repository(&project).is_none()).then_some(project)
+}
+
 /// What the person is asked about, and what a yes is kept for: the
-/// repository, else the folder.
+/// repository, else the project the workspace was made of, else the folder.
 pub fn shown(folder: &Path) -> PathBuf {
     let folder = real(folder);
-    repository(&folder).unwrap_or(folder)
+    repository(&folder).or_else(|| made_of(&folder)).unwrap_or(folder)
 }
 
 /// Where Moonship keeps its yes.
@@ -351,7 +365,10 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     // The home folder's own trust is never recorded by Claude Code: a
     // record of it counts for nothing but itself.
     let whole = |record: &PathBuf| holds(&real(record), &folder, repository.as_deref(), home.as_deref());
-    ours().iter().any(whole)
+    // An agent's own record has each of these folders by itself.
+    let project = if repository.is_none() { made_of(&folder) } else { None };
+    let made = |record: &PathBuf| project.as_deref().is_some_and(|project| holds(&real(record), project, None, home.as_deref()));
+    ours().iter().any(|record| whole(record) || made(record))
         || match agent {
             Agent::Claude => claudes(config).iter().any(whole),
             Agent::Antigravity => antigravitys(config).iter().any(|record| real(record) == folder),
