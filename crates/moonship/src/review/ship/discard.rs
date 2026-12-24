@@ -4,6 +4,7 @@
 //! entry again, exactly it, and only then drops it.
 use super::*;
 use crate::chat::checkpoint::Scratch;
+use std::collections::{HashMap, HashSet};
 
 const NOTHING: &str = "Nothing changed here since the last commit.";
 const NONE_LEFT: &str = "The chosen files have no changes any more.";
@@ -135,18 +136,33 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     let before = ids(&root);
     // Git keeps the whole index in a stash entry, whatever files it is given,
     // and others that are staged would come back with these. So it is given a
-    // copy of the index that has the others as the last commit does, and also
-    // what of these is to be deleted: on a name the index lacks it fails halfway.
+    // copy of the index that has the others as the last commit does.
     let listed = read(&root, &["diff", "--cached", "--name-status", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--"])?;
     let listed: Vec<&str> = listed.split_terminator('\0').collect();
     let staged = |which: &dyn Fn(&str, &str) -> bool| listed.as_chunks::<2>().0.iter().filter(|[how, path]| which(how, path)).map(|[_, path]| *path).collect::<Vec<_>>();
+    let ours: HashSet<&str> = chosen.iter().copied().collect();
+    // It fails halfway on a name that neither the index nor the folder has, as
+    // the old one of a file that was given another. Such a name is not given to
+    // it: the entry has its deletion from the index. A Mac's folder finds a file
+    // under the old name, too, where only the case of a letter changed.
+    let found = |path: &str| fs::symlink_metadata(Path::new(&root).join(path)).ok();
+    let mut names: HashMap<(u64, u64), usize> = HashMap::new();
+    for meta in chosen.iter().filter_map(|path| found(path)) {
+        *names.entry((meta.dev(), meta.ino())).or_default() += 1;
+    }
+    let mut away = staged(&|how, path| how == "D" && ours.contains(path) && found(path).is_none_or(|meta| meta.nlink() == 1 && names[&(meta.dev(), meta.ino())] > 1));
+    let mut given: Vec<&str> = chosen.iter().copied().filter(|path| !away.contains(path)).collect();
+    // With nothing else to give it, the copy has them as the last commit does.
+    if given.is_empty() {
+        given.append(&mut away);
+    }
     let index = read(&root, &["rev-parse", "--git-path", "index"])?;
     let copy = Scratch::index(&Path::new(&root).join(index.trim_end_matches('\n'))).map_err(|_| KEEP_FAILED)?;
-    let aside = staged(&|how, path| how == "D" || !chosen.contains(&path));
+    let aside = staged(&|how, path| !ours.contains(path) || how == "D" && !away.contains(&path));
     stage_as(&root, Some(&copy.0), "HEAD", &aside, KEEP_FAILED)?;
     let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
-    if update(git.env("GIT_INDEX_FILE", &copy.0), Some(&literal(&chosen)), 60, KEEP_FAILED).is_err() {
+    if update(git.env("GIT_INDEX_FILE", &copy.0), Some(&literal(&given)), 60, KEEP_FAILED).is_err() {
         if pushed(&root, &before, &preview.branch, &message).is_none() {
             return Err(KEEP_FAILED);
         }
@@ -155,12 +171,16 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
         // folder had them all as the last commit does: then it is done.
         let listed = status(&root, Some(&copy.0)).map_err(|_| super::KEPT_CUT)?;
         let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes()).map_err(|_| super::KEPT_CUT)?;
-        if rows.iter().any(|row| row.from.iter().chain([&row.path]).any(|path| chosen.contains(&path.as_str()))) {
+        if rows.iter().any(|row| row.from.iter().chain([&row.path]).any(|path| given.contains(&path.as_str()))) {
             return Err(super::KEPT_CUT);
         }
     }
     // The folder has them as the last commit does, and now the index, too.
-    stage_as(&root, None, "HEAD", &staged(&|_, path| chosen.contains(&path)), super::KEPT_CUT)?;
+    stage_as(&root, None, "HEAD", &staged(&|_, path| ours.contains(path)), super::KEPT_CUT)?;
+    if !away.is_empty() {
+        let back: Vec<u8> = away.iter().flat_map(|path| [path, "\0"]).flat_map(str::bytes).collect();
+        update(command(&root)?.args(["checkout-index", "--quiet", "-z", "--stdin"]), Some(&back), 60, super::KEPT_CUT)?;
+    }
     // Nothing was left to keep where a file was taken out of the index alone
     // and is as the last commit has it.
     Ok((pushed(&root, &before, &preview.branch, &message).unwrap_or_default(), chosen.len()))
@@ -304,7 +324,7 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
     // has as that left it is staged again as it was. And not by `--index`, with
     // which Git takes back what else is staged where one file is in its way.
     let (then, index) = (format!("{id}^1"), format!("{id}^2"));
-    let since: std::collections::HashSet<String> = differ(root, &["--cached", &then])?.into_iter().collect();
+    let since: HashSet<String> = differ(root, &["--cached", &then])?.into_iter().collect();
     let staged = differ(root, &[&then, &index])?;
     let again: Vec<&str> = staged.iter().map(String::as_str).filter(|path| !since.contains(*path)).collect();
     update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet", id]), None, 60, BACK_FAILED)?;

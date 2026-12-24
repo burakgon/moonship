@@ -264,20 +264,54 @@ fn a_deletion_and_a_new_name_that_are_staged_are_discarded_and_come_back() {
         repo.save("c", "c changed\n");
         repo.git(&["add", "c"]);
         let there = |name: &str| repo.0.join(name).exists();
+        let status = || repo.git(&["status", "--porcelain"]);
+        let staged = status();
+        assert_eq!(staged, "D  a\nM  c\nR  b -> moved\n");
         for chosen in [&["a"][..], &["moved", "b"], &["a", "b", "moved"]] {
             let (kept, _) = discard(discard_preview(root).unwrap(), Some(chosen), "x").unwrap();
             assert_eq!([there("a"), there("b"), there("moved")], [chosen.contains(&"a"), chosen.contains(&"b"), !chosen.contains(&"b")], "{chosen:?}");
             assert_eq!(repo.git(&["stash", "list"]).lines().count(), 1);
             restore(root, &kept).unwrap();
             assert_eq!([there("a"), there("b"), there("moved")], [false, false, true], "{chosen:?}");
-            assert_eq!(repo.git(&["show", ":c"]), "c changed\n");
+            // A deletion alone comes back in the folder, and is staged by hand.
+            assert_eq!(status(), if chosen == ["a"] { staged.replace("D  a", " D a") } else { staged.clone() }, "{chosen:?}");
             repo.git(&["add", "-A"]);
         }
         // All of it at once, as from Discard All.
         let (kept, count) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
-        assert_eq!((count, repo.git(&["status", "--porcelain"]).as_str()), (4, ""));
+        assert_eq!((count, status().as_str()), (4, ""));
         assert_eq!(restore(root, &kept).unwrap().0, 4);
-        assert_eq!([there("a"), there("b"), there("moved")], [false, false, true]);
+        assert_eq!(status(), staged);
+    });
+}
+
+/// In a Mac's folder the old name of such a file finds the new one: Git kept
+/// the file in its stash and left it under neither name.
+#[test]
+fn a_rename_that_changes_only_the_case_is_discarded_to_the_old_name_and_undo_brings_the_new_one_back() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("readme.md", "one\n");
+        repo.save("notes.md", "one\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        if !repo.0.join("README.md").exists() {
+            eprintln!("Not tried: in this folder readme.md and README.md are two files.");
+            return;
+        }
+        let is_there = |name: &str| fs::read_dir(&repo.0).unwrap().any(|file| file.unwrap().file_name() == name);
+        for (old, new, words) in [("readme.md", "README.md", "one\n"), ("notes.md", "Notes.md", "one\nand more\n")] {
+            repo.git(&["mv", old, new]);
+            repo.save(new, words);
+            let renamed = repo.git(&["status", "--porcelain"]);
+            let (kept, _) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+            assert_eq!((is_there(old), is_there(new), repo.git(&["status", "--porcelain"]).as_str()), (true, false, ""));
+            assert_eq!(fs::read_to_string(repo.0.join(old)).unwrap(), "one\n");
+            restore(root, &kept).unwrap();
+            assert_eq!((is_there(old), is_there(new), repo.git(&["status", "--porcelain"])), (false, true, renamed));
+            assert_eq!(fs::read_to_string(repo.0.join(new)).unwrap(), words);
+            repo.git(&["commit", "-qam", "renamed"]);
+        }
     });
 }
 
