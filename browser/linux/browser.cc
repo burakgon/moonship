@@ -1265,7 +1265,7 @@ static std::string startChromium() {
                   (char *)"--gtk-version=4",
                   (char *)platform.c_str(),
                   (char *)"--password-store=basic",
-                  (char *)"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                  (char *)"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
                   nullptr};
   cef_main_args_t argv = {isolatedProfile ? 8 : keyRing() ? 6 : 7, args};
   cef_settings_t options = {};

@@ -646,6 +646,89 @@ void sendKey(const P &page, int type, int code, guint keycode, unsigned modifier
   page->host->send_key_event(page->host, &event);
 }
 
+// What a US keyboard types with the key of this code. Chromium tells pages a
+// key by that name, whatever character is sent beside the code: that one is
+// only what gets typed.
+char16_t usKey(int code, unsigned modifiers) {
+  bool shift = modifiers & FlagShift;
+  if (code >= 'A' && code <= 'Z')
+    return shift ? code : code - 'A' + 'a';
+  if (code >= '0' && code <= '9')
+    return shift ? ")!@#$%^&*("[code - '0'] : code;
+  if (code >= 96 && code <= 105)
+    return '0' + (code - 96);
+  switch (code) {
+    case 13: return '\r';
+    case 32: return ' ';
+    case 106: return '*';
+    case 107: return '+';
+    case 109: return '-';
+    case 110: return '.';
+    case 111: return '/';
+    case 186: return shift ? ':' : ';';
+    case 187: return shift ? '+' : '=';
+    case 188: return shift ? '<' : ',';
+    case 189: return shift ? '_' : '-';
+    case 190: return shift ? '>' : '.';
+    case 191: return shift ? '?' : '/';
+    case 192: return shift ? '~' : '`';
+    case 219: return shift ? '{' : '[';
+    case 220: return shift ? '|' : '\\';
+    case 221: return shift ? '}' : ']';
+    case 222: return shift ? '"' : '\'';
+    default: return 0;
+  }
+}
+// Where a key of the letters and signs is, as pages are told it.
+std::string keyPlace(guint keycode) {
+  int code = physical(keycode);
+  if (code >= 'A' && code <= 'Z')
+    return std::string("Key") + char(code);
+  if (code >= '0' && code <= '9')
+    return std::string("Digit") + char(code);
+  switch (code) {
+    case 186: return "Semicolon";
+    case 187: return "Equal";
+    case 188: return "Comma";
+    case 189: return "Minus";
+    case 190: return "Period";
+    case 191: return "Slash";
+    case 192: return "Backquote";
+    case 219: return "BracketLeft";
+    case 220: return "Backslash";
+    case 221: return "BracketRight";
+    case 222: return "Quote";
+    case 226: return "IntlBackslash";
+    default: return keycode == 91 ? "NumpadDecimal" : "";
+  }
+}
+// A key that types a character goes down, or up again. One a US keyboard does
+// not have there, as ğ or the € of AltGr, is told by its own name, which a
+// field may let letters in by.
+void typeKey(const P &page, bool down, int code, guint keycode, unsigned modifiers, char16_t unit) {
+  if (unit == usKey(code, modifiers)) {
+    if (!down)
+      return sendKey(page, KEYEVENT_KEYUP, code, keycode, modifiers, 0, 0);
+    sendKey(page, KEYEVENT_RAWKEYDOWN, code, keycode, modifiers, unit, unit);
+    return sendKey(page, KEYEVENT_CHAR, code, keycode, modifiers, unit, unit);
+  }
+  gunichar2 units[] = {unit, 0};
+  char *text = g_utf16_to_utf8(units, 1, nullptr, nullptr, nullptr);
+  if (!text)
+    return;
+  Json key = Json::object();
+  key.set("type", down ? "keyDown" : "keyUp");
+  key.set("key", text);
+  key.set("code", keyPlace(keycode));
+  key.set("windowsVirtualKeyCode", code);
+  key.set("modifiers", modifiers & FlagShift ? 8 : 0);
+  key.set("isKeypad", (modifiers & FlagKeypad) != 0);
+  if (down)
+    key.set("text", text);
+  g_free(text);
+  page->inspection("Input.dispatchKeyEvent", key);
+}
+
 void focusWeb(Pane *pane) {
   if (pane->web && !browserTesting())
     gtk_widget_grab_focus(pane->web);
@@ -784,8 +867,7 @@ void typeText(Pane *pane, const std::string &typed, int code, guint keycode, uns
   P page = pane->page;
   std::u16string units = wide(typed);
   if (units.size() == 1) {
-    sendKey(page, KEYEVENT_RAWKEYDOWN, code ? code : 229, keycode, modifiers, units[0], units[0]);
-    sendKey(page, KEYEVENT_CHAR, units[0], keycode, modifiers, units[0], units[0]);
+    typeKey(page, true, code ? code : 229, keycode, modifiers, units[0]);
   } else if (!units.empty() && page->host) {
     cef_range_t none = {UINT32_MAX, UINT32_MAX};
     page->host->ime_commit_text(page->host, Wide(typed), &none, 0);
@@ -825,9 +907,10 @@ gboolean webKeyPressed(GtkEventControllerKey *controller, guint keyval, guint ke
   char16_t unit = typed && typed < 0x10000 && !g_unichar_iscntrl(typed) ? (char16_t)typed : 0;
   if (typed == '\r')
     unit = '\r';
-  sendKey(page, KEYEVENT_RAWKEYDOWN, code, keycode, modifiers, chord ? 0 : unit, unit);
   if (unit && !chord)
-    sendKey(page, KEYEVENT_CHAR, unit, keycode, modifiers, unit, unit);
+    typeKey(page, true, code, keycode, modifiers, unit);
+  else
+    sendKey(page, KEYEVENT_RAWKEYDOWN, code, keycode, modifiers, 0, unit);
   if (browserBridged() && held == GDK_CONTROL_MASK && (key == 'c' || key == 'x'))
     exportSelection(page);
   return TRUE;
@@ -843,7 +926,13 @@ void webKeyReleased(GtkEventControllerKey *controller, guint keyval, guint keyco
     gtk_im_context_filter_keypress(pane->im, event);
   unsigned extra = 0;
   int code = virtualKey(keyval, keycode, extra);
-  sendKey(page, KEYEVENT_KEYUP, code, keycode, flags(state) | extra | pane->held, 0, 0);
+  unsigned modifiers = flags(state) | extra | pane->held;
+  gunichar typed = gdk_keyval_to_unicode(keyval);
+  bool chord = state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+  if (typed > ' ' && typed < 0x10000 && !g_unichar_iscntrl(typed) && !chord)
+    typeKey(page, false, code, keycode, modifiers, (char16_t)typed);
+  else
+    sendKey(page, KEYEVENT_KEYUP, code, keycode, modifiers, 0, 0);
 }
 void imeCommit(GtkIMContext *, const char *str, gpointer data) {
   Pane *pane = (Pane *)data;
@@ -1970,10 +2059,13 @@ bool testClick(const P &page, const std::string &identifier) {
                         : 0;
     unsigned modifiers = flags((GdkModifierType)state) | extra;
     page->host->set_focus(page->host, 1);
-    sendKey(page, KEYEVENT_RAWKEYDOWN, code, 0, modifiers, chord ? 0 : unit, unit);
-    if (unit && !chord)
-      sendKey(page, KEYEVENT_CHAR, unit, 0, modifiers, unit, unit);
-    sendKey(page, KEYEVENT_KEYUP, code, 0, modifiers, 0, 0);
+    if (unit && !chord) {
+      typeKey(page, true, code, 0, modifiers, unit);
+      typeKey(page, false, code, 0, modifiers, unit);
+    } else {
+      sendKey(page, KEYEVENT_RAWKEYDOWN, code, 0, modifiers, 0, unit);
+      sendKey(page, KEYEVENT_KEYUP, code, 0, modifiers, 0, 0);
+    }
     return true;
   }
   if (starts("type-")) {

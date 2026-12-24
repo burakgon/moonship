@@ -27,7 +27,20 @@ class SlowPage(fixture["Server"]):
         # The first response arrives after the browser's startup work.
         if self.path == "/input":
             time.sleep(1.5)
+        elif self.path == "/frame":
+            return self.reply(b"""<!doctype html><meta charset=utf-8>
+<input id=field autocomplete=off style="position:fixed;inset:0;width:100%;height:100%">
+<script>
+for (const type of ['keydown', 'keypress', 'keyup', 'input'])
+    addEventListener(type, e => parent.postMessage([origin, type, e.key || '', field.value], '*'), true);
+</script>""", "text/html")
         super().do_GET()
+
+    def send_header(self, name, value):
+        # The page may hold a frame of another site.
+        if name == "Content-Security-Policy":
+            value += "; frame-src http://localhost:*"
+        super().send_header(name, value)
 
 
 def children(pid):
@@ -93,6 +106,102 @@ def check_idle(pid):
     elapsed = time.monotonic() - start
     print(f"Idle GTK thread used {used:.2f}s CPU in {elapsed:.2f}s")
     assert used < elapsed / 2, "GTK main loop spinning after the last tab closed"
+
+
+# What a page is told of a key on a keyboard: its name, its place, the code of
+# keydown and keyup, and the character of keypress. A Mac's Chromium tells it
+# the same.
+KEYS = (("us", "a", "a", "KeyA", 65, 97),
+        ("us", "4", "4", "Digit4", 52, 52),
+        ("us", "comma", ",", "Comma", 188, 44),
+        ("us", "Return", "Enter", "Enter", 13, 13),
+        ("us", "Tab", "Tab", "Tab", 9, None),
+        ("tr", "4", "4", "Digit4", 52, 52),
+        ("tr", "gbreve", "ğ", "BracketLeft", 219, 287))
+
+
+def check_keys(web, page, xdo, out):
+    """A page hears every key by its own name, and a field that lets some
+    in by it takes those alone."""
+    web("eval", page, """document.body.innerHTML = '<input id=digits><input id=letters>'; log = [];
+        digits.onkeypress = e => /^[0-9]$/.test(e.key); letters.onkeypress = e => /^[a-zğı]$/.test(e.key);
+        for (const type of ['keydown', 'keypress', 'keyup'])
+          addEventListener(type, e => log.push([type, e.key, e.code, e.charCode, e.keyCode]), true); 1""")
+    for layout, key, name, place, code, char in KEYS:
+        out("setxkbmap", layout)
+        web("eval", page, "digits.focus(), log.length = 0")
+        xdo("key", key)
+        heard = [["keydown", name, place, 0, code], ["keypress", name, place, char, char], ["keyup", name, place, 0, code]]
+        retry(lambda: len(web("eval", page, "log")) >= (3 if char else 2))
+        log = web("eval", page, "log")
+        assert log == [event for event in heard if event[3] is not None], (layout, key, log)
+    for field, taken in (("digits", "42"), ("letters", "ağıi")):
+        web("eval", page, f"{field}.value = '', {field}.focus(), 1")
+        xdo("key", "4", "a", "gbreve", "idotless", "i", "2")
+        try:
+            retry(lambda: web("eval", page, f"{field}.value") == taken, 3)
+        except TimeoutError:
+            raise AssertionError((field, web("eval", page, f"{field}.value"))) from None
+    out("setxkbmap", "us")
+
+
+# A word with letters a US keyboard has, and ones it has not: what is typed
+# goes to the page by two ways. The last four keys leave nothing.
+WORD = "ağaçığıöüş"
+WORD_KEYS = ("a", "gbreve", "a", "ccedilla", "idotless", "gbreve", "idotless", "odiaeresis", "udiaeresis", "scedilla",
+             "gbreve", "a", "BackSpace", "BackSpace")
+
+
+def check_order(web, page, xdo, out):
+    """Keys arrive in the order they were pressed, however fast, in a field
+    and in a text of the page's own, also while the page is slow at each."""
+    out("setxkbmap", "tr")
+    text = WORD * 30
+    for tag in ("<input id=field>", "<div id=field contenteditable></div>"):
+        for busy in (0, 5):
+            web("eval", page, f"""document.body.innerHTML = '{tag}'; field.focus();
+                field.addEventListener('keydown', () => {{ for (const until = performance.now() + {busy}; performance.now() < until;); }}); 1""")
+            began = time.monotonic()
+            xdo("key", "--delay", "0", *WORD_KEYS * 30)
+            pressed = time.monotonic() - began
+            has = lambda: web("eval", page, "field.value ?? field.textContent")
+            try:
+                retry(lambda: has() == text, 8)
+            except TimeoutError:
+                raise AssertionError((tag, busy, has())) from None
+            time.sleep(.3)
+            assert has() == text, (tag, busy, has())
+            print(f"{len(text)} letters in order in {tag}, {busy} ms a key, pressed in {pressed:.2f} s")
+    out("setxkbmap", "us")
+
+
+def check_frame(web, page, xdo, out, port, click):
+    """Keys go into the frame of another site the caret is in, and nowhere
+    else."""
+    web("eval", page, f"""document.body.innerHTML = '<input id=field><iframe id=frame src="http://localhost:{port}/frame"></iframe>';
+        frame.style = 'position:fixed;left:0;top:80px;width:100%;height:calc(100% - 80px);border:0';
+        told = []; log = [];
+        addEventListener('message', e => told.push(e.data));
+        for (const type of ['keydown', 'keypress', 'keyup', 'input']) addEventListener(type, e => log.push([type, e.key]), true);
+        loaded = false; frame.onload = () => loaded = true; field.focus(); 1""")
+    retry(lambda: web("eval", page, "loaded"))
+    # Another site's frame has a process of its own, and the page's own tree
+    # does not hold it.
+    assert "childFrames" not in web("cdp", page, "Page.getFrameTree")["frameTree"]
+    time.sleep(.5)
+    click()
+    retry(lambda: web("eval", page, "document.activeElement === frame"))
+    out("setxkbmap", "tr")
+    xdo("key", "a", "gbreve", "4")
+    out("setxkbmap", "us")
+    try:
+        retry(lambda: len(web("eval", page, "told")) >= 12, 5)
+    except TimeoutError:
+        pass
+    told, log, field = (web("eval", page, name) for name in ("told", "log", "field.value"))
+    heard = [[f"http://localhost:{port}", type, "" if type == "input" else key, text[: at + (type in ("input", "keyup"))]]
+             for text in ["ağ4"] for at, key in enumerate(text) for type in ("keydown", "keypress", "input", "keyup")]
+    assert told == heard and not log and not field, (told, log, field)
 
 
 def exercise(cli, home, server, listener):
@@ -240,6 +349,14 @@ def exercise(cli, home, server, listener):
             assert reopened != page
             retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
             web("wait", reopened, "#target")
+            px, py, pw, ph = retry(lambda: rect("browser-pane", reopened))
+            click(px + pw // 2, py + ph // 2)
+            check_keys(web, reopened, xdo, out)
+            print("A page heard every key by its own name")
+            check_order(web, reopened, xdo, out)
+            print("Keys pressed without a pause arrived in their order")
+            check_frame(web, reopened, xdo, out, server.server_port, lambda: click(px + pw // 2, py + ph // 2))
+            print("A frame of another site took the keys, and the page none")
             print("quit", file=app.stdin, flush=True)
             assert app.wait(timeout=12) == 0
             print("Reopened after the last tab and quit with a loaded page")
