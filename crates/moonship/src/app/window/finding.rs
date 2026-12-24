@@ -261,6 +261,7 @@ impl Viewer {
 
     fn go_to_found(&mut self, view: View, goal: Goal) {
         let terminal = self.finding.as_ref().and_then(Finder::terminal);
+        let resumes = self.finding.as_ref().is_some_and(|finder| finder.scope == Scope::Conversations);
         self.put_search_away(view);
         // Lost since it was listed: nothing goes there, and that is said.
         if let Goal::Row(sidebar::Action::Open { computer, .. }) | Goal::Tab(computer, _) = &goal
@@ -295,7 +296,13 @@ impl Viewer {
                 }
             }
             Goal::Resume(route, conversation, chat) => {
+                // Asked to go on, one that sleeps wakes; found in Search it
+                // is gone to, as any tab.
+                let asleep = conversation.terminal.filter(|_| resumes && route.same(&self.connection));
                 self.resume_conversation(view, route, conversation, chat);
+                if let Some(id) = asleep {
+                    self.wake_here(view, id);
+                }
             }
             Goal::Action(workspace, id) => self.run_found(view, &workspace, &id),
             Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),

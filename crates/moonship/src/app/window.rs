@@ -1535,7 +1535,8 @@ impl Handler for Viewer {
             let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
-                pane.asleep = bar.sleeps(pane.id);
+                let asleep = bar.sleeps(pane.id);
+                changed |= std::mem::replace(&mut pane.asleep, asleep) != asleep;
             }
             let form = bar.selection().and_then(|id| self.talks.forms(&self.connection, bar, id));
             changed |= bar.show_form(form);

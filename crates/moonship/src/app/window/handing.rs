@@ -8,6 +8,9 @@ use crate::app::changes::Origin;
 use crate::app::line_notes::InMessage;
 use pane::{Input, Subscription};
 
+/// What is said where words are not given to an agent that asks something.
+pub(super) const ANSWER_FIRST: &str = "Answer the agent first, then send this again.";
+
 #[derive(Debug, Clone)]
 pub(super) struct Words {
     pub text: String,
@@ -112,13 +115,14 @@ impl Viewer {
         self.leave_document();
         self.look_at(view, id);
         if blocked {
-            self.opening_failed(view, "Answer the agent first, then send this again.");
+            self.opening_failed(view, ANSWER_FIRST);
             return;
         }
         // A chat has them in its field, as a paste there; what they hold
         // leaves only once they are in. One not ready yet takes them once
         // it is (`settle_opening`).
-        if self.bar.as_ref().is_some_and(|bar| self.talks.shows(&self.connection, bar, id) == Some(true)) && self.talks.ready(&self.connection, id) {
+        let chat = self.bar.as_ref().is_some_and(|bar| self.talks.shows(&self.connection, bar, id) == Some(true));
+        if chat && self.talks.ready(&self.connection, id) {
             let given = words.given();
             match self.talks.paste_now(&self.connection, id, words.text) {
                 Ok(()) => self.handed(view, given),
@@ -128,6 +132,12 @@ impl Viewer {
         }
         self.go_to_opened(view, "the agent".into(), id);
         self.opening_for_running_agent();
+        // One that sleeps in its Terminal wakes for them; in a chat they
+        // wait in its field, and it wakes once they are sent.
+        if !chat && self.bar.as_ref().is_some_and(|bar| bar.sleeps(id)) {
+            self.opening_wakes(view);
+            self.wake_here(view, id);
+        }
         self.hold_words(view, words);
     }
 

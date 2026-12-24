@@ -573,7 +573,7 @@ impl Viewer {
             return bar.selection().map(|id| talking::Target::Chat(self.connection.clone(), id));
         }
         let pane = self.panes.get(self.focused)?;
-        if pane.talk || pane.copying() || pane.finding().is_some() || bar.selection() != Some(pane.id) {
+        if pane.talk || pane.asleep || pane.copying() || pane.finding().is_some() || bar.selection() != Some(pane.id) {
             return None;
         }
         Some(talking::Target::Terminal(self.connection.clone(), pane.id))
@@ -637,6 +637,9 @@ impl Viewer {
             }
             Event::Command(n) if Command::numbered(*n) == Some(Command::Talk) => {
                 let (front, names) = (self.voice_front(), self.voice_names());
+                if front.is_none() {
+                    self.sleeps_through(view, self.focused);
+                }
                 self.voice.toggle(front, &names, &view.waker(), now);
                 true
             }
@@ -787,7 +790,7 @@ impl Viewer {
         let in_front = self.voice_front().is_some_and(|front| front.same(&target));
         let landed = match &target {
             talking::Target::Terminal(route, id) => {
-                let index = self.panes.iter().position(|pane| pane.id == *id).filter(|_| route.same(&self.connection));
+                let index = self.panes.iter().position(|pane| pane.id == *id && !pane.asleep).filter(|_| route.same(&self.connection));
                 match index {
                     Some(index) => {
                         // One line: a Return never goes with it.

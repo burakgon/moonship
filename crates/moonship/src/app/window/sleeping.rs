@@ -450,9 +450,9 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Wakes the agent of a Pane in sight, whose screen shows again if its
-    /// history was, unless it wakes already.
-    fn wake_here(&mut self, view: View, id: u32) {
+    /// Wakes the agent of a Terminal of the computer in front, whose screen
+    /// shows again if its history was, where it sleeps.
+    pub(super) fn wake_here(&mut self, view: View, id: u32) {
         let asleep = self.bar.as_ref().and_then(|bar| bar.sleep(id)).is_some_and(|(sleep, _)| matches!(sleep, asleep::ASLEEP | asleep::NOT_WOKEN));
         if !asleep {
             return;
@@ -581,7 +581,9 @@ impl Viewer {
                         bar.sleep_on(slept);
                     }
                     self.update_groups(view);
-                    self.toast_failed(view, reason);
+                    if !self.not_woken(view, &reason) {
+                        self.toast_failed(view, reason);
+                    }
                 }
                 return;
             }

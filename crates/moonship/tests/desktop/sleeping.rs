@@ -2,14 +2,16 @@
 //! puts them to sleep and wakes them, and what does not.
 use super::closing::{press_offer, toasts};
 use super::*;
+use crate::made_up::{codex_conversation, now};
 
 const RETURN: u16 = 0x24;
 const ESCAPE: u16 = 0x35;
 /// "Put to Sleep" and "Put Quiet Agents to Sleep" of the File menu.
 const SLEEP: &str = "command 309";
 const QUIET: &str = "command 310";
-/// What is said of one whose folder went.
+/// What is said of one whose folder went, and of one whose program did.
 const GONE: &str = "Its folder is no longer there.";
+const REMOVED: &str = "Codex is not installed any more.";
 
 /// Codex as far as sleep goes: it tells by itself how its conversation goes
 /// on (OSC 7577), says again what it said last there, and works at each line
@@ -23,7 +25,7 @@ echo "codex $* in ${PWD##*/}" >> "$HOME/started"
 printf '\033]0;%s\007' "$title"
 report="pid=$$:time=$(date +%s):argv=$(encoded codex),$(encoded resume),$(encoded "$id")"
 signed=$(printf '%s:%s' "$report" "$OSC7577_TOKEN" | (if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi) | cut -c1-64)
-printf '\033]7577;%s:mac=%s\033\\' "$report" "$signed"
+printf '\033]7577;%s:mac=%s\033\\\033[?2004h' "$report" "$signed"
 for n in 1 2 3 4 5 6 7 8 9; do echo "$n $title: what it did there, as long as a line of a Terminal is wide and a little longer"; done
 echo "$said"
 [ -z "$more" ] || echo "$more"
@@ -47,12 +49,16 @@ fn computer() -> Client {
 /// An agent in a tab of its own in a folder, that said something and waits
 /// for no one. `more` is a line it says after that.
 fn agent(host: &Client, folder: &str, title: &str, said: &str, more: &str) -> String {
-    let conversations = host.0.join("conversations");
-    let id = format!("0195f3a2-c4d6-7e8f-9a0b-{:012x}", std::fs::read_dir(&conversations).unwrap().count() + 1);
-    std::fs::write(conversations.join(&id), format!("{title}\n{said}\n{more}\n")).unwrap();
+    let id = format!("0195f3a2-c4d6-7e8f-9a0b-{:012x}", std::fs::read_dir(host.0.join("conversations")).unwrap().count() + 1);
+    goes_on(host, folder, &id, title, said, more)
+}
+
+/// The same in a conversation of this name.
+fn goes_on(host: &Client, folder: &str, id: &str, title: &str, said: &str, more: &str) -> String {
+    std::fs::write(host.0.join("conversations").join(id), format!("{title}\n{said}\n{more}\n")).unwrap();
     let path = host.0.join(folder);
     std::fs::create_dir_all(&path).unwrap();
-    let opened = host.command(&["open", "--tab", "--", "codex"]).current_dir(path).env("CONVERSATION", &id).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    let opened = host.command(&["open", "--tab", "--", "codex"]).current_dir(path).env("CONVERSATION", id).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
     assert!(opened.status.success(), "{opened:?}");
     let terminal = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     until(|| host.ok(&["read", &terminal]).contains(said));
@@ -519,6 +525,151 @@ fn one_that_would_lose_something_is_asked_about_first() {
     bar_says(&mut app, &server, "asleep | Asleep | Press Return to wake it");
 }
 
+/// Asked to go on with a conversation that sleeps, its tab comes in front and
+/// it wakes: nothing starts twice. Found in Search it is gone to, as any tab.
+#[test]
+fn a_conversation_to_resume_that_sleeps_is_gone_to_and_wakes() {
+    let host = computer();
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    let id = codex_conversation(&host.0, folder.to_str().unwrap(), "Rename the socket", now(), 1);
+    let socket = goes_on(&host, "Orbit", &id, "Rename the socket", "It has a name.", "");
+    let mut app = window(&host, 1280, 860);
+    put(&mut app, &host, &socket);
+    let row = "Rename the socket | Codex | Open";
+    let shell_first = |app: &mut App| {
+        host.ok(&["focus", "1"]);
+        see(app, "\npane-keys 1 ");
+    };
+    shell_first(&mut app);
+    app.ask("go-to-terminal");
+    see(&mut app, "\nsearch ");
+    app.ask("commit @socket");
+    until(|| app.picks().contains(&format!("*{row}")));
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, &format!("\npane-keys {socket} "));
+    app.still();
+    bar_says(&mut app, &socket, "asleep | Asleep | Press Return to wake it");
+    shell_first(&mut app);
+    std::fs::write(host.0.join("r/play-wake"), "1200").unwrap();
+    app.ask("command 83");
+    until(|| app.picks().contains(&format!("*{row}")));
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, &format!("\npane-keys {socket} "));
+    bar_says(&mut app, &socket, "waking | Waking…");
+    until(|| !app.scene().contains("\nsleeping-"));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+}
+
+/// An agent that sleeps in the project's folder, with a file there that
+/// nobody has committed, and the shell in front.
+fn beside_a_shell(host: &Client) -> (App, String) {
+    std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
+    let login = agent(host, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let mut app = window(host, 1280, 800);
+    put(&mut app, host, &login);
+    host.ok(&["focus", "1"]);
+    see(&mut app, "\npane-keys 1 ");
+    (app, login)
+}
+
+/// The notes of a review, given to one that sleeps, wake it, and stand in its
+/// prompt once it is awake: nothing of them is typed before. Where it does
+/// not wake they are not taken for sent, and why is said.
+#[test]
+fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
+    let host = computer();
+    let (mut app, login) = beside_a_shell(&host);
+    super::handing::note(&mut app, "Why this line?");
+    std::fs::rename(host.0.join("codex"), host.0.join("away")).unwrap();
+    app.click("notes-head send");
+    bar_says(&mut app, &login, &format!("not-woken | It did not wake | {REMOVED}"));
+    see(&mut app, "\nopening failed ");
+    assert!(app.scene().lines().any(|line| line.starts_with("opening failed ") && line.ends_with(REMOVED)), "{}", app.scene());
+    let has_them = |host: &Client| rows_of(host, &login).contains("Whythisline?");
+    assert!(!has_them(&host));
+    std::fs::rename(host.0.join("away"), host.0.join("codex")).unwrap();
+    std::fs::write(host.0.join("r/play-wake"), "1200").unwrap();
+    // They wait to be sent still.
+    app.ask("review-changes");
+    app.click("notes-head send");
+    bar_says(&mut app, &login, "waking | Waking…");
+    assert!(!has_them(&host));
+    until(|| has_them(&host));
+    until(|| !app.scene().contains("\nsleeping-"));
+    app.ask("review-changes");
+    see(&mut app, "\nchange-note 0 ");
+    assert!(!app.scene().contains("\nnotes-head send "), "{}", app.scene());
+}
+
+/// A conversation as the computer tells it of an agent that sleeps in its
+/// Terminal, played in a tab: what was said, and last of all `note`.
+fn chat_of_a_sleeper(host: &Client, name: &str, note: &str) -> String {
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = host.0.join(format!("{name}.jsonl"));
+    let state = r#"{"follows":true,"can":["images","queue","steer"],"form":"chat","context":{"used":84000,"of":1000000},"options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","locked":true,"choices":[{"id":"opus","name":"Opus 5.5"},{"id":"haiku","name":"Haiku 4.5"}]},{"id":"mode","name":"Mode","value":"default","shown":"Ask before edits","locked":true,"choices":[{"id":"default","name":"Ask before edits","access":"ask"},{"id":"acceptEdits","name":"Edit automatically","access":"edits"}]}]}"#;
+    let said = r#"{"id":"i1","kind":"user","text":"Fix the login test","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done"},{"id":"i5","kind":"text","turn":"i2","text":"Fixed the login test: the clock of the test ran **one hour** ahead."}"#;
+    std::fs::write(&path, format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"state\":{state}}}\n{{\"after\":0,\"set\":[{said},{note}]}}\n")).unwrap();
+    let opened = host.command(&["open", "--tab", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", path.to_str().unwrap()]).current_dir(folder).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
+    String::from_utf8(opened.stdout).unwrap().trim().to_owned()
+}
+
+const RESTS: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"asleep","text":"Asleep. Your next message wakes it.","action":{"id":"wake","name":"Wake"},"actions":[{"id":"wake","name":"Wake"}]}"#;
+const WAKES: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"waking","text":"Waking Claude Code…"},{"id":"i9","kind":"user","text":"Now the one of the sign-up","files":[],"state":"waiting"}"#;
+const FAILED: &str = r#"{"id":"asleep","kind":"note","tone":"bad","of":"asleep","text":"Claude Code did not wake: Its folder is no longer there.","action":{"id":"wake","name":"Try Again"},"actions":[{"id":"wake","name":"Try Again"},{"id":"terminal","name":"Show Terminal"}]}"#;
+const ASKS: &str = r#"{"id":"asleep","kind":"note","tone":"plain","of":"asks","text":"Claude Code asks something in the Terminal.","action":{"id":"terminal","name":"Show Terminal"},"actions":[{"id":"terminal","name":"Show Terminal"}]}"#;
+
+/// The chat of a sleeper is there to be read, not faded; its last line has
+/// the moon and the button, and what it chose stays as it is: a press there
+/// does not open its Terminal.
+#[test]
+fn the_chat_of_a_sleeper_says_so_in_its_last_line() {
+    let host = computer();
+    let ids = [("rests", RESTS), ("wakes", WAKES), ("failed", FAILED), ("asks", ASKS)].map(|(name, note)| chat_of_a_sleeper(&host, name, note));
+    let mut app = window(&host, 1280, 800);
+    let wanted = [
+        ("Asleep. Your next message wakes it.", Some("asleep"), vec!["asleep/wake Wake"]),
+        ("Waking Claude Code…", Some("waking"), vec![]),
+        ("Claude Code did not wake: Its folder is no longer there.", Some("bad"), vec!["asleep/wake Try Again", "asleep/terminal Show Terminal"]),
+        ("Claude Code asks something in the Terminal.", None, vec!["asleep/terminal Show Terminal"]),
+    ];
+    for (id, (words, sign, buttons)) in ids.iter().zip(wanted) {
+        host.ok(&["focus", id]);
+        see(&mut app, &format!("\ntalk-column {id} "));
+        see(&mut app, "\ntalk-note asleep ");
+        let scene = app.scene();
+        assert_eq!(told(&scene, "talk-note asleep").as_deref(), Some(words), "{scene}");
+        assert_eq!(told(&scene, "talk-note-sign asleep").as_deref(), sign, "{scene}");
+        let shown: Vec<String> = scene.lines().filter_map(|line| line.strip_prefix("talk-note-button ")).map(|line| format!("{} {}", line.split(' ').next().unwrap(), line.splitn(6, ' ').nth(5).unwrap())).collect();
+        assert_eq!(shown, buttons, "{scene}");
+        assert!(!scene.contains("\nsleeping-"), "{scene}");
+    }
+    host.ok(&["focus", &ids[0]]);
+    see(&mut app, &format!("\ntalk-column {} ", ids[0]));
+    see(&mut app, "\ntalk-dock model ");
+    app.click("talk-dock model");
+    app.still();
+    // One whose Terminal is to be shown says so at once.
+    assert!(app.scene().contains("\ntalk-note asleep "), "{}", app.scene());
+}
+
+/// It is woken at its computer: while that is away its button is off.
+#[test]
+fn a_chat_does_not_wake_its_agent_while_the_computer_is_away() {
+    let pair = Pair::new();
+    let id = chat_of_a_sleeper(&pair.there, "rests", RESTS);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, &format!("\ntalk-column {id} "));
+    see(&mut app, "\ntalk-note-button asleep/wake ");
+    let button = |app: &mut App| told(&app.scene(), "talk-note-button asleep/wake");
+    assert_eq!(button(&mut app).as_deref(), Some("Wake"));
+    pause_bridge(&pair).disconnect();
+    until(|| button(&mut app).as_deref() == Some("Wake off"));
+    until(|| button(&mut app).as_deref() == Some("Wake"));
+}
+
 /// Makes the folder that `SLEEP_PICTURES` names ready for pictures: they are
 /// made by hand, on a Mac as on Linux, to be looked at.
 fn pictures() -> std::path::PathBuf {
@@ -617,4 +768,19 @@ fn pictures_of_what_puts_agents_to_sleep() {
     app.ask("commit asleep");
     until(|| app.picks().iter().any(|pick| pick.contains("Fix the login")));
     take(&mut app, &folder, "search");
+}
+
+#[test]
+#[ignore]
+fn pictures_of_the_chat_of_a_sleeper() {
+    let folder = pictures();
+    let host = computer();
+    let ids = [("rests", RESTS), ("wakes", WAKES), ("failed", FAILED), ("asks", ASKS)].map(|(name, note)| (name, chat_of_a_sleeper(&host, name, note)));
+    let mut app = window(&host, 1100, 620);
+    for (name, id) in &ids {
+        host.ok(&["focus", id]);
+        see(&mut app, &format!("\ntalk-column {id} "));
+        see(&mut app, "\ntalk-note asleep ");
+        take(&mut app, &folder, &format!("chat-{name}"));
+    }
 }

@@ -9,6 +9,7 @@ use crate::app::{
     said::Place,
 };
 use super::handing::{self, Words};
+use crate::asleep;
 use pane::Input;
 
 const INPUT_WAIT: Duration = Duration::from_secs(3);
@@ -17,6 +18,9 @@ const OPEN_WAIT: Duration = Duration::from_secs(15);
 /// first.
 const START_WAIT: Duration = Duration::from_secs(180);
 const START_INPUT_WAIT: Duration = Duration::from_secs(20);
+/// An agent that sleeps has a minute to come back, and those that were asked
+/// before it wake first.
+const WAKE_WAIT: Duration = Duration::from_secs(120);
 /// From when on it is worth telling that something is being opened.
 pub(in super::super) const SHOW_AFTER: Duration = Duration::from_millis(300);
 /// How high the notice of it is with one line, in points.
@@ -71,6 +75,9 @@ pub(in super::super) struct Opening {
     /// of its own, as a Codex typed in its shell, takes them once its
     /// program is known in front with bracketed paste (0.29).
     running: bool,
+    /// The agent they are for slept, and was asked to wake for them: until
+    /// it did, its Terminal shows its last screen and takes nothing.
+    wakes: bool,
     /// It updates agents: what its name says after "Update ", for the
     /// window to follow it by its number to its end.
     update: Option<String>,
@@ -242,6 +249,7 @@ impl Viewer {
             bytes: 0,
             words: Vec::new(),
             running: false,
+            wakes: false,
             update: None,
             chat: false,
             into: None,
@@ -333,6 +341,40 @@ impl Viewer {
     pub(in super::super) fn opening_for_running_agent(&mut self) {
         if let Some(job) = &mut self.project_actions.opening {
             job.running = true;
+        }
+    }
+
+    /// The words on their way are for an agent that sleeps, and wakes now.
+    pub(in super::super) fn opening_wakes(&mut self, view: View) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.wakes = true;
+            job.deadline = Instant::now() + WAKE_WAIT;
+            view.waker().wake_after(WAKE_WAIT + Duration::from_millis(1));
+        }
+    }
+
+    /// The agent they are for was not woken: they go nowhere, and why is
+    /// said in their place. Whether any waited.
+    pub(in super::super) fn not_woken(&mut self, view: View, why: &str) -> bool {
+        let waited = self.project_actions.opening.as_ref().is_some_and(|job| job.wakes);
+        if waited {
+            self.opening_failed(view, why);
+        }
+        waited
+    }
+
+    /// Whether words still wait for the agent of Terminal `id` to wake; and
+    /// why they cannot be given to it, where it did not, or asks something
+    /// first.
+    fn wakes_for(&self, id: u32) -> Result<bool, String> {
+        let Some(bar) = &self.bar else { return Ok(false) };
+        match bar.sleep(id) {
+            Some((asleep::NOT_WOKEN, why)) => Err(why.to_owned()),
+            Some((asleep::ASLEEP | asleep::WAKING, _)) => Ok(true),
+            _ if bar.terminal_facts(id).is_some_and(|facts| facts.attention_status() == "blocked") => Err(handing::ANSWER_FIRST.to_owned()),
+            // Its Pane is told a moment after the list, and takes nothing
+            // before.
+            _ => Ok(self.panes.iter().any(|pane| pane.id == id && pane.asleep)),
         }
     }
 
@@ -662,6 +704,7 @@ impl Viewer {
                     next.held = job.held;
                     next.words = job.words;
                     next.running = job.running;
+                    next.wakes = job.wakes;
                     next.bytes = job.bytes;
                     next.deadline = job.deadline;
                 }
@@ -788,6 +831,16 @@ impl Viewer {
                 }
                 view.request_frame();
                 return;
+            }
+            if job.wakes {
+                match self.wakes_for(target) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        self.project_actions.opening = Some(job);
+                        return;
+                    }
+                    Err(why) => return self.opening_failed(view, &why),
+                }
             }
             if job.awaiting_prompt(view, &self.panes[self.focused], self.bar.as_ref()) {
                 self.project_actions.opening = Some(job);
