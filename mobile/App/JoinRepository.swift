@@ -64,8 +64,9 @@ final class Joins {
         _ joined: JoinedRepository, of item: ProjectWorkspace, on host: Computer
     ) -> ListMarking.Said {
         let now = host.projects.row(of: item.id.word)?.workspace ?? item
+        // One asleep starts again as one awake does; one that ended has none.
         let agents = now.terminals.filter { host.terminals[$0]?.isClosing == false && host.layout.chats[$0] == nil }
-            .compactMap { host.facts[$0].flatMap(AgentName.running) }
+            .compactMap { host.facts[$0] }.filter { $0.exitStatus == nil }.compactMap(AgentName.running)
         let next = gives(agents, at: way(to: joined.folder, from: now.folder))
         let warning = joined.warning.flatMap { $0.isEmpty ? nil : ChatWords.sentences(ReviewSource.visible($0)) }
         let added = String(localized: "\(ReviewSource.visible(joined.name)) was added.")

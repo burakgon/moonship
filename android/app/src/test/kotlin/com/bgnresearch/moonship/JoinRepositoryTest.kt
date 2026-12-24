@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Sleep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -32,6 +34,16 @@ class JoinRepositoryTest {
         assertEquals("server", wayTo("/w/fix/server", "/w/fix/"))
         assertEquals("../../b/server", wayTo("/w/b/server", "/w/fix/web"))
         assertEquals("engine", wayTo("/w/fix/app/engine", "/w/fix/app"))
+    }
+
+    /** One asleep lacks the folder too, and one that ended lacks nothing. */
+    @Test fun anAgentAsleepCountsAsOneAwake() {
+        val claude = Facts(1, app = "claude-code", sleep = Sleep.Asleep)
+        assertEquals(listOf("claude", "claude", "claude"), listOf(claude, claude.copy(sleep = Sleep.NotWoken), claude.copy(sleep = Sleep.Can)).map { it.agent })
+        assertNull(claude.copy(exitStatus = 0).agent)
+        // One that never tells how it goes is known by its program.
+        assertEquals("kimi", Facts(1, program = "/usr/bin/kimi").agent)
+        assertNull(Facts(1, program = "zsh").agent)
     }
 
     @Test fun whatGivesItToAnAgentInATerminalIsSaidAsThatAgentTakesIt() {

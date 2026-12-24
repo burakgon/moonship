@@ -175,6 +175,29 @@ import Testing
         try await computer.until { computer.asked("list").count > lists }
     }
 
+    /// One asleep lacks the folder too, and one that ended lacks nothing.
+    @Test(arguments: [Sleep.asleep, .waking, .notWoken, .can])
+    func anAgentAsleepCountsAsOneAwake(_ sleep: Sleep) async throws {
+        let answer = try joined()
+        let (computer, item) = try await work { _ in answer }
+        defer { computer.stop() }
+        let (host, marking) = (computer.host, ListMarking())
+        let server = try #require(host.joins.offer(item).first)
+        var facts = Facts(id: 1)
+        (facts.app, facts.sleep) = ("claude-code", sleep)
+        host.facts[1] = facts
+        host.joins.join(server, to: item, marking: marking)
+        try await computer.until { marking.said?.lasts == false }
+        let added = String(localized: "\("server") was added.")
+        let start = String(localized: "Start \("Claude Code") again to give it the folder.")
+        #expect(marking.said?.words == added + " " + start)
+        try await computer.until { !host.joins.offer(item).isEmpty }
+        facts.exitStatus = 0
+        host.facts[1] = facts
+        host.joins.join(server, to: item, marking: marking)
+        try await computer.until { marking.said?.words == added }
+    }
+
     @Test func whyItWasNotAddedIsSaidAndItIsOfferedAgain() async throws {
         let why = "server has a branch ms/fix already. Write another name, or untick server."
         let (computer, item) = try await work { _ in why }

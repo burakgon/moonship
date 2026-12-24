@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Joined
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.ProjectListing
@@ -56,8 +57,7 @@ internal class Joins(private val host: Computer) {
     }
 
     private fun joined(ws: WorkspaceInfo, joined: Joined) {
-        val agents = ws.terminals.mapNotNull(host.sessions::get).filter { !it.closing && !it.ended && it.id !in host.sidebar.chats }
-            .mapNotNull { AgentProgram.running(it.facts.app, it.facts.program) }.distinct()
+        val agents = ws.terminals.mapNotNull(host.sessions::get).filter { !it.closing && !it.ended && it.id !in host.sidebar.chats }.mapNotNull { it.facts.agent }.distinct()
         val words: Words = { id, values -> host.app.getString(id, *values) }
         val next = words.gives(agents, wayTo(joined.folder, ws.folder))
         // What a person should look at in it, as a file that could not be copied.
@@ -71,6 +71,9 @@ internal class Joins(private val host: Computer) {
         const val SOON = 500L
     }
 }
+
+/** The agent in a Terminal, by the name a computer has for it. One asleep starts again as one awake does; one that ended is none. */
+internal val Facts.agent: String? get() = if (exitStatus == null) AgentProgram.running(app, program) else null
 
 /** How [folder] is reached from another, as it is typed there: "../server". */
 internal fun wayTo(folder: String, from: String): String {
