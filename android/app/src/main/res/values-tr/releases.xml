@@ -26,6 +26,10 @@
     <string name="release_focus_hint">Beklerken bir dosyaya veya sohbete geçebilirsiniz. Yeni terminal arka planda açılır.</string>
     <string name="release_scroll">Metin parmağınızın altında kalır</string>
     <string name="release_scroll_hint">Terminalde Claude Code ve diğer programlar telefondaki her liste gibi kayar. Eskiden metin bilgisayarı bekliyor, sonra sıçrıyordu.</string>
+    <string name="release_stay">Metin bıraktığınız yerde durur</string>
+    <string name="release_stay_hint">Terminalde yukarı, sonra yeniden aşağı kaydırdığınızda metin artık kendiliğinden geri gitmez. Bu en çok Claude Code meşgulken oluyordu.</string>
+    <string name="release_letters">Yazdığınız her harf yerine ulaşır</string>
+    <string name="release_letters_hint">Terminalde klavye açılıp kapanırken, Bul açılıp kapanırken veya telefonu çevirdiğinizde hiçbir harf kaybolmaz.</string>
     <string name="release_quote">Alıntı içinde tablo</string>
     <string name="release_quote_hint">Bir ajanın alıntı içine tablo koyduğu sohbeti yeniden okuyabilirsiniz. Eskiden o yanıt görününce uygulama kapanıyordu.</string>
     <string name="release_list">Tek liste</string>

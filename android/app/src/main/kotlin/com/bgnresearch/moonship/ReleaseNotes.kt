@@ -66,6 +66,12 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
             Detail(t(R.string.release_scroll), Modifier.testTag("release-scroll"),
                 subtitle = t(R.string.release_scroll_hint), icon = icon(G.SquareTerminal))
             Rule(inset)
+            Detail(t(R.string.release_stay), Modifier.testTag("release-stay"),
+                subtitle = t(R.string.release_stay_hint), icon = icon(G.Pin))
+            Rule(inset)
+            Detail(t(R.string.release_letters), Modifier.testTag("release-letters"),
+                subtitle = t(R.string.release_letters_hint), icon = icon(G.Keyboard))
+            Rule(inset)
             Detail(t(R.string.release_quote), Modifier.testTag("release-quote"),
                 subtitle = t(R.string.release_quote_hint), icon = icon(G.MessagesSquare))
             Rule(inset)

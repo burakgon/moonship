@@ -26,6 +26,10 @@
     <string name="release_focus_hint">Switch to a file or conversation while you wait. The new terminal opens in the background.</string>
     <string name="release_scroll">Text that stays under your finger</string>
     <string name="release_scroll_hint">In a Terminal, Claude Code and other programs scroll like every list on the phone. Their text used to wait for the computer and leap.</string>
+    <string name="release_stay">Text that stays where you leave it</string>
+    <string name="release_stay_hint">When you scroll up and down again in a Terminal, the text no longer goes back by itself. It did above all while Claude Code was busy.</string>
+    <string name="release_letters">Every letter you type arrives</string>
+    <string name="release_letters_hint">None gets lost in a Terminal as the keyboard comes or goes, Find opens or closes, or you turn the phone.</string>
     <string name="release_quote">A table inside a quote</string>
     <string name="release_quote_hint">You can read a chat again in which an agent put a table into a quote. The app closed as that answer came into sight.</string>
     <string name="release_list">One list of workspaces</string>
