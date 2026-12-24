@@ -13,6 +13,16 @@ struct Refusal: Error, Equatable {
         self.words = words
         self.unanswered = unanswered
     }
+
+    /// What kept something from being done that was asked for by itself.
+    init(_ error: any Error) {
+        switch error {
+        case BridgeFailure.remote(let words): self.init(words)
+        case BridgeFailure.disconnected: self.init(String(localized: "Connect to the computer first."))
+        case let issue as WorkspaceIssue where issue != .check: self.init(issue.localizedDescription)
+        default: self.init(String(localized: "The computer did not answer. Try again."), unanswered: true)
+        }
+    }
 }
 
 extension Computer {

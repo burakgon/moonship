@@ -197,6 +197,12 @@ private struct StartReads: ViewModifier {
         }
     }
 
+    /// They are read again as the project gets another repository.
+    private struct Branching: Equatable {
+        let asking: Asking
+        let repositories: [Data]
+    }
+
     /// Its folder is counted again once nobody is at work in it any more.
     private struct Counting: Equatable {
         let asking: Asking
@@ -233,7 +239,9 @@ private struct StartReads: ViewModifier {
                 try? await Task.sleep(for: .milliseconds(600))
                 if !Task.isCancelled { slow = true }
             }
-            .task(id: Asking(now, of: now.source?.id.key)) { await readBranches() }
+            .task(id: Branching(asking: Asking(now, of: now.source?.id.key), repositories: now.repositories)) {
+                await readBranches()
+            }
             .task(id: Asking(now, of: now.git ? started : now.source?.id.key)) { await readSettings() }
             .task(id: Counting(asking: Asking(now, of: started), busy: now.busy)) { await countChanges() }
             .task(id: Asking(now)) {
@@ -253,20 +261,24 @@ private struct StartReads: ViewModifier {
     /// The branches read before stand meanwhile, so that nothing moves.
     private func readBranches() async {
         guard now.known, !now.gone, let computer = now.computer, computer.canInteract, let bridge = computer.bridge,
-            let source = now.source, source.isGit
+            let source = now.source, source.holdsGit
         else { return }
-        var bases = [WorkspaceBase]()
+        var read = StartDraft.Branches(computer: computer.id, root: source.root, source: source.id.key, bases: [])
         do {
-            bases = try await bridge.workspaces(in: source, named: !computer.projects.older).bases
+            if now.repositories.isEmpty {
+                read.bases = try await bridge.workspaces(in: source, named: !computer.projects.older).bases
+            } else {
+                read = .init(source, on: computer.id, try await bridge.bases(of: source.id))
+            }
         } catch WorkspaceIssue.noHistory {
             // In Git, without a commit yet: there is no branch to start from.
         } catch { return }
         guard !Task.isCancelled else { return }
         let draft = fleet.startDraft
         let before = draft.branches.flatMap { $0.computer == computer.id && $0.root == source.root ? $0 : nil }
-        draft.branches = .init(
-            computer: computer.id, root: source.root, source: source.id.key, bases: bases, changed: before?.changed,
-            naming: before?.naming)
+        read.changed = read.changed ?? before?.changed
+        read.naming = before?.naming
+        draft.branches = read
     }
 
     /// How the computer names a new branch after what is written, and whose
@@ -1167,51 +1179,6 @@ private struct StartProjects: View {
         return Image(
             uiImage: ProjectHue.picture(
                 letters: tile?.letters ?? Computer.letters(group.name), hue: tile?.hue ?? 0, dark: scheme == .dark))
-    }
-}
-
-/// Every branch of the project, on the computer and on its remotes, to find
-/// the one a new branch starts from.
-struct BranchPicker: View {
-    @Environment(Fleet.self) private var fleet
-    @State private var query = ""
-
-    var body: some View {
-        let now = StartNow(fleet)
-        let search = CommandSearch(query)
-        let found = (now.branches?.bases ?? []).filter { search.isEmpty || search.score($0.name) != nil }
-        let first = now.defaultBase?.name
-        List(found) { base in
-            let place = base.name == first ? StartPlace.main : .from(base.name)
-            Button {
-                fleet.startDraft.place = place
-                fleet.panel = nil
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: base.remote ? "cloud" : "arrow.triangle.branch")
-                        .foregroundStyle(Ink.secondary).frame(width: 24)
-                    Text(verbatim: base.name).lineLimit(2).truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    if now.place == place {
-                        Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Brand.blue)
-                    } else {
-                        Text(verbatim: base.short).font(.footnote.monospaced()).foregroundStyle(Ink.tertiary)
-                    }
-                }
-                .contentShape(.rect)
-            }
-            .foregroundStyle(.primary)
-            .accessibilityAddTraits(now.place == place ? .isSelected : [])
-            .accessibilityIdentifier("branch-" + base.name)
-            .listRowBackground(Color.clear).listSectionSeparator(.hidden, edges: .top)
-        }
-        .listStyle(.plain).clearTop().scrollContentBackground(.hidden)
-        .overlay { if found.isEmpty { ContentUnavailableView.search(text: query) } }
-        .searchable(
-            text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Find a branch")
-        )
-        .literalInput()
-        .sheetTitle("Other Branch")
     }
 }
 

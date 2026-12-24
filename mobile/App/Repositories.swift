@@ -636,6 +636,8 @@ final class Repositories {
 enum RepositoryWords {
     /// How many letters of a name a button has room for.
     static let most = 18
+    /// So many of them a sentence about new work names; more are counted.
+    static let named = 3
 
     /// A name as a button says it: a long one is cut in its middle.
     static func short(_ name: String) -> String {
@@ -706,10 +708,20 @@ enum RepositoryWords {
     }
 
     /// Every name in a sentence: "web, server and docs".
-    static func listed(_ names: [String]) -> String {
+    static func listed(_ names: [String], bundle: Bundle = .main) -> String {
         let names = names.map(ReviewSource.visible)
         guard names.count > 1, let last = names.last else { return names.first ?? "" }
-        return String(localized: "\(names.dropLast().joined(separator: ", ")) and \(last)")
+        return String(localized: "\(names.dropLast().joined(separator: ", ")) and \(last)", bundle: bundle)
+    }
+
+    /// In which of them something is: "in web and server".
+    static func within(_ names: [String], bundle: Bundle = .main) -> String {
+        let listed = listed(names, bundle: bundle)
+        return switch names.count {
+        case ...1: String(localized: "place.within %@", defaultValue: "in \(listed)", bundle: bundle)
+        case ...named: String(localized: "place.within.all %@", defaultValue: "in \(listed)", bundle: bundle)
+        default: String(localized: "place.within %lld", defaultValue: "in \(names.count) repositories", bundle: bundle)
+        }
     }
 
     /// The step of the menu for several: "Commit 4 Files in web and server…",

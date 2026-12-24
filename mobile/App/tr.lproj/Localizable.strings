@@ -1979,13 +1979,41 @@
 "Works in %@ itself." = "%@ klasörünün kendisinde çalışır.";
 "Without Git there are no branches." = "Git olmadan dal olmaz.";
 "Make the first commit to start branches." = "Dal açmak için ilk commit’i yapın.";
-"%@ is at work there now" = "%@ şu an orada çalışıyor";
-"%@ waits for you there" = "%@ orada sizi bekliyor";
-"%@ and %@ are at work there now" = "%1$@ ve %2$@ şu an orada çalışıyor";
-"%@ and %@ wait for you there" = "%1$@ ve %2$@ orada sizi bekliyor";
-"%lld agents are at work there now" = "Şu an orada %lld ajan çalışıyor";
-"%lld agents wait for you there" = "%lld ajan orada sizi bekliyor";
+"%@ is at work %@ now" = "%1$@ şu an %2$@ çalışıyor";
+"%@ waits for you %@" = "%1$@ %2$@ sizi bekliyor";
+"%@ and %@ are at work %@ now" = "%1$@ ve %2$@ şu an %3$@ çalışıyor";
+"%@ and %@ wait for you %@" = "%1$@ ve %2$@ %3$@ sizi bekliyor";
+"%lld agents are at work %@ now" = "Şu an %2$@ %1$lld ajan çalışıyor";
+"%lld agents wait for you %@" = "%1$lld ajan %2$@ sizi bekliyor";
+"place.there" = "orada";
+"place.within %@" = "%@ deposunda";
+"place.within.all %@" = "%@ depolarında";
+"place.within %lld" = "%lld depoda";
 "Shows the branches it can start from" = "Başlayabileceği dalları gösterir";
+
+/* New work in several repositories. place.each: the first place is the branch, with its ending, the second the repositories */
+"place.commit %@" = "%@ commit’inde";
+"place.each %@ %@" = "%2$@ %1$@";
+"In %lld repositories, %@" = "%1$lld depoda, %2$@";
+"In your own files, in %lld repositories" = "%lld depoda, kendi dosyalarınızda";
+"%@, in %@ alone" = "%1$@, yalnızca %2$@ deposunda";
+"place.in %@ %@" = "%1$@, %2$@ depolarında";
+"%@, in %lld repositories" = "%1$@, %2$lld depoda";
+"place.points %lld" = "%lld başlangıç noktasından";
+"place.bases %lld" = "%lld daldan";
+"place.from %@" = "%@";
+"place.named %@" = "Adını işinizden alır; %@ başlar";
+"Make the first commit in %@ to start branches." = "Dal açmak için %@ deposunda ilk commit’i yapın.";
+"Make the first commit in one of its repositories to start branches." = "Dal açmak için depolarından birinde ilk commit’i yapın.";
+"Shows its repositories, and the branches it can start from in each" = "Depolarını ve her birinde başlayabileceği dalları gösterir";
+"The project’s own" = "Projenin kendi deposu";
+"A new branch is made in one repository at least" = "Yeni dal en az bir depoda açılır";
+"Current commit" = "Şu anki commit";
+"Files beside the repositories are copied: a change to them stays in this work." = "Depoların yanındaki dosyalar kopyalanır: onlardaki değişiklik bu işte kalır.";
+"%@ is not copied: it is too large." = "%@ kopyalanmaz: çok büyük.";
+"%@ are not copied: they are too large." = "%@ kopyalanmaz: çok büyükler.";
+"That branch of %@ is gone. Choose another one to start from." = "%@ deposundaki o dal artık yok. Başlamak için başka bir dal seçin.";
+
 "Choose Another Place" = "Başka Bir Yer Seç";
 "Goes to this Terminal" = "Bu Terminal’e gider";
 "What should %@ do?" = "%@ ne yapsın?";

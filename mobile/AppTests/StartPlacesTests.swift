@@ -422,7 +422,7 @@ extension NewWorkRules {
         }
         /// As wide as its half of the card is on a phone.
         func line(_ name: String, from base: String) throws -> [Int] {
-            try ink(NameAndBase(name: name, base: base, more: false), width: 150)
+            try ink(NameAndBase(name: name, from: PlaceWords.beside(base), more: false), width: 150)
         }
         func isWhole(_ words: [Int], in part: ArraySlice<Int>) -> Bool {
             let (words, part) = (words.reduce(0, +), part.reduce(0, +))
@@ -442,7 +442,7 @@ extension NewWorkRules {
     }
 
     /// The page in a window of its own, until the returned is called.
-    private func show(
+    func show(
         _ fleet: Fleet, size: CGSize = CGSize(width: 402, height: 700), type: DynamicTypeSize = .large
     ) throws -> () -> Void {
         let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)

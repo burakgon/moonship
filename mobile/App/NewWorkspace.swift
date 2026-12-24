@@ -36,6 +36,9 @@ struct StartAsk {
     var model: ModelSelection?
     /// nil: not chosen yet, the project's default.
     var place: StartPlace?
+    /// What was chosen of the project's repositories, where it has several;
+    /// nil: they are as the computer has them.
+    var ticks: StartTicks?
     /// What the page showed for what was not chosen, as the words began.
     var found: StartDraft.Found?
 
@@ -48,7 +51,7 @@ struct StartAsk {
     func same(as other: StartAsk) -> Bool {
         words == other.words && files.map(\.id) == other.files.map(\.id) && computer == other.computer
             && source?.root == other.source?.root && agent == other.agent && chat == other.chat
-            && model == other.model && place == other.place
+            && model == other.model && place == other.place && ticks == other.ticks
     }
 }
 
@@ -93,6 +96,7 @@ final class StartDraft {
     var chat: Bool? { didSet { changed() } }
     var model: ModelSelection? { didSet { changed() } }
     var place: StartPlace? { didSet { changed() } }
+    var ticks: StartTicks? { didSet { changed() } }
     /// The branch chosen for a new one, kept while the work goes in the
     /// project's folder instead.
     @ObservationIgnored private var base: StartPlace?
@@ -145,11 +149,18 @@ final class StartDraft {
         let computer: UUID
         let root: String
         let source: Data
-        let bases: [WorkspaceBase]
+        var bases: [WorkspaceBase]
         /// How many files in its own folder are not committed, and how it
         /// names a new branch; nil until the computer has told.
         var changed: Int?
         var naming: BranchNaming?
+        /// The repositories of a project that has several, as a new branch
+        /// would start in each: `bases` are those of the first that gets one.
+        var repos = [RepositoryBase]()
+        /// What lies beside them in a folder without Git: what goes along
+        /// into the folder of new work, and what is too large for that.
+        var beside = [String]()
+        var left = [String]()
     }
 
     /// The accounts whose agent's commands go without a project's variables
@@ -182,7 +193,8 @@ final class StartDraft {
         get {
             StartAsk(
                 id: id, words: words, files: files, missing: missing, reading: reading, computer: computer,
-                source: source, row: row, agent: agent, chat: chat, model: model, place: place, found: found)
+                source: source, row: row, agent: agent, chat: chat, model: model, place: place, ticks: ticks,
+                found: found)
         }
         set {
             let before = quiet
@@ -200,6 +212,7 @@ final class StartDraft {
             chat = newValue.chat
             model = newValue.model
             place = newValue.place
+            ticks = newValue.ticks
             found = newValue.found
         }
     }
@@ -259,7 +272,9 @@ final class StartDraft {
     /// The project the words are for from now on, opened from `item`'s row.
     /// Where it starts was chosen for the one before it.
     func choose(_ item: ProjectWorkspace?, on computer: UUID) {
-        if source != nil, self.computer != computer || source?.id.key != item?.id.key { (place, base) = (nil, nil) }
+        if source != nil, self.computer != computer || source?.id.key != item?.id.key {
+            (place, base, ticks) = (nil, nil, nil)
+        }
         self.computer = computer
         source = item
         row = item.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
@@ -413,6 +428,7 @@ final class StartDraft {
         model = nil
         chat = nil
         base = nil
+        ticks = nil
         guard noted else { return }
         agent = nil
         place = nil
@@ -582,6 +598,7 @@ private struct KeptAsk: Codable {
     let chat: Bool?
     let model: ModelSelection?
     let place: StartPlace?
+    let ticks: StartTicks?
     let found: StartDraft.Found?
 
     init(_ ask: StartAsk) {
@@ -594,6 +611,7 @@ private struct KeptAsk: Codable {
         chat = ask.chat
         model = ask.model
         place = ask.place
+        ticks = ask.ticks
         found = ask.found
     }
 
@@ -603,7 +621,7 @@ private struct KeptAsk: Codable {
         return StartAsk(
             words: words, files: read?.there ?? [], missing: read?.missing ?? [], computer: computer,
             source: source.flatMap(ProjectWorkspace.init(kept:)), row: row.flatMap(ProjectWorkspace.init(kept:)),
-            agent: agent, chat: chat, model: model, place: place, found: found)
+            agent: agent, chat: chat, model: model, place: place, ticks: ticks, found: found)
     }
 }
 
@@ -1027,11 +1045,6 @@ struct StartNow {
         guard canChat, !chat, choice.effort.isEmpty, let profile, let told = draft.withheld else { return false }
         return told.computer == computer?.id && told.root == source?.root && told.from.contains(profile.id)
     }
-    /// Someone is at work in the project's own folder.
-    var busy: Bool {
-        guard let computer, let source else { return false }
-        return !computer.listing.atWork(in: source.root).isEmpty
-    }
     /// Who starts in its place, as its plan is used up.
     var standIn: StandIn? { profile.flatMap { computer?.standIn(for: $0) } }
 
@@ -1044,8 +1057,22 @@ struct StartNow {
         }
         return read
     }
-    /// The project has branches to start from: it is in Git, with a commit.
-    var git: Bool { source?.isGit == true && branches?.bases.isEmpty != true }
+    /// The repositories the project is told to have; none where it is one.
+    var repositories: [Data] {
+        guard let computer, let source else { return [] }
+        return computer.projects.projectRepositories(of: source).map(\.id.key)
+    }
+    /// The project's repositories, where it has several, each with where a
+    /// new branch would start in it now.
+    var several: StartSeveral? {
+        guard let computer, let source, let branches else { return nil }
+        return StartSeveral(
+            branches, of: source, in: computer.projects.group(of: source.root)?.primary, ticks: draft.ticks,
+            place: draft.place)
+    }
+    /// The project has branches to start from: it is in Git, or its
+    /// repositories are, with a commit.
+    var git: Bool { source?.holdsGit == true && branches?.bases.isEmpty != true && several?.stuck != true }
     /// The branch new work starts from where none is chosen. The computer
     /// marks it where another one is checked out in the project's folder;
     /// else it is that one, the first it lists.
@@ -1139,7 +1166,16 @@ struct StartNow {
         ask.agent = agent
         ask.model = draft.agent == agent ? draft.model : nil
         if canChat { ask.chat = chat }
+        // Of several repositories each says for itself where its branch starts.
+        let several = [.folder, .row].contains(self.place) ? nil : several
+        let place = several == nil ? self.place : .main
         ask.place = git || row != nil ? place : nil
+        if let several {
+            // The next work is made in the same ones as this; of what goes on
+            // from a work only where they were chosen here.
+            let own = source.folder.utf8.elementsEqual(source.root.utf8)
+            ask.ticks = several.asked(named: own || draft.ticks?.on != nil)
+        }
         let standIn = standIn
         let starts = standIn?.profile ?? profile
         var order = StartOrder(
@@ -1258,7 +1294,10 @@ extension Fleet {
     /// project's where `item` has none of its own.
     func startBranch(from item: ProjectWorkspace, on host: Computer) {
         turnNewWork(to: item, on: host)
-        startDraft.place = startDraft.row == nil || item.branch.isEmpty ? .main : .from(item.branch)
+        let row = startDraft.row
+        let ticks = row.flatMap { StartTicks(goingOnFrom: $0, in: host.projects.group(of: $0.root)?.primary) }
+        startDraft.ticks = ticks
+        startDraft.place = row == nil || ticks != nil || item.branch.isEmpty ? .main : .from(item.branch)
         openNewWork()
     }
 
@@ -1645,24 +1684,38 @@ extension Fleet {
         let named = !host.projects.older
         let task = try await firstTask(order, on: host)
         var key: Data?
-        if order.place != .folder && order.place != .row && order.source.isGit {
-            let project = try await bridge.workspaces(in: order.source, named: named)
+        if order.place != .folder && order.place != .row && order.source.holdsGit {
+            var project: WorkspaceProject?
+            let bases: [WorkspaceBase]
+            if host.projects.projectRepositories(of: order.source).isEmpty {
+                let read = try await bridge.workspaces(in: order.source, named: named)
+                (project, bases) = (read, read.bases)
+            } else {
+                let read = try await each(order, on: host, bridge: bridge)
+                if let each = read.each {
+                    return try await attempt(start, on: host, over: bridge) { name in
+                        try await bridge.start(
+                            from: order.source, name: name, base: nil, latest: false, agent: order.program,
+                            task: task, choice: order.choice, several: each)
+                    }
+                }
+                bases = read.bases
+            }
             let base: WorkspaceBase? =
                 switch order.place {
-                case .main: project.bases.first(where: \.main) ?? project.bases.first
-                case .from(let branch):
-                    project.bases.first { $0.name == branch && !$0.remote } ?? project.bases.first { $0.name == branch }
+                case .main: bases.first(where: \.main) ?? bases.first
+                case .from(let branch): bases.named(branch)
                 case .folder, .row: nil
                 }
             guard let base else {
-                if project.bases.isEmpty && named {
+                if bases.isEmpty && named {
                     key = nil
                     return try await share(start, task: task, on: host, bridge: bridge)
                 }
                 throw BridgeFailure.remote(String(localized: "That branch is gone. Choose another one to start from."))
             }
             key = base.id
-            if !named {
+            if !named, let project {
                 // A computer of before 0.16 knows only its own form.
                 let program = AgentSetup.Program(rawValue: order.agent)
                 let result = try await sure(start, as: order.words.isEmpty ? "Workspace" : order.name) {
@@ -1678,6 +1731,36 @@ extension Fleet {
                 from: order.source, name: name, base: key, latest: order.tasks, agent: order.program,
                 task: task, choice: order.choice)
         }
+    }
+
+    /// The branch in each of the project's repositories that gets it: which
+    /// they are, where the start is to say so, and what it starts from in
+    /// those where that is not their default branch, as each has its branches
+    /// now. nil where it holds one after all, whose `bases` they are: none
+    /// before its first commit.
+    private func each(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws
+        -> (each: BranchInEach?, bases: [WorkspaceBase])
+    {
+        let told: ProjectBases
+        do { told = try await bridge.bases(of: order.source.id) } catch WorkspaceIssue.noHistory { return (nil, []) }
+        guard
+            let several = StartSeveral(
+                .init(order.source, on: host.id, told), of: order.source,
+                in: host.projects.group(of: order.source.root)?.primary, ticks: order.ask.ticks, place: order.place)
+        else { return (nil, told.bases) }
+        var from = [BranchInEach.Start]()
+        for one in several.taking {
+            guard let name = one.chosen else { continue }
+            var base = one.here.flatMap { $0.name == name ? $0 : nil }
+            if base == nil { base = try await bridge.bases(of: one.asks).bases.named(name) }
+            guard let base else {
+                let name = ReviewSource.visible(one.name)
+                throw BridgeFailure.remote(
+                    String(localized: "That branch of \(name) is gone. Choose another one to start from."))
+            }
+            from.append(.init(one.id, from: base))
+        }
+        return (BranchInEach(in: order.ask.ticks?.on == nil ? nil : several.taking.map(\.id), from: from), told.bases)
     }
 
     private func share(_ start: Starting, task: String?, on host: Computer, bridge: Bridge) async throws

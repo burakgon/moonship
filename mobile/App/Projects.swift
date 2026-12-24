@@ -492,6 +492,12 @@ final class Projects {
     /// folder, as the computer told them last.
     func row(of workspace: String) -> Row? { rows.first { $0.workspace?.id.word == workspace } }
     func group(of root: String) -> Group? { told.first { $0.primary?.root.utf8.elementsEqual(root.utf8) == true } }
+    /// The repositories of the project that `item` is in, where the computer
+    /// tells of any: those that a piece of work was made in can be fewer.
+    func projectRepositories(of item: ProjectWorkspace) -> [ProjectRepository] {
+        let own = group(of: item.root)?.primary?.repos ?? []
+        return own.isEmpty ? item.repos : own
+    }
 
     func row(for terminal: TerminalID?) -> Row? {
         guard let terminal else { return nil }
