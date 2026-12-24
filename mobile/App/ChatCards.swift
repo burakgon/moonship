@@ -238,6 +238,13 @@ enum ChatAsk {
         return max(0, lines - 1 - last)
     }
 
+    /// The sign of that line: a no has no tick.
+    static func sign(_ item: ChatItem) -> String {
+        if item.state == "gone" { return "minus.circle" }
+        let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == item["answer"]?["choice"]?.string }
+        return named?["no"]?.bool == true ? "xmark.circle" : "checkmark.circle"
+    }
+
     /// The line an answered card leaves, as the desktop words it: "Allowed
     /// cargo check · MacBook", "Don't Allow: rm -rf build · you, on the iPhone".
     static func line(_ item: ChatItem, said: String?, me: String, device: String) -> String {
@@ -259,7 +266,7 @@ enum ChatAsk {
             if let name, yes, name.hasPrefix("Allow"), !name.contains(" ") {
                 words = String(localized: "Allowed")
             } else if let name {
-                words = ChatWords.local(name) + (yes ? "" : ":")
+                words = ChatWords.local(name)
             } else {
                 words = String(localized: "Answered")
             }
@@ -269,7 +276,7 @@ enum ChatAsk {
                 ? (item["what"]?.string ?? "")
                 : (item["short"]?.string ?? item["code"]?.string ?? item["what"]?.string ?? "")
                     .split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
-            if !first.isEmpty && named?["standing"]?.bool != true { words += " " + first }
+            if !first.isEmpty && named?["standing"]?.bool != true { words += (yes ? " " : ": ") + first }
         } else {
             let each = given(item, said: said, me: me, device: device).map { $0.question + " " + $0.answer }
             words = each.joined(separator: "; ")

@@ -759,6 +759,17 @@ import Testing
         #expect(
             ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
                 == ChatWords.local("Always allow cargo") + " · MacBook")
+        #expect(
+            ["allow", "always", "deny"].map { ChatAsk.sign(allow($0, by: "MacBook")) }
+                == ["checkmark.circle", "checkmark.circle", "xmark.circle"])
+        // A plan's names nothing that could stand after a colon.
+        let plan = item([
+            "id": "p", "kind": "ask", "of": "allow", "plan": "t1", "title": "Start on this plan?", "state": "answered",
+            "choices": [["id": "deny", "name": "Keep Planning", "no": true]],
+            "answer": ["by": "MacBook", "choice": "deny", "words": "Line 4\n> - Four\nTwo."],
+        ])
+        #expect(
+            ChatAsk.line(plan, said: nil, me: "x", device: "iPhone") == ChatWords.local("Keep Planning") + " · MacBook")
         // This device's answer came second: the line says whose counted.
         #expect(
             ChatAsk.line(allow("allow", by: "MacBook"), said: "MacBook answered it already.", me: "x", device: "iPhone")

@@ -1173,8 +1173,9 @@ struct ChatAskLine: View {
             toggle()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
-                Image(systemName: item.state == "gone" ? "minus.circle" : "checkmark.circle")
-                    .chatFont(size: 14).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
+                let sign = ChatAsk.sign(item)
+                Image(systemName: sign).chatFont(size: 14)
+                    .foregroundStyle(sign == "checkmark.circle" ? Ink.done : Ink.tertiary)
                     .frame(width: mark)
                 Text(
                     verbatim: ChatAsk.line(
