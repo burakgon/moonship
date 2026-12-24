@@ -399,20 +399,20 @@ Moonship's folder for temporary files, %s, is full.	Moonship’in geçici dosyal
 Git told more than can be read.	Git okunabilecekten fazlasını söyledi.
 A side question: what is said here does not go into the conversation beside it.	Bir yan soru: burada söylenenler yanındaki konuşmaya girmez.
 Continues a conversation with %s. What was said there goes along with your first message here.	%s ile bir konuşmayı sürdürür. Orada söylenenler buradaki ilk mesajınızla birlikte gider.
-Forked from a conversation with %s after this answer. What is said here does not go there.	%s ile bir konuşmadan bu yanıttan sonra fork’landı. Burada söylenenler oraya gitmez.
-A fork goes on with the same agent: continue with another agent instead.	Bir fork aynı ajanla devam eder: bunun yerine başka bir ajanla sürdürün.
+Forked from a conversation with %s after this answer. What is said here does not go there.	%s ile bir konuşmadan bu yanıttan sonra çatallandı. Burada söylenenler oraya gitmez.
+A fork goes on with the same agent: continue with another agent instead.	Çatallanan bir konuşma aynı ajanla devam eder: bunun yerine başka bir ajanla sürdürün.
 That conversation has not begun at Claude Code yet.	O konuşma henüz Claude Code içinde başlamadı.
 Claude Code has no record of that answer on this computer.	Claude Code bu bilgisayarda o yanıtın kaydını tutmuyor.
 That conversation has not begun at Codex yet.	O konuşma henüz Codex içinde başlamadı.
 Codex has no record of that turn.	Codex o turun kaydını tutmuyor.
 Pi has no record of that answer on this computer.	Pi bu bilgisayarda o yanıtın kaydını tutmuyor.
 That conversation could not be copied (%s).	O konuşma kopyalanamadı (%s).
-%s cannot fork a conversation.	%s bir konuşmayı fork’layamaz.
+%s cannot fork a conversation.	%s bir konuşmayı çatallayamaz.
 Side question	Yan soru
 Continued: %s	Sürdürülen: %s
 Continued from %s	Sürdürülen: %s
-Fork of %s	Fork: %s
-Fork of a conversation with %s	%s ile bir konuşmanın fork’u
+Fork of %s	Çatal: %s
+Fork of a conversation with %s	%s ile bir konuşmanın çatalı
 That conversation's folder is not in a Git repository.	O konuşmanın klasörü bir Git deposunda değil.
 That turn is not kept.	O tur tutulmuyor.
 That turn has no checkpoint of its files.	O turun dosyalarına ait bir kontrol noktası yok.
@@ -538,7 +538,7 @@ Answer what it asks first.	Önce sorduğunu yanıtlayın.
 There is no such message.	Böyle bir mesaj yok.
 Go back to the message that began that turn.	O turu başlatan mesaja geri dönün.
 That message did not go to the agent.	O mesaj ajana gitmedi.
-The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: %s	Bu turun sonu kaydedilemedi, bu yüzden değişiklikleri gösterilemez ve ondan bir fork dosyalarını alamaz: %s
+The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: %s	Bu turun sonu kaydedilemedi, bu yüzden değişiklikleri gösterilemez ve ondan çatallanan bir konuşma dosyalarını alamaz: %s
 There is no such chat.	Böyle bir sohbet yok.
 That chat is not kept on this computer.	O sohbet bu bilgisayarda tutulmuyor.
 That chat does not continue this one.	O sohbet bunu sürdürmüyor.
@@ -547,7 +547,7 @@ That conversation is not kept on this computer.	O konuşma bu bilgisayarda tutul
 That conversation could not be read (%s).	O konuşma okunamadı (%s).
 That conversation has no head.	O konuşmanın son noktası yok.
 There is no such answer in that conversation.	O konuşmada böyle bir yanıt yok.
-Fork from an answer of the agent.	Ajanın bir yanıtından fork’layın.
+Fork from an answer of the agent.	Ajanın bir yanıtından çatallayın.
 That answer is not whole yet: wait for the turn to end.	O yanıt henüz tamamlanmadı: turun bitmesini bekleyin.
 Its plan stopped this turn. The reset time it gave has passed: send a message to go on.	Planı bu turu durdurdu. Verdiği sıfırlanma zamanı geçti: devam etmek için bir mesaj gönderin.
 Only a conversation its plan stopped goes on at the reset.	Sıfırlanınca yalnızca planının durdurduğu bir konuşma devam eder.
@@ -904,7 +904,7 @@ Moonship's folder for temporary files, %1$s, could not be written (%2$s).	Moonsh
 Git's tree of the files held %1$s of the %2$s it should, so it was not kept.	Git dosya ağacında olması gereken %2$s dosyanın yalnızca %1$s tanesi vardı, bu yüzden tutulmadı.
 %1$s could not be read (%2$s).	%1$s okunamadı (%2$s).
 A folder for the files could not be made in %1$s (%2$s).	Dosyalar için %1$s içinde bir klasör oluşturulamadı (%2$s).
-Forked from a conversation with %1$s after this answer, into a workspace of its own on branch %2$s, with the files as they were then. What is said here does not go there.	%1$s ile bir konuşmadan, bu yanıttan sonra, %2$s dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle fork’landı. Burada söylenenler oraya gitmez.
+Forked from a conversation with %1$s after this answer, into a workspace of its own on branch %2$s, with the files as they were then. What is said here does not go there.	%1$s ile bir konuşmadan, bu yanıttan sonra, %2$s dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.
 %1$s did not start (%2$s).	%1$s başlamadı (%2$s).
 %1$s is not signed in on this computer. Sign in with %2$s in a Terminal, then send again.	%1$s bu bilgisayarda giriş yapmamış. Bir Terminal’de %2$s ile giriş yapın, sonra yeniden gönderin.
 %1$s did not start: %2$s	%1$s başlamadı: %2$s

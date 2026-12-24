@@ -795,7 +795,7 @@
 "About This Conversation" = "Bu Konuşma Hakkında";
 "Panels" = "Paneller";
 "Chats Show: %@…" = "Sohbetlerde Görünen: %@…";
-"Fork Conversation" = "Konuşmayı Fork’la";
+"Fork from the Last Answer" = "Son Yanıttan Çatalla";
 "Continue with Another Agent…" = "Başka Bir Ajanla Sürdür…";
 "Undo Going Back" = "Geri Dönüşü Geri Al";
 
@@ -830,7 +830,7 @@
 
 /* 0.29: chat */
 "Compacting the conversation" = "Konuşma özetleniyor";
-"Fork from Here" = "Buradan Fork’la";
+"Fork from Here" = "Buradan Çatalla";
 "Edit from Here" = "Buradan Düzenle";
 "1 step" = "1 adım";
 "%lld steps" = "%lld adım";
@@ -1984,7 +1984,7 @@
 "New Group…" = "Yeni Grup…";
 "New Group" = "Yeni Grup";
 "What is pinned stands above every group: unpin it first" = "Sabitlenen, bütün grupların üstünde durur: önce sabitlemeyi kaldırın";
-"Rename Group…" = "Yeniden Adlandır…";
+"Rename Group…" = "Grubu Yeniden Adlandır…";
 "Rename Group" = "Grubu Yeniden Adlandır";
 "Colour" = "Renk";
 "Colour: %@" = "Renk: %@";

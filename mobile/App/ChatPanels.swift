@@ -289,7 +289,7 @@ struct ChatMenuItems: View {
         .accessibilityIdentifier("chat-menu-shows")
         if feed.lastWholeTurn != nil, !feed.isSide {
             if feed.state?.can.contains("fork") == true {
-                Button("Fork Conversation", systemImage: "arrow.triangle.branch") {
+                Button("Fork from the Last Answer", systemImage: "arrow.triangle.branch") {
                     if let at = feed.lastWholeTurn,
                         let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: nil)
                     {
