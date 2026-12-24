@@ -9,6 +9,7 @@ type Ptr = *mut c_void;
 unsafe extern "C" {
     fn dlopen(name: *const c_char, flags: i32) -> Ptr;
     fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+    fn malloc_trim(pad: usize) -> i32;
     fn _exit(code: i32) -> !;
 }
 

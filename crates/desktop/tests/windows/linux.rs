@@ -28,6 +28,7 @@ pub const SHOWN: &[(&str, fn())] = &[
     ("each_window_shows_its_own_picture", each_window_shows_its_own_picture),
     ("a_window_put_away_is_there_again_as_it_was", a_window_put_away_is_there_again_as_it_was),
     ("a_window_shown_behind_another_leaves_it_the_keys", a_window_shown_behind_another_leaves_it_the_keys),
+    ("a_window_that_closed_gives_its_memory_back", a_window_that_closed_gives_its_memory_back),
     ("a_window_goes_on_while_a_menu_of_another_is_open", a_window_goes_on_while_a_menu_of_another_is_open),
     ("a_folder_is_for_the_window_that_asked", a_folder_is_for_the_window_that_asked),
     ("a_paste_is_for_the_window_that_asked", a_paste_is_for_the_window_that_asked),
@@ -723,6 +724,34 @@ fn a_window_shown_behind_another_leaves_it_the_keys() {
     // Later it gets them as any other.
     other.view().bring_forward();
     assert!(until(|| active("other") && !active("one")));
+}
+
+/// The memory of this process that is nobody else's, in megabytes.
+fn memory() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let own = status.lines().find_map(|line| line.strip_prefix("RssAnon:")).unwrap();
+    own.trim().trim_end_matches(" kB").parse::<usize>().unwrap() / 1024
+}
+
+fn a_window_that_closed_gives_its_memory_back() {
+    let heard = Heard::default();
+    let _one = show("one", &heard, RED);
+    let large = || {
+        let window = show("other", &heard, BLUE);
+        window.view().set_size(1600., 1200.);
+        assert!(until(|| shows("other") == Some(BLUE)));
+        turn(Duration::from_millis(200));
+        window
+    };
+    // The C library keeps blocks as large as it has seen freed before: what
+    // it keeps of this one the next would find there, and leave again.
+    drop(large());
+    turn(Duration::from_millis(200));
+    let alone = memory();
+    let other = large();
+    let both = memory();
+    drop(other);
+    assert!(until(|| memory() < alone.midpoint(both)), "{alone} MB with one window, {both} with two, {} after", memory());
 }
 
 /// Whether the window has a menu open.

@@ -714,7 +714,18 @@ extern "C" fn destroy(s: Ptr) -> i32 {
         input::uninstall(&s);
         menus::uninstall(&s);
         gtk_window_destroy(s.native);
+        g_idle_add_full(300, give_back, ptr::null_mut(), ptr::null_mut());
     }
+    0
+}
+
+/// Gives back to the system what a window that closed had in memory, once
+/// there is nothing else to do. The C library keeps what is freed, and where
+/// the processor draws for GTK, a window's pictures are in there as well:
+/// some fifty megabytes for one of 1000 by 700 points at twice the pixels.
+extern "C" fn give_back(_: Ptr) -> i32 {
+    // SAFETY: it takes a number, and touches nothing that is in use.
+    unsafe { super::malloc_trim(0) };
     0
 }
 
