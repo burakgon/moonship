@@ -251,8 +251,8 @@ import Testing
         )
         // One the table does not know stays as it came beside those it does.
         #expect(
-            words.sentences("Went back to before your message. 2 files could not be taken back and stay as they were: a.rs, b.rs.")
-                == "Mesajınızın öncesine dönüldü. 2 files could not be taken back and stay as they were: a.rs, b.rs.")
+            words.sentences("Went back to before your message. Two of them had never been kept at all.")
+                == "Mesajınızın öncesine dönüldü. Two of them had never been kept at all.")
         // A key of more than one sentence is taken whole, and one sentence as the table says it.
         #expect(words.sentences("Codex was not started. Its folder is not trusted.") == "Codex başlatılmadı. Klasörüne güvenilmiyor.")
         #expect(words.sentences("Claude Code reached its 5-hour limit") == "Claude Code 5 saatlik sınırına ulaştı")

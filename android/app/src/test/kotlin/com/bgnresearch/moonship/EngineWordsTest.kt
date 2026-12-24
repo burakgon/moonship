@@ -54,6 +54,14 @@ class EngineWordsTest {
 
     /** The form of rows of two places (road-0290's TURKISH-REVIEW.md): the Turkish may turn the places round, and a row
      * that does not hold each place once is not read. */
+    /** The computer's source beside the two phones' tables, read by the check itself: a sentence a phone would say in
+     * English is named here with the place it is said at, and a row only one phone has. */
+    @Test fun everySentenceOfTheComputerHasItsTurkish() {
+        val check = ProcessBuilder("python3", "-I", "../../tools/phone-words.py").redirectErrorStream(true).start()
+        val said = check.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(said, 0, check.waitFor())
+    }
+
     @Test fun aRowOfTwoPlacesTakesEachInItsOrder() {
         assertEquals("Git dosya ağacında olması gereken 12 dosyanın yalnızca 9 tanesi vardı, bu yüzden tutulmadı.",
             words.say("Git's tree of the files held 9 of the 12 it should, so it was not kept."))
@@ -91,7 +99,7 @@ class EngineWordsTest {
         assertEquals("Oluşturan: Terminal 3 içindeki Codex", words.say("Made by Codex in Terminal 3"))
         assertEquals("Oluşturan: Bir Terminal’deki bir program", words.say("Made by a program in a Terminal"))
         // A sentence that names an agent in a Terminal is not taken for a maker.
-        for (sentence in listOf("Codex in Terminal 3 is working. It is sent once it can take it.", "Stopped by Claude Code in Terminal 3.",
+        for (sentence in listOf("Codex in Terminal 3 is resting. It goes on by itself.", "Stopped by Claude Code in Terminal 3.",
             "Codex in Terminal 3")) {
             assertEquals(sentence, sentence, words.say(sentence))
         }
@@ -189,8 +197,8 @@ class EngineWordsTest {
                 "3 files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: a.mov, b.mov, c.mov. " +
                 "2 repositories inside this one were not kept and stay as they are: lib/x/, lib/y/."))
         // One the table does not know stays as it came beside those it does.
-        assertEquals("Mesajınızın öncesine dönüldü. 2 files could not be taken back and stay as they were: a.rs, b.rs.",
-            words.sentences("Went back to before your message. 2 files could not be taken back and stay as they were: a.rs, b.rs."))
+        assertEquals("Mesajınızın öncesine dönüldü. Two of them had never been kept at all.",
+            words.sentences("Went back to before your message. Two of them had never been kept at all."))
         // A key of more than one sentence is taken whole, and one sentence as the table says it.
         assertEquals(words.say("Codex was not started. Its folder is not trusted."), words.sentences("Codex was not started. Its folder is not trusted."))
         assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))

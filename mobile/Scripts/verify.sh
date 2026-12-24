@@ -20,6 +20,7 @@ verify_product() {
 }
 verify_product "$app" "$bundle"
 codesign --verify --deep --strict "$app"
+python3 -I tools/phone-words.py
 python3 -I mobile/Scripts/translations.py "$app"
 python3 -I mobile/Scripts/notices.py --check --checkouts target/packages/checkouts
 cmp mobile/App/Acknowledgements.txt "$app/Acknowledgements.txt"

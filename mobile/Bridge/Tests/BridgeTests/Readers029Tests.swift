@@ -569,7 +569,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(words.local("Made by Codex in Terminal 3") == "Oluşturan: Terminal 3 içindeki Codex")
         #expect(words.local("Made by a program in a Terminal") == "Oluşturan: Bir Terminal’deki bir program")
         // A sentence that names an agent in a Terminal is no maker.
-        for sentence in ["Codex in Terminal 3 is working. It is sent once it can take it.", "Stopped by Claude Code in Terminal 3.", "Codex in Terminal 3"] {
+        for sentence in ["Codex in Terminal 3 is resting. It goes on by itself.", "Stopped by Claude Code in Terminal 3.", "Codex in Terminal 3"] {
             #expect(words.sentences(sentence) == sentence)
         }
         #expect(words.local("It is being installed in Terminal 3.") == "Terminal 3 içinde kuruluyor.")
