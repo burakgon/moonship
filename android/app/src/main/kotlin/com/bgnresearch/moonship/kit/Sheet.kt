@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -26,8 +25,8 @@ internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable Colu
             verticalArrangement = Arrangement.spacedBy(13.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 20.sp,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // To its last word: it says what is asked, and the page scrolls.
+                Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
                 Tool(G.X, t(R.string.close), onClick = dismiss)
             }
             content()

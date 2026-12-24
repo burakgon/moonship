@@ -1181,6 +1181,17 @@ internal class KitTest {
 
     @Test fun aNameIsAskedForWithTheKeyboard() = comesWithTheKeyboardEachTime { NameAlert("Rename Tab", "Bench", "Claude Code", {}, it) }
 
+    /** It says what is asked: at a large text it takes the lines it needs. */
+    @Test fun aSheetsHeadingIsThereToItsLastWord() {
+        val heading = "Save to the Computer in the Room Beside the Kitchen, Where Everything of This Project Has Been Kept Since Last Spring?"
+        draw { Sheet(heading, {}) { Text("draw.rs") } }
+        settle()
+        val laid = mutableListOf<TextLayoutResult>()
+        assertEquals(true, ui.onNodeWithText(heading).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid))
+        assertTrue("${laid.single().lineCount} lines", laid.single().lineCount > 2 && !laid.single().hasVisualOverflow)
+        ui.onNodeWithText("draw.rs").assertIsDisplayed()
+    }
+
     @Test fun aSheetThatOpensWithItsFieldComesWithTheKeyboard() = comesWithTheKeyboardEachTime { close ->
         Sheet("Go to Folder", close) {
             var folder by remember { mutableStateOf("/work") }

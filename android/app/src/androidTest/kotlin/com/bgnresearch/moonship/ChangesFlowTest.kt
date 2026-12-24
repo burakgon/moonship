@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
@@ -204,6 +205,8 @@ internal class ChangesFlowTest : Tour() {
         main { page.editor!!.draft.run { select(TextRange(0, body.length)); replace(mine) } }
         tap("project-save")
         wait("project-confirm-save")
+        shot("conflict-save-asked", 500)
+        node("project-confirm-save").performScrollTo()
         tap("project-confirm-save")
         waitFor("it is saved", 20_000) { !page.busy && page.editor?.dirty == false }
         back()
