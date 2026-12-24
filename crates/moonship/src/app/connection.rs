@@ -80,6 +80,9 @@ struct Inner {
     versions: Mutex<HashMap<String, Versioned>>,
     /// The windows that hear its Sidebar.
     lines: Mutex<Vec<Hearing>>,
+    /// How many ever did: none has the number of one that ended, whose
+    /// thread may still be on its way to the computer.
+    begun: AtomicU64,
     /// Since when its Sidebar has been lost, after it was heard once.
     lost: Mutex<Option<Instant>>,
 }
@@ -273,9 +276,8 @@ impl Connection {
     }
     /// Another window hears its Sidebar from now on: `waker` is that one's.
     pub fn line(&self, waker: &Waker) -> Line {
-        let mut lines = self.lines();
-        let number = lines.last().map_or(1, |last| last.line + 1);
-        lines.push(Hearing { line: number, waker: waker.clone(), reader: None, heard: false });
+        let number = self.0.begun.fetch_add(1, Ordering::AcqRel);
+        self.lines().push(Hearing { line: number, waker: waker.clone(), reader: None, heard: false });
         Line { route: self.clone(), number, waker: waker.clone() }
     }
     fn lines(&self) -> MutexGuard<'_, Vec<Hearing>> {
@@ -746,5 +748,20 @@ mod tests {
         assert!(!route.stale());
         first.follow(false);
         assert!(!route.stale());
+    }
+
+    /// What still runs for a line that ended, as its thread on the way to
+    /// the computer, does not take the next one for it.
+    #[test]
+    fn a_line_that_ended_is_not_the_next_one() {
+        let route = Connection::new(None, false);
+        let (_first, second) = (route.line(&Waker::default()), route.line(&Waker::default()));
+        second.end();
+        let third = route.line(&Waker::default());
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        assert!(third.track(&ours));
+        assert!(!second.track(&UnixStream::pair().unwrap().0), "it goes on as the next one");
+        third.end();
+        assert_eq!((&theirs).read(&mut [0]).unwrap(), 0, "it hears on");
     }
 }
