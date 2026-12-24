@@ -1564,7 +1564,7 @@ impl Handler for Viewer {
         }
         let covered = self.starting.writing() || self.tool_in_front() || self.middle_open() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
-            let behind = bar.peeking() || bar.panel_over().is_some();
+            let behind = bar.over_card();
             bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());
         }
         // The find bar is the Pane's keys go to: it closes as they go to

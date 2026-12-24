@@ -218,10 +218,8 @@ impl Viewer {
             self.tend_port_line(view);
         }
         let Event::Mouse(m) = event else { return false };
-        // Nor is it reached where the list or the panel of a narrow window
-        // lies over the Terminals.
-        let covered = self.bar.as_ref().is_some_and(|bar| bar.peeking() || bar.panel_over().is_some());
-        if self.pressed.is_some() || self.held.is_some() || covered {
+        // Nor is it reached where the list or the panel lies over it.
+        if self.pressed.is_some() || self.held.is_some() || self.bar.as_ref().is_some_and(Bar::over_card) {
             return false;
         }
         if self.port_line_input(view, m) {

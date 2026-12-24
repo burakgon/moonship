@@ -891,6 +891,11 @@ impl Bar {
         self.peeking
     }
 
+    /// Whether the list or the panel of a narrow window lies over the card.
+    pub fn over_card(&self) -> bool {
+        self.peeking || self.panel_over().is_some()
+    }
+
     /// How many Agents wait for the user, the one in front left out.
     pub fn waiting(&self) -> usize {
         self.sidebar.unseen.iter().filter(|&&id| self.looked != Some(id)).count()

@@ -376,10 +376,8 @@ impl Viewer {
     /// and a right click has the Terminal's menu.
     pub(super) fn sleeping_input(&mut self, view: View, event: &Event) -> bool {
         let Event::Mouse(m) = event else { return false };
-        // Nor is it reached where the list or the panel of a narrow window
-        // lies over the Terminals.
-        let covered = self.bar.as_ref().is_some_and(|bar| bar.peeking() || bar.panel_over().is_some());
-        if self.pressed.is_some() || self.held.is_some() || m.second() || covered {
+        // Nor is it reached where the list or the panel lies over it.
+        if self.pressed.is_some() || self.held.is_some() || m.second() || self.bar.as_ref().is_some_and(Bar::over_card) {
             return false;
         }
         let held = self.sleeping_size().hold();

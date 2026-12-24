@@ -496,7 +496,7 @@ impl Viewer {
             && key.kind == Some(KeyKind::Down)
             && key.code == ESCAPE
             && !key.composing
-            && self.bar.as_ref().is_some_and(|bar| bar.peeking() || bar.panel_over().is_some())
+            && self.bar.as_ref().is_some_and(Bar::over_card)
         {
             return self.let_go(view);
         }
