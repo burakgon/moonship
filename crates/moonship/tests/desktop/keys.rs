@@ -249,6 +249,11 @@ fn what_the_menus_say_stays_as_a_command_gets_other_keys() {
         let splits = app.ask("menus").contains("item Move to Right Split\t");
         (app.ask("menu-checked word-wrap"), app.ask("menu-title toggle-sidebar"), splits)
     };
+    // The menus hear of the file as it is drawn, not as it is read.
+    until(|| {
+        let (ticked, _, splits) = says("t\t100000");
+        ticked.trim() == "ok true" && splits
+    });
     let said = says("t\t100000");
     assert_eq!((said.0.trim(), said.1.trim(), said.2), ("ok true", "ok Show Sidebar", true));
     std::fs::write(host.0.join("config/settings"), "keybind = super+shift+j=new_tab\n").unwrap();
