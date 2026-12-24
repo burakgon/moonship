@@ -522,6 +522,7 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(under));
+        self.menu_in_lines();
     }
 
     pub(super) fn server_menu(&mut self, view: View, route: &Connection, server: crate::bridge::preview::Server, row: Rect) {

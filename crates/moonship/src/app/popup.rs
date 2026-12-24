@@ -188,23 +188,27 @@ fn px(n: f64, scale_: f64) -> i32 {
 }
 
 /// The widest a row's sentence stands on one line in a menu whose
-/// sentences go on to a second line.
+/// sentences go on to a second line, and the most lines it takes there.
 const LINE_MOST: f64 = 320.;
+const LINES_MOST: usize = 4;
 
 /// What a row's second line is written in: a command as commands are.
 fn under_style(row: &Row) -> Style {
     if row.code { Style::Code } else { Style::Message }
 }
 
-/// A row's sentence in lines no wider than `room`: two at most, the second
-/// cut where it is longer still.
+/// A row's sentence in lines no wider than `room`, as many as it needs: the
+/// last is cut where it is longer still.
 fn wrapped(row: &Row, room: i32, scale_: f64) -> Vec<String> {
-    let line = &row.line;
     let fits = |words: &str| (under_style(row).wide(words) * scale_).ceil() as i32 <= room;
-    match line.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&line[..at])).filter(|_| !fits(line)) {
-        Some(at) => vec![line[..at].to_owned(), line[at + 1..].to_owned()],
-        None => vec![line.clone()],
+    let (mut lines, mut rest) = (Vec::new(), row.line.as_str());
+    while lines.len() + 1 < LINES_MOST && !fits(rest) {
+        let Some(at) = rest.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&rest[..at])) else { break };
+        lines.push(rest[..at].to_owned());
+        rest = &rest[at + 1..];
     }
+    lines.push(rest.to_owned());
+    lines
 }
 
 /// Where a row's sentence stands in a menu `width` wide.
@@ -786,7 +790,7 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     p.text(Rect { x, width: (end - x).max(0), ..top }, &row.title, Style::Quiet, Align::Start, ink);
     if two {
         let under = Rect { x, y: top.y + top.height, width: r.x + r.width - p.px(PAD_X) - x, height: p.px(16.) };
-        // A row the menu gave room for two lines holds its sentence on two.
+        // A row the menu gave room for more lines holds its sentence on them.
         let lines = if r.height >= p.px(7. + 17. + 7. + 32.) { wrapped(row, under.width, p.scale) } else { vec![row.line.clone()] };
         for (i, words) in lines.iter().enumerate() {
             p.text(Rect { y: under.y + p.px(16.) * i as i32, ..under }, words, under_style(row), Align::Start, if row.off { c.tertiary } else { c.secondary });
@@ -908,6 +912,33 @@ mod tests {
             let drawn = words(&menu);
             assert!(two.iter().all(|line| drawn.contains(line)) && !drawn.iter().any(|text| text == long), "{drawn:?}");
             assert!(words(&Popup::new(lines.clone(), Anchor::Under(select))).iter().any(|text| text == long));
+        }
+    }
+
+    /// What an agent may do in a chat is said by the agent itself, and one
+    /// says it in more words than two lines hold.
+    #[test]
+    fn a_long_sentence_of_a_chats_menu_stands_whole() {
+        let long = "Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network";
+        let lines = vec![Line::Row(Row { title: "Accept Edits".into(), line: long.into(), what: Some(What::Command(1)), ..Row::default() }), row("Full Access")];
+        for scale_ in [1., 2.] {
+            let mut menu = Popup::new(lines.clone(), Anchor::At(0, 0));
+            menu.two_lines = true;
+            for width in [1736., 360.] {
+                let size = ((width * scale_) as usize, (700. * scale_) as usize);
+                let layout = menu.lay_out(size, scale_);
+                let mut marks = vec![];
+                menu.draw(size, scale_, &Theme::named("dark").unwrap(), &mut marks);
+                let drawn: Vec<String> = marks.iter().filter_map(|mark| if let Mark::Label { text, .. } = mark { Some(text.to_string()) } else { None }).collect();
+                let from = drawn.iter().position(|text| long.starts_with(text.as_str())).unwrap();
+                let to = drawn.iter().position(|text| text == "Full Access").unwrap();
+                assert_eq!(drawn[from..to].join(" "), long, "{width}");
+                assert!(to - from > 2, "{width}: {drawn:?}");
+                let room = line_room(layout.rect.width, layout.lead, scale_);
+                assert!(drawn[from..to].iter().all(|line| (Style::Message.wide(line) * scale_).ceil() as i32 <= room), "{width}: {drawn:?}");
+                // The next row begins under its last line.
+                assert_eq!(layout.lines[0].height, px(7. + 17. + 7. + 16. * (to - from) as f64, scale_));
+            }
         }
     }
 

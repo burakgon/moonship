@@ -60,6 +60,7 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, under);
+        self.menu_in_lines();
     }
 
     /// A long paste of a field, read as the system opens a text file.
