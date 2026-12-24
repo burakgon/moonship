@@ -1,7 +1,7 @@
 <resources>
     <string name="pair_add_alternate">%1$s adresini alternatif olarak ekle</string>
     <string name="pair_saved_as">Bu bilgisayar %1$s olarak kayıtlı. Giriş bilgileri ve güvenilen anahtarları korunur.</string>
-    <string name="pair_saved_key">İlk adrese ulaşılamazsa bu adresi yalnızca kayıtlı sunucu anahtarıyla dene.</string>
+    <string name="pair_saved_key">İlk adrese ulaşılamazsa bu adresi yalnızca kayıtlı sunucu anahtarıyla deneyin.</string>
     <string name="pair_saved_mismatch">%1$s için kayıtlı SSH kimliği farklı. Değişiklik yapmadan önce sunucu anahtarını bilgisayarda doğrulayın.</string>
     <string name="pair_saved_changed">Kayıtlı bilgisayar değişti. Adresleri tekrar kontrol edin.</string>
     <string name="pair_open_known">Bilgisayarı Aç</string>

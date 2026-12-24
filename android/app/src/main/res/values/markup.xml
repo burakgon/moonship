@@ -13,7 +13,7 @@
     <string name="markup_green">Green</string>
     <string name="markup_blue">Blue</string>
     <string name="markup_white">White</string>
-    <string name="markup_color">Color</string>
+    <string name="markup_color">Colour</string>
     <string name="markup_hidden">Covered pixels are replaced with solid black. Check every edge before sharing.</string>
     <string name="markup_check">Check the covered area</string>
     <string name="markup_interrupted">The gesture was interrupted. The black cover has been kept. Check the area again before sharing.</string>

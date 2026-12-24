@@ -21,7 +21,7 @@
     <string name="home_scan">Kodu Tara…</string>
     <string name="home_review">Yeni Terminalleri İncele…</string>
     <string name="home_anew">Moonship orada yeniden başlatıldı. Bu telefonun bildiği Terminaller artık yok.</string>
-    <string name="home_continue">Devam Et</string>
+    <string name="home_continue">Sürdür</string>
     <!-- Rows -->
     <string name="home_shells">Kabuklar</string>
     <string name="home_done">Bitenler</string>

@@ -10,7 +10,7 @@
     <string name="group_new_ask">Yeni Grup…</string>
     <string name="group_new">Yeni Grup</string>
     <string name="group_pinned">Sabitlenen, bütün grupların üstünde durur: önce sabitlemeyi kaldırın</string>
-    <string name="group_rename_ask">Yeniden Adlandır…</string>
+    <string name="group_rename_ask">Grubu Yeniden Adlandır…</string>
     <string name="group_rename">Grubu Yeniden Adlandır</string>
     <string name="group_colour">Renk</string>
     <string name="group_colour_to">Renk: %1$s</string>

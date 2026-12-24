@@ -22,7 +22,7 @@
     <string name="manage_computers">Bilgisayarları Yönet</string>
     <string name="hostname">Makine adı veya IP adresi</string>
     <string name="username">Kullanıcı adı</string>
-    <string name="port">Bağlantı noktası</string>
+    <string name="port">Port</string>
     <string name="server_name">Bilgisayar adı (isteğe bağlı)</string>
     <string name="session_name">Oturum adı</string>
     <string name="address_alt">Alternatif Adres</string>
@@ -60,7 +60,7 @@
     <string name="route_direct">Yalnızca Direct</string>
     <string name="route_ssh">Yalnızca SSH</string>
     <string name="route_basic">Vekil Sunucu Yok</string>
-    <string name="route_jump">Atlama Sunucusu</string>
+    <string name="route_jump">Ara Sunucu</string>
     <string name="route_jump_hint">SSH girişi kayıtlı bir bilgisayarı kullanın.</string>
     <string name="route_proxy_user">Vekil kullanıcı adı (isteğe bağlı)</string>
     <string name="route_proxy_password">Vekil parolası</string>

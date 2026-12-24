@@ -1,6 +1,6 @@
 <resources>
     <string name="bar_title">Tuş Çubuğu</string>
-    <string name="bar_hint">Tuşları ve sıralarını seç.</string>
+    <string name="bar_hint">Tuşları ve sıralarını seçin.</string>
     <string name="bar_side_left">Sol Taraf</string>
     <string name="bar_side_right">Sağ Taraf</string>
     <string name="bar_split">Katlanır ekranlarda iki tarafı birbirinden bağımsız kaydırabilirsiniz. Diğer ekranlarda tuşlar birlikte kayar.</string>
@@ -13,29 +13,29 @@
     <string name="bar_selected">Bu tarafta</string>
     <string name="bar_other">Diğer tarafta</string>
     <string name="bar_hidden">Gizli</string>
-    <string name="bar_essentials">Temel tuşlar</string>
+    <string name="bar_essentials">Temel Tuşlar</string>
     <string name="bar_navigation">Gezinme</string>
-    <string name="bar_control">Kontrol</string>
+    <string name="bar_control">Control</string>
     <string name="bar_characters">Karakterler</string>
     <string name="bar_functions">İşlev tuşları</string>
     <string name="bar_tools">Araçlar</string>
     <string name="bar_reset">Tuş Düzenini Sıfırla</string>
     <string name="bar_reset_body">İki taraftaki tuşlar ilk düzene dönsün mü?</string>
-    <string name="bar_shift">Üst Karakter</string>
+    <string name="bar_shift">Shift</string>
     <string name="bar_alt">Alt</string>
     <string name="bar_super">Süper</string>
-    <string name="bar_insert">Ekle</string>
+    <string name="bar_insert">Insert</string>
     <string name="bar_delete">İleri Sil</string>
-    <string name="bar_home">Satır Başı</string>
-    <string name="bar_end">Satır Sonu</string>
+    <string name="bar_home">Baş</string>
+    <string name="bar_end">Son</string>
     <string name="bar_space">Boşluk</string>
-    <string name="bar_control_letter">Kontrol %1$s</string>
+    <string name="bar_control_letter">Control %1$s</string>
     <string name="bar_locked">Kilitli</string>
     <string name="bar_enabled">Açık</string>
     <string name="bar_disabled">Kapalı</string>
     <string name="bar_lock">Değiştirici tuşu kilitle</string>
     <string name="bar_lock_hint">Değiştirici tuşu kilitlemek için iki kez dokunun. Kapatmak için yeniden dokunun.</string>
-    <string name="arrow_keys">Ok Tuşları</string>
-    <string name="arrow_keys_open">Ayrı ok tuşlarını göster</string>
+    <string name="arrow_keys">Yön Tuşları</string>
+    <string name="arrow_keys_open">Ayrı yön tuşlarını göster</string>
     <string name="arrow_keys_close">Tuş çubuğunu göster</string>
 </resources>

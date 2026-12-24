@@ -3,8 +3,8 @@
     <string name="direct_paired">Bu bilgisayarla eşleştirildi</string>
     <string name="direct_expired">Eşleşmenin süresi doldu</string>
     <string name="direct_expires">Son geçerlilik · %1$s</string>
-    <string name="direct_only_note">Yalnızca Direct ile bağlan. SSH bağlantı noktası yönlendirmesini kapalı tut.</string>
-    <string name="direct_ssh_note">Terminallerde SSH kullan ve bu Direct eşleşmesini koru.</string>
+    <string name="direct_only_note">Yalnızca Direct ile bağlanın. SSH bağlantı noktası yönlendirmesi kapalı kalır.</string>
+    <string name="direct_ssh_note">Terminallerde SSH kullanın ve bu Direct eşleşmesini koruyun.</string>
     <string name="direct_address">Direct adresi (isteğe bağlı)</string>
     <string name="direct_address_error">Bağlantı noktası veya URL ön eki olmadan bir bilgisayar adı ya da IP adresi girin.</string>
     <string name="direct_address_note">Kayıtlı adresleri kullanmak için boş bırakın veya Direct için bir yerel ağ, VPN ya da Tailscale adresi girin.</string>

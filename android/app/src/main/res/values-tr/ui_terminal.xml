@@ -16,7 +16,7 @@
     </plurals>
     <string name="line_unsent">Girdi gönderilmedi</string>
     <string name="line_uncertain">Son satırı kontrol edin</string>
-    <string name="line_uncertain_spoken">İletilmiş olabilir. Terminali kontrol edin.</string>
+    <string name="line_uncertain_spoken">İletilmiş olabilir. Terminal’i kontrol edin.</string>
     <string name="line_keep_typing">Yazmayı Sürdür</string>
     <string name="line_updating">Terminal güncelleniyor</string>
     <string name="line_stale">Terminal güncellenmiyor</string>

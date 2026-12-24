@@ -3,7 +3,7 @@
     <string name="agent_failed">Başarısız</string>
     <string name="agent_stopped">Durduruldu</string>
     <string name="agent_queued">Sırada</string>
-    <string name="agent_clarified">Açıklandı</string>
+    <string name="agent_clarified">Açıklığa kavuştu</string>
     <string name="agent_stopping">Durduruluyor…</string>
     <string name="agent_closed">Bu terminal kapandı. Yazışmayı okumaya devam edebilirsiniz.</string>
     <string name="agent_changed">Yazışma değişti. Devam etmeden önce gözden geçirin.</string>

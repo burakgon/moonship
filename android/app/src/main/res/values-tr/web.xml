@@ -9,7 +9,7 @@
     <string name="web_ended">Önizleme sona erdi. Devam etmek için yeni bir bağlantı açın.</string>
     <string name="web_not_listed">Direct ile önizleme için geliştirme sunucusu listede olmalı. Sunucular’ı yenileyin veya SSH kullanın.</string>
     <string name="web_full">Yer açmak için bir sekmeyi veya port yönlendirmesini kapatın.</string>
-    <string name="web_address">Adres veya port</string>
+    <string name="web_address">Adres ya da port</string>
     <string name="web_terminal_links">Bu terminaldeki bağlantılar</string>
     <string name="web_recent">Son açılanlar</string>
     <string name="web_forward">İleri</string>
@@ -24,7 +24,7 @@
     <string name="web_preview">Önizlemeyi aç</string>
     <string name="web_review">Hedefi inceleyin</string>
     <string name="web_tunnel">Moonship bu bilgisayarda seçtiğiniz porta bağlanır. Bağlantıyı sonlandırmak için sekmeyi kapatın.</string>
-    <string name="web_tunnel_private">Geçici bir Direct bağlantısı açılır. Terminalin bağlantısı kesik kalır. Önizlemeden çıktığınızda bağlantı kapanır.</string>
+    <string name="web_tunnel_private">Geçici bir Direct bağlantısı açılır. Terminal’in bağlantısı kesik kalır. Önizlemeden çıktığınızda bağlantı kapanır.</string>
     <string name="web_wait">Aynı bilgisayara yeniden bağlanılması bekleniyor…</string>
     <string name="web_exposed">Yerel port açıkken bu Android cihazındaki diğer uygulamalar da kullanabilir. Yalnızca güvendiğiniz servisleri yönlendirin.</string>
     <string name="web_apps">Geliştirme sunucuları</string>
@@ -32,5 +32,5 @@
     <string name="web_drag">Tarayıcı denetimlerini taşı</string>
     <string name="web_share">Paylaş</string>
     <string name="web_markup">İşaretle ve Gönder…</string>
-    <string name="web_address_or_port">Adres veya port</string>
+    <string name="web_address_or_port">Adres ya da port</string>
 </resources>

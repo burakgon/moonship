@@ -13,7 +13,7 @@
     <string name="file_search">Bu Klasörde Ara</string>
     <string name="file_hidden">Gizli Öğeleri Göster</string>
     <string name="file_copy">Yolu Kopyala</string>
-    <string name="file_insert">Yolu Terminale Ekle</string>
+    <string name="file_insert">Yolu Terminal’e Ekle</string>
     <string name="file_link">Sembolik bağlantı</string>
     <string name="file_preview">Önizle ve Paylaş</string>
     <string name="file_no_preview">Önizleme yok. Başka bir uygulamada açın veya cihazınıza bir kopya kaydedin.</string>

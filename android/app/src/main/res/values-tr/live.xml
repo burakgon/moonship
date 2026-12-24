@@ -4,7 +4,7 @@
     <string name="live_fit">Ekrana Sığdır</string>
     <string name="live_fill">Ekranı Doldur</string>
     <string name="live_quality">Görüntü Kalitesi</string>
-    <string name="live_adaptive">Uyarlanabilir</string>
+    <string name="live_adaptive">Uyarlanır</string>
     <string name="live_sharp">Yüksek Ayrıntı</string>
     <string name="live_low_data">Az Veri</string>
     <string name="live_quality_note">Kalite değişince yayın yalnızca görüntüleme modunda yeniden başlar. Görüntü geldikten sonra denetimi yeniden alabilirsiniz.</string>
@@ -23,12 +23,12 @@
     <string name="live_control_stopped">Denetim durdu. Şimdi yalnızca görüntülüyorsunuz.</string>
     <string name="live_control_window">Denetim durdu. Pencerenin Mac’te görünür ve önde olduğundan emin olun.</string>
     <string name="live_control_lost">Giriş onaylanmadı. Tekrarlamadan önce pencereyi kontrol edin.</string>
-    <string name="live_pad">İzleme dörtgeni</string>
+    <string name="live_pad">İzleme Dörtgeni</string>
     <string name="live_enable_pad">İzleme Dörtgenini Göster</string>
     <string name="live_touch">Doğrudan Dokun</string>
-    <string name="live_pointer_center">İmleci Ortala</string>
+    <string name="live_pointer_center">İşaretçiyi Ortala</string>
     <string name="live_click">Tıkla</string>
-    <string name="live_alternate">Sağ Tıkla</string>
+    <string name="live_alternate">Sağ Tık</string>
     <string name="live_drag">Sürüklemeye Geç</string>
     <string name="live_scroll">Kaydırmaya Geç</string>
     <string name="live_pad_note">Tek parmakla hareket edin. İki parmakla kaydırın. Sürüklemek için basılı tutup hareket ettirin.</string>
@@ -38,7 +38,7 @@
     <string name="live_hide_keyboard">Klavyeyi Gizle</string>
     <string name="live_keys">Mac Tuşları</string>
     <string name="live_send">Metni Gönder</string>
-    <string name="live_paste">Mac’te yapıştır</string>
+    <string name="live_paste">Mac’te Yapıştır</string>
     <string name="live_space">Boşluk</string>
     <string name="live_select_all">Tümünü Seç</string>
     <string name="live_left">Sol</string>

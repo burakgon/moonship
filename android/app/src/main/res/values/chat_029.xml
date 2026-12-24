@@ -90,7 +90,7 @@
     <string name="rewind_files">Take the Files Back Too</string>
     <string name="takeback_more">Go On from Here</string>
     <string name="fork_here">Fork from Here</string>
-    <string name="fork_conversation">Fork Conversation</string>
+    <string name="fork_conversation">Fork from the Last Answer</string>
     <string name="continue_with">Continue with Another Agent…</string>
     <string name="continue_title">Continue with…</string>
     <string name="continue_none">No agent here has a chat.</string>

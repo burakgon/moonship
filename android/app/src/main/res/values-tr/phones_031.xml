@@ -56,7 +56,7 @@
     <string name="pull_changed_since">Gördüğünüzden beri değişti</string>
     <string name="pull_review">İncele</string>
     <string name="pull_review_approve">Onayla</string>
-    <string name="pull_review_comment">Yorum</string>
+    <string name="pull_review_comment">Yorum Yap</string>
     <string name="pull_review_changes">Değişiklik İste</string>
     <string name="pull_request_review">İnceleme İste</string>
     <string name="pull_ready">İncelemeye Hazır</string>
@@ -80,7 +80,7 @@
     <string name="pull_line_now">Şimdi Yorum Yap</string>
     <string name="pull_line_n">satır %1$d</string>
     <string name="pull_reply_hint">Yanıt…</string>
-    <string name="pull_reply">Cevapla</string>
+    <string name="pull_reply">Yanıtla</string>
     <!-- The task form in the drawn order (0.31). -->
     <string name="pair_another_way">Başka Yolla Bağlan (SSH)…</string>
     <string name="more_version_current">Moonship %1$s · güncel</string>

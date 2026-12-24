@@ -10,7 +10,7 @@
     <!-- Typed to an agent that has none of it. -->
     <string name="slash_no_context">%1$s cannot show Context in this chat.</string>
     <string name="slash_no_agents">%1$s cannot show Sub-agents in this chat.</string>
-    <string name="slash_agents">Sub-agents: the helpers at work, and the types it may start</string>
+    <string name="slash_agents">Sub-agents: the ones at work, and the types it may start</string>
 
     <!-- The sub-agents of a conversation: those at work, and the types the agent may hand work to. -->
     <string name="helpers_title">Sub-agents</string>
@@ -19,7 +19,7 @@
         <item quantity="other">%d sub-agents working</item>
     </plurals>
     <string name="helpers_now">Working now</string>
-    <string name="helpers_untold">%1$s does not say which helpers work now.</string>
+    <string name="helpers_untold">%1$s does not say which sub-agents work now.</string>
     <string name="helpers_types">Types</string>
     <string name="helpers_asking">Asking %1$s</string>
     <string name="helpers_project">This project</string>

@@ -3,7 +3,7 @@
     <string name="project_add">Proje Ekle</string>
     <string name="project_add_hint">%1$s bilgisayarında bir klasör seçin veya / ya da ~ ile başlayan bir yol girin. Git gerekmez.</string>
     <string name="projects_check">Değişiklik doğrulanamadı. Yeniden denemeden önce Projeler’i yenileyin.</string>
-    <string name="project_split_check">Terminalleri kontrol edin. Yeni kabuk ayrı bir sekmede açılmış olabilir.</string>
+    <string name="project_split_check">Terminallere bakın. Yeni kabuk ayrı bir sekmede açılmış olabilir.</string>
     <string name="workspace_repo_changed">GitHub projesi değişti. Çalışma alanı oluşturmadan önce Görevler’i yenileyin.</string>
     <string name="workspace_save_failed">Git çalışma ağacını oluşturdu ancak Moonship kaydedemedi. Yeniden denemeden önce klasörü kontrol edin.</string>
     <string name="workspace_full">Projeler dolu. Önce kapalı bir çalışma alanını listeden kaldırın.</string>

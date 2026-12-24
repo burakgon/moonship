@@ -8,7 +8,7 @@
     <string name="context_cost">Maliyet, ajanın hesabıyla</string>
     <string name="slash_no_context">%1$s bu sohbette Bağlam’ı gösteremiyor.</string>
     <string name="slash_no_agents">%1$s bu sohbette Alt Ajanlar’ı gösteremiyor.</string>
-    <string name="slash_agents">Alt ajanlar: çalışan yardımcılar ve başlatabileceği türler</string>
+    <string name="slash_agents">Alt ajanlar: çalışanlar ve başlatabileceği türler</string>
 
     <string name="helpers_title">Alt Ajanlar</string>
     <plurals name="helpers_working">
@@ -16,7 +16,7 @@
         <item quantity="other">%d alt ajan çalışıyor</item>
     </plurals>
     <string name="helpers_now">Şu an çalışanlar</string>
-    <string name="helpers_untold">%1$s şu anda hangi yardımcıların çalıştığını söylemiyor.</string>
+    <string name="helpers_untold">%1$s şu anda hangi alt ajanların çalıştığını söylemiyor.</string>
     <string name="helpers_types">Türler</string>
     <string name="helpers_asking">%1$s yanıtı bekleniyor</string>
     <string name="helpers_project">Bu proje</string>

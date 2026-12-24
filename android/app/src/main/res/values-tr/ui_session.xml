@@ -19,7 +19,7 @@
     <string name="session_close_title">“%1$s” kapatılsın mı?</string>
     <string name="session_keep_helpers">Yardımcıları Kalsın</string>
     <string name="session_close_runs">%1$s çalışıyor.</string>
-    <string name="session_close_may_run">Terminali kapatırsanız çalışan işlemler sona erebilir.</string>
+    <string name="session_close_may_run">Terminal’i kapatırsanız çalışan işlemler sona erebilir.</string>
     <string name="session_close_detaches">İstemci bağlantısı kesilir. Oturum bilgisayarda açık kalır.</string>
     <string name="session_close_words">Orada yazıp göndermedikleriniz kaybolur.</string>
     <string name="session_close_files">%1$s içinde yazdıklarınız kaydedilmedi. Sekmeyle birlikte gider.</string>
@@ -28,7 +28,7 @@
         <item quantity="one">Yardımcısı da onunla kapanır: %2$s.</item>
         <item quantity="other">%1$d yardımcısı da onunla kapanır: %2$s.</item>
     </plurals>
-    <string name="session_action_show">Terminalini Göster</string>
+    <string name="session_action_show">Terminal’ini Göster</string>
     <string name="session_action_now">Şimdi Çalıştır</string>
     <string name="session_action_again">Yeniden Çalıştır</string>
     <string name="session_action_allow">İzin Ver…</string>

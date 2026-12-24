@@ -1,6 +1,6 @@
 <resources>
     <string name="needs_auth">Giriş gerekiyor</string>
-    <string name="waiting_for_you">Sizi bekliyor</string>
+    <string name="waiting_for_you">Yanıtınızı bekliyor</string>
     <string name="inferred">Tahmini</string>
     <string name="exited">Sona erdi</string>
 </resources>

@@ -5,7 +5,7 @@
     </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program %1$d durum koduyla sona erdi</string>
-    <string name="terminal_find">Terminalde Bul</string>
+    <string name="terminal_find">Terminal’de Bul</string>
     <string name="pin">En Üste Sabitle</string>
     <string name="terminal_prompt_prev">Önceki Komut İstemi</string>
     <string name="terminal_prompt_next">Sonraki Komut İstemi</string>
@@ -19,10 +19,10 @@
     <string name="terminal_down">Aşağı Ok</string>
     <string name="terminal_left">Sol Ok</string>
     <string name="terminal_right">Sağ Ok</string>
-    <string name="terminal_erase">Geri sil</string>
+    <string name="terminal_erase">Geri Sil</string>
     <string name="terminal_enter">Enter</string>
     <string name="terminal_tab">Sekme</string>
-    <string name="terminal_escape">Kaçış</string>
+    <string name="terminal_escape">Escape</string>
     <string name="clipboard_empty">Panoda metin yok.</string>
     <string name="compose_message">Mesaj veya komut yazın</string>
     <string name="paste_confirm">Satırlar yapıştırılsın mı?</string>

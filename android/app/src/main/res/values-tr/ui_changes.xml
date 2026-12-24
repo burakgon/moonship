@@ -121,11 +121,11 @@
     </plurals>
     <string name="changes_discard_yes">Sil</string>
     <plurals name="changes_restore_ask">
-        <item quantity="one">%1$d dosya geri getirilsin mi?</item>
-        <item quantity="other">%1$d dosya geri getirilsin mi?</item>
+        <item quantity="one">%1$d dosya geri yüklensin mi?</item>
+        <item quantity="other">%1$d dosya geri yüklensin mi?</item>
     </plurals>
     <string name="changes_restore_line">Son commit’teki hâliyle geri gelir.</string>
-    <string name="changes_restore_yes">Geri Getir</string>
+    <string name="changes_restore_yes">Geri Yükle</string>
     <!-- What did not go. -->
     <string name="changes_failed">İşlem yapılamadı</string>
     <string name="changes_push_stopped">Gönderilemedi.</string>
@@ -187,7 +187,7 @@
     <string name="changes_file_conflict">Çakışıyor</string>
     <string name="changes_file_changed">Değişti</string>
     <string name="changes_discard_file">Değişiklikleri Sil…</string>
-    <string name="changes_restore_file">Geri Getir…</string>
+    <string name="changes_restore_file">Geri Yükle…</string>
     <string name="changes_commits_unpushed">Gönderilmemiş commit’ler · %1$s</string>
     <string name="changes_commits_pushed">Gönderilen commit’ler · %1$s</string>
     <string name="changes_commits">Commit’ler · %1$s</string>
