@@ -124,6 +124,7 @@ fn what_is_said_of_a_fallback_that_started_as_a_chat_lies_over_nothing_of_its_fi
     send_key(&mut app, RETURN, 0);
     until(|| app.scene().contains("\ntalk-text "));
     app.still();
+    let mut high = vec![];
     for size in ["1280 800", "700 500"] {
         app.ask(&format!("resize {size}"));
         app.still();
@@ -135,7 +136,10 @@ fn what_is_said_of_a_fallback_that_started_as_a_chat_lies_over_nothing_of_its_fi
         };
         let (said, field) = (place("profiles fallen ", 1), place("talk-composer ", 1));
         assert!(said[1] > 0 && said[1] + said[3] < field[1], "{size}: {said:?} {field:?}");
+        high.push(said[3]);
     }
+    // In the narrow one its end, which says what started, is on a second line.
+    assert!(high[1] > high[0], "{high:?}");
 }
 
 /// Notes for a new agent go to the account new work starts with, which the

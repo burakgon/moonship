@@ -19,6 +19,8 @@ const START_WAIT: Duration = Duration::from_secs(180);
 const START_INPUT_WAIT: Duration = Duration::from_secs(20);
 /// From when on it is worth telling that something is being opened.
 pub(in super::super) const SHOW_AFTER: Duration = Duration::from_millis(300);
+/// How high the notice of it is with one line, in points.
+const HIGH: f64 = 34.;
 // A cold login script can leave the kernel echoing input for most of
 // a second. A shell with an intentionally empty prompt must still work.
 const SILENT_SHELL_WAIT: Duration = Duration::from_millis(1200);
@@ -469,7 +471,7 @@ impl Viewer {
         if self.project_actions.failure.is_none() || !self.page_in_front() || !self.opening() {
             return false;
         }
-        let on_it = matches!(event, Event::Mouse(m) if self.opening_area().contains(m.x, m.y));
+        let on_it = matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
         let press = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
         let (escape, command) = (is_escape(event), leaves_opening(event));
         if escape || press || command {
@@ -497,7 +499,7 @@ impl Viewer {
         }
         let (escape, command) = (is_escape(event), leaves_opening(event));
         if escape || command || press || matches!(event, Event::Close) {
-            let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area().contains(m.x, m.y));
+            let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
             self.fleet.cancel_visit();
             self.given.let_go();
             let pending = self.project_actions.opening.take();
@@ -837,13 +839,9 @@ impl Viewer {
         (says, false)
     }
 
-    /// A label near the foot of what is in front.
-    fn opening_area(&self) -> Rect {
-        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
-        let main = self.main_workspace();
-        let wide = (Style::Tab.wide(&self.opening_says().0) * self.glyphs.scale).ceil() as i32 + px(84.);
-        let width = wide.min(main.width - px(24.)).max(0);
-        self.at_foot(width, px(34.))
+    /// A label near the foot of what is in front, and its lines.
+    fn opening_area(&self, says: &str) -> (Rect, Vec<String>) {
+        self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32, HIGH)
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
@@ -860,7 +858,8 @@ impl Viewer {
             Some(_) => "holding",
             None => "connecting",
         };
-        rows.push_str(&format!("opening {state} {} {}\n", self.opening_area(), self.opening_says().0));
+        let (says, _) = self.opening_says();
+        rows.push_str(&format!("opening {state} {} {says}\n", self.opening_area(&says).0));
     }
 
     pub(in super::super) fn draw_identity_notice(&self, marks: &mut Vec<Mark<'_>>, text: &str) {
@@ -887,9 +886,10 @@ impl Viewer {
         }
         let chrome = self.theme.chrome;
         let (says, wrong) = self.opening_says();
-        let area = self.opening_area();
+        let (area, lines) = self.opening_area(&says);
         card::small(area, 10., self.glyphs.scale, &self.theme, marks);
         let mut p = Paint { marks, scale: self.glyphs.scale };
+        let area = Rect { height: p.px(HIGH), ..area };
         let (icon, ink) = if wrong {
             (Icon::Problem, chrome.status[4])
         } else {
@@ -899,7 +899,9 @@ impl Viewer {
         let x = area.x + p.px(34.);
         let end = area.x + area.width - p.px(12.);
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
-        p.text(Rect { x, width: end - p.px(34.) - x, ..area }, &says, Style::Tab, Align::Start, chrome.label);
+        for (n, line) in lines.iter().enumerate() {
+            p.text(Rect { x, y: area.y + p.px(super::super::link::LINE) * n as i32, width: end - p.px(34.) - x, ..area }, line, Style::Tab, Align::Start, chrome.label);
+        }
     }
 }
 

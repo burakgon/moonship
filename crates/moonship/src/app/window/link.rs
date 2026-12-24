@@ -15,9 +15,9 @@ use crate::app::{
 const SAY_AFTER: Duration = Duration::from_millis(700);
 /// How much of a screen that is out of date gives way to the window.
 const FADE: u8 = 0x8c;
-/// What each line of the word after its first adds, in points, and the most
-/// it has.
-const LINE: f64 = 18.;
+/// What each line after the first adds to a card at the foot of the work, in
+/// points, and the most it has.
+pub(super) const LINE: f64 = 18.;
 const LINES: usize = 4;
 
 struct Word {
@@ -77,6 +77,18 @@ impl Viewer {
         Rect { y, ..card }
     }
 
+    /// A card there as wide as `words` and what stands `beside` them, `high`
+    /// points with one line of them: in a narrow window they go on to the
+    /// next, as a toast's do.
+    pub(super) fn said_at_foot(&self, words: &str, beside: i32, high: f64) -> (Rect, Vec<String>) {
+        let scale = self.glyphs.scale;
+        let px = |n: f64| (scale * n).round() as i32;
+        let wide = (Style::Tab.wide(words) * scale).ceil() as i32 + beside;
+        let width = wide.min(self.main_workspace().width - px(24.)).max(0);
+        let lines = lines_of(words, Style::Tab, width - beside, LINES, scale);
+        (self.at_foot(width, px(high) + px(LINE) * (lines.len().max(1) as i32 - 1)), lines)
+    }
+
     /// Hands it to the chats, each of which says it in its sentence.
     pub(super) fn tell_chats_of_link(&self) {
         let word = self.lost_word().map(|(says, button)| (if says.ends_with('…') { says } else { says + "." }, button));
@@ -92,15 +104,9 @@ impl Viewer {
         let (says, label) = self.lost_word()?;
         let (away, label) = (label.is_some(), label.unwrap_or_default());
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
-        let main = self.main_workspace();
         let button = if away { look::button_wide(label, false, self.glyphs.scale).max(px(75.)) + px(5.) } else { 0 };
-        let wide = (Style::Tab.wide(&says) * self.glyphs.scale).ceil() as i32 + px(48.) + button;
-        let width = wide.min(main.width - px(24.)).max(0);
-        // In a narrow window the words go on to the next line, as a toast's do.
-        let lines = lines_of(&says, Style::Tab, width - px(48.) - button, LINES, self.glyphs.scale);
-        let height = px(38.) + px(LINE) * (lines.len().max(1) as i32 - 1);
-        let card = self.at_foot(width, height);
-        let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + (height - px(28.)) / 2, width: button - px(5.), height: px(28.) });
+        let (card, lines) = self.said_at_foot(&says, px(48.) + button, 38.);
+        let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + (card.height - px(28.)) / 2, width: button - px(5.), height: px(28.) });
         Some(Word { card, button, label, says, lines })
     }
 

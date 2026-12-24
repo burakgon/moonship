@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 
 /// How long a fall waits for its Terminal's number.
 const WAIT: Duration = Duration::from_secs(120);
+/// How high what is said of a fall is with one line, in points.
+const FALL: f64 = 34.;
 
 /// What the window says of starts that fell back.
 #[derive(Default)]
@@ -288,32 +290,30 @@ impl Viewer {
         }
     }
 
-    /// Where it is drawn: as the notice of a Terminal on its way is, at the
-    /// foot of the work, as wide as its words.
-    fn fall_area(&self, words: &str) -> Rect {
-        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
-        let main = self.main_workspace();
-        let wide = (Style::Tab.wide(words) * self.glyphs.scale).ceil() as i32 + px(34. + 12. + 28. + 8.);
-        let width = wide.min(main.width - px(24.)).max(0);
-        self.at_foot(width, px(34.))
+    /// Where it is drawn, and its lines: as the notice of a Terminal on its
+    /// way is, at the foot of the work, as wide as its words.
+    fn fall_area(&self, words: &str) -> (Rect, Vec<String>) {
+        self.said_at_foot(words, (self.glyphs.scale * (34. + 12. + 28. + 8.)).round() as i32, FALL)
     }
 
     pub(super) fn draw_fall(&self, marks: &mut Vec<Mark<'_>>) {
         self.carry.close.set(None);
         let Some((_, words)) = self.fall_in_front() else { return };
-        let words = words.as_str();
         if self.opening() {
             return;
         }
         let chrome = self.theme.chrome;
-        let area = self.fall_area(words);
+        let (area, lines) = self.fall_area(&words);
         card::small(area, 10., self.glyphs.scale, &self.theme, marks);
         let mut p = Paint { marks, scale: self.glyphs.scale };
-        p.sized(Rect { x: area.x + p.px(12.), width: p.px(14.), ..area }, Icon::Refresh, 14., self.theme.status_label("blocked"));
+        let first = Rect { height: p.px(FALL), ..area };
+        p.sized(Rect { x: area.x + p.px(12.), width: p.px(14.), ..first }, Icon::Refresh, 14., self.theme.status_label("blocked"));
         let close = Rect { x: area.x + area.width - p.px(8. + 22.), y: area.y + (area.height - p.px(22.)) / 2, width: p.px(22.), height: p.px(22.) };
         p.sized(close, Icon::Close, 12., chrome.tertiary);
         let x = area.x + p.px(34.);
-        p.text(Rect { x, width: close.x - p.px(8.) - x, ..area }, words, Style::Tab, Align::Start, chrome.label);
+        for (n, line) in lines.iter().enumerate() {
+            p.text(Rect { x, y: first.y + p.px(super::link::LINE) * n as i32, width: close.x - p.px(8.) - x, ..first }, line, Style::Tab, Align::Start, chrome.label);
+        }
         self.carry.close.set(Some(close));
     }
 
@@ -351,7 +351,7 @@ impl Viewer {
 
     pub(super) fn describe_fall(&self) -> String {
         match self.fall_in_front() {
-            Some((id, words)) if !self.opening() => format!("profiles fallen {id} {} | {words}\n", self.fall_area(&words)),
+            Some((id, words)) if !self.opening() => format!("profiles fallen {id} {} | {words}\n", self.fall_area(&words).0),
             _ => String::new(),
         }
     }
