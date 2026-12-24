@@ -206,13 +206,82 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         #expect(!read.matches(nil, of: repo.id) && !read.matches(greeting, terminal: 0, folder: repo.folder))
     }
 
-    /// What the computer says of several repositories, by the table the
-    /// phone carries, which is Android's word for word.
-    @Test func whatTheComputerSaysOfSeveralIsSaidInTurkish() throws {
+    /// The table the phone carries, which is Android's word for word.
+    private func turkish() throws -> ChatWords {
         var file = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { file.deleteLastPathComponent() }
         file.append(path: "App/tr.lproj/Engine.strings")
-        let words = ChatWords(try #require(NSDictionary(contentsOf: file) as? [String: String]))
+        return ChatWords(try #require(NSDictionary(contentsOf: file) as? [String: String]))
+    }
+
+    /// A repository that joined, a branch made in each of several, a fork
+    /// over them and their deletion.
+    @Test func whatBecameOfABranchInSeveralIsSaidInTurkish() throws {
+        let words = try turkish()
+        for (english, turkish) in [
+            (
+                "server was added. Claude Code has it from the next message on.",
+                "server eklendi. Claude Code bir sonraki mesajdan itibaren ona erişebilir."
+            ),
+            (
+                "docs and api were added. Codex has them from the next message on.",
+                "docs ve api eklendi. Codex bir sonraki mesajdan itibaren onlara erişebilir."
+            ),
+            (
+                "Claude Code did not get the message. The folder server is not trusted.",
+                "Claude Code mesajı almadı. server klasörüne güvenilmiyor."
+            ),
+            (
+                "Claude Code did not get the message. The folders api, server and docs are not trusted.",
+                "Claude Code mesajı almadı. api, server ve docs klasörlerine güvenilmiyor."
+            ),
+            (
+                "Forked from a conversation with Codex after this answer, into a workspace of its own on branch ms/fix in web and server, with the files as they were then. What is said here does not go there.",
+                "Codex ile bir konuşmadan, bu yanıttan sonra, web ve server depolarının ms/fix dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez."
+            ),
+            (
+                "server has a branch ms/fix already. Write another name, or untick server.",
+                "server deposunda ms/fix dalı zaten var. Başka bir ad yazın ya da server deposunun işaretini kaldırın."
+            ),
+            (
+                "web has a branch ms/fix already. Write another name. Nothing was made.",
+                "web deposunda ms/fix dalı zaten var. Başka bir ad yazın. Hiçbir şey oluşturulmadı."
+            ),
+            (
+                "web, server and 2 more in this folder are Git repositories already.",
+                "Bu klasördeki web, server ve 2 klasör daha zaten Git deposu."
+            ),
+            (
+                "Git couldn’t delete the folder of web. Deleted so far: server, docs.",
+                "Git, web deposunun klasörünü silemedi. Şimdiye kadar silinenler: server, docs."
+            ),
+            // What is said of one begins with its name, which stays as it is,
+            // and so does what the table does not know.
+            (
+                "server: No space left on the disk. Nothing was made.",
+                "server: Diskte yer kalmadı. Hiçbir şey oluşturulmadı."
+            ),
+            (
+                "server: This branch or folder already exists. Choose another name.",
+                "server: Bu dal ya da klasör zaten var. Başka bir ad seçin."
+            ),
+            (
+                "server: Git could not make its folder: invalid reference. The branch ms/fix is still in web, server and docs.",
+                "server: Git klasörünü oluşturamadı: invalid reference. ms/fix dalı hâlâ web, server ve docs depolarında."
+            ),
+            (
+                "server: Git can’t read this worktree. Check /home/dev/server in a Terminal.",
+                "server: Git bu worktree’yi okuyamıyor. /home/dev/server klasörüne bir Terminal’de bakın."
+            ),
+            ("server: fatal: bad object.", "server: fatal: bad object."),
+        ] {
+            #expect(words.sentences(english) == turkish)
+        }
+    }
+
+    /// What the computer says of several repositories.
+    @Test func whatTheComputerSaysOfSeveralIsSaidInTurkish() throws {
+        let words = try turkish()
         for (english, turkish) in [
             ("Setting up server: uv sync", "server kuruluyor: uv sync"),
             ("Setting up: pnpm install: twice", "Kuruluyor: pnpm install: twice"),

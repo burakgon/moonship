@@ -178,7 +178,9 @@ public struct ChatWords: Sendable {
         // reader: "It did not start (%@)." before "%1$@ did not start (%2$@).";
         // of as many, by key, as each run the same.
         self.patterns = patterns.sorted { $0.length != $1.length ? $0.length > $1.length : $0.key < $1.key }
-        across = self.patterns.filter { Self.sentences(of: $0.key).count > 1 }
+        // A place can begin the next one: "%1$@ was added. %2$@ has it from
+        // the next message on."
+        across = self.patterns.filter { Self.sentences(of: Pattern.split($0.key).0.joined(separator: "A")).count > 1 }
     }
 
     /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
@@ -264,7 +266,9 @@ public struct ChatWords: Sendable {
     /// again where the table has that. One of several lines ("Claude
     /// Code did not start (exit 1).", under it "Send Again to try once
     /// more.") is said line by line, or as one where no line of it is known
-    /// by itself. What the table does not know stays as it came. As Android's
+    /// by itself. What is said of one of several repositories begins with its
+    /// name ("server: No space left on the disk. Nothing was made."). What
+    /// the table does not know stays as it came. As Android's
     /// `EngineWords.sentences`.
     public func sentences(_ english: String) -> String {
         if let local = whole[english] { return local }
@@ -273,8 +277,13 @@ public struct ChatWords: Sendable {
             return told == english ? local(english) : told
         }
         let parts = Self.sentences(of: english)
-        guard parts.count > 1 else { return local(english) }
-        if let local = placed(english, in: across) { return local }
+        if parts.count > 1, let local = placed(english, in: across) { return local }
+        // Where a row has the words before the colon they are no name:
+        // "server could not be taken back: …"
+        if local(String(parts[0])) == parts[0], let (name, why) = Self.named(english) {
+            let said = sentences(why)
+            if said != why { return name + said }
+        }
         var told = ""
         for (at, part) in parts.enumerated() {
             let lead = part.prefix { $0 == " " }
@@ -286,6 +295,17 @@ public struct ChatWords: Sendable {
             told += local(String(part[lead.endIndex...]))
         }
         return told
+    }
+
+    /// A name and what is said of it: "server: ", "No space left on the disk."
+    static func named(_ text: String) -> (String, String)? {
+        guard let colon = text.firstIndex(of: ":") else { return nil }
+        let name = text[..<colon]
+        let rest = text[text.index(after: colon)...]
+        guard (1...100).contains(name.count), !name.contains("\n"), !name.contains(". "), rest.first == " ",
+            let first = rest.dropFirst().first, first.isUppercase || first.isNumber || first == "“"
+        else { return nil }
+        return (name + ": ", String(rest.dropFirst()))
     }
 
     /// Where one sentence ends and the next begins: after its stop, before

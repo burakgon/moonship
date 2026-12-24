@@ -296,6 +296,36 @@ class EngineWordsTest {
         assertEquals("server kuruldu", words.step("Set up server", "run", "failed"))
     }
 
+    /** A repository that joined, a branch made in each of several, a fork over them and their deletion. */
+    @Test fun whatBecameOfABranchInSeveralIsSaidInTurkish() {
+        for ((english, turkish) in listOf(
+            "server was added. Claude Code has it from the next message on." to
+                "server eklendi. Claude Code bir sonraki mesajdan itibaren ona erişebilir.",
+            "docs and api were added. Codex has them from the next message on." to
+                "docs ve api eklendi. Codex bir sonraki mesajdan itibaren onlara erişebilir.",
+            "Claude Code did not get the message. The folder server is not trusted." to "Claude Code mesajı almadı. server klasörüne güvenilmiyor.",
+            "Claude Code did not get the message. The folders api, server and docs are not trusted." to
+                "Claude Code mesajı almadı. api, server ve docs klasörlerine güvenilmiyor.",
+            "Forked from a conversation with Codex after this answer, into a workspace of its own on branch ms/fix in web and server, with the files as they were then. What is said here does not go there." to
+                "Codex ile bir konuşmadan, bu yanıttan sonra, web ve server depolarının ms/fix dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.",
+            "server has a branch ms/fix already. Write another name, or untick server." to
+                "server deposunda ms/fix dalı zaten var. Başka bir ad yazın ya da server deposunun işaretini kaldırın.",
+            "web has a branch ms/fix already. Write another name. Nothing was made." to
+                "web deposunda ms/fix dalı zaten var. Başka bir ad yazın. Hiçbir şey oluşturulmadı.",
+            "web, server and 2 more in this folder are Git repositories already." to "Bu klasördeki web, server ve 2 klasör daha zaten Git deposu.",
+            "Git couldn’t delete the folder of web. Deleted so far: server, docs." to
+                "Git, web deposunun klasörünü silemedi. Şimdiye kadar silinenler: server, docs.",
+            // What is said of one begins with its name, which stays as it is, and so does what the table does not know.
+            "server: No space left on the disk. Nothing was made." to "server: Diskte yer kalmadı. Hiçbir şey oluşturulmadı.",
+            "server: This branch or folder already exists. Choose another name." to "server: Bu dal ya da klasör zaten var. Başka bir ad seçin.",
+            "server: Git could not make its folder: invalid reference. The branch ms/fix is still in web, server and docs." to
+                "server: Git klasörünü oluşturamadı: invalid reference. ms/fix dalı hâlâ web, server ve docs depolarında.",
+            "server: Git can’t read this worktree. Check /home/dev/server in a Terminal." to
+                "server: Git bu worktree’yi okuyamıyor. /home/dev/server klasörüne bir Terminal’de bakın.",
+            "server: fatal: bad object." to "server: fatal: bad object.",
+        )) assertEquals(turkish, words.sentences(english))
+    }
+
     /** The two kinds of notification of 0.31 as the Core words them (`usage/alerts.rs`): the limit's name a renewed one
      * carries and the time a banked reset ends in come out whole in Turkish; a name no row knows stays as the Core wrote it. */
     @Test fun aRenewedLimitAndABankedResetAreSaidWhole() {

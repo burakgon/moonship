@@ -47,7 +47,8 @@ internal class EngineWords(table: String) {
             if (key.places == 0) whole[english] = said
             else {
                 placed += key
-                if (BREAK.containsMatchIn(english)) across += key
+                // A place can begin the next one: "%1$s was added. %2$s has it from the next message on."
+                if (BREAK.containsMatchIn(english.replace(ANY, "A"))) across += key
             }
         }
         // The most words first: "Searching the web for %s" before "Searching %s", "It did not start (%s)." before
@@ -99,7 +100,8 @@ internal class EngineWords(table: String) {
      * as the table says it whole where it can, else each sentence on its own, where a key of one sentence never takes in
      * the next, and what follows one as a whole again where the table has that. One of several lines ("Claude Code did not
      * start (exit 1).", under it "Send Again to try once more.") is said line by line, or as one where no line of it is
-     * known by itself. What the table does not know stays as it came. */
+     * known by itself. What is said of one of several repositories begins with its name ("server: No space left on the disk.
+     * Nothing was made."). What the table does not know stays as it came. */
     fun sentences(text: String): String {
         whole[text]?.let { return it }
         if ('\n' in text) {
@@ -107,8 +109,14 @@ internal class EngineWords(table: String) {
             return if (told == text) say(text) else told
         }
         val parts = text.split(BREAK)
+        if (parts.size > 1) together(text)?.let { return it }
+        // Where a row has the words before the colon they are no name: "server could not be taken back: …"
+        if (say(parts[0]) == parts[0]) NAMED.matchEntire(text)?.takeIf { ". " !in it.groupValues[1] }?.let { found ->
+            val why = found.groupValues[2]
+            val told = sentences(why)
+            if (told != why) return found.groupValues[1] + told
+        }
         if (parts.size == 1) return say(text)
-        together(text)?.let { return it }
         val told = StringBuilder()
         var from = 0
         for ((at, part) in parts.withIndex()) {
@@ -148,8 +156,12 @@ internal class EngineWords(table: String) {
     companion object {
         /** Where one sentence ends and the next begins: after its stop, before the spaces and a capital, a digit or a quote. */
         private val BREAK = Regex("(?<=[.!?])(?= +[\\p{Lu}\\d“\"])")
+        /** A name and what is said of it: "server: No space left on the disk." */
+        private val NAMED = Regex("([^:\\n]{1,100}: )([\\p{Lu}\\d“].*)", RegexOption.DOT_MATCHES_ALL)
         /** A place of a key of two or more: `%1$s`. */
         private val PLACE = Regex("%(\\d)\\\$s")
+        /** A place of any key. */
+        private val ANY = Regex("%(\\d\\\$)?s")
         private val NONE = Regex("")
         /** The computer's three forms of a maker (`tasks::caller`), as the table's keys. */
         private val MAKERS = listOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
