@@ -464,7 +464,9 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
 
 /// Why a task cannot run with a profile whose agent has no chat here.
 fn no_chat(profile: &str) -> String {
-    format!("{profile} cannot run as a chat on this computer, so a task cannot say what it may do.")
+    let agent = profile.split('@').next().and_then(crate::agents::Agent::offered);
+    let name = agent.map_or(profile, |agent| agent.title());
+    format!("{name} cannot run as a chat on this computer, so a task cannot say what it may do.")
 }
 
 /// Why a task that may do `may` cannot run with the profile as it is now,
