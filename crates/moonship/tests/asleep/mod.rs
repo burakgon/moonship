@@ -939,6 +939,51 @@ fn it_wakes_with_the_mcp_servers_of_now_and_the_tools_it_was_opened_with() {
     assert!(words.ends_with(" --chrome --effort medium --permission-mode default"), "{words}");
 }
 
+/// A Pi tells its way back with the words it was started with. Those that take
+/// something from it are given again, and the servers of the list are not its
+/// own: it has them as the list is then, also after the computer was restarted,
+/// with what a Moonship from before kept.
+#[test]
+fn a_pi_comes_back_with_the_mcp_servers_of_now_and_without_the_tools_it_was_to_have_none_of() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/pi"), include_bytes!("../chat/pi-tui.pl"));
+    let list = |name: &str| {
+        let file = ms.dir.join("config/mcp-servers");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!(r#"{{"mcp":1,"servers":[{{"name":"{name}","command":["npx","{name}"],"revision":1}}]}}"#)).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    // The words of its start `at`, but for the file it has the servers in, and
+    // which of them that has.
+    let given = |at: usize| {
+        let words = until("its start", || {
+            let all = std::fs::read_to_string(ms.dir.join("home/pi-words")).unwrap_or_default();
+            all.lines().nth(at).map(str::to_owned).ok_or(all)
+        });
+        let words: Vec<&str> = words.split(' ').collect();
+        let file = words.iter().position(|word| *word == "--extension").unwrap_or_else(|| panic!("{words:?}")) + 1;
+        let servers = std::fs::read_to_string(words[file]).unwrap();
+        (["memory", "tickets"].map(|name| servers.contains(&format!("\"{name}\":"))), [&words[..file - 1], &words[file + 1..]].concat().join(" "))
+    };
+    let back = "--session 0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6 --tools read,grep --no-approve";
+    list("memory");
+    let mut id = ms.open(&["pi", "--tools", "read,grep", "--no-approve"]);
+    assert_eq!(given(0), ([true, false], "--tools read,grep --no-approve".to_owned()));
+    ms.ok(&["write", &id, "hello\r"]);
+    until("its sleep", || { let out = ms.run(&["sleep", &id]); wanted(out.status.success(), || format!("{out:?}\n{}", ms.ok(&["read", &id]))) });
+    list("tickets");
+    ms.ok(&["wake", &id]);
+    assert_eq!(given(1), ([false, true], back.to_owned()));
+    // What is kept to open it again has that word as Pi told it.
+    until("its way back", || { let kept = String::from_utf8_lossy(&std::fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned(); wanted(kept.contains("moonship-pi-mcp-"), || kept) });
+    list("memory");
+    ms.reboot();
+    ms.open(&["cat"]);
+    id = ms.ok(&["restore"]).trim().to_owned();
+    assert_eq!(given(2), ([true, false], back.to_owned()), "{}", ms.ok(&["read", &id]));
+}
+
 #[test]
 fn no_other_account_is_ever_taken() {
     let ms = person_of_several();

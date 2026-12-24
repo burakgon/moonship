@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 # A stand-in for Pi's own program in a Terminal, as `pi` typed into a shell: it tells how its
-# conversation is resumed (OSC 7577, `pi [--agent-dir DIR] --session ID`) and when it works (OSC 7501), draws its
+# conversation is resumed (OSC 7577, `pi [--agent-dir DIR] --session ID`, and those of its own words that say what
+# it may load and use) and when it works (OSC 7501), draws its
 # prompt between two rules across the screen, takes a paste in brackets and Return, and writes
 # each message and answer to its file of the conversation as Pi does (docs/session-format.md):
 # rows that each name the one before, so that it goes back within one file.
@@ -84,13 +85,21 @@ sub entry {
 sub path { my @path; for (my $at = $leaf; defined $at; $at = $row{$at}{parentId}) { unshift @path, $row{$at} } return @path }
 sub written { my ($row) = @_; return $row && $row->{type} eq 'message' && $row->{message}{role} eq 'user' }
 
+# Its words as it began, and those it is resumed with, too: its RESUME_FLAGS (args.js).
+if (open my $log, '>>', "$home/pi-words") { print $log "@ARGV\n"; close $log }
+my @kept;
+for (my $at = 0; $at < @ARGV; $at++) {
+    if ($ARGV[$at] =~ /^(--tools|-t|--exclude-tools|-xt|--extension|-e|--skill|--append-system-prompt)$/) { push @kept, @ARGV[$at, $at + 1]; $at++ }
+    elsif ($ARGV[$at] =~ /^(--no-tools|-nt|--no-builtin-tools|-nbt|--no-extensions|-ne|--no-skills|-ns|--approve|-a|--no-approve|-na)$/) { push @kept, $ARGV[$at] }
+}
+
 sub b64 { return encode_base64($_[0], '') }
 # Tells the Terminal how its conversation is resumed, when it may; or that there is none.
 sub report {
     my ($clear) = @_;
     return unless defined $ENV{OSC7577_TOKEN};
     require Digest::SHA;
-    my $body = "pid=$$:time=" . int(time) . ($clear ? ':clear=1' : ':argv=' . join(',', map { b64($_) } 'pi', ($own eq "$home/.pi/agent" ? () : ('--agent-dir', $own)), '--session', $id) . ':cwd=' . b64($folder));
+    my $body = "pid=$$:time=" . int(time) . ($clear ? ':clear=1' : ':argv=' . join(',', map { b64($_) } 'pi', ($own eq "$home/.pi/agent" ? () : ('--agent-dir', $own)), '--session', $id, @kept) . ':cwd=' . b64($folder));
     print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
 }
 sub status { my ($state, $said) = @_; print "\e]7501;state=$state:app=pi" . (defined $said ? ':msg=' . b64($said) : '') . "\e\\" }

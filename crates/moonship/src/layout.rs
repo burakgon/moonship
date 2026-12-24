@@ -822,7 +822,7 @@ impl Layout {
                     [agent, how, session] if agent == "codex" && how == "resume" && self.served.contains(&pid) => ("codex", session),
                     [agent, how, session] if agent == "agy" && how == "--conversation" && self.served.contains(&pid) => ("antigravity", session),
                     // Its file is read as it grows.
-                    [agent, how, session] if agent == "pi" && how == "--session" => ("pi", session),
+                    [agent, how, session, ..] if agent == "pi" && how == "--session" => ("pi", session),
                     _ => return None,
                 };
                 let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
@@ -949,7 +949,7 @@ impl Layout {
                     [agent, how, session] if agent == "claude" && how == "--resume" => Some(("claude", session.clone())),
                     [agent, how, session, ..] if agent == "codex" && how == "resume" => Some(("codex", session.clone())),
                     [agent, how, session] if agent == "agy" && how == "--conversation" => Some(("antigravity", session.clone())),
-                    [agent, how, session] if agent == "pi" && how == "--session" => Some(("pi", session.clone())),
+                    [agent, how, session, ..] if agent == "pi" && how == "--session" => Some(("pi", session.clone())),
                     _ => None,
                 }
             });

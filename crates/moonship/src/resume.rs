@@ -141,6 +141,9 @@ fn read(pairs: &[&[u8]]) -> Option<Report> {
 /// never a path a report names. Any program the agent runs can sign a
 /// report, as the agents that report hand the Terminal's secret on to
 /// what they run, but none can make Moonship run more than this.
+///
+/// Pi tells with it the words it was started with. Those that take something
+/// from it come back with it, or it would do more than it did.
 pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let named = |first: &str, name: &str| first == name || first.starts_with('/') && first.rsplit('/').next() == Some(name);
@@ -150,7 +153,10 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
         [first, "resume", id, "--no-daemon"] if named(first, "codex") && uuid(id) => &["codex", "resume", id, "--no-daemon"],
         // It reports none: the Core finds which it shows.
         [first, "--conversation", id] if named(first, "agy") && uuid(id) => &["agy", "--conversation", id],
-        [first, "--session", id] if named(first, "pi") && uuid(id) => &["pi", "--session", id],
+        [first, "--session", id, words @ ..] if named(first, "pi") && uuid(id) => {
+            let words = narrowing(words)?;
+            return Some(["pi", "--session", id].into_iter().chain(words).map(str::to_owned).collect());
+        }
         [first, "--session", id] if named(first, "opencode") && opencode_session(id) => &["opencode", "--session", id],
         // A chat of this Moonship, opened again by the Moonship that runs.
         [first, "chat", "--open", id] if named(first, "moonship") && crate::chat::opened_by(&argv.iter().map(|&s| s.to_owned()).collect::<Vec<_>>()).is_some() => {
@@ -159,6 +165,24 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
         _ => return None,
     };
     Some(command.iter().map(|&s| s.to_owned()).collect())
+}
+
+/// The `words` a Pi was started with, if each only takes something from it: its
+/// tools, or what it reads of its own accord. The servers of the person's list,
+/// which Moonship adds as an extension of its own, are none of them: it adds
+/// them at each start, as the list is then.
+fn narrowing<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut all = Vec::new();
+    let mut words = words.iter().copied();
+    while let Some(word) = words.next() {
+        match word {
+            "--no-tools" | "-nt" | "--no-builtin-tools" | "-nbt" | "--no-extensions" | "-ne" | "--no-mcp" | "--no-skills" | "-ns" | "--no-prompt-templates" | "-np" | "--no-themes" | "--no-context-files" | "-nc" | "--no-approve" | "-na" => all.push(word),
+            "--tools" | "-t" | "--exclude-tools" | "-xt" => all.extend([word, words.next().filter(|names| !names.starts_with('-'))?]),
+            "--extension" | "-e" if words.next().is_some_and(crate::mcp_list::given::is_pis) => {}
+            _ => return None,
+        }
+    }
+    Some(all)
 }
 
 /// Whether `shell` is one whose `-c` takes its arguments as POSIX says, and
@@ -394,6 +418,15 @@ mod tests {
         // Nothing follows what an agent reports, but Codex's own word.
         assert_eq!(trusted(&["opencode", "--session", session, "--no-daemon"]), None);
         assert_eq!(trusted(&["pi", "--session", uuid, "--no-daemon"]), None);
+        // What takes something from a Pi comes back with it, and nothing else.
+        let pi = |words: &str| trusted(&["pi", "--session", uuid].into_iter().chain(words.split_whitespace()).collect::<Vec<_>>());
+        assert_eq!(pi("--tools read,grep -ne --no-approve").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d --tools read,grep -ne --no-approve"));
+        for words in ["--approve", "--tools", "--tools --approve", "--no-tools /x", "--extension /x/own.mjs", "-nt -e /x/own.mjs", "--skill /x", "--append-system-prompt hello"] {
+            assert_eq!(pi(words), None, "{words}");
+        }
+        // The servers of the list are given it anew.
+        assert_eq!(pi("--extension /run/moonship-pi-mcp-0123.mjs").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
+        assert_eq!(pi("-nt --extension /run/moonship-pi-mcp-0123.mjs -ns").as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d -nt -ns"));
         assert_eq!(trusted(&["codex", "resume", uuid, "--yolo"]), None);
     }
 

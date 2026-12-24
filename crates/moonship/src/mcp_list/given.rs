@@ -271,6 +271,11 @@ pub fn claudes_file(words: &[String]) -> Option<&str> {
     Path::new(file).file_name()?.to_str()?.starts_with("moonship-mcp-").then_some(file)
 }
 
+/// Whether `file` is the extension that a Pi was given the servers in.
+pub fn is_pis(file: &str) -> bool {
+    Path::new(file).file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("moonship-pi-mcp-"))
+}
+
 /// The servers as Pi loads them beside its own: by an extension that is this
 /// start's alone. One of its `mcp.json` stands over one of the same name.
 fn pis(ours: &Ours, servers: &[Server]) -> Result<Vec<String>, String> {
