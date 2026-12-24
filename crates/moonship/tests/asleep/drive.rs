@@ -134,8 +134,10 @@ fn stops_no_other_terminal(several: bool) {
     if several {
         with_another(&drive);
     }
-    // A window's or a phone's list, which reads all it is told.
+    // A window's or a phone's list, which reads all it is told: the first of
+    // it before the drive goes away.
     let mut list = Wire::follows(&ms);
+    read_frame(&mut list.0);
     list.0.set_read_timeout(None).unwrap();
     std::thread::spawn(move || std::io::copy(&mut list.0, &mut std::io::sink()));
     drive.meanwhile(&["rename", &claude.id, "On a drive"]);

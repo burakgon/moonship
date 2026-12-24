@@ -582,7 +582,7 @@ fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspa
     }
     write(&acme.join("build/deploy.sh"), "first\n");
     let root = acme.to_str().unwrap();
-    ms.ok(&["projects", "add", root]);
+    project(&ms, &acme, &[]);
     super::folders::trusts(&ms, &[&acme, &api, &web]);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"web""#) {

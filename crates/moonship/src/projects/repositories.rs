@@ -1118,7 +1118,7 @@ pub(super) mod tests {
             assert_eq!(KeptRow::read(&row.lines()), Some(row));
         }
         let one = id(1);
-        for wrong in ["", "/dev/web", &format!("{one}\n/dev/web\n"), &format!("{one}\nweb\n\n"), &format!("x\n/dev/web\n\n"), &format!("{one}\n/a\n/b\n"), &format!("{one}\n/a\n\n\nx\n/a\n/b"), &lines[..lines.len() - 12]] {
+        for wrong in ["", "/dev/web", &format!("{one}\n/dev/web\n"), &format!("{one}\nweb\n\n"), "x\n/dev/web\n\n", &format!("{one}\n/a\n/b\n"), &format!("{one}\n/a\n\n\nx\n/a\n/b"), &lines[..lines.len() - 12]] {
             assert_eq!(KeptRow::read(wrong), None, "{wrong}");
         }
     }

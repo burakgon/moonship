@@ -1,4 +1,4 @@
-use super::removal::{has_own, repositories};
+use super::removal::has_own;
 use super::*;
 use std::process::Command;
 
