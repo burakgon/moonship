@@ -6,6 +6,7 @@
 use super::copies::goes_on;
 use super::files::{repository, terminal, told, turn_id, turn_of};
 use super::joined::talks;
+use super::several::two;
 use super::*;
 
 const PASSED: &str = "running 42 tests\n\ntest result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s\n";
@@ -144,6 +145,56 @@ fn what_ran_in_a_turn_in_a_terminal_is_told_with_its_files() {
             let record = recorded(&mut client, first, "checks 0 cargo test --lib");
             assert!(record.starts_with(r#"{"line":"stale","about":"tests","was":"passed","runs":["#), "{agent}: {record}");
         }
+    }
+}
+
+/// The turn of the message `words` as it was told last, with its record, and
+/// what came after it: what `lines` have by then, or the next that say it.
+fn recorded_of(client: &mut Client, lines: &mut String, words: &str) -> String {
+    loop {
+        let turn = turn_id(lines, words).and_then(|id| lines.rfind(&format!(r#"{{"id":"{id}","kind":"turn""#)));
+        if let Some(turn) = turn.map(|at| &lines[at..]).filter(|turn| turn.contains(r#""ran":"#)) {
+            return turn.to_owned();
+        }
+        *lines += &format!("\n{}", client.until(|line| line.contains(r#""ran":"#)).join("\n"));
+    }
+}
+
+/// Each run says which repository it was of where the project has two, by the
+/// name and the id that the turn's files have: in a chat of its own and in a
+/// Terminal. What it is called for a client of before is as it was.
+#[test]
+fn a_run_names_its_repository_in_a_chat_and_in_a_terminal() {
+    let (ms, all) = two("claude", super::claude::STAND_IN);
+    super::doors::told(&ms, "repositories", "2");
+    prints(&ms, PASSED);
+    let begin = |more: &str| ms.open(&["sh", "-c", &format!("cd '{}' && exec {more}", all[0].display())]);
+    let words = ["checks 0 cargo test", "checks 0 cd ../server && cargo test"];
+    let whats = ["cargo test".to_owned(), format!("cd {} && cargo test", all[1].display())];
+    let names = |turn: &str, n: usize| {
+        let (name, what) = (["web", "server"][n], &whats[n]);
+        let id = turn.split_once(&format!(r#"","name":"{name}","folder":""#)).unwrap_or_else(|| panic!("{turn}")).0.rsplit('"').next().unwrap();
+        let told = format!(r#"{{"line":"passed","about":"tests","n":42,"runs":[{{"kind":"tests","what":"{what}","at":{{"id":"{id}","name":"{name}","what":"cargo test"}},"how":"passed","passed":42,"exit":0}}]}}"#);
+        assert_eq!(ran(turn), told, "{turn}");
+    };
+    let id = begin(&format!("'{}' chat --agent claude", ms.dir.join("moonship").display()));
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    for (n, words) in words.into_iter().enumerate() {
+        let mut lines = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#)).join("\n");
+        names(&recorded_of(&mut client, &mut lines, words), n);
+    }
+    let id = begin("claude");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    for words in words {
+        ms.ok(&["write", &id, &format!("{words}\r")]);
+        let ends = words.splitn(3, ' ').nth(2).unwrap();
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("ran {ends}")) && !r.contains("checks")));
+    }
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let mut lines = first.join("\n");
+    for (n, words) in words.into_iter().enumerate() {
+        names(&recorded_of(&mut client, &mut lines, words), n);
     }
 }
 

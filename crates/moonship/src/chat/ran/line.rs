@@ -92,8 +92,11 @@ pub type Hooked = (String, String);
 pub struct Part {
     /// What it looked at, and the tool whose last lines say how it ended.
     pub check: Option<(Kind, Tool)>,
-    /// The line's own words for it, with its pipe, on one line.
+    /// The line's own words for it, with its pipe, on one line; of a test or
+    /// a check in none of the chat's folders after the `cd` that leads there.
     pub text: String,
+    /// The same without that `cd`.
+    pub alone: String,
     /// What it is called with, without what only stands before it.
     pub words: Vec<String>,
     /// What has to be there for it to begin: itself, what stands before it,
@@ -1825,9 +1828,10 @@ impl Walk<'_> {
         // Of several in one the end says how all of them went, or that one
         // did not go well.
         let end = if is.checks.len() > 1 && end.bad() { End::Hidden(Why::Joined) } else { end };
-        let part = |check: Option<(Kind, Tool)>, text: String| Part {
+        let part = |check: Option<(Kind, Tool)>, alone: String, text: String| Part {
             check,
             text,
+            alone,
             words: words.clone(),
             needs: [self.gates.clone(), needs(&one.words, &words)].concat(),
             set: set.clone(),
@@ -1857,13 +1861,14 @@ impl Walk<'_> {
             into: one.into.clone(),
         };
         if is.checks.is_empty() {
-            self.parts.push(part(None, text));
+            self.parts.push(part(None, text.clone(), text));
         } else {
             let all: Vec<Part> = is
                 .checks
                 .iter()
                 .map(|(kind, tool, task)| {
-                    let mut part = part(Some((*kind, *tool)), there(task.clone().unwrap_or_else(|| text.clone()), &self.here, self.folder));
+                    let alone = task.clone().unwrap_or_else(|| text.clone());
+                    let mut part = part(Some((*kind, *tool)), alone.clone(), there(alone, &self.here, self.folder));
                     if let Some(task) = task {
                         part.words = task.split(' ').map(str::to_owned).chain(is.given.iter().cloned()).collect();
                     }
@@ -1932,6 +1937,7 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
     Part {
         check: Some((kind, Tool::Any)),
         text: there(on_one_line(command), here, folder),
+        alone: on_one_line(command),
         words: vec![plain(command)],
         needs: command.split_whitespace().take(1).map(str::to_owned).collect(),
         set: Vec::new(),

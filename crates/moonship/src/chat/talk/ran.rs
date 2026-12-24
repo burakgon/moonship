@@ -8,6 +8,7 @@ use super::*;
 use crate::chat::holds::{self, Homes};
 use crate::chat::kept;
 use crate::chat::ran::{self, Facts, Hooked, Kind, Look, Step};
+use crate::chat::several::{self, Place};
 use crate::review::ship::programs::hooks_in;
 use std::collections::HashSet;
 
@@ -24,6 +25,8 @@ pub(super) struct Together {
     /// kind; and whether its files propose a test.
     commands: Vec<(String, String, Kind)>,
     proposes: std::cell::OnceCell<bool>,
+    /// The project's repositories, where it has several.
+    repositories: std::cell::OnceCell<Vec<Place>>,
     /// Whether the agent's own hooks may run tests; and the hooks Git runs in
     /// each folder it was asked for, where it could tell.
     hooked: std::cell::OnceCell<bool>,
@@ -373,17 +376,22 @@ impl Talk {
         self.ran.here.entry(id.clone()).or_insert_with(|| stands.clone());
         let tests = || self.has_tests(together);
         let hooked = |git: &[Hooked]| self.hooked(together, git);
+        let repositories = || {
+            let read = || several::of(std::path::Path::new(&folder)).into_iter().map(|place| Place { folder: ran::real(&place.folder), ..place }).collect();
+            together.repositories.get_or_init(read).as_slice()
+        };
         let told = ran::record(
             Facts {
                 agent: self.head.str("agent").unwrap_or_default(),
                 end: item.str("end").unwrap_or_default(),
-                files: crate::chat::several::files(&item),
+                files: several::files(&item),
                 look: self.ran.looks.get(&id).copied(),
                 ended: item.num("began").zip(item.num("ms")).map(|(began, ms)| began + ms),
                 steps,
                 asks,
                 later,
                 folder: &folder,
+                repositories: &repositories,
                 clips,
                 own: &together.commands,
                 tests: &tests,

@@ -552,6 +552,7 @@ struct Turn {
     /// Where its agent's shell stands as the turn begins.
     stands: &'static str,
     tests: bool,
+    repositories: Vec<Repository>,
     clips: Vec<J>,
     own: Vec<(String, String, Kind)>,
     /// What was asked about: did hooks run some as Git did these.
@@ -565,7 +566,7 @@ fn edits(at: f64, what: &str) -> Step {
 
 impl Turn {
     fn new() -> Turn {
-        Turn { steps: Vec::new(), asks: Vec::new(), end: "done", files: None, look: None, ended: None, later: Vec::new(), agent: "pi", stands: FOLDER, tests: true, clips: Vec::new(), own: Vec::new(), asked: Default::default() }
+        Turn { steps: Vec::new(), asks: Vec::new(), end: "done", files: None, look: None, ended: None, later: Vec::new(), agent: "pi", stands: FOLDER, tests: true, repositories: Vec::new(), clips: Vec::new(), own: Vec::new(), asked: Default::default() }
     }
 
     /// A step that ended at `s1`'s second, `s2`'s and so on.
@@ -610,7 +611,7 @@ impl Turn {
             self.asked.replace(git.to_vec());
             false
         };
-        let facts = Facts { agent: self.agent, end: self.end, files: self.files, look: self.look, ended: self.ended, steps: self.steps.clone(), asks: self.asks.clone(), later: self.later.clone(), folder: FOLDER, clips: self.clips.clone(), own: &self.own, tests: &|| self.tests, hooked: &hooked };
+        let facts = Facts { agent: self.agent, end: self.end, files: self.files, look: self.look, ended: self.ended, steps: self.steps.clone(), asks: self.asks.clone(), later: self.later.clone(), folder: FOLDER, repositories: &|| &self.repositories, clips: self.clips.clone(), own: &self.own, tests: &|| self.tests, hooked: &hooked };
         (record(facts, &mut stands), stands)
     }
 
@@ -1299,6 +1300,105 @@ fn a_run_of_another_folder_says_which() {
     // One nobody knows has no name to say.
     let went = Turn::new().step("agent", "Mend it", "").step("run", "cargo test", r#""exit":0,"in":"s1""#).with(|turn| (turn.agent, turn.steps[0].here) = ("claude", Some("?s1".into())));
     assert_eq!(went.record().unwrap().arr("runs")[0].str("what"), Some("cargo test"));
+}
+
+#[test]
+fn a_run_says_of_which_repository_it_was_where_the_project_has_several() {
+    let place = |id: &str, name: &str, folder: &str| Repository { id: id.into(), name: name.into(), folder: folder.into() };
+    let three = [place("a1", "orbit", FOLDER), place("b2", "server", "/home/ada/server"), place("c3", "engine", "/home/ada/orbit/engine")];
+    let own = || vec![("Test".to_owned(), "make test && npm test".to_owned(), Kind::Tests), ("All".to_owned(), "npm test; cd ../server; npm test".to_owned(), Kind::Tests), ("Both".to_owned(), "npm test && make -C ../server test".to_owned(), Kind::Tests)];
+    let turn = |line: &str, of: &[Repository]| Turn::new().ran(line, 0, "").with(|turn| (turn.own, turn.repositories) = (own(), of.to_vec()));
+    let runs = |turn: Turn| turn.record().unwrap().arr("runs").to_vec();
+    let at = |run: &J| run.get("at").map(|at| format!("{} {}: {}", at.str("id").unwrap(), at.str("name").unwrap(), at.str("what").unwrap())).unwrap_or_default();
+    let table = [
+        // Where the chat is, and where a `cd` went: without that.
+        ("cargo test", "a1 orbit: cargo test"),
+        ("cd ../server && cargo test 2>&1 | tail -3", "b2 server: cargo test 2>&1 | tail -3"),
+        ("cd /home/ada/server/api && npm test", "b2 server: npm test"),
+        ("cd engine/src && cargo test", "c3 engine: cargo test"),
+        ("bash -c 'cd ../server && cargo clippy'", "b2 server: cargo clippy"),
+        ("env -C ../server npm test", "b2 server: env -C ../server npm test"),
+        ("make test && npm test", "a1 orbit: make test && npm test"),
+        // An option of its own sends it there.
+        ("npm --prefix ../server test", "b2 server: npm --prefix ../server test"),
+        ("cargo test --manifest-path=/home/ada/server/Cargo.toml", "b2 server: cargo test --manifest-path=/home/ada/server/Cargo.toml"),
+        ("make -C engine test", "c3 engine: make -C engine test"),
+        ("go test -C ../server ./...", "b2 server: go test -C ../server ./..."),
+        // These name nothing of another: a pattern, a test, where it builds.
+        ("npx prettier --check 'src/**/*.ts' web/*.css", "a1 orbit: npx prettier --check 'src/**/*.ts' web/*.css"),
+        ("cargo test ui::list -- --exact", "a1 orbit: cargo test ui::list -- --exact"),
+        ("cargo test --target-dir ../server/target", "a1 orbit: cargo test --target-dir ../server/target"),
+        ("pytest -q /home/ada/orbit/tests --junitxml=/tmp/out.xml", "a1 orbit: pytest -q /home/ada/orbit/tests --junitxml=/tmp/out.xml"),
+        // Of another as well, or nobody knows of what.
+        ("pytest ../server/tests", ""),
+        ("pytest tests engine/tests", ""),
+        ("ruff check ..", ""),
+        ("eslint --config=../server/eslint.config.js src", ""),
+        ("make test DIR=../server", ""),
+        ("pytest ~/server/tests", ""),
+        ("pytest $REPO/tests", ""),
+        ("cargo test --manifest-path $REPO/Cargo.toml", ""),
+        ("npm test; cd ../server; npm test", ""),
+        ("npm test && make -C ../server test", ""),
+        ("cd $COPY && cargo test", ""),
+        // In none of them: above, beside, and one whose name begins as theirs.
+        ("cd .. && cargo test", ""),
+        ("cd /home/ada/orbit-2 && cargo test", ""),
+        ("cd ../server-old && npm test", ""),
+    ];
+    let wrong: Vec<String> = table
+        .iter()
+        .filter_map(|(line, says)| {
+            let told = runs(turn(line, &three));
+            let of: Vec<String> = told.iter().map(&at).collect();
+            // All else is as it is with one repository.
+            let mut without = told.clone();
+            without.iter_mut().for_each(|run| drop(run.remove("at")));
+            let one = [runs(turn(line, &[])), runs(turn(line, &three[..1]))];
+            (of != [*says] || one.iter().any(|one| *one != without)).then(|| format!("{line}: {of:?}, not {says:?}; {:?}", one[0]))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Where its agent sent it, and where nobody knows that it went.
+    let sent = |here: &'static str| runs(turn("cargo test", &three).with(|turn| (turn.agent, turn.steps[0].here) = ("codex", Some(here.into()))));
+    assert_eq!(at(&sent("/home/ada/server")[0]), "b2 server: cargo test");
+    assert_eq!(at(&sent("?s1")[0]), "");
+    // One of the project's own that Moonship ran is one of the chat's.
+    let action = Turn::new().step("tool", "moonship · moonship_action_run", r#""out":"{\"name\":\"Test\",\"exit\":0,\"output\":\"\"}""#).with(|turn| (turn.own, turn.repositories) = (own(), three.to_vec()));
+    assert_eq!(at(&runs(action)[0]), "a1 orbit: make test && npm test");
+    // Of each target of one line.
+    let both: Vec<String> = runs(turn("make -C ../server lint test", &three)).iter().map(&at).collect();
+    assert_eq!(both, ["b2 server: make test", "b2 server: make lint"]);
+}
+
+/// As the windows' and the phones' own tests read it.
+#[test]
+fn the_runs_of_several_repositories_are_told_as_the_examples_have_them() {
+    let example = include_str!("../../../tests/chat/several.json").split_once("\n  \"ran\": ").unwrap().1.lines().next().unwrap().trim_end_matches(',');
+    let place = |id: u8, name: &str, folder: &str| Repository { id: format!("{id:032}"), name: name.into(), folder: folder.into() };
+    let turn = Turn::new().ran("cargo test", 0, &passes(42)).ran("cd '/home/dev/Acme Work/server' && cargo test", 0, &passes(17)).ran("cd /home/dev && npm run build", 0, "");
+    let told = turn.with(|turn| turn.repositories = vec![place(1, "web", FOLDER), place(2, "server", "/home/dev/Acme Work/server")]).record().unwrap();
+    assert_eq!(told.text(), example);
+}
+
+/// A chat above its repositories, whose names on the disk may be others than
+/// the ones in a line.
+#[test]
+fn a_run_says_its_repository_by_whichever_name_its_folder_has() {
+    let dir = std::env::temp_dir().join(format!("ms-whose-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("acme/web/src")).unwrap();
+    std::fs::create_dir_all(dir.join("acme/web/vendor/lib/.git")).unwrap();
+    std::fs::create_dir_all(dir.join("acme/server")).unwrap();
+    std::os::unix::fs::symlink(dir.join("acme"), dir.join("short")).unwrap();
+    let places = ["web", "server"].map(|name| Repository { id: String::new(), name: name.into(), folder: real(&dir.join("acme").join(name)) });
+    let of = |here: &str, line: &str| {
+        let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        whose::repository(&places, dir.join(here).to_str().unwrap(), &words, super::ends::Tool::Pytest).map(|of| of.name.clone()).unwrap_or_default()
+    };
+    let told = [("acme/web", "pytest"), ("short/web/src", "pytest"), ("short/server/gone/since", "pytest"), ("short/web", "pytest ../server"), ("acme", "pytest web/tests"), ("acme", "pytest --prefix web"), ("acme/web/vendor/lib", "pytest")].map(|(here, line)| of(here, line));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(told, ["web", "web", "server", "", "", "web", ""]);
 }
 
 #[test]

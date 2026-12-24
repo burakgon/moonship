@@ -780,7 +780,7 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
 
     {"line":"failed|stale|running|then|none|unfinished|unknown|passed|untested|commands|pictures|answers",
      "about"?:"tests|build|types|lint|format|checks","was"?:"passed|failed","then"?:"cargo fmt","n"?:42,"of"?:43,
-     "runs"?:[{"step","kind":"tests|build|types|lint|format","what":"cargo test --workspace",
+     "runs"?:[{"step","kind":"tests|build|types|lint|format","what":"cargo test --workspace","at"?:{"id","name","what"},
                "how":"passed|failed|running|unfinished|unknown|none|refused","passed"?,"failed"?,"skipped"?,"exit"?,"ms"?,
                "began"?,"stale"?:true,"then"?,"why"?:"piped|joined|untold","hid"?:"tail","times"?:3,"in"?}],"more"?:2,
      "others"?:6,"othersFailed"?:1,"pictures"?:3,"clips"?:[{"step","path","bytes"?}],
@@ -821,6 +821,13 @@ the chat's. `clips` are at most 4 recordings of Moonship's browser that were the
 computer; a picture it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`)
 counts as no command. `answers` are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused`
 count them all; the words of a standing answer are its `what`.
+
+In a project with several repositories a run has `at` where it was of one of them: that one's `id` and `name`, as a
+turn's `checkpoint` has them, and `what` without the `cd` that leads there. A client says these in the place of the
+run's own `what`, "cargo test" and "in server", which stays as it was for a client of before. It is the repository of
+the folder the run began in, whichever folder of it that is, or of the one an option of its own sends it to
+(`npm --prefix ../server test`). None is told where that folder is in no repository of the project, as above them all,
+where nobody knows it, and where the run's words name something of another one too: what it says itself stands then.
 
 Out of sight is a program or a script that nobody knows, a line that cannot be taken apart (`$(…)`, a loop, a
 here-document, one of more than 16 KB or 200 commands), a tool whose name does not say that it only looks, a line of the

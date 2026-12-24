@@ -12,13 +12,16 @@ mod line;
 mod sieve;
 #[cfg(test)]
 mod tests;
+mod whose;
 mod wording;
 
 use super::js::J;
+use super::several::Place as Repository;
 use ends::{Began, Own, Said, Tool};
 pub use line::{Hooked, Kind, Left};
 use line::{End, Part, Sight, Told, Why};
 use std::collections::{BTreeMap, BTreeSet};
+pub use whose::real;
 
 /// The most of each a turn tells of.
 const RUNS: usize = 12;
@@ -108,6 +111,9 @@ pub struct Facts<'a> {
     /// and up to where that ended.
     pub later: Vec<Step>,
     pub folder: &'a str,
+    /// The repositories of the project, as the disk names them, where it has
+    /// several.
+    pub repositories: &'a dyn Fn() -> &'a [Repository],
     /// Recordings there are, by the step that made each.
     pub clips: Vec<J>,
     /// The project's own commands that test or check, word for word.
@@ -156,6 +162,10 @@ struct Run {
     at: Place,
     kind: Kind,
     what: String,
+    /// The same without the `cd` that says where it ran, and what it is
+    /// called with.
+    alone: String,
+    words: Vec<String>,
     how: How,
     said: Said,
     exit: Option<i64>,
@@ -858,6 +868,8 @@ impl Seen {
             at,
             kind,
             what: part.text.clone(),
+            alone: part.alone.clone(),
+            words: part.words.clone(),
             how,
             said,
             exit,
@@ -1124,7 +1136,8 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
         rows.sort_by_key(|n| *n != first);
     }
     if !rows.is_empty() {
-        told.set("runs", J::Arr(rows.iter().take(RUNS).map(|n| seen.runs[*n].j()).collect()));
+        let repositories = (facts.repositories)();
+        told.set("runs", J::Arr(rows.iter().take(RUNS).map(|n| seen.runs[*n].j(repositories)).collect()));
         if rows.len() > RUNS {
             told.set("more", rows.len() - RUNS);
         }
@@ -1147,8 +1160,12 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
 }
 
 impl Run {
-    fn j(&self) -> J {
-        let mut told = J::obj().with("step", self.step.as_str()).with("kind", self.kind.word()).with("what", self.what.as_str()).with("how", self.how.word());
+    fn j(&self, repositories: &[Repository]) -> J {
+        let mut told = J::obj().with("step", self.step.as_str()).with("kind", self.kind.word()).with("what", self.what.as_str());
+        if let Some(of) = whose::repository(repositories, &self.scope.here, &self.words, self.scope.tool) {
+            told.set("at", J::obj().with("id", of.id.as_str()).with("name", of.name.as_str()).with("what", self.alone.as_str()));
+        }
+        told.set("how", self.how.word());
         for (name, n) in [("passed", self.said.passed), ("failed", self.said.failed), ("skipped", self.said.skipped)] {
             if let Some(n) = n {
                 told.set(name, n);
