@@ -369,7 +369,21 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     let homes: Vec<Place> = vec![(agent("antigravity"), Some(home.0.join("agy")), String::new())];
     let chats = [home.0.join("nowhere"), home.0.join("chats")];
     let mut memo = Memo::default();
-    let found = list_in(&homes, &chats, &mut memo);
+    // A journal nobody has open is not running. What another test starts at
+    // that moment holds one written just before open until its program runs.
+    let let_go = |memo: &mut Memo| {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let found = list_in(&homes, &chats, memo);
+            let open: Vec<_> = found.iter().filter(|c| c.running).map(|c| &c.id).collect();
+            if open.is_empty() {
+                return found;
+            }
+            assert!(Instant::now() < until, "nobody has these open, and they still count as open: {open:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let found = let_go(&mut memo);
     assert_eq!(found.iter().map(|c| (c.agent, c.id.clone(), c.title.as_str(), c.used)).collect::<Vec<_>>(), [
         ("gemini", id(1), "Review the retry", 9_000),
         ("qwen", id(2), "Hello there", 8_000),
@@ -387,13 +401,7 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     let open = Journal::open(found[0].journal.as_ref().unwrap()).unwrap();
     assert!(list_in(&homes, &chats, &mut memo)[0].running);
     drop(open);
-    // What another test starts at that moment holds it open until its
-    // program runs.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while list_in(&homes, &chats, &mut memo)[0].running {
-        assert!(std::time::Instant::now() < until, "let go of, it still counts as open");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let_go(&mut memo);
     let found = |agent: &str, id: &str| journals::find(agent, id, &chats).map(|c| c.title);
     assert_eq!((found("gemini", &id(1)).as_deref(), found("qwen", &id(1)), found("gemini", &id(99)), found("claude", &id(8))), (Some("Review the retry"), None, None, None));
 }
