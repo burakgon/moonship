@@ -688,35 +688,51 @@ struct ProgramScrollTests {
         }
     }
 
-    /// Over rows that are known already the text is where a flick ends long before a
-    /// program on a busy computer. It stays there as long as that one still comes
-    /// nearer, and is where the program stands once it stops on its way.
-    @Test(arguments: ["codex", "less"]) func theTextWaitsForAProgramThatStillComesNearer(app: String) throws {
+    /// Up and down again over a program that goes a row for each notch, and up once
+    /// more over the rows that are known by now: the text stands where that ends long
+    /// before the program, which is as `busy` as that from there on. How many rows up
+    /// the program is in the end.
+    private func known(_ app: String, _ busy: (Pager) -> Void = { _ in }) throws -> (seen: Seen, gone: Int) {
         let pager = Pager(Self.conversation(600, seed: 5), view: 33)
         pager.tells = app == "codex"
+        pager.top -= 300
+        let home = pager.top
         let stage = try Stage(pager, app: app)
         defer { stage.session.fleet.shutdown() }
-        let up = Finger(name: "", speed: 60, seconds: 0.1, lets: true)
-        let down = Finger(name: "", speed: -60, seconds: 0.1, lets: true)
+        let up = Finger(name: "", speed: 100, seconds: 0.16, lets: true)
+        let down = Finger(name: "", speed: -100, seconds: 0.16, lets: true)
         var seen = try drag(up, stage, trip: 0.012)
-        let far = Int(seen.way.rounded())
-        #expect(far > 20)
         seen = try drag(down, stage, trip: 0.012, memory: seen.memory)
-        #expect(pager.top == pager.count - pager.view)
-
-        pager.slow = (0.45, max(2, far / 14))
-        seen = try drag(up, stage, trip: 0.012, memory: seen.memory, lifted: 13)
+        #expect(pager.top == home)
+        busy(pager)
+        seen = try drag(up, stage, trip: 0.012, memory: seen.memory, lifted: 25)
         #expect(seen.wrong == 0, "\(seen.first)")
-        #expect(seen.seconds > 5, "it took \(seen.seconds) s")
-        #expect(seen.back < 1.1, "\(seen.back) rows back")
-        #expect(pager.top <= pager.count - pager.view - far + 3, "\(pager.top)")
+        return (seen, home - pager.top)
+    }
 
-        pager.slow = nil
-        seen = try drag(down, stage, trip: 0.012, memory: seen.memory)
-        (pager.slow, pager.stops) = ((0.45, max(2, far / 14)), far / 2)
-        seen = try drag(up, stage, trip: 0.012, memory: seen.memory, lifted: 13)
-        #expect(seen.wrong == 0, "\(seen.first)")
-        #expect(pager.top == pager.count - pager.view - far / 2)
+    /// On a busy computer the program comes there seconds later. As long as it still
+    /// comes the text does not go back to it.
+    @Test(arguments: ["codex", "less"]) func theTextWaitsForASlowProgramThatStillComes(app: String) throws {
+        let far = try known(app).gone
+        #expect(far > 36)
+        for (rows, pause, least) in [(8, 0.8, 4.0), (6, 0.8, 5.0), (4, 0.6, 5.5)] {
+            let (seen, gone) = try known(app) { $0.slow = (pause, rows) }
+            let name = "\(rows) rows every \(pause) s"
+            #expect(seen.seconds > least, "\(name): \(seen.seconds) s")
+            #expect(seen.back < 1.1, "\(name): \(seen.back) rows back")
+            #expect(gone == far, "\(name)")
+        }
+    }
+
+    /// One that stops on its way is not waited for, and after twelve seconds none is:
+    /// the text goes to where the program stands.
+    @Test func theTextGoesToASlowProgramThatDoesNotCome() throws {
+        for left in [0, 6, 12, 24] {
+            let (seen, gone) = try known("codex") { ($0.slow, $0.stops) = ((0.3, 3), left) }
+            #expect(seen.seconds < 6.2 && gone == left, "after \(left) rows: \(gone), \(seen.seconds) s")
+        }
+        let (seen, gone) = try known("codex") { $0.slow = (0.8, 2) }
+        #expect((12.0...15.5).contains(seen.seconds) && (24...41).contains(gone), "\(gone), \(seen.seconds) s")
     }
 
     /// A program can be so late with its first answer that its text is taken to end

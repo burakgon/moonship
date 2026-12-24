@@ -857,8 +857,9 @@ struct ReelWheel {
         (moved, gone) = (now, rows < 0 ? -1 : 1)
         ended = 0
         // An answer can take its time, and the program go further for the last
-        // notches than was thought. But not so long after them.
-        guard rows > 0 ? asks.older > 0 : known || now - asks.newer < max(0.8, patience * 2) else {
+        // notches than was thought. But not so long after them, once none is left
+        // that it could still answer.
+        guard rows > 0 ? asks.older > 0 : known || asks(-1) || now - asks.newer < max(0.8, patience * 2) else {
             sent.removeAll(where: \.isLate)
             return false
         }
@@ -953,11 +954,14 @@ struct ReelWheel {
     /// so many such, if any, the program goes no further that way.
     ///
     /// Where rows beyond those that it shows were `seen` it has not ended: it takes
-    /// longer than ever, and more notches would only have it go too far.
+    /// longer than ever, and more notches would only have it go too far. Text that
+    /// stands where it ends already, so that none count, has more time for that.
     mutating func expire(at now: TimeInterval, after many: Int?, seen: (Int) -> Bool = { _ in false }) {
+        let long = many == nil ? 1.5 : 0.8
         // The program goes all of a way in one go. Where it stands for a while, what
         // is left of it was reckoned wrong.
-        if rest != 0, now - heeded > (isSlow ? max(0.5, pause * 6) : max(0.1, pause * 4)) {
+        let still = isSlow ? max(0.5, pause * 6) : max(0.1, pause * 4)
+        if rest != 0, now - heeded > (many == nil && seen(rest < 0 ? -1 : 1) ? max(still, long) : still) {
             rest = 0
             odd += 1
         }
@@ -965,7 +969,7 @@ struct ReelWheel {
         while let n = sent.firstIndex(where: { !$0.isLate }) {
             let way = sent[n].rows < 0 ? -1 : 1
             let goesOn = seen(way)
-            let time = goesOn ? max(patience, 0.8) : patience
+            let time = goesOn ? max(patience, long) : patience
             guard now - sent[n].since > time else { break }
             sent[n].isLate = true
             guard now - moved > time else { continue }

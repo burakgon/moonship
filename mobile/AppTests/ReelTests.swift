@@ -402,6 +402,12 @@ struct ReelTests {
         #expect(wheel.went(-1, at: 3, known: false) == false)
         // Claude Code shows that it has more: then nothing else can move it.
         #expect(wheel.went(-1, at: 3, known: true) == true)
+        // On a busy computer an answer can take seconds: it is one as long as notches
+        // that way wait for theirs.
+        var slow = ReelWheel(grows: false, stride: 1)
+        #expect(slow.notches(for: -3, view: 30, at: 1, exactly: true) < 0)
+        slow.expire(at: 1.3, after: nil)
+        #expect(slow.went(-1, at: 2.9, known: false) == true)
         // An answer cannot come before the way there and back is gone.
         var far = ReelWheel(grows: true, stride: 1)
         far.allow(0.1)
@@ -466,6 +472,25 @@ struct ReelTests {
         far.allow(0.2)
         #expect(far.notches(for: 60, view: 20, at: 1, exactly: false) == 7)
         #expect(far.notches(for: 60, view: 20, at: 1.05, exactly: false) == 0)
+    }
+
+    /// Sent again too soon, notches have a slow program go too far. Text that stands
+    /// where it ends gives them more time than one that goes.
+    @Test func textThatStandsGivesItsNotchesTime() {
+        var stands = ReelWheel(grows: true, stride: 1)
+        stands.allow(0.05)
+        #expect(stands.notches(for: 3, view: 30, at: 1, exactly: true) == 4)
+        #expect(stands.went(3, at: 1.06, known: true) == true)
+        #expect(stands.notches(for: 3, view: 30, at: 1.2, exactly: true) == 3)
+        var goes = stands
+        stands.expire(at: 2.6, after: nil) { _ in true }
+        #expect(stands.ahead == 3)
+        stands.expire(at: 2.8, after: nil) { _ in true }
+        #expect(stands.ahead == 0)
+        goes.expire(at: 1.9, after: 2) { _ in true }
+        #expect(goes.ahead == 3)
+        goes.expire(at: 2.1, after: 2) { _ in true }
+        #expect(goes.ahead == 0)
     }
 
     /// A program that draws slowly answers late. Where rows were seen before, an end
