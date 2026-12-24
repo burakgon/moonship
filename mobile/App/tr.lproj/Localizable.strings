@@ -781,7 +781,7 @@
 "No MCP servers are set up for this conversation." = "Bu konuşmada kurulu MCP sunucusu yok.";
 "Add one in MCP Servers, on a computer." = "Bir bilgisayarda Settings › MCP Servers’dan ekleyin.";
 "Try or change one of your list in MCP Servers, on a computer." = "Listenizdeki bir sunucuyu, bir bilgisayarda Settings › MCP Servers’da deneyin ya da değiştirin.";
-"%lld of %lld connected" = "%2$lld sunucudan %1$lld bağlı";
+"%lld of %lld connected" = "%2$lld sunucudan %1$lld tanesi bağlı";
 "1 server" = "1 sunucu";
 "%lld servers" = "%lld sunucu";
 "Your list" = "Listenizden";

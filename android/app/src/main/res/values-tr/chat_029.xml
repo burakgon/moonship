@@ -144,7 +144,7 @@
     <string name="panel_mcp_none">Bu konuşmada kurulu MCP sunucusu yok.</string>
     <string name="panel_mcp_how">Bir bilgisayarda Settings › MCP Servers’dan ekleyin.</string>
     <string name="panel_refresh">Yenile</string>
-    <string name="panel_mcp_connected">%2$d sunucudan %1$d bağlı</string>
+    <string name="panel_mcp_connected">%2$d sunucudan %1$d tanesi bağlı</string>
     <plurals name="mcp_tools">
         <item quantity="one">%d araç</item>
         <item quantity="other">%d araç</item>
