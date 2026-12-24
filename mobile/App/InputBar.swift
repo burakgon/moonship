@@ -13,6 +13,9 @@ struct InputBar: View {
     let circle: Bool
     /// The keyboard's key stands in the row, not in the column of a Duo's cover.
     let keyboardKey: Bool
+    /// How tall the page is that this is the foot of.
+    let height: CGFloat
+    @Environment(\.dynamicTypeSize) private var size
     /// Nothing could be typed for a moment. Most of what is in the way passes
     /// before anyone could read of it.
     @State private var late = false
@@ -25,7 +28,7 @@ struct InputBar: View {
             if sleeps || terminal.inputRejected || terminal.needsScreenRefresh || late && terminal.saysWait
                 || hidden > 0
             {
-                line.modifier(BesideHinge())
+                plane.modifier(BesideHinge())
             }
             if terminal.composing {
                 ComposeRow(terminal: terminal).modifier(BesideHinge())
@@ -82,6 +85,19 @@ struct InputBar: View {
     /// That its agent sleeps does not pass by itself, and is said at once;
     /// where its computer is away that comes first.
     private var sleeps: Bool { terminal.asleep && host.online && terminal.pendingOpen == nil }
+
+    /// The line over the row. In the largest type it may be taller than the
+    /// Terminal has room for: it scrolls then, with the row in sight under it.
+    @ViewBuilder private var plane: some View {
+        if size.isAccessibilitySize {
+            AtMost(height: max(Measure.line, height - 150)) {
+                ScrollView { line }.scrollBounceBehavior(.basedOnSize)
+            }
+            .clipShape(.rect(cornerRadius: Measure.corner))
+        } else {
+            line
+        }
+    }
 
     /// The most pressing first: that nobody is there who takes words, those
     /// that did not get through, the connection, what the screen waits for,

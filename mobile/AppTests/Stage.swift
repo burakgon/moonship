@@ -96,6 +96,11 @@ import XCTest
         try await Task.sleep(for: .milliseconds(300))
     }
 
+    /// The system's type is that large.
+    func type(_ size: UIContentSizeCategory) {
+        window.rootViewController?.traitOverrides.preferredContentSizeCategory = size
+    }
+
     /// The Terminal that is in sight.
     var canvas: GridView? {
         // Each view once: a lazy search asks for each found one again, at every depth.
@@ -117,6 +122,9 @@ import XCTest
 
     /// What a control says of itself.
     func label(_ id: String) -> String? { heard { ScriptedChat.name(of: $0) == id }?.accessibilityLabel }
+
+    /// Where it stands on the screen.
+    func frame(_ id: String) -> CGRect? { heard { ScriptedChat.name(of: $0) == id }?.accessibilityFrame }
 
     /// Presses it once it does, as VoiceOver would.
     func press(_ id: String, line: UInt = #line) async throws {

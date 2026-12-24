@@ -590,4 +590,22 @@ import XCTest
         XCTAssertEqual(host.facts[1]?.sleep, .waking)
         XCTAssertNil(fleet.said(in: terminal))
     }
+
+    /// Why it did not wake is read to its end in the largest type, too, with
+    /// the way on under it: neither lies over the keys, nor behind them.
+    func testWhyOneDidNotWakeStandsOverTheKeysInTheLargestType() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        try stage.computer.show()
+        stage.fleet.compactColumn = .detail
+        stage.host.facts[1] = AgentsAsleep.agent(
+            1, .notWoken, "No conversation found with session ID: 00016a85-1111")
+        stage.type(.accessibilityExtraExtraExtraLarge)
+        var places: [CGRect] { ["sleep-line", "sleep-wake", "key-bar-add"].compactMap { stage.frame($0) } }
+        try await stage.until("It is not said over the keys") { places.count == 3 && places[0].height > 300 }
+        // What stands there moves to its place for a moment.
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertLessThanOrEqual(places[0].maxY, places[1].minY, "\(places)")
+        XCTAssertLessThanOrEqual(places[1].maxY, places[2].minY, "\(places)")
+    }
 }

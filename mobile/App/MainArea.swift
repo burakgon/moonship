@@ -24,6 +24,8 @@ struct MainArea: View {
     @State private var below: CGFloat = 0
     /// The page's width: the bar has no more room than that for the tabs.
     @State private var width: CGFloat?
+    /// The page's height: what is in the way over the keys has a part of it at most.
+    @State private var height: CGFloat = .infinity
     /// The project's actions of the workspace in front, for "…".
     @State private var work = WorkspaceWork()
 
@@ -139,7 +141,7 @@ struct MainArea: View {
                         InputBar(
                             host: host, terminal: terminal, circle: circle && !immersive,
                             // The column of a Duo's cover holds it while the keyboard is down.
-                            keyboardKey: !firstRow || typing
+                            keyboardKey: !firstRow || typing, height: height
                         )
                         .id(ObjectIdentifier(terminal))
                     } else if circle && !terminal.reads && !immersive {
@@ -158,15 +160,18 @@ struct MainArea: View {
         // On a Duo's cover the tabs stand in the screen's first row, and
         // leave it while the keyboard is up.
         .firstRowStrip(firstRow, rests: firstRowRests, showsStrip: !typing) { TabStrip(host: host) }
+        // As tall as its room, whatever its foot holds.
+        .frame(minHeight: 0, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self) {
             $0.safeAreaInsets.bottom
         } action: {
             below = $0
         }
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
+        .onGeometryChange(for: CGSize.self) {
+            $0.size
         } action: {
-            width = $0
+            width = $0.width
+            height = $0.height
         }
         .fullScreenSurface(immersive)
         // Several panes stand on one ground with the tabs over them.
