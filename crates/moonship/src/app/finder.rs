@@ -207,7 +207,7 @@ impl Entry {
                 if word.starts_with('#') {
                     return (place == word).then_some(0);
                 }
-                let sleeps = self.state.sleeps() && more.split_whitespace().any(|said| said.starts_with(word.as_str()));
+                let sleeps = more.split_whitespace().any(|said| said.starts_with(word.as_str()));
                 return near.filter(|grade| *grade <= 2).or_else(|| sleeps.then_some(4));
             }
             let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_) | Goal::Setting(_)) || *grade <= 3);
@@ -1656,7 +1656,11 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
         // Its pull request finds it too, by "#128" and by its title.
         let pull = bar.pulls.get(&ws.id).map(|mark| format!("#{} {}", mark.number, mark.title)).unwrap_or_default();
-        let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder, &pull];
+        // One whose agents all sleep is found by that also while it has the
+        // sign of an answer not read.
+        let asleep = row.agents().next().is_some() && row.agents().all(|id| bar.sleeps(id));
+        let sleeps = |sleeps: bool| if sleeps { super::sidebar::State::Asleep.words() } else { "" };
+        let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &sleeps(asleep).to_owned(), &ws.folder, &pull];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
         // A temp project by its sign, and beside "Temp" its folder.
         let aside = if ws.temp { format!("{} · {}", row.aside(), bar.abbreviate(&ws.folder)) } else { row.aside().to_owned() };
@@ -1673,20 +1677,20 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
             group: "",
         });
         for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))).chain(pages) {
-            let (name, state) = (bar.name(id).into_owned(), bar.state(id));
+            let name = bar.name(id).into_owned();
             // The row stands for the tab it is called after, but for one
-            // that sleeps there while the row tells of another.
-            if fold(&name) == fold(&row.name) && (!state.sleeps() || row.state.sleeps()) {
+            // that sleeps there beside another that is awake.
+            if fold(&name) == fold(&row.name) && (!bar.sleeps(id) || asleep) {
                 continue;
             }
             found.push(Entry {
                 goal: Goal::Tab(computer.to_owned(), id),
                 face: Face::Icon(bar.kind(id)),
-                words: [fold(&name), format!("#{id}"), if state.sleeps() { fold(state.words()) } else { String::new() }],
+                words: [fold(&name), format!("#{id}"), fold(sleeps(bar.sleeps(id)))],
                 name,
                 aside: row.name.clone(),
                 end: end.clone(),
-                state,
+                state: bar.state(id),
                 inferred: bar.guessed(id),
                 tab: true,
                 group: "",
@@ -2069,8 +2073,9 @@ mod tests {
     fn a_tab_whose_agent_sleeps_is_found_by_that_too_and_no_other_is() {
         use super::super::sidebar::State;
         let mut finder = finder("");
-        for (name, state) in [("Fix the login", State::Asleep), ("Read the logs", State::Waking), ("Port the docs", State::Quiet)] {
-            finder.places.push(Entry { tab: true, state, ..place(name, "#7", state.words()) });
+        // The second has the tick of an answer not read.
+        for (name, state, sleeps) in [("Fix the login", State::Asleep, true), ("Read the logs", State::Done, true), ("Port the docs", State::Quiet, false)] {
+            finder.places.push(Entry { tab: true, state, ..place(name, "#7", if sleeps { State::Asleep.words() } else { "" }) });
         }
         let found = |finder: &mut Finder, typed: &str| {
             finder.list.text = super::super::text_field::TextField::new(typed.into(), false);

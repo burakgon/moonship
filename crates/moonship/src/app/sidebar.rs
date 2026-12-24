@@ -2406,6 +2406,13 @@ impl Bar {
         Some((facts.sleep, &facts.sleep_says))
     }
 
+    /// Whether the agent in a Terminal is asleep: also as it wakes, until it
+    /// has drawn something, and where it did not wake.
+    pub fn sleeps(&self, id: u32) -> bool {
+        use crate::asleep::{ASLEEP, NOT_WOKEN, WAKING};
+        self.sleep(id).is_some_and(|(sleep, _)| matches!(sleep, ASLEEP | WAKING | NOT_WOKEN))
+    }
+
     /// Since when it sleeps, by this computer's clock, as a tip says it.
     pub(super) fn asleep_since(&self, id: u32) -> Option<String> {
         self.sleep(id).filter(|&(sleep, _)| sleep == crate::asleep::ASLEEP)?;

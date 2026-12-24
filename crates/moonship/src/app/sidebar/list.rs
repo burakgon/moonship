@@ -57,11 +57,6 @@ impl State {
         }
     }
 
-    /// Whether its program does not run, or only begins to again.
-    pub fn sleeps(self) -> bool {
-        matches!(self, State::Asleep | State::Waking)
-    }
-
     /// Whether it wants the person: its sign leads to it.
     fn wants(self) -> bool {
         matches!(self, State::Done | State::PlanNeedsYou | State::Waiting | State::Failed)
@@ -215,6 +210,11 @@ pub struct Entry {
 impl Entry {
     pub fn aside(&self) -> &str {
         &self.aside
+    }
+
+    /// The Terminals of its agents, in the order of their tabs.
+    pub fn agents(&self) -> impl Iterator<Item = u32> + '_ {
+        self.agents.iter().map(|agent| agent.terminal)
     }
 
     pub fn line(&self) -> &str {
@@ -916,10 +916,15 @@ impl Bar {
 
     pub fn state(&self, id: u32) -> State {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
+        // An answer or a failure nobody looked at keeps its sign, as of any
+        // agent; the moon comes once it was read.
+        let unread = match facts.status.as_str() {
+            "done" => self.needs(id),
+            "error" => self.looked != Some(id),
+            _ => false,
+        };
         match facts.sleep {
-            // An answer nobody looked at keeps its tick; then the moon comes.
-            crate::asleep::ASLEEP if facts.status == "done" && self.needs(id) => return State::Done,
-            crate::asleep::ASLEEP => return State::Asleep,
+            crate::asleep::ASLEEP if !unread => return State::Asleep,
             crate::asleep::WAKING => return State::Waking,
             crate::asleep::NOT_WOKEN => return State::Failed,
             _ => {}
@@ -2767,7 +2772,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_nobody_looked_at_keeps_its_tick_while_its_agent_sleeps_and_then_gives_way_to_the_moon() {
+    fn an_answer_or_a_failure_nobody_looked_at_keeps_its_sign_while_its_agent_sleeps_and_then_gives_way_to_the_moon() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
         sleeps(&mut bar, 1, crate::asleep::ASLEEP, "Fixed the login test");
         bar.facts.get_mut(&1).unwrap().status = "done".into();
@@ -2777,6 +2782,19 @@ mod tests {
         bar.sidebar.unseen.clear();
         assert_eq!(bar.state(1), State::Asleep);
         assert!(!Filter::NeedsYou.passes(State::Asleep, None, 0) && !Filter::Working.passes(State::Asleep, None, 0));
+        // So does a failure: its Core tells an error until somebody read it.
+        let failed = |bar: &mut Bar, status: &str| {
+            let facts = bar.facts.get_mut(&1).unwrap();
+            (facts.status, facts.sleep_says) = (status.into(), "API Error: 529".into());
+        };
+        failed(&mut bar, "error");
+        assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Failed, "Asleep · API Error: 529"));
+        assert!(Filter::NeedsYou.passes(bar.state(1), None, 0) && !bar.guessed(1));
+        bar.looked = Some(1);
+        assert_eq!(bar.state(1), State::Asleep);
+        bar.looked = None;
+        failed(&mut bar, "idle");
+        assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Asleep, "Asleep · API Error: 529"));
     }
 
     #[test]
