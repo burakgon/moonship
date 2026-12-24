@@ -228,7 +228,7 @@ fn an_agent_asleep_has_the_servers_of_its_own_account() {
     list(&ms, &[GITHUB]);
     std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {}\n", ms.dir.join("homes/work").display())).unwrap();
     std::fs::write(ms.dir.join("home/boxed"), "").unwrap();
-    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    write_program(&ms.dir.join("bin/claude"), crate::telling(&ms, super::claude::STAND_IN).as_bytes());
     let id = ms.open(&["claude@work"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("? for shortcuts")));
     ms.ok(&["write", &id, "begun in the terminal\r"]);

@@ -43,6 +43,25 @@ fn write_program(path: &std::path::Path, contents: &[u8]) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// A perl of which a computer tells the variables it was started with, as it
+/// does of an agent's program: a Mac tells nothing of those of its own programs,
+/// perl among them, and there it is a copy.
+fn telling_perl(ms: &Moonship) -> String {
+    if cfg!(not(target_os = "macos")) {
+        return "/usr/bin/perl".to_owned();
+    }
+    let own = ms.dir.join("perl");
+    if !own.exists() {
+        std::fs::copy("/usr/bin/perl", &own).unwrap();
+    }
+    own.display().to_string()
+}
+
+/// The stand-in `script` of an agent, run by that perl.
+fn telling(ms: &Moonship, script: &str) -> String {
+    format!("#!{}{}", telling_perl(ms), script.strip_prefix("#!/usr/bin/perl").expect("a script of the system's perl"))
+}
+
 /// What keeps the computer awake, for a test: it tells that it was
 /// started, and lasts as long as the real one would, until the program it
 /// holds for ends (`caffeinate -i -w PID`), or what it runs does

@@ -35,7 +35,7 @@ impl Drop for Lab {
 /// With Moonship's extension set up in Pi, or without it.
 pub(super) fn lab(extension: bool) -> Lab {
     let ms = agents();
-    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    write_program(&ms.dir.join("bin/pi"), crate::telling(&ms, include_str!("pi-tui.pl")).as_bytes());
     if extension {
         let done = ms.ok(&["skill", "setup", "--agent", "pi"]);
         assert!(done.contains("pi\textension\tcreated\t"), "{done}");

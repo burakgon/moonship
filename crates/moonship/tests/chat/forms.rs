@@ -352,14 +352,7 @@ fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
 #[test]
 fn a_conversation_in_a_profiles_own_home_is_followed_there_and_goes_on_as_a_chat_in_the_same_home() {
     let ms = agents();
-    // macOS tells nothing of the environment of its own programs, perl
-    // among them, as it does of an agent's: the stand-in runs by a copy.
-    let perl = ms.dir.join("perl");
-    std::fs::copy("/usr/bin/perl", &perl).unwrap();
-    crate::versions::stand_ins::ready_to_run(&perl);
-    let first = STAND_IN.lines().next().unwrap();
-    assert!(first.starts_with("#!") && first.contains("perl"), "{first}");
-    write_program(&ms.dir.join("bin/claude"), STAND_IN.replacen(first, &format!("#!{}", perl.display()), 1).as_bytes());
+    write_program(&ms.dir.join("bin/claude"), crate::telling(&ms, STAND_IN).as_bytes());
     let work = ms.dir.join("homes/work");
     std::fs::create_dir_all(ms.dir.join("config")).unwrap();
     std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {}\n", work.display())).unwrap();

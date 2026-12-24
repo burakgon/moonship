@@ -887,17 +887,9 @@ printf 'in %s home=%s note=%s profile=%s\n' "$(basename "$(pwd -P)")" "${CLAUDE_
 exec /usr/bin/perl "${0%/*}/../claude.pl" "$@"
 "#;
 
-/// That program. macOS tells nothing of the variables of its own programs, perl
-/// among them, as it does of an agent's: there the stand-in runs by a copy.
+/// That program, by a perl of whose variables a Mac tells, too.
 fn as_whom(ms: &Moonship) -> String {
-    if cfg!(not(target_os = "macos")) {
-        return AS_WHOM.to_owned();
-    }
-    let perl = ms.dir.join("perl");
-    if !perl.exists() {
-        std::fs::copy("/usr/bin/perl", &perl).unwrap();
-    }
-    AS_WHOM.replace("/usr/bin/perl", &format!("'{}'", perl.display()))
+    AS_WHOM.replace("/usr/bin/perl", &format!("'{}'", crate::telling_perl(ms)))
 }
 
 /// The same person, of whose Claude Code is told where and as whom it runs, in
@@ -1058,7 +1050,7 @@ fn a_pi_that_was_given_more_at_its_start_stays_awake_and_says_so() {
     until("its words", || { let shown = ms.ok(&["read", &id]); wanted(!shown.trim().is_empty(), || shown) });
     ms.ok(&["write", &id, "hello\r"]);
     let why = "It was started with options that Moonship cannot give it again.";
-    until("why it stays awake", || { let out = ms.run(&["sleep", &id]); let said = String::from_utf8_lossy(&out.stderr).into_owned(); wanted(!out.status.success() && said.contains(why), || format!("{out:?}")) });
+    until("why it stays awake", || { let out = ms.run(&["sleep", &id]); wanted(String::from_utf8_lossy(&out.stdout) == format!("Terminal {id} stays awake. {why}\n"), || format!("{out:?}")) });
 }
 
 #[test]
