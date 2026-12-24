@@ -742,9 +742,14 @@ fn a_message_from_the_chat_and_what_a_person_types_meanwhile_are_never_mixed() {
                 std::thread::sleep(Duration::from_millis(20));
             };
             let unsent = |id: &str| item(&page, id).is_some_and(|item| item.contains(r#""why":"There is unsent text in the Terminal's own prompt.""#));
-            let all: Vec<&String> = sent.iter().filter(|(id, _)| !unsent(id)).map(|(_, words)| words).collect();
+            let all: Vec<String> = sent.into_iter().filter(|(id, _)| !unsent(id)).map(|(_, words)| words).collect();
             went += all.len();
-            assert_eq!(arrived().iter().filter(|words| words.contains(&format!("chat {agent}{round}-"))).collect::<Vec<_>>(), all, "each once, whole and in its order: {page}");
+            // It is sent as it goes in, and the agent writes it down after that.
+            let its = || arrived().into_iter().filter(|words| words.contains(&format!("chat {agent}{round}-"))).collect::<Vec<_>>();
+            while its().len() < all.len() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(its(), all, "each once, whole and in its order: {page}");
         }
         println!("{agent}: {went} of {} went while someone typed", rounds() * 3);
         assert!(went > 0, "none went into {agent}");
