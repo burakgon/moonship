@@ -889,9 +889,12 @@ impl<'a> Builder<'a> {
             // stopped, failed or was lost says so, steps or not. Where only
             // messages show, a turn that went well has no line.
             let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || i.kind == "note" && i.str("of") == "compact" || brief(i) || decided(i)));
+            // What the turn left running in the background is in sight until
+            // it ends, and what went wrong after its last words.
+            let stays = |k: usize, i: &Item| i.kind == "step" && (doing(i) && (!messages || known.steps.contains(&i.id)) || wrong && went_wrong(i) && !doing(i) && Some(k) > last);
             if !hidden || opened {
                 // Where all it has is in sight, there is nothing to open.
-                let opens = opened || inside.iter().enumerate().any(|(k, i)| i.inside.is_none() && !shown(k, i));
+                let opens = opened || inside.iter().enumerate().any(|(k, i)| lies(i, known) && !shown(k, i) && !stays(k, i));
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, opens.then(|| Act::Turn(turn.id.clone())));
             }
             if opened {
@@ -914,11 +917,7 @@ impl<'a> Builder<'a> {
                         left_out = true;
                     }
                 }
-                // What the turn left running in the background is in sight
-                // until it ends, and what went wrong after its last words.
-                let after = |k: usize, i: &Item| wrong && went_wrong(i) && !doing(i) && Some(k) > last;
-                let steps = &self.opened.steps;
-                let left: Vec<&'a Item> = inside.iter().enumerate().filter(|(k, i)| i.kind == "step" && i.inside.is_none() && (doing(i) && (!messages || steps.contains(&i.id)) || after(*k, i))).map(|(_, i)| *i).collect();
+                let left: Vec<&'a Item> = inside.iter().enumerate().filter(|(k, i)| i.inside.is_none() && stays(*k, i)).map(|(_, i)| *i).collect();
                 for item in left {
                     self.item(item, 0);
                 }
@@ -1637,6 +1636,21 @@ fn doing(item: &Item) -> bool {
     item.str("state") == "doing" || item.open()
 }
 
+/// Whether `item` has a line in its finished turn once that is opened: what
+/// the person hides of the work has none there either, nor has a text or a
+/// plan with nothing in it.
+fn lies(item: &Item, opened: &Opened) -> bool {
+    let messages = opened.shows == Steps::Messages;
+    item.inside.is_none()
+        && match item.kind.as_str() {
+            "text" => !item.str("text").trim().is_empty(),
+            "thought" => opened.shows == Steps::Everything || !messages && item.open(),
+            "step" => !messages || opened.steps.contains(&item.id),
+            "plan" => !messages && !item.j.arr("steps").is_empty(),
+            _ => true,
+        }
+}
+
 /// A finished thought of under five seconds: no work of its own.
 fn brief(item: &Item) -> bool {
     item.kind == "thought" && !item.open() && item.j.num("ms").unwrap_or(0.) < 5000.
@@ -1798,6 +1812,43 @@ pub fn line_text(line: &Line) -> String {
 mod tests {
     use super::*;
     use crate::chat::js::J;
+
+    /// An arrow stands over a finished turn only where a press on it brings
+    /// something into sight, whatever of the work shows.
+    #[test]
+    fn the_arrow_over_a_turn_stands_only_where_a_press_opens_something() {
+        let items = [
+            ("a thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"What to do","ms":9000,"open":false}"#),
+            ("a brief thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm","ms":900,"open":false}"#),
+            ("a plan", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[{"text":"One","state":"done"}]}"#),
+            ("a plan with nothing in it", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[]}"#),
+            ("a blank text", r#"{"id":"b","kind":"text","turn":"t","at":2,"text":"  "}"#),
+            ("a step that goes on", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Runs","what":"make","state":"doing"}"#),
+            ("a step", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"make","state":"done"}"#),
+            ("a step that failed", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"make","state":"failed"}"#),
+            ("a note", r#"{"id":"n","kind":"note","turn":"t","at":2,"tone":"plain","text":"Set the model to Opus."}"#),
+        ];
+        let mut wrong = Vec::new();
+        for shows in [Steps::Everything, Steps::HideWorked, Steps::Messages] {
+            for (what, item) in items {
+                for end in ["stopped", "failed"] {
+                    let line = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0,"ms":12000,"end":"{end}"}},{item},{{"id":"x","kind":"text","turn":"t","at":3,"text":"Half an ans"}}]}}"#);
+                    let c = conversation(&[&line]);
+                    let laid = |turns: &[&str]| {
+                        let opened = Opened { turns: turns.iter().map(|t| (*t).to_owned()).collect(), shows, ..Opened::default() };
+                        let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+                        let arrow = built.rows.iter().any(|row| matches!(row.act, Some(Act::Turn(_))) && row.part == 0);
+                        (arrow, built.rows.iter().map(|row| row.id.clone()).collect::<HashSet<String>>())
+                    };
+                    let ((arrow, folded), (_, open)) = (laid(&[]), laid(&["t"]));
+                    if arrow != (open.difference(&folded).count() > 0) {
+                        wrong.push(format!("{shows:?}, {what} in a turn that {end}: arrow {arrow}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 
     fn conversation(lines: &[&str]) -> Conversation {
         let mut c = Conversation::default();
