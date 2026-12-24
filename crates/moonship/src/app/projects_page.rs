@@ -335,6 +335,15 @@ pub struct Section {
 }
 
 impl Section {
+    /// Its computer, as a sentence names it: "this Mac", or its name.
+    pub fn place(&self) -> String {
+        match self.computer.as_str() {
+            "local" if cfg!(target_os = "macos") => "this Mac".to_owned(),
+            "local" => "this computer".to_owned(),
+            _ => self.title.clone(),
+        }
+    }
+
     pub fn new(computer: String, title: String, connection: Connection, here: bool) -> Section {
         Section {
             computer,

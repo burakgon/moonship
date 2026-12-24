@@ -608,25 +608,19 @@ impl ProjectsPage {
         }
         // In Settings, its place there; the crumb's row its head.
         let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
-        let head_high = self.inside.map_or(px(HEAD), |place| place.head);
-        let mut head = Rect { height: head_high, ..sheet };
-        let mid = |head: Rect, high: f64| head.y + (head_high - px(high)) / 2;
+        let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
         // Add Project at the end of the head's row, before Settings' ×.
         let buttons = head_buttons();
         let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(&buttons), scale);
-        let end = page_head.spots.parts.iter().map(|(_, r)| r.x).min().unwrap_or(head.x + head.width) - px(12.);
+        // Its computers, on a line of their own under the head, as Agents and
+        // MCP Servers have them.
         let count = self.sections.len();
         let (mut tabs_box, mut tabs) = (None, Vec::new());
         if count > 1 {
-            let tabs_x = self.inside.map_or(sheet.x + px(20.), |place| place.from + px(18.));
             let natural: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
             let need: i32 = natural.iter().sum::<i32>() + px(4.);
-            let (line_x, line_y, room) = if end - tabs_x >= need.min(px(44.) * count as i32 + px(4.)) {
-                (tabs_x, mid(head, 28.), end - tabs_x)
-            } else {
-                head.height += px(36.);
-                (sheet.x + px(20.), head.y + head_high - px(4.), sheet.width - px(40.))
-            };
+            let (line_x, line_y, room) = (sheet.x + px(20.), head.y + head.height + px(4.), sheet.width - px(40.));
+            head.height += px(36.);
             let share = (need > room).then(|| (room - px(4.)) / count as i32);
             let mut tx = line_x + px(2.);
             for (at, natural) in natural.iter().enumerate() {
@@ -801,7 +795,7 @@ impl ProjectsPage {
 
     fn all_parts(&self, section: &Section, form: &mut Form) {
         let all = section.all.clone().unwrap_or_default();
-        self.head(form, Part::Tile(None, String::new()), "Defaults for All Projects", &format!("What every project on {} follows unless it says otherwise.", section.title), None);
+        self.head(form, Part::Tile(None, String::new()), "Defaults for All Projects", &format!("What every project on {} follows unless it says otherwise.", section.place()), None);
         // New work's defaults, Settings › New Work's two rows before 0.31.
         if section.starts.is_some() {
             form.caption("New Work");
@@ -816,7 +810,7 @@ impl ProjectsPage {
         self.field(form, Control::Projects, &all.default_projects, r);
         let place = all.place().trim_end_matches('/').to_owned();
         let line = if all.by_owner { format!("Clones go to {place}/github.com/owner/name, as ghq lays them out.") } else { format!("Clones go to {place}/name. On, they go to {place}/github.com/owner/name.") };
-        let r = form.row("Folder per host and owner", 34., 20., self.says("all:by-owner", line));
+        let r = form.row("Folder per owner", 34., 20., self.says("all:by-owner", line));
         self.switch(form, "all:by-owner", all.by_owner, r);
         form.caption("New Workspaces");
         let r = form.row("Folder", FIELD, CONTROL, self.says(&super::key_of(Control::AllWorkspaces), "Each project’s workspaces go in a folder of its own in here.".into()));
@@ -975,7 +969,7 @@ impl ProjectsPage {
         let x = tile.x + tile.width + px(14.);
         let room = (end - x).max(0);
         parts.push((Part::Title(listed.name.clone()), Rect { x, y: tile.y - px(7.), width: room, height: px(24.) }));
-        let line = format!("{default}{count}on {}", section.title);
+        let line = format!("{default}{count}on {}", section.place());
         parts.push((Part::Words(work::fit_words(&line, Style::Message, room, scale), Ink::Secondary, Style::Message), Rect { x, y: tile.y + px(18.), width: room, height: px(18.) }));
         let place = if remote.is_empty() { shown } else { format!("{shown} · {}", remote_shown(&remote)) };
         parts.push((Part::Words(the::fit_path(&place, Style::Message, room, scale), Ink::Tertiary, Style::Message), Rect { x, y: tile.y + px(36.), width: room, height: px(17.) }));
@@ -1249,7 +1243,7 @@ impl ProjectsPage {
     fn add_parts(&self, section: &Section, form: &mut Form) {
         let all = section.all.clone().unwrap_or_default();
         let place = all.place().to_owned();
-        self.head(form, Part::Tile(None, "+".into()), "Add Project", &format!("A folder, a repository to clone, or a new project, on {}.", section.title), None);
+        self.head(form, Part::Tile(None, "+".into()), "Add Project", &format!("A folder, a repository to clone, or a new project, on {}.", section.place()), None);
         let ground = Rect { x: form.x, y: form.y, width: form.px(330.).min(form.w), height: form.px(CONTROL) };
         let (folder, address) = (self.adding.folder, self.adding.address && !self.adding.folder);
         self.choices(form, ground, &[(Spot::Mode(0), "Folder", folder), (Spot::Mode(1), "Clone", address), (Spot::Mode(2), "New", !folder && !address)]);
@@ -1316,7 +1310,7 @@ impl ProjectsPage {
             let r = form.row("Clone into", FIELD, CONTROL, Some(("Where projects go, as All Projects say.".into(), Ink::Secondary)));
             form.push(Part::Field(Control::CloneInto, place.clone()), r);
             let by_owner = self.adding.by_owner.unwrap_or(all.by_owner);
-            let r = form.row("Folder per host and owner", 34., 20., Some(("As ghq lays them out: host/owner/name.".into(), Ink::Secondary)));
+            let r = form.row("Folder per owner", 34., 20., Some(("As ghq lays them out: host/owner/name.".into(), Ink::Secondary)));
             form.push(Part::Switch(Spot::Switch("add:by-owner"), by_owner), r);
             let (cx, _) = form.column();
             let y = form.y;
@@ -1465,7 +1459,7 @@ impl ProjectsPage {
         let name = of.map(|root| section.listed(root).map_or_else(|| seam_name(root).to_owned(), |p| p.name.clone()));
         let line = match &name {
             Some(name) => format!("The workspaces of {name}."),
-            None => format!("The workspaces of every project on {}.", section.title),
+            None => format!("The workspaces of every project on {}.", section.place()),
         };
         let tile = match of.and_then(|root| section.listed(root)) {
             Some(listed) => Part::Tile(Some(listed.hue), listed.letters.clone()),
