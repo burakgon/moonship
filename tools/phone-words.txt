@@ -375,6 +375,7 @@ A command it started is still running, and ends.
 %s commands it started are still running, and end.
 Its loop ends.
 Type /loop again once it is awake.
+Its task for later does not run while it sleeps.
 It comes back without “%s”, which it was started with.
 Moonship cannot see whether something is typed there and not sent.
 Moonship cannot see how it is set now.

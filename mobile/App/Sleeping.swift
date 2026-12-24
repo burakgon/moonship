@@ -214,6 +214,7 @@ extension Lost {
                 : String(localized: "\(all.prefix(2).joined(separator: ", ")) and \(all.count - 2) more")
             return String(localized: "\(who) are still running, and end.")
         case .loop: return String(localized: "Its loop ends. Type /loop again once it is awake.")
+        case .later: return String(localized: "Its task for later does not run while it sleeps.")
         case .words:
             let words = ReviewSource.visible(names.joined(separator: " "))
             return String(localized: "It comes back without “\(words)”, which it was started with.")

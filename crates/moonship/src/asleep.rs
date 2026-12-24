@@ -143,6 +143,8 @@ pub enum Lost {
     Runs { names: Vec<String>, count: usize },
     /// A loop that sets its own pace.
     Loop,
+    /// Tasks for set times: those it sleeps through do not come.
+    Later,
     /// Words it was started with that it cannot be given again.
     Words(Vec<String>),
     /// Its screen is not known: nobody can tell whether words stand there.
@@ -154,13 +156,14 @@ pub enum Lost {
 
 impl Lost {
     /// Every kind, as the words after `knowing` name them.
-    pub const KINDS: [&str; 6] = ["typed", "runs", "loop", "words", "unseen", "mode"];
+    pub const KINDS: [&str; 7] = ["typed", "runs", "loop", "later", "words", "unseen", "mode"];
 
     pub fn kind(&self) -> &'static str {
         match self {
             Lost::Typed => "typed",
             Lost::Runs { .. } => "runs",
             Lost::Loop => "loop",
+            Lost::Later => "later",
             Lost::Words(_) => "words",
             Lost::Unseen => "unseen",
             Lost::Mode => "mode",
@@ -176,6 +179,7 @@ impl Lost {
                 many => format!("{many} commands it started are still running, and end."),
             }),
             Lost::Loop => "Its loop ends. Type /loop again once it is awake.".into(),
+            Lost::Later => "Its task for later does not run while it sleeps.".into(),
             Lost::Words(words) => format!("It comes back without “{}”, which it was started with.", words.join(" ")),
             Lost::Unseen => "Moonship cannot see whether something is typed there and not sent.".into(),
             Lost::Mode => "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.".into(),
@@ -185,7 +189,7 @@ impl Lost {
     fn json(&self) -> J {
         let names = match self {
             Lost::Runs { names, .. } | Lost::Words(names) => names.iter().map(J::from).collect(),
-            Lost::Typed | Lost::Loop | Lost::Unseen | Lost::Mode => Vec::new(),
+            Lost::Typed | Lost::Loop | Lost::Later | Lost::Unseen | Lost::Mode => Vec::new(),
         };
         let told = J::obj().with("kind", self.kind()).with("names", names);
         if let Lost::Runs { count, .. } = self { told.with("count", *count) } else { told }
@@ -199,6 +203,7 @@ impl Lost {
             "typed" => Lost::Typed,
             "runs" => Lost::Runs { names: names(), count: told.num("count").unwrap_or_default() as usize },
             "loop" => Lost::Loop,
+            "later" => Lost::Later,
             "words" => Lost::Words(names()),
             "unseen" => Lost::Unseen,
             "mode" => Lost::Mode,
@@ -306,6 +311,7 @@ mod tests {
         assert_eq!(runs(&[], 1), "A command it started is still running, and ends.");
         assert_eq!(runs(&[], 2), "2 commands it started are still running, and end.");
         assert_eq!(Lost::Words(vec!["--beta".into(), "x".into()]).line(""), "It comes back without “--beta x”, which it was started with.");
+        assert_eq!(Lost::Later.line(""), "Its task for later does not run while it sleeps.");
         assert_eq!(Lost::Mode.line(""), "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.");
     }
 
@@ -313,7 +319,7 @@ mod tests {
     fn what_came_of_it_reads_as_it_was_told() {
         let told = Told {
             slept: vec![(7, 671_088_640)],
-            asks: vec![(9, vec![Lost::Typed, Lost::Runs { names: vec!["npm".into()], count: 1 }, Lost::Runs { names: Vec::new(), count: 2 }, Lost::Loop, Lost::Words(vec!["--beta".into()]), Lost::Unseen, Lost::Mode])],
+            asks: vec![(9, vec![Lost::Typed, Lost::Runs { names: vec!["npm".into()], count: 1 }, Lost::Runs { names: Vec::new(), count: 2 }, Lost::Loop, Lost::Later, Lost::Words(vec!["--beta".into()]), Lost::Unseen, Lost::Mode])],
             stays: vec![(11, WORKING.into())],
         };
         assert_eq!(Told::read(&told.json()), Some(told.clone()));

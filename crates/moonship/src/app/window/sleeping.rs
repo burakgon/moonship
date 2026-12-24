@@ -222,7 +222,7 @@ fn awake_words(awake: usize) -> String {
 fn tone(lost: &Lost) -> Tone {
     match lost {
         Lost::Typed => Tone::Lost,
-        Lost::Runs { .. } | Lost::Loop => Tone::Busy,
+        Lost::Runs { .. } | Lost::Loop | Lost::Later => Tone::Busy,
         Lost::Words(_) | Lost::Unseen | Lost::Mode => Tone::Plain,
     }
 }

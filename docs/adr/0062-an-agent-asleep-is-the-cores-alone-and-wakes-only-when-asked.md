@@ -31,5 +31,5 @@ A person can therefore **put an agent to sleep**:
 - A sub-agent of Codex goes on after the turn that began it, while the Status says that this one is done. The server is asked for it, or the records of the conversations a Codex by itself has open are read, as it is put to sleep: it stays awake and is said to work.
 - The Core never looks at a person's folder for this: one on a drive that does not answer would hold up every Terminal. Whoever puts an agent to sleep looks for it, and the program that wakes it.
 - An agent has to tell how its conversation is opened again. OpenCode does not, as of its version 2.6.7, and is not offered it.
-- A loop that sets its own pace ends, and tasks at set times miss those the agent slept through. Variables set by hand in its shell are gone, as after a restart, but for the ones that say where the agent keeps its own.
+- A loop that sets its own pace ends, and tasks at set times miss those the agent slept through: both are named before it sleeps. Variables set by hand in its shell are gone, as after a restart, but for the ones that say where the agent keeps its own.
 - After a restart of the computer the agents that slept stay asleep, and all others start as before.

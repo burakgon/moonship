@@ -208,6 +208,7 @@ impl Looked {
         }
         lost.extend(self.runs(&all, &its, &left, served.as_ref()));
         lost.extend(goes_on.then_some(Lost::Loop));
+        lost.extend(record.as_ref().is_some_and(|record| chat::has_tasks(record)).then_some(Lost::Later));
         lost.extend((!words.lost.is_empty()).then_some(Lost::Words(words.lost)));
         lost.extend((!seen && matches!(self.agent, Agent::Claude | Agent::Antigravity)).then_some(Lost::Mode));
         lost.retain(|lost| !knowing.contains(&lost.kind()));

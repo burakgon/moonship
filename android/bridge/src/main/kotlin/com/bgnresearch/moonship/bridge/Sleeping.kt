@@ -38,6 +38,8 @@ data class Lost(val kind: Kind, val names: List<String> = emptyList(), val count
         Runs("runs"),
         /** A loop that sets its own pace. */
         Loop("loop"),
+        /** Tasks for set times: those it sleeps through do not come. */
+        Later("later"),
         /** Words it was started with that it cannot be given again. */
         Words("words"),
         /** Nobody can tell whether words stand at its prompt. */

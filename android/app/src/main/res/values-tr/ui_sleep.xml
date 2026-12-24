@@ -22,6 +22,7 @@
     <string name="sleep_two">%1$s ve %2$s</string>
     <string name="sleep_many">%1$s ve %2$s tane daha</string>
     <string name="sleep_loop">Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.</string>
+    <string name="sleep_later">Sonrası için verilen görev uyurken çalışmaz.</string>
     <string name="sleep_words">Başlatılırken verilen “%1$s” olmadan geri gelir.</string>
     <string name="sleep_unseen">Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.</string>
     <string name="sleep_mode">Moonship şu anki ayarlarını göremiyor. Başlatıldığı gibi geri gelir ve bir şey yapmadan önce sorar.</string>

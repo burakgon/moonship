@@ -2572,6 +2572,33 @@ pub fn at_rest(record: &std::path::Path, began: f64) -> (Option<String>, bool) {
     (effort, goes_on.unwrap_or(false))
 }
 
+/// Whether a task that the Claude Code of `record` was given for a set time is
+/// still to come, as each it sets there is told: not cancelled, not too old,
+/// and with a time ahead where it comes once. It takes them up again with its
+/// conversation, so those from before it began count, too.
+pub fn has_tasks(record: &std::path::Path) -> bool {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(record) else { return false };
+    let mut tasks: Vec<String> = Vec::new();
+    for line in std::io::BufReader::new(file).split(b'\n').map_while(Result::ok) {
+        let line = String::from_utf8_lossy(&line);
+        if !line.contains(r#""toolUseResult""#) || !line.contains(r#""humanSchedule""#) && !tasks.iter().any(|id| line.contains(id.as_str())) {
+            continue;
+        }
+        let Some(entry) = J::parse_agent(&line).filter(|entry| !entry.flag("isSidechain")) else { continue };
+        let Some((result, id)) = entry.get("toolUseResult").and_then(|result| Some((result, result.str("id")?))) else { continue };
+        tasks.retain(|task| task != id);
+        let ends = || match result.num("maxAgeMs") {
+            Some(age) => entry.str("timestamp").and_then(iso_ms).map(|set| set + age),
+            None => result.num("nextFireAt"),
+        };
+        if result.str("humanSchedule").is_some() && ends().is_none_or(|at| at > js::now_ms()) {
+            tasks.push(id.to_owned());
+        }
+    }
+    !tasks.is_empty()
+}
+
 /// Whether a person took back a rule or a folder in the `/permissions` of the
 /// Claude Code that keeps `record`, since it `began`, in ms since 1970: it
 /// writes down what was done there. What it was started with holds in every
@@ -2887,6 +2914,34 @@ mod review_tests {
         assert_eq!(at_rest(&["{}", "x"], 0.0), (None, false));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(super::at_rest(&path, 0.0), (None, false));
+    }
+
+    /// Rows as Claude Code 2.1.357 writes them for CronCreate, CronDelete and
+    /// CronList.
+    #[test]
+    fn a_task_for_a_set_time_is_there_until_its_time_or_its_end() {
+        let path = std::env::temp_dir().join(format!("ms-tasks-{}.jsonl", std::process::id()));
+        let set = "2026-12-24T05:37:57.680Z";
+        let row = |result: &str| format!(r#"{{"isSidechain":false,"type":"user","timestamp":"{set}","toolUseResult":{result}}}"#);
+        let (now, old) = (js::now_ms(), js::now_ms() - iso_ms(set).unwrap());
+        let every = |id: &str, age: f64| row(&format!(r#"{{"id":"{id}","humanSchedule":"Every hour","recurring":true,"durable":false,"nextFireAt":1,"maxAgeMs":{age}}}"#));
+        let once = |id: &str, at: f64| row(&format!(r#"{{"id":"{id}","humanSchedule":"54 16 24 12 *","recurring":false,"durable":false,"nextFireAt":{at}}}"#));
+        let cancels = |id: &str| row(&format!(r#"{{"id":"{id}"}}"#));
+        let has_tasks = |lines: &[String]| {
+            std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+            super::has_tasks(&path)
+        };
+        let (job, one) = (every("3832db5f", old + 60_000.0), once("ebe587ff", now + 60_000.0));
+        assert!(has_tasks(std::slice::from_ref(&job)) && has_tasks(std::slice::from_ref(&one)));
+        assert!(!has_tasks(&[every("3832db5f", old - 1.0)]) && !has_tasks(&[once("ebe587ff", now - 1.0)]));
+        // Each is cancelled by itself.
+        assert!(has_tasks(&[job.clone(), one.clone(), cancels("3832db5f")]));
+        assert!(!has_tasks(&[job, one, cancels("3832db5f"), cancels("ebe587ff")]));
+        // A list of them is none, nor is what another tool tells.
+        let others = [r#"{"jobs":[{"id":"ebe587ff","humanSchedule":"Every hour"}]}"#, r#"{"id":"3832db5f","stdout":"\"humanSchedule\""}"#];
+        assert!(!has_tasks(&others.map(row)) && !has_tasks(&["x".into()]));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!super::has_tasks(&path));
     }
 
     #[test]

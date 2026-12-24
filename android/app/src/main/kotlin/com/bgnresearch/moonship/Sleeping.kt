@@ -127,6 +127,7 @@ internal fun Lost.line(name: String): Say = when (kind) {
         Say.some(R.plurals.sleep_runs, all.size, said)
     }
     Lost.Kind.Loop -> Say.of(R.string.sleep_loop)
+    Lost.Kind.Later -> Say.of(R.string.sleep_later)
     Lost.Kind.Words -> Say.of(R.string.sleep_words, visibleText(names.joinToString(" ")))
     Lost.Kind.Unseen -> Say.of(R.string.sleep_unseen)
     Lost.Kind.Mode -> Say.of(R.string.sleep_mode)

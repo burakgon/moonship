@@ -2172,6 +2172,7 @@
 "A command it started is still running, and ends." = "Başlattığı bir komut hâlâ çalışıyor; sona erer.";
 "%lld commands it started are still running, and end." = "Başlattığı %lld komut hâlâ çalışıyor; sona erer.";
 "Its loop ends. Type /loop again once it is awake." = "Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.";
+"Its task for later does not run while it sleeps." = "Sonrası için verilen görev uyurken çalışmaz.";
 "It comes back without “%@”, which it was started with." = "Başlatılırken verilen “%@” olmadan geri gelir.";
 "Moonship cannot see whether something is typed there and not sent." = "Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.";
 "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts." = "Moonship şu anki ayarlarını göremiyor. Başlatıldığı gibi geri gelir ve bir şey yapmadan önce sorar.";

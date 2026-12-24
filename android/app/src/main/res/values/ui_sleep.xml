@@ -22,6 +22,7 @@
     <string name="sleep_two">%1$s and %2$s</string>
     <string name="sleep_many">%1$s and %2$s more</string>
     <string name="sleep_loop">Its loop ends. Type /loop again once it is awake.</string>
+    <string name="sleep_later">Its task for later does not run while it sleeps.</string>
     <string name="sleep_words">It comes back without “%1$s”, which it was started with.</string>
     <string name="sleep_unseen">Moonship cannot see whether something is typed there and not sent.</string>
     <string name="sleep_mode">Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.</string>

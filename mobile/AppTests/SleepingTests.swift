@@ -117,6 +117,7 @@ import Testing
         #expect(line(.runs, [], 1) == String(localized: "A command it started is still running, and ends."))
         #expect(line(.runs, [], 2) == String(localized: "\(2) commands it started are still running, and end."))
         #expect(line(.loop, [], 0) == String(localized: "Its loop ends. Type /loop again once it is awake."))
+        #expect(line(.later, [], 0) == String(localized: "Its task for later does not run while it sleeps."))
         #expect(
             line(.words, ["--add-dir", "../shared"], 0)
                 == String(localized: "It comes back without “\("--add-dir ../shared")”, which it was started with."))

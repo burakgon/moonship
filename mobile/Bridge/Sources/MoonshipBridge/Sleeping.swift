@@ -35,6 +35,8 @@ public struct Lost: Sendable, Equatable {
         case runs
         /// A loop that sets its own pace.
         case loop
+        /// Tasks for set times: those it sleeps through do not come.
+        case later
         /// Words it was started with that it cannot be given again.
         case words
         /// Nobody can tell whether words stand at its prompt.

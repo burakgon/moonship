@@ -65,6 +65,7 @@ class SleepingTest {
         assertEquals("A command it started is still running, and ends." to "Başlattığı bir komut hâlâ çalışıyor; sona erer.", line(Lost.Kind.Runs, count = 1))
         assertEquals("2 commands it started are still running, and end." to "Başlattığı 2 komut hâlâ çalışıyor; sona erer.", line(Lost.Kind.Runs, count = 2))
         assertEquals("Its loop ends. Type /loop again once it is awake." to "Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.", line(Lost.Kind.Loop))
+        assertEquals("Its task for later does not run while it sleeps." to "Sonrası için verilen görev uyurken çalışmaz.", line(Lost.Kind.Later))
         assertEquals("It comes back without “--beta x”, which it was started with." to "Başlatılırken verilen “--beta x” olmadan geri gelir.",
             line(Lost.Kind.Words, "--beta", "x"))
         assertEquals("Moonship cannot see whether something is typed there and not sent." to

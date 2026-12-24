@@ -629,11 +629,16 @@ fn one_that_works_asks_or_is_stopped_is_not_put_to_sleep() {
         assert_eq!(claude.sleep(&["--anyway"]), said);
         assert!(still_running(&claude.pid));
     };
-    claude.does("status working", "told");
+    // An older answer of its may still stand there.
+    let tells = |status: &str, word: &str| {
+        claude.does(status, "told");
+        until(status, || wanted(state(&ms, &claude.id)[0] == word, || ms.ok(&["status"])));
+    };
+    tells("status working", "working");
     stays("It is working.");
-    claude.does("status blocked kind=permission", "told");
+    tells("status blocked kind=permission", "blocked");
     stays("It asks you something.");
-    claude.does("status error plan=goes-on,9999999999,", "told");
+    tells("status error plan=goes-on,9999999999,", "error");
     stays("It goes on by itself later.");
     // What is typed to a shell can be stopped there.
     let stopped = Claude::typed(&ms, "claude");
@@ -758,9 +763,21 @@ fn what_would_be_lost_is_asked_by_name_and_else_nothing() {
         let said = lines(&claude, &[]);
         wanted(said == ["2 commands it started are still running, and end.", word], || format!("{said:?}"))
     });
-    // A loop that sets its own pace.
+    // A task for a set time, until it is cancelled.
     let (iso, at) = now();
     std::fs::create_dir_all(ms.dir.join("home/records")).unwrap();
+    let tells = |name: &str, result: &str| {
+        let row = format!(r#"{{"type":"user","uuid":"{name}","timestamp":"{iso}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_{name}","content":"told"}}]}},"toolUseResult":{result}}}"#);
+        std::fs::write(ms.dir.join(format!("home/records/{name}.jsonl")), row + "\n").unwrap();
+    };
+    tells("sets", r#"{"id":"3832db5f","humanSchedule":"Every hour","recurring":true,"durable":false,"nextFireAt":1,"maxAgeMs":2592000000}"#);
+    tells("cancels", r#"{"id":"3832db5f"}"#);
+    claude.does("append sets", "appended");
+    let later = "Its task for later does not run while it sleeps.";
+    assert_eq!(lines(&claude, &[]), ["2 commands it started are still running, and end.", later, word]);
+    claude.does("append cancels", "appended");
+    assert_eq!(lines(&claude, &[]), ["2 commands it started are still running, and end.", word]);
+    // A loop that sets its own pace.
     let wakes = format!(r#"{{"type":"user","uuid":"w1","timestamp":"{iso}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_w","content":"set"}}]}},"toolUseResult":{{"scheduledFor":{}}}}}"#, at + 1_200_000);
     std::fs::write(ms.dir.join("home/records/loops.jsonl"), format!("{wakes}\n")).unwrap();
     std::fs::write(ms.dir.join("home/records/stops.jsonl"), format!(r#"{{"type":"assistant","uuid":"w2","timestamp":"{iso}","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_x","name":"ScheduleWakeup","input":{{"stop":true}}}}]}}}}"#) + "\n").unwrap();

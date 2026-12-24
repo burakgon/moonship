@@ -1067,6 +1067,11 @@ pub fn at_rest(record: &std::path::Path, began: u64) -> (Option<String>, bool) {
     drive::claude::at_rest(record, began as f64 / 1000.0)
 }
 
+/// Whether a task for a set time is still to come there, as that record tells.
+pub fn has_tasks(record: &std::path::Path) -> bool {
+    drive::claude::has_tasks(record)
+}
+
 /// Whether a person took back since then a rule or a folder that a Claude Code
 /// was started with, as that record and those beside it tell.
 pub fn took_back(record: &std::path::Path, began: u64) -> bool {
