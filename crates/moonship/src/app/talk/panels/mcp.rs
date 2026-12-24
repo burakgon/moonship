@@ -93,7 +93,7 @@ impl Kind for Mcp {
             buttons.push(button("Done", "signed"));
             let say = if url.is_some() { format!("Open {server}'s sign-in page, sign in there, then press Done.") } else { format!("Sign in to {server} in your browser, then press Done.") };
             lines.push(Line::Say(say, Tone::Plain, buttons));
-            if *waits && self.agent == "claude" {
+            if *waits {
                 lines.push(Line::Say("If the browser ends on a page that does not open, paste its address here:".into(), Tone::Plain, vec![]));
                 lines.push(Line::Field("The address the browser ended on".into(), "Finish".into()));
             }
@@ -159,7 +159,7 @@ impl Kind for Mcp {
                 vec![Do::Ask(Self::ask(server, "signin"))]
             }
             "page" => match self.signing.as_ref().and_then(|(_, url, _)| url.clone()) {
-                Some(url) => vec![Do::Then(Box::new(move |talk| talk.wants.push(Want::Open(talk.terminal, url))))],
+                Some(url) => vec![Do::Then(Box::new(move |talk| talk.wants.push(Want::SignIn(talk.terminal, url))))],
                 None => vec![],
             },
             "signed" => {
@@ -186,7 +186,9 @@ impl Kind for Mcp {
         match request.str("act") {
             Some("signin") => {
                 let url = answer.str("url").map(str::to_owned);
-                let waits = answer.flag("waits");
+                // An earlier Moonship there takes the address for Claude Code
+                // alone, and does not say so.
+                let waits = answer.flag("waits") && (answer.flag("finish") || self.agent == "claude");
                 self.signing = Some((server, url, waits));
                 // The lines at the top say what to do.
                 None
@@ -225,5 +227,21 @@ mod tests {
         let [Do::Ask(request)] = &asked[..] else { panic!() };
         mcp.refused(request);
         assert!(!says(&mcp));
+    }
+
+    /// Codex takes the address only since its Moonship says so; Claude Code
+    /// always did.
+    #[test]
+    fn the_address_of_a_sign_in_is_asked_for_where_the_agent_takes_it() {
+        let field = |agent: &str, answer: &str| {
+            let mut mcp = Mcp::new(agent);
+            let request = mcp.act("signin:linear", "").into_iter().find_map(|asked| if let Do::Ask(request) = asked { Some(request) } else { None }).unwrap();
+            mcp.done(&request, &J::parse(answer).unwrap());
+            mcp.lines().iter().any(|line| matches!(line, Line::Field(..)))
+        };
+        assert!(field("claude", r#"{"url":"https://a.example/","waits":true}"#));
+        assert!(!field("codex", r#"{"url":"https://a.example/","waits":true}"#));
+        assert!(field("codex", r#"{"url":"https://a.example/","waits":true,"finish":true}"#));
+        assert!(!field("claude", r#"{"waits":false,"finish":true}"#));
     }
 }

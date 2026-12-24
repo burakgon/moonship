@@ -1,16 +1,39 @@
 //! What the chat's panels ask of Codex (0.29), through its app-server as
 //! Codex's own program asks it (`codex-rs/app-server-protocol`, v2):
-//! `mcpServerStatus/list`, `mcpServer/oauth/login`, `config/mcpServer/reload`,
+//! `mcpServerStatus/list`, `mcpServer/oauth/login` with
+//! `mcpServer/oauthLogin/completed`, `config/mcpServer/reload`,
 //! `thread/shellCommand` for a line that begins with `!`, `review/start`,
 //! `thread/backgroundTerminals/clean`; and `/init` with Codex's own words.
 
 use super::{For, GONE, Joined};
 use crate::chat::drive::Event;
 use crate::chat::js::J;
+use crate::mcp_list::signing;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 /// What Codex's `/init` asks, word for word: Codex's
 /// `codex-rs/tui/assets/prompt_for_init_command.md` (Apache-2.0).
 pub(super) const INIT: &str = include_str!("init.md");
+
+/// A sign-in to one of Codex's servers, which a panel began.
+#[derive(Debug, Default)]
+pub(super) struct SignIn {
+    /// The server, and the address the person's browser opens for it.
+    at: Option<(String, String)>,
+    /// The panel's request that waits for its end, once the person pasted
+    /// where the browser ended.
+    key: Option<String>,
+    /// That address, while it is opened here: Codex hears it only on its own
+    /// computer.
+    opens: Option<Receiver<Result<(), String>>>,
+}
+
+impl SignIn {
+    pub(super) fn wake(&self) -> Option<Instant> {
+        self.opens.as_ref().map(|_| Instant::now() + Duration::from_millis(50))
+    }
+}
 
 impl Joined {
     /// A request of the chat's panels.
@@ -32,11 +55,23 @@ impl Joined {
                 let server = request.str("server").filter(|s| !s.is_empty()).ok_or("Name the server.")?.to_owned();
                 match request.str("act").unwrap_or_default() {
                     "signin" => {
+                        self.sign_in = SignIn { at: Some((server.clone(), String::new())), ..SignIn::default() };
                         let mut params = J::obj().with("name", server);
                         if !self.session.is_empty() {
                             params.set("threadId", self.session.as_str());
                         }
                         self.call("mcpServer/oauth/login", params, For::Look(key.to_owned(), "signin"));
+                    }
+                    // Where the browser ended on another computer than Codex's.
+                    "finish" => {
+                        let url = self.sign_in.at.as_ref().filter(|(known, url)| *known == server && !url.is_empty()).map(|(_, url)| url.clone()).ok_or(signing::NOT_FINISHED)?;
+                        let address = signing::pasted(&url, request.str("address").unwrap_or_default())?;
+                        let (tell, heard) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tell.send(signing::opened_here(&url, &address));
+                        });
+                        self.sign_in.key = Some(key.to_owned());
+                        self.sign_in.opens = Some(heard);
                     }
                     // Codex reads its servers' settings again, all at once.
                     "reconnect" => {
@@ -94,10 +129,47 @@ impl Joined {
         }
         let result = result.map(|answer| match what {
             "mcp" => mcp_servers(&answer),
-            "signin" => answer.str("authorizationUrl").map_or_else(J::obj, |url| J::obj().with("url", url).with("waits", true)),
+            "signin" => answer.str("authorizationUrl").map_or_else(J::obj, |url| {
+                if let Some((_, at)) = &mut self.sign_in.at {
+                    url.clone_into(at);
+                }
+                J::obj().with("url", url).with("waits", true).with("finish", true)
+            }),
             _ => J::obj(),
         });
         self.events.push(Event::Answer(key, result.map_err(|why| format!("Codex says: {why}").into())));
+    }
+
+    /// Hears whether the address a person pasted reached Codex. How the
+    /// sign-in ended with it Codex says itself.
+    pub(super) fn hear_opened(&mut self) {
+        let Some(opens) = &self.sign_in.opens else { return };
+        let result = match opens.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(result) => result,
+            Err(TryRecvError::Disconnected) => Err(signing::NOT_FINISHED.into()),
+        };
+        self.sign_in.opens = None;
+        if let Err(why) = result
+            && let Some(key) = self.sign_in.key.take()
+        {
+            self.events.push(Event::Answer(key, Err(why.into())));
+        }
+    }
+
+    /// A sign-in to one of its servers ended: a panel that waits for it is
+    /// told the servers as they are then.
+    pub(super) fn sign_in_ended(&mut self, told: &J) {
+        if self.sign_in.at.as_ref().is_none_or(|(server, _)| told.str("name") != Some(server)) {
+            return;
+        }
+        let Some(key) = std::mem::take(&mut self.sign_in).key else { return };
+        if told.flag("success") {
+            self.answered_for_panel(key, "reload", Ok(J::obj()));
+        } else {
+            let why = told.str("error").and_then(|error| error.lines().map(str::trim).find(|line| !line.is_empty())).unwrap_or(signing::NOT_FINISHED);
+            self.events.push(Event::Answer(key, Err(format!("Codex says: {why}").into())));
+        }
     }
 
     fn status(&self) -> J {

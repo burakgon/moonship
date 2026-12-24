@@ -723,7 +723,7 @@ pub(crate) enum Stop {
 /// its own and an empty folder of its own (never a person's project, which
 /// it would note as known), read without ever blocking. When it is dropped,
 /// its input is closed, it has `GRACE` to leave, then its whole group is
-/// killed and the folder goes: nothing of it stays.
+/// killed and that folder goes: nothing of it stays.
 pub(crate) struct Run {
     child: Child,
     input: Option<ChildStdin>,
@@ -736,13 +736,15 @@ pub(crate) struct Run {
     read: usize,
     /// The most it may write.
     most: usize,
-    folder: PathBuf,
+    /// The folder that was made for it alone; none where it runs in one that
+    /// was there.
+    folder: Option<PathBuf>,
 }
 
 impl Run {
     /// Starts `command` in a new folder in `parent`, with a pipe for its
     /// input where it is asked through one.
-    pub(crate) fn start(mut command: Command, parent: &Path, input: bool) -> Result<Run, Problem> {
+    pub(crate) fn start(command: Command, parent: &Path, input: bool) -> Result<Run, Problem> {
         static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let folder = parent.join(format!("usage-{}-{run}", std::process::id()));
@@ -750,9 +752,21 @@ impl Run {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().mode(0o700).create(&folder).map_err(|e| Problem::Failed(format!("Moonship could not make a folder to run it in ({e}).")))?;
         }
+        Run::begin(command, &folder, input, Some(folder.clone()))
+    }
+
+    /// The same in `/`, spoken with through a pipe: for a program that keeps
+    /// a note of every folder it ran in.
+    pub(crate) fn start_in_root(command: Command) -> Result<Run, Problem> {
+        Run::begin(command, Path::new("/"), true, None)
+    }
+
+    /// Starts `command` in `at`; `made` is that folder where it goes with the
+    /// run.
+    fn begin(mut command: Command, at: &Path, input: bool, made: Option<PathBuf>) -> Result<Run, Problem> {
         command
-            .current_dir(&folder)
-            .env("PWD", &folder)
+            .current_dir(at)
+            .env("PWD", at)
             .stdin(if input { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -760,12 +774,14 @@ impl Run {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
-                let _ = std::fs::remove_dir_all(&folder);
+                if let Some(made) = made {
+                    let _ = std::fs::remove_dir_all(made);
+                }
                 return Err(if e.kind() == io::ErrorKind::NotFound { Problem::NotInstalled } else { Problem::Failed(format!("It did not start ({e}).")) });
             }
         };
         let (out, err) = (child.stdout.take(), child.stderr.take());
-        let run = Run { input: child.stdin.take(), child, out, err, said: Vec::new(), errors: Vec::new(), read: 0, most: MOST, folder };
+        let run = Run { input: child.stdin.take(), child, out, err, said: Vec::new(), errors: Vec::new(), read: 0, most: MOST, folder: made };
         for fd in [run.out.as_ref().map(std::os::fd::AsRawFd::as_raw_fd), run.err.as_ref().map(std::os::fd::AsRawFd::as_raw_fd)].into_iter().flatten() {
             sys::set_nonblocking(fd).map_err(|e| Problem::Failed(format!("Moonship could not read it ({e}).")))?;
         }
@@ -773,7 +789,7 @@ impl Run {
     }
 
     /// Writes a line to its input; false once it reads no more.
-    fn say(&mut self, line: &str) -> bool {
+    pub(crate) fn say(&mut self, line: &str) -> bool {
         let Some(input) = self.input.as_mut() else { return false };
         input.write_all(format!("{line}\n").as_bytes()).and_then(|()| input.flush()).is_ok()
     }
@@ -817,7 +833,7 @@ impl Run {
     }
 
     /// The next whole line it writes, until `until`.
-    fn line(&mut self, until: Instant) -> Result<String, Stop> {
+    pub(crate) fn line(&mut self, until: Instant) -> Result<String, Stop> {
         loop {
             if let Some(at) = self.said.iter().position(|&b| b == b'\n') {
                 let line: Vec<u8> = self.said.drain(..=at).collect();
@@ -833,10 +849,12 @@ impl Run {
                 }
                 return Err(if self.read > self.most { Stop::Much } else { Stop::Ended });
             }
-            if Instant::now() >= until {
+            // What is there already is read whatever the time.
+            let came = self.pump();
+            if Instant::now() >= until && !self.said.contains(&b'\n') {
                 return Err(Stop::Late);
             }
-            if !self.pump() {
+            if !came {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
@@ -888,7 +906,9 @@ impl Drop for Run {
         // Whatever of its group is left, it was not to outlive the asking.
         let _ = sys::signal_group(self.child.id() as sys::Pid, sys::SIGKILL);
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.folder);
+        if let Some(folder) = &self.folder {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 }
 

@@ -200,7 +200,8 @@ pub(crate) fn read(input: &str, prefer: Protocol) -> Result<Address, String> {
     })
 }
 
-fn percent_decoded(text: &str) -> Option<String> {
+/// `text` of an address with its `%2F` as what they stand for.
+pub(crate) fn percent_decoded(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;

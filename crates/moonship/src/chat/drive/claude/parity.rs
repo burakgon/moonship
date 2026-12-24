@@ -137,6 +137,7 @@ impl Claude {
                         told.set("url", url);
                     }
                     told.set("waits", answer.get("callbackExpected").is_none_or(|c| *c != J::Bool(false)));
+                    told.set("finish", true);
                     told
                 }
                 _ => J::obj(),

@@ -280,6 +280,8 @@ pub struct Joined {
     /// none where the server has no such.
     env: J,
     others: Vec<String>,
+    /// The sign-in to one of its servers that a panel began.
+    sign_in: parity::SignIn,
 }
 
 impl Joined {
@@ -392,6 +394,7 @@ impl Joined {
             holds: HashMap::new(),
             env: J::Null,
             others: Vec::new(),
+            sign_in: parity::SignIn::default(),
         }
     }
 
@@ -1091,6 +1094,8 @@ impl Joined {
             // The account's limits name no conversation: they are every
             // one's of it.
             (None, Some(method @ "account/rateLimits/updated")) => self.goes_on(method, &params),
+            // It may have begun before the conversation did.
+            (None, Some("mcpServer/oauthLogin/completed")) => self.sign_in_ended(&params),
             (id, Some(method)) => {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
@@ -1981,12 +1986,13 @@ impl Driver for Joined {
             opening::Fresh::Begins(at, _) if self.away.is_none() => Some(at),
             _ => None,
         };
-        [watched, held, begins, self.shows.as_ref().map(opening::Shows::wake), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
+        [watched, held, begins, self.shows.as_ref().map(opening::Shows::wake), self.away.map(|(_, next)| next), self.out.wake(), self.sign_in.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
         // Also what came as a conversation was begun, or could not be opened.
         self.hear_early();
+        self.hear_opened();
         if let Holder::Terminal { watch, .. } = &mut self.holder {
             if watch.left(now) && !self.out.under_way() && self.holds.is_empty() && self.shows.is_none() {
                 self.over = true;

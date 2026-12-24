@@ -1948,6 +1948,10 @@ impl Viewer {
         for want in self.talks.take_wants() {
             match want {
                 super::talk::Want::Open(id, uri) => self.open_link(view, Some(id), &uri),
+                super::talk::Want::SignIn(id, url) => {
+                    let route = self.connection.clone();
+                    self.open_sign_in(view, &route, Some(id), &url);
+                }
                 super::talk::Want::Pull(id, url) => {
                     let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_id(id)).map(str::to_owned).unwrap_or_default();
                     if !self.open_pull_at(view, &workspace, &url) {

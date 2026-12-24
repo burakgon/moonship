@@ -239,6 +239,39 @@ fn what_a_sub_agent_asks_is_told_here_and_answered_in_the_terminal() {
     logs(&ms, r#"answer Terminal {"decision":"accept"}"#);
 }
 
+/// The browser is on another computer than Codex, and ended on a page that
+/// does not open there: its address, pasted, ends the sign-in, and the panel
+/// is told how Codex says it ended.
+#[test]
+fn where_a_sign_ins_browser_ended_is_handed_on_to_codex() {
+    let ms = agents();
+    std::fs::write(ms.dir.join("home/codex-mcp"), "").unwrap();
+    let (_, mut client) = joined(&ms);
+    let finish = |client: &mut Client, address: &str| client.ask(&format!(r#"{{"do":"mcp","server":"linear","act":"finish","address":"{address}"}}"#));
+    assert!(client.ask(r#"{"do":"look","at":"mcp"}"#).contains(r#""name":"linear","state":"signin""#));
+    // Nobody signs in yet.
+    assert!(finish(&mut client, "http://127.0.0.1:9/callback/k1?code=c&state=s1").contains("The sign-in was not finished."));
+    let begins = |client: &mut Client| {
+        let told = client.ask(r#"{"do":"mcp","server":"linear","act":"signin"}"#);
+        assert!(told.contains(r#""url":"https://login.example/authorize?"#) && told.contains(r#""waits":true,"finish":true"#), "{told}");
+        let port = told.split("%3A").find_map(|part| part.split_once("%2Fcallback")?.0.parse::<u16>().ok()).unwrap();
+        format!("http://127.0.0.1:{port}/callback/k1")
+    };
+    let at = begins(&mut client);
+    // Another address than the one it waits at is told apart here.
+    for wrong in ["https://login.example/done?code=c0de&state=s1".to_owned(), at.clone(), format!("{at}/more?code=c0de&state=s1")] {
+        let told = finish(&mut client, &wrong);
+        assert!(told.contains("Paste the whole address the browser ended on."), "{wrong}: {told}");
+    }
+    let told = finish(&mut client, &format!("{at}?code=c0de&state=s1"));
+    assert!(told.contains(r#""name":"linear","state":"on""#) && told.contains(r#""name":"find""#), "{told}");
+    // The person said no there.
+    let at = begins(&mut client);
+    let told = finish(&mut client, &format!("{at}?error=access_denied&state=s1"));
+    assert!(told.contains("Codex says: access_denied"), "{told}");
+    assert!(!log(&ms).contains("returned elsewhere"), "{}", log(&ms));
+}
+
 #[test]
 fn a_plan_is_begun_from_here_and_a_mode_keeps_how_much_codex_thinks() {
     let ms = agents();

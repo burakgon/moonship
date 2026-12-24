@@ -36,14 +36,16 @@ const HEADERS_DIFFER: i64 = -32020;
 /// How much is read of a server in one try.
 const MOST_READ: usize = 16 << 20;
 
-const LATE: &str = "No answer within a minute.";
+/// What is said of a server that held a try to its end: it would hold an
+/// agent as long.
+pub const LATE: &str = "No answer within a minute.";
 const REFUSED: &str = "The server refused the token.";
 const TOO_MUCH: &str = "It sent more than Moonship reads.";
 const NEWER: &str = "It speaks a newer MCP than this Moonship: update Moonship.";
 const WITH_AN_ERROR: &str = "It answered with an error.";
 const SSE: &str = "This address is for SSE, an older way that most agents no longer take. The server's page may name a newer one, often ending in /mcp.";
 /// This computer, as a sentence ends with it.
-const HERE: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+pub(super) const HERE: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
 
 /// How long the parts of a try may take.
 #[derive(Clone, Copy)]

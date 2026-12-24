@@ -399,6 +399,8 @@ pub(super) const TERMINAL: &str = "terminal";
 pub enum Want {
     /// A link pressed in the chat of a Terminal.
     Open(u32, String),
+    /// The page where a person signs its agent in to an MCP server.
+    SignIn(u32, String),
     /// The pull request its agent opened, by its address.
     Pull(u32, String),
     /// A file its agent changed, by the name the agent gave it.

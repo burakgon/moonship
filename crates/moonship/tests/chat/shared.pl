@@ -17,7 +17,8 @@
 # nothing is told of one taken up; codex-new-ids: a copy's turns get new ids; codex-fork-late: the seconds a copy
 # takes; codex-closes: the seconds after which the server closes a conversation nobody is on. codex-version is another
 # version it says it is; codex-server: its server was started by somebody else, with the variables there, one a line;
-# codex-hello-late: the seconds until its server greets who joins it.
+# codex-hello-late: the seconds until its server greets who joins it. codex-mcp: it has an MCP server, linear, that
+# wants a sign-in, whose browser comes back to a port the server has for it.
 # That its Terminal comes to show another conversation its server says first; then the program says that it shows none,
 # draws, and says which. What is typed as it draws it reads at once, and takes three letters in a row for a paste, in
 # which Return begins a line.
@@ -27,6 +28,7 @@ use Cwd;
 use Digest::SHA;
 use Fcntl 'LOCK_EX';
 use IO::Select;
+use IO::Socket::INET;
 use IO::Socket::UNIX;
 use JSON::PP;
 use MIME::Base64;
@@ -66,6 +68,8 @@ my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0,
 my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
 # The conversation a program in a Terminal that joined the server began there.
 my $there;
+# Where a sign-in's browser comes back to, for whom, and whether one came.
+my ($returns, $signs, $signed);
 # Told /new in a Terminal joined at the server: what is said next begins another, whose id it has already. And what
 # the one begun so is called.
 my ($anew, $called) = (0);
@@ -363,6 +367,20 @@ sub page {
     my @page = @all[$at .. ($at + $limit - 1 > $#all ? $#all : $at + $limit - 1)];
     return { data => \@page, nextCursor => $at + $limit > $#all ? undef : '' . ($at + $limit) };
 }
+# A sign-in's browser is back: Codex says how it ended, whoever asked for it.
+sub returned {
+    my $sock = $returns->accept or return;
+    my $asked = <$sock> // return;
+    while (my $line = <$sock>) { last if $line =~ /^\s*$/ }
+    print $sock "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    close $sock;
+    return logged('returned elsewhere', $asked) if $asked !~ m{^GET /callback/k1\?\S*\bstate=s1\b};
+    $signed = $asked =~ /\bcode=/;
+    my $why = $asked =~ /\berror=(\w+)/ ? $1 : undef;
+    undef $returns;
+    my $client = delete $signs->{client};
+    give($client, { method => 'mcpServer/oauthLogin/completed', params => { %$signs, success => $signed ? $yes : $no, error => $why } });
+}
 sub thread_of { my ($t) = @_; return { id => $t->{id}, cwd => $t->{cwd} // $ENV{PWD}, name => $t->{name}, status => activity($t), parentThreadId => $t->{parent}, forkedFromId => $t->{from}, agentNickname => $t->{nick}, source => 'vscode' } }
 
 sub hear {
@@ -396,6 +414,15 @@ sub hear {
             $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
             note($t, 'thread/started', thread => thread_of($t));
         });
+    }
+    if ($method eq 'mcpServerStatus/list') {
+        my @servers = -e "$ENV{HOME}/codex-mcp" ? { name => 'linear', $signed ? (runtimeStatus => 'connected') : (), authStatus => $signed ? 'oAuth' : 'notLoggedIn', tools => $signed ? { find => { name => 'find' } } : {} } : ();
+        return $ok->({ data => \@servers, nextCursor => undef });
+    }
+    if ($method eq 'mcpServer/oauth/login') {
+        $returns = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5) or die "a port: $!";
+        $signs = { client => $client, name => $params->{name}, threadId => $params->{threadId}, loginId => 'k1' };
+        return $ok->({ loginId => 'k1', authorizationUrl => 'https://login.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A' . $returns->sockport . '%2Fcallback%2Fk1&state=s1' });
     }
     # A conversation is on the disk from its first turn on.
     my $t = $threads{ $params->{threadId} // '' };
@@ -758,8 +785,9 @@ while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
     if ($daemon) { exit 0 if !-d $home || $leaves && !grep { $_->{turn} } values %threads; $wait = $leaves ? 0.05 : 1 if $wait > ($leaves ? 0.05 : 1) }
     if ($draws && told('codex-closes', 0)) { closes(); $wait = 0.05 if $wait > 0.05 }
-    my $select = IO::Select->new($daemon ? () : \*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);
+    my $select = IO::Select->new($daemon ? () : \*STDIN, $listener ? $listener : (), $returns ? $returns : (), map { $_->{sock} } @clients);
     for my $ready ($select->can_read($wait > 0 ? $wait : 0)) {
+        if ($returns && $ready == $returns) { returned(); next }
         if ($ready == \*STDIN) {
             sysread(STDIN, my $keys, 4096) or exit 0;
             if ($draws) { keys_of($keys) } else { key($_) for split //, $keys }

@@ -45,7 +45,7 @@ pub fn asked_at(path: &Path, words: &[&str]) -> Result<String, String> {
             })?;
             answer(path, &["list"], &Here::look(path))
         }
-        ["signin" | "signed" | "finish", ..] => signing::asked(words),
+        ["signin" | "signed" | "finish", ..] => signing::asked_in(path, words),
         _ => {
             let here = Here::look(path);
             // What a person changed in an agent's own list is seen here, and

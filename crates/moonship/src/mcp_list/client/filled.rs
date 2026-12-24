@@ -96,7 +96,7 @@ pub fn filled(server: &Server, home: &str, variable: &dyn Fn(&str) -> Option<Str
 }
 
 /// The parts of an address that may be a key.
-fn keys_of(address: &str) -> Vec<String> {
+pub(in crate::mcp_list) fn keys_of(address: &str) -> Vec<String> {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     let (place, asks) = rest.split_once('?').unwrap_or((rest, ""));
     let (at, path) = place.split_once('/').unwrap_or((place, ""));

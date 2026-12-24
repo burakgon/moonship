@@ -1,6 +1,8 @@
 //! Development services belonging to the signed-in account. Never accept
 //! an address or a command from the peer. A preview must still match the
 //! process selected from the inventory before any traffic is forwarded.
+//! One port the peer may name: where an agent here waits for the browser of
+//! a person who signs it in there, and only while it does.
 use crate::wire::{self, Reader, Reply, Request, Writer};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -32,7 +34,23 @@ pub(crate) struct Server {
     service: [u8; 16],
 }
 
+/// What stands before the port in the service of a sign-in.
+const SIGN_IN: &[u8; 14] = b"moonship-port:";
+
 impl Server {
+    /// Where an agent of another computer waits at `port` for the browser to
+    /// come back from a sign-in.
+    pub(crate) fn sign_in(port: u16) -> Server {
+        let mut service = [0; 16];
+        service[..14].copy_from_slice(SIGN_IN);
+        service[14..].copy_from_slice(&port.to_be_bytes());
+        Server { runtime: "", port, ipv6: false, service }
+    }
+
+    pub(crate) fn is_sign_in(&self) -> bool {
+        sign_in_port(self.service).is_some()
+    }
+
     fn socket(&self) -> SocketAddr {
         if self.ipv6 {
             SocketAddr::from((Ipv6Addr::LOCALHOST, self.port))
@@ -535,7 +553,62 @@ fn lookup(service: [u8; 16]) -> Option<Listener> {
         .copied()
 }
 
+fn sign_in_port(service: [u8; 16]) -> Option<u16> {
+    let port = service.strip_prefix(SIGN_IN)?;
+    Some(u16::from_be_bytes(port.try_into().ok()?)).filter(|port| *port >= 1024)
+}
+
+/// To the agent of this computer that waits at `port`: one that signs in to
+/// a server of the list right now, which this process asked for the port
+/// itself, else whatever `is_agent` knows as an agent's program of this
+/// account, for a sign-in that a chat began.
+fn dial_sign_in(port: u16, is_agent: impl Fn(i32) -> bool) -> Result<TcpStream, &'static str> {
+    // By its name an agent may wait at either address of the computer itself.
+    let dial = |ipv6: bool| TcpStream::connect_timeout(&Server { ipv6, ..Server::sign_in(port) }.socket(), Duration::from_secs(2));
+    if crate::mcp_list::signing::waits_at(port) {
+        return dial(false).or_else(|_| dial(true)).map_err(|_| UNREACHABLE);
+    }
+    let waiting = || -> Result<Vec<(i32, u64, bool)>, &'static str> {
+        let data = listening(&["-u", &crate::sys::uid().to_string(), &format!("-iTCP:{port}")])?;
+        Ok(parse_own(&data).into_iter().filter(|(pid, _)| is_agent(*pid)).filter_map(|(pid, ipv6)| Some((pid, crate::sys::process(pid)?.started, ipv6))).collect())
+    };
+    let before = waiting()?;
+    let (_, _, ipv6) = before.first().ok_or(GONE)?;
+    let tcp = dial(*ipv6).map_err(|_| UNREACHABLE)?;
+    // It is still there, and nobody else took its place.
+    if waiting()? == before { Ok(tcp) } else { Err(GONE) }
+}
+
+/// The processes that listen on this computer itself, as `lsof -Fpcfnt`
+/// writes them, each with whether that is its newer address.
+fn parse_own(data: &[u8]) -> Vec<(i32, bool)> {
+    let text = String::from_utf8_lossy(data);
+    let mut pid = 0;
+    let mut own = Vec::new();
+    for line in text.lines() {
+        match line.split_at_checked(1) {
+            Some(("p", value)) => pid = value.parse().unwrap_or(0),
+            Some(("n", value)) if pid > 0 => match value.rsplit_once(':').map(|(address, _)| address) {
+                Some("127.0.0.1") => own.push((pid, false)),
+                Some("[::1]") => own.push((pid, true)),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    own
+}
+
+/// Whether `pid` runs an agent that can be signed in to a server.
+fn signs_in(pid: i32) -> bool {
+    use crate::agents::Agent;
+    matches!(Agent::started_with(&crate::sys::arguments(pid)), Some(Agent::Claude | Agent::Codex))
+}
+
 fn dial(service: [u8; 16]) -> Result<TcpStream, &'static str> {
+    if service.starts_with(SIGN_IN) {
+        return dial_sign_in(sign_in_port(service).ok_or(GONE)?, signs_in);
+    }
     let (server, identity) = if let Some(identity) = lookup(service) {
         (identity.server, Some(identity))
     } else {
@@ -669,6 +742,24 @@ mod tests {
             };
             assert!(!current.current());
         }
+    }
+    /// A sign-in's port leads to an agent that waits on this computer itself,
+    /// and to nothing else that listens there.
+    #[test]
+    fn a_port_the_peer_names_leads_to_an_agent_that_waits_there_alone() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = std::process::id() as i32;
+        assert!(dial_sign_in(port, |pid| pid == me).is_ok());
+        assert_eq!(dial_sign_in(port, |_| false).err(), Some(GONE));
+        // This program is no agent.
+        assert_eq!(dial(Server::sign_in(port).service).err(), Some(GONE));
+        assert_eq!(dial(Server::sign_in(22).service).err(), Some(GONE));
+        assert_eq!((sign_in_port(Server::sign_in(43123).service), sign_in_port([7; 16])), (Some(43123), None));
+        assert_eq!(parse_own(b"p7\ncclaude\nf9\ntIPv4\nn127.0.0.1:43123\nf10\ntIPv6\nn[::1]:43123\nf11\ntIPv4\nn*:43123\nn192.168.1.4:43123\n"), [(7, false), (7, true)]);
+        let free = { TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port() };
+        assert_eq!(dial_sign_in(free, |_| true).err(), Some(GONE));
     }
     const SAMPLE: &[u8] = b"p123\ncpython3.14\ntIPv6\nn[::1]:5173\np456\ncnode\ntIPv4\nn*:8080\n";
     #[test]
