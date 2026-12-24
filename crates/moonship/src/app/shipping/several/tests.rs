@@ -283,12 +283,25 @@ fn those_with_changes_stand_first_and_many_without_are_one_row() {
     // A press on that row shows each in one of its own.
     panel.show_quiet();
     assert_eq!(order(&panel), Order { changed: vec![1, 4], quiet: vec![0, 2, 3, 5, 6], folded: 0 });
-    // Three have a row each from the start; one with a commit to push is
-    // never among those that have nothing to say.
-    let (ones, mut light) = many(&[("a", 0), ("b", 2), ("c", 0), ("d", 0), ("e", 0)]);
-    light.briefs[4].1.ahead = 1;
-    let panel = panel_of("row", ones, light, &[("changes", &two)]);
-    assert_eq!(order(&panel), Order { changed: vec![1], quiet: vec![4, 0, 2, 3], folded: 0 });
+    // One with a commit to push is never among those in one row.
+    let of = |names: &[(&str, usize)]| {
+        let (ones, mut light) = many(names);
+        light.briefs[4].1.ahead = 1;
+        panel_of("row", ones, light, &[("changes", &two)])
+    };
+    let mut panel = of(&[("a", 0), ("b", 2), ("c", 0), ("d", 0), ("e", 0), ("f", 0)]);
+    assert_eq!(order(&panel), Order { changed: vec![1], quiet: vec![4], folded: 4 });
+    panel.show_quiet();
+    assert_eq!(order(&panel), Order { changed: vec![1], quiet: vec![4, 0, 2, 3, 5], folded: 0 });
+    // Three have a row each from the start, in their own order, which a push
+    // leaves as it is.
+    let mut panel = of(&[("a", 0), ("b", 2), ("c", 0), ("d", 0), ("e", 0)]);
+    let all = || Order { changed: vec![1], quiet: vec![0, 2, 3, 4], folded: 0 };
+    assert_eq!(order(&panel), all());
+    panel.several[0].ones[4].brief.as_mut().unwrap().ahead = 0;
+    assert_eq!(order(&panel), Order { changed: vec![1], quiet: vec![], folded: 4 });
+    panel.several[0].ones[0].brief.as_mut().unwrap().ahead = 1;
+    assert_eq!(order(&panel), all());
 }
 
 #[test]

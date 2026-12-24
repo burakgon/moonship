@@ -551,23 +551,25 @@ impl Several {
         (self.next, self.said) = (None, None);
     }
 
-    /// The order they stand in: those with changes, then those that have
-    /// something else to say, then the rest, each as the project has them.
-    /// A choice changes nothing in it.
+    /// The order they stand in: those with changes, then those without, each
+    /// as the project has them. A choice changes nothing in it, nor does a
+    /// push. Many that have nothing to say but their name come last, in one
+    /// row until that is pressed.
     pub(super) fn order(&self, briefs: &[Option<Brief>]) -> Order {
         let changed = |at: &usize| briefs[*at].as_ref().is_some_and(Brief::changed);
         let plain = |at: &usize| !self.ones[*at].of.missing && briefs[*at].as_ref().is_some_and(Brief::plain);
         let (changed, others): (Vec<usize>, Vec<usize>) = (0..self.ones.len()).partition(changed);
-        let (mut rest, mut quiet): (Vec<usize>, Vec<usize>) = others.into_iter().partition(plain);
+        let (mut rest, mut quiet): (Vec<usize>, Vec<usize>) = others.iter().partition(|at| plain(at));
         let chosen = |at: &usize| self.ones[*at].of.id == self.chosen;
         let folded = rest.iter().filter(|at| !chosen(at)).count();
-        if !self.quiet && folded > QUIET {
+        if folded <= QUIET {
+            return Order { changed, quiet: others, folded: 0 };
+        }
+        if !self.quiet {
             rest.retain(chosen);
-            quiet.append(&mut rest);
-            return Order { changed, quiet, folded };
         }
         quiet.append(&mut rest);
-        Order { changed, quiet, folded: 0 }
+        Order { changed, quiet, folded: if self.quiet { 0 } else { folded } }
     }
 
     /// The next with files to commit after the one with this id, going
