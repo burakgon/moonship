@@ -42,4 +42,25 @@ internal class StartPiecesTest {
         ui.waitForIdle()
         assertTrue("a short base stands whole: ${wide(base)}", cut(name) && !cut(base) && wide(name) > 60.dp)
     }
+
+    /** The number of a branch's commit stands at the row's end only where the name beside it is whole. Else it stands under that, which has the width. */
+    @Test fun aCommitsNumberLeavesItsBranchTheWidth() {
+        val settings = Preferences(ui.activity)
+        val name = "ms/resolve-the-conflicts"
+        var scale by mutableStateOf(1f)
+        ui.setContent { MoonTheme(settings) { InWindow(360.dp, 400.dp, scale) { Box(Modifier.width(290.dp)) { BranchName(name, "7e59c202c") } } } }
+        fun box(words: String) = ui.onNodeWithText(words).fetchSemanticsNode().boundsInRoot
+        fun lines(words: String): Int {
+            val laid = mutableListOf<TextLayoutResult>()
+            assertEquals(true, ui.onNodeWithText(words).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid))
+            assertTrue("$words is whole", laid.single().run { !didOverflowHeight && (0 until lineCount).none(::isLineEllipsized) })
+            return laid.single().lineCount
+        }
+        assertEquals(1, lines(name))
+        assertTrue("beside it", box("7e59c202c").left > box(name).right && box("7e59c202c").top < box(name).bottom)
+        ui.runOnUiThread { scale = 2f }
+        ui.waitForIdle()
+        assertTrue("two lines at the most: ${lines(name)}", lines(name) <= 2)
+        assertTrue("under it", box("7e59c202c").top >= box(name).bottom - 1 && box("7e59c202c").left == box(name).left)
+    }
 }
