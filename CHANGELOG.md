@@ -1,5 +1,73 @@
 # Moonship release notes
 
+## 0.41.0 · 2026-12-25
+
+- A project or a workspace can have a window of its own, for a second screen: Open in New Window in its menu. What you have open there goes along as it is, and comes back as you close it.
+
+### Windows of their own
+
+- Open in New Window is in the menu of a workspace and of a project’s heading, in the File menu (on Linux under Workspace in the main menu) and in Search. A project’s window has all its workspaces, also those you start later, with a list of them. A workspace’s window has that one alone, as large as it was.
+- Tabs and splits go along as they are, and so do a file with changes you have not saved and its Undo, the words in the field of a chat, and a page of the browser with what you typed in it. Nothing starts anew and nothing stops.
+- A workspace is in one window at a time. Its row stays in the list and says “In its own window”; a press on it brings that window forward, and so do ⌘J, Search, the bell and a notification.
+- Open in Main Window takes it back, and so does closing its window: that asks nothing and ends nothing.
+- The first window is the main one, with the whole list, Settings, your computers and the bar at the bottom. Close it while others are open, and Main Window in the Window menu (on Linux under Go) or a Mac’s Dock icon brings it back as it was.
+- Quitting closes all windows and asks once, for all of them together. At the next start, and after an update, each is there again with what it had in front: on a Mac where it stood, on Linux where the desktop puts it.
+- A project of another computer can have a window too, so you see two computers at once. If that computer goes away, its window stays with what it showed, says so, and goes on once it is back.
+- What you see in a window beside the one you work in stays up to date: the bar at the bottom, the files, Changes.
+
+### In the window
+
+- The list of projects fades out where it goes on past the top or the foot. A line stood there and cut a row in half.
+- The heading of a folded group or project no longer counts agents of a workspace you archived.
+- A new group that you fold right away stays folded. It opened again by itself.
+- What you type for a terminal of another computer right before you go to another tab arrives there. The last of it could be lost.
+- A file of another computer with changes that are not saved is still open after that computer was restarted while you looked at another one.
+- A computer that was restarted while you looked at it says that it is not connected, with Connect. It said “Reconnecting…” for as long as you waited.
+- A page that an agent on this computer opens while you look at another computer is among the tabs as you come back, in the browser profile of its project. It had no tab.
+- The words of a commit you have not made yet are kept for every workspace. With more than 32 the oldest were lost.
+- A browser page that closes while you look at another computer is gone from the tabs as you come back. Its tab stayed, with nothing behind it.
+- “moonship focus” brings the terminal it is asked for to the front also right after you went to another one, or pressed its tab while it was in front already. The window stayed where it was.
+- Discard goes through for the files you chose while an agent writes others in the same folder. It was refused with “Git changed since the preview”.
+- A computer that you chose to hear your words hears them also while you look at that computer itself. It said that it is not connected.
+- Add a Server… opens its form also right as you come to the page. The first press did nothing until the list was there.
+- A notification you press while the list of folders of another computer is open shows its agent. The list stayed in front and took what you typed.
+- Projects in Settings has your computers where Agents and MCP Servers have them.
+- When a Git hook stops a commit, Show Output stands within the panel. It ran over the edge of a narrow one.
+- A value you paste into a variable, a header or an address of Agents, Projects and MCP Servers goes in as it is or not at all, with the reason. One with a line break in it lost a part of itself without a word.
+- Linux: the menus keep Word Wrap’s tick and “Move to Right Split” when you give a command other keys.
+- Linux: Moonship no longer takes more memory with every change of a menu.
+
+### Agents and chats
+
+- Your answer from a phone to a question or a plan of Claude Code reaches it also where the question already stood there as you left the computer’s window. It was refused with “The Terminal asks something else now.”
+- Put to Sleep says why an agent that runs in tmux or in the background stays awake.
+- An agent that is put to sleep for the second time keeps all options of its profile, also those Moonship does not know.
+- Conversations that you show as chats are chats again where the program behind the window ended by itself and your tabs came back. Most of them stood there as terminals.
+- The program of a chat rests while it waits for your answer whether its folder is to be trusted.
+- New Conversation in a chat of Moonship’s own settles a going back before it: Undo no longer brings back what stood there before.
+- A fork from an answer that you had gone back to no longer begins with “Went back to before …”, a line about a message that is not in it.
+- A skill of yours in a folder called resume or clear no longer takes the place of Claude Code’s own command as an agent goes on.
+
+### Other computers
+
+- Update on a computer that you added with a Moonship of its own path connects it again to the new one.
+- “moonship --on NAME wait” goes on when the connection to that computer begins anew. It ended with an error.
+- The card says how large Moonship is that Install and Connect puts on another computer: 26 MB, not 8.
+
+### iPhone and Android
+
+- Undo stands for eight seconds, as in the window. It went after six.
+- A message you write while an agent asks its very first question says that it waits. It said that it goes when the turn ends, and no turn had begun.
+- New Work shows how the branch you start from begins, where its name is long: “from release/t…”. It showed its two ends.
+- Turkish: what both phones say in English alike is worded alike in Turkish too. 33 sentences were not.
+- Turkish: why Moonship cannot read the file with your MCP servers or your projects’ settings is said in Turkish to the end. The reason was in English.
+- The heading of a folded group or project counts no agents of a workspace you archived, as in the window.
+- iPhone: on New Work the keyboard comes back once you have chosen a branch. With the largest text it stayed down until you tapped the field.
+- iPhone: where a chat hides what worked, a thought that ended is hidden too, as on your computer.
+- iPhone: the line of a plan that you write a note on stays in sight with the phone on its side and the keyboard up. It lay under the field.
+- iPhone: a tap in Notifications on a pull request connects its computer too, where that is not connected.
+- Android: the notes you wrote on a change go to the agent you choose, as the words of a pull request do, and stay where you wrote them until it has them.
+
 ## 0.40.0 · 2026-12-24
 
 - One list of MCP servers for all your agents: write a server once, and Claude Code, Codex, Pi, OpenCode and Antigravity have it, in a terminal and in a chat, on this computer and on each one you connected.
