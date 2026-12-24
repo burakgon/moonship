@@ -11,7 +11,6 @@ order can change. Tell us in an
 - Projects of several repositories, worked on as one.
 - A pane with a phone simulator beside the code.
 - Notifications pushed to the phone while its app is closed.
-- The agents’ MCP servers set up from Moonship, for every agent alike.
 - Moonship on Windows.
 - Pull requests beyond GitHub, such as GitLab.
 - Browser profiles on Linux.
@@ -53,8 +52,8 @@ order can change. Tell us in an
   title and description can’t be edited.
 - On Android the app can end as its screen closes, in Compose’s own code,
   after you have left it: nothing typed or shown is lost.
-- Moonship manages no MCP servers of its own: each agent’s are in the
-  **MCP Servers** panel of its chat.
+- A `claude`, `pi` or `opencode` that you type in a shell yourself has its own
+  MCP servers, and none of the list in Settings › MCP Servers.
 - An OpenCode typed into a shell stays a Terminal: start it as a chat with
   **+**. Its chat takes no profile arguments.
 - An Antigravity typed into a shell goes back only there, by its own means:

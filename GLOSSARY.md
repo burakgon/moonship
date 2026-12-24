@@ -283,8 +283,12 @@ A line that runs in the workspace, as the Agent's own program runs one, in every
 _Avoid_: shell escape, bang command
 
 **Panel** (of a chat):
-What opens above a **Chat**'s field to show or change one thing of the Agent's, as its own program's command does: Status, Context, MCP, Instructions, Allowed commands, Sub-agents, To-dos and Review, each named on the line above the field. Not the **Right panel**.
+What opens above a **Chat**'s field to show or change one thing of the Agent's, as its own program's command does: Status, Context, MCP Servers, Instructions, Allowed commands, Sub-agents, To-dos and Review, each named on the line above the field. Not the **Right panel**.
 _Avoid_: popup, overlay, dialog
+
+**Your list** (of MCP servers):
+The MCP servers a person wrote down once, in Settings › MCP Servers, for every **Agent** of one computer; each computer has its own list. A server that an Agent has from it says “Your list”, one it has in its own settings “Yours”. Not Moonship's own MCP server, by which an Agent uses Moonship.
+_Avoid_: registry, catalogue, global servers
 
 **Memory file**:
 A file the Agent reads at the start of each conversation, such as `CLAUDE.md` or `AGENTS.md`.

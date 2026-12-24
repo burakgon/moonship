@@ -55,6 +55,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | See its to-dos, sub-agents and commands in the background | The line over the field while something goes on; a press opens the list |
 | See, stop or set up its sub-agents | **Sub-agents** in the **…** of the chat's head: those at work, and the types the agent may start, each with **Open** and **Use**, and **New Sub-agent**. A sub-agent at work is a step of the conversation as well, with **Stop** where the agent lets it be stopped alone |
 | See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
+| See its MCP servers, turn one off or sign in to one | `/mcp`, or **MCP Servers** among its panels, in the chat of every agent. **Edit…** and **Add a Server…** there lead to [your list](#mcp-servers-for-every-agent) |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
 | Make the text larger or smaller | ⌘+ and ⌘−, and ⌘0 for the size it had, with Ctrl on Linux: where you write in a chat every chat of the window, in a terminal its terminals. **Text size** in Settings › Chat keeps one, from 11 to 20 points. The column grows with the text, so a line keeps its words |
@@ -215,6 +216,42 @@ Pi loads **Moonship’s extension** as well, one file in Pi’s own `extensions`
 Moonship refreshes its skill and its extension when the app is updated. It leaves one alone that you changed or took away. The mod is a folder of Moonship’s own and is always the one that came with the app. An agent that keeps skills in memory may need a new conversation.
 
 **Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way.
+
+## MCP servers for every agent
+
+Write a server once in **Settings › MCP Servers**, and every agent on that computer has it, in terminals and in chats. Press **Add a Server…** and paste what the server’s own page gives you: a command, an address, a line such as `claude mcp add …`, or a block of settings with several servers. Moonship tries it then, says how many tools it has or why it does not answer, and calls none of them. It tries a server when you add or change it and when you press **Try Again**, never by itself. Under **Used By** each agent has a switch. What your agents have of their own stands under **Found in Your Agents**, to be added for all of them by a press; nothing of it is started or asked for that.
+
+| Agent | How it has your list | A change reaches its chat | Where you sign in to a server |
+|---|---|---|---|
+| Claude Code | It is given the servers as it starts | With your next message | **Sign In** on the page or in the panel of its chat, or `/mcp` in its terminal |
+| Codex | In its own `config.toml`, once you said yes, so outside Moonship too | At once, in every open conversation | **Sign In** on the page or in the panel of its chat |
+| OpenCode | It is given them as it starts | With your next message | `/mcps` in its terminal |
+| Pi | It is given them as it starts | With your next message | `/mcp` in its terminal |
+| Antigravity | In its own `mcp_config.json`, once you said yes, so outside Moonship too | With your next message | `/mcp` in its terminal |
+| Gemini CLI, Qwen Code, Auggie, Kimi, Cline, Droid | They are given them as a chat starts: commands always, addresses where the agent takes them | With your next message, where the agent can take a conversation up again | In the agent itself, where it can |
+
+An agent in a terminal has a change once it is started again. A `claude`, `pi` or `opencode` that you type in a shell yourself has its own servers only; a `codex` or `agy` has your list there as well. `moonship ask`, `moonship assign` and what Moonship asks an agent for itself, such as the words of a commit, start no server.
+
+- **An agent’s own server wins.** Where it has one of the same name or the same address in its own settings, or the project has one of that name, it keeps that one, and the page says so. A project’s servers, as in `.mcp.json`, are never changed.
+- **Entries in Codex’s and Antigravity’s own files** are added after one question that names the files. Everything else there stays as it is. An entry goes out again with its switch, with **Remove…**, and all of them with `moonship skill remove`.
+- **A sign-in is the agent’s own.** Each agent signs in for itself, once for each of its profiles, and to a server by its name: under another name Claude Code and Codex ask you again. For an agent on another computer your browser opens here and finds its way back to the agent there by itself. Where a program here has the port that takes, you paste the address the browser ended on.
+- **Keys and tokens** stay on their computer, in `~/.config/moonship/mcp-servers`, which only you can read. Write `$GITHUB_TOKEN`, and the value comes from your shell’s files as the server starts. A command that names a variable of its own server, as `--header "Authorization:${AUTH_HEADER}"` for `mcp-remote`, is given the name and fills it in itself; a program that does not do that needs the value by its variable. No value stands on a command line, in a log or on a phone. The file protects them from other people on that computer. It does not protect them from an agent that may run commands: that can read your files, this one too.
+- **In a chat** the panel says “Your list” of a server from it, “Yours” or “This project” of the others, and “From your next message” of one that the chat has not yet. Claude Code and Codex tell a chat how each server stands. The others tell it nothing, so theirs stand there without a state, and the panel says where to look.
+- **A server that is slow** holds a chat’s first message up for five seconds at most and is there from the next turn on. One that gave no answer within a minute when it was tried is given to no chat until it does.
+- **What your organization says holds.** Where its settings name Claude Code’s servers themselves, Claude Code gets none of your list. A profile whose arguments say `--strict-mcp-config` or `--no-mcp` gets none either.
+
+Each computer has a list of its own; the page shows every computer you connected. From a shell:
+
+```sh
+moonship mcp add -- https://mcp.linear.app/mcp   # or a command; without -- it reads what you paste
+moonship mcp list                                # each server, who has it, whether it works
+moonship mcp off linear pi                       # and on
+moonship mcp try linear                          # its tools, or why it does not answer
+```
+
+`list` is for programs, too, and tells no value. The others are yours alone: an agent is refused them.
+
+Why it works this way: [one list for every agent](adr/0063-one-list-of-mcp-servers-on-a-computer-is-for-every-agent.md).
 
 ## Let them work together
 

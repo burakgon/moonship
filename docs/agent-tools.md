@@ -48,6 +48,8 @@ moonship agent --help
 
 Use one command in an existing Moonship terminal on the computer where the program runs. Extra client arguments go after `--`. The launcher runs the installed executable directly. It makes no edits to provider settings. Clients can still manage their own history and trust prompts. These adapters require current versions.
 
+This is Moonship’s own MCP server, by which an agent uses Moonship. The MCP servers you give your agents, such as GitHub’s, are [your list](agents.md#mcp-servers-for-every-agent) in Settings › MCP Servers. An agent started by `moonship agent` has both.
+
 | Client | Connection for this launch | Optional question reporting |
 |---|---|---|
 | Claude Code | A local MCP server and appended guidance | AskUserQuestion tool events |
@@ -60,7 +62,7 @@ Use `--questions` only with permission. Existing persistent integrations keep th
 
 ## Connect an MCP client
 
-Launch `moonship mcp` as a **local stdio** server from a coding agent in a Moonship Terminal. This requires a running Core that supports tool calls. Clients that only see `moonship_capabilities` should check `core` and `role` before trying to delegate. A detached app, a remote request forwarded by a Bridge or an inactive Helper has no permission to read a conversation through this server. Start the client on the computer where the work runs.
+Launch `moonship mcp`, with none of the words `list`, `add`, `remove`, `on`, `off` and `try` after it, which are for your list, as a **local stdio** server from a coding agent in a Moonship Terminal. This requires a running Core that supports tool calls. Clients that only see `moonship_capabilities` should check `core` and `role` before trying to delegate. A detached app, a remote request forwarded by a Bridge or an inactive Helper has no permission to read a conversation through this server. Start the client on the computer where the work runs.
 
 For clients that accept a JSON server definition, adapt this entry. Use an absolute path to the executable if your client has a restricted PATH.
 

@@ -301,7 +301,9 @@ Codex’s MCP servers, its hooks and its `notify` program have what that server
 has, whichever project they work for: no project’s variables where Moonship
 started it, those of that shell where you did by typing `codex`. Put a key that
 one of them needs under the variables of Codex’s [profile](agents.md#profiles),
-or into your shell’s files.
+or into your shell’s files. A server of [your
+list](agents.md#mcp-servers-for-every-agent) has variables of its own, and
+what your shell’s files say.
 
 Why it works this way: [the
 ports](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md), [the
