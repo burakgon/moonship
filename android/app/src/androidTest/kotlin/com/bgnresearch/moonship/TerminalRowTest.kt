@@ -187,7 +187,7 @@ internal class TerminalRowTest : ShellTour() {
         tap("terminal-attach")
         wait("attach-file")
         assertFalse(ui.runOnUiThread { ui.activity.hasWindowFocus() })
-        main { node("terminal-keyboard").fetchSemanticsNode().config[SemanticsActions.OnClick].action?.invoke() }
+        main { assertTrue(node("terminal-keyboard").fetchSemanticsNode().config[SemanticsActions.OnClick].action?.invoke() == true) }
         back()
         gone("attach-file")
         ui.waitUntil(8_000) { ime() > 0 }
