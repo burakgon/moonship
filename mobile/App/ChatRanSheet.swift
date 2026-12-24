@@ -6,7 +6,6 @@ import SwiftUI
 /// A run opens to its output over the rows; a command without a row of its
 /// own is in the turn. The conversation under it stays where it was read.
 struct ChatRanSheet: View {
-    let host: Computer
     let feed: ChatFeed
     let turn: String
     /// As they were told last: the sheet shows them still while the
@@ -40,8 +39,7 @@ struct ChatRanSheet: View {
             .sheetTitle("What Ran")
             .wholeSheet(!feed.ranPath.isEmpty)
             .navigationDestination(for: ChatRan.Run.self) {
-                ChatRanOutput(host: host, feed: feed, turn: turn, opened: $0)
-                    .environment(\.pushedPage, true).sheetPage()
+                ChatRanOutput(feed: feed, turn: turn, opened: $0).environment(\.pushedPage, true).sheetPage()
             }
         }
         // Its pictures have the room of the sheet, not of the chat under it.
@@ -182,13 +180,14 @@ private struct ChatRanEnd: View {
 /// it, and what it printed, from the end of that on. The phone holds the end
 /// of a long output; the rest comes as this opens.
 struct ChatRanOutput: View {
-    let host: Computer
     let feed: ChatFeed
     let turn: String
     /// As it was told when it was pressed.
     let opened: ChatRan.Run
     @State private var whole: ChatItem?
     @State private var failed = false
+    /// How often a person asked for the rest again.
+    @State private var again = 0
     @State private var parts = [Part]()
     @Environment(\.displayScale) private var scale
 
@@ -202,13 +201,6 @@ struct ChatRanOutput: View {
 
     /// How many bytes are missing at the beginning of an output.
     private static func cut(_ step: ChatItem) -> Int { step["cut"]?.int ?? 0 }
-
-    /// It is asked for anew as one of these changes: the computer may be
-    /// reached again.
-    private struct Ask: Equatable {
-        let misses, ready: Bool
-        let over: ObjectIdentifier?
-    }
 
     var body: some View {
         let run = run
@@ -247,15 +239,16 @@ struct ChatRanOutput: View {
         .navigationTitle(Text(verbatim: run.what)).navigationBarTitleDisplayMode(.inline)
         .barSubtitle(run.ended, sheet: true)
         .onChange(of: out, initial: true) { parts = Self.parts(out) }
-        .task(id: Ask(misses: misses, ready: feed.ready, over: host.bridge.map(ObjectIdentifier.init))) {
-            if misses { await fetch() }
+        // Over the connection that is there, or once there is one again.
+        .task(id: misses ? again : nil) {
+            while misses, !Task.isCancelled, await !fetch() { try? await Task.sleep(for: .seconds(1)) }
         }
     }
 
     /// What stands before the output, where it is not here whole.
     @ViewBuilder private func over(_ nothing: Bool, _ step: ChatItem?) -> some View {
         if misses, failed {
-            Button("The rest didn’t come. Press again to fetch it.") { Task { await fetch() } }
+            Button("The rest didn’t come. Press again to fetch it.") { again += 1 }
                 .buttonStyle(.plain).chatFont(size: 14).foregroundStyle(Ink.waitingText)
                 .frame(minHeight: Measure.target).contentShape(.rect)
                 .accessibilityIdentifier("ran-again")
@@ -270,12 +263,18 @@ struct ChatRanOutput: View {
         }
     }
 
-    private func fetch() async {
+    /// Asks for all of it. Whether that was answered, be it with a no.
+    private func fetch() async -> Bool {
         failed = false
-        let reply = try? await feed.session.request(["do": "item", "id": opened.step], again: false)
-        guard !Task.isCancelled else { return }
-        whole = reply?["item"].flatMap { ChatItem($0) }
-        failed = whole == nil
+        do {
+            let reply = try await feed.session.request(["do": "item", "id": opened.step], again: false)
+            whole = reply["item"].flatMap { ChatItem($0) }
+            failed = whole == nil
+            return true
+        } catch {
+            failed = true
+            return error is ChatFailure
+        }
     }
 
     /// Some lines of an output, by their place from its end: what is here

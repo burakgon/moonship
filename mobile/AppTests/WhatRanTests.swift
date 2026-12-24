@@ -42,7 +42,7 @@ private final class WhatRanMarker {}
 
     /// Every row of the table, English and Turkish. What is wrong with it, or
     /// not known, has a line of its own.
-    private let table = [
+    private let table: [Said] = [
         Said(
             members: #""line":"failed","about":"tests","n":1,"of":43"#, sign: .failed,
             words: ("1 of 43 tests failed", "43 testten 1’i başarısız"), alone: true),
@@ -575,24 +575,29 @@ private final class WhatRanMarker {}
     }
 
     /// A run opens to what it printed: what the phone holds at once, and the
-    /// rest as it comes. Out of reach it says so, and asks once it is back.
+    /// rest as it comes. Where that does not come it says so; out of reach it
+    /// asks by itself once the computer is back.
     @Test func aRunOpensToAllOfItsOutput() async throws {
         let talk = try await chat(stale)
         defer { talk.end() }
         talk.answers["item"] =
             #""item":{"id":"s1","kind":"step","verb":"run","what":"npm test","state":"done","out":"where it began\nthe end of it"}"#
-        talk.holds = ["item"]
+        talk.refuses["item"] = "There is no such item."
         try await talk.press("chat-ran")
         try await talk.press("ran-run")
-        try await talk.until { talk.reads("the end of it") && talk.asked("item").count == 1 }
-        #expect(talk.asked("item").first?["id"] as? String == "s1" && !talk.reads("where it began"))
+        try await talk.until { talk.reads("the end of it") && talk.shows("ran-again") }
+        #expect(talk.asked("item").map { $0["id"] as? String } == ["s1"] && !talk.reads("where it began"))
+        talk.refuses["item"] = nil
+        talk.holds = ["item"]
+        try await talk.press("ran-again")
+        try await talk.until { talk.asked("item").count == 2 && !talk.shows("ran-again") }
         talk.lose()
         try await talk.until { talk.shows("ran-again") }
         #expect(talk.reads("the end of it"))
         talk.holds = []
         try await talk.reach()
         try await talk.until { talk.reads("where it began") && !talk.shows("ran-again") }
-        #expect(talk.reads("the end of it") && talk.asked("item").count == 2)
+        #expect(talk.reads("the end of it") && talk.asked("item").count == 3)
         // The way back leads to the rows.
         talk.feed.ranPath = []
         try await talk.until { talk.shows("ran-others") }
