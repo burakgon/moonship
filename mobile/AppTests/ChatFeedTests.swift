@@ -338,14 +338,40 @@ import Testing
                 "state": "open",
             ]),
         ]
-        #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["turn-t", "slow", "ask"])
-        // In a finished turn, opened, the quick thought is there.
+        func shown(_ items: [ChatItem], _ shows: ChatShows) -> [String] {
+            ids(ChatFeed.rows(items, state: nil, opened: [], shows: shows))
+        }
+        #expect(shown(items, .everything) == ["turn-t", "slow", "ask"])
+        #expect(shown(items, .hide) == ["turn-t", "ask"])
+        // In a finished turn, where all of it shows, the quick thought is there.
         var done = items
         done[0] = item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 9000, "end": "done"])
         done[5] = item([
             "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "x", "state": "answered",
         ])
-        #expect(ids(ChatFeed.rows(done, state: nil, opened: ["t"])).contains("quick"))
+        #expect(shown(done, .everything).contains("quick"))
+    }
+
+    /// Where what worked is hidden, a thought that ended is, while the turn
+    /// goes on and once it is opened, and parts no steps. One that goes on is
+    /// in sight.
+    @Test func aThoughtThatEndedIsHiddenWithWhatWorked() {
+        func shown(_ shows: ChatShows, ended: Bool, thinks: Bool = false, opened: Set<String> = []) -> [String] {
+            let end: [String: Any] = ended ? ["ms": 9000, "end": "done"] : [:]
+            let thought: [String: Any] = thinks ? ["open": true] : ["ms": 9000]
+            let all: [[String: Any]] = [
+                ["id": "t", "kind": "turn", "at": 1, "began": 0].merging(end) { $1 },
+                ["id": "a", "kind": "step", "at": 2, "turn": "t", "verb": "read", "state": "done"],
+                ["id": "h", "kind": "thought", "at": 3, "turn": "t", "text": "Hm."].merging(thought) { $1 },
+                ["id": "b", "kind": "step", "at": 4, "turn": "t", "verb": "read", "state": "done"],
+                ["id": "x", "kind": "text", "at": 5, "turn": "t", "text": "Both are read."],
+            ]
+            return ids(ChatFeed.rows(all.map(item), state: nil, opened: opened, shows: shows))
+        }
+        #expect(shown(.hide, ended: true, opened: ["t"]) == ["turn-t", "steps-a", "x", "foot-t"])
+        #expect(shown(.hide, ended: false) == ["turn-t", "steps-a", "x"])
+        #expect(shown(.hide, ended: false, thinks: true) == ["turn-t", "steps-a", "h", "steps-b", "x"])
+        #expect(shown(.everything, ended: true) == ["turn-t", "steps-a", "h", "steps-b", "x", "foot-t"])
     }
 
     @Test func whatThePersonDecidedStaysInAFoldedTurn() {

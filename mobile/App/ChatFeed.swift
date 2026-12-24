@@ -556,13 +556,12 @@ final class ChatFeed {
         for item in items where !waits(item) {
             guard let turn = item.turn.flatMap({ turns[$0] }), !stays(item, in: turn) else { continue }
             // What has no line in an open turn either is not missed in a folded one, nor a step that
-            // goes on: it stands under the last words. A thought went with what worked, and is only
-            // folded away again where the turn stands open.
+            // goes on: it stands under the last words.
             let seen =
                 switch item.kind {
                 case "user", "plan": false
                 case "text": item.text.contains { !$0.isWhitespace }
-                case "thought": shows == .everything || shows == .hide && opened.contains(turn.id)
+                case "thought": shows == .everything || shows == .hide && item.open
                 case "step": item.state != "doing" && (shows != .messages || asked(item))
                 case "note", "ask": true
                 default: item["title"]?.string != nil
@@ -630,7 +629,10 @@ final class ChatFeed {
             let turn = item.turn.flatMap { turns[$0] }
             let finished = turn?["end"]?.string != nil
             let folded = finished && !stands(turn?.id ?? "")
-            if item.kind != "step" { flushSteps(open: false) }
+            // A thought that ended went well: it is hidden with what worked, and the steps before it
+            // and after it are one run.
+            let hidden = shows == .hide && item.kind == "thought" && !item.open && turn != nil && !folded
+            if item.kind != "step" && !hidden { flushSteps(open: false) }
             switch item.kind {
             case "user": rows.append(.user(item))
             case "turn":
@@ -666,7 +668,9 @@ final class ChatFeed {
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.
-                if shows != .messages, !(quick(item) && turn != nil && !finished) { rows.append(.thought(item)) }
+                if shows != .messages, !hidden, !(quick(item) && turn != nil && !finished) {
+                    rows.append(.thought(item))
+                }
             case "step" where item["by"]?.string == "you" && item.turn == nil:
                 // A line the person ran (`!`, Pi's and Codex's): a line of its own, the person's,
                 // never folded with what the agent did.
