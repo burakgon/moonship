@@ -11,9 +11,10 @@ impl Bar {
     /// How the agent in a Terminal stands with sleep, one of `asleep::CAN`
     /// and those after it, and what is said with that. None where there is
     /// no such thing: a shell, an agent that cannot be opened again, or a
-    /// computer whose Moonship knows no sleep.
+    /// computer whose Moonship knows no sleep. One that tells no Status has
+    /// it as any other.
     pub fn sleep(&self, id: u32) -> Option<(u32, &str)> {
-        let facts = self.agent(id).filter(|facts| facts.exited.is_none() && facts.sleep > 0)?;
+        let facts = self.facts.get(&id).filter(|facts| facts.exited.is_none() && facts.sleep > 0)?;
         Some((facts.sleep, &facts.sleep_says))
     }
 
@@ -81,5 +82,27 @@ impl Bar {
                 (facts.sleep, facts.sleep_says) = (sleep, says);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude Code without Moonship's hook tells no Status: it is put to
+    /// sleep all the same, or says why it is not.
+    #[test]
+    fn an_agent_that_tells_no_status_can_be_put_to_sleep_too() {
+        use crate::asleep::{NOT_NOW, NOTHING_SAID};
+        let mut bar = Bar::new(Default::default());
+        let mut told = |id: u32, exited: Option<i32>, sleep: u32, says: &str| {
+            bar.facts.insert(id, Facts { id, program: "claude".into(), exited, sleep, sleep_says: says.into(), ..Facts::default() });
+        };
+        told(1, None, CAN, "");
+        told(2, None, NOT_NOW, NOTHING_SAID);
+        told(3, Some(0), CAN, "");
+        told(4, None, 0, "");
+        assert_eq!([1, 2, 3, 4].map(|id| bar.sleep(id)), [Some((CAN, "")), Some((NOT_NOW, NOTHING_SAID)), None, None]);
+        assert_eq!((bar.quiet_agents(), bar.knows_sleep(), bar.sleeps(1)), (vec![1], true, false));
     }
 }
