@@ -47,7 +47,7 @@ private final class MovingCasesMarker {}
             for id in tabs where !rows.contains(where: { $0.contains(id) }) {
                 rows.append(splits.first { $0.contains(id) } ?? [id])
             }
-            let onTop = { (tab: [TerminalID]) in !pins.isDisjoint(with: tab) }
+            let onTop = { [pins] (tab: [TerminalID]) in !pins.isDisjoint(with: tab) }
             layout = Sidebar()
             layout.rows = (rows.filter(onTop) + rows.filter { !onTop($0) }).map { tab in
                 guard tab.count > 1 else { return .terminal(tab[0]) }
@@ -250,7 +250,8 @@ private final class MovingCasesMarker {}
                 at: time)
         }
 
-        moving.take(try #require(ListHold(kite, on: page)), at: ListPlace(host: host, row: row.id))
+        let hold = try #require(ListHold(kite, on: page))
+        moving.take(hold, at: ListPlace(host: host, row: row.id))
         #expect(moving.away == ListPlace(host: host, row: row.id))
         // Its agent went into it: orbit, its agent, atlas, its agent, kite.
         #expect(moving.page(of: host) { page }.rows.count == 5 && moving.page(of: other) { page }.rows.count == 6)
