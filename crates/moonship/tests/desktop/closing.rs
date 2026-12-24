@@ -435,7 +435,14 @@ fn a_notice_does_not_lie_on_the_field_of_a_chat() {
     app.click("button 1.close");
     until(|| toasts(&mut app) == ["Closed “Editor” | Undo"]);
     let places = |app: &mut App| (app.place_of("toast 0"), app.place_of(&format!("talk-composer {id}")));
-    let (notice, field) = places(&mut app);
+    // The chat has only just come in front: its field has no place before
+    // it is drawn there.
+    let mut drawn = places(&mut app);
+    until(|| {
+        drawn = places(&mut app);
+        drawn.1[2] > 0
+    });
+    let (notice, field) = drawn;
     assert!(notice[0] < field[0] + field[2] && notice[1] + notice[3] < field[1], "{notice:?} {field:?}");
     app.ask("resize 2400 700");
     until(|| {
