@@ -174,7 +174,7 @@ fn workspaces(host: &Client, folder: &str, names: &[&str]) {
 }
 
 /// The folder of the workspace called `name`.
-fn folder_of(host: &Client, name: &str) -> PathBuf {
+pub(super) fn folder_of(host: &Client, name: &str) -> PathBuf {
     let list = host.ok(&["projects", "list"]);
     let row = list.split_once(&format!(r#""name":"{name}""#)).unwrap_or_else(|| panic!("no {name} in {list}")).1;
     PathBuf::from(row.split_once(r#""folder":""#).unwrap().1.split('"').next().unwrap())

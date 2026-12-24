@@ -666,7 +666,7 @@ fn several_files_are_chosen_with_the_key_that_chooses_several_rows() {
 /// Orbit, a repository with a first commit, and two workspaces of it:
 /// Search and Draw. A project's own folder is no row to choose; its
 /// workspaces are.
-fn two_workspaces(host: &Client) {
+pub(super) fn two_workspaces(host: &Client) {
     github_fixture(host);
     let git = |args: &[&str]| {
         let out = Command::new("/usr/bin/git")

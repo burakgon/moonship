@@ -53,6 +53,8 @@ mod mcp_servers;
 mod same_place;
 #[path = "sleeping.rs"]
 mod sleeping;
+#[path = "sleeping_pictures.rs"]
+mod sleeping_pictures;
 #[path = "list.rs"]
 mod list;
 #[path = "mcp_page.rs"]
