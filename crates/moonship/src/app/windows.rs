@@ -674,9 +674,9 @@ pub struct AtStake {
     /// It asks its person something.
     pub asks: bool,
     /// It has tabs of its own, which do not come back: with files or
-    /// changes, and with pages of the browser.
+    /// changes, and with pages of the browser, each by the profile it is in.
     pub documents: bool,
-    pub pages: bool,
+    pub pages: Vec<String>,
 }
 
 impl AtStake {
@@ -693,7 +693,7 @@ impl AtStake {
             waits: self.waits | other.waits,
             asks: self.asks | other.asks,
             documents: self.documents | other.documents,
-            pages: self.pages | other.pages,
+            pages: self.pages.into_iter().chain(other.pages).collect(),
         }
     }
 }
@@ -710,6 +710,12 @@ pub fn at_stake(view: View, now: AtStake) {
 /// What there is to lose in the other windows, all taken together.
 pub fn at_stake_elsewhere(view: View) -> AtStake {
     REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.view != view).fold(AtStake::default(), |all, known| all.and(known.at_stake.clone())))
+}
+
+/// The profile of each page of the browser in the windows of their own, for
+/// the main one to count.
+pub fn pages() -> Vec<String> {
+    REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.window.is_some()).flat_map(|known| known.at_stake.pages.clone()).collect())
 }
 
 /// Another window with files that are not saved.

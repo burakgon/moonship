@@ -38,3 +38,51 @@ fn a_page_of_an_agent_opens_in_its_window_while_the_main_one_shows_another_compu
     within(&mut app, own, |app| see(app, " Docs · 5173\n"));
     assert!(page_numbers(&mut app).is_empty(), "{}", app.scene());
 }
+
+/// A profile of the browser has pages in any window. What becomes of its data
+/// becomes of all of them, and the question before that counts them all.
+#[test]
+fn a_browser_profile_is_cleared_and_deleted_with_its_pages_in_every_window() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Editor");
+    let mut app = main_window(&host, &terminal_in(&host, "Atlas", "Notes"));
+    keys_to(&mut app, Some(1));
+    app.ask("page on");
+    // A profile of its own, where new pages open.
+    app.ask("command 370");
+    see(&mut app, "\nbrowser-button add ");
+    app.click("browser-button add");
+    see(&mut app, "\nbrowser-button new-pages ");
+    app.click("browser-button new-pages");
+    let scene = app.scene();
+    let row = scene.lines().filter_map(|line| line.strip_prefix("browser-button row-")?.split(' ').next()).find(|id| !matches!(*id, "default" | "private"));
+    let row = format!("browser-button row-{}", row.expect("the new one"));
+    app.ask("command 1");
+    for (place, count) in [("local.Atlas", 1), ("local.Orbit", 2)] {
+        app.back_to(place);
+        app.add_tab("Browser");
+        until(|| pages(&mut app).len() == count);
+    }
+    let own = open(&mut app, &workspace(&host, "Atlas"));
+    let was = [page_numbers(&mut app), within(&mut app, own, page_numbers)];
+    assert!(was.iter().all(|pages| pages.len() == 1), "{was:?}");
+    let answer = |app: &mut App, press: &str, says: &str| {
+        app.ask("command 370");
+        see(app, &format!("\n{row} "));
+        app.click(&row);
+        see(app, &format!("\nbrowser-button {press} "));
+        app.click(&format!("browser-button {press}"));
+        see(app, says);
+        app.click(&format!("browser-{press} {press}"));
+    };
+
+    // Each opens again signed out, in its place.
+    answer(&mut app, "clear", "Its 2 pages stay open, signed out.");
+    let opened_again = |app: &mut App, was: &[String]| until(|| matches!(&page_numbers(app)[..], [page] if *page != was[0]));
+    within(&mut app, own, |app| opened_again(app, &was[1]));
+    opened_again(&mut app, &was[0]);
+
+    answer(&mut app, "delete", "Its 2 pages close.");
+    within(&mut app, own, |app| until(|| pages(app).is_empty()));
+    until(|| pages(&mut app).is_empty());
+}

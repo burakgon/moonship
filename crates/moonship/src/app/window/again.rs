@@ -120,7 +120,7 @@ impl Viewer {
         let bar = self.local_bar().map(|(_, bar)| bar);
         let named = |id: u32| bar.map_or_else(|| format!("Terminal {id}"), |bar| upkeep::short(&bar.name(id)));
         let stake = self.all_at_stake(view);
-        let own = Own { documents: stake.documents, pages: stake.pages };
+        let own = Own { documents: stake.documents, pages: !stake.pages.is_empty() };
         let blocked = self.block_again(view);
         let words = Words { card: "again card", cancel: "later", accept: "again" };
         let mut question = Question::new(words, "Start the Terminals again?".into(), lines(&held, named, own, blocked, self.again.failed), "Start Again").declining("Later");

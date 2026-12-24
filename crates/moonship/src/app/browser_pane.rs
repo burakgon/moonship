@@ -2,6 +2,7 @@
 //! strip like a Terminal, or stands beside a Terminal as a Pane of its
 //! Split. A page stays until it is closed: the Terminal that opened it can
 //! go first. It belongs to the workspace it was opened in.
+use super::browser_profiles::DEFAULT;
 use super::sidebar::Rect;
 use crate::layout::Side;
 use desktop::window::View;
@@ -488,6 +489,11 @@ impl Browsers {
     /// By its row key.
     pub fn state(&self, key: u32) -> Option<&PageState> {
         self.by_key(key).map(|p| &p.state)
+    }
+
+    /// Every page, and the profile it is in, by its id.
+    pub fn in_profiles(&self) -> impl Iterator<Item = (u32, &str)> + '_ {
+        self.pages.iter().map(|page| (page.number, if page.state.profile.is_empty() { DEFAULT } else { page.state.profile.as_str() }))
     }
 
     pub fn profile_name(&self, id: &str) -> Option<&str> {

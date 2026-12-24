@@ -410,8 +410,29 @@ impl Viewer {
         Facts { profiles, computer: here, projects, pages, imports: self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import")) }
     }
 
+    /// The pages that this window has, whichever computer is in front, each
+    /// with the id of its profile.
+    pub(super) fn own_pages(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.bar.iter().chain(self.fleet.every_bar().map(|(_, _, bar, _)| bar)).flat_map(|bar| bar.browsers.in_profiles())
+    }
+
+    fn pages_in(&self, profile: &str) -> Vec<u32> {
+        self.own_pages().filter(|(_, of)| *of == profile).map(|(page, _)| page).collect()
+    }
+
+    /// Does something with the pages of a profile in every window: there is
+    /// one browser, and each window has pages of its own.
+    fn with_pages_in(&mut self, view: View, profile: &str, act: fn(&mut Viewer, View, u32, &str)) {
+        let profile = profile.to_owned();
+        let every = move |there: &mut Viewer, view: View| there.pages_in(&profile).into_iter().for_each(|page| act(there, view, page, &profile));
+        every(self, view);
+        for other in windows::others(view) {
+            windows::have(other, every.clone());
+        }
+    }
+
     /// The projects of this computer, by their roots and names, and how
-    /// many pages each profile has.
+    /// many pages each profile has in all windows.
     fn page_lists(&self) -> (Vec<Named>, Vec<(String, usize)>) {
         let mut projects: Vec<(String, String)> = Vec::new();
         let mut pages: Vec<(String, usize)> = Vec::new();
@@ -421,12 +442,11 @@ impl Viewer {
                     projects.push((ws.root.clone(), ws.project.clone()));
                 }
             }
-            for key in bar.browsers.keys() {
-                let profile = bar.browsers.state(key).map_or(DEFAULT, |state| if state.profile.is_empty() { DEFAULT } else { state.profile.as_str() }).to_owned();
-                match pages.iter_mut().find(|(of, _)| *of == profile) {
-                    Some((_, n)) => *n += 1,
-                    None => pages.push((profile, 1)),
-                }
+        }
+        for profile in self.own_pages().map(|(_, profile)| profile.to_owned()).chain(windows::pages()) {
+            match pages.iter_mut().find(|(of, _)| *of == profile) {
+                Some((_, n)) => *n += 1,
+                None => pages.push((profile, 1)),
             }
         }
         projects.sort_by_key(|(_, name)| name.to_lowercase());
@@ -633,23 +653,17 @@ impl Viewer {
 
     /// What was answered yes to.
     pub(super) fn browser_go_on(&mut self, view: View, asked: Asked) {
-        let pages_of = |viewer: &Viewer, id: &str| -> Vec<u32> {
-            let Some(bar) = &viewer.bar else { return Vec::new() };
-            bar.browsers.keys().filter(|&key| bar.browsers.state(key).is_some_and(|state| state.profile == id)).filter_map(|key| bar.browsers.page(key)).collect()
-        };
         match asked {
             Asked::Clear(id) => {
                 self.browser_profiles().clear(&id);
                 self.keep_profiles(view);
                 // Its pages open again in its new folder, as they were.
-                for page in pages_of(self, &id) {
-                    self.move_page(view, page, &id);
-                }
+                self.with_pages_in(view, &id, Viewer::move_page);
             }
             Asked::Delete(id) => {
-                for page in pages_of(self, &id) {
-                    let _ = self.browser(view, &format!("close {page}"));
-                }
+                self.with_pages_in(view, &id, |there, view, page, _| {
+                    let _ = there.browser(view, &format!("close {page}"));
+                });
                 self.browser_profiles().remove(&id);
                 if let Some(page) = &mut self.browser_more.page {
                     let profiles = self.browser_more.profiles.as_ref();
@@ -1001,12 +1015,9 @@ impl Viewer {
         };
         // Pages of the profile load again, signed in.
         let profile = import.profile.clone();
-        if let Some(bar) = &self.bar {
-            let pages: Vec<u32> = bar.browsers.keys().filter(|&key| bar.browsers.state(key).is_some_and(|state| state.profile == profile)).filter_map(|key| bar.browsers.page(key)).collect();
-            for page in pages {
-                let _ = self.browser(view, &format!("perform {page} reload"));
-            }
-        }
+        self.with_pages_in(view, &profile, |there, view, page, _| {
+            let _ = there.browser(view, &format!("perform {page} reload"));
+        });
         view.request_frame();
     }
 
