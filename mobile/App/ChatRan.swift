@@ -407,7 +407,8 @@ extension ChatRan {
             } else {
                 said.append(
                     String(
-                        localized: "Its output went through another command, which hides how it ended.", bundle: bundle))
+                        localized: "Its output went through another command, which hides how it ended.", bundle: bundle)
+                )
             }
         case "joined":
             said.append(
@@ -452,13 +453,16 @@ extension ChatRan {
         // The answer's own words say what it stands for.
         case "always": (sign, words) = (.allowed, ChatWords.local(what))
         case "no":
-            // As its card says it in the conversation, where that is here.
+            // One in words of its own, as "Never allow e.com", is said in
+            // them, as by its card in the conversation, where that is here.
             let card = items.first { $0.kind == "ask" && $0.id == told["ask"]?.string }
             let no = card?["choices"]?.array?.first { $0["id"]?.string == card?["answer"]?["choice"]?.string }
             sign = .refused
-            words =
-                no?["name"]?.string.map { ChatWords.local($0) + ": " + what }
-                ?? String(localized: "Not allowed: \(what)", bundle: bundle)
+            if let name = no?["name"]?.string, !name.hasPrefix("Don’t Allow") {
+                words = ChatWords.local(name) + (no?["standing"]?.bool == true ? "" : ": " + what)
+            } else {
+                words = String(localized: "Not allowed: \(what)", bundle: bundle)
+            }
         default: (sign, words) = (.unknown, String(localized: "Answered", bundle: bundle) + " " + what)
         }
         return .answer(

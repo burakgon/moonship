@@ -402,16 +402,27 @@ private final class WhatRanMarker {}
                 == ["1 komut", "Tam Erişim ile çalıştı."])
     }
 
-    /// A no is said as the card in the conversation says it.
-    @Test func aNoHasTheWordsOfItsCard() {
+    /// A no is said as the card in the conversation says it: not in the
+    /// button's words, which ask for it, but in those of its own it may have.
+    @Test(arguments: [
+        ("no", "Not allowed: git push"), ("stop", "Not allowed: git push"), ("never", "Never allow git push"),
+        ("else", "Something else: git push"),
+    ]) func aNoHasTheWordsOfItsCard(choice: String, words: String) {
         let card = ChatItem(json: [
             "id": "a", "kind": "ask", "of": "allow", "turn": "t", "state": "answered", "code": "git push",
-            "choices": [["id": "yes", "name": "Allow"], ["id": "no", "name": "Don’t Allow", "no": true]],
-            "answer": ["by": "MacBook", "choice": "no"],
+            "choices": [
+                ["id": "yes", "name": "Allow"], ["id": "no", "name": "Don’t Allow", "no": true],
+                ["id": "stop", "name": "Don’t Allow and Stop", "no": true],
+                ["id": "never", "name": "Never allow git push", "no": true, "standing": true],
+                ["id": "else", "name": "Something else", "no": true],
+            ],
+            "answer": ["by": "MacBook", "choice": choice],
         ])!
         let told = turn(
             #""line":"answers","refused":1,"answers":[{"ask":"a","said":"no","what":"git push","by":"MacBook"}]"#)
-        #expect(rows(told, [card], english) == ["refused | " + ChatWords.local("Don’t Allow") + ": git push | MacBook"])
+        // The computer's words come in the app's own language.
+        let words = choice == "never" ? ChatWords.local(words) : words
+        #expect(rows(told, [card], english) == ["refused | \(words) | MacBook"])
     }
 
     /// Nothing in a command can pass for something else.
