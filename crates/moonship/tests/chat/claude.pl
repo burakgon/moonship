@@ -570,7 +570,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     };
     # A message waits until the files are kept, by the mod, and for as long
     # as `holds` is in its home: the mod hears what it is asked meanwhile.
-    my $keeps = sub {
+    my $keeps_files = sub {
         logged("keeps $session"); $held = 1;
         open my $keeps, '-|', "\"\$MOONSHIP_EXE\" chat keep claude $session </dev/null 2>/dev/null" or die;
         while ($keeps || -e "$ENV{HOME}/holds") {
@@ -887,7 +887,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => $now, sessionId => $session, content => $line }) . "\n");
             $waiting++; $say->('queued'); $draw->(); next
         }
-        $keeps->() if $tells;
+        $keeps_files->() if $tells;
         $n++;
         my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
         my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357');
