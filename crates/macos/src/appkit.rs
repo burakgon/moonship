@@ -4,16 +4,20 @@
 //! a Rust [`Handler`] one at a time, on the main thread.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use crate::block::{BlockPtr, HeapBlock};
 use crate::cf::{self, Cf};
 use crate::frameworks::{CGPoint, CGRect, CGSize, loaded, os};
 use crate::metal::{Buffer, Device, Frame};
 use crate::objc::{self, ClassDecl, Encode, Id, Owner, Retained, Sel, Signature, methods};
+use crate::tip::Tip;
 
 /// A range of UTF-16 code units, as Cocoa's text system counts them.
 #[repr(C)]
@@ -112,6 +116,15 @@ methods! {
     fn set_titlebar_appears_transparent(transparent: bool) = Instance c"NSWindow" c"setTitlebarAppearsTransparent:";
     fn set_title_visibility(visibility: isize) = Instance c"NSWindow" c"setTitleVisibility:";
     fn set_content_view(view: Id) = Instance c"NSWindow" c"setContentView:";
+    fn content_view() -> Id = Instance c"NSWindow" c"contentView";
+    fn close_window() = Instance c"NSWindow" c"close";
+    fn order_out(sender: Id) = Instance c"NSWindow" c"orderOut:";
+    fn parent_window() -> Id = Instance c"NSWindow" c"parentWindow";
+    fn child_windows() -> Id = Instance c"NSWindow" c"childWindows";
+    fn remove_child_window(child: Id) = Instance c"NSWindow" c"removeChildWindow:";
+    fn attached_sheet() -> Id = Instance c"NSWindow" c"attachedSheet";
+    fn end_sheet(sheet: Id) = Instance c"NSWindow" c"endSheet:";
+    fn set_frame_origin(origin: CGPoint) = Instance c"NSWindow" c"setFrameOrigin:";
     fn set_window_delegate(delegate: Id) = Instance c"NSWindow" c"setDelegate:";
     fn perform_close(sender: Id) = Instance c"NSWindow" c"performClose:";
     fn make_first_responder(responder: Id) -> bool = Instance c"NSWindow" c"makeFirstResponder:";
@@ -179,6 +192,7 @@ methods! {
     fn set_view_frame(frame: CGRect) = Instance c"NSView" c"setFrame:";
     fn set_posts_frame_changed(posts: bool) = Instance c"NSView" c"setPostsFrameChangedNotifications:";
     fn notification_center() -> Id = Class c"NSNotificationCenter" c"defaultCenter";
+    fn notification_object() -> Id = Instance c"NSNotification" c"object";
     fn add_observer(observer: Id, selector: Sel, name: Id, object: Id) = Instance c"NSNotificationCenter" c"addObserver:selector:name:object:";
     fn set_accepts_mouse_moved_events(accepts: bool) = Instance c"NSWindow" c"setAcceptsMouseMovedEvents:";
     fn arrow_cursor() -> Id = Class c"NSCursor" c"arrowCursor";
@@ -333,6 +347,94 @@ enum Quit {
 
 thread_local! {
     static QUIT: Cell<Quit> = const { Cell::new(Quit::Idle) };
+    static SHARED: RefCell<ManuallyDrop<Shared>> = const {
+        RefCell::new(ManuallyDrop::new(Shared { open: Vec::new(), spare: Vec::new(), bar: Vec::new(), shown: BTreeMap::new() }))
+    };
+}
+
+/// What the application's windows have between them. It is never dropped:
+/// AppKit may tell of its windows while the process ends, once what a
+/// thread keeps for itself is gone.
+struct Shared {
+    /// The views of the open windows, that of the window in front last: the
+    /// one whose window, or a page of it, had the keys last. Before those
+    /// that had them come those that never did, the first opened last.
+    open: Vec<Id>,
+    /// The views of closed windows out of sight, for the next that opens;
+    /// each with the state it closed in, which is gone once nothing runs
+    /// any longer that was begun for it.
+    spare: Vec<(Id, Weak<State>)>,
+    /// The items of the menu bar as it was made, and what it shows now that
+    /// is not so: what the window in front says.
+    bar: Vec<&'static [MenuItem]>,
+    shown: BTreeMap<isize, Said>,
+}
+
+/// What a window says of a command's item in the menu bar, where that is
+/// not as the bar was made.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Said {
+    title: Option<String>,
+    on: bool,
+    hidden: bool,
+}
+
+/// The view of the window in front, whose the commands of the menu bar are:
+/// none with no window open.
+fn front() -> Option<Id> {
+    SHARED.with_borrow(|shared| shared.open.last().copied())
+}
+
+/// Puts the view's window in front of the others: whether it is an open one.
+fn come_to_front(view: Id) -> bool {
+    let open = SHARED.with_borrow_mut(|shared| {
+        let at = shared.open.iter().position(|open| *open == view);
+        at.map(|at| shared.open[at..].rotate_left(1)).is_some()
+    });
+    if open {
+        show_bar();
+    }
+    open
+}
+
+/// Has the menu bar say of its commands what the window in front says:
+/// what they are called, which are ticked and which hidden.
+fn show_bar() {
+    let now = front().map(|view| state_of(view).said.borrow().clone()).unwrap_or_default();
+    let before = SHARED.with_borrow_mut(|shared| std::mem::replace(&mut shared.shown, now.clone()));
+    let made = Said::default();
+    for command in before.keys().chain(now.keys()).collect::<BTreeSet<_>>() {
+        let (was, is) = (before.get(command).unwrap_or(&made), now.get(command).unwrap_or(&made));
+        let Some((menu, item)) = menu_and_item(*command).filter(|_| was != is) else { continue };
+        let title = is.title.clone().or_else(|| title_made(*command)).filter(|_| was.title != is.title);
+        // SAFETY: an item of a live menu of the menu bar, which keeps the
+        // title, and the item before it, at an index below the menu's count.
+        unsafe {
+            if let Some(Ok(title)) = title.as_deref().map(cf::string) {
+                set_item_title(item, title.as_id());
+            }
+            // NSControlStateValueOn is 1.
+            set_item_state(item, isize::from(is.on));
+            if was.hidden != is.hidden {
+                set_hidden(item, is.hidden);
+                let at = index_of_item(menu, item);
+                let line = if at > 0 { item_at_index(menu, at - 1) } else { std::ptr::null_mut() };
+                if !line.is_null() && is_separator_item(line) {
+                    set_hidden(line, is.hidden);
+                }
+            }
+        }
+    }
+}
+
+/// What the menu bar was made to call a command.
+fn title_made(command: isize) -> Option<String> {
+    SHARED.with_borrow(|shared| {
+        shared.bar.iter().copied().flatten().find_map(|item| match item {
+            MenuItem::Command(title, number, ..) if *number == command => Some((*title).to_owned()),
+            _ => None,
+        })
+    })
 }
 
 impl App {
@@ -495,123 +597,116 @@ fn appearance(dark: Option<bool>) -> Result<Id, String> {
     if appearance.is_null() { Err("no such appearance".into()) } else { Ok(appearance) }
 }
 
-/// The window, holding the one view Moonship draws into.
+/// A window, holding the one view Moonship draws into.
+///
+/// Neither is ever freed: when a window closes, AppKit may be in the
+/// middle of giving its view an event, and other threads have the view's
+/// address to wake it by. Both wait for the next window that opens.
 #[derive(Debug)]
 pub struct Window {
-    window: Retained,
     view: View,
 }
 
 impl Window {
-    /// A window of `size` points that gives the view's events to
-    /// `handler`. Its frames can be copied out if `readable` (for tests).
     /// A window `size` points, its view drawn by `device`, its events going
     /// to `handler`; its frames readable back, for tests. A `seamless` one
     /// draws under its title bar, which shows only its buttons.
     pub fn new(title: &str, size: (f64, f64), device: &Device, readable: bool, seamless: bool, handler: Box<dyn Handler>) -> Result<Window, String> {
         let class = view_class()?;
+        // Told which window has the keys, from the first window on.
+        delegate()?;
         let title = cf::string(title)?;
-        let space = Space::srgb()?;
-        let window_class = objc::class(c"NSWindow").ok_or("no NSWindow")?;
         let rect = CGRect { origin: CGPoint::default(), size: CGSize { width: size.0, height: size.1 } };
+        // Titled, closable, miniaturizable and resizable, and its view
+        // under its title bar if seamless.
+        let style = if seamless { 15 | 1 << 15 } else { 15 };
         objc::autoreleasepool(|| {
-            // SAFETY: alloc and init make objects this side owns; the
-            // window keeps its view, which keeps its state and layer, for
-            // the life of the process; the display link and layer are
-            // retained from autoreleased objects within the pool.
+            let layer = new_layer()?;
+            // SAFETY: a live layer and the device its frames are drawn by.
             unsafe {
-                // Titled, closable, miniaturizable and resizable, and its
-                // view under its title bar if seamless; buffered.
-                let style = if seamless { 15 | 1 << 15 } else { 15 };
-                let window = Retained::take(init_window(cf::alloc(window_class), rect, style, 2, false)).ok_or("no window")?;
-                set_released_when_closed(window.id(), false);
+                set_device(layer.id(), device.id());
+                set_framebuffer_only(layer.id(), !readable);
+            }
+            let fixed_scale = readable.then_some(2.0);
+            if let Some(view) = spare(style) {
+                // SAFETY: a live view of the class in its live window, which
+                // copies the title; nobody hears how they are made ready.
+                unsafe {
+                    let window = view_window(view);
+                    set_window_appearance(window, std::ptr::null_mut());
+                    set_title(window, title.as_id());
+                    set_content_size(window, rect.size);
+                    set_frame_origin(window, rect.origin);
+                    make_first_responder(window, view);
+                    give(view, State::new(view, layer, fixed_scale, handler));
+                }
+                // What a view hears as it comes into a new window.
+                deliver(view, Event::Appearance);
+                return Ok(open(view));
+            }
+            let window_class = objc::class(c"NSWindow").ok_or("no NSWindow")?;
+            // SAFETY: alloc and init make objects this side owns, and never
+            // gives up: the window, which keeps its view, and the state;
+            // the display link and layer are retained from autoreleased
+            // objects within the pool.
+            unsafe {
+                // Buffered, and made now.
+                let window = init_window(cf::alloc(window_class), rect, style, 2, false);
+                if window.is_null() {
+                    return Err("no window".into());
+                }
+                set_released_when_closed(window, false);
                 // Moonship keeps its Terminals and its tabs itself: AppKit,
                 // left to keep the window's state for a relaunch and to
                 // offer tabs of its own, does work for them while the App
                 // rests.
-                set_restorable(window.id(), false);
+                set_restorable(window, false);
                 // NSWindowTabbingModeDisallowed.
-                set_tabbing_mode(window.id(), 2);
+                set_tabbing_mode(window, 2);
                 // NSWindowCollectionBehaviorFullScreenPrimary: the window
                 // may take the whole screen, as its green button and ⌃⌘F
                 // ask.
-                set_collection_behavior(window.id(), collection_behavior(window.id()) | 1 << 7);
-                set_title(window.id(), title.as_id());
+                set_collection_behavior(window, collection_behavior(window) | 1 << 7);
+                set_title(window, title.as_id());
                 if seamless {
-                    set_titlebar_appears_transparent(window.id(), true);
+                    set_titlebar_appears_transparent(window, true);
                     // NSWindowTitleHidden.
-                    set_title_visibility(window.id(), 1);
+                    set_title_visibility(window, 1);
                 }
-                let view = Retained::take(init_view(cf::alloc(class), rect)).ok_or("no view")?;
-                let layer = Retained::retain(metal_layer(objc::class(c"CAMetalLayer").ok_or("no CAMetalLayer")?)).ok_or("no layer")?;
-                set_device(layer.id(), device.id());
-                set_pixel_format(layer.id(), crate::metal::PixelFormat::Bgra8 as usize);
-                set_framebuffer_only(layer.id(), !readable);
-                set_opaque(layer.id(), true);
-                set_colorspace(layer.id(), space.0.as_ptr());
-                // Two surfaces to draw in, each the window's size in pixels,
-                // rather than three: AppKit keeps a third, once a run of
-                // frames has made it, as long as the window. Measured on a
-                // 120 Hz display, six rounds of three `cat`s of a large file
-                // against three: the App held 54 MB rather than 69 after,
-                // output went as fast or faster (343.7 MB/s against 338.5,
-                // the mean), each `cat` took less of the processor, and
-                // frames kept the display's pace; some 3 to 4% of frames
-                // waited for a surface during the flood, up to 14 ms.
-                set_maximum_drawable_count(layer.id(), 2);
-                let state = Box::new(State {
-                    handler: RefCell::new(handler),
-                    queue: RefCell::new(VecDeque::new()),
-                    layer,
-                    link: RefCell::new(None),
-                    wanted: Cell::new(false),
-                    dispatched: Cell::new(false),
-                    typed: RefCell::new(None),
-                    marked: RefCell::new(String::new()),
-                    composed: Cell::new(false),
-                    cursor: Cell::new(CGRect::default()),
-                    size: Cell::new((0, 0, 1.0)),
-                    fixed_scale: readable.then_some(2.0),
-                    wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
-                    pasteboard_name: RefCell::new(None),
-                    pasteboard: RefCell::new(None),
-                    pasteboard_stand_in: RefCell::new(None),
-                    option: Cell::new(OptionKey::default()),
-                    every_key: Cell::new(false),
-                    held_keys: RefCell::new(Vec::new()),
-                    layout: RefCell::new(None),
-                    pretended: RefCell::new(None),
-                    menu: RefCell::new(None),
-                    lights: Cell::new([std::ptr::null_mut(); 4]),
-                });
-                *objc::pointer_of(view.id(), class, c"state") = Box::into_raw(state).cast();
-                set_layer(view.id(), state_of(view.id()).layer.id());
-                set_wants_layer(view.id(), true);
-                set_content_view(window.id(), view.id());
-                set_window_delegate(window.id(), view.id());
-                make_first_responder(window.id(), view.id());
-                set_accepts_mouse_moved_events(window.id(), true);
+                let view = init_view(cf::alloc(class), rect);
+                if view.is_null() {
+                    return Err("no view".into());
+                }
+                give(view, State::new(view, layer, fixed_scale, handler));
+                set_wants_layer(view, true);
+                set_content_view(window, view);
+                set_window_delegate(window, view);
+                make_first_responder(window, view);
+                set_accepts_mouse_moved_events(window, true);
                 // The last window under the pointer fits its terminals, even
                 // before activation. Enter/exit, movement, always, visible rect.
                 let tracking = objc::class(c"NSTrackingArea").ok_or("no NSTrackingArea")?;
-                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x02 | 0x80 | 0x200, view.id(), std::ptr::null_mut())).ok_or("no tracking area")?;
-                add_tracking_area(view.id(), area.id());
+                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x02 | 0x80 | 0x200, view, std::ptr::null_mut())).ok_or("no tracking area")?;
+                add_tracking_area(view, area.id());
                 // Files and text may be dropped on it, as on any terminal.
                 let array = objc::class(c"NSArray").ok_or("no NSArray")?;
                 let mut types = [cf::string(FILE_URL)?, cf::string(PLAIN_TEXT)?];
                 let mut ids = types.iter_mut().map(|t| t.as_id()).collect::<Vec<_>>();
-                register_for_dragged_types(view.id(), array_with_objects(array, ids.as_mut_ptr(), ids.len()));
-                let link = Retained::retain(display_link(view.id(), view.id(), objc::sel(c"step:"))).ok_or("no display link")?;
+                register_for_dragged_types(view, array_with_objects(array, ids.as_mut_ptr(), ids.len()));
+                let link = Retained::retain(display_link(view, view, objc::sel(c"step:"))).ok_or("no display link")?;
                 let run_loop = main_run_loop(objc::class(c"NSRunLoop").ok_or("no NSRunLoop")?);
                 add_to_run_loop(link.id(), run_loop, loaded().cf.kCFRunLoopCommonModes.cast_mut().cast());
                 set_paused(link.id(), true);
-                *state_of(view.id()).link.borrow_mut() = Some(link);
-                fit(view.id());
-                // The window holds the view now.
-                let view = View(view.id());
-                Ok(Window { window, view })
+                *state_of(view).link.borrow_mut() = Some(link);
+                Ok(open(view))
             }
         })
+    }
+
+    /// AppKit's window.
+    fn id(&self) -> Id {
+        // SAFETY: a live view, in its window.
+        unsafe { view_window(self.view.0) }
     }
 
     /// Makes the window, and what AppKit draws of it, look dark or light
@@ -619,7 +714,7 @@ impl Window {
     pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
         let appearance = appearance(dark)?;
         // SAFETY: a live window, and an appearance or nil.
-        unsafe { set_window_appearance(self.window.id(), appearance) };
+        unsafe { set_window_appearance(self.id(), appearance) };
         place_lights(self.view.0);
         Ok(())
     }
@@ -627,13 +722,14 @@ impl Window {
     /// Keeps the window's place and size in the user's defaults under
     /// `name`, as AppKit does for a window so named, and takes them from
     /// there now if they were kept: it opens where it was left, and in the
-    /// middle of the screen the first time.
+    /// middle of the screen the first time. A name is one window's while
+    /// that is open: another that asks for it stays in the middle.
     pub fn remember_frame(&self, name: &str) -> Result<(), String> {
         let name = crate::cf::string(name)?;
         // SAFETY: a live window, and a string it copies.
         unsafe {
-            center_window(self.window.id());
-            set_frame_autosave_name(self.window.id(), name.as_id());
+            center_window(self.id());
+            set_frame_autosave_name(self.id(), name.as_id());
         }
         Ok(())
     }
@@ -642,12 +738,124 @@ impl Window {
     pub fn show(&self) {
         place_lights(self.view.0);
         // SAFETY: a live window.
-        unsafe { make_key_and_order_front(self.window.id(), std::ptr::null_mut()) }
+        unsafe { make_key_and_order_front(self.id(), std::ptr::null_mut()) }
     }
 
     pub fn view(&self) -> View {
         self.view
     }
+}
+
+impl Drop for Window {
+    /// Closes the window: it leaves the screen, with what hangs on it. Its
+    /// handler is told of nothing any longer, not of this either, and goes:
+    /// at once, or after the event it is at.
+    fn drop(&mut self) {
+        let (view, window) = (self.view.0, self.id());
+        let state = state_of(view);
+        state.open.set(false);
+        SHARED.with_borrow_mut(|shared| shared.open.retain(|open| *open != view));
+        objc::autoreleasepool(|| {
+            // SAFETY: the live window and view, which stay; what hangs on
+            // the window lives while it does; the function takes back the
+            // context it is given.
+            unsafe {
+                // Another window may have its name, and open where it was.
+                if let Ok(name) = cf::string("") {
+                    set_frame_autosave_name(window, name.as_id());
+                }
+                let sheet = attached_sheet(window);
+                if !sheet.is_null() {
+                    end_sheet(window, sheet);
+                }
+                // The pages of the browser, which would come back with the
+                // next window on this view.
+                let hanging = child_windows(window);
+                let count = if hanging.is_null() { 0 } else { array_count(hanging) };
+                for page in (0..count).map(|i| array_object_at(hanging, i)).collect::<Vec<_>>() {
+                    remove_child_window(window, page);
+                    order_out(page, std::ptr::null_mut());
+                }
+                close_window(window);
+                if let Some(link) = state.link.borrow().as_ref() {
+                    set_paused(link.id(), true);
+                }
+                give(view, State::closed(view, state.layer.clone()));
+                let closed = Box::new((view, Rc::downgrade(&state)));
+                crate::dispatch::main_after(OUT_OF_SIGHT, Box::into_raw(closed).cast(), out_of_sight);
+            }
+        });
+        show_bar();
+    }
+}
+
+/// How long after it closed a window may be seen: one that fills the screen
+/// slides away.
+const OUT_OF_SIGHT: Duration = Duration::from_secs(1);
+
+/// Keeps a closed window for the next that opens, and gives back what it
+/// drew in: two surfaces as large as it was. They go with their layer, which
+/// told of another size keeps them until it is drawn in again.
+extern "C" fn out_of_sight(closed: *mut c_void) {
+    // SAFETY: what the window gave as it closed.
+    let (view, closed) = *unsafe { Box::from_raw(closed.cast::<(Id, Weak<State>)>()) };
+    if let Ok(layer) = new_layer() {
+        // SAFETY: a live view of the class.
+        unsafe { give(view, State::closed(view, layer)) }
+    }
+    SHARED.with_borrow_mut(|shared| shared.spare.push((view, closed)));
+}
+
+/// Counts the view's window among the open ones, which its handler hears
+/// the size of now.
+fn open(view: Id) -> Window {
+    SHARED.with_borrow_mut(|shared| shared.open.insert(0, view));
+    show_bar();
+    fit(view);
+    Window { view: View(view) }
+}
+
+/// The view of a closed window whose style is `style`, to open another on:
+/// one that nothing runs for any longer, as a menu shown in it, and that is
+/// out of full screen and of the Dock.
+fn spare(style: usize) -> Option<Id> {
+    SHARED.with_borrow_mut(|shared| {
+        let at = shared.spare.iter().position(|(view, closed)| {
+            // SAFETY: a live view, in its live window.
+            closed.strong_count() == 0 && unsafe {
+                let window = view_window(*view);
+                style_mask(window) == style && !is_miniaturized(window)
+            }
+        })?;
+        Some(shared.spare.remove(at).0)
+    })
+}
+
+/// A layer to draw a window's frames in, which has no surface yet.
+fn new_layer() -> Result<Retained, String> {
+    let space = Space::srgb()?;
+    let class = objc::class(c"CAMetalLayer").ok_or("no CAMetalLayer")?;
+    objc::autoreleasepool(|| {
+        // SAFETY: an autoreleased layer, retained within the pool, and
+        // values its methods take.
+        unsafe {
+            let layer = Retained::retain(metal_layer(class)).ok_or("no layer")?;
+            set_pixel_format(layer.id(), crate::metal::PixelFormat::Bgra8 as usize);
+            set_opaque(layer.id(), true);
+            set_colorspace(layer.id(), space.0.as_ptr());
+            // Two surfaces to draw in, each the window's size in pixels,
+            // rather than three: AppKit keeps a third, once a run of
+            // frames has made it, as long as the window. Measured on a
+            // 120 Hz display, six rounds of three `cat`s of a large file
+            // against three: the App held 54 MB rather than 69 after,
+            // output went as fast or faster (343.7 MB/s against 338.5,
+            // the mean), each `cat` took less of the processor, and
+            // frames kept the display's pace; some 3 to 4% of frames
+            // waited for a surface during the flood, up to 14 ms.
+            set_maximum_drawable_count(layer.id(), 2);
+            Ok(layer)
+        }
+    })
 }
 
 /// Where the first of the window's three buttons has its middle, from the
@@ -738,7 +946,8 @@ impl Space {
 }
 
 /// The view, which lives as long as the process: only ever used on the
-/// main thread.
+/// main thread. Once its window closed it is taken again for another that
+/// opens, but not before the handler it had is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct View(Id);
 
@@ -966,18 +1175,21 @@ impl View {
         sent
     }
 
-    /// Gives the application its menu bar. AppKit handles the keys of its
-    /// items before the view sees them; a command is told to this view,
-    /// whatever has focus.
+    /// Gives the application its menu bar, which all its windows have
+    /// between them. AppKit handles the keys of its items before the view
+    /// sees them; a command is told to the window in front: the one that
+    /// has the keys, or whose page has them, or else had them last. What
+    /// each window says of the items holds in the new bar too.
     pub fn set_menus(self, menus: &[Menu]) -> Result<(), String> {
         let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
         let menu_class = objc::class(c"NSMenu").ok_or("no NSMenu")?;
         let item_class = objc::class(c"NSMenuItem").ok_or("no NSMenuItem")?;
+        let delegate = delegate()?;
         objc::autoreleasepool(|| {
             // SAFETY: alloc and init (or new) make objects this side owns,
             // which the menus they are added to retain; items a menu makes
             // belong to it. A menu item does not retain its target, the
-            // view, which its window keeps while the application runs.
+            // delegate, which lives as long as the process.
             unsafe {
                 let bar = Retained::take(init_menu(cf::alloc(menu_class), cf::string("")?.as_id())).ok_or("no menu")?;
                 for group in menus {
@@ -1019,7 +1231,7 @@ impl View {
                         }
                         if let MenuItem::Command(_, command, _, _) | MenuItem::Hidden(command, _, _) = *item {
                             set_tag(added, command);
-                            set_target(added, self.0);
+                            set_target(added, delegate);
                         }
                         if let MenuItem::Hidden(..) = *item {
                             set_hidden(added, true);
@@ -1038,27 +1250,31 @@ impl View {
                     }
                 }
                 set_main_menu(shared_application(app), bar.id());
-                Ok(())
+                Ok::<_, String>(())
             }
-        })
+        })?;
+        SHARED.with_borrow_mut(|shared| {
+            shared.bar = menus.iter().map(|menu| menu.items).collect();
+            shared.shown.clear();
+        });
+        show_bar();
+        Ok(())
     }
 
     /// Has the view serve what the application is asked from outside its
-    /// window: the Dock's menu, of `dock`, and folders opened with it,
-    /// dropped on its Dock icon or sent by Finder's service, each told as
-    /// `Event::Open`. With `forward`, the application comes forward for
-    /// each, as Terminal.app does: never for a test.
+    /// windows: the Dock's menu, of `dock`; folders opened with it, dropped
+    /// on its Dock icon or sent by Finder's service, each told as
+    /// `Event::Open`; and to quit, told as `Event::Quit`. With `forward`,
+    /// the application comes forward for the first two, as Terminal.app
+    /// does: never for a test. Once its window closed, the one in front
+    /// serves instead.
     pub fn serve(self, dock: &'static [MenuItem], forward: bool) -> Result<(), String> {
-        let class = delegate_class()?;
+        let delegate = delegate()?;
         let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
-        SERVED.set(Served { view: self.0 as usize, forward, dock }).map_err(|_| "the application is served already")?;
-        // SAFETY: the shared application; a delegate made here and kept for
-        // the life of the process, as the application does not retain it.
+        SERVED.set(Served { first: state_of(self.0).wake.clone(), forward, dock }).map_err(|_| "the application is served already")?;
+        // SAFETY: the shared application, and the delegate, which lives as
+        // long as the process: the application does not retain it.
         unsafe {
-            let delegate = new_object(class);
-            if delegate.is_null() {
-                return Err("no delegate".into());
-            }
             let app = shared_application(app);
             set_app_delegate(app, delegate);
             set_services_provider(app, delegate);
@@ -1074,12 +1290,11 @@ impl View {
         unsafe { set_title(view_window(self.0), title.as_id()) }
     }
 
-    /// The native help tag for the control the pointer is over.
     /// The tip of what the pointer is on. Moonship draws its own tips, in
     /// its look: the view keeps the words and wakes the window when they
     /// have been held long enough to be shown.
     pub fn tool_tip(self, text: Option<&str>) {
-        if let Some(after) = crate::tip::hold(text) {
+        if let Some(after) = state_of(self.0).tip.hold(text) {
             self.waker().wake_after(after);
         }
     }
@@ -1087,13 +1302,13 @@ impl View {
     /// The tip of what the pointer is on in this window, held long enough
     /// to be shown, unless a press put it away.
     pub fn held_tip(&self) -> Option<String> {
-        crate::tip::held()
+        state_of(self.0).tip.held()
     }
 
     /// Puts the tip away until the pointer is on something else, as a
     /// press does: whether one showed.
     pub fn put_tip_away(self) -> bool {
-        crate::tip::put_away()
+        state_of(self.0).tip.put_away()
     }
 
     /// What the view's window is called.
@@ -1103,39 +1318,28 @@ impl View {
     }
 
     /// Calls the menu bar's item for command `command` `title`, in
-    /// whichever menu it is.
+    /// whichever menu it is, while this window is in front.
     pub fn retitle(self, command: isize, title: &str) -> Result<(), String> {
-        let title = cf::string(title)?;
-        let item = menu_item(command).ok_or("no such menu item")?;
-        // SAFETY: an item of the live menu bar; the title is retained by it.
-        unsafe { set_item_title(item, title.as_id()) };
-        Ok(())
+        self.say(command, |said| said.title = Some(title.to_owned()))
     }
 
     /// Hides the menu bar's item for command `command`, with the line
-    /// before it if one is there, or shows them again.
+    /// before it if one is there, or shows them again, while this window is
+    /// in front.
     pub fn hide_item(self, command: isize, hidden: bool) -> Result<(), String> {
-        let (menu, item) = menu_and_item(command).ok_or("no such menu item")?;
-        // SAFETY: an item of a live menu of the menu bar, and the item
-        // before it, at an index below the menu's count.
-        unsafe {
-            set_hidden(item, hidden);
-            let at = index_of_item(menu, item);
-            if at > 0 {
-                let before = item_at_index(menu, at - 1);
-                if !before.is_null() && is_separator_item(before) {
-                    set_hidden(before, hidden);
-                }
-            }
-        }
-        Ok(())
+        self.say(command, |said| said.hidden = hidden)
     }
 
-    /// Checks the menu bar's item for command `command`, or unchecks it.
+    /// Checks the menu bar's item for command `command`, or unchecks it,
+    /// while this window is in front.
     pub fn check(self, command: isize, on: bool) -> Result<(), String> {
-        let item = menu_item(command).ok_or("no such menu item")?;
-        // SAFETY: an item of the live menu bar. NSControlStateValueOn is 1.
-        unsafe { set_item_state(item, isize::from(on)) };
+        self.say(command, |said| said.on = on)
+    }
+
+    fn say(self, command: isize, what: impl FnOnce(&mut Said)) -> Result<(), String> {
+        menu_and_item(command).ok_or("no such menu item")?;
+        what(state_of(self.0).said.borrow_mut().entry(command).or_default());
+        show_bar();
         Ok(())
     }
 
@@ -1168,7 +1372,7 @@ impl View {
     /// `says` what it is for. [`Event::Folder`] tells the answer.
     pub fn choose_folder(self, says: &str, choose: &str) -> Result<(), String> {
         let class = objc::class(c"NSOpenPanel").ok_or("no NSOpenPanel")?;
-        let view = self.0 as usize;
+        let asking = state_of(self.0).wake.clone();
         // SAFETY: the main thread's panel, which AppKit keeps while it
         // shows on the live window of a live view. The block runs on the
         // main thread and reads the panel it is given back by `open`.
@@ -1186,7 +1390,7 @@ impl View {
             let done = HeapBlock::once1(move |answer: isize| {
                 let url = panel_url(open as Id);
                 let path = (answer == 1 && !url.is_null()).then(|| cf::text(url_path(url)));
-                deliver(view as Id, Event::Folder(path.filter(|path| !path.is_empty())));
+                asking.tell(Event::Folder(path.filter(|path| !path.is_empty())));
             });
             begin_sheet(panel, view_window(self.0), done.as_ptr());
             Ok(())
@@ -1197,7 +1401,7 @@ impl View {
     /// number of them. [`Event::Files`] tells the answer.
     pub fn choose_files(self, says: &str, choose: &str) -> Result<(), String> {
         let class = objc::class(c"NSOpenPanel").ok_or("no NSOpenPanel")?;
-        let view = self.0 as usize;
+        let asking = state_of(self.0).wake.clone();
         // SAFETY: as for `choose_folder`: the panel on the live window, its
         // block run once on the main thread with the panel it is given.
         objc::autoreleasepool(|| unsafe {
@@ -1222,7 +1426,7 @@ impl View {
                         }
                     }
                 }
-                deliver(view as Id, Event::Files(paths));
+                asking.tell(Event::Files(paths));
             });
             begin_sheet(panel, view_window(self.0), done.as_ptr());
             Ok(())
@@ -1711,15 +1915,33 @@ impl Drawable {
 }
 
 /// Wakes the main thread from any thread: the view gets an [`Event::Wake`].
-/// Wakes not yet delivered are one. One made for no window wakes nobody.
+/// Wakes not yet delivered are one. Once the window closed they do nothing,
+/// as those of one made for no window.
 #[derive(Debug, Clone, Default)]
 pub struct Waker(Arc<Wake>);
 
+/// How what comes later finds the window it is for.
 #[derive(Debug, Default)]
 struct Wake {
     /// The view, which only the main thread touches: null for none.
     view: usize,
     pending: AtomicBool,
+}
+
+impl Wake {
+    /// The view while it has the window this is for: none once that closed,
+    /// also where another opened on the same view since.
+    fn view(&self) -> Option<Id> {
+        let view = self.view as Id;
+        (!view.is_null() && std::ptr::eq(&*state_of(view).wake, self)).then_some(view)
+    }
+
+    /// Tells that window, or nobody. On the main thread.
+    fn tell(&self, event: Event) {
+        if let Some(view) = self.view() {
+            deliver(view, event);
+        }
+    }
 }
 
 impl Waker {
@@ -1733,7 +1955,7 @@ impl Waker {
     }
 
     /// Wakes the view `delay` from now, woken in between or not.
-    pub fn wake_after(&self, delay: std::time::Duration) {
+    pub fn wake_after(&self, delay: Duration) {
         if self.0.view == 0 {
             return;
         }
@@ -1747,21 +1969,25 @@ impl Waker {
 extern "C" fn woken_later(context: *mut c_void) {
     // SAFETY: the reference `wake_after` gave.
     let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
-    deliver(wake.view as Id, Event::Wake);
+    wake.tell(Event::Wake);
 }
 
 extern "C" fn woken(context: *mut c_void) {
     // SAFETY: the reference `wake` gave.
     let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
     wake.pending.store(false, Ordering::Release);
-    deliver(wake.view as Id, Event::Wake);
+    wake.tell(Event::Wake);
 }
 
 /// A menu to show, and where: none for where the pointer is.
 type Asked = (Vec<MenuItem>, Option<(f64, f64)>);
 
-/// The view's state, owned by the view.
+/// The state of the view's window: another for each that opens on the view,
+/// so that none begins with what is left of the one before. What runs for a
+/// window holds its state, and no other opens on the view until it is done.
 struct State {
+    /// False once the window closed: its handler hears nothing any longer.
+    open: Cell<bool>,
     handler: RefCell<Box<dyn Handler>>,
     /// Events not yet handled: one comes while another is being handled
     /// when the handler makes AppKit call the view again.
@@ -1804,6 +2030,9 @@ struct State {
     pretended: RefCell<Option<(String, String)>>,
     /// A menu to show where the mouse is once the event being handled is.
     menu: RefCell<Option<Asked>>,
+    /// What the menu bar says of its commands while the window is in front.
+    said: RefCell<BTreeMap<isize, Said>>,
+    tip: Tip,
     /// The window's buttons and what holds them, whose moves are told.
     lights: Cell<[Id; 4]>,
     /// Keys held with Command the window reads as keys, by code and the
@@ -1811,25 +2040,114 @@ struct State {
     held_keys: RefCell<Vec<(u16, usize)>>,
 }
 
-fn state_of<'a>(view: Id) -> &'a State {
-    // SAFETY: every view of the class has its state set when it is made,
-    // and keeps it for the life of the process.
-    unsafe { &*(*objc::pointer_of(view, view_class().expect("the class exists"), c"state")).cast::<State>() }
+/// Hears nothing: the handler of a view whose window closed.
+struct Nobody;
+
+impl Handler for Nobody {
+    fn event(&mut self, _: View, _: Event) {}
+}
+
+impl State {
+    /// The state of a view between two windows.
+    fn closed(view: Id, layer: Retained) -> State {
+        State { open: Cell::new(false), ..State::new(view, layer, None, Box::new(Nobody)) }
+    }
+
+    /// The state of a window that opens: nothing asked for, held, typed or
+    /// said yet.
+    fn new(view: Id, layer: Retained, fixed_scale: Option<f64>, handler: Box<dyn Handler>) -> State {
+        State {
+            open: Cell::new(true),
+            handler: RefCell::new(handler),
+            queue: RefCell::new(VecDeque::new()),
+            layer,
+            link: RefCell::new(None),
+            wanted: Cell::new(false),
+            dispatched: Cell::new(false),
+            typed: RefCell::new(None),
+            marked: RefCell::new(String::new()),
+            composed: Cell::new(false),
+            cursor: Cell::new(CGRect::default()),
+            size: Cell::new((0, 0, 1.0)),
+            fixed_scale,
+            wake: Arc::new(Wake { view: view as usize, pending: AtomicBool::new(false) }),
+            pasteboard_name: RefCell::new(None),
+            pasteboard: RefCell::new(None),
+            pasteboard_stand_in: RefCell::new(None),
+            option: Cell::new(OptionKey::default()),
+            every_key: Cell::new(false),
+            held_keys: RefCell::new(Vec::new()),
+            layout: RefCell::new(None),
+            pretended: RefCell::new(None),
+            menu: RefCell::new(None),
+            said: RefCell::new(BTreeMap::new()),
+            tip: Tip::default(),
+            lights: Cell::new([std::ptr::null_mut(); 4]),
+        }
+    }
+}
+
+/// Where the view keeps its state: null until it has one, then an `Rc`'s
+/// pointer, which counts for the view.
+fn state_place(view: Id) -> *mut *mut c_void {
+    // SAFETY: a view of the class, which has the variable.
+    unsafe { objc::pointer_of(view, view_class().expect("the class exists"), c"state") }
+}
+
+fn state_of(view: Id) -> Rc<State> {
+    // SAFETY: every view of the class has a state from before AppKit knows
+    // of it, which it holds until `give` puts another in its place: the
+    // pointer is an `Rc`'s that lives, and the one made here is counted.
+    unsafe {
+        let state = (*state_place(view)).cast_const().cast::<State>();
+        Rc::increment_strong_count(state);
+        Rc::from_raw(state)
+    }
+}
+
+/// Gives the view another state, and its layer to draw in. What is the
+/// view's own, whichever window it has, goes over from the one before; that
+/// goes, and its handler with it, once nothing that runs holds it.
+///
+/// # Safety
+/// `view` is a live view of the class.
+unsafe fn give(view: Id, state: State) {
+    let place = state_place(view);
+    // SAFETY: the view's place for its state, and the reference to the one
+    // before that the view held, if it had one; the view retains the layer.
+    let before = unsafe {
+        set_layer(view, state.layer.id());
+        let before = (*place).cast_const().cast::<State>();
+        (!before.is_null()).then(|| Rc::from_raw(before))
+    };
+    if let Some(before) = &before {
+        state.link.replace(before.link.take());
+        state.lights.set(before.lights.get());
+    }
+    // SAFETY: as above: the view holds the reference it is given.
+    unsafe { *place = Rc::into_raw(Rc::new(state)).cast_mut().cast() };
 }
 
 /// Queues an event, and hands the handler every queued event unless it is
-/// handling one already: then it gets this one when it is done.
+/// handling one already: then it gets this one when it is done. It gets
+/// none once its window closed, as at one of them.
 fn deliver(view: Id, event: Event) {
     let state = state_of(view);
+    if !state.open.get() {
+        return;
+    }
     state.queue.borrow_mut().push_back(event);
     let Ok(mut handler) = state.handler.try_borrow_mut() else { return };
-    loop {
+    while state.open.get() {
         let Some(event) = state.queue.borrow_mut().pop_front() else { break };
         handler.event(View(view), event);
     }
     // A menu is shown with the handler free: AppKit runs the application
     // while it shows, and what comes meanwhile, frames too, is handled.
     drop(handler);
+    if !state.open.get() {
+        return;
+    }
     // AppKit makes one of them again after the window is shown, and tells
     // nobody.
     place_lights(view);
@@ -1841,11 +2159,31 @@ fn deliver(view: Id, event: Event) {
     }
 }
 
-/// What the application's delegate serves, and the view it tells.
+/// What the application's delegate serves, and the window it tells.
 struct Served {
-    view: usize,
+    first: Arc<Wake>,
     forward: bool,
     dock: &'static [MenuItem],
+}
+
+impl Served {
+    /// The view of that window, and once it closed of the one in front.
+    fn view(&self) -> Option<Id> {
+        self.first.view().or_else(front)
+    }
+
+    /// Brings the application and the window told forward, when it may.
+    fn bring_forward(&self) {
+        if let Some(view) = self.view().filter(|_| self.forward) {
+            View(view).bring_forward();
+        }
+    }
+
+    fn tell(&self, event: Event) {
+        if let Some(view) = self.view() {
+            deliver(view, event);
+        }
+    }
 }
 
 static SERVED: OnceLock<Served> = OnceLock::new();
@@ -1870,7 +2208,29 @@ pub const DELEGATE_CALLBACKS: &[Signature] = &[
     },
 ];
 
-/// The application's delegate: its Dock menu, and folders given to it.
+/// The application's delegate, whom the commands of its menu bar, the
+/// windows that get the keys and what it is asked from outside are told:
+/// made once, and kept as long as the process, as none of them retains it.
+fn delegate() -> Result<Id, String> {
+    static MADE: OnceLock<Result<usize, String>> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let (class, center) = (delegate_class()?, objc::class(c"NSNotificationCenter").ok_or("no NSNotificationCenter")?);
+        let got_keys = cf::string("NSWindowDidBecomeKeyNotification")?;
+        // SAFETY: an object made here and never freed, which has the method
+        // it is told of any window by; the center copies the name.
+        unsafe {
+            let delegate = new_object(class);
+            if delegate.is_null() {
+                return Err("no delegate".into());
+            }
+            add_observer(notification_center(center), delegate, objc::sel(c"windowGotKeys:"), got_keys.as_id(), std::ptr::null_mut());
+            Ok(delegate as usize)
+        }
+    })
+    .clone()
+    .map(|delegate| delegate as Id)
+}
+
 fn delegate_class() -> Result<Id, String> {
     static CLASS: OnceLock<Result<usize, String>> = OnceLock::new();
     CLASS
@@ -1881,12 +2241,16 @@ fn delegate_class() -> Result<Id, String> {
             let dock_command: extern "C" fn(Id, Sel, Id) = dock_command;
             let open_urls: extern "C" fn(Id, Sel, Id, Id) = open_urls;
             let open_folder: extern "C" fn(Id, Sel, Id, Id, *mut Id) = open_folder;
+            let bar_command: extern "C" fn(Id, Sel, Id) = bar_command;
+            let window_got_keys: extern "C" fn(Id, Sel, Id) = window_got_keys;
             if !(decl.protocol(c"NSApplicationDelegate")
                 && decl.method(c"applicationShouldTerminate:", should_terminate)
                 && decl.method(c"applicationDockMenu:", dock_menu)
                 && decl.method(c"dockCommand:", dock_command)
                 && decl.method(c"application:openURLs:", open_urls)
-                && decl.method(c"openFolder:userData:error:", open_folder))
+                && decl.method(c"openFolder:userData:error:", open_folder)
+                && decl.method(c"command:", bar_command)
+                && decl.method(c"windowGotKeys:", window_got_keys))
             {
                 return Err("cannot define MoonshipAppDelegate's methods".into());
             }
@@ -1896,19 +2260,41 @@ fn delegate_class() -> Result<Id, String> {
         .map(|class| class as Id)
 }
 
+/// A command of the menu bar: told to the window in front.
+extern "C" fn bar_command(_: Id, _: Sel, sender: Id) {
+    // SAFETY: a menu item, the only sender of the action.
+    let command = unsafe { tag(sender) };
+    if let Some(view) = front() {
+        deliver(view, Event::Command(command));
+    }
+}
+
+/// Some window of the application's got the keys. A page of the browser is
+/// a window of its own that hangs on the one it lies in, which comes in
+/// front with it and is not told itself.
+extern "C" fn window_got_keys(_: Id, _: Sel, notification: Id) {
+    // SAFETY: a notification of a live window, and those it hangs on.
+    unsafe {
+        let mut window = notification_object(notification);
+        while !window.is_null() && !come_to_front(content_view(window)) {
+            window = parent_window(window);
+        }
+    }
+}
+
 /// A quit from outside the menu follows the usual save/discard path. If
 /// there is a pending decision, cancel this request. The user's response
 /// can start a new quit after the last affected document has been checked.
 extern "C" fn should_terminate(_: Id, _: Sel, _: Id) -> usize {
     const CANCEL: usize = 0;
     const NOW: usize = 1;
-    let Some(served) = SERVED.get() else { return NOW };
+    let Some(served) = SERVED.get().filter(|served| served.view().is_some()) else { return NOW };
     match QUIT.get() {
         Quit::Approved => NOW,
         Quit::Asking => CANCEL,
         Quit::Idle => {
             QUIT.set(Quit::Asking);
-            deliver(served.view as Id, Event::Quit);
+            served.tell(Event::Quit);
             if QUIT.replace(Quit::Idle) == Quit::Approved { NOW } else { CANCEL }
         }
     }
@@ -1944,14 +2330,14 @@ extern "C" fn dock_menu(this: Id, _: Sel, _: Id) -> Id {
     }) as Id
 }
 
-/// A command of the Dock's menu: told to the view, the application
+/// A command of the Dock's menu: told to the window, the application
 /// brought forward first.
 extern "C" fn dock_command(_: Id, _: Sel, sender: Id) {
     let Some(served) = SERVED.get() else { return };
-    bring_forward(served);
+    served.bring_forward();
     // SAFETY: a menu item, the only sender of the action.
     let command = unsafe { tag(sender) };
-    deliver(served.view as Id, Event::Command(command));
+    served.tell(Event::Command(command));
 }
 
 /// Files and folders opened with the application, or dropped on its Dock
@@ -1991,16 +2377,9 @@ fn open_paths(served: &Served, paths: Vec<String>) {
     if paths.is_empty() {
         return;
     }
-    bring_forward(served);
+    served.bring_forward();
     for path in paths {
-        deliver(served.view as Id, Event::Open(path));
-    }
-}
-
-/// Brings the application and the view's window forward, when it may.
-fn bring_forward(served: &Served) {
-    if served.forward {
-        View(served.view as Id).bring_forward();
+        served.tell(Event::Open(path));
     }
 }
 
@@ -2235,9 +2614,13 @@ fn show_menu(view: Id, items: &[MenuItem], at: Option<(f64, f64)>) -> Result<(),
     })
 }
 
-/// Gives the layer the view's size, and the handler too if it changed.
+/// Gives the layer the view's size, and the handler too if it changed: of
+/// an open window.
 fn fit(view: Id) {
     let state = state_of(view);
+    if !state.open.get() {
+        return;
+    }
     // SAFETY: a live view in a live window, and its live layer.
     let (bounds, screen) = unsafe { (bounds(view), backing_scale_factor(view_window(view))) };
     let scale = state.fixed_scale.unwrap_or(screen);
@@ -2503,7 +2886,7 @@ extern "C" fn key_down(this: Id, _: Sel, event: Id) {
     let was_composing = !state.marked.borrow().is_empty();
     // Option as Alt keeps the key from input methods, which would type its
     // Option character or begin composing with it, as Option and E does.
-    if key.modifiers & modifiers::OPTION != 0 && !was_composing && option_is_alt(this, state, key.modifiers) {
+    if key.modifiers & modifiers::OPTION != 0 && !was_composing && option_is_alt(this, &state, key.modifiers) {
         deliver(this, Event::Key(key));
         return;
     }
@@ -2646,8 +3029,8 @@ extern "C" fn window_did_change_backing(this: Id, _: Sel, _: Id) {
 }
 
 extern "C" fn window_should_close(this: Id, _: Sel, _: Id) -> bool {
-    // The only window must remain visible while a decision is pending.
-    // The handler quits the application itself when it is safe to do so.
+    // The window must remain visible while a decision is pending. The
+    // handler closes it, or quits, itself when it is safe to do so.
     deliver(this, Event::Close);
     false
 }
@@ -2664,6 +3047,7 @@ extern "C" fn view_did_change_effective_appearance(this: Id, _: Sel) {
 
 extern "C" fn window_did_become_key(this: Id, _: Sel, _: Id) {
     place_lights(this);
+    come_to_front(this);
     deliver(this, Event::Focus(true));
 }
 
