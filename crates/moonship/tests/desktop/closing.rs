@@ -415,6 +415,31 @@ fn what_was_written_in_a_closed_chat_is_in_the_drafts_of_its_project() {
     until(|| toasts(&mut app) == ["Closed “Empty” | Undo"]);
 }
 
+/// A notice stands over the field of a chat that it would lie on, whose Send
+/// can be pressed all the while, and at the window's foot beside one.
+#[test]
+fn a_notice_does_not_lie_on_the_field_of_a_chat() {
+    let host = Client::new();
+    shell(&host, "Editor");
+    let id = play(&host, ANSWERED);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("resize 1000 700");
+    see(&mut app, "\ntalk-composer ");
+    app.click("button 1.close");
+    until(|| toasts(&mut app) == ["Closed “Editor” | Undo"]);
+    let places = |app: &mut App| (app.place_of("toast 0"), app.place_of(&format!("talk-composer {id}")));
+    let (notice, field) = places(&mut app);
+    assert!(notice[0] < field[0] + field[2] && notice[1] + notice[3] < field[1], "{notice:?} {field:?}");
+    app.ask("resize 2400 700");
+    until(|| {
+        let (notice, field) = places(&mut app);
+        notice[0] > field[0] + field[2] && notice[1] + notice[3] > field[1]
+    });
+    press_offer(&mut app);
+    until(|| tabs(&mut app).0 == ["1", &id]);
+}
+
 /// A project keeps its drafts, whatever it is called since.
 #[test]
 fn the_drafts_of_a_project_are_there_under_another_name_of_it() {

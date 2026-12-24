@@ -63,7 +63,7 @@ impl Viewer {
 
     /// Whether nothing of the window's own lies over the work, and so over
     /// its chats.
-    fn chats_in_sight(&self) -> bool {
+    pub(super) fn chats_in_sight(&self) -> bool {
         !self.starting.writing() && self.changes.is_none() && self.files.is_none() && !self.page_in_front()
     }
 
