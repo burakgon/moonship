@@ -6253,7 +6253,9 @@ final class Flows: XCTestCase {
                 let seen = feed.frame
                 if words.exists, words.frame.minY > seen.minY + 60, words.frame.maxY < deny.frame.minY - 170 { return }
                 let up = words.exists && words.frame.minY > seen.midY
-                let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.4))
+                // Not at the right edge, where the finger takes hold of the
+                // list's indicator while that shows from the drag before.
+                let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.4))
                 from.press(
                     forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: up ? -110 : 110)),
                     withVelocity: .slow, thenHoldForDuration: 0.1)
