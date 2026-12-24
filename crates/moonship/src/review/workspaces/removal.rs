@@ -203,27 +203,29 @@ fn changes(dir: &Path, inner: &[&Path]) -> Result<Vec<Change>> {
 
 /// What Git was told not to track and the main folder has no copy of. And
 /// tracked files whose edits it was told not to see. A repository that has
-/// anything of its own is never passed over as what tools make again.
+/// anything of its own is named also in what tools make again.
 fn lost(dir: &Path, main: &Path, inner: &[&Path]) -> Result<Vec<String>> {
     let list = |args: &[&str]| git_with_limit(dir, args, None, FAILED, SLOW).map_err(|_| UNREADABLE);
     let ignored = list(&[
         "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory",
     ])?;
     let flagged = list(&["ls-files", "-z", "-v"])?;
-    let mut search = Search { dir, main, inner, entries: 4096, bytes: 64 << 20, theirs: None };
+    let mut search = Search { dir, main, inner, entries: 4096, bytes: 64 << 20, theirs: Vec::new() };
     let mut rows: Vec<_> = ignored
         .split(|b| *b == 0)
         .map(|path| Path::new(OsStr::from_bytes(path)))
         .filter(|path| !path.as_os_str().is_empty() && search.only_here(path))
         .collect();
-    if let Some(theirs) = &search.theirs {
-        return Err(another(theirs.strip_prefix(dir).unwrap_or(theirs)));
-    }
     rows.extend(flagged.split(|b| *b == 0).filter_map(|row| {
         let &[flag, b' ', ref path @ ..] = row else { return None };
         let path = Path::new(OsStr::from_bytes(path));
         ((flag == b'S' || flag.is_ascii_lowercase()) && dir.join(path).symlink_metadata().is_ok()).then_some(path)
     }));
+    // Each with a slash behind it, as Git names a folder; none in one that
+    // is named already.
+    let theirs: Vec<PathBuf> = search.theirs.iter().filter_map(|found| Some(found.strip_prefix(dir).ok()?.join(""))).collect();
+    let known = rows.clone();
+    rows.extend(theirs.iter().map(PathBuf::as_path).filter(|found| !known.iter().any(|row| found.starts_with(row))));
     rows.sort_unstable();
     Ok(rows.into_iter().map(|path| visible(path.as_os_str())).collect())
 }
@@ -237,16 +239,17 @@ struct Search<'a> {
     inner: &'a [&'a Path],
     entries: usize,
     bytes: u64,
-    /// A repository in what tools make again that has anything of its own.
-    theirs: Option<PathBuf>,
+    /// The repositories in what tools make again that have anything of their
+    /// own.
+    theirs: Vec<PathBuf>,
 }
 
 impl Search<'_> {
     fn only_here(&mut self, path: &Path) -> bool {
         if built(path) || path.file_name().is_some_and(|last| last == "bin") && self.dir.join(path).with_file_name("obj").is_dir() {
             let folder = self.dir.join(path);
-            if self.theirs.is_none() && folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-                self.theirs = repositories(&folder, BENEATH, self.inner).into_iter().find(|found| has_own(found));
+            if folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                self.theirs.extend(repositories(&folder, BENEATH, self.inner).into_iter().filter(|found| has_own(found)));
             }
             return false;
         }

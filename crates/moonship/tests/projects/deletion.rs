@@ -257,16 +257,16 @@ fn a_repository_in_what_tools_make_again_is_never_lost_unsaid() {
     // As a tool fetched it.
     let seen = task.look();
     assert!(seen.contains(r#""lost":[],"more":0"#), "{seen}");
-    let why = "There is another Git repository in target/_deps/lib. Move it out first.";
+    // As the tool wrote in it, or as somebody works in it.
+    let named = || assert!(task.look().contains(r#""lost":["target/_deps/lib/"],"more":0"#), "{}", task.look());
     std::fs::write(at.join("notes"), "an hour of work\n").unwrap();
-    task.refused(why);
+    named();
     git(&at, &["commit", "--quiet", "-a", "-m", "An hour of work"]);
-    task.refused(why);
+    named();
     let reason = task.host.fails(&["projects", "delete", &task.id, field(&seen, "key")]);
-    assert!(reason.contains(why), "{reason}");
+    assert!(reason.contains("changed"), "{reason}");
     task.stands();
     assert!(at.join(".git").is_dir());
-    std::fs::rename(&at, task.repo.with_file_name("lib")).unwrap();
     task.delete(&task.look());
     task.gone();
 }
