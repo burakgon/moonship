@@ -4440,6 +4440,8 @@ fn words_written_before_a_card_wait_their_turn_and_never_answer_it() {
         let all = read();
         ["write notes/u2.txt: quick 2", "write notes/u3.txt: quick 3"].iter().all(|text| line(&all, text).is_some_and(|l| l.contains(r#""state":"sent""#)))
     });
+    // Nothing says that they wait any more.
+    until(|| !app.scene().contains("It waits its turn"));
     let all = read();
     let at = |text: &str| all.lines().position(|l| l.contains(&format!(r#""text":"{text}""#)));
     assert!(at("write notes/u1.txt: quick 1") < at("write notes/u2.txt: quick 2") && at("write notes/u2.txt: quick 2") < at("write notes/u3.txt: quick 3"), "{all}");

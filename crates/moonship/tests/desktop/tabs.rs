@@ -493,6 +493,31 @@ fn a_new_tab_shows_with_the_others_of_its_workspace_before_the_list_of_projects_
     orbit_keeps(&mut app, &["1", "2", "3"]);
 }
 
+/// Another tab comes in front, as from a second window, while a new one is
+/// still on its way: only what was typed for the new one is said to be lost.
+#[test]
+fn a_new_tab_left_for_another_says_that_words_were_lost_only_where_some_were_typed() {
+    for typed in [false, true] {
+        let (pair, held) = Pair::holding();
+        let mut app = orbit_there(&pair);
+        held.hold(&["answers"]);
+        app.ask("new-terminal");
+        until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "tab 3"));
+        if typed {
+            app.ask("commit lost");
+        }
+        pair.there.ok(&["focus", "2"]);
+        until(|| panes(&mut app) == ["2"]);
+        held.release(&["answers"]);
+        until(|| {
+            let scene = app.scene();
+            !scene.contains("\nopening waiting ") && !scene.contains("\nopening holding ")
+        });
+        assert_eq!(app.scene().contains("\nopening failed "), typed, "{}", app.scene());
+        assert!(!["1", "2", "3"].iter().any(|id| pair.there.ok(&["read", id]).contains("lost")));
+    }
+}
+
 /// A Split is put in front by the computer itself: the Sidebar can tell of
 /// its new Pane before the window read its number.
 #[test]

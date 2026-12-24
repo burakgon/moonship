@@ -321,7 +321,11 @@ impl Talk {
                 return;
             }
         }
-        let Some((id, questions, print)) = now else { return };
+        let Some((id, questions, print)) = now else {
+            // What waited for it goes now.
+            self.composer.warning.take_if(|said| said == WAITS);
+            return;
+        };
         if let Some(asking) = print.as_deref().and_then(|print| self.taken_up(&id, print)) {
             self.asking = Some(asking);
             return;

@@ -106,6 +106,11 @@ impl Opening {
         view.waker().wake_after(wait + Duration::from_millis(1));
     }
 
+    /// Whether nothing was typed for it, nor waits to be.
+    fn loses_nothing(&self) -> bool {
+        self.held.is_empty() && self.words.is_empty()
+    }
+
     // A login shell can attach before its editor disables kernel echo.
     // Release type-ahead when it draws a prompt, enables bracketed paste,
     // or enters its alternate screen. Bound the wait for a silent shell.
@@ -489,6 +494,16 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Another tab came in front before it was there: that is said only
+    /// where something was typed for it, which goes nowhere.
+    fn opening_left(&mut self, view: View, job: &Opening) {
+        if job.loses_nothing() {
+            view.request_frame();
+        } else {
+            self.opening_failed(view, "Focus changed · input discarded");
+        }
+    }
+
     /// Says why something asked could not be done, where a failed opening
     /// says it, leaving an opening under way as it is; behind Settings or
     /// another card that place is hidden, and a notice over all says it.
@@ -665,7 +680,7 @@ impl Viewer {
             return;
         }
         if job.route.retired() || job.route.stale() || job.interruptions != job.route.interruptions() {
-            self.opening_failed(view, "Disconnected · input discarded");
+            self.opening_failed(view, if job.loses_nothing() { "Disconnected" } else { "Disconnected · input discarded" });
             return;
         }
         if Instant::now() >= job.deadline {
@@ -687,7 +702,7 @@ impl Viewer {
         let target = match &job.launch {
             Launch::Restoring(shortcut) => {
                 if job.from.is_some() && !job.expected(focus) {
-                    self.opening_failed(view, "Focus changed · input discarded");
+                    self.opening_left(view, &job);
                     return;
                 }
                 if self.wait_for_selection(*shortcut) {
@@ -869,7 +884,7 @@ impl Viewer {
         } else if job.expected(focus) || focus == Some(target) {
             self.project_actions.opening = Some(job);
         } else {
-            self.opening_failed(view, "Focus changed · input discarded");
+            self.opening_left(view, &job);
         }
     }
 
