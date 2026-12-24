@@ -100,7 +100,7 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
-- An agent **asleep** (ADR-00XX) has ended its program and keeps its Terminal and its conversation: it stays among
+- An agent **asleep** (ADR-0062) has ended its program and keeps its Terminal and its conversation: it stays among
   `talks`, and its chat goes on. A follower that was there rests with all it told; one that starts meanwhile shows the
   conversation as it was kept, whole, or says "Its conversation shows again once it is awake." where it could not be.
   At the end stands one note, always with the id `asleep`, changed in its place, whose `of` says how the agent stands:

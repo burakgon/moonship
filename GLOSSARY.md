@@ -406,7 +406,7 @@ A row put away until a time. It comes back then, or when its Agent asks or fails
 _Avoid_: hidden, later, asleep, wake (for the row)
 
 **Asleep**:
-An Agent in a Terminal whose program was ended by Put to Sleep to free its memory, while its Terminal, its last screen and its conversation stay. A moon marks it, and nothing else in Moonship. It stays asleep through an update, a crash and a restart, until it is woken (ADR-00XX). Not a **Status**: it keeps the one it had. A **Chat** of its own is never asleep: it lets its Agent go by itself after ten quiet minutes, and says nothing of it. Not to be mixed up with a computer that sleeps, or is **Kept awake**.
+An Agent in a Terminal whose program was ended by Put to Sleep to free its memory, while its Terminal, its last screen and its conversation stay. A moon marks it, and nothing else in Moonship. It stays asleep through an update, a crash and a restart, until it is woken (ADR-0062). Not a **Status**: it keeps the one it had. A **Chat** of its own is never asleep: it lets its Agent go by itself after ten quiet minutes, and says nothing of it. Not to be mixed up with a computer that sleeps, or is **Kept awake**.
 _Avoid_: hibernated, suspended, paused, stopped, resting, snoozed
 
 **Wake**:
