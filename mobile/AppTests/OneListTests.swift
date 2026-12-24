@@ -429,6 +429,22 @@ import Testing
     }
 }
 
+/// What stands before a tab's name.
+@MainActor @Suite struct TheSignOfATab {
+    @Test func anAgentThatHasNotToldHowItGoesHasItsMark() {
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "test")))
+        let terminal = Terminal(id: 4, host: host)
+        var facts = Facts(id: 4)
+        facts.program = "zsh"
+        (host.facts[4], host.terminals[4]) = (facts, terminal)
+        #expect(host.sign(of: terminal).shell && host.sign(of: terminal).agent == nil)
+        // Typed to that shell, or woken there a moment ago.
+        facts.app = "claude-code"
+        host.facts[4] = facts
+        #expect(!host.sign(of: terminal).shell && host.sign(of: terminal).agent == "claude")
+    }
+}
+
 @MainActor @Suite struct ClosingATab {
     @Test func aTabWithHelpersAsksFirst() throws {
         let fleet = Fleet(windows: ProfileWindows())

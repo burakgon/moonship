@@ -21,9 +21,13 @@ extension Computer {
     func sign(of terminal: Terminal) -> TabSign {
         let facts = terminal.facts
         let state = state(of: terminal.id)
+        let agent = AgentName.maker(facts)?.program
         // A Terminal with no agent in it: its own symbol, as on the desktop.
-        let shell = state == .quiet && layout.chats[terminal.id] == nil && facts.status.isEmpty && !facts.conversation
-        return TabSign(sign: StatusGlyph.State(state), agent: AgentName.maker(facts)?.program, shell: shell)
+        // One that has not told how it goes yet is there all the same.
+        let shell =
+            state == .quiet && agent == nil && layout.chats[terminal.id] == nil && facts.status.isEmpty
+            && !facts.conversation
+        return TabSign(sign: StatusGlyph.State(state), agent: agent, shell: shell)
     }
 
     /// Opens an agent as a new tab in the workspace of the tab in front.
