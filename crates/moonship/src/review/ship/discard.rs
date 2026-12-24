@@ -119,16 +119,35 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     let label: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let message = format!("Discarded from {}", if label.trim().is_empty() { preview.branch.as_str() } else { label.trim() });
     let before = ids(&root);
-    let names: Vec<u8> = chosen.iter().flat_map(|path| [":(literal)", path, "\0"]).flat_map(str::bytes).collect();
+    // Git's stash fails halfway on a file whose deletion is staged, as the
+    // old name of a renamed one: the index has none of that name. It is put
+    // back there first, and is then deleted in the folder alone.
+    let staged = read(&root, &["diff", "--cached", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=D", "HEAD", "--"])?;
+    let gone: Vec<&str> = staged.split_terminator('\0').filter(|path| chosen.contains(path)).collect();
+    if !gone.is_empty() {
+        update(command(&root)?.args(["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"]), Some(&literal(&gone)), 60, KEEP_FAILED)?;
+    }
     let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
     // Stopped after Git kept them, the files may have left the folder for
     // the stash: that is said, with the entry.
-    if update(&mut git, Some(&names), 60, KEEP_FAILED).is_err() {
-        return Err(if pushed(&root, &before, &preview.branch, &message).is_some() { super::KEPT_CUT } else { KEEP_FAILED });
+    if update(&mut git, Some(&literal(&chosen)), 60, KEEP_FAILED).is_err() {
+        if pushed(&root, &before, &preview.branch, &message).is_some() {
+            return Err(super::KEPT_CUT);
+        }
+        // Nothing was discarded: what was staged is so again.
+        if !gone.is_empty() {
+            let _ = update(command(&root)?.args(["rm", "--cached", "--quiet", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"]), Some(&literal(&gone)), 60, KEEP_FAILED);
+        }
+        return Err(KEEP_FAILED);
     }
     let kept = pushed(&root, &before, &preview.branch, &message).ok_or(KEEP_FAILED)?;
     Ok((kept, chosen.len()))
+}
+
+/// Paths as Git reads them from a list, each by itself and no pattern.
+fn literal<P: AsRef<str>>(paths: &[P]) -> Vec<u8> {
+    paths.iter().flat_map(|path| [":(literal)", path.as_ref(), "\0"]).flat_map(str::bytes).collect()
 }
 
 /// The size, times and file number of a file as it is, or that it is not
@@ -195,17 +214,25 @@ fn drop_entry(root: &str, id: &str) -> Vec<String> {
     lost
 }
 
-/// The paths a stash entry holds: its changes to tracked files and the new
-/// files it kept.
-fn held(root: &str, id: &str) -> Result<Vec<String>> {
-    let mut paths: Vec<String> = Vec::new();
-    let tracked = read(root, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", &format!("{id}^1"), id, "--"])?;
-    paths.extend(tracked.split_terminator('\0').map(str::to_owned));
+/// The paths a stash entry holds: its changes to tracked files, and the new
+/// files it kept. Git keeps the whole index in an entry, also where only some
+/// files were put in it: one that stands in the index now as it did then, and
+/// whose file the entry has no other way, was never taken from the folder.
+fn held(root: &str, id: &str) -> Result<(Vec<String>, Vec<String>)> {
+    let named = |more: &[&str]| -> Result<Vec<String>> {
+        let args = [&["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames"], more, &["--"]].concat();
+        Ok(read(root, &args)?.split_terminator('\0').map(str::to_owned).collect())
+    };
+    let index = format!("{id}^2");
+    let mut tracked = named(&[&format!("{id}^1"), id])?;
+    let (apart, moved) = (named(&[&index, id])?, named(&["--cached", &index])?);
+    tracked.retain(|path| apart.contains(path) || moved.contains(path));
+    let mut new = Vec::new();
     if read(root, &["rev-parse", "--quiet", "--verify", &format!("{id}^3^{{commit}}")]).is_ok() {
-        let new = read(root, &["ls-tree", "-r", "-z", "--name-only", &format!("{id}^3"), "--"])?;
-        paths.extend(new.split_terminator('\0').map(str::to_owned));
+        let kept = read(root, &["ls-tree", "-r", "-z", "--name-only", &format!("{id}^3"), "--"])?;
+        new.extend(kept.split_terminator('\0').map(str::to_owned));
     }
-    Ok(paths)
+    Ok((tracked, new))
 }
 
 /// Brings back what a discard kept, by the commit it answered: only while
@@ -220,10 +247,11 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
     if !entries(root).iter().any(|(entry, said)| entry == id && (said.contains("Discarded from ") || said.contains(KEPT))) {
         return Err(GONE);
     }
-    let paths = held(root, id)?;
+    let (tracked, new) = held(root, id)?;
+    let holds = |path: &String| tracked.contains(path) || new.contains(path);
     let listed = status(root)?;
     let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
-    if rows.iter().any(|row| paths.contains(&row.path) || row.from.as_ref().is_some_and(|from| paths.contains(from))) {
+    if rows.iter().any(|row| holds(&row.path) || row.from.as_ref().is_some_and(holds)) {
         return Err(MOVED);
     }
     let apply = |index: bool| {
@@ -235,10 +263,19 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
         git.arg(id);
         update(&mut git, None, 60, BACK_FAILED)
     };
-    apply(true).or_else(|_| apply(false))?;
+    if apply(true).is_err() {
+        apply(false)?;
+        // Git brings an index back whole or not at all, and not beside other
+        // files that are staged: these alone are staged as they were.
+        if !tracked.is_empty() {
+            let mut git = command(root)?;
+            git.args(["restore", "--staged", &format!("--source={id}^2"), "--pathspec-from-file=-", "--pathspec-file-nul"]);
+            update(&mut git, Some(&literal(&tracked)), 60, BACK_FAILED)?;
+        }
+    }
     // The entry goes only now, and only it.
     let lost = drop_entry(root, id);
-    Ok((paths.len(), lost))
+    Ok((tracked.len() + new.len(), lost))
 }
 
 /// What the person is told of stash entries that went from the list and

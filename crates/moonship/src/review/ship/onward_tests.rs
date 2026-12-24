@@ -65,6 +65,77 @@ fn discarded_files_are_kept_in_the_stash_and_undo_brings_them_back_as_they_were(
     });
 }
 
+/// Git keeps the whole index in a stash entry: another file that is staged is
+/// none of what was discarded, whatever is done to it since.
+#[test]
+fn a_discarded_file_comes_back_while_another_one_is_staged() {
+    isolated(|repo, root| {
+        quiet(repo);
+        for name in ["a", "b", "c", "d"] {
+            repo.save(name, "one\n");
+        }
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        // Three staged and one of them changed again, one staged as
+        // deleted, and a new one.
+        repo.save("a", "a changed\n");
+        repo.save("b", "b changed\n");
+        repo.save("c", "c changed\n");
+        repo.save("new", "a new file\n");
+        repo.git(&["add", "a", "b", "c", "new"]);
+        repo.git(&["rm", "-q", "--cached", "d"]);
+        fs::remove_file(repo.0.join("d")).unwrap();
+        repo.save("a", "a changed twice\n");
+        let status = || repo.git(&["status", "--porcelain"]);
+        let was = status();
+        for chosen in [&["a"][..], &["b"], &["new", "a"]] {
+            let (kept, count) = discard(discard_preview(root).unwrap(), Some(chosen), "x").unwrap();
+            assert_eq!(count, chosen.len());
+            // What stays is worked on meanwhile.
+            repo.save("c", "c changed twice\n");
+            assert_eq!(restore(root, &kept), Ok((count, vec![])), "{chosen:?}: {}", status());
+            assert_eq!(fs::read_to_string(repo.0.join("c")).unwrap(), "c changed twice\n");
+            repo.save("c", "c changed\n");
+            assert_eq!(status(), was, "{chosen:?}");
+            assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "a changed twice\n");
+            assert_eq!(repo.git(&["show", ":a"]), "a changed\n");
+        }
+    });
+}
+
+/// As `git rm` and `git mv` leave them: Git kept such files in its stash and
+/// then failed, with the files still changed.
+#[test]
+fn a_deletion_and_a_new_name_that_are_staged_are_discarded_and_come_back() {
+    isolated(|repo, root| {
+        quiet(repo);
+        for name in ["a", "b", "c"] {
+            repo.save(name, format!("{name}\n"));
+        }
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["rm", "-q", "a"]);
+        repo.git(&["mv", "b", "moved"]);
+        repo.save("c", "c changed\n");
+        repo.git(&["add", "c"]);
+        let there = |name: &str| repo.0.join(name).exists();
+        for chosen in [&["a"][..], &["moved", "b"], &["a", "b", "moved"]] {
+            let (kept, _) = discard(discard_preview(root).unwrap(), Some(chosen), "x").unwrap();
+            assert_eq!([there("a"), there("b"), there("moved")], [chosen.contains(&"a"), chosen.contains(&"b"), !chosen.contains(&"b")], "{chosen:?}");
+            assert_eq!(repo.git(&["stash", "list"]).lines().count(), 1);
+            restore(root, &kept).unwrap();
+            assert_eq!([there("a"), there("b"), there("moved")], [false, false, true], "{chosen:?}");
+            assert_eq!(repo.git(&["show", ":c"]), "c changed\n");
+            repo.git(&["add", "-A"]);
+        }
+        // All of it at once, as from Discard All.
+        let (kept, count) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+        assert_eq!((count, repo.git(&["status", "--porcelain"]).as_str()), (4, ""));
+        assert_eq!(restore(root, &kept).unwrap().0, 4);
+        assert_eq!([there("a"), there("b"), there("moved")], [false, false, true]);
+    });
+}
+
 #[test]
 fn a_rewritten_branch_replaces_its_remote_copy_only_when_asked_and_while_the_lease_holds() {
     isolated(|repo, root| {
