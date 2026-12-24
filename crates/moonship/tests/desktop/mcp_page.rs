@@ -822,6 +822,34 @@ fn what_is_typed_is_kept_or_stays_with_why() {
     see(&mut app, " chosen=row-memories\n");
 }
 
+/// A new variable whose value is pressed, or reached with Tab, before it has a
+/// name: its row stays, and both are kept.
+#[test]
+fn a_new_variables_value_is_typed_before_its_name() {
+    let host = Client::new();
+    let answers = Answers::of(&host, EVERY);
+    answers.say("set", "");
+    let mut app = window(&host);
+    page(&mut app, &answers);
+    press(&mut app, "row-search");
+    reads(&mut app, "mcp-field value-name-0 ", " | SEARCH_API_KEY");
+    for by_tab in [false, true] {
+        press(&mut app, "add-value");
+        see(&mut app, "\nmcp-field value-name-1 ");
+        if by_tab { send_key(&mut app, TAB, 0) } else { press(&mut app, "value-1") }
+        app.ask("commit eu");
+        reads(&mut app, "mcp-field value-1 ", " | eu");
+        if !by_tab {
+            press(&mut app, "cross-1");
+            until(|| !app.scene().contains("\nmcp-field value-name-1 "));
+        }
+    }
+    send_key(&mut app, TAB, SHIFT);
+    app.ask("commit REGION");
+    send_key(&mut app, RETURN, 0);
+    answers.was_asked(r#"local set search 1 {"variables":{"REGION":"eu"}}"#);
+}
+
 /// An agent of several profiles asks which one signs in; the browser is
 /// opened and waited for; and the address it ended on can be pasted, and
 /// stays where it is not the one.

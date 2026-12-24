@@ -1886,7 +1886,7 @@ impl McpPage {
             }
             MouseKind::Down if mouse.button == 0 => {
                 if self.focus.is_some() && self.focus != spot {
-                    self.blur(&view.waker());
+                    self.blur_to(spot.as_ref(), &view.waker());
                 }
                 match &spot {
                     Some(Spot::Paste | Spot::Said) => {
@@ -2105,7 +2105,7 @@ impl McpPage {
             None => 0,
         };
         let to = order[next].clone();
-        self.blur(waker);
+        self.blur_to(Some(&to), waker);
         self.focus = Some(to.clone());
         if matches!(to, Spot::Field(_) | Spot::Back(_))
             && let Some(field) = self.field_mut()
@@ -2190,13 +2190,24 @@ impl McpPage {
     /// The keys leave where they are: what is typed there is kept, or stays
     /// with why it cannot be.
     fn blur(&mut self, waker: &Waker) {
-        if let Some(Spot::Field(field)) = self.focus.take() {
+        self.blur_to(None, waker);
+    }
+
+    /// The same, where they go to `to`.
+    fn blur_to(&mut self, to: Option<&Spot>, waker: &Waker) {
+        let Some(Spot::Field(field)) = self.focus.take() else { return };
+        let row = to.cloned().and_then(|mut to| to.row().copied());
+        // A new value may be written before its name: on the way to that
+        // nobody asks for it.
+        let names_it = matches!((field, to), (Field::Value(at), Some(Spot::Field(Field::ValueName(to)))) if at == *to);
+        let unnamed = |fields: &Fields| row.and_then(|at| fields.rows.get(at)).is_some_and(|row| row.held.is_none() && row.name.text().is_empty());
+        if !(names_it && self.fields().is_some_and(unnamed)) {
             self.keep(field, false, waker);
-            // A row nothing was written in is none.
-            if let Some(fields) = self.fields_mut() {
-                while fields.rows.last().is_some_and(fields::Row::empty) {
-                    fields.rows.pop();
-                }
+        }
+        // A row nothing was written in is none, but where the keys go on in it.
+        if let Some(fields) = self.fields_mut() {
+            while fields.rows.last().is_some_and(fields::Row::empty) && row != Some(fields.rows.len() - 1) {
+                fields.rows.pop();
             }
         }
     }

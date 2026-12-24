@@ -301,6 +301,39 @@ fn a_row_names_no_agent_that_was_not_given_the_server() {
     assert_eq!((says(true, false), says(false, true)), ("Claude Code".to_owned(), "Every agent".to_owned()));
 }
 
+/// Add Variable, and then its value before its name.
+#[test]
+fn a_new_variables_value_may_be_written_before_its_name() {
+    let (size, scale) = ((1200, 800), 1.);
+    let mut page = every_state();
+    page.inside = Some(Place::of(Section::Mcp, size, scale));
+    show(&mut page, server("search"));
+    let tab = |page: &mut McpPage, back: bool| {
+        let laid = page.lay_out(size, scale);
+        page.tab(&laid, back, &Waker::default());
+    };
+    let rows = |page: &McpPage| page.fields().unwrap().rows.len();
+    let (name, value) = (Spot::Field(Field::ValueName(1)), Spot::Field(Field::Value(1)));
+    page.add_value();
+    assert_eq!((page.focus.clone(), rows(&page)), (Some(name.clone()), 2));
+    tab(&mut page, false);
+    assert_eq!((page.focus.clone(), rows(&page)), (Some(value.clone()), 2), "the row stays while the keys are in it");
+    page.write("eu", false, &Waker::default());
+    // On the way to its name nobody asks for that, and else its field does.
+    tab(&mut page, true);
+    assert_eq!((page.focus.clone(), page.fields().unwrap().refused(Field::ValueName(1))), (Some(name), None));
+    tab(&mut page, false);
+    assert_eq!((page.focus.clone(), page.fields().unwrap().rows[1].value.text()), (Some(value), "eu"));
+    page.blur(&Waker::default());
+    assert_eq!(page.fields().unwrap().refused(Field::ValueName(1)), Some("A variable needs a name, as API_KEY."));
+    // One with nothing in it is none once the keys are out of it.
+    let mut page = every_state();
+    show(&mut page, server("search"));
+    page.add_value();
+    page.blur_to(Some(&Spot::AddValue), &Waker::default());
+    assert_eq!(rows(&page), 1);
+}
+
 /// The menu of a row has the words its page has on its buttons.
 #[test]
 fn a_rows_menu_says_what_the_buttons_of_its_page_say() {
