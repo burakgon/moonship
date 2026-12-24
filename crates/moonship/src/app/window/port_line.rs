@@ -270,7 +270,8 @@ impl Viewer {
     fn port_helps(&mut self, view: View) {
         let Some((failed, taken)) = self.port_taken() else { return };
         if let Holder::Terminal(id) = taken.holder {
-            return self.look_at(view, id);
+            let route = self.connection.clone();
+            return self.visit_terminal(view, &route, id);
         }
         // Asked once: the action starts again as the answer comes.
         if self.desk.port_line.asked.is_some() {

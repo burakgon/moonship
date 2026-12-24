@@ -216,6 +216,31 @@ fn a_port_a_terminal_of_the_workspace_has_is_shown_there() {
     assert_eq!(told(&host, "Retry").1, Some(made.port));
 }
 
+/// That Terminal can be of another workspace, and in the window that has it:
+/// the press brings that one forward, on its tab.
+#[test]
+fn a_port_a_terminal_in_another_window_has_is_shown_there() {
+    use super::own_window::{comes_forward, named, open, show};
+    let _turn = turn();
+    let host = Client::new();
+    let made = orbit(&host, &["Retry", "Status"]);
+    let holds = &made[1].shell;
+    host.ok(&["write", holds, &format!("python3 -I -u serve.py {}\r", made[0].port)]);
+    until(|| std::net::TcpStream::connect(("127.0.0.1", made[0].port)).is_ok());
+    let beside = shell_in(&host, Path::new(&told(&host, "Status").0));
+    let mut app = window(&host, "1400 900");
+    app.ask("windows on");
+    let own = open(&mut app, &named(&host, "Status"));
+    show(&host, &mut app, own, &beside);
+    to(&host, &mut app, &made[0]);
+    button(&mut app, " Dev idle");
+    app.ask("command 210");
+    let says = (format!("Port {} is in use in Terminal {holds}.", made[0].port), "Show".to_owned());
+    until(|| line(&mut app).as_ref() == Some(&says));
+    app.click("port-button helps");
+    comes_forward(&mut app, own, holds);
+}
+
 /// The tick under the variables takes the ports from a project's
 /// workspaces, and gives each the same again.
 #[test]

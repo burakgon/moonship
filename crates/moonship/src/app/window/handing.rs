@@ -108,7 +108,13 @@ impl Viewer {
         }
     }
 
+    /// Gives words to a running Agent. That of another workspace in the
+    /// folder can be in another window: it has them there.
     pub(super) fn hand(&mut self, view: View, id: u32, words: Words) {
+        let computer = self.connection.name().to_owned();
+        if let Some(there) = self.window_with(&computer, id) {
+            return self.lead(view, there, &computer, move |there, view| there.hand(view, id, words));
+        }
         let Some(facts) = self.bar.as_ref().and_then(|bar| bar.terminal_facts(id)) else { return };
         let blocked = facts.attention_status() == "blocked";
         self.set_aside();

@@ -53,10 +53,24 @@ impl Viewer {
             let places = given.files.into_iter().map(|message| message.place).collect();
             self.sent_notes = Some(Sent { places, diff: given.diff, count, since: Cell::new(None), waker: view.waker() });
         }
+        self.notes_marked(view);
+    }
+
+    /// Notes were marked sent, or wait again: every window that shows them
+    /// says so, also the one they were written in.
+    fn notes_marked(&mut self, view: View) {
         if let Some(f) = self.files.as_deref_mut() {
             f.notes_changed();
         }
         view.request_frame();
+        windows::tell_others(view, || {
+            windows::Word::Do(Box::new(|other, view| {
+                if let Some(f) = other.files.as_deref_mut() {
+                    f.notes_changed();
+                }
+                view.request_frame();
+            }))
+        });
     }
 
     /// The card and its Undo, while it is said.
@@ -118,13 +132,10 @@ impl Viewer {
             for place in &sent.places {
                 crate::app::line_notes::bring_back(place);
             }
-            if let Some(f) = self.files.as_deref_mut() {
-                f.notes_changed();
-            }
             for origin in &sent.diff {
                 self.words_taken_back(origin);
             }
-            view.request_frame();
+            self.notes_marked(view);
         }
         // Only its Undo is its own: a press elsewhere on it goes to what is
         // under it, as the first line of a diff (0.31).

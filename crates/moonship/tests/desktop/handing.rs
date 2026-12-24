@@ -543,12 +543,9 @@ fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }
 
-#[test]
-fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_and_reach_it() {
-    let host = Client::new();
-    project(&host);
-    // A second workspace in the project's folder, with a Codex typed in
-    // its shell.
+/// A second workspace in the project's folder, with a Codex typed in its
+/// shell, Terminal 2.
+fn second_look(host: &Client) {
     let list = host.ok(&["projects", "list"]);
     let orbit = list.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
     let shared = host.ok(&["projects", "share", &orbit, "Second look"]);
@@ -556,6 +553,13 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     let program = host.0.join(".local/bin/codex");
     host.ok(&["write", "2", &format!("'{}' 'Typed Codex' idle\r", program.display())]);
     until(|| host.ok(&["status"]).lines().any(|line| line.starts_with("2\t")));
+}
+
+#[test]
+fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_and_reach_it() {
+    let host = Client::new();
+    project(&host);
+    second_look(&host);
     let mut app = window(&host, "quiet");
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
@@ -565,6 +569,43 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     app.choose("Codex · Typed Codex");
     takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
+}
+
+/// Either workspace can have a window of its own. The one with the agent comes
+/// forward with the notes in its prompt, and what is said of them, with Undo;
+/// the one they were written in hears of both.
+#[test]
+fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
+    use super::own_window::{comes_forward, listed, named, open, quiet, within, woken};
+    for agent_apart in [true, false] {
+        let host = Client::new();
+        project(&host);
+        second_look(&host);
+        let mut app = window(&host, "quiet");
+        app.ask("windows on");
+        let holds = if agent_apart { named(&host, "Second look") } else { format!("workspace {}", listed(&host, "Orbit", "id")) };
+        let own = open(&mut app, &holds);
+        let (written, agent) = if agent_apart { (1, own) } else { (own, 1) };
+        within(&mut app, written, |app| {
+            app.show_files("file notes.txt");
+            app.click("explorer-file notes.txt");
+            see(app, "file-line 2 ");
+            file_note(app, 2, "Why second?");
+            assert_eq!(app.menu_from("file notesmore"), ["Codex · Typed Codex", "New Terminal with Codex", "Copy Notes as Text"]);
+            app.choose("Codex · Typed Codex");
+        });
+        comes_forward(&mut app, agent, "2");
+        within(&mut app, agent, |app| {
+            takes(app, &host, "2", &["notes.txt#2", "Why second?"]);
+            until(|| sent_card(app).as_deref() == Some("1 note added to the message"));
+        });
+        until(|| within(&mut app, written, file_notes) == ["2-2 sent Why second?"]);
+        let before = quiet(&mut app, written);
+        within(&mut app, agent, |app| app.click("button notes-sent-undo"));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(woken(&mut app, written) > before + 1);
+        assert_eq!(within(&mut app, written, file_notes), ["2-2 open Why second?"]);
+    }
 }
 
 /// One that Ctrl-Z stopped is there, and given no words: they would wait at

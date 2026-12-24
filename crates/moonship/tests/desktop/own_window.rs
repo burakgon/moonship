@@ -41,6 +41,13 @@ pub(super) fn listed(host: &Client, folder: &str, what: &str) -> String {
     told.split('"').nth(1).unwrap().to_owned()
 }
 
+/// A window of its own for the workspace of this name.
+pub(super) fn named(host: &Client, name: &str) -> String {
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":"#).find(|row| row.contains(&format!(r#","name":"{name}","#))).unwrap_or_else(|| panic!("no {name}: {list}"));
+    format!("workspace {}", row.split('"').nth(1).unwrap())
+}
+
 /// Does something in one of the windows, by its number, and has the main one
 /// at hand again.
 pub(super) fn within<T>(app: &mut App, window: u32, act: impl FnOnce(&mut App) -> T) -> T {
@@ -54,6 +61,12 @@ pub(super) fn within<T>(app: &mut App, window: u32, act: impl FnOnce(&mut App) -
 pub(super) fn windows(app: &mut App) -> Vec<String> {
     let told = app.ask("windows").replace("\\n", "\n");
     told.trim_start_matches("ok ").lines().filter_map(|line| line.split_once(" title ")).map(|(line, _)| line.to_owned()).collect()
+}
+
+/// Waits until a window has the keys, and shows this Terminal.
+#[track_caller]
+pub(super) fn comes_forward(app: &mut App, window: u32, shows: &str) {
+    until(|| windows(app).iter().any(|line| line.starts_with(&format!("window {window} ")) && line.contains(" keys ") && line.ends_with(&format!(" shows {shows}"))));
 }
 
 pub(super) fn numbers(app: &mut App) -> Vec<u32> {
@@ -152,13 +165,13 @@ fn ring_of(app: &mut App, host: &Client, agent: &str) -> (Vec<String>, Vec<Strin
 }
 
 /// How often a window woke so far: this question wakes it, too.
-fn woken(app: &mut App, window: u32) -> u64 {
+pub(super) fn woken(app: &mut App, window: u32) -> u64 {
     within(app, window, |app| app.ask("tended").trim().trim_start_matches("ok ").parse().unwrap())
 }
 
 /// The same once nothing but the question wakes it.
 #[track_caller]
-fn quiet(app: &mut App, window: u32) -> u64 {
+pub(super) fn quiet(app: &mut App, window: u32) -> u64 {
     let mut before = woken(app, window);
     until(|| {
         std::thread::sleep(std::time::Duration::from_millis(400));
