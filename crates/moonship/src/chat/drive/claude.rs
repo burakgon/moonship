@@ -1871,6 +1871,10 @@ impl Driver for Claude {
         super::process::leaving() || !self.gate.open() || self.after.is_some_and(|pid| crate::sys::process(pid).is_some() && self.after_since.is_none_or(|since| since.elapsed() < Duration::from_secs(10)))
     }
 
+    fn waits_for_person(&self) -> bool {
+        !self.gate.open()
+    }
+
     fn waiting(&mut self) {
         if let Some(card) = self.gate.ask() {
             self.events.push(Event::Set(card));

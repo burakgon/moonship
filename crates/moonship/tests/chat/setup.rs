@@ -91,6 +91,7 @@ fn a_chat_opened_again_after_its_setup_failed_keeps_its_words_and_the_choice() {
     if !first.iter().any(|l| l.contains("Setup ended with 3.")) {
         client.until(|l| l.contains("Setup ended with 3."));
     }
+    super::trust::rests(&ms);
     let pid = process(&program.join(" ")).expect("the chat's program");
     Command::new("kill").args(["-9", &pid]).status().unwrap();
     drop(client);

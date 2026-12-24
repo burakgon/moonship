@@ -302,6 +302,11 @@ impl Driver for Setup {
         !matches!(self.phase, Phase::Done) || !self.events.is_empty() || self.inner.blocked()
     }
 
+    /// Also whether one that failed is run again.
+    fn waits_for_person(&self) -> bool {
+        self.events.is_empty() && (matches!(self.phase, Phase::Failed) || self.inner.waits_for_person())
+    }
+
     fn waiting(&mut self) {
         self.inner.waiting();
     }
@@ -338,7 +343,7 @@ impl Driver for Setup {
         let ours = match self.phase {
             Phase::Starting => Some(Instant::now()),
             Phase::Running { .. } => Some(Instant::now() + Duration::from_millis(100)),
-            Phase::Waiting => Some(Instant::now() + Duration::from_millis(250)),
+            Phase::Waiting if !self.asked || !self.inner.waits_for_person() => Some(Instant::now() + Duration::from_millis(250)),
             _ => None,
         };
         match (ours, self.inner.wake()) {

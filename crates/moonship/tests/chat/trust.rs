@@ -25,6 +25,25 @@ fn starts(ms: &Moonship) -> usize {
     log(ms).lines().filter(|l| l.starts_with("argv ")).count()
 }
 
+/// Waits until the one chat of `ms` does nothing by itself: hours may pass
+/// before a person says what it waits for.
+pub(super) fn rests(ms: &Moonship) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let exe = format!("{} chat --", ms.dir.join("moonship").display());
+    let out = Command::new("ps").args(["-A", "-o", "pid=,command="]).output().unwrap();
+    let pid = String::from_utf8_lossy(&out.stdout).lines().find_map(|line| line.trim().split_once(' ').filter(|(_, command)| command.trim().starts_with(&exe)).map(|(pid, _)| pid.to_owned())).expect("the chat's program");
+    let woke = || std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap().lines().find_map(|line| line.strip_prefix("voluntary_ctxt_switches:")?.trim().parse::<u32>().ok()).unwrap();
+    let mut seen = Vec::new();
+    while seen.last().is_none_or(|times| *times > 5) {
+        assert!(seen.len() < 10, "it woke so often in each second: {seen:?}");
+        let before = woke();
+        std::thread::sleep(Duration::from_secs(1));
+        seen.push(woke() - before);
+    }
+}
+
 /// The card that asks, as its line has it: from `"id":"trust-…"` on.
 fn card(client: &mut Client, first: &[String]) -> String {
     let line = match first.iter().find(|l| l.contains(r#""title":"Do you trust this folder?""#)) {
@@ -56,6 +75,7 @@ fn a_folder_nobody_trusted_is_asked_about_and_claude_does_not_start() {
     };
     assert!(state.contains(r#""queue":["i1"]"#), "the first words wait: {state}");
     std::thread::sleep(Duration::from_millis(500));
+    rests(&ms);
     assert_eq!(starts(&ms), 0, "{}", log(&ms));
 }
 
@@ -98,6 +118,7 @@ fn the_no_fails_the_waiting_words_and_send_again_asks_once_more() {
     let said = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny"}}"#)).join("\n");
     assert!(said.contains("Claude Code was not started. Its folder is not trusted.") && said.contains(r#""state":"failed""#), "{said}");
     assert_eq!(starts(&ms), 0);
+    rests(&ms);
     // Send Again: asked once more, and nothing starts meanwhile.
     let mut lines = client.ask_lines(r#"{"do":"send","text":"first words","when":"now"}"#);
     if !lines.iter().any(|l| l.contains(r#""title":"Do you trust this folder?""#)) {

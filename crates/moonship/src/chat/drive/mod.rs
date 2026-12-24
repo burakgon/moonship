@@ -407,6 +407,12 @@ pub trait Driver {
     fn blocked(&self) -> bool {
         process::leaving()
     }
+    /// Whether nothing but a word of the person ends that it is blocked, as
+    /// their yes to its folder: hours may pass, and nobody looks for it
+    /// meanwhile.
+    fn waits_for_person(&self) -> bool {
+        false
+    }
     /// A message waits for the agent, which may not start: it asks.
     fn waiting(&mut self) {}
     /// Whether messages wait there that something else holds, as a turn that

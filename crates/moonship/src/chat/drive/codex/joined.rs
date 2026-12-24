@@ -1982,6 +1982,10 @@ impl Driver for Joined {
         self.own_ref().is_some_and(|own| !own.gate.open())
     }
 
+    fn waits_for_person(&self) -> bool {
+        self.blocked()
+    }
+
     fn waiting(&mut self) {
         if let Some(card) = self.own_mut().and_then(|own| own.gate.ask()) {
             self.events.push(Event::Set(card));

@@ -435,6 +435,10 @@ impl Driver for Asleep {
         self.inner().is_none_or(|inner| !self.events.is_empty() || inner.blocked())
     }
 
+    fn waits_for_person(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.waits_for_person())
+    }
+
     fn waiting(&mut self) {
         if self.phase == Phase::Awake {
             return;

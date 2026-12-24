@@ -965,6 +965,10 @@ impl Driver for Acp {
         super::process::leaving() || !self.gate.open()
     }
 
+    fn waits_for_person(&self) -> bool {
+        !self.gate.open()
+    }
+
     fn waiting(&mut self) {
         if let Some(card) = self.gate.ask() {
             self.events.push(Event::Set(card));
