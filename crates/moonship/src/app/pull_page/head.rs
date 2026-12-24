@@ -487,6 +487,7 @@ impl PullPage {
             let label = match spot {
                 Spot::Untold if self.asking => "Asking…".to_owned(),
                 Spot::Untold => format!("Hand to {}", self.agent_title()),
+                _ if self.outside == 1 => "Read It".to_owned(),
                 _ => "Read Them".to_owned(),
             };
             let icon = if spot == Spot::Untold { Icon::Eye } else { Icon::Warn };

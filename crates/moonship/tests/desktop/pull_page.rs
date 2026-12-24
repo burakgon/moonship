@@ -1538,6 +1538,37 @@ fn comments_are(host: &Client, comments: &[(&str, &str, &str)]) {
     std::fs::write(host.0.join("more"), more).unwrap();
 }
 
+/// The button beside what somebody from outside the repository wrote speaks
+/// of as many comments as the line does.
+#[test]
+fn the_button_beside_one_comment_from_outside_says_it_and_not_them() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    let mut app = talked_about(&host, &[("IC_7", "alex", "Seen on an iPad.")]);
+    // The Core watches it, as one that was opened from here. Beside one's own
+    // comment there is one of somebody from outside, on a line.
+    let list = host.ok(&["projects", "list"]);
+    let id = list.split_once(r#""id":""#).and_then(|(_, rest)| rest.split_once('"')).unwrap().0.to_owned();
+    let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+    std::fs::write(&note, r#"{"version":1,"repo":"team/Orbit","branch":"topic","number":128,"title":"Draw less","url":"https://github.com/team/Orbit/pull/128","state":"open","checks":"failing","failed":[],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":true,"told":[],"event":1,"what":"","news":"","streak":0}"#).unwrap();
+    std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let anew = |app: &mut App| {
+        app.click("pr more");
+        app.ask("context-choose Refresh");
+    };
+    let button = |app: &mut App| app.scene().lines().find(|line| line.starts_with("pr outside-button ")).unwrap_or_default().to_owned();
+    anew(&mut app);
+    see(&mut app, " 1 comment comes from someone outside the repository\n");
+    assert!(button(&mut app).ends_with(" Read It"), "{}", app.scene());
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    let two = page.replace(r#""login":"alex"},"authorAssociation":"MEMBER""#, r#""login":"eve"},"authorAssociation":"NONE""#);
+    assert_ne!(page, two);
+    std::fs::write(host.0.join("page"), two).unwrap();
+    anew(&mut app);
+    see(&mut app, " 2 comments come from people outside the repository\n");
+    assert!(button(&mut app).ends_with(" Read Them"), "{}", app.scene());
+}
+
 /// One's own comment changed: once GitHub has its new words the field goes,
 /// and the comment stands there with them.
 #[test]
