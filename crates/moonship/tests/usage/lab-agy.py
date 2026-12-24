@@ -4,6 +4,7 @@ import json, os, sys, time, datetime
 a = sys.argv[1:]
 if "--version" in a:
     print("1.6.0"); sys.exit(0)
+if a[:1] == ["models"]: sys.exit(0)
 def iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 now = time.time()
 variant = ""

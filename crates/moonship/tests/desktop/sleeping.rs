@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 if [ -e "$HOME/heavy" ]; then
-    perl -e 'my $held = "x" x ($ARGV[0] << 20); open my $told, ">", $ARGV[1]; close $told; sleep 600' "$(cat "$HOME/heavy")" "$HOME/held-$$" &
+    perl -e 'my $held = "x" x ($ARGV[0] << 20); open my $told, ">", $ARGV[1]; close $told; sleep 1 while getppid() == $ARGV[2]' "$(cat "$HOME/heavy")" "$HOME/held-$$" $$ &
     until [ -e "$HOME/held-$$" ]; do sleep 0.05; done
 fi
 { read -r title; read -r said; read -r more; } < "$HOME/conversations/$id"
