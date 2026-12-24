@@ -73,6 +73,8 @@ struct Put {
     entry: J,
     /// Moonship's own entry of that name, as it stands there now.
     instead: Option<J>,
+    /// What stands in it may be a key: a header, or a part of the address.
+    keyed: bool,
 }
 
 /// What an entry hangs on beside its server.
@@ -462,7 +464,10 @@ impl Place {
         for server in wanted.iter().filter(|server| !theirs.iter().any(|theirs| theirs.is(server))) {
             let instead = there(&server.name);
             match around.entry(self.agent, server, instead) {
-                Ok(entry) if instead.is_none_or(|there| digest(there) != digest(&entry)) => plan.put.push(Put { name: server.name.clone(), entry, instead: instead.cloned() }),
+                Ok(entry) if instead.is_none_or(|there| digest(there) != digest(&entry)) => {
+                    let keyed = server.is_address() && (!server.values.is_empty() || server.keyed());
+                    plan.put.push(Put { name: server.name.clone(), entry, instead: instead.cloned(), keyed });
+                }
                 Ok(_) => {}
                 Err(cannot) => {
                     list.refused.push(Refused { agent: agent.into(), home: self.home.to_string_lossy().into_owned(), name: server.name.clone(), why: cannot.why, fixed: cannot.fixed, due: String::new() });
@@ -512,7 +517,7 @@ impl Place {
             text.push('\n');
         }
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.home).map_err(|_| "Moonship may not write to it")?;
-        let keyed = plan.put.iter().any(|put| put.entry.get("headers").is_some());
+        let keyed = plan.put.iter().any(|put| put.keyed);
         self.replace(before, &text, standing.filter(|_| !keyed).map_or(0o600, |standing| standing.mode))
     }
 
@@ -624,7 +629,7 @@ fn in_order(list: &mut List) {
 fn edits(plan: &Plan) -> J {
     let edit = |path: String, value: J| J::obj().with("keyPath", path).with("value", value).with("mergeStrategy", "replace");
     let mut edits = Vec::new();
-    for Put { name, entry, instead } in &plan.put {
+    for Put { name, entry, instead, .. } in &plan.put {
         let place = format!("mcp_servers.{name}");
         let Some(instead) = instead else {
             edits.push(edit(place, entry.clone()));
@@ -853,6 +858,29 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// A key may stand in an address as well: a file that others may read is
+    /// its owner's alone from then on.
+    #[test]
+    fn a_file_with_a_key_in_it_is_for_its_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let at = |url: &str| {
+            let mut server = address("linear", &[]);
+            server.runs = Runs::Address(url.into());
+            server
+        };
+        for (server, mode) in [(at("https://linear.example/mcp?api_key=word-one"), 0o600), (address("linear", &[("X-Team", "one")]), 0o600), (at("https://linear.example/mcp"), 0o644), (command("linear"), 0o644)] {
+            let (folder, path) = lab(std::slice::from_ref(&server));
+            let place = antigravity(&folder);
+            std::fs::create_dir_all(&place.home).unwrap();
+            std::fs::write(place.file(), "{}\n").unwrap();
+            std::fs::set_permissions(place.file(), std::fs::Permissions::from_mode(0o644)).unwrap();
+            settle(&path, std::slice::from_ref(&place), None, true);
+            assert_eq!(names(&place), "linear");
+            assert_eq!(std::fs::metadata(place.file()).unwrap().permissions().mode() & 0o777, mode, "{server:?}");
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
     /// What somebody saves between the look at it and the change is theirs.
     #[test]
     fn a_file_saved_at_that_very_moment_is_not_written_over() {
@@ -889,7 +917,7 @@ mod tests {
         // A change of it names its keys alone, and what Codex keeps there of
         // its person's answers stays.
         let instead = J::parse(r#"{"command":"x","args":["1"],"tools":{"look":{}}}"#);
-        let put = |entry: &str| edits(&Plan { put: vec![Put { name: "a-b".into(), entry: J::parse(entry).unwrap(), instead: instead.clone() }], ..Plan::default() }).text();
+        let put = |entry: &str| edits(&Plan { put: vec![Put { name: "a-b".into(), entry: J::parse(entry).unwrap(), instead: instead.clone(), keyed: false }], ..Plan::default() }).text();
         assert_eq!(put(r#"{"command":"x","args":["2"]}"#), r#"[{"keyPath":"mcp_servers.a-b.args","value":["2"],"mergeStrategy":"replace"}]"#);
         assert!(put(r#"{"url":"https://a.example"}"#).starts_with(r#"[{"keyPath":"mcp_servers.a-b.command","value":null,"mergeStrategy":"replace"},{"keyPath":"mcp_servers.a-b.args","value":null"#));
     }

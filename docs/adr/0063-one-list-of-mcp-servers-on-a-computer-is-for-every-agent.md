@@ -30,7 +30,7 @@ So a computer has one list, and each agent that Moonship starts there has the se
 
 - A `claude`, a `pi` or an `opencode` that a person types in a shell has its own servers alone. A `codex` and an `agy` have the list there too, also outside Moonship.
 - The file protects from other people on that computer, from lists of processes and from logs. It does not protect from an agent that may run commands: that one reads what its person can read.
-- An address stands in Codex's and Antigravity's files as it is, with a key that is in it.
+- An address stands in Codex's and Antigravity's files as it is, with a key that is in it. Moonship leaves such a file for its owner alone to read.
 - Where an organization names the servers of Claude Code itself, or forbids those given at a start, a Terminal is given none, Moonship's own neither: Claude Code would end at once.
 - An agent that speaks ACP and can take no conversation up again keeps the servers it began with.
 - A question to Antigravity starts the servers of its own list, and with them Moonship's entries: it has no word that turns them off for a run.
