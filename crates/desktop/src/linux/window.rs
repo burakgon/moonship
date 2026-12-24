@@ -644,6 +644,12 @@ impl View {
         }
     }
 
+    /// The tip of what the pointer is on in this window, held long enough to
+    /// be shown, unless a press put it away: Moonship draws it.
+    pub fn held_tip(&self) -> Option<String> {
+        super::tip::held()
+    }
+
     /// Puts the tip away until the pointer is on something else, as a
     /// press does: whether one showed.
     pub fn put_tip_away(self) -> bool {
@@ -969,12 +975,6 @@ extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, _: Ptr) {
     if let (true, Some(path)) = (saved, path) {
         emit(Event::Picture(path.display().to_string()));
     }
-}
-
-/// The tip of what the pointer is on, held long enough to be shown, unless
-/// a press put it away: Moonship draws it.
-pub fn held_tip() -> Option<String> {
-    super::tip::held()
 }
 
 pub fn set_pointer(pointer: Pointer) {

@@ -436,7 +436,7 @@ impl Viewer {
         if matches!(event, Event::Key(_) | Event::Command(_)) {
             self.floating.pressed = false;
         }
-        if matches!(event, Event::Wake) && desktop::window::held_tip() != *self.floating.tip.borrow() {
+        if matches!(event, Event::Wake) && view.held_tip() != *self.floating.tip.borrow() {
             view.request_frame();
         }
         if self.floating.menu.is_none() && self.toasts_input(view, event) {
@@ -542,7 +542,7 @@ impl Viewer {
     }
 
     /// Draws what floats over all else.
-    pub(super) fn draw_floating(&self, over: &mut Vec<Mark<'_>>) {
+    pub(super) fn draw_floating(&self, view: View, over: &mut Vec<Mark<'_>>) {
         let scale = self.glyphs.scale;
         if !self.floating.toasts.is_empty() {
             over.push(Mark::Clip(None));
@@ -556,7 +556,7 @@ impl Viewer {
             menu.draw(self.size, scale, &self.theme, over);
         }
         // The tip of what the pointer rests on, under it; none over a menu.
-        let tip = desktop::window::held_tip().filter(|_| self.floating.menu.is_none());
+        let tip = view.held_tip().filter(|_| self.floating.menu.is_none());
         if let Some(text) = &tip {
             over.push(Mark::Clip(None));
             let (name, key) = split_tip(text);

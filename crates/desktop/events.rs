@@ -133,8 +133,11 @@ pub enum Event {
     },
     /// A [`Waker`] woke the main thread.
     Wake,
-    /// The window is closing.
+    /// The window is asked to close, as by its button.
     Close,
+    /// The application is asked to quit from outside its windows and menus,
+    /// as by the Dock or as the user logs out.
+    Quit,
     /// A mouse button went down or came up, or the pointer moved.
     Mouse(Mouse),
     /// The pointer left the view, as off the window's edge.

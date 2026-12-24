@@ -300,12 +300,6 @@ methods! {
 }
 
 /// Shows the pointer as `pointer` until it is shown otherwise.
-/// The tip of what the pointer is on, held long enough to be shown, unless
-/// a press put it away: Moonship draws it.
-pub fn held_tip() -> Option<String> {
-    crate::tip::held()
-}
-
 pub fn set_pointer(pointer: Pointer) {
     let Some(class) = crate::objc::class(c"NSCursor") else { return };
     // SAFETY: NSCursor answers these class methods with a shared cursor,
@@ -1088,6 +1082,12 @@ impl View {
         if let Some(after) = crate::tip::hold(text) {
             self.waker().wake_after(after);
         }
+    }
+
+    /// The tip of what the pointer is on in this window, held long enough
+    /// to be shown, unless a press put it away.
+    pub fn held_tip(&self) -> Option<String> {
+        crate::tip::held()
     }
 
     /// Puts the tip away until the pointer is on something else, as a
@@ -1908,7 +1908,7 @@ extern "C" fn should_terminate(_: Id, _: Sel, _: Id) -> usize {
         Quit::Asking => CANCEL,
         Quit::Idle => {
             QUIT.set(Quit::Asking);
-            deliver(served.view as Id, Event::Close);
+            deliver(served.view as Id, Event::Quit);
             if QUIT.replace(Quit::Idle) == Quit::Approved { NOW } else { CANCEL }
         }
     }

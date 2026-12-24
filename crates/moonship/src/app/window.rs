@@ -1452,6 +1452,9 @@ struct Stats {
 
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
+        // A quit asked for outside the window asks about what is not saved
+        // as closing the window does.
+        let event = if matches!(event, Event::Quit) { Event::Close } else { event };
         if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
             view.request_frame();
         }
@@ -2490,7 +2493,7 @@ impl Viewer {
                 self.marked = (text, selected);
                 view.request_frame();
             }
-            Event::Close => self.quit(view),
+            Event::Close | Event::Quit => self.quit(view),
             // A click elsewhere keeps the name as it is written by then.
             Event::Mouse(mouse) if let Some(field) = self.name_field() => {
                 if mouse.kind == MouseKind::Moved {
@@ -4247,7 +4250,7 @@ impl Viewer {
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
-        self.draw_floating(&mut over);
+        self.draw_floating(view, &mut over);
         if let Some(bar) = &self.bar {
             bar.cover_frame(&over[framed..]);
         }
@@ -4899,7 +4902,7 @@ impl Viewer {
             ["text-cursor"] => reply_text(&view.text_cursor().map(|pixels| pixels.to_string()).join(" ")),
             // What is told of what the pointer rests on in the list and the
             // tabs, else the tip that shows.
-            ["tip"] => reply_text(&self.bar.as_ref().and_then(Bar::tip).or_else(|| desktop::window::held_tip().map(Into::into)).unwrap_or_default()),
+            ["tip"] => reply_text(&self.bar.as_ref().and_then(Bar::tip).or_else(|| view.held_tip().map(Into::into)).unwrap_or_default()),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",
