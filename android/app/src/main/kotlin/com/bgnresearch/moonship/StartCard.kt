@@ -281,7 +281,7 @@ private fun Says(page: NewWork, now: StartNow, half: StartHalf) {
             line(says.words, ink.warning)
         }
         is StartHalf.Says.Branch -> BranchSays(page, now, says.from, half.more)
-        is StartHalf.Says.Each -> EachSays(says.from, now.branch(page.draft.words), half.more)
+        is StartHalf.Says.Each -> EachSays(says, now.branch(page.draft.words), half.more)
     }
 }
 
@@ -319,25 +319,27 @@ private fun Branching(words: String, tint: Color, more: Boolean, lines: Int = MO
 /** What a new branch in several repositories says once it is chosen: its name, which has a line of its own here, and under it where it starts in them. With one line left both
  * share that, as with one repository. */
 @Composable
-private fun EachSays(starts: List<String>, name: String?, more: Boolean) {
+private fun EachSays(says: StartHalf.Says.Each, name: String?, more: Boolean) {
     val words = startWords()
-    if (name == null) return Ways(words.unnamedEach(starts), ink.muted, more = more)
-    val ways = words.besideEach(starts)
+    if (name == null) return Ways(words.unnamedEach(says.from), ink.muted, more = more)
+    val ways = words.besideEach(says.from)
     Fullest(ways.map<String, @Composable () -> Unit> { way -> {
         Column {
             Text(name, color = ink.text, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             Branching(way, ink.muted, more, Int.MAX_VALUE)
         }
-    } } + { NameAndBase(name, ways.last() to "", more) }, Modifier.clearAndSetSemantics { text = AnnotatedString("$name, ${ways.first()}") })
+    } } + { NameAndBase(name, says.base?.let(words::beside) ?: (ways.last() to ""), more, cut = says.base != null) },
+        Modifier.clearAndSetSemantics { text = AnnotatedString("$name, ${ways.first()}") })
 }
 
 /** As many lines as a sentence of the card has at most. */
 private const val MOST = 4
 
 /** A new branch's name and beside it, on the same line, what it starts from, each cut at its end. Where both do not fit it is what it starts from that gives way, down to
- * the length of “from main”; only then the name does, for its words are in the field. */
+ * the length of “from main”; only then the name does, for its words are in the field. One that is not to be [cut] stands there whole or not at all: “from 2 branches” says
+ * nothing in part. */
 @Composable
-internal fun NameAndBase(name: String, base: Pair<String, String>?, more: Boolean) {
+internal fun NameAndBase(name: String, base: Pair<String, String>?, more: Boolean, cut: Boolean = true) {
     // Where what is seen of each ends: one that is cut leaves some of its room.
     val seen = remember { IntArray(2) }
     val words: @Composable (String, Color, Int, Modifier) -> Unit = { says, color, at, modifier ->
@@ -351,16 +353,20 @@ internal fun NameAndBase(name: String, base: Pair<String, String>?, more: Boolea
         if (base != null) Text(base.second, Modifier.clearAndSetSemantics { testTag = "base-ending" }, color = ink.muted, style = Type.second, maxLines = 1, softWrap = false)
     }, { if (more) Glyph(G.ChevronDown, tint = ink.muted, size = 11.dp.grown()) })) { (names, bases, endings, arrows), constraints ->
         val gap = 4.dp.roundToPx()
-        val ending = endings.firstOrNull()?.measure(Constraints())
+        val own = names[0].maxIntrinsicWidth(Constraints.Infinity)
         val arrow = arrows.firstOrNull()?.measure(Constraints())
+        val sign = if (arrow == null) 0 else 3.dp.roundToPx() + arrow.width
+        val told = cut || !constraints.hasBoundedWidth || own + gap + (bases + endings).sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } + sign <= constraints.maxWidth
+        val start = bases.firstOrNull()?.takeIf { told }
+        val ending = endings.firstOrNull()?.takeIf { told }?.measure(Constraints())
         val behind = (ending?.width ?: 0) + if (ending != null && arrow != null) 3.dp.roundToPx() else 0
         val after = behind + (arrow?.width ?: 0)
-        val whole = (bases.firstOrNull()?.maxIntrinsicWidth(Constraints.Infinity) ?: 0) + after
-        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else names[0].maxIntrinsicWidth(Constraints.Infinity) + gap + whole
+        val whole = (start?.maxIntrinsicWidth(Constraints.Infinity) ?: 0) + after
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else own + gap + whole
         val kept = if (whole == 0) 0 else minOf(whole, (80.dp.toPx() * fontScale).roundToInt(), room * 3 / 5) + gap
         val called = names[0].measure(Constraints(maxWidth = (room - kept).coerceAtLeast(0)))
         val beside = minOf(called.width, seen[0]) + gap
-        val from = bases.firstOrNull()?.measure(Constraints(maxWidth = (room - beside - after).coerceAtLeast(0)))
+        val from = start?.measure(Constraints(maxWidth = (room - beside - after).coerceAtLeast(0)))
         val end = beside + if (from == null) 0 else minOf(from.width, seen[1])
         val high = listOfNotNull(called, from, ending, arrow).maxOf { it.height }
         layout(room, high) {

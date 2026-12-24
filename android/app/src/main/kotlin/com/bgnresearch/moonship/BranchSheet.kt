@@ -213,7 +213,8 @@ private fun RepositoryTick(one: StartSeveral.One, why: String?, from: String?, f
         layout(width, under + about.height + if (beside) 0 else from.height) {
             first.placeRelative(0, 0)
             about.placeRelative(words, under)
-            from.placeRelative(if (beside) width - from.width else words, if (beside) 0 else under + about.height)
+            // Beside a name written large the branch stands in the same middle.
+            from.placeRelative(if (beside) width - from.width else words, if (beside) (first.height - from.height) / 2 else under + about.height)
         }
     }
 }

@@ -89,7 +89,7 @@ class StartRepositoriesTest {
     @Test fun theBranchThatIsChosenHasItsNameAndWhatItStartsFromUnderIt() {
         val now = StartNow(there(), draft(), read())
         val each = listOf("main in web, develop in server", "main and develop, in 2 repositories", "2 branches, in 2 repositories", "2 branches")
-        assertEquals(StartHalf.Says.Each(each), branch(now))
+        assertEquals(StartHalf.Says.Each(each, base = null), branch(now))
         assertEquals("Named after your task, from main in web, develop in server", english.unnamedEach(each)[0])
         assertEquals("from main and develop, in 2 repositories", english.besideEach(each)[1])
         val theirs = (branch(now, turkish) as StartHalf.Says.Each).from

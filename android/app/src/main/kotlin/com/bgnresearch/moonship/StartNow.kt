@@ -236,7 +236,7 @@ internal class StartNow(
         val base = (place as? StartPlace.From)?.name ?: defaultBranch
         val starts = several?.let { say.starts(it.taking) }
         val branch = StartHalf(StartHalf.Kind.Branch, say.branch, when {
-            starts != null -> if (chosen) StartHalf.Says.Each(starts) else StartHalf.Says.Plain(say.branches(starts))
+            starts != null -> if (chosen) StartHalf.Says.Each(starts, several.taking.map { it.from }.distinct().singleOrNull()) else StartHalf.Says.Plain(say.branches(starts))
             chosen -> StartHalf.Says.Branch(base)
             else -> StartHalf.Says.Plain(say.branch(base))
         }, chosen, alone = !sharesFolder, more = chosen && (several != null || (branches?.bases?.size ?: 0) > 1))

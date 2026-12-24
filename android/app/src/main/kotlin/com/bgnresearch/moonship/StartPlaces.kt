@@ -69,8 +69,9 @@ internal data class StartHalf(val kind: Kind, val title: String, val says: Says,
         data class Busy(val words: String) : Says
         /** The branch chosen, by the name the words give it, and what it starts from; none while that is not known. */
         data class Branch(val from: String?) : Says
-        /** The same in several repositories: where it starts in them, in words from the fullest to the shortest. */
-        data class Each(val from: List<String>) : Says
+        /** The same in several repositories: where it starts in them, in words from the fullest to the shortest. That is a branch's name where all start from one [base], else
+         * how many there are. */
+        data class Each(val from: List<String>, val base: String?) : Says
     }
 }
 

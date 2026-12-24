@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
@@ -54,6 +55,20 @@ internal class StartPiecesTest {
         ui.runOnUiThread { base = "from main" to "" }
         ui.waitForIdle()
         assertTrue("a short base stands whole: ${wide(base.first)}", cut(name) && !cut(base.first) && wide(name) > 60.dp)
+    }
+
+    /** From how many branches it starts in several repositories is told whole or not at all: the name has the line then. */
+    @Test fun howManyBranchesItStartsFromIsNeverCut() {
+        val settings = Preferences(ui.activity)
+        var name by mutableStateOf("fix")
+        ui.setContent { MoonTheme(settings) { InWindow(360.dp, 200.dp, 1f) { Box(Modifier.width(150.dp)) { NameAndBase(name, "from 2 branches" to "", more = true, cut = false) } } } }
+        fun shown(words: String) = ui.onAllNodesWithText(words).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+        assertEquals(1, shown("from 2 branches").size)
+        val small = shown(name).single().boundsInRoot.width
+        ui.runOnUiThread { name = "ms/turn-the-pages-of-the-list" }
+        ui.waitForIdle()
+        assertEquals(0, shown("from 2 branches").size)
+        assertTrue("the name has the line", shown(name).single().boundsInRoot.width > small && with(ui.density) { shown(name).single().boundsInRoot.width.toDp() } > 120.dp)
     }
 
     /** The number of a branch's commit stands at the row's end only where the name beside it is whole. Else it stands under that, which has the width. */
