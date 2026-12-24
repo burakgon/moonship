@@ -6402,8 +6402,16 @@ final class Flows: XCTestCase {
         let whole = run("cargo test --workspace, 418 passed, 3 skipped · 2 m 28 s")
         XCTAssertTrue(whole.waitForExistence(timeout: 5), app.debugDescription)
         whole.tap()
-        XCTAssertTrue(said("test result: ok. 418 passed").waitForExistence(timeout: 5), app.debugDescription)
+        let last = said("test result: ok. 418 passed")
+        XCTAssertTrue(last.waitForExistence(timeout: 5), app.debugDescription)
         capture("What a run printed")
+        // However slow the finger, it takes the text along, and no further.
+        let end = last.frame.minY
+        let finger = presentedContent().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        finger.press(
+            forDuration: 0.05, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 70)), withVelocity: 35,
+            thenHoldForDuration: 0.1)
+        XCTAssertEqual(last.frame.minY - end, 65, accuracy: 25, app.debugDescription)
         let first = said("running 418 tests")
         for _ in 0..<30 where !(first.exists && first.isHittable) { presentedContent().swipeDown(velocity: .fast) }
         XCTAssertTrue(first.isHittable, app.debugDescription)

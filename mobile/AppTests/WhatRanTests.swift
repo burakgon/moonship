@@ -617,15 +617,46 @@ private final class WhatRanMarker {}
         try await talk.until { talk.shows("ran-others") }
     }
 
-    /// One longer than its page opens at its end, and one that comes to be
-    /// longer stands there once the rest has come over it.
-    @Test(arguments: [(30, 30), (3, 100)]) func anOutputStandsAtItsEnd(here: Int, all: Int) async throws {
-        func lines(_ count: Int) -> String {
-            (1...count).map { "\($0) " + String(repeating: "the queue holds what waits ", count: 4) }
-                .joined(separator: "\n") + "\nthe end of it\n"
+    /// What a run printed, of so many lines.
+    private func lines(_ count: Int) -> String {
+        (1...count).map { "\($0) " + String(repeating: "the queue holds what waits ", count: 3) }
+            .joined(separator: "\n") + "\nthe end of it\n"
+    }
+    /// How far what is in sight of it stands over its end.
+    private func short(_ page: UIScrollView) -> CGFloat {
+        page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
+    }
+    private func stands(atTheTop page: UIScrollView) -> Bool {
+        abs(page.contentOffset.y + page.adjustedContentInset.top) < 1
+    }
+    /// A tap on the status bar. A page takes itself for one that a person
+    /// moved from then on, as after a finger, but not where only its place is
+    /// set.
+    private func tapTheStatusBar(_ talk: ScriptedChat, over page: UIScrollView) async throws {
+        let tap = NSSelectorFromString("_scrollToTopIfPossible:")
+        typealias Tap = @convention(c) (UIScrollView, Selector, Bool) -> Void
+        unsafeBitCast(try #require(page.method(for: tap)), to: Tap.self)(page, tap, true)
+        try await talk.until { stands(atTheTop: page) && !page.isScrollAnimating }
+        try await Task.sleep(for: .milliseconds(400))
+    }
+
+    /// As a finger leaves it, so far over its end.
+    private func leave(_ page: UIScrollView, over end: CGFloat) async throws {
+        page.contentOffset.y += short(page) - end
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// The page of these words, at rest: the sheet has the whole height for it.
+    private func atRest(_ talk: ScriptedChat, over words: String) async throws -> UIScrollView {
+        try await talk.until {
+            talk.sheet?.selectedDetentIdentifier == .large && talk.scroll(over: words) != nil
         }
-        let talk = try await ScriptedChat()
-        defer { talk.end() }
+        try await Task.sleep(for: .milliseconds(400))
+        return try #require(talk.scroll(over: words))
+    }
+    /// The page of an output with so many lines on the phone, of so many on the
+    /// computer: the rest is asked for and not here yet.
+    private func output(_ talk: ScriptedChat, here: Int, all: Int) async throws -> UIScrollView {
         var said = items(stale)
         said[2]["out"] = lines(all)
         said[2]["cut"] = nil
@@ -637,15 +668,81 @@ private final class WhatRanMarker {}
         try await talk.appear()
         try await talk.press("chat-ran")
         try await talk.press("ran-run")
-        if here < all {
-            try await talk.until { talk.reads("the end of it") && !talk.asked("item").isEmpty }
-            talk.reply(to: "item")
+        let page = try await atRest(talk, over: "the end of it")
+        #expect(talk.asked("item").count == (here < all ? 1 : 0) && short(page) < 1)
+        return page
+    }
+
+    /// One longer than its page opens at its end, and one that comes to be
+    /// longer stands there once the rest has come over it, also as the page
+    /// becomes lower and higher, on a phone on its side and back. From there
+    /// it can be left: part after part is laid out on the way up, and none of
+    /// them takes anyone back.
+    @Test(arguments: [(30, 30), (250, 250), (3, 250)]) func anOutputStandsAtItsEnd(here: Int, all: Int) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let page = try await output(talk, here: here, all: all)
+        if here < all { talk.reply(to: "item") }
+        try await talk.until { page.contentSize.height > page.bounds.height && abs(short(page)) < 1 }
+        let window = try #require(page.window)
+        let height = page.bounds.height
+        for by in [-160, 160] as [CGFloat] {
+            window.frame.size.height += by
+            try await talk.until { (page.bounds.height < height) == (by < 0) && abs(short(page)) < 1 }
         }
-        try await talk.until {
-            guard let page = talk.scroll(over: "the end of it") else { return false }
-            let room = page.bounds.height - page.adjustedContentInset.bottom
-            return page.contentSize.height > room && abs(page.contentOffset.y + room - page.contentSize.height) < 1
+        try await tapTheStatusBar(talk, over: page)
+        #expect(stands(atTheTop: page))
+    }
+
+    /// The rest comes over what is read: whoever went up before it was there
+    /// reads on where they were.
+    @Test func theRestComesOverWhatIsRead() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let page = try await output(talk, here: 60, all: 250)
+        let height = page.contentSize.height
+        try await tapTheStatusBar(talk, over: page)
+        try await leave(page, over: 200)
+        talk.reply(to: "item")
+        try await talk.until { page.contentSize.height > 2 * height }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(abs(short(page) - 200) < 1)
+    }
+
+    /// One that goes on is followed at its end, also from where it still had
+    /// room on its page. Whoever went up stays there, be it by a line, and is
+    /// taken along again once they came back.
+    @Test func oneThatGoesOnIsFollowedAtItsEndAlone() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        var said = items(stale)
+        said[2]["state"] = "doing"
+        func prints(_ count: Int) {
+            said[2]["out"] = lines(count)
+            talk.begin(with: said)
         }
+        prints(5)
+        try await talk.appear()
+        try await talk.press("chat-ran")
+        try await talk.press("ran-run")
+        let page = try await atRest(talk, over: "5 the queue")
+        #expect(short(page) < 0)
+        for count in [90, 100] {
+            prints(count)
+            try await talk.until { talk.scroll(over: "\(count) the queue") === page && abs(short(page)) < 1 }
+        }
+        try await tapTheStatusBar(talk, over: page)
+        prints(110)
+        try await talk.until { talk.scroll(over: "110 the queue") === page }
+        #expect(stands(atTheTop: page))
+        try await leave(page, over: 24)
+        let place = page.contentOffset.y
+        prints(120)
+        try await talk.until { talk.scroll(over: "120 the queue") === page && short(page) > 25 }
+        #expect(abs(page.contentOffset.y - place) < 1)
+        try await leave(page, over: 0)
+        prints(130)
+        try await talk.until { talk.scroll(over: "130 the queue") === page && abs(short(page)) < 1 }
     }
 
     /// With a run open the sheet has the whole height and no other, also where

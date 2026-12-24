@@ -432,10 +432,11 @@ import Testing
         window?.rootViewController?.presentedViewController?.sheetPresentationController
     }
 
-    /// What these words scroll in.
+    /// What these words scroll in, on that sheet where there is one: the
+    /// conversation under it may say them, too.
     func scroll(over words: String) -> UIScrollView? {
         Self.heard
-        return Self.element(in: sight) {
+        return Self.element(in: sheet?.presentedView ?? sight) {
             $0 is UIScrollView && Self.element(in: $0) { $0.accessibilityLabel?.contains(words) == true } != nil
         } as? UIScrollView
     }

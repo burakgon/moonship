@@ -189,11 +189,11 @@ struct ChatRanOutput: View {
     /// As it was told when it was pressed.
     let opened: ChatRan.Run
     @State private var whole: ChatItem?
+    /// Its output.
+    @State private var all = [Part]()
     @State private var failed = false
     /// How often a person asked for the rest again.
     @State private var again = 0
-    @State private var parts = [Part]()
-    @State private var place = ScrollPosition(edge: .bottom)
     @Environment(\.displayScale) private var scale
 
     /// As its turn tells it now: one that went on may have ended since.
@@ -211,9 +211,13 @@ struct ChatRanOutput: View {
         let run = run
         let step = step
         let command = step?.copied ?? run.what
-        let out = step?["out"]?.string ?? ""
+        // What the phone holds is little, and all of it is laid out: so this
+        // opens at its end, where it is told how it ended. The rest may be as
+        // long as a file: each part is laid out as it comes into sight.
+        let here = Self.parts(held?["out"]?.string ?? "")
+        let parts = step?.state == "doing" || whole == nil ? here : all
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
                     Text(verbatim: command).chatFont(size: ChatType.small, design: .monospaced)
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
@@ -228,34 +232,29 @@ struct ChatRanOutput: View {
                         .accessibilityIdentifier("ran-more-of-it")
                 }
                 Rectangle().fill(Plane.line).frame(height: 1 / max(1, scale)).padding(.vertical, 12)
-                over(out.allSatisfy(\.isNewline), step)
-                ForEach(parts) { part in
-                    Text(verbatim: part.text).chatFont(size: ChatType.output, design: .monospaced)
-                        .foregroundStyle(Ink.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                }
+                over(parts.isEmpty, step)
+                LazyVStack(spacing: 0) { ForEach(parts.dropLast(here.count), content: printed) }
+                VStack(spacing: 0) { ForEach(parts.suffix(here.count), content: printed) }
+                    .padding(.bottom, Measure.margin)
+                    .background { KeepsLines(over: whole != nil) }
             }
-            .padding(.horizontal, Measure.margin).padding(.bottom, Measure.margin)
+            .padding(.horizontal, Measure.margin)
         }
-        // How it ended is told at the end: there it stands until a hand moves
-        // it. A lazy stack finds out only as it is shown how tall it is, and
-        // does not go on to its end then.
-        .scrollPosition($place)
-        .onScrollGeometryChange(for: CGFloat.self) {
-            $0.contentSize.height - $0.containerSize.height
-        } action: { _, _ in
-            if !place.isPositionedByUser { place.scrollTo(edge: .bottom) }
-        }
-        // What comes later comes over what is read.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .defaultScrollAnchor(.top, for: .alignment)
         .navigationTitle(Text(verbatim: run.what)).navigationBarTitleDisplayMode(.inline)
         .barSubtitle(run.ended, sheet: true)
-        .onChange(of: out, initial: true) { parts = Self.parts(out) }
         // Over the connection that is there, or once there is one again.
         .task(id: misses ? again : nil) {
             while misses, !Task.isCancelled, await !fetch() { try? await Task.sleep(for: .seconds(1)) }
         }
+    }
+
+    private func printed(_ part: Part) -> some View {
+        Text(verbatim: part.text).chatFont(size: ChatType.output, design: .monospaced)
+            .foregroundStyle(Ink.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
     }
 
     /// What stands before the output, where it is not here whole.
@@ -282,6 +281,7 @@ struct ChatRanOutput: View {
         do {
             let reply = try await feed.session.request(["do": "item", "id": opened.step], again: false)
             whole = reply["item"].flatMap { ChatItem($0) }
+            all = Self.parts(whole?["out"]?.string ?? "")
             failed = whole == nil
             return true
         } catch {
@@ -290,8 +290,8 @@ struct ChatRanOutput: View {
         }
     }
 
-    /// Some lines of an output, by their place from its end: what is here
-    /// keeps its place as the rest comes over it.
+    /// Some lines of an output, by their place from its end, which stays the
+    /// same as the rest comes over them.
     struct Part: Identifiable, Equatable {
         let id: Int
         let text: String
@@ -327,5 +327,45 @@ struct ChatRanOutput: View {
         }
         close()
         return parts.reversed()
+    }
+}
+
+/// Behind the last lines of an output: where its end is in sight it stays
+/// there as the page becomes longer, and once the rest has come over these
+/// lines they stay where they are read. Whoever is further up is left there.
+/// The scroll view itself is asked, which knows each change of its height: a
+/// lazy stack guesses it again and again, and SwiftUI tells only some of that.
+private struct KeepsLines: UIViewRepresentable {
+    /// What changes now is over these lines, and no more comes after them.
+    let over: Bool
+    func makeUIView(context: Context) -> Keeper { Keeper() }
+    func updateUIView(_ view: Keeper, context: Context) { view.over = over }
+
+    final class Keeper: UIView {
+        var over = false
+        private var heights: NSKeyValueObservation?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            isUserInteractionEnabled = false
+            var above = superview
+            while let view = above, !(view is UIScrollView) { above = view.superview }
+            heights = (above as? UIScrollView)?.observe(\.contentSize, options: [.old, .new]) {
+                [weak self] page, change in
+                guard let before = change.oldValue?.height, let now = change.newValue?.height, before != now
+                else { return }
+                MainActor.assumeIsolated { self?.keep(page, from: before, to: now) }
+            }
+        }
+
+        private func keep(_ page: UIScrollView, from before: CGFloat, to now: CGFloat) {
+            let insets = page.adjustedContentInset
+            let room = page.bounds.height - insets.bottom
+            let top = page.contentOffset.y + insets.top
+            // How much of it is under what is in sight.
+            let under = max(0, before - page.contentOffset.y - room)
+            guard under < 1 || over && before - top <= bounds.height else { return }
+            page.contentOffset.y = max(-insets.top, now - room - under)
+        }
     }
 }
