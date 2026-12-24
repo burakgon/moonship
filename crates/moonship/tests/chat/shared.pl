@@ -531,11 +531,13 @@ sub hear {
     }
     $not->(-32601, "unknown method $method") if defined $id;
 }
+# In the test's home, with which it goes also where this one is killed.
+sub short { "$ENV{HOME}/.stand-in-$$" }
 sub opens {
     my $path = $socket;
     mkdir $_ for $home, "$home/app-server-control";
     # Codex keeps the socket where its path is short, and a link to it here.
-    my $short = "/tmp/codex-stand-in-$$";
+    my $short = short();
     unlink $short, $path;
     if (open my $others, '<', "$ENV{HOME}/codex-server") {
         # Whoever joins is told the process that listens: one that has them, for as long as this one runs.
@@ -553,8 +555,8 @@ sub opens {
     }
     symlink $short, $path or die "no link: $!";
 }
-sub away { close $_->{sock} for @clients; @clients = (); if ($listener) { close $listener; $listener = undef } unlink "/tmp/codex-stand-in-$$"; shown('the server is away') }
-END { unlink "/tmp/codex-stand-in-$$" if $listener }
+sub away { close $_->{sock} for @clients; @clients = (); if ($listener) { close $listener; $listener = undef } unlink short(); shown('the server is away') }
+END { unlink short() if $listener }
 
 # The server alone. What it has said is on the disk, so that it is there when it is started again; a turn it
 # did not end then was interrupted, as Codex's is. It ends with the test's home.

@@ -1043,13 +1043,29 @@ pub fn fits(notes: &[Note]) -> Result<(), &'static str> {
 mod tests {
     use super::*;
 
-    /// A folder of its own for what is kept, for this test's thread.
-    fn own(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("ms-line-notes-{name}-{}", std::process::id()));
+    /// A folder of its own for what is kept, for this test's thread. It goes
+    /// as the test ends, with the lock beside it.
+    struct Own(PathBuf);
+
+    fn own(name: &str) -> Own {
+        let folder = std::env::temp_dir().join(format!("ms-line-notes-{name}-{}/kept", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
-        folder
+        Own(folder)
+    }
+
+    impl std::ops::Deref for Own {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
     }
 
     /// Lets go of the books under `at`, also after another test fell with
@@ -1166,7 +1182,6 @@ mod tests {
         let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!("not read") };
         assert_eq!((notes[0].id, &notes[0], drafts.len()), (note.id, &note, 1));
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1201,7 +1216,6 @@ mod tests {
         bring_in(&place, &old_diff, Old::Diff);
         assert_eq!(std::fs::read(&old_diff).unwrap(), b"not notes");
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1230,7 +1244,6 @@ mod tests {
             assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
         }
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1255,7 +1268,6 @@ mod tests {
         // Each process knows a note by the same id.
         assert_eq!(notes[0].id, first);
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1297,8 +1309,6 @@ mod tests {
         let Kept::Notes { notes, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Typed while it was held"]);
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
-        let _ = std::fs::remove_file(&lock);
     }
 
     #[test]
@@ -1353,8 +1363,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
         assert_eq!((after.notes[0].body.as_str(), after.notes[0].sent), ("later edit still unsent", 0));
         forget(&place);
-        let _ = std::fs::remove_file(folder.with_extension("lock"));
-        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
@@ -1407,7 +1415,6 @@ mod tests {
         for text in ["first edit", "second edit"] { assert!(drafts.iter().any(|d| d.body == text)); }
         assert_ne!(drafts[0].id, drafts[1].id);
         forget(&place);
-        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
@@ -1441,7 +1448,6 @@ mod tests {
         assert_eq!(drafts.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["last edit"]);
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1465,6 +1471,5 @@ mod tests {
         assert_eq!(bring_back(&place), 1);
         assert_eq!(open(&place), ["One", "Two, changed", "Three"]);
         forget(&folder);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -84,6 +84,16 @@ pub(crate) struct Read<Agent = There> {
     keys: u32,
     /// What was answered at once, by its key.
     said: HashMap<String, J>,
+    /// The folder that is this one's alone, and goes with it.
+    _own: Option<Own>,
+}
+
+struct Own(PathBuf);
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Three turns, the second typed in the Terminal: such a message has no key.
@@ -107,7 +117,7 @@ fn read(session: &str, folder: &str, said: &[&str]) -> Read {
     let head = J::obj().with("agent", "codex").with("name", "Codex").with("folder", folder).with("session", session);
     let there = There(Rc::new(RefCell::new(Program { session: session.to_owned(), ..Program::default() })));
     there.0.borrow_mut().events.extend(said.iter().map(|item| Event::Set(J::parse(item).unwrap())));
-    begun(head, there, &dir.join("7.sock"))
+    Read { _own: Some(Own(dir.clone())), ..begun(head, there, &dir.join("7.sock")) }
 }
 
 /// The program of a conversation of `head` with the agent `there`, whose
@@ -122,7 +132,7 @@ pub(crate) fn begun<Agent: Driver + Clone + 'static>(head: J, there: Agent, path
     host.settle();
     host.look_there();
     host.settle();
-    Read { host, there, keys: 0, said: HashMap::new() }
+    Read { host, there, keys: 0, said: HashMap::new(), _own: None }
 }
 
 impl<Agent> Read<Agent> {
