@@ -78,6 +78,14 @@ pub(super) fn corner_says(app: &mut App, words: &str) {
     }
 }
 
+/// Deletes a workspace on another screen, which looked at what goes first.
+fn delete_elsewhere(host: &Client, name: &str) {
+    let (id, _) = workspace(host, name);
+    let plan = host.ok(&["projects", "delete", &id]);
+    let key = plan.split_once(r#""key":""#).unwrap().1.split('"').next().unwrap().to_owned();
+    host.ok(&["projects", "delete", &id, &key]);
+}
+
 /// Whether a window has the file open with changes that are not saved.
 pub(super) fn unsaved(app: &mut App) -> bool {
     app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true"))
@@ -517,15 +525,9 @@ fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
     let notes = app.row("local.Atlas").unwrap().terminal;
-    let deletes = |name: &str| {
-        let (id, _) = workspace(&host, name);
-        let plan = host.ok(&["projects", "delete", &id]);
-        let key = plan.split_once(r#""key":""#).unwrap().1.split('"').next().unwrap().to_owned();
-        host.ok(&["projects", "delete", &id, &key]);
-    };
     let (draw, _) = workspace(&host, "Draw");
     open(&mut app, &format!("workspace {draw}"));
-    deletes("Draw");
+    delete_elsewhere(&host, "Draw");
     until(|| numbers(&mut app) == [1]);
     corner_says(&mut app, "“Draw” is gone. Its window closed.");
 
@@ -540,7 +542,7 @@ fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
     open(&mut app, &format!("workspace {search}"));
     until(|| kept(&host).lines().count() == 3);
     ends(app, 1, QUIT);
-    deletes("Search");
+    delete_elsewhere(&host, "Search");
     let mut app = starts(&host);
     corner_says(&mut app, "“Search” is gone. Its window closed.");
     let [_, own] = numbers(&mut app)[..] else { panic!("{:?}", windows(&mut app)) };
@@ -555,6 +557,72 @@ fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
     until(|| numbers(&mut app) == [1]);
     assert!(!windows(&mut app)[0].contains(" away "), "{:?}", windows(&mut app));
     corner_says(&mut app, "“Orbit” is gone. Its window closed.");
+}
+
+/// With the main window closed, one that is in sight says it, and the main
+/// one stays closed.
+#[test]
+fn what_is_gone_is_said_in_a_window_that_is_in_sight() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    let atlas = open(&mut app, &project(&host, "Atlas"));
+    let (draw, _) = workspace(&host, "Draw");
+    let own = open(&mut app, &format!("workspace {draw}"));
+    keys_to(&mut app, Some(1));
+    app.ask(CLOSE);
+    until(|| windows(&mut app)[0].contains(" away "));
+    keys_to(&mut app, Some(own));
+    delete_elsewhere(&host, "Draw");
+    until(|| numbers(&mut app) == [1, atlas]);
+    within(&mut app, atlas, |app| corner_says(app, "“Draw” is gone. Its window closed."));
+    assert!(windows(&mut app)[0].contains(" away "), "{:?}", windows(&mut app));
+}
+
+/// Where that one closes next, the main one is there again and has said both.
+#[test]
+fn what_is_gone_is_said_once_more_where_the_window_that_said_it_closes() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    for name in ["Draw", "Search"] {
+        let (id, _) = workspace(&host, name);
+        open(&mut app, &format!("workspace {id}"));
+    }
+    keys_to(&mut app, Some(1));
+    app.ask(CLOSE);
+    until(|| windows(&mut app)[0].contains(" away "));
+    delete_elsewhere(&host, "Draw");
+    until(|| numbers(&mut app).len() == 2);
+    delete_elsewhere(&host, "Search");
+    until(|| numbers(&mut app) == [1]);
+    until(|| ["Draw", "Search"].iter().all(|name| toasts(&mut app).contains(&format!("“{name}” is gone. Its window closed."))));
+    assert!(!windows(&mut app)[0].contains(" away "), "{:?}", windows(&mut app));
+}
+
+/// So it is with the windows onto a computer that is removed, and none that
+/// closes with it says it of another. With none left the main one is there
+/// again.
+#[test]
+fn the_windows_of_a_removed_computer_leave_one_in_sight_that_says_so() {
+    for stays in [true, false] {
+        let pair = Pair::new();
+        let mut app = both(&pair);
+        let left = if stays { vec![1, open(&mut app, &project(&pair.here, "Orbit"))] } else { vec![1] };
+        app.back_to("studio.Orbit");
+        see(&mut app, "active-computer studio ");
+        open(&mut app, &project(&pair.there, "Orbit"));
+        let last = open(&mut app, &project(&pair.there, "Atlas"));
+        keys_to(&mut app, Some(1));
+        app.ask(CLOSE);
+        until(|| windows(&mut app)[0].contains(" away "));
+        keys_to(&mut app, Some(last));
+        pair.run(&["bridge", "disconnect", "studio"]);
+        pair.here.ok(&["bridge", "remove", "studio"]);
+        until(|| numbers(&mut app) == left);
+        within(&mut app, left[left.len() - 1], |app| {
+            until(|| ["Orbit", "Atlas"].iter().all(|name| toasts(app).contains(&format!("“{name}” is gone. Its window closed."))));
+        });
+        assert_eq!(windows(&mut app)[0].contains(" away "), stays, "{:?}", windows(&mut app));
+    }
 }
 
 /// What is done, snoozed or archived is still there, and so is its window.

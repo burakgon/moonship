@@ -136,12 +136,19 @@ impl Viewer {
         true
     }
 
-    /// Says in the main window that what one of its own was for is gone.
-    /// With none left in sight that one is there again.
+    /// Says in the main window that what one of its own was for is gone, and
+    /// while that is closed in the one a person has before them as well: that
+    /// may be the next to close. With none left in sight the main one is there
+    /// again.
     pub(super) fn say_gone(&mut self, view: View, name: Option<String>) {
         let name = name.filter(|name| !name.is_empty()).map_or_else(|| "A workspace".to_owned(), |name| format!("“{}”", upkeep::short(&name)));
-        self.toast(view, None, format!("{name} is gone. Its window closed."), None);
+        let words = format!("{name} is gone. Its window closed.");
         windows::show_main(self.control);
+        if let Some(there) = windows::in_sight().filter(|_| windows::main_away()) {
+            let words = words.clone();
+            let _ = windows::tell(there, Word::Do(Box::new(move |there, view| there.toast(view, None, words, None))));
+        }
+        self.toast(view, None, words, None);
     }
 }
 

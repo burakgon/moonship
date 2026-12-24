@@ -51,13 +51,17 @@ impl Viewer {
             }
         }
         let removed: Vec<String> = self.among.saved.extract_if(|computer| self.fleet.connected(computer).is_none()).collect();
-        for (own, computer, name) in windows::onto_computers().into_iter().filter(|(_, computer, _)| removed.contains(computer)) {
-            match own {
-                Some(own) => {
-                    let _ = windows::tell(own, Word::Close { asked: false });
-                }
-                None => windows::return_no_more(&computer),
+        let gone: Vec<_> = windows::onto_computers().into_iter().filter(|(_, computer, _)| removed.contains(computer)).collect();
+        // All are closed before it is said of the first: none of them is to
+        // be the one that says it.
+        for (own, computer, _) in &gone {
+            match *own {
+                Some(own) if windows::tell(own, Word::Close { asked: false }).is_ok() => own.hear(),
+                Some(_) => {}
+                None => windows::return_no_more(computer),
             }
+        }
+        for (.., name) in gone {
             self.say_gone(view, Some(name));
         }
     }
