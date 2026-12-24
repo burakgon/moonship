@@ -838,6 +838,43 @@ fn a_home_set_by_hand_comes_back_and_a_shell_follows_only_where_it_was_typed_in_
     assert_eq!(ms.exit_code(&own.id), Some(0));
 }
 
+/// The person's MCP servers are given to it as the list is when it wakes, and
+/// Moonship's tools as it was opened with them. The file that had both went
+/// with the computer's restart.
+#[test]
+fn it_wakes_with_the_mcp_servers_of_now_and_the_tools_it_was_opened_with() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = person();
+    let list = |name: &str| {
+        let file = ms.dir.join("config/mcp-servers");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!(r#"{{"mcp":1,"servers":[{{"name":"{name}","command":["npx","{name}"],"revision":1}}]}}"#)).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    // What its start `at` found in that file, and its other words.
+    let given = |at: usize| {
+        let words = starts(&ms)[at].clone();
+        let (file, words) = words.strip_prefix("--mcp-config=").and_then(|words| words.split_once(' ')).unwrap_or_else(|| panic!("{words}"));
+        let servers = std::fs::read_to_string(file).unwrap();
+        (["memory", "tickets", "moonship_tab"].map(|name| servers.contains(&format!("\"{name}\":"))), words.to_owned())
+    };
+    let exe = ms.dir.join("moonship").display().to_string();
+    list("memory");
+    let mut claude = Claude::typed(&ms, &format!("'{exe}' agent claude --browser -- --chrome"));
+    assert_eq!(given(0).0, [true, false, true]);
+    claude.falls_asleep();
+    list("tickets");
+    ms.reboot();
+    ms.open(&["cat"]);
+    claude.id = ms.ok(&["restore"]).trim().to_owned();
+    claude.wakes(2);
+    let (servers, words) = given(1);
+    assert_eq!(servers, [false, true, false]);
+    let tools = format!(r#"{{"mcpServers":{{"moonship_tab":{{"command":"{exe}","args":["mcp","--browser"]}}}}}}"#);
+    assert!(words.starts_with(&format!("--resume {} --mcp-config={tools} --append-system-prompt ", claude.session)), "{words}");
+    assert!(words.ends_with(" --chrome --effort medium"), "{words}");
+}
+
 #[test]
 fn no_other_account_is_ever_taken() {
     let ms = person_of_several();

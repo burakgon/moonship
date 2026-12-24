@@ -6,6 +6,9 @@
 //! the conversation itself go without a word: a first message given once more
 //! would be sent once more. An option nobody here knows is lost, and named.
 use super::Agent;
+use crate::chat::js::J;
+use crate::launch::SERVER;
+use crate::mcp_list::given::claudes_file;
 use Goes::{Again, Left, Lost};
 use Takes::{Many, Maybe, Nothing, One};
 
@@ -94,12 +97,28 @@ pub(super) struct Given {
 }
 
 /// The words `agent` was started with, `argv`, after those that name its
-/// program: itself, or an interpreter with the file it runs.
-fn own(agent: Agent, argv: &[String]) -> &[String] {
+/// program: itself, or an interpreter with the file it runs. Those that
+/// Moonship puts before them at every start are none of them, but for its own
+/// tools, which come back in a word of their own.
+fn own(agent: Agent, argv: &[String]) -> (&[String], Option<String>) {
     let name = |word: &String| std::path::Path::new(word).file_name().and_then(|name| name.to_str()).map(str::to_owned);
     let itself = argv.first().and_then(name).is_some_and(|first| first == agent.name());
     let words = argv.get(if itself { 1 } else { 2 }..).unwrap_or_default();
-    if agent == Agent::Codex { crate::codex::start::theirs(words) } else { words }
+    match agent {
+        Agent::Codex => (crate::codex::start::theirs(words), None),
+        Agent::Claude => claudes_file(words).map_or((words, None), |file| (&words[1..], tools(file))),
+        _ => (words, None),
+    }
+}
+
+/// Moonship's own tools, which a Claude Code that was opened with them has in
+/// one `file` with the servers of the person's list. The list it is given anew
+/// as it starts, as that is then, and the file is gone once the computer
+/// restarted.
+fn tools(file: &str) -> Option<String> {
+    let all = J::parse(&std::fs::read_to_string(file).ok()?)?;
+    let ours = J::obj().with(SERVER, all.get("mcpServers")?.get(SERVER)?.clone());
+    Some(format!("--mcp-config={}", J::obj().with("mcpServers", ours).text()))
 }
 
 /// What becomes of the words `agent` was started with, `argv`, in `folder`.
@@ -116,9 +135,9 @@ pub(super) fn given(agent: Agent, argv: &[String], profile: &[String], folder: &
         Agent::Pi | Agent::Acp(_) => return Given { again: works, lost: Vec::new() },
     };
     let known = |name: &str| options.iter().find(|(names, ..)| names.contains(&name)).map(|(_, takes, goes)| (*takes, *goes));
-    let all = own(agent, argv);
+    let (all, tools) = own(agent, argv);
     let theirs = all.strip_prefix(profile).map_or(all.len(), <[String]>::len);
-    let mut given = Given::default();
+    let mut given = Given { again: tools.into_iter().collect(), lost: Vec::new() };
     let mut words = all;
     while let [word, rest @ ..] = words {
         let of_profile = words.len() > theirs;
@@ -199,6 +218,25 @@ mod tests {
         // As npm installs it.
         assert_eq!(of(Agent::Claude, "node /usr/lib/node_modules/claude-code/cli.js --bare"), is("--bare", ""));
         assert_eq!(of(Agent::Claude, "claude --remote-control --betas a b --chrome --moon 7"), is("--chrome", "--remote-control --betas a b --moon"));
+    }
+
+    #[test]
+    fn the_servers_of_the_list_are_given_anew_and_moonships_own_tools_as_they_were() {
+        let file = std::env::temp_dir().join(format!("moonship-mcp-{}.json", std::process::id()));
+        let line = |rest: &str| format!("claude --mcp-config={} {rest}", file.display());
+        let list = r#""memory":{"type":"stdio","command":"/m/moonship","args":["mcp","run","memory","3"]}"#;
+        let ours = r#""moonship_tab":{"command":"/m/moonship","args":["mcp","--browser"]}"#;
+        std::fs::write(&file, format!(r#"{{"mcpServers":{{{list}}}}}"#)).unwrap();
+        assert_eq!(of(Agent::Claude, &line("--ide fix")), is("--ide", ""));
+        // Its profile's words stand right behind it.
+        let words: Vec<String> = line("--verbose --ide").split(' ').map(str::to_owned).collect();
+        assert_eq!(given(Agent::Claude, &words, &["--verbose".into()], "/w", Vec::new()).again, ["--verbose", "--ide"]);
+        std::fs::write(&file, format!(r#"{{"mcpServers":{{{ours},{list}}}}}"#)).unwrap();
+        assert_eq!(of(Agent::Claude, &line("--ide")), is(&format!(r#"--mcp-config={{"mcpServers":{{{ours}}}}} --ide"#), ""));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(of(Agent::Claude, &line("--ide")), is("--ide", ""));
+        // A person's own file stays.
+        assert_eq!(of(Agent::Claude, "claude --mcp-config=x.json --ide"), is("--mcp-config=x.json --ide", ""));
     }
 
     #[test]
