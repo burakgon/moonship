@@ -256,10 +256,17 @@ public struct ChatWords: Sendable {
     /// A note of the engine's, made of several sentences ("Went back to
     /// before “Fix it”. The files were taken back too."): as the table says
     /// it whole where it can, else each sentence on its own, where a key of
-    /// one sentence never takes in the next. What the table does not know
-    /// stays as it came. As Android's `EngineWords.sentences`.
+    /// one sentence never takes in the next. One of several lines ("Claude
+    /// Code did not start (exit 1).", under it "Send Again to try once
+    /// more.") is said line by line, or as one where no line of it is known
+    /// by itself. What the table does not know stays as it came. As Android's
+    /// `EngineWords.sentences`.
     public func sentences(_ english: String) -> String {
         if let local = whole[english] { return local }
+        if english.contains("\n") {
+            let told = english.components(separatedBy: "\n").map(sentences).joined(separator: "\n")
+            return told == english ? local(english) : told
+        }
         let parts = Self.sentences(of: english)
         guard parts.count > 1 else { return local(english) }
         if let local = placed(english, in: across) { return local }

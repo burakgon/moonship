@@ -557,6 +557,21 @@ private func line(_ json: String) -> [String: ChatValue] {
             == "Dosyalar da geri alındı; olduğu gibi kalan 2 dosya dışında: a.rs, b.rs. 3 dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: a.mov, b.mov, c.mov. Bunun içindeki 2 depo tutulmadı ve olduğu gibi kalıyor: lib/x/, lib/y/.")
     }
 
+    /// A note of several lines is said line by line: why an agent did not
+    /// start, and under it what to do then.
+    @Test func aNoteOfSeveralLinesIsSaidLineByLine() throws {
+        let words = try turkish
+        let notes = [
+            "Claude Code did not start (exit 1).\nSend Again to try once more.":
+                "Claude Code başlamadı (exit 1).\nBir daha denemek için yeniden gönderin.",
+            "Pi ended unexpectedly (exit 1).\nWhat it did so far is kept: your next message starts it again.":
+                "Pi beklenmedik biçimde sona erdi (exit 1).\nŞimdiye kadar yaptıkları duruyor: bir sonraki mesajınız onu yeniden başlatır.",
+            // Nothing of it is in the table.
+            "one\n\ntwo": "one\n\ntwo",
+        ]
+        for (english, turkish) in notes { #expect(words.sentences(english) == turkish) }
+    }
+
     /// Who made a task, in the computer's three forms,
     /// said in Turkish wherever a phone shows one, and nowhere else.
     @Test func aMakerIsSaidWhereAMakerStands() throws {
