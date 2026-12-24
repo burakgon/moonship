@@ -277,6 +277,30 @@ private fun Says(page: NewWork, now: StartNow, half: StartHalf) {
 /** As many lines as a sentence of the card has at most. */
 private const val MOST = 4
 
+/** A new branch's name and beside it, on the same line, what it starts from. Where both do not fit that gives way, cut in its middle, down to the length of “from main”; only
+ * then the name does, at its end, for its words are in the field. */
+@Composable
+internal fun NameAndBase(name: String, base: String?, more: Boolean) = Layout({
+    Text(name, color = ink.text, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    if (base != null || more) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (base != null) Text(base, Modifier.weight(1f, fill = false), color = ink.muted, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis)
+        if (more) Glyph(G.ChevronDown, tint = ink.muted, size = 11.dp.grown())
+    }
+}) { parts, constraints ->
+    val gap = 4.dp.roundToPx()
+    val beside = parts.getOrNull(1)
+    val whole = beside?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
+    val room = if (constraints.hasBoundedWidth) constraints.maxWidth else parts[0].maxIntrinsicWidth(Constraints.Infinity) + gap + whole
+    val kept = if (beside == null) 0 else minOf(whole, (80.dp.toPx() * fontScale).roundToInt(), room * 3 / 5) + gap
+    val called = parts[0].measure(Constraints(maxWidth = (room - kept).coerceAtLeast(0)))
+    val from = beside?.measure(Constraints(maxWidth = (room - called.width - gap).coerceAtLeast(0)))
+    val high = maxOf(called.height, from?.height ?: 0)
+    layout(room, high) {
+        called.placeRelative(0, (high - called.height) / 2)
+        from?.placeRelative(called.width + gap, (high - from.height) / 2)
+    }
+}
+
 /** What a new branch that is chosen says: its name, as the words in the field give it while they are written, and what it starts from. */
 @Composable
 private fun BranchSays(page: NewWork, now: StartNow, from: String?, more: Boolean) {
@@ -292,12 +316,7 @@ private fun BranchSays(page: NewWork, now: StartNow, from: String?, more: Boolea
         }
     }
     if (name == null) Text(line(words.unnamed(from)), color = ink.muted, style = Type.second, maxLines = MOST, overflow = TextOverflow.Ellipsis, inlineContent = arrow)
-    // The name is cut where both do not fit: its words are in the field.
-    else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(name, Modifier.weight(1f, fill = false).alignBy(FirstBaseline), color = ink.text, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-        if (from != null || more) Text(line(from?.let(words::beside).orEmpty()), Modifier.alignBy(FirstBaseline), color = ink.muted, style = Type.second, maxLines = 1, softWrap = false,
-            inlineContent = arrow)
-    }
+    else NameAndBase(name, from?.let(words::beside), more)
 }
 
 // Who.
