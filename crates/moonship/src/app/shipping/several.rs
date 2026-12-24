@@ -144,19 +144,30 @@ impl Brief {
         !self.changed() && self.ahead == 0 && self.pull.is_none() && self.problem.is_empty()
     }
 
-    /// What it waits for, at the right of its name, and whether that holds
+    /// What it waits for, at the right of its name, and how far that holds
     /// it up: a conflict before the rest, then what is to be pushed.
-    pub fn waiting(&self) -> Option<(String, bool)> {
+    pub fn waiting(&self) -> Option<(String, Holds)> {
         match (self.conflicts, self.paused, self.ahead) {
-            (1, ..) => Some(("1 conflict".into(), true)),
-            (conflicts @ 2.., ..) => Some((format!("{conflicts} conflicts"), true)),
-            (_, Some(paused), _) => Some((paused.doing().to_owned(), true)),
-            _ if self.waits && self.files > 0 => Some(("Waits for your Allow".into(), true)),
-            (_, _, 1) => Some(("1 commit to push".into(), false)),
-            (_, _, ahead @ 2..) => Some((format!("{ahead} commits to push"), false)),
+            (1, ..) => Some(("1 conflict".into(), Holds::Torn)),
+            (conflicts @ 2.., ..) => Some((format!("{conflicts} conflicts"), Holds::Torn)),
+            (_, Some(paused), _) => Some((paused.doing().to_owned(), Holds::Up)),
+            _ if self.waits && self.files > 0 => Some(("Waits for your Allow".into(), Holds::Up)),
+            (_, _, 1) => Some(("1 commit to push".into(), Holds::Nothing)),
+            (_, _, ahead @ 2..) => Some((format!("{ahead} commits to push"), Holds::Nothing)),
             _ => None,
         }
     }
+}
+
+/// How far what a repository waits for holds it up, which is the color it is
+/// said in: that of the same in the list of workspaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// Files in conflict.
+    Torn,
+    /// Git waits in the middle of something, or its programs for a yes.
+    Up,
+    Nothing,
 }
 
 /// What a light read of a row told.

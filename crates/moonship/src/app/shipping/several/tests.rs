@@ -4,7 +4,7 @@ use super::super::tests::{file, files_of, programs_of, state, work};
 use super::*;
 use crate::app::projects::told;
 use crate::app::renderer::{Align, Mark};
-use crate::app::theme::{DARK, LIGHT, OLED};
+use crate::app::theme::{DARK, LIGHT, OLED, Theme};
 
 const WEB: &str = "00000000000000000000000000000003";
 const SERVER: &str = "00000000000000000000000000000004";
@@ -111,7 +111,7 @@ fn a_light_read_says_what_waits_in_each() {
     // Its own programs wait for a yes: that is said where there is anything
     // to commit.
     let waits = Brief { files: 1, waits: true, ahead: 2, ..Brief::default() };
-    assert_eq!((waits.waiting(), Brief { files: 0, ..waits.clone() }.waiting()), (Some(("Waits for your Allow".into(), true)), Some(("2 commits to push".into(), false))));
+    assert_eq!((waits.waiting(), Brief { files: 0, ..waits.clone() }.waiting()), (Some(("Waits for your Allow".into(), Holds::Up)), Some(("2 commits to push".into(), Holds::Nothing))));
     // An answer about another row is none.
     assert_eq!(Light::parse(told::changes("beside"), SERVER), None);
 }
@@ -155,6 +155,30 @@ fn the_button_and_what_is_over_the_list_name_the_chosen_one() {
     // The files stand under their name once, in their own order.
     assert_eq!([said(&words, "ship-file 0"), said(&words, "ship-box 0")], ["M src/app.rs +3 −1", "on"]);
     assert_eq!(said(&words, "ship group"), "Commits since main in web 1 | Open Diff");
+}
+
+/// One fact has one color, that of the same words in the list of workspaces:
+/// a conflict is red, and amber is what waits for Git or for a yes.
+#[test]
+fn a_conflict_is_red_beside_a_name_and_what_waits_is_amber() {
+    let ink = |brief: Brief, words: &str, theme: &Theme| {
+        let (ones, mut light) = many(&[("web", 1), ("server", 1)]);
+        light.briefs[1].1 = Brief { branch: "main".into(), files: 1, complete: true, ..brief };
+        let panel = panel_of("row", ones, light, &[]);
+        let scene = panel.scene(&look(520, 2.), theme);
+        let drawn = scene.marks.iter().find_map(|mark| match mark {
+            Mark::Label { text, color, .. } if text.as_ref() == words => Some(*color),
+            _ => None,
+        });
+        drawn.unwrap_or_else(|| panic!("no {words:?} in {}", scene.words))
+    };
+    for theme in [&OLED, &DARK, &LIGHT] {
+        let merging = |conflicts| Brief { conflicts, paused: Some(Operation::Merge), ..Brief::default() };
+        assert_eq!([ink(merging(1), "1 conflict", theme), ink(merging(2), "2 conflicts", theme)], [theme.status_label("error"); 2]);
+        let allow = Brief { waits: true, ..Brief::default() };
+        assert_eq!([ink(merging(0), "Merging", theme), ink(allow, "Waits for your Allow", theme)], [theme.status_label("blocked"); 2]);
+        assert_eq!(ink(Brief { ahead: 1, ..Brief::default() }, "1 commit to push", theme), theme.chrome.secondary);
+    }
 }
 
 /// The light read and the list of projects are asked for apart from each

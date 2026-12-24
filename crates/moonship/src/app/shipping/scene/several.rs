@@ -2,7 +2,7 @@
 //! chosen one, as a row with one repository shows it, with its name on the
 //! button; in the list stands each under its name, with what changed in it.
 //! With one repository nothing of this is drawn.
-use super::super::several::{Brief, Key, One, Order, Several};
+use super::super::several::{Brief, Holds, Key, One, Order, Several};
 use super::*;
 use crate::app::{look as looks, projects::GONE, pull_marks};
 use std::time::Instant;
@@ -623,7 +623,7 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
     let lines_wide = lines.map_or(0., |(added, removed)| {
         [('+', added), ('−', removed)].into_iter().filter(|(_, count)| *count > 0).map(|(sign, count)| wide(Style::Count, &signed(sign, count)) + 3.).sum::<f64>() + 5.
     });
-    let held_up = waiting.as_ref().is_some_and(|(_, up)| *up);
+    let held_up = waiting.as_ref().is_some_and(|(_, holds)| *holds != Holds::Nothing);
     let waits_wide = waiting.as_ref().map_or(0., |(words, _)| note(words));
     let need = |fit: &Fit| {
         wide(Style::Title, &fit.name) + note(&fit.files) + pull_wide
@@ -656,9 +656,14 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
     if let Some(pull) = pull {
         end = pull_marks::draw(Some(pull), Rect { x: row.x, ..text }, end, d.theme, &mut d.p);
     }
-    if let Some((words, up)) = waiting.as_ref().filter(|(_, up)| *up || fit.waits) {
+    if let Some((words, holds)) = waiting.as_ref().filter(|_| held_up || fit.waits) {
         let width = d.wide(Style::Note, words);
-        d.p.text(Rect { x: end - width, width, ..text }, words, Style::Note, Align::Start, if *up { d.theme.status_label("blocked") } else { c.secondary });
+        let ink = match holds {
+            Holds::Torn => d.theme.status_label("error"),
+            Holds::Up => d.theme.status_label("blocked"),
+            Holds::Nothing => c.secondary,
+        };
+        d.p.text(Rect { x: end - width, width, ..text }, words, Style::Note, Align::Start, ink);
         end -= width + d.px(8.);
     }
     let name = cut(Style::Title, &fit.name, f64::from((end - left).max(0)) / scale).into_owned();
