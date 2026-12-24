@@ -464,6 +464,40 @@ fn orbit_keeps(app: &mut App, tabs: &[&str]) {
     assert!(app.row("studio.Orbit").is_some_and(|row| row.front), "{scene}");
 }
 
+/// Esc while an edge is dragged puts it back to where it was, as it does a
+/// tab and the list's own edge: between two Panes, and beside a file.
+#[test]
+fn esc_in_the_drag_of_an_edge_puts_it_back() {
+    let host = Client::new();
+    for title in ["Editor", "Server"] {
+        terminal_in(&host, "Orbit", title);
+    }
+    std::fs::write(host.0.join("Orbit/notes.txt"), "words\n").unwrap();
+    host.ok(&["join", "2", "1", "right"]);
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1600 900");
+    let gives_up = |app: &mut App, edge: &str, by: i32| {
+        see(app, &format!("\n{edge}"));
+        let [x, y, w, h] = rect_of(&app.scene(), edge);
+        let (px, py) = (x + w / 2, y + h / 2);
+        app.ask(&format!("mouse down 0 {px} {py}"));
+        app.ask(&format!("mouse drag 0 {} {py}", px + by));
+        until(|| rect_of(&app.scene(), edge)[0] != x);
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| rect_of(&app.scene(), edge)[0] == x);
+        app.ask(&format!("mouse up 0 {} {py}", px + by));
+        app.still();
+        assert_eq!(rect_of(&app.scene(), edge), [x, y, w, h], "{}", app.scene());
+    };
+    gives_up(&mut app, "divider 1.right ", 90);
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfile-tab notes.txt ");
+    app.dock_file(true);
+    gives_up(&mut app, "file-divider right ", -80);
+}
+
 /// The layout of the computer there has a new tab 3, and what is in front
 /// there is still what was: its Core puts a new tab in front only when the
 /// window asks, once it read the tab's number. Its tab stands among

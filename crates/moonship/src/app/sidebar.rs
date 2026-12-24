@@ -260,6 +260,12 @@ impl Divider {
         self.ending(self.reachable(end))
     }
 
+    /// What to ask the Core to put the divider where it was as this was
+    /// taken.
+    pub fn back(&self) -> Request {
+        self.ending(i64::from(self.now))
+    }
+
     /// What to ask the Core to move the divider `by` pixels down or right,
     /// or up or left: none if it can go no further that way.
     pub fn by(&self, by: i32) -> Option<Request> {

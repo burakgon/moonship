@@ -632,6 +632,15 @@ impl Viewer {
             }
             return false;
         }
+        // Esc puts the edge of a file or a pull request that is dragged back,
+        // as that of a split: it is let go of where it was pressed.
+        if let Some((from, _)) = self.editors.resize
+            && matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing)
+        {
+            let there = native::Mouse { kind: MouseKind::Up, button: 0, x: from, y: 0., modifiers: 0, clicks: 1 };
+            view.request_frame();
+            return self.document_input(view, &Event::Mouse(there));
+        }
         let Some(bar) = self.bar.as_ref() else { return false };
         if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) {
             self.editors.pressed = None;

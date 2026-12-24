@@ -89,7 +89,16 @@ impl Viewer {
                     bar.set_width(width);
                 }
             }
-            Some(Pressed::Tab { .. } | Pressed::Divider(_) | Pressed::BrowserDivider(_)) => had = true,
+            Some(Pressed::Divider(divider)) => {
+                had = true;
+                let _ = self.requests.send((divider.back(), None));
+            }
+            Some(Pressed::BrowserDivider(slot)) => {
+                had = true;
+                let Rect { x, y, width, height } = slot.divider;
+                bar.browsers.resize(slot, Some((f64::from(x) + f64::from(width) / 2., f64::from(y) + f64::from(height) / 2.)));
+            }
+            Some(Pressed::Tab { .. }) => had = true,
             _ => {}
         }
         if had {
