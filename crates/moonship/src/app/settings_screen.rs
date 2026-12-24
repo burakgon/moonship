@@ -767,7 +767,7 @@ impl Row {
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
-            Row::Skill => "Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the extension for Pi.".into(),
+            Row::Skill => "Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the mod for Claude Code, the extension for Pi.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
             Row::File => match settings::path() {
                 Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),

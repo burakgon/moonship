@@ -122,7 +122,7 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
     let scene = open(&mut app);
     assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("Not set up"));
     assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up…")), "{scene}");
-    assert_eq!(says(&scene, "setting-line moonships-skill-and-hook ").as_deref(), Some("Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the extension for Pi."));
+    assert_eq!(says(&scene, "setting-line moonships-skill-and-hook ").as_deref(), Some("Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the mod for Claude Code, the extension for Pi."));
     // The state stands left of the button, in the row's middle.
     let (state, button) = (rect_of(&scene, "setting-skill state "), rect_of(&scene, "setting agents "));
     assert!(state[0] + state[2] <= button[0] && (state[1] + state[3] / 2 - (button[1] + button[3] / 2)).abs() <= 1, "{scene}");

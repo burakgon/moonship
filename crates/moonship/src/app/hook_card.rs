@@ -69,7 +69,9 @@ impl HookCard {
             ),
             (None, folder) => ("Add Moonship's mod to Claude Code?", format!("With it {MOD}:"), folder.iter().cloned().collect(), vec![where_it_runs, "To take it away later: moonship skill remove"]),
         };
-        let mut question = Question::new(HOOK, title.into(), vec![(Tone::Plain, says)], "Add").declining("Don't Add");
+        // Both of them are what setting an agent up is; one of them is added.
+        let (go, not) = if hook.is_some() && folder.is_some() { ("Set Up", "Don’t Set Up") } else { ("Add", "Don’t Add") };
+        let mut question = Question::new(HOOK, title.into(), vec![(Tone::Plain, says)], go).declining(not);
         question.block = block;
         question.after = after.into_iter().map(|line| (Tone::Plain, line.to_owned())).collect();
         // It comes by itself: Return typed for the Terminal answers nothing.
@@ -192,4 +194,23 @@ impl HookCard {
 /// Why something could not be done, from a capital.
 fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent is set up in the same words whoever asks for it; a card for
+    /// one thing alone says that it is added.
+    #[test]
+    fn claude_code_is_set_up_in_the_words_of_every_agent() {
+        let hook = || Some(("~/.claude/settings.json".to_owned(), "moonship hook claude"));
+        let folder = || Some("~/.local/share/moonship/mod".to_owned());
+        let buttons = |card: HookCard| card.question.read((1200, 900), 1.).lines().filter_map(|line| line.strip_prefix("button ").map(str::to_owned)).collect::<Vec<_>>();
+        assert_eq!(buttons(HookCard::agents(&["Pi"], vec![]))[0], "Set Up");
+        assert_eq!(buttons(HookCard::new(hook(), folder())), ["Set Up", "Don’t Set Up"]);
+        for one in [HookCard::new(hook(), None), HookCard::new(None, folder())] {
+            assert_eq!(buttons(one), ["Add", "Don’t Add"]);
+        }
+    }
 }
