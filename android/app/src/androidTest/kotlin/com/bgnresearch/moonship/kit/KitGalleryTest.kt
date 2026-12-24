@@ -184,7 +184,8 @@ internal class KitGalleryTest(private val look: Look) {
         var part = 1
         while (scroll.canScrollForward) {
             val before = scroll.value
-            ui.runOnUiThread { kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Unconfined) { scroll.scrollTo(before + scroll.viewportSize * 9 / 10) } }
+            // At once, without waiting for a scroll that is under way: the one that shows a field over the keyboard would never end then.
+            ui.runOnUiThread { scroll.dispatchRawDelta(scroll.viewportSize * 0.9f) }
             ui.waitForIdle()
             if (scroll.value == before) break
             shot("$name-${++part}")
