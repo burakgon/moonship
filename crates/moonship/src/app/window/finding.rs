@@ -8,6 +8,16 @@ use crate::app::settings_screen::Now;
 use crate::app::text_field::TextField;
 use std::hash::{Hash, Hasher};
 
+/// Whether Search answers `command` itself while it shows. Any other takes
+/// the window.
+pub(super) fn answers(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        SelectAll | GoToTerminal | Commands | DevelopmentServers | ResumeConversation | NextTerminal | PreviousTerminal | CloseTerminal | ClearScrollback | Bigger | Smaller | ActualSize
+    )
+}
+
 impl Viewer {
     /// Opens it on a tab, or shows that tab with what is typed kept; or
     /// puts it away if it shows that tab already.
@@ -268,6 +278,11 @@ impl Viewer {
             && !self.answers(computer)
         {
             return self.no_answer(view, computer);
+        }
+        // It leads away from the page new work is written on; what the
+        // window itself does may not.
+        if !matches!(goal, Goal::Command(_) | Goal::Setting(_)) {
+            self.page_gives_way(view);
         }
         match goal {
             Goal::Row(action) => self.list_action(view, action),

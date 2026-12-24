@@ -420,7 +420,9 @@ impl Viewer {
     /// Leaves the page for what was chosen in the Sidebar: what is written
     /// on it stays for the next time.
     pub(super) fn leave_new_work(&mut self, view: View, action: &sidebar::Action) {
-        let leaves = !matches!(action, sidebar::Action::Hide | sidebar::Action::Notice | sidebar::Action::New | sidebar::Action::Computer(_) | sidebar::Action::Fold { .. });
+        use sidebar::Action;
+        // Settings and Search stand over it.
+        let leaves = !matches!(action, Action::Hide | Action::Notice | Action::New | Action::Computer(_) | Action::Fold { .. } | Action::Settings | Action::Search);
         if leaves && self.starting.card.is_some() {
             self.put_card_away(view);
         }
@@ -461,16 +463,21 @@ impl Viewer {
         if !self.starting.in_front() {
             return false;
         }
-        // Settings, a page over the page, has what is pressed and typed, and
-        // the commands that are its own; any other puts both away.
-        if self.screen.is_some() {
+        // Settings or Search, over the page, has what is pressed and typed,
+        // and the commands that are its own; any other puts it away.
+        if self.screen.is_some() || self.finding.is_some() {
+            let answers = if self.finding.is_some() { super::finding::answers } else { super::setting_card::answers };
             let its = match event {
-                Event::Command(number) => Command::numbered(*number).is_none_or(super::setting_card::answers),
+                Event::Command(number) => Command::numbered(*number).is_none_or(answers),
                 _ => true,
             };
             if its {
                 return false;
             }
+            if self.finding.is_some() {
+                self.put_search_away(view);
+            }
+            self.close_settings(view, true);
         }
         if self.connection.retired() {
             self.starting.folders = None;
@@ -529,6 +536,14 @@ impl Viewer {
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     Some(command) if !over && let Some(done) = self.page_command(view, command) => return done,
+                    // They come over the page, which is there again after.
+                    Some(
+                        Command::Settings | Command::Shortcuts | Command::Agents | Command::Projects | Command::Computers | Command::GoToTerminal
+                        | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation,
+                    ) => {
+                        self.starting.folders = None;
+                        return false;
+                    }
                     Some(_) => {
                         self.starting.folders = None;
                         self.put_card_away(view);
@@ -650,10 +665,7 @@ impl Viewer {
                 self.put_card_away(view);
                 self.resume_conversation(view, route, conversation, None);
             }
-            new_workspace::Outcome::Conversations => {
-                self.put_card_away(view);
-                self.handle(view, Event::Command(Command::ResumeConversation as isize));
-            }
+            new_workspace::Outcome::Conversations => self.handle(view, Event::Command(Command::ResumeConversation as isize)),
         }
         true
     }

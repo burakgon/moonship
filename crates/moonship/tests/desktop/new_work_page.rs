@@ -360,3 +360,52 @@ fn codex_in_a_terminal_is_said_to_go_without_the_projects_variables_there_alone(
     app.ask(RETURN);
     until(|| app.row("local.Read_the_table").is_some_and(|row| row.front));
 }
+
+/// Settings, its pages and Search come over the page, by a command or by
+/// the list's own button: Esc leads back to it, its words as they were. A
+/// place Search finds, and a command that opens one, leave it for that.
+#[test]
+fn esc_leads_from_settings_and_from_search_back_to_the_page() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    terminal_in(&host, "Atlas", "Shell");
+    until(|| app.row("local.Atlas").is_some());
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    app.ask("commit Fix the build");
+    let back = |app: &mut App, from: &str, over: &str| {
+        see(app, over);
+        app.ask("commit leaked");
+        for _ in 0..2 {
+            if app.scene().contains(over) {
+                app.ask(ESCAPE);
+            }
+        }
+        until(|| !app.scene().contains(over));
+        assert_eq!(page_of(app).as_deref(), Some("Orbit"), "{from}: {}", app.scene());
+        assert_eq!(words(app), "Fix the build", "{from}");
+    };
+    // Settings, the computers, the shortcuts, the projects, the agents;
+    // Search's own tabs.
+    let settings = [1, 62, 230, 341, 343].map(|command| (command, "\nsetting card "));
+    let search = [(25, "\nsearch everything "), (57, "\nsearch commands "), (63, "\nsearch servers "), (83, "\nsearch conversations ")];
+    for (command, over) in settings.into_iter().chain(search) {
+        app.ask(&format!("command {command}"));
+        back(&mut app, &format!("command {command}"), over);
+    }
+    for (button, over) in [("button settings", "\nsetting card "), ("button search", "\nsearch everything ")] {
+        app.click(button);
+        back(&mut app, button, over);
+    }
+    app.ask("command 25");
+    see(&mut app, "\nsearch everything ");
+    app.ask("commit Atlas");
+    app.ask(RETURN);
+    until(|| page_of(&mut app).is_none() && app.row("local.Atlas").is_some_and(|row| row.front));
+    // What was written waits there. A new tab comes in the place of both.
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    assert_eq!(words(&mut app), "Fix the build");
+    app.ask("command 1");
+    see(&mut app, "\nsetting card ");
+    app.ask("command 2");
+    until(|| !app.scene().contains("\nsetting card ") && page_of(&mut app).is_none() && app.scene().contains("\npane "));
+}
