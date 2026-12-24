@@ -196,7 +196,6 @@
 "Numbered pin" = "Numaralı işaret";
 "OK" = "Tamam";
 "Off" = "Kapalı";
-"Offline" = "Çevrimdışı";
 "On" = "Açık";
 "Open" = "Aç";
 "Open %@" = "%@ bağlantısını aç";
@@ -289,7 +288,7 @@
 "The Moonship identity has changed. Verify this computer and pair it again." = "Moonship kimliği değişti. Bu bilgisayarı doğrulayın ve yeniden eşleyin.";
 "The computer closed the connection." = "Bilgisayar bağlantıyı kapattı.";
 "The computer did not answer in time." = "Bilgisayar zamanında yanıt vermedi.";
-"The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutunuz gönderilmedi.";
+"The computer is not connected. Your command was not sent." = "Bilgisayar bağlı değil. Komutunuz gönderilmedi.";
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
 "The file changed. Review the latest version first." = "Dosya değişti. Önce son sürümü inceleyin.";
 "The jump host cannot depend on another jump host." = "Ara sunucu başka bir ara sunucuya bağlı olamaz.";
@@ -390,7 +389,7 @@
 "Source" = "Kaynak";
 "The computer can’t safely replace this file. You can still copy text." = "Bilgisayar bu dosyayı güvenli biçimde değiştiremiyor. Metni kopyalayabilirsiniz.";
 "The computer is handling other file requests. Try again shortly." = "Bilgisayar başka dosya işlemleri yapıyor. Birazdan tekrar deneyin.";
-"The computer is offline. You can still work on your draft." = "Bilgisayar çevrimdışı. Taslağınız üzerinde çalışmaya devam edebilirsiniz.";
+"The computer is not connected. You can still work on your draft." = "Bilgisayar bağlı değil. Taslağınız üzerinde çalışmaya devam edebilirsiniz.";
 "The file changed on the computer. Compare it with your draft before saving." = "Dosya bilgisayarda değişti. Kaydetmeden önce taslağınızla karşılaştırın.";
 "The terminal or project changed. Reopen the file in its original project." = "Terminal veya proje değişti. Dosyayı ilk açtığınız projede yeniden açın.";
 "This file can’t be opened. Check its path and permissions." = "Dosya açılamıyor. Yolunu ve erişim izinlerini kontrol edin.";
@@ -1160,7 +1159,7 @@
 "Delete %@?" = "%@ silinsin mi?";
 "Plan used up" = "Plan doldu";
 "Renews at %@" = "%@ yenilenir";
-"%@ is offline" = "%@ çevrimdışı";
+"%@ is not connected" = "%@ bağlı değil";
 "Connecting to %@" = "%@ ile bağlantı kuruluyor";
 "Sign-in needed" = "Giriş gerekli";
 "Sign In" = "Giriş Yap";

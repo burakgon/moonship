@@ -799,7 +799,7 @@ struct WorkspaceList: View {
                 Circle().fill(Ink.done).frame(width: 7, height: 7).accessibilityLabel("Connected")
                 Spacer(minLength: 0)
             } else {
-                Text(host.state == .dialing ? "Connecting" : "Offline").fontWeight(.regular)
+                Text(host.state == .dialing ? "Connecting" : "Not connected").fontWeight(.regular)
                 Spacer(minLength: 0)
                 if host.state != .dialing {
                     Button("Connect") { fleet.connect(host) }.buttonStyle(.borderless)

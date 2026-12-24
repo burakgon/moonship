@@ -135,7 +135,7 @@ struct PullsPage: View {
                         .foregroundStyle(Ink.secondary))
             } else if stands == [.away], lone.state != .dialing {
                 // The way to reach it is at the foot.
-                ContentUnavailableView("\(fleet.computerName(lone)) is offline", systemImage: "wifi.slash")
+                ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
             }
         }
     }

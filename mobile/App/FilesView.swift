@@ -550,7 +550,7 @@ struct FolderPage: View {
                 case .offline where host.state == .dialing || host.canInteract: ProgressView()
                 case .offline:
                     ContentUnavailableView {
-                        Label("\(fleet.computerName(host)) is offline", systemImage: "wifi.slash")
+                        Label("\(fleet.computerName(host)) is not connected", systemImage: "wifi.slash")
                     } actions: {
                         Button("Connect") { fleet.connect(host) }.quietWay()
                             .accessibilityIdentifier("file-connect")

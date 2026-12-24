@@ -67,7 +67,7 @@ struct UsagePage: View {
                 CardsGround()
                 // The way to reach it is at the foot.
                 if lone.state != .dialing {
-                    ContentUnavailableView("\(fleet.computerName(lone)) is offline", systemImage: "wifi.slash")
+                    ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
                 }
             }
         }

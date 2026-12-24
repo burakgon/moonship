@@ -255,7 +255,7 @@
 
         private var nets: some View {
             VStack(spacing: 12) {
-                NetLine(.offline, text: Text(verbatim: "Studio çevrimdışı"), actionTitle: Text(verbatim: "Bağlan")) {
+                NetLine(.offline, text: Text(verbatim: "Studio bağlı değil"), actionTitle: Text(verbatim: "Bağlan")) {
                     said = "Bağlan"
                 }
                 NetLine(.dialing, text: Text(verbatim: "Studio’ya bağlanıyor"))

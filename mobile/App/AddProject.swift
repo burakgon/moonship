@@ -28,7 +28,7 @@ struct AddProject: View {
     var body: some View {
         Group {
             if !host.canInteract || (connection != nil && connection != host.connectionID) {
-                ContentUnavailableView("\(fleet.computerName(host)) is offline", systemImage: "wifi.slash")
+                ContentUnavailableView("\(fleet.computerName(host)) is not connected", systemImage: "wifi.slash")
             } else if let failure = host.projects.failure {
                 RetryNotice(error: failure) { host.projects.retry(on: host) }
             } else {

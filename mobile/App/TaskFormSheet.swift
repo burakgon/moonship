@@ -509,7 +509,7 @@ struct TaskFormSheet: View {
                             Button("Connect") { host.connect() }.foregroundStyle(Brand.blue)
                         }
                     } label: {
-                        Text("\(fleet.computerName(host)) is offline")
+                        Text("\(fleet.computerName(host)) is not connected")
                     }
                 } else if older {
                     Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.waitingText)
@@ -681,7 +681,7 @@ struct TaskFormSheet: View {
                 .accessibilityIdentifier("task-form-next")
             case nil:
                 LabeledContent("Next") {
-                    host?.canInteract == true ? Text("Reading…") : Text("Offline")
+                    host?.canInteract == true ? Text("Reading…") : Text("Not connected")
                 }
             }
         }

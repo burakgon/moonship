@@ -69,7 +69,7 @@ struct StepLine: View {
 }
 
 /// The connection's state and its one way on, on the same plane above the
-/// field or the keys: "Studio is offline" with Connect, "Connecting to
+/// field or the keys: "Studio is not connected" with Connect, "Connecting to
 /// Studio", "Sign-in needed" with Sign In, "Input wasn't sent" with Keep
 /// Typing.
 struct NetLine: View {

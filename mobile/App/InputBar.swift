@@ -175,7 +175,7 @@ struct WorkControls: View {
 }
 
 /// What the connection to a computer says over the foot of its work, with its
-/// one way on: "Studio is offline" with Connect, "Sign-in needed" with Sign In.
+/// one way on: "Studio is not connected" with Connect, "Sign-in needed" with Sign In.
 struct ConnectionLine: View {
     let host: Computer
     /// What the tests find the way on by.

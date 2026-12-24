@@ -25,7 +25,7 @@ public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
         case .ended: String(localized: "The computer closed the connection.")
         case .timeout: String(localized: "The computer did not answer in time.")
         case .overflow: String(localized: "Too much data in flight. No input was replayed.")
-        case .disconnected: String(localized: "The computer is offline. Your command was not sent.")
+        case .disconnected: String(localized: "The computer is not connected. Your command was not sent.")
         case .remote(let message): message
         }
     }

@@ -3573,7 +3573,7 @@ final class Flows: XCTestCase {
     /// so and can be left.
     func testScreensCanBeLeftWhileTheComputerIsOutOfReach() throws {
         continueAfterFailure = false
-        for (state, words) in [("offline", "is offline"), ("connecting", "Connecting to")] {
+        for (state, words) in [("offline", "is not connected"), ("connecting", "Connecting to")] {
             app.launchArguments = [
                 "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestDirect",
                 "-MoonshipTestOpen", "net:\(state),sheet:screens,wait:3000",
@@ -5869,7 +5869,7 @@ final class Flows: XCTestCase {
         // Its computer is told a moment after one stops.
         sleep(3)
         openAgain(at: "Before the trip", steps: "chat:Before the trip,wait:1500,offline")
-        XCTAssertTrue(said("Studio is offline").waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(said("Studio is not connected").waitForExistence(timeout: 30), app.debugDescription)
         let field = element("chat-field")
         XCTAssertTrue(holds(field, "Draw"), app.debugDescription)
         // A test's own tap on a field lands on its first letter: this one is behind the last.
@@ -8383,7 +8383,7 @@ final class Flows: XCTestCase {
     func testConnectingAComputerStaysOnItsPage() throws {
         startAt("net:offline,more:computers/computer")
         XCTAssertTrue(element("computer-page").waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(cardRow("computer-status", says: "Offline"), app.debugDescription)
+        XCTAssertTrue(cardRow("computer-status", says: "Not connected"), app.debugDescription)
         let connect = button("computer-connect")
         checkPlaces(clearOf: connect)
         capture("A computer, offline", fold: false)

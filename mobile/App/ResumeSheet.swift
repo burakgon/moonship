@@ -81,7 +81,7 @@ struct ResumeSheet: View {
     /// The computer cannot be asked, and nothing it told is kept.
     private var offline: some View {
         ContentUnavailableView {
-            Label("\(fleet.computerName(host)) is offline", systemImage: "wifi.slash")
+            Label("\(fleet.computerName(host)) is not connected", systemImage: "wifi.slash")
         } description: {
             Text("Its conversations are here again once it is reached.").foregroundStyle(Ink.secondary)
         } actions: {

@@ -334,7 +334,7 @@ struct LiveSign<Ways: View>: View {
                 switch reason {
                 case .unpaired: Label("Screens come with Moonship Direct", systemImage: "display")
                 case .refused: Label("\(name) no longer accepts this device", systemImage: "key.slash")
-                case .away: Label("\(name) is offline", systemImage: "wifi.slash")
+                case .away: Label("\(name) is not connected", systemImage: "wifi.slash")
                 case .silent: Label("\(name) did not answer", systemImage: "display.trianglebadge.exclamationmark")
                 case .off: Label("Screens are not shared", systemImage: "display")
                 case .permission: Label("Screen permission needed", systemImage: "lock.display")

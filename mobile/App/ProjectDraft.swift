@@ -25,7 +25,7 @@ enum ProjectCopy {
         case .unknown:
             return String(localized: "The save wasn’t confirmed. The file is checked once the computer answers.")
         case .busy: return String(localized: "The computer is handling other file requests. Try again shortly.")
-        case .offline: return String(localized: "The computer is offline. You can still work on your draft.")
+        case .offline: return String(localized: "The computer is not connected. You can still work on your draft.")
         case .update: return String(localized: "Update Moonship on the computer to search project files.")
         case .protected:
             return String(localized: "The computer can’t safely replace this file. You can still copy text.")

@@ -183,12 +183,9 @@ struct ComputerStand: Equatable {
         case .dialing:
             need = .nothing
             words = String(localized: "Connecting")
-        case .idle:
+        case .idle, .suspended, .stopped:
             need = .connect
             words = String(localized: "Not connected")
-        case .suspended, .stopped:
-            need = .connect
-            words = stopped == nil ? String(localized: "Offline") : String(localized: "Not connected")
         case .login:
             need = .signIn
             words = String(localized: "Sign-in needed")

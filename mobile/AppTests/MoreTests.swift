@@ -299,8 +299,8 @@ import UIKit
         #expect([.login, .verify("k"), .replaced].allSatisfy { stand($0).asks && !stand($0).on })
         // Let go by its person it is not said to be out of reach.
         #expect(stand(.idle).words == said("Not connected") && !stand(.idle).unreached && !stand(.idle).asks)
-        #expect(stand(.suspended).words == said("Offline") && stand(.suspended).unreached)
-        #expect(stand(.stopped("")).words == said("Offline") && !stand(.stopped("")).asks)
+        #expect(stand(.suspended).words == said("Not connected") && stand(.suspended).unreached)
+        #expect(stand(.stopped("")).words == said("Not connected") && !stand(.stopped("")).asks)
         // What stopped it is said in its own words: a changed identity is no silence.
         let changed = stand(.stopped("SSH identity changed. Verify it at mac.local first.\nSHA256:key"))
         #expect(changed.stopped == "SSH identity changed" && changed.asks && changed.unreached)

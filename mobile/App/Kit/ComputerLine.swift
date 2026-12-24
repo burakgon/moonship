@@ -29,7 +29,7 @@ extension NetLine {
         let (state, text): (State, Text) =
             switch need {
             case .nothing: (.dialing, Text("Connecting to \(name)"))
-            case .connect: (.offline, Text("\(name) is offline"))
+            case .connect: (.offline, Text("\(name) is not connected"))
             case .signIn: (.needsYou, named ? Text("\(name) needs a sign-in") : Text("Sign-in needed"))
             case .verify: (.needsYou, named ? Text("\(name) is not verified") : Text("Not verified"))
             case .review: (.needsYou, named ? Text("Moonship restarted on \(name)") : Text("Moonship restarted"))
