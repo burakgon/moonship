@@ -31,7 +31,10 @@ def check():
         require(p.resolve() == p)
         if p not in dirs and os.path.lexists(p):
             s = p.lstat()
-            require(stat.S_ISREG(s.st_mode) and s.st_uid == os.getuid() and s.st_nlink == 1 and not s.st_mode & 0o077)
+            # All its names are beside it: Moonship gives the tabs it keeps a
+            # second one once they are on the disk.
+            names = sum(entry.inode() == s.st_ino for entry in os.scandir(p.parent))
+            require(stat.S_ISREG(s.st_mode) and s.st_uid == os.getuid() and s.st_nlink == names and not s.st_mode & 0o077)
 
 try:
     check()
