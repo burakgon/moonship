@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -88,6 +89,17 @@ internal class RowPiecesTest {
             val own = ui.activity.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(window.language)) })
             ui.onNodeWithTag("copy-x1").assertContentDescriptionEquals(own.getString(R.string.copy))
             ui.onNodeWithTag("answer-more-x1").assertContentDescriptionEquals(own.getString(R.string.takeback_more))
+        }
+    }
+
+    /** What is quoted stands there whatever it is, as a table, and its bar is as high as all of it. */
+    @Test fun aTableStandsInAQuote() {
+        rows(turn("t1"), words("x1", "t1", "Before.\n\n> Quoted:\n>\n> | Pane | State |\n> |---|---|\n> | first | hidden |\n>\n> After."))
+        for (window in listOf(Seen(411.dp, 1f, "en"), Seen(360.dp, 2f, "en"))) {
+            look(window.width, window.text, window.language)
+            val places = listOf("Before.", "Quoted:", "Pane", "first", "After.").map { ui.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+            assertEquals("$window: $places", places, places.sortedBy { it.top })
+            assertTrue("$window: $places", places.drop(1).all { it.left > places[0].left + 10 * dp() && it.height > 0 })
         }
     }
 }

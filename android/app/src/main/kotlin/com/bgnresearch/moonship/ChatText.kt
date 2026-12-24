@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -102,9 +106,9 @@ internal fun MdText(
                 val b = layout.getHorizontalPosition(to, true)
                 val top = layout.getLineTop(line)
                 val inset = (layout.getLineBottom(line) - top) * .13f
-                drawRoundRect(tile, androidx.compose.ui.geometry.Offset(minOf(a, b) - pad, top + inset),
-                    androidx.compose.ui.geometry.Size(kotlin.math.abs(b - a) + pad * 2, layout.getLineBottom(line) - top - inset * 2),
-                    androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
+                drawRoundRect(tile, Offset(minOf(a, b) - pad, top + inset),
+                    Size(kotlin.math.abs(b - a) + pad * 2, layout.getLineBottom(line) - top - inset * 2),
+                    CornerRadius(5.dp.toPx()))
             }
         }
     }, color = color, style = style, textAlign = textAlign, onTextLayout = { laid = it })
@@ -155,9 +159,13 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color) {
             style = TextStyle(fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp }, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
         )
         is MdBlock.Code -> CodeBlock(block)
-        is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(ink.text.copy(alpha = .16f)))
-            ChatMarkdownView(block.blocks, link, Modifier.padding(start = 12.dp), ink.muted)
+        is MdBlock.Quote -> {
+            // Its bar is drawn once its words stand: a table among them cannot say beforehand how high it will be.
+            val bar = ink.text.copy(alpha = .16f)
+            ChatMarkdownView(block.blocks, link, Modifier.drawBehind {
+                val wide = 3.dp.toPx()
+                drawRoundRect(bar, Offset(if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - wide, 0f), Size(wide, size.height), CornerRadius(2.dp.toPx()))
+            }.padding(start = 15.dp), ink.muted)
         }
         is MdBlock.Listing -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line)
@@ -295,9 +303,9 @@ internal fun Modifier.fadingEdges(scroll: androidx.compose.foundation.ScrollStat
         val e = edge.toPx().coerceAtMost(size.width / 3)
         if (scroll.canScrollBackward) drawRect(
             androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = e),
-            size = androidx.compose.ui.geometry.Size(e, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            size = Size(e, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
         if (scroll.canScrollForward) drawRect(
             androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - e, endX = size.width),
-            topLeft = androidx.compose.ui.geometry.Offset(size.width - e, 0f),
-            size = androidx.compose.ui.geometry.Size(e, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            topLeft = Offset(size.width - e, 0f),
+            size = Size(e, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
     }
