@@ -44,7 +44,8 @@ pub fn can(conv: &Conversation, what: &str) -> bool {
 /// Whether a person's message can be gone back to: it began a turn that
 /// went to the agent, nothing runs, nothing is asked. The chat of a Terminal
 /// has a word of its own for it, and says it also where a press tells why
-/// not.
+/// not. What was said before another conversation began is not in the one
+/// the agent has.
 pub fn editable(conv: &Conversation, item: &Item) -> bool {
     item.kind == "user"
         && item.j.get("turn").is_none()
@@ -53,6 +54,7 @@ pub fn editable(conv: &Conversation, item: &Item) -> bool {
         && conv.running().is_none()
         && conv.state.arr("asks").is_empty()
         && conv.state.str("going").is_none()
+        && !conv.items.iter().any(|note| note.at > item.at && crate::chat::begins(&note.j))
 }
 
 /// The turn a person's message began: the first after it.
@@ -539,6 +541,13 @@ mod tests {
         // Said into a turn, it began none.
         let c = conversation(&[SAID, r#"{"state":{"can":["back"]}}"#, r#"{"set":[{"id":"i5","kind":"user","at":3,"turn":"i2","text":"and this","state":"sent"}]}"#]);
         assert!(!editable(&c, c.get("i5").unwrap()));
+        // Another conversation began since, here or in the Terminal: what
+        // was said in it can be gone back to, what was said before cannot.
+        for began in ["A new conversation begins here: Claude Code no longer has what was said above in mind.", "A new conversation began in the Terminal."] {
+            let note = format!(r#"{{"set":[{{"id":"i6","kind":"note","at":6,"tone":"plain","text":"{began}"}},{{"id":"i7","kind":"user","at":7,"text":"Anew","state":"sent"}}]}}"#);
+            let c = conversation(&[SAID, r#"{"state":{"can":["rewind"]}}"#, &note]);
+            assert!(!editable(&c, c.get("i1").unwrap()) && editable(&c, c.get("i7").unwrap()), "{began}");
+        }
     }
 
     /// Why the files stay is the turn's own word first, then the note's

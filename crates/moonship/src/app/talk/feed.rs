@@ -869,13 +869,30 @@ impl<'a> Builder<'a> {
             let steps = inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
             let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
             let messages = self.opened.shows == Steps::Messages;
+            // Folded: what the person said into it and the answer to that,
+            // its last words, and what asks for a hand; where what worked is
+            // hidden, what went wrong stays in sight too.
+            let wrong = self.opened.shows == Steps::HideWorked;
+            let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
+            let answers = answers(inside);
+            let known = self.opened;
+            let shown = |k: usize, item: &Item| match item.kind.as_str() {
+                "user" => true,
+                "ask" => decided(item),
+                "text" => Some(k) == last || answers.contains(&k) || known.waits(&item.id),
+                "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
+                "step" => wrong && went_wrong(item) && Some(k) < last,
+                _ => false,
+            };
             // A turn that did nothing but answer folds to nothing, nor one
             // that only compacted, whose note stays in sight; one that was
             // stopped, failed or was lost says so, steps or not. Where only
             // messages show, a turn that went well has no line.
             let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || i.kind == "note" && i.str("of") == "compact" || brief(i) || decided(i)));
             if !hidden || opened {
-                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, Some(Act::Turn(turn.id.clone())));
+                // Where all it has is in sight, there is nothing to open.
+                let opens = opened || inside.iter().enumerate().any(|(k, i)| i.inside.is_none() && !shown(k, i));
+                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, opens.then(|| Act::Turn(turn.id.clone())));
             }
             if opened {
                 self.run_of(inside, false);
@@ -884,23 +901,9 @@ impl<'a> Builder<'a> {
                 if !messages {
                     self.folded(turn, &steps, &Act::Turn(turn.id.clone()));
                 }
-                // Folded: what the person said into it and the answer to
-                // that, its last words, and what asks for a hand; where what
-                // worked is hidden, what went wrong stays in sight too.
-                let wrong = self.opened.shows == Steps::HideWorked;
-                let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
-                let answers = answers(inside);
                 let mut left_out = false;
                 for (k, item) in inside.iter().enumerate() {
-                    let shown = match item.kind.as_str() {
-                        "user" => true,
-                        "ask" => decided(item),
-                        "text" => Some(k) == last || answers.contains(&k) || self.opened.waits(&item.id),
-                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
-                        "step" => wrong && went_wrong(item) && Some(k) < last,
-                        _ => false,
-                    };
-                    if shown && item.inside.is_none() {
+                    if shown(k, item) && item.inside.is_none() {
                         // What it said before the work left out here is not
                         // one text with what it said after.
                         if std::mem::take(&mut left_out) && item.kind == "text" && self.last == Some(Kind::Text) {
@@ -2231,6 +2234,13 @@ mod tests {
         assert_eq!(ends("failed", r#","ms":312000,"by":"plan""#), ["fold Plan ran out after 5 m 12 s warn", "text", "foot"]);
         assert_eq!(ends("failed", r#","by":"plan""#), ["fold Plan ran out warn", "text", "foot"]);
         assert_eq!(ends("failed", ""), ["fold Failed", "text", "foot"]);
+        // With all of it in sight there is nothing to open; a step under it
+        // is.
+        let opens = |step: &str| {
+            let line = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0,"end":"stopped"}}{step},{{"id":"x","kind":"text","turn":"t","at":3,"text":"Half an ans"}}]}}"#);
+            build(&conversation(&[&line]), &mut Cache::default(), &Opened::default(), 600., 0.).rows[0].act.is_some()
+        };
+        assert!(!opens("") && opens(r#",{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"make","state":"done"}"#));
         // One a message sent into it cut short says so under what it said
         // (0.29); a reader of before sees it stopped.
         let cut = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":18000,"end":"stopped","by":"message"},{"id":"x","kind":"text","turn":"t","at":2,"text":"counting 1 2"},{"id":"cut-t","kind":"note","turn":"t","at":3,"tone":"plain","of":"cut","text":"Cut short by the message you sent."}]}"#;

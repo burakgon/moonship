@@ -287,7 +287,7 @@ fn a_new_conversation_begins_in_a_chat_with_pi_and_what_was_said_stays_to_read()
     assert!(new != was && !new.contains("You said: one"), "{new}");
     let lines = page(&mut client);
     let refused = back(&mut client, &message(&lines, "one")).1;
-    assert!(refused.contains("Pi has no record of that message on this computer, so it cannot go back to it."), "{refused}");
+    assert!(refused.contains("That message is in the conversation before this one."), "{refused}");
     for (n, way) in [["one"], ["anew"]].iter().enumerate() {
         goes_on(&ms, "chat:pi", &chat, &answer(&lines, &format!("You said: {}", way[0])), &[]);
         assert_eq!(copied(&ms, n), said(way));

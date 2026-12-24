@@ -151,7 +151,8 @@ impl Talk {
             return Err("That message did not go to the agent.".into());
         }
         let at = message.num("at").unwrap_or(f64::MAX);
-        if at < self.since {
+        let another = |e: &Entry| e.at > at && e.kind == "note" && self.item(&e.id).is_some_and(|note| begins(&note));
+        if at < self.since || self.entries.iter().any(another) {
             return Err("That message is in the conversation before this one.".into());
         }
         // One that waits stays; so does one that was not sent, where nothing
@@ -602,10 +603,11 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     // where no other conversation began in the Terminal before it: then
     // this answer is the last of the one that ended there.
     let is_turn = |i: &&J| i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str());
-    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || is_turn(i) || began(i));
+    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || is_turn(i) || begins(i));
     let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
-    let other = after.filter(|i| began(i));
-    if let Some(was) = other.and_then(|note| ended.get(note.str("id")?)) {
+    let other = after.filter(|i| begins(i));
+    let ended = other.and_then(|note| if is_anew(note) { within.get(&turn) } else { ended.get(note.str("id")?) });
+    if let Some(was) = ended {
         head.set("session", was.as_str());
         head.set("fork", J::Null);
     }
@@ -634,6 +636,23 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
 /// the agent's own program in the Terminal went to one.
 fn began(item: &J) -> bool {
     item.str("kind") == Some("note") && item.str("text") == Some(BEGAN)
+}
+
+/// What a chat of its own says as New Conversation begins another with its
+/// agent.
+const ANEW: &str = "A new conversation begins here: ";
+
+pub fn anew(name: &str) -> String {
+    format!("{ANEW}{name} no longer has what was said above in mind.")
+}
+
+/// Whether another conversation with the agent began at `item`.
+pub fn begins(item: &J) -> bool {
+    began(item) || is_anew(item)
+}
+
+fn is_anew(item: &J) -> bool {
+    item.str("kind") == Some("note") && item.str("text").is_some_and(|text| text.starts_with(ANEW))
 }
 
 /// Why nothing goes on yet from an answer that is still given.

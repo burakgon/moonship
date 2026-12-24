@@ -2402,7 +2402,9 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 (false, true) => Icon::Down,
                 (false, false) => Icon::Right,
             };
-            p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, icon, 13., c.tertiary);
+            if row.act.is_some() {
+                p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, icon, 13., c.tertiary);
+            }
         }
         Body::Step { icon, ink, verb, what, right, depth, opens, open, spins, stop } => {
             let r = Rect { x, y, width: w, height: h };
@@ -2916,12 +2918,15 @@ mod tests {
             copies[usize::from(copy.is_some())] += 1;
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
             let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
-            let mut marks = Vec::new();
             let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false };
-            let fold = row(width, Body::Fold { label: "Worked for 1 m 12 s · 2 steps".into(), open: false, warn: false });
-            paint_row(&fold, 0, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
-            let arrows: Vec<i32> = marks.iter().filter_map(|m| if let Mark::Icon { x, side, .. } = m { Some(x + i32::from(*side)) } else { None }).collect();
-            assert!(arrows.len() == 1 && f64::from(arrows[0]) <= width, "{width}: {arrows:?}");
+            // One with nothing to open has no arrow.
+            for act in [Some(Act::Turn("t".into())), None] {
+                let mut marks = Vec::new();
+                let fold = Row { act, ..row(width, Body::Fold { label: "Worked for 1 m 12 s · 2 steps".into(), open: false, warn: false }) };
+                paint_row(&fold, 0, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
+                let arrows: Vec<i32> = marks.iter().filter_map(|m| if let Mark::Icon { x, side, .. } = m { Some(x + i32::from(*side)) } else { None }).collect();
+                assert!(arrows.len() == usize::from(fold.act.is_some()) && arrows.iter().all(|end| f64::from(*end) <= width), "{width}: {arrows:?}");
+            }
         }
         assert!(copies.iter().all(|n| *n > 0), "{copies:?}");
     }
