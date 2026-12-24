@@ -1029,6 +1029,7 @@ fn a_pi_comes_back_with_the_mcp_servers_of_now_and_without_the_tools_it_was_to_h
     list("memory");
     let mut id = ms.open(&["pi", "--tools", "read,grep", "--no-approve"]);
     assert_eq!(given(0), ([true, false], "--tools read,grep --no-approve".to_owned()));
+    until("its field", || { let shown = ms.ok(&["read", &id]); wanted(!shown.trim().is_empty(), || shown) });
     ms.ok(&["write", &id, "hello\r"]);
     until("its sleep", || { let out = ms.run(&["sleep", &id]); wanted(out.status.success(), || format!("{out:?}\n{}", ms.ok(&["read", &id]))) });
     list("tickets");
