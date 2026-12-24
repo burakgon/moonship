@@ -486,6 +486,11 @@ Request…** is only under **…**, and asks first. **Open Issue #41** there ope
 on GitHub the issue that a line of its description, such as "Closes #41",
 names.
 
+With [several repositories](#several-repositories) each has a tab and a page of
+its own, "server #8", and the page says what goes with it, "Goes with
+acme/web#12.", with **Open web #12**. The workspace's row in the Sidebar shows
+the one that needs a look most; its tip names them all.
+
 **Review** opens a card for what you think of it, with **Comment**,
 **Approve** and **Request Changes**, and **Submit Review** sends it; your own
 says "You can't approve your own pull request." In **Files**, tick a file as
