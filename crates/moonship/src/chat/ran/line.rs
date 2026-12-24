@@ -418,16 +418,31 @@ impl Reader {
     }
 }
 
-/// A command without what only stands before it.
-enum Bare {
-    /// Its words, and what is set for it.
-    Words(Vec<String>, Vec<String>),
-    /// A shell given a script: what it says, whether it ends at the first
-    /// failure and tells a pipe's, and what is set for it.
-    Script(String, bool, bool, Vec<String>),
+/// A command without what only stands before it: what is set for it, and the
+/// folder it is told to run in (`env -C web`).
+struct Bare {
+    run: Runs,
+    set: Vec<String>,
+    folder: Option<String>,
 }
 
-fn assigns(word: &str) -> bool {
+enum Runs {
+    Words(Vec<String>),
+    /// A shell given a script: what it says, and whether it ends at the first
+    /// failure and tells a pipe's.
+    Script { text: String, ends: bool, pipes: bool },
+}
+
+/// What runs the commands of a project by their names, and programs too
+/// (`pdm run test`, `uv run pytest`).
+const RUNNERS: [&str; 5] = ["uv", "poetry", "pipenv", "pdm", "rye"];
+/// Options of these, and of `bundle`, that take the next word along.
+const RUNNERS_WITH: [&str; 18] = ["--with", "--with-requirements", "--extra", "--group", "--python", "-p", "--package", "--directory", "-C", "--project", "-P", "--env-file", "--config-file", "--config", "--cache-dir", "--index", "--gemfile", "--only-group"];
+/// Words that only stand before a command, whichever it is.
+const BEFORE: [&str; 15] = ["env", "timeout", "gtimeout", "time", "nohup", "caffeinate", "stdbuf", "exec", "command", "nice", "xcrun", "npx", "bunx", "pnpx", "bundle"];
+const SHELLS: [&str; 5] = ["bash", "sh", "zsh", "dash", "ksh"];
+
+pub fn assigns(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
 }
 
@@ -447,25 +462,34 @@ fn about_printing(set: &str) -> bool {
     matches!(set.split('=').next(), Some("RUST_BACKTRACE" | "RUST_LOG" | "FORCE_COLOR" | "NO_COLOR" | "CLICOLOR" | "CLICOLOR_FORCE" | "CARGO_TERM_COLOR" | "CARGO_TERM_PROGRESS_WHEN" | "PYTHONUNBUFFERED" | "TERM" | "COLUMNS" | "LINES" | "PAGER" | "GIT_PAGER"))
 }
 
+/// Takes the first of `words` away, then its options, of which `valued` take
+/// the next word along: these are told, each with its word.
+fn options(words: &mut Vec<String>, valued: &[&str]) -> Vec<(String, String)> {
+    let mut told = Vec::new();
+    words.remove(0);
+    while words.first().is_some_and(|w| w.len() > 1 && w.starts_with('-')) {
+        let option = words.remove(0);
+        if option == "--" {
+            break;
+        }
+        let (name, value) = option.split_once('=').map_or((option.as_str(), None), |(name, value)| (name, Some(value.to_owned())));
+        if valued.contains(&name)
+            && let Some(value) = value.or_else(|| (!words.is_empty()).then(|| words.remove(0)))
+        {
+            told.push((name.to_owned(), value));
+        }
+    }
+    told
+}
+
 /// Takes the words before a command away: `A=b`, `env`, `timeout 600`,
 /// `time`, `nice`, `xcrun`, `npx`, `pnpm exec`, `uv run`, `python -m`.
 fn bare(words: &[String]) -> Bare {
     let mut words: Vec<String> = words.to_vec();
     let mut set: Vec<String> = Vec::new();
-    // Takes the first word, then its options, of which `valued` take the
-    // next word along.
-    let options = |words: &mut Vec<String>, valued: &[&str]| {
-        words.remove(0);
-        while words.first().is_some_and(|w| w.len() > 1 && w.starts_with('-')) {
-            let option = words.remove(0);
-            if option == "--" {
-                break;
-            }
-            if valued.contains(&option.as_str()) && !words.is_empty() {
-                words.remove(0);
-            }
-        }
-    };
+    // What makes it another run than one without: its folder, its Python.
+    let mut told: Vec<(String, String)> = Vec::new();
+    let mut run = None;
     for _ in 0..12 {
         while words.first().is_some_and(|w| assigns(w)) {
             let one = words.remove(0);
@@ -476,34 +500,47 @@ fn bare(words: &[String]) -> Bare {
         let Some(first) = words.first().map(|w| name_of(w).to_owned()) else { break };
         let second = words.get(1).map(String::as_str).unwrap_or_default().to_owned();
         match first.as_str() {
-            "env" if words.len() > 1 => options(&mut words, &["-u", "--unset", "-C", "--chdir"]),
+            "env" if words.len() > 1 => told.extend(options(&mut words, &["-u", "--unset", "-C", "--chdir"])),
             "timeout" | "gtimeout" => {
                 options(&mut words, &["-k", "--kill-after", "-s", "--signal"]);
                 if !words.is_empty() {
                     words.remove(0);
                 }
             }
-            "time" | "nohup" | "caffeinate" | "stdbuf" | "exec" => options(&mut words, &[]),
-            "command" if !matches!(second.as_str(), "-v" | "-V") => options(&mut words, &[]),
-            "nice" => options(&mut words, &["-n"]),
-            "xcrun" => options(&mut words, &["--sdk", "-sdk", "--toolchain", "-toolchain"]),
-            "npx" | "bunx" | "pnpx" => options(&mut words, &["-p", "--package", "-c", "--call"]),
+            "time" | "nohup" | "caffeinate" | "stdbuf" | "exec" => drop(options(&mut words, &[])),
+            "command" if !matches!(second.as_str(), "-v" | "-V") => drop(options(&mut words, &[])),
+            "nice" => drop(options(&mut words, &["-n"])),
+            "xcrun" => told.extend(options(&mut words, &["--sdk", "-sdk", "--toolchain", "-toolchain"])),
+            "npx" | "bunx" | "pnpx" => told.extend(options(&mut words, &["-p", "--package", "-c", "--call"])),
             "npm" | "pnpm" | "yarn" | "bun" if matches!(second.as_str(), "exec" | "dlx" | "x") => {
                 words.remove(0);
-                options(&mut words, &["-p", "--package"]);
+                told.extend(options(&mut words, &["-p", "--package"]));
             }
-            "uv" | "poetry" | "pipenv" | "pdm" | "rye" if second == "run" => {
-                words.remove(0);
-                let module = words.iter().skip(1).take_while(|w| w.starts_with('-')).any(|w| w == "-m" || w == "--module");
-                options(&mut words, &["--with", "--extra", "--group", "--python", "-p", "--package", "--directory", "--project", "--env-file", "--with-requirements"]);
+            runner if RUNNERS.contains(&runner) || runner == "bundle" => {
+                let mut rest = words.clone();
+                told.extend(options(&mut rest, &RUNNERS_WITH));
+                let verb = if runner == "bundle" { "exec" } else { "run" };
+                if rest.first().is_none_or(|word| word != verb) {
+                    // What it does itself.
+                    rest.insert(0, first);
+                    words = rest;
+                    break;
+                }
+                let module = rest.iter().skip(1).take_while(|w| w.starts_with('-')).any(|w| w == "-m" || w == "--module");
+                told.extend(options(&mut rest, &RUNNERS_WITH));
+                words = rest;
                 if module && !words.is_empty() {
-                    words.insert(0, "-m".into());
-                    words.insert(0, "python".into());
+                    words.splice(..0, ["python".to_owned(), "-m".to_owned()]);
+                }
+                if runner != "bundle" && by_a_name(&words) {
+                    words.splice(..0, [first, verb.to_owned()]);
+                    break;
                 }
             }
-            "bundle" if second == "exec" => {
-                words.remove(0);
-                words.remove(0);
+            "go" if second == "-C" && words.len() > 2 => {
+                told.push((second, words.remove(2)));
+                words.remove(1);
+                break;
             }
             name if python(name) => {
                 let mut n = 1;
@@ -516,8 +553,12 @@ fn bare(words: &[String]) -> Bare {
                 words.drain(..=n);
                 break;
             }
-            "bash" | "sh" | "zsh" | "dash" | "ksh" => {
+            shell if SHELLS.contains(&shell) => {
                 let (mut n, mut ends, mut pipes) = (1, false, false);
+                // It only looks at how the script is written.
+                if only_reads(&words) {
+                    break;
+                }
                 while let Some(option) = words.get(n).filter(|w| w.starts_with('-') && !w.starts_with("--")).cloned() {
                     ends |= option.contains('e');
                     n += 1;
@@ -527,11 +568,12 @@ fn bare(words: &[String]) -> Bare {
                         n += 1;
                     }
                     if option.contains('c') {
-                        match words.get(n) {
-                            Some(script) => return Bare::Script(script.clone(), ends, pipes, set),
-                            None => return Bare::Words(words, set),
-                        }
+                        run = words.get(n).map(|script| Runs::Script { text: script.clone(), ends, pipes });
+                        break;
                     }
+                }
+                if run.is_some() {
+                    break;
                 }
                 // Without a file it runs what it is told on its way in.
                 if n < words.len() {
@@ -542,11 +584,39 @@ fn bare(words: &[String]) -> Bare {
             _ => break,
         }
     }
-    Bare::Words(words, set)
+    let mut folder: Option<String> = None;
+    for (name, value) in told {
+        if matches!(name.as_str(), "-C" | "--chdir" | "--directory") {
+            folder = Some(folder.map_or(value.clone(), |from| into_folder(&from, &value)));
+        } else {
+            set.push(format!("{name} {value}"));
+        }
+    }
+    Bare { run: run.unwrap_or(Runs::Words(words)), set, folder }
+}
+
+/// Whether a shell is asked to read a script and to run nothing of it:
+/// `bash -n run.sh`.
+fn only_reads(words: &[String]) -> bool {
+    words.iter().skip(1).take_while(|w| w.starts_with('-')).any(|w| !w.starts_with("--") && w.contains('n'))
+}
+
+/// Whether a runner runs a command of the project's own by these words: the
+/// first is no program known here, or one of the system's whose name a
+/// project gives to a command of its own (`pdm run test`).
+fn by_a_name(words: &[String]) -> bool {
+    let Some(first) = words.first().map(String::as_str) else { return false };
+    let program = first.contains(['/', '.']) || interprets(first) || BEFORE.contains(&first) || SHELLS.contains(&first) || matches!(first, "make" | "gmake" | "just");
+    matches!(first, "test" | "fmt" | "sync" | "open" | "clear" | "export" | "diff" | "patch" | "split") || !program && what(&words[..1], "").unknown
 }
 
 fn python(name: &str) -> bool {
     name.strip_prefix("python").or_else(|| name.strip_prefix("pypy")).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// Whether it runs the file it is given.
+fn interprets(name: &str) -> bool {
+    matches!(name, "node" | "ruby" | "perl" | "php" | "tsx" | "ts-node" | "deno") || python(name)
 }
 
 /// What a command is.
@@ -646,11 +716,17 @@ const NESTED: usize = 16;
 
 /// What the words of a command say that it is.
 fn what(words: &[String], folder: &str) -> Is {
-    if words.iter().filter(|w| matches!(name_of(w), "xargs" | "find" | "fd" | "npm" | "pnpm" | "yarn" | "bun")).count() > NESTED {
+    if words.iter().filter(|w| matches!(name_of(w), "xargs" | "find" | "fd" | "npm" | "pnpm" | "yarn" | "bun" | "composer")).count() > NESTED {
         return unknown();
     }
     let is = by_words(words, folder);
     if !is.checks.is_empty() && words.iter().any(|w| ENDS_WELL.contains(&w.as_str())) {
+        return unknown();
+    }
+    // A script that is asked what it takes, or what it would run, may tell
+    // that alone, or know nothing of it and run.
+    let asks = |w: &String| matches!(w.as_str(), "--help" | "-h" | "--version" | "--usage" | "--collect-only" | "--co" | "--dry-run") || w.starts_with("--list");
+    if is.checks.iter().any(|(_, tool, _)| *tool == Tool::Any) && words.iter().skip(1).any(asks) {
         return unknown();
     }
     // A file of the project's may be called as a program of the system is:
@@ -698,14 +774,14 @@ fn by_words(words: &[String], folder: &str) -> Is {
             "build" => check(Kind::Build, Tool::Other),
             "vet" => check(Kind::Types, Tool::Other),
             "fmt" => writes("go fmt"),
-            "run" | "generate" | "tool" => unknown(),
-            _ => known(),
+            "bug" | "clean" | "doc" | "env" | "fix" | "get" | "help" | "install" | "list" | "mod" | "telemetry" | "version" | "work" | "" => known(),
+            _ => unknown(),
         },
         "pytest" | "py.test" if looks(&["-h", "-V", "--collect-only", "--co", "--fixtures", "--markers"]) => known(),
         "pytest" | "py.test" => check(Kind::Tests, Tool::Pytest),
         "unittest" => check(Kind::Tests, Tool::Unittest),
-        "tox" if looks(&["-h", "-l", "-a", "--listenvs"]) => known(),
-        "tox" => check(Kind::Tests, Tool::Other),
+        "tox" if looks(&["-h", "-l", "-a", "-av", "--listenvs"]) => known(),
+        "tox" => tox(&rest),
         "jest" if looks(&["-h", "--listTests", "--showConfig", "--clearCache", "--init"]) => known(),
         "jest" => check(Kind::Tests, Tool::Jest),
         "vitest" if looks(&["-h", "-v"]) || matches!(sub, "list" | "init") => known(),
@@ -793,6 +869,8 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "cmake" if has(&["--build"]) => unknown(),
         "make" | "gmake" | "just" => targets(program, &rest),
         "npm" | "pnpm" | "yarn" | "bun" => scripts(program, &rest, folder),
+        runner if RUNNERS.contains(&runner) || matches!(runner, "bundle" | "composer") => manager(program, &rest, folder),
+        shell if SHELLS.contains(&shell) && only_reads(words) => known(),
         "git" => git(&rest),
         "sed" if rest.iter().any(|w| *w == "--in-place" || w.starts_with("--in-place=") || w.starts_with('-') && !w.starts_with("--") && w.contains('i')) => writes("sed -i"),
         "perl" if rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('i')) => writes("perl -i"),
@@ -815,7 +893,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "docker" if matches!(sub, "ps" | "images" | "logs" | "inspect" | "version" | "info" | "stop" | "rm" | "pull") => known(),
         "node" | "python" | "ruby" | "perl" | "php" if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "-v" | "-V" | "--help")) => known(),
         "cat" | "tail" | "head" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "awk" | "gawk" | "sed" | "less" | "more" | "bat" | "jq" | "yq" | "sort" | "uniq" | "cut" | "tr" | "tac" | "nl" | "column" | "paste" | "strings" | "curl" | "wget" | "gh" | "diff" | "cmp" | "comm" | "xxd" | "od" | "hexdump" | "fold" | "fmt" | "base64" | "tee" => prints(),
-        "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "uv" | "poetry" | "pipenv" | "brew" | "apt" | "apt-get" | "gem" | "bundle" | "composer" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "tmux" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
+        "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "brew" | "apt" | "apt-get" | "gem" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "tmux" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
         _ => script(words),
     }
 }
@@ -829,7 +907,11 @@ fn through_another(words: &[String], folder: &str) -> Is {
 /// A file that is run: `tools/test-chromium.py`, `./run.sh`.
 fn script(words: &[String]) -> Is {
     let first = name_of(&words[0]);
-    let runs = matches!(first, "node" | "ruby" | "perl" | "php" | "tsx" | "ts-node" | "deno") || python(first);
+    let runs = interprets(first);
+    // Only how the file is written is looked at.
+    if words[1..].iter().take_while(|w| w.starts_with('-')).any(|w| matches!((first, w.as_str()), ("node", "--check" | "-c") | ("php", "-l" | "--syntax-check"))) {
+        return known();
+    }
     let file = if runs { words[1..].iter().find(|w| !w.starts_with('-')) } else { words.first() };
     let Some(file) = file.filter(|_| !runs || !words[1..].iter().any(|w| matches!(w.as_str(), "-c" | "-e" | "-p" | "--eval" | "--print"))) else { return unknown() };
     let name = file.rsplit('/').next().unwrap_or(file);
@@ -849,12 +931,14 @@ fn targets(program: &str, rest: &[&str]) -> Is {
             "-i" => return unknown(),
             "-C" | "-f" | "-I" | "-o" | "-W" | "--directory" | "--file" | "--justfile" | "--working-directory" | "-d" | "--set" => n += 1,
             word if word.starts_with('-') || assigns(word) => {}
-            word => names.push(word),
+            word => {
+                names.push(word);
+                // What follows a recipe of just is what that is given.
+                if program == "just" {
+                    break;
+                }
+            }
         }
-    }
-    // What follows a recipe of just is what that is given.
-    if program == "just" {
-        names.truncate(1);
     }
     let mut all = Is::default();
     let several = names.len() > 1;
@@ -910,6 +994,59 @@ fn scripts(program: &str, rest: &[&str], folder: &str) -> Is {
             let is = what(&own, folder);
             if is.checks.is_empty() || matches!(is.checks[0].1, Tool::Any) { by_name(name, &format!("{program} {name}")) } else { is }
         }
+    }
+}
+
+/// What manages a project's packages, and runs its own commands by their
+/// names: `pdm run test`, `composer test`.
+fn manager(program: &str, rest: &[&str], folder: &str) -> Is {
+    /// Words of their own that run none of the project's.
+    const COMPOSER: [&str; 24] = ["about", "archive", "audit", "browse", "bump", "check-platform-reqs", "clear-cache", "config", "create-project", "dump-autoload", "dumpautoload", "fund", "help", "init", "install", "licenses", "list", "outdated", "remove", "require", "search", "show", "update", "validate"];
+    const OTHERS: [&str; 34] = [
+        "add", "audit", "auth", "build", "cache", "check", "config", "env", "export", "graph", "help", "import", "info", "init", "install", "list", "lock", "new", "open", "outdated", "pip", "publish", "python", "remove", "search", "self", "show", "sync", "tree", "uninstall", "update", "upgrade", "venv", "version",
+    ];
+    let mut words = rest.iter().skip_while(|w| w.starts_with('-'));
+    let word = words.next().copied().unwrap_or_default();
+    let mut given = words.skip_while(|w| w.starts_with('-'));
+    let own = if program == "composer" { COMPOSER.contains(&word) } else { OTHERS.contains(&word) && !matches!((program, word), ("pdm" | "rye", "check")) };
+    match (program, word) {
+        (_, word) if own || word.is_empty() => known(),
+        ("composer", "exec") => what(&given.map(|w| (*w).to_owned()).collect::<Vec<_>>(), folder),
+        (_, "run" | "run-script") => given.next().map_or_else(known, |name| by_name(name, &format!("{program} run {name}"))),
+        ("bundle", _) => unknown(),
+        (_, word) => by_name(word, &format!("{program} {word}")),
+    }
+}
+
+/// `tox` by the environments it is held to: all that it has are tests.
+fn tox(rest: &[&str]) -> Is {
+    let (mut names, mut words) = (Vec::new(), Vec::new());
+    let mut n = 0;
+    while let Some(word) = rest.get(n).filter(|w| **w != "--") {
+        n += 1;
+        let short = ["-e", "-m", "-f"].iter().find_map(|own| word.strip_prefix(own));
+        match short.or_else(|| word.strip_prefix("--env=")) {
+            Some(joined) => {
+                names.extend(if joined.is_empty() { rest.get(n).copied().unwrap_or_default() } else { joined.trim_start_matches('=') }.split(','));
+                n += usize::from(joined.is_empty());
+            }
+            None if matches!(*word, "-c" | "--conf" | "--workdir" | "--root" | "-x" | "--override") => n += 1,
+            None if !word.starts_with('-') => words.push(*word),
+            None => {}
+        }
+    }
+    match words.first().copied().unwrap_or("run") {
+        "run" | "r" | "run-parallel" | "p" => {}
+        "list" | "l" | "config" | "c" | "devenv" | "d" | "depends" | "de" | "quickstart" | "q" | "help" => return known(),
+        _ => return unknown(),
+    }
+    // `py311`, `3.12-django`: a Python, and none of its parts a check.
+    let kinds = |name: &str| by_name(name, name).checks.first().map(|check| check.0);
+    let tests = |name: &&str| kinds(name) == Some(Kind::Tests) || name.split('-').any(|part| python(&format!("python{}", part.trim_start_matches("pypy").trim_start_matches("py")))) && !name.split('-').any(|part| kinds(part).is_some_and(|kind| kind != Kind::Tests));
+    match names.as_slice() {
+        all if all.iter().all(tests) => check(Kind::Tests, Tool::Other),
+        [name] => by_name(name, &format!("tox -e {name}")),
+        _ => unknown(),
     }
 }
 
@@ -984,15 +1121,22 @@ fn gradle(program: &str, rest: &[&str]) -> Is {
         }
     }
     let mut all = Is::default();
+    let last = |task: &str| task.rsplit(':').next().unwrap_or(task).to_owned();
+    let tests = |name: &str| name == "test" || name.ends_with("Test") || name.ends_with("Tests");
+    let untested = skipped.iter().any(|task| tests(&last(task)));
     for task in &tasks {
-        let name = task.rsplit(':').next().unwrap_or(task);
+        let name = last(task);
         let low = name.to_ascii_lowercase();
         let starts = |all: &[&str]| all.iter().any(|w| low.starts_with(w));
         let kind = if starts(&["assemble"]) {
             Some(Kind::Build)
         } else if starts(&["compile", "bundle", "package", "install", "process", "merge", "lint", "clean", "tasks", "dependencies", "properties", "projects", "help", "wrapper"]) {
             None
-        } else if matches!(name, "test" | "check" | "verify") || name.ends_with("Test") || name.ends_with("Tests") {
+        } else if matches!(name.as_str(), "check" | "verify") && untested {
+            // What else it holds the project to is not said.
+            all.unknown = true;
+            None
+        } else if matches!(name.as_str(), "check" | "verify") || tests(&name) {
             Some(Kind::Tests)
         } else if name == "build" {
             // It tests too, unless it is told not to.
@@ -1103,7 +1247,7 @@ impl Walk<'_> {
     /// Whether a part of a line cannot be what made it fail.
     fn tame(&self, node: &Node) -> bool {
         match node {
-            Node::One(one) => matches!(bare(&one.words), Bare::Words(words, _) if what(&words, self.folder).tame),
+            Node::One(one) => matches!(bare(&one.words).run, Runs::Words(words) if what(&words, self.folder).tame),
             _ => false,
         }
     }
@@ -1189,9 +1333,9 @@ impl Walk<'_> {
                 let words: Vec<Vec<String>> = all
                     .iter()
                     .map(|node| match node {
-                        Node::One(one) => match bare(&one.words) {
-                            Bare::Words(words, _) => words,
-                            Bare::Script(..) => one.words.clone(),
+                        Node::One(one) => match bare(&one.words).run {
+                            Runs::Words(words) => words,
+                            Runs::Script { .. } => one.words.clone(),
                         },
                         _ => vec!["(…)".into()],
                     })
@@ -1240,14 +1384,18 @@ impl Walk<'_> {
         let (from, to) = whole.unwrap_or((one.from, one.to));
         let text = on_one_line(self.line.get(from..to).unwrap_or_default());
         let limited = self.limited || one.words.iter().any(|w| matches!(name_of(w), "timeout" | "gtimeout"));
-        let (words, set) = match bare(&one.words) {
-            Bare::Words(words, set) => (words, [self.set.clone(), set].concat()),
-            Bare::Script(script, ends, pipes, set) => {
+        let Bare { run, set, folder } = bare(&one.words);
+        let set = [self.set.clone(), set].concat();
+        // Where it alone runs: what comes after it stands where it stood.
+        let here = folder.map(|to| into_folder(&self.here, &to));
+        let words = match run {
+            Runs::Words(words) => words,
+            Runs::Script { text: script, ends, pipes } => {
                 if self.deep >= 3 || !one.into.is_empty() {
                     return None;
                 }
                 let node = read(&script)?;
-                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: self.here.clone(), ends, pipes, set: [self.set.clone(), set].concat(), limited, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
+                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
                 inner.walk(&node, end, sight, None)?;
                 (self.pipe, self.chains) = (inner.pipe, inner.chains);
                 self.parts.append(&mut inner.parts);
@@ -1287,8 +1435,9 @@ impl Walk<'_> {
         {
             is = Is { unknown: *kind != Kind::Tests, ..check(*kind, Tool::Any) };
         }
+        let here = here.unwrap_or_else(|| self.here.clone());
         // Somewhere else it changes nothing here.
-        is.away |= outside(&self.here, self.folder) && !words.iter().any(|w| !self.folder.is_empty() && w.starts_with(self.folder));
+        is.away |= outside(&here, self.folder) && !words.iter().any(|w| !self.folder.is_empty() && w.starts_with(self.folder));
         let sight = if one.into.is_empty() { sight } else { Sight::Nothing };
         // Of several in one the end says how all of them went, or that one
         // did not go well.
@@ -1298,7 +1447,7 @@ impl Walk<'_> {
             text,
             words: words.clone(),
             set: set.clone(),
-            here: self.here.clone(),
+            here: here.clone(),
             end: end.clone(),
             sight,
             mixed: false,
@@ -1307,7 +1456,7 @@ impl Walk<'_> {
             limited,
             writes: is.writes.clone(),
             away: is.away,
-            abroad: abroad(&self.here, &words, self.folder),
+            abroad: abroad(&here, &words, self.folder),
             unknown: is.unknown,
             idle: is.idle,
             follows: false,

@@ -210,11 +210,12 @@ impl Scope {
         let mut words = part.words.iter().map(String::as_str).collect::<Vec<_>>();
         let first = words.first().map(|w| w.rsplit('/').next().unwrap_or(w)).unwrap_or_default();
         // Of these the second word says what they do.
-        let two = matches!(first, "cargo" | "go" | "swift" | "bun" | "deno" | "dotnet" | "npm" | "pnpm" | "yarn" | "make" | "gmake" | "just" | "playwright" | "cypress" | "mix" | "vite" | "next" | "biome" | "ruff" | "golangci-lint" | "node" | "python" | "python3" | "rake");
+        let two = matches!(first, "cargo" | "go" | "swift" | "bun" | "deno" | "dotnet" | "npm" | "pnpm" | "yarn" | "make" | "gmake" | "just" | "playwright" | "cypress" | "mix" | "vite" | "next" | "biome" | "ruff" | "golangci-lint" | "node" | "python" | "python3" | "rake" | "composer" | "uv" | "poetry" | "pipenv" | "pdm" | "rye");
         let scripts = matches!(first, "npm" | "pnpm" | "yarn" | "bun") && tool == Tool::Any;
+        let named = scripts || matches!(first, "composer" | "uv" | "poetry" | "pipenv" | "pdm" | "rye");
         let mut name = vec![first.to_owned(), format!("{tool:?}"), kind.word().to_owned()];
         words.drain(..usize::from(!words.is_empty()));
-        words.retain(|w| !(scripts && matches!(*w, "run" | "run-script")));
+        words.retain(|w| !(named && matches!(*w, "run" | "run-script")));
         if two && let Some(at) = words.iter().position(|w| !w.starts_with(['-', '+'])) {
             let word = match (first, words.remove(at)) {
                 ("cargo", "t") | ("npm" | "pnpm", "t" | "tst") => "test",
