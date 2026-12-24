@@ -579,6 +579,12 @@ impl Driver for Asleep {
         self.inner_mut().is_some_and(|inner| inner.outdated())
     }
 
+    fn about(&mut self) {
+        if let Some(inner) = self.inner_mut() {
+            inner.about();
+        }
+    }
+
     /// Whether another conversation can be shown there: also of one that
     /// sleeps, which says why not.
     fn opens(&self) -> bool {

@@ -323,6 +323,10 @@ impl Driver for Setup {
         self.inner.outdated()
     }
 
+    fn about(&mut self) {
+        self.inner.about();
+    }
+
     fn fds(&self) -> Vec<RawFd> {
         let mut fds = self.inner.fds();
         if let Phase::Running { out, .. } = &self.phase {

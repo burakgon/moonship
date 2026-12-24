@@ -333,11 +333,12 @@ fn start_mode(agent: crate::agents::Agent, may: May) -> Option<&'static str> {
     }
 }
 
-/// Whether the person said yes to the agent in this folder, as its chat's
-/// gate asks before it starts: a repository's own settings for the agent,
-/// its allow rules and hooks, apply only then. Its record is read where the
-/// agent keeps it when it starts with `variables`, its profile's, which
-/// may move it; where that cannot be told, nothing is trusted.
+/// Whether the person said yes to the agent in this folder and in the
+/// project's other repositories, as its chat's gate asks before it starts: a
+/// repository's own settings for the agent, its allow rules and hooks, apply
+/// only then. Its record is read where the agent keeps it when it starts with
+/// `variables`, its profile's, which may move it; where that cannot be told,
+/// nothing is trusted.
 fn trusted(agent: crate::agents::Agent, folder: &str, variables: &[(String, String)]) -> bool {
     use crate::chat::trust;
     let Some(asked) = trust::of(agent) else { return true };
@@ -345,7 +346,7 @@ fn trusted(agent: crate::agents::Agent, folder: &str, variables: &[(String, Stri
     if record.is_none() && asked != trust::Agent::Other {
         return false;
     }
-    trust::trusted(asked, Path::new(folder), record.as_deref())
+    trust::untrusted(asked, Path::new(folder), record.as_deref(), &mut Vec::new()).is_empty()
 }
 
 /// What the person has to do before the agent starts in this folder, with

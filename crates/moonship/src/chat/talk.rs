@@ -1211,6 +1211,10 @@ impl Talk {
         if !self.next_goes(driver) || self.gate {
             return;
         }
+        driver.about();
+        if driver.blocked() {
+            return driver.waiting();
+        }
         while let Some(id) = self.due() {
             let Some(mut item) = self.memory(&id).cloned() else { return };
             // The words of a scheduled run that is gone never go by
@@ -2081,6 +2085,9 @@ impl Talk {
             }
         }
         let steer = when == "now" && self.steerable();
+        if self.running.is_none() {
+            driver.about();
+        }
         if steer {
             self.dispatch(item, true, driver);
         } else if self.running.is_some() || self.gated.is_some() || self.holds() || (when == "after" && (waiting || self.held.is_some())) {
@@ -2495,7 +2502,9 @@ impl Talk {
             driver.waiting();
             return Ok(J::obj());
         }
+        driver.about();
         if self.running.is_none() && driver.blocked() {
+            driver.waiting();
             return Err(format!("{name} can't take it yet."));
         }
         let at = self.new_at();

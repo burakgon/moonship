@@ -316,7 +316,19 @@ queue. The yes is kept in Moonship's record (never the agent's: Codex itself wri
 chat begins a conversation there, as it does for its own program) and the words go; the no is a note "Claude Code was
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval. OpenCode and the agents over ACP but Antigravity have Moonship's record
-alone, and Pi's chat asks nothing. A scheduled task's run asks the same before its agent starts, with no card: of the
+alone, and Pi's chat asks nothing.
+
+In a project with several repositories an agent starts with all of them, so each needs a yes: one for a repository is
+for no other, not for one inside it either. One card asks for all that none covers yet. For one folder it is the card
+above, and `what` names that one, which may be another than the chat's: then the no says "Claude Code was not started.
+The folder server is not trusted." For more it has `"title":"Do you trust these folders?"` and
+`"folders":["/…/web","/…/server"]`, each as `what` names one, and `what` has them all, one after the other with ", "
+between, for a client that knows of one. A client shows `folders` where the card has them. The yes is kept for exactly
+those the card named. Where the project got another repository meanwhile a card for that one follows, and so does one
+before the next message once a chat has rested and its agent starts again. Of a repository whose folder is gone nothing
+is asked, and it is not given to the agent.
+
+A scheduled task's run asks the same before its agent starts, with no card: of the
 record where the agent keeps it as the task's profile starts it (Claude Code's `.claude.json` in the profile's
 `CLAUDE_CONFIG_DIR`, Codex's `config.toml` in its `CODEX_HOME`, Antigravity's settings under its `HOME`, else where
 the agent's own program finds them), and of Moonship's. Where none says yes, the run fails: "Trust this folder for
@@ -580,7 +592,7 @@ has no `turn`; a message sent into a running turn has it.
             run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an
             edit, with the reviewer's words in `out`. A line the person ran with `!` in a Codex chat is a `run` step
             `"by":"you"` with no `turn`, on its own line as in a Pi chat. A thought of Pi's and of Codex's has its `ms`.
-    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"plan"?,
+    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "number"?,"count"?,"skip"?:"stop","action"?:{"id","name"},

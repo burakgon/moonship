@@ -332,6 +332,12 @@ impl Claude {
         J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
     }
 
+    /// Whether it runs or may start, for what is asked of it beside a message.
+    fn may_start(&mut self) -> Result<(), String> {
+        self.about();
+        if self.gate.open() { Ok(()) } else { Err("Claude Code has not started here: its folder is not trusted yet.".into()) }
+    }
+
     /// Starts `claude` without its interface, and asks it what it is.
     pub fn start(&mut self) -> Result<(), String> {
         if self.process.is_some() {
@@ -1583,7 +1589,9 @@ impl Driver for Claude {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         if let Some(yes) = self.gate.answer(id, answer.str("choice").unwrap_or_default()) {
-            if !yes {
+            if yes {
+                self.waiting();
+            } else {
                 self.events.push(Event::Set(self.gate.refused()));
                 self.events.push(Event::NotStarted);
             }
@@ -1751,9 +1759,7 @@ impl Driver for Claude {
                 if self.working {
                     return Err("Compact once it is quiet.".into());
                 }
-                if !self.gate.open() {
-                    return Err("Claude Code has not started here: its folder is not trusted yet.".into());
-                }
+                self.may_start()?;
                 self.start()?;
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");
@@ -1878,6 +1884,12 @@ impl Driver for Claude {
     fn waiting(&mut self) {
         if let Some(card) = self.gate.ask() {
             self.events.push(Event::Set(card));
+        }
+    }
+
+    fn about(&mut self) {
+        if self.process.is_none() {
+            self.gate.look();
         }
     }
 

@@ -983,6 +983,12 @@ impl Driver for Acp {
         self.has_servers()
     }
 
+    fn about(&mut self) {
+        if self.process.is_none() {
+            self.gate.look();
+        }
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.process.as_ref().map(Process::fds).unwrap_or_default()
     }
@@ -1043,7 +1049,9 @@ impl Driver for Acp {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let key = ask.str("id").unwrap_or_default();
         if let Some(yes) = self.gate.answer(key, answer.str("choice").unwrap_or_default()) {
-            if !yes {
+            if yes {
+                self.waiting();
+            } else {
                 self.events.push(Event::Set(self.gate.refused()));
                 self.events.push(Event::NotStarted);
             }

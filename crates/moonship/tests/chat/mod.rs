@@ -82,6 +82,39 @@ pub(super) fn trust_in_records(ms: &Moonship, folder: &std::path::Path) {
     std::fs::write(home.join(".gemini/antigravity-cli/settings.json"), format!(r#"{{"trustedWorkspaces":["{folder}"]}}"#)).unwrap();
 }
 
+/// Runs Git in `at`, as somebody.
+#[track_caller]
+fn git_in(at: &std::path::Path, args: &[&str]) -> String {
+    let done = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(at).output().unwrap();
+    assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8(done.stdout).unwrap()
+}
+
+/// A repository in `at` with a commit, and its whole path.
+fn repository(at: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(at).unwrap();
+    git_in(at, &["init", "-q", "-b", "main"]);
+    git_in(at, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    at.canonicalize().unwrap()
+}
+
+/// Makes a project of `root` with `others` beside its own repository, as a
+/// person adds them; told again, those it does not have yet. The lab keeps
+/// its files elsewhere than a person's Moonship does, and tells no Terminal
+/// where: a chat finds them at the usual place.
+fn project(ms: &Moonship, root: &std::path::Path, others: &[&std::path::Path]) {
+    let root = root.to_str().unwrap();
+    ms.ok(&["projects", "add", root]);
+    for other in others {
+        ms.ok(&["projects", "repositories", root, "add", other.to_str().unwrap()]);
+    }
+    let usual = ms.dir.join("home/.local/state/moonship");
+    std::fs::create_dir_all(&usual).unwrap();
+    for name in ["restore.projects", "restore.projects.repositories"] {
+        std::fs::copy(ms.dir.join("state").join(name), usual.join(name)).unwrap();
+    }
+}
+
 /// The value of the string member `name` in a line, if it has one.
 fn field(line: &str, name: &str) -> Option<String> {
     let at = line.find(&format!("\"{name}\":\""))? + name.len() + 4;

@@ -157,81 +157,104 @@ pub fn scanned(line: &str, name: &str) -> Option<J> {
     number.parse::<f64>().ok().map(J::Num)
 }
 
-/// Whether the agent may start in its folder, and the card that asks the
-/// person where neither the agent's record nor Moonship's says so.
+/// Whether the agent may start in its folder, which it gets with the other
+/// repositories of the project, and the card that asks the person where
+/// neither the agent's record nor Moonship's says so.
 #[derive(Debug)]
 pub struct Gate {
     agent: crate::chat::trust::Agent,
     name: &'static str,
     folder: std::path::PathBuf,
     config: Option<std::path::PathBuf>,
-    open: bool,
-    card: Option<String>,
+    /// What is not trusted of it, as the last look found: the repositories,
+    /// and the folder itself where it lies in none.
+    untrusted: Vec<std::path::PathBuf>,
+    /// The card that asks now, and what it names: a yes is for that alone.
+    card: Option<(String, Vec<std::path::PathBuf>)>,
+    /// What the last card named.
+    named: Vec<std::path::PathBuf>,
+    /// What was found trusted, or said to be here: that holds for this chat,
+    /// also where a yes could not be written down.
+    trusted: Vec<std::path::PathBuf>,
     asked: u32,
 }
 
 impl Gate {
     pub fn new(agent: crate::chat::trust::Agent, name: &'static str, folder: &str, config: Option<std::path::PathBuf>) -> Gate {
-        let folder = std::path::PathBuf::from(folder);
-        let open = crate::chat::trust::trusted(agent, &folder, config.as_deref());
-        Gate { agent, name, folder, config, open, card: None, asked: 0 }
+        let mut gate = Gate { agent, name, folder: folder.into(), config, untrusted: Vec::new(), card: None, named: Vec::new(), trusted: Vec::new(), asked: 0 };
+        gate.look();
+        gate
+    }
+
+    /// Asks the records again, about the repositories the project has now.
+    pub fn look(&mut self) {
+        self.untrusted = crate::chat::trust::untrusted(self.agent, &self.folder, self.config.as_deref(), &mut self.trusted);
     }
 
     /// Whether the agent may start.
     pub fn open(&self) -> bool {
-        self.open
+        self.untrusted.is_empty()
     }
 
-    /// The card to set, if the folder is not trusted by now and no card
-    /// asks already.
+    /// The card to set, if a folder is not trusted by now and no card asks
+    /// already: one for all of them.
     pub fn ask(&mut self) -> Option<J> {
-        if self.open || self.card.is_some() {
+        if self.open() || self.card.is_some() {
             return None;
         }
-        if crate::chat::trust::trusted(self.agent, &self.folder, self.config.as_deref()) {
-            self.open = true;
+        self.look();
+        if self.open() {
             return None;
         }
         self.asked += 1;
         let id = format!("trust-{}-{}", self.asked, &crate::chat::journal_id()[..8]);
-        self.card = Some(id.clone());
-        let shown = crate::chat::trust::shown(&self.folder);
-        Some(
-            J::obj()
-                .with("id", id)
-                .with("kind", "ask")
-                .with("of", "allow")
-                .with("title", "Do you trust this folder?")
-                .with("trust", true)
-                .with("what", shown.display().to_string())
-                .with("why", format!("{} can read, change and run files here, and settings kept in the folder can run commands without asking.", self.name))
-                .with("choices", J::Arr(vec![J::obj().with("id", "trust").with("name", "Trust and Go On").with("main", true), J::obj().with("id", "deny").with("name", "Don’t Trust").with("no", true)]))
-                .with("state", "open"),
-        )
+        let folders: Vec<String> = self.untrusted.iter().map(|folder| folder.display().to_string()).collect();
+        self.card = Some((id.clone(), self.untrusted.clone()));
+        self.named.clone_from(&self.untrusted);
+        let mut card = J::obj()
+            .with("id", id)
+            .with("kind", "ask")
+            .with("of", "allow")
+            .with("title", if folders.len() > 1 { "Do you trust these folders?" } else { "Do you trust this folder?" })
+            .with("trust", true)
+            .with("what", folders.join(", "))
+            .with("why", format!("{} can read, change and run files here, and settings kept in the folder can run commands without asking.", self.name))
+            .with("choices", J::Arr(vec![J::obj().with("id", "trust").with("name", "Trust and Go On").with("main", true), J::obj().with("id", "deny").with("name", "Don’t Trust").with("no", true)]))
+            .with("state", "open");
+        // A reader of before has them all in `what`.
+        if folders.len() > 1 {
+            card.set("folders", J::Arr(folders.into_iter().map(J::from).collect()));
+        }
+        Some(card)
     }
 
     /// The person's answer, if `ask` is this gate's card: whether they
-    /// trust the folder. A yes is kept for the next chat there.
+    /// trust what it names. A yes is kept for the next chat there, and for
+    /// nothing the card did not name: [`Gate::ask`] asks about that.
     pub fn answer(&mut self, ask: &str, choice: &str) -> Option<bool> {
-        if self.card.as_deref() != Some(ask) {
-            return None;
-        }
-        self.card = None;
+        let (_, folders) = self.card.take_if(|(id, _)| id == ask)?;
         let yes = choice == "trust";
         if yes {
-            let _ = crate::chat::trust::remember(&crate::chat::trust::shown(&self.folder));
-            self.open = true;
+            for folder in folders {
+                let _ = crate::chat::trust::remember(&folder);
+                self.trusted.push(folder);
+            }
+            self.look();
         }
         Some(yes)
     }
 
     /// What the chat says after a no.
     pub fn refused(&self) -> J {
-        J::obj()
-            .with("id", format!("note-untrusted-{}", self.asked))
-            .with("kind", "note")
-            .with("tone", "bad")
-            .with("text", format!("{} was not started. Its folder is not trusted.", self.name))
+        let own = crate::chat::trust::shown(&self.folder);
+        let last = |folder: &std::path::PathBuf| folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let names: Vec<String> = self.named.iter().map(last).collect();
+        let why = match names.as_slice() {
+            [_] if self.named[0] == own => "Its folder is not trusted.".to_owned(),
+            [name] => format!("The folder {name} is not trusted."),
+            names => format!("The folders {} are not trusted.", crate::chat::several::named(names.iter().map(String::as_str))),
+        };
+        J::obj().with("id", format!("note-untrusted-{}", self.asked)).with("kind", "note").with("tone", "bad").with("text", format!("{} was not started. {why}", self.name))
     }
 }
 
@@ -428,6 +451,10 @@ pub trait Driver {
     fn outdated(&mut self) -> bool {
         false
     }
+    /// A message is about to go: which repositories the project has is read
+    /// again where the agent would start for it, so that one that joined
+    /// since is asked about first.
+    fn about(&mut self) {}
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()

@@ -362,6 +362,23 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
         }
 }
 
+/// What of `folder` and the project's repositories, which an agent that
+/// starts there is given with it, `agent` may not have without asking: each
+/// as the person is asked about it, once. A repository has its own yes, also
+/// one inside another. What is among the `known` is not asked for again, and
+/// what is found trusted joins them.
+pub fn untrusted(agent: Agent, folder: &Path, config: Option<&Path>, known: &mut Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for folder in std::iter::once(folder.to_owned()).chain(super::several::of(folder).into_iter().map(|place| place.folder)) {
+        let shown = shown(&folder);
+        if found.contains(&shown) || known.contains(&shown) {
+            continue;
+        }
+        if trusted(agent, &folder, config) { &mut *known } else { &mut found }.push(shown);
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,6 +26,7 @@ pub mod js;
 pub mod pictures;
 mod play;
 pub(crate) mod ran;
+mod several;
 mod show;
 /// Why a message was not sent, as it is shown (0.29).
 pub use show::refusal;

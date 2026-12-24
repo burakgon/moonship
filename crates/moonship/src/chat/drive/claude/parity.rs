@@ -108,10 +108,8 @@ impl Claude {
 
     /// A control request for a panel: its answer goes to `key`.
     fn ask_claude(&mut self, key: &str, what: &'static str, subtype: &str, more: J) -> Result<Option<J>, String> {
-        if !self.gate.open() {
-            return Err("Claude Code has not started here: its folder is not trusted yet.".into());
-        }
         // A chat at rest starts its agent for it, as for a message.
+        self.may_start()?;
         self.start()?;
         self.control(subtype, more);
         self.parity.looks.insert(format!("m{}", self.requests), (key.to_owned(), what));

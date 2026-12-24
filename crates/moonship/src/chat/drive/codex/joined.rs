@@ -1998,6 +1998,15 @@ impl Driver for Joined {
         }
     }
 
+    /// Before its conversation begins: the server reads the folder then.
+    fn about(&mut self) {
+        if self.session.is_empty()
+            && let Some(own) = self.own_mut()
+        {
+            own.gate.look();
+        }
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.socket.iter().map(Socket::fd).collect()
     }
@@ -2125,8 +2134,10 @@ impl Driver for Joined {
         if let Some(own) = self.own_mut()
             && let Some(yes) = own.gate.answer(id, choice)
         {
-            if yes {
+            if yes && own.gate.open() {
                 own.find();
+            } else if yes {
+                self.waiting();
             } else {
                 let refused = own.gate.refused();
                 self.events.push(Event::Set(refused));

@@ -46,11 +46,17 @@ pub(super) fn rests(ms: &Moonship) {
 
 /// The card that asks, as its line has it: from `"id":"trust-…"` on.
 fn card(client: &mut Client, first: &[String]) -> String {
-    let line = match first.iter().find(|l| l.contains(r#""title":"Do you trust this folder?""#)) {
+    asked(client, first, "Do you trust this folder?")
+}
+
+/// The card of trust with this title, as its line has it.
+fn asked(client: &mut Client, first: &[String], title: &str) -> String {
+    let title = format!(r#""title":"{title}""#);
+    let line = match first.iter().rfind(|l| l.contains(&title)) {
         Some(card) => card.clone(),
-        None => client.until(|l| l.contains(r#""title":"Do you trust this folder?""#)).pop().unwrap(),
+        None => client.until(|l| l.contains(&title)).pop().unwrap(),
     };
-    line[line.find(r#"{"id":"trust-"#).unwrap()..].to_owned()
+    line[line.rfind(r#"{"id":"trust-"#).unwrap()..].to_owned()
 }
 
 fn git(at: &std::path::Path, args: &[&str]) {
@@ -307,4 +313,60 @@ fn a_terminal_that_goes_on_as_a_chat_asks_where_claude_has_not_recorded_a_yes() 
     let asked = card(&mut client, &lines);
     assert!(asked.contains(&format!(r#""what":"{}""#, folder.display())), "{asked}");
     assert!(!log(&ms).contains("turn and on in the chat"));
+}
+
+/// An agent of a project with several repositories works in all of them: one
+/// card asks for those nobody said yes to, a yes is for those it names, and
+/// what the project got since is asked for by a card of its own.
+#[test]
+fn one_card_asks_for_every_folder_not_trusted() {
+    let ms = untrusted();
+    let [web, server, docs, late, last] = ["web", "server", "docs", "late", "last"].map(|name| repository(&ms.dir.join("folder").join(name)));
+    project(&ms, &web, &[&server, &docs]);
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, docs.display())).unwrap();
+    let (_, mut client, first) = chat_in(&ms, &web, Some("first words"));
+    let both = asked(&mut client, &first, "Do you trust these folders?");
+    let (web, server, late, last) = (web.display(), server.display(), late.display(), last.display());
+    assert!(both.contains(&format!(r#""trust":true,"what":"{web}, {server}","#)) && both.contains(&format!(r#""folders":["{web}","{server}"]"#)), "{both}");
+    assert!(both.contains("Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking."), "{both}");
+    assert!(both.contains(r#"{"id":"trust","name":"Trust and Go On","main":true}"#) && both.contains(r#"{"id":"deny","name":"Don’t Trust","no":true}"#), "{both}");
+    // The no starts nothing, keeps nothing and says for which.
+    let answer = |card: &str, choice: &str| format!(r#"{{"do":"answer","ask":"{}","choice":"{choice}"}}"#, field(card, "id").unwrap());
+    let said = client.ask_lines(&answer(&both, "deny")).join("\n");
+    assert!(said.contains("Claude Code was not started. The folders web and server are not trusted.") && said.contains(r#""state":"failed""#), "{said}");
+    let record = ms.dir.join("home/.local/state/moonship/trusted");
+    assert!(!record.exists() && starts(&ms) == 0, "{}", log(&ms));
+    // While the card stands open the project gets another: the yes is for
+    // the two that were named, and the other is asked for alone.
+    let lines = client.ask_lines(r#"{"do":"send","text":"second words","when":"now"}"#);
+    let both = asked(&mut client, &lines, "Do you trust these folders?");
+    project(&ms, std::path::Path::new(&web.to_string()), &[std::path::Path::new(&late.to_string())]);
+    let lines = client.ask_lines(&answer(&both, "trust"));
+    let one = asked(&mut client, &lines, "Do you trust this folder?");
+    assert!(one.contains(&format!(r#""what":"{late}""#)) && !one.contains(r#""folders""#), "{one}");
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), format!("{web}\n{server}\n"));
+    assert_eq!(starts(&ms), 0, "{}", log(&ms));
+    client.say(&format!(r#"{{"key":"yes",{}"#, &answer(&one, "trust")[1..]));
+    client.until(|l| l.contains("You said: second words"));
+    quiet(&mut client);
+    assert_eq!((starts(&ms), log(&ms).matches("turn second words").count()), (1, 1), "{}", log(&ms));
+    // One that comes while Claude Code runs waits until it starts again.
+    project(&ms, std::path::Path::new(&web.to_string()), &[std::path::Path::new(&last.to_string())]);
+    client.ask(r#"{"do":"send","text":"third words","when":"now"}"#);
+    client.until(|l| l.contains("You said: third words"));
+    quiet(&mut client);
+    let pid = log(&ms).lines().rfind(|l| l.starts_with("pid ")).unwrap()[4..].to_owned();
+    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success() {
+        assert!(Instant::now() < deadline, "the stand-in ends");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let lines = client.ask_lines(r#"{"do":"send","text":"fourth words","when":"now"}"#);
+    let one = asked(&mut client, &lines, "Do you trust this folder?");
+    assert!(one.contains(&format!(r#""what":"{last}""#)), "{one}");
+    let said = client.ask_lines(&answer(&one, "deny")).join("\n");
+    assert!(said.contains("Claude Code was not started. The folder last is not trusted."), "{said}");
+    assert_eq!(starts(&ms), 1, "{}", log(&ms));
 }
