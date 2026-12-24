@@ -55,7 +55,7 @@ fn words(told: &Told, quiet: bool) -> String {
     }
     // Of all of them, only what somebody has to do something about.
     let stays = told.stays.iter().filter(|(_, why)| !quiet || matches!(why.as_str(), NO_ROOM | NO_TIME));
-    lines.extend(stays.map(|(id, why)| format!("Terminal {id} stays awake. {}", why_awake(why))));
+    lines.extend(stays.map(|(id, why)| format!("Terminal {id} stays awake. {}", why_awake(why).trim_end_matches(" It stays awake."))));
     if lines.is_empty() {
         lines.push("No quiet agent here can be put to sleep.".into());
     }
@@ -118,8 +118,9 @@ mod tests {
         let told = Told { slept: vec![(7, 640 << 20), (9, 0)], asks: vec![(11, vec![Lost::Typed, Lost::Loop])], stays: vec![(12, WORKING.into()), (13, NO_ROOM.into())] };
         let slept = "Terminal 7 is asleep.\nTerminal 9 is asleep.\nAbout 640 MB is free again.\n";
         let asks = "Terminal 11 stays awake, or something would be lost:\n  What you typed in “Terminal 11” and did not send is lost.\n  Its loop ends. Type /loop again once it is awake.\n";
-        assert_eq!(words(&told, false), format!("{slept}{asks}With --anyway it is put to sleep all the same.\nTerminal 12 stays awake. It is working.\nTerminal 13 stays awake. {NO_ROOM}"));
-        assert_eq!(words(&told, true), format!("{slept}{asks}Terminal 13 stays awake. {NO_ROOM}"));
+        let full = "Terminal 13 stays awake. There is no room to keep its screen.";
+        assert_eq!(words(&told, false), format!("{slept}{asks}With --anyway it is put to sleep all the same.\nTerminal 12 stays awake. It is working.\n{full}"));
+        assert_eq!(words(&told, true), format!("{slept}{asks}{full}"));
         assert_eq!(words(&Told::default(), true), "No quiet agent here can be put to sleep.");
         assert_eq!(words(&Told { stays: vec![(3, NOT_ONE.into())], ..Told::default() }, false), "Terminal 3 stays awake. There is no agent in it that can sleep.");
     }

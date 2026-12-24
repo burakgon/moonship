@@ -103,12 +103,17 @@ pub(super) fn quiet(core: &mut UnixStream) -> Result<Told, String> {
 }
 
 fn one(core: &mut UnixStream, id: u32, knowing: &[&str]) -> Came {
+    let mut moves = BEGAN;
     for turn in 0..TRIES {
         if turn > 0 {
             std::thread::sleep(AGAIN);
         }
         let came = look(core, id, knowing).and_then(|agent| match agent {
-            Some(agent) => agent.sleep(core, knowing),
+            Some(agent) => {
+                // Of one that tells no Status, nobody saw it at rest before.
+                moves = if agent.told.flag("tells") { BEGAN } else { WORKING };
+                agent.sleep(core, knowing)
+            }
             None => Ok(Came::Sleeps(0)),
         });
         match came {
@@ -118,7 +123,7 @@ fn one(core: &mut UnixStream, id: u32, knowing: &[&str]) -> Came {
             Err(why) => return Came::Stays(why),
         }
     }
-    Came::Stays(BEGAN.into())
+    Came::Stays(moves.into())
 }
 
 /// An agent that can be put to sleep, as its Core tells of it for that.
@@ -195,11 +200,7 @@ impl Looked {
         }
         let path = PathBuf::from(self.text("path"));
         // It sleeps all the same where that fails, and its chat says so.
-        if self.told.flag("followed")
-            && let Err(why) = chat::keep_whole(self.terminal, &path)
-        {
-            eprintln!("moonship: the conversation in Terminal {} is not kept while it sleeps: {why}", self.terminal);
-        }
+        let not_kept = self.told.flag("followed").then(|| chat::keep_whole(self.terminal, &path).err()).flatten();
         let mut programs = its;
         programs.extend(served.iter().flat_map(|served| &served.commands).filter_map(|(_, pid)| *pid).flat_map(|pid| all.under(pid)));
         let freed = programs.iter().map(|pid| sys::footprint(*pid)).sum();
@@ -222,6 +223,9 @@ impl Looked {
         if let Err(why) = projects::access_with(core, &["sleep-now", &self.terminal.to_string(), &looked.text()]) {
             let _ = std::fs::remove_file(&path);
             return Err(if passes(&why) { BEGAN.into() } else { why });
+        }
+        if let Some(why) = not_kept {
+            eprintln!("moonship: the conversation in Terminal {} is not kept while it sleeps: {why}", self.terminal);
         }
         // What it left running for the conversation is no program of its own.
         if let Some(Served { server, .. }) = served.filter(|served| !served.commands.is_empty()) {
@@ -457,5 +461,86 @@ fn for_others(words: &[String]) -> bool {
         Some(Agent::Antigravity) => has("server"),
         Some(Agent::OpenCode) => has("serve"),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A number that no computer gives a process.
+    const fn far(pid: Pid) -> Pid {
+        1_000_000_000 + pid
+    }
+
+    /// The processes of a computer that is not there: of each its number, what
+    /// started it, its group, its session and its name, begun in turn.
+    fn computer(all: &[(Pid, Pid, Pid, Pid, &str)]) -> Processes {
+        let process = |at: usize, parent: Pid, group: Pid, name: &str| Process { name: name.into(), parent: far(parent), foreground: 0, started: at as u64 + 1, tty: None, group: far(group), stopped: false };
+        Processes(all.iter().enumerate().map(|(at, &(pid, parent, group, session, name))| (far(pid), (process(at, parent, group, name), far(session)))).collect())
+    }
+
+    /// A person's shell 10 with their Claude Code 20 in front, a job in the
+    /// background and one that was stopped; what the agent runs for itself and
+    /// what it left running; a browser it opened; and another's Terminal.
+    fn persons() -> Processes {
+        computer(&[
+            (10, 1, 10, 10, "zsh"),
+            (20, 10, 20, 10, "claude"),
+            (21, 20, 20, 10, "node"),
+            (30, 10, 30, 10, "npm"),
+            (31, 30, 30, 10, "node"),
+            (40, 10, 40, 10, "sh"),
+            (41, 40, 40, 10, "vim"),
+            (60, 20, 60, 60, "zsh"),
+            (61, 60, 60, 60, "sh"),
+            (62, 61, 60, 60, "cargo"),
+            (63, 62, 60, 60, "rustc"),
+            (70, 20, 70, 70, "firefox"),
+            (80, 1, 80, 80, "zsh"),
+            (81, 80, 81, 80, "codex"),
+        ])
+    }
+
+    #[test]
+    fn the_other_jobs_of_its_shell_are_named_once_each_and_nothing_of_its_own() {
+        assert_eq!(persons().jobs(far(10), far(20)), ["npm", "vim"]);
+        assert_eq!(persons().jobs(far(80), far(81)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_command_is_named_by_what_its_shell_runs() {
+        let all = persons();
+        assert_eq!(all.runs_in(far(60)).as_deref(), Some("cargo"));
+        assert_eq!(all.runs_in(far(21)).as_deref(), Some("node"));
+        assert_eq!(computer(&[(60, 1, 60, 60, "zsh")]).runs_in(far(60)), None);
+        // As its line has it, where its process is told by nobody.
+        assert_eq!(named("/opt/bin/pnpm dev").as_deref(), Some("pnpm"));
+        assert_eq!((named("bash -lc 'pnpm dev'"), named("")), (None, None));
+    }
+
+    /// The agent first, which waking waits for.
+    #[test]
+    fn all_that_ends_with_it_is_counted_also_in_a_session_of_its_own() {
+        let its = persons().of_terminal(far(10), far(20));
+        let mut wanted = vec![20, 10, 21, 30, 31, 40, 41, 60, 61, 62, 63];
+        // A Mac tells nobody how the one speaks with the other.
+        wanted.extend(cfg!(target_os = "macos").then_some(70));
+        assert_eq!(its[0], far(20));
+        let (mut its, mut wanted): (Vec<Pid>, Vec<Pid>) = (its, wanted.into_iter().map(far).collect());
+        its.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(its, wanted);
+    }
+
+    #[test]
+    fn a_server_that_other_conversations_use_goes_on() {
+        let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        for line in ["/usr/bin/codex app-server --listen unix", "opencode serve --port 0"] {
+            assert!(for_others(&words(line)), "{line}");
+        }
+        for line in ["codex resume 7", "opencode --session 7", "node server.js", "claude mcp serve", "npm run serve"] {
+            assert!(!for_others(&words(line)), "{line}");
+        }
     }
 }
