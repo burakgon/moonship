@@ -5,11 +5,17 @@
 //! would be lost. The way from the press to the Core is walked by whoever
 //! asks, on the agent's own computer: what may take a while is never done
 //! on the Core's loop.
-#![allow(dead_code)]
+mod given;
+pub mod line;
+mod put;
 
+use crate::agents::Agent;
 use crate::app::page::names_that;
 use crate::chat::js::J;
+use crate::projects;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
 
 /// How an agent stands with sleep, as `wire::Facts::sleep` tells it. Nothing
 /// is told of what has no such thing: a shell, a chat, a Helper, an agent
@@ -44,6 +50,37 @@ pub const NO_WAY_BACK: &str = "It did not say how to open its conversation again
 pub const FOLDER_GONE: &str = "Its folder is no longer there.";
 pub const A_CHAT: &str = "Shown as a chat, it rests by itself.";
 
+/// The same of a Terminal where there is no such thing: a shell, a chat, a
+/// Helper, or an agent that opens no conversation again.
+pub const NOT_ONE: &str = "There is no agent in it that can sleep.";
+
+/// Why one stays awake, as a sentence: a row of a menu has two words for it.
+pub fn why_awake(why: &str) -> &str {
+    match why {
+        WORKING => "It is working.",
+        ASKS => "It asks you something.",
+        STOPPED => "It is stopped with Ctrl-Z.",
+        LATER => "It goes on by itself later.",
+        HELPER => "It has a Helper.",
+        why => why,
+    }
+}
+
+/// What a size of memory is as a person reads it, by 1024 as the system
+/// counts it: 640 MB, 1.8 GB. None of so little that it is not worth a word.
+pub fn memory(bytes: u64) -> Option<String> {
+    let mb = bytes as f64 / f64::from(1 << 20);
+    let tens = (mb / 10.).round() * 10.;
+    if mb < 50. {
+        return None;
+    }
+    if tens < 1000. {
+        return Some(format!("{tens:.0} MB"));
+    }
+    let gb = format!("{:.1}", mb / 1024.);
+    Some(format!("{} GB", gb.strip_suffix(".0").unwrap_or(&gb)))
+}
+
 /// Whether a reason passes by itself, and so stands at the end of the row.
 pub fn passes(why: &str) -> bool {
     !why.ends_with('.')
@@ -52,12 +89,22 @@ pub fn passes(why: &str) -> bool {
 /// Why one that was to be put to sleep stays awake after all.
 pub const BEGAN: &str = "It has begun to work.";
 pub const NO_ROOM: &str = "There is no room to keep its screen. It stays awake.";
+pub const NO_TIME: &str = "There was no time left for it. It stays awake.";
 
 /// Why one did not wake, beside `FOLDER_GONE` and what it said itself as it
 /// ended.
 pub const CONVERSATION_GONE: &str = "Its conversation is gone.";
 pub const PROFILE_GONE: &str = "Its profile was removed.";
 pub const SILENT: &str = "It said nothing for a minute.";
+/// The same, of one that ended without a word.
+pub const ENDED: &str = "It ended without a word.";
+/// The same, of a conversation another program has now: two would tangle it.
+pub const ELSEWHERE: &str = "Its conversation is open outside Moonship.";
+
+/// The same, where the conversation is open in Terminal `id`.
+pub fn open_in(id: u32) -> String {
+    format!("Its conversation is open in Terminal {id}.")
+}
 
 /// The same, of a program that is not there any more: `agent` by the name a
 /// person knows it by.
@@ -68,6 +115,12 @@ pub fn not_installed(agent: &str) -> String {
 /// What is told of a sleeper as its message, which a window or a phone of
 /// before shows as what the agent said last.
 pub const PRESS_RETURN: &str = "Asleep · Press Return to wake it";
+/// The same while it wakes, and where it did not.
+pub const ON_ITS_WAY: &str = "Waking…";
+
+pub fn not_woken(why: &str) -> String {
+    format!("It did not wake: {why}")
+}
 
 /// What its chat says where its conversation could not be kept.
 pub const NOT_KEPT: &str = "Its conversation shows again once it is awake.";
@@ -178,27 +231,51 @@ impl Told {
     }
 }
 
-/// `sleep ID,ID… [knowing KIND,KIND…]` and `wake ID,ID…`, of this
-/// computer's agents, for who asks over `core`.
+/// How long the answer to `sleep` may take, whichever agents it is asked for:
+/// the conversation of each is kept first, which is read as a whole.
+pub const TAKES: Duration = Duration::from_secs(150);
+
+/// `sleep ID,ID… [knowing KIND,KIND…]`, `sleep quiet`, for all that are quiet
+/// but the one looked at, and `wake ID,ID…`, of this computer's agents, for
+/// who asks over `core`.
 pub fn serve(core: &mut UnixStream, args: &[&str]) -> Result<String, String> {
     let ids = |list: &str| list.split(',').map(|id| id.parse().ok()).collect::<Option<Vec<u32>>>().ok_or("Name agents by their Terminals: 7,9.");
     match args {
+        ["sleep", "quiet"] => Ok(put::quiet(core)?.json()),
         ["sleep", list] => Ok(put(core, &ids(list)?, &[]).json()),
         ["sleep", list, "knowing", kinds] => Ok(put(core, &ids(list)?, &kinds.split(',').collect::<Vec<_>>()).json()),
         ["wake", list] => Ok(J::obj().with("waking", wake(core, &ids(list)?).into_iter().map(|id| J::from(u64::from(id))).collect::<Vec<_>>()).text()),
-        _ => Err("Use sleep ID,ID or wake ID,ID.".into()),
+        _ => Err("Use sleep ID,ID, sleep quiet or wake ID,ID.".into()),
     }
 }
 
 /// Puts agents to sleep, each that is quiet and would lose nothing but the
 /// kinds of `knowing`, which the person was told of.
-pub fn put(_core: &mut UnixStream, ids: &[u32], _knowing: &[&str]) -> Told {
-    Told { slept: ids.iter().map(|&id| (id, 640 << 20)).collect(), ..Told::default() }
+pub fn put(core: &mut UnixStream, ids: &[u32], knowing: &[&str]) -> Told {
+    put::put(core, ids, knowing)
 }
 
 /// Wakes agents, and tells which of them wake now or did already.
-pub fn wake(_core: &mut UnixStream, ids: &[u32]) -> Vec<u32> {
-    ids.to_vec()
+pub fn wake(core: &mut UnixStream, ids: &[u32]) -> Vec<u32> {
+    ids.iter().copied().filter(|id| projects::access_with(core, &["wake-now", &id.to_string()]).is_ok()).collect()
+}
+
+/// Whether `agent` keeps the conversation `session` where the variables of its
+/// `home` say, each with a value or as one that is not there, and then whether
+/// a program has it. None where it is not found.
+pub fn kept(agent: Agent, session: &str, home: &[(&str, Option<&str>)]) -> Option<bool> {
+    let value = |name: &str| match home.iter().find(|(known, _)| *known == name) {
+        Some((_, value)) => value.map(str::to_owned),
+        None => std::env::var(name).ok(),
+    };
+    let folder = match agent {
+        Agent::Antigravity => Path::new(&value("HOME")?).join(crate::antigravity::FOLDER),
+        _ => {
+            let variables: Vec<(String, String)> = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"].into_iter().filter_map(|name| Some((name.to_owned(), value(name)?))).collect();
+            crate::profiles::kept_by(agent, &variables)?
+        }
+    };
+    crate::conversations::kept_in(agent.chat_name(), &folder, session)
 }
 
 #[cfg(test)]
@@ -231,6 +308,12 @@ mod tests {
         );
         // What a later version names that this one cannot is left out.
         assert_eq!(Told::read(r#"{"asks":[{"id":9,"lost":[{"kind":"moon","names":[]}]}]}"#), Some(Told { asks: vec![(9, Vec::new())], ..Told::default() }));
+    }
+
+    #[test]
+    fn memory_is_told_as_a_person_reads_it() {
+        let told = [49 << 20, 50 << 20, 643 << 20, 994 << 20, 996 << 20, 2 << 30, (1 << 30) / 10 * 18].map(|bytes: u64| memory(bytes).unwrap_or_default());
+        assert_eq!(told, ["", "50 MB", "640 MB", "990 MB", "1 GB", "2 GB", "1.8 GB"]);
     }
 
     #[test]

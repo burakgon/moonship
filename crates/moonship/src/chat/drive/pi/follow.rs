@@ -892,7 +892,16 @@ pub fn editor(screen: &vt::Screen) -> Option<String> {
 /// lets choose from, stands between the same rules, and begins with an empty
 /// row.
 pub fn unsent(screen: &vt::Screen) -> bool {
-    editor(screen).is_some_and(|draft| draft.lines().next().is_some_and(|row| !row.trim().is_empty()))
+    field_typed(screen).unwrap_or(false)
+}
+
+/// The same, and none where the prompt is not there, or what stands in its
+/// place may be a list of Pi's as well as a person's words.
+pub fn field_typed(screen: &vt::Screen) -> Option<bool> {
+    let draft = editor(screen)?;
+    let mut rows = draft.lines().map(|row| !row.trim().is_empty());
+    let first = rows.next().unwrap_or(false);
+    (first || !rows.any(|row| row)).then_some(first)
 }
 
 /// Of rows as a screen shows them, those between its last two rules.

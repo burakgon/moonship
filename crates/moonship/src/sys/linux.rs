@@ -145,11 +145,58 @@ pub fn processes() -> Vec<Pid> {
     entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).filter(|&pid: &Pid| pid > 0).collect()
 }
 
+/// The memory this user's process `pid` takes, in bytes, with its share of
+/// what it has in common with others; where the kernel does not tell that,
+/// what is its alone. None of one that is gone.
+pub fn footprint(pid: Pid) -> u64 {
+    let told = |file: &str, name: &str| {
+        let text = std::fs::read_to_string(format!("/proc/{pid}/{file}")).ok()?;
+        text.lines().find_map(|line| line.strip_prefix(name))?.split_whitespace().next()?.parse::<u64>().ok()
+    };
+    told("smaps_rollup", "Pss:").or_else(|| told("status", "RssAnon:")).unwrap_or(0) << 10
+}
+
 /// The files this user's process `pid` holds open.
 pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
     let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return Vec::new() };
     // A socket or a pipe is named by its number, not by a path.
     fds.flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok()).filter(|path| path.is_absolute()).collect()
+}
+
+/// Where the standard input, output and error of this user's process `pid`
+/// go, in that order.
+pub fn streams(pid: Pid) -> [super::Stream; 3] {
+    use super::Stream;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    [0, 1, 2].map(|fd| {
+        let Ok(meta) = std::fs::metadata(format!("/proc/{pid}/fd/{fd}")) else { return Stream::Other };
+        let kind = meta.file_type();
+        // A console, /dev/tty, or one of what a window or ssh drives.
+        let terminal = || matches!(meta.rdev() >> 8 & 0xfff, 4 | 5 | 136..=143);
+        match () {
+            () if kind.is_fifo() || kind.is_socket() => Stream::Program,
+            () if kind.is_char_device() && terminal() => Stream::Terminal,
+            () => Stream::Other,
+        }
+    })
+}
+
+/// Whether this user's process `pid` listens on a port.
+pub fn listens(pid: Pid) -> bool {
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return false };
+    let mut sockets = fds.flatten().filter_map(|fd| Some(std::fs::read_link(fd.path()).ok()?.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.to_owned())).peekable();
+    if sockets.peek().is_none() {
+        return false;
+    }
+    // Of its own network, which may be another than ours. The fourth of each
+    // row is how the socket stands, 0A where it listens; the tenth its number.
+    let rows = ["tcp", "tcp6"].map(|table| std::fs::read_to_string(format!("/proc/{pid}/net/{table}")).unwrap_or_default());
+    let listening: std::collections::HashSet<&str> = rows.iter().flat_map(|rows| rows.lines()).filter_map(|row| {
+        let mut words = row.split_ascii_whitespace();
+        words.nth(3).filter(|state| *state == "0A")?;
+        words.nth(5)
+    }).collect();
+    sockets.any(|socket| listening.contains(socket.as_str()))
 }
 
 /// The variable `name` in the environment this user's process `pid` was

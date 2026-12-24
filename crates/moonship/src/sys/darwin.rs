@@ -38,6 +38,7 @@ unsafe extern "C" {
     fn proc_listallpids(buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
     fn proc_pidfdinfo(pid: c_int, fd: c_int, flavor: c_int, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_pid_rusage(pid: c_int, flavor: c_int, usage: *mut c_void) -> c_int;
     /// CommonCrypto's, in libSystem.
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
 }
@@ -163,36 +164,37 @@ pub fn process(pid: Pid) -> Option<Process> {
     Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started, tty, group: info.pgid as Pid, stopped })
 }
 
+/// A `struct socket_fdinfo` of a TCP socket, by the offsets of the 64-bit
+/// Darwin SDK's: read only when libproc returned the exact layout.
+const PROC_PIDFDSOCKETINFO: c_int = 3;
+const SOCKET_INFO: usize = 792;
+
+fn tcp_socket(pid: Pid, fd: RawFd) -> Option<[u8; SOCKET_INFO]> {
+    const SOCKINFO_TCP: i32 = 2;
+    let mut data = [0u8; SOCKET_INFO];
+    // SAFETY: this is an output buffer with the advertised byte capacity.
+    let told = unsafe { proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, data.as_mut_ptr().cast(), SOCKET_INFO as c_int) };
+    (told == SOCKET_INFO as c_int && socket_field(&data, 256) == SOCKINFO_TCP).then_some(data)
+}
+
+fn socket_field(data: &[u8; SOCKET_INFO], at: usize) -> i32 {
+    i32::from_ne_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+}
+
+fn socket_listens(data: &[u8; SOCKET_INFO]) -> bool {
+    const TSI_S_LISTEN: i32 = 1;
+    socket_field(data, 344) == TSI_S_LISTEN
+}
+
 /// Generation of one listening TCP socket. The offsets are from the 64-bit
 /// Darwin SDK's socket_fdinfo.psi and soi_proto.pri_tcp. Read only when
 /// libproc returned the exact layout. Never keep the kernel's socket pointer.
 pub fn listener_id(pid: Pid, fd: RawFd, address: std::net::SocketAddr) -> Option<u64> {
-    const PROC_PIDFDSOCKETINFO: c_int = 3;
-    const SOCKINFO_TCP: i32 = 2;
-    const TSI_S_LISTEN: i32 = 1;
-    const SIZE: usize = 792;
-    let mut data = [0u8; SIZE];
-    // SAFETY: this is an output buffer with the advertised byte capacity.
-    let n = unsafe {
-        proc_pidfdinfo(
-            pid,
-            fd,
-            PROC_PIDFDSOCKETINFO,
-            data.as_mut_ptr().cast(),
-            SIZE as c_int,
-        )
-    };
-    if n != SIZE as c_int {
+    let data = tcp_socket(pid, fd).filter(socket_listens)?;
+    if u16::from_be_bytes([data[268], data[269]]) != address.port() {
         return None;
     }
-    let field = |at: usize| i32::from_ne_bytes(data[at..at + 4].try_into().unwrap());
-    if field(256) != SOCKINFO_TCP
-        || field(344) != TSI_S_LISTEN
-        || u16::from_be_bytes([data[268], data[269]]) != address.port()
-    {
-        return None;
-    }
-    let ip = match field(184) {
+    let ip = match socket_field(&data, 184) {
         2 if address.is_ipv4() => std::net::IpAddr::V4(std::net::Ipv4Addr::from(
             <[u8; 4]>::try_from(&data[324..328]).ok()?,
         )),
@@ -251,16 +253,27 @@ pub fn processes() -> Vec<Pid> {
     pids
 }
 
-/// The files this user's process `pid` holds open.
-pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
+/// The memory this user's process `pid` takes, in bytes: its footprint, as
+/// Activity Monitor tells it. None of one that is gone.
+pub fn footprint(pid: Pid) -> u64 {
+    // `RUSAGE_INFO_V0`: a `struct rusage_info_v0`, a uuid and ten counts, of
+    // which `ri_phys_footprint` is the eighth.
+    let mut usage = [0u64; 12];
+    // SAFETY: the kernel writes the 96 bytes of that struct, which is what
+    // the buffer holds.
+    let told = unsafe { proc_pid_rusage(pid, 0, usage.as_mut_ptr().cast()) };
+    if told == 0 { usage[9] } else { 0 }
+}
+
+/// What a descriptor is of, as the kernel numbers it.
+const PROX_FDTYPE_VNODE: u32 = 1;
+const PROX_FDTYPE_SOCKET: u32 = 2;
+const PROX_FDTYPE_PIPE: u32 = 6;
+
+/// The descriptors this user's process `pid` holds open. Each a `struct
+/// proc_fdinfo`: the descriptor, then what kind it is of.
+fn descriptors(pid: Pid) -> Vec<[u32; 2]> {
     const PROC_PIDLISTFDS: c_int = 1;
-    /// A `struct vnode_fdinfowithpath`: its `struct proc_fileinfo`, then a
-    /// `struct vnode_info_path`.
-    const PROC_PIDFDVNODEPATHINFO: c_int = 2;
-    const FILE_INFO: usize = 24;
-    const SIZE: usize = FILE_INFO + WORKING_FOLDER + MAXPATHLEN;
-    const PROX_FDTYPE_VNODE: u32 = 1;
-    // Each a `struct proc_fdinfo`: the descriptor, then what kind it is of.
     let mut fds = vec![[0u32; 2]; 256];
     loop {
         // SAFETY: the kernel writes at most the buffer's size to it.
@@ -273,15 +286,54 @@ pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
         }
         fds.resize(count * 2, [0; 2]);
     }
-    let path = |fd: u32| {
-        let mut info = [0u8; SIZE];
-        // SAFETY: this is an output buffer with the advertised byte capacity.
-        let told = unsafe { proc_pidfdinfo(pid, fd as c_int, PROC_PIDFDVNODEPATHINFO, info.as_mut_ptr().cast(), SIZE as c_int) };
-        let path = info.get(FILE_INFO + WORKING_FOLDER..).filter(|_| told == SIZE as c_int)?;
-        let path = &path[..path.iter().position(|&b| b == 0)?];
-        (!path.is_empty()).then(|| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(path)))
-    };
-    fds.iter().filter(|[_, kind]| *kind == PROX_FDTYPE_VNODE).filter_map(|[fd, _]| path(*fd)).collect()
+    fds
+}
+
+/// The file behind a descriptor of process `pid`: its mode, and its path.
+fn file_behind(pid: Pid, fd: u32) -> Option<(u16, std::path::PathBuf)> {
+    /// A `struct vnode_fdinfowithpath`: its `struct proc_fileinfo`, then a
+    /// `struct vnode_info_path`, whose mode comes after the device.
+    const PROC_PIDFDVNODEPATHINFO: c_int = 2;
+    const FILE_INFO: usize = 24;
+    const SIZE: usize = FILE_INFO + WORKING_FOLDER + MAXPATHLEN;
+    let mut info = [0u8; SIZE];
+    // SAFETY: this is an output buffer with the advertised byte capacity.
+    let told = unsafe { proc_pidfdinfo(pid, fd as c_int, PROC_PIDFDVNODEPATHINFO, info.as_mut_ptr().cast(), SIZE as c_int) };
+    let path = info.get(FILE_INFO + WORKING_FOLDER..).filter(|_| told == SIZE as c_int)?;
+    let path = &path[..path.iter().position(|&b| b == 0)?];
+    let mode = u16::from_ne_bytes([info[FILE_INFO + 4], info[FILE_INFO + 5]]);
+    Some((mode, std::path::PathBuf::from(std::ffi::OsStr::from_bytes(path))))
+}
+
+/// The files this user's process `pid` holds open.
+pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
+    let files = descriptors(pid).into_iter().filter(|[_, kind]| *kind == PROX_FDTYPE_VNODE);
+    files.filter_map(|[fd, _]| file_behind(pid, fd)).map(|(_, path)| path).filter(|path| !path.as_os_str().is_empty()).collect()
+}
+
+/// Where the standard input, output and error of this user's process `pid`
+/// go, in that order.
+pub fn streams(pid: Pid) -> [super::Stream; 3] {
+    use super::Stream;
+    const KIND: u16 = 0o170_000;
+    const PIPE: u16 = 0o010_000;
+    const CHARACTERS: u16 = 0o020_000;
+    let fds = descriptors(pid);
+    [0, 1, 2].map(|fd| match fds.iter().find(|[known, _]| *known == fd) {
+        Some([_, PROX_FDTYPE_PIPE | PROX_FDTYPE_SOCKET]) => Stream::Program,
+        Some([_, PROX_FDTYPE_VNODE]) => match file_behind(pid, fd) {
+            Some((mode, _)) if mode & KIND == PIPE => Stream::Program,
+            Some((mode, path)) if mode & KIND == CHARACTERS && path.to_str().is_some_and(|path| path.starts_with("/dev/tty")) => Stream::Terminal,
+            _ => Stream::Other,
+        },
+        _ => Stream::Other,
+    })
+}
+
+/// Whether this user's process `pid` listens on a port.
+pub fn listens(pid: Pid) -> bool {
+    let sockets = descriptors(pid).into_iter().filter(|[_, kind]| *kind == PROX_FDTYPE_SOCKET);
+    sockets.filter_map(|[fd, _]| tcp_socket(pid, fd as RawFd)).any(|socket| socket_listens(&socket))
 }
 
 /// The variable `name` in the environment this user's process `pid` was

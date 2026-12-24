@@ -704,6 +704,49 @@ fn the_alternate_screen_is_a_blank_screen_without_history_that_leaves_the_main_o
 }
 
 #[test]
+fn a_screen_laid_down_keeps_all_that_stood_on_both_and_loses_none_of_it_as_it_gets_narrower() {
+    use vt::{Cursor, Modes};
+    // A shell's two rows, then a program on the alternate screen that asked
+    // for the mouse, pastes in brackets and keys of its own, drew in color
+    // within margins, and ended in the middle of a sequence.
+    let mut s = screen(12, 4, b"$ agent\r\nstarting\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1h\x1b[>5u\x1b[22;2t\x1b]0;Fix it\x07\x1b7");
+    s.feed(b"\x1b[Hsaid a word\x1b[3;1H\x1b[44m> \x1b[2;3r\x1b(0\x1b[38;5");
+    s.lay_down();
+    assert_eq!((s.rows(), s.history()), (vec!["said a word".to_owned(), "".to_owned(), ">".to_owned(), "".to_owned()], vec!["$ agent".to_owned(), "starting".to_owned()]));
+    assert_eq!((s.modes(), s.cursor(), s.title()), (Modes { cursor_visible: false, ..Modes::default() }, Cursor { row: 3, col: 0 }, "Fix it"));
+    // What a client is given of it is the same screen.
+    let mut given = Screen::new(12, 4);
+    given.feed(&s.snapshot());
+    assert_eq!((given.rows(), given.history(), given.modes(), given.cursor()), (s.rows(), s.history(), s.modes(), s.cursor()));
+    // Narrower and shorter, then as before: every word is there.
+    s.resize(6, 2);
+    s.resize(12, 4);
+    let all = [s.history(), s.rows()].concat();
+    assert_eq!(all.iter().filter(|row| !row.is_empty()).collect::<Vec<_>>(), ["$ agent", "starting", "said a word", ">"]);
+    // What comes next is plain text on a plain screen, whatever was cut off.
+    let mut s = screen(12, 3, b"\x1b[?1049h\x1b[31mred\x1b[2;2r\x1b(0\x1b]0;half a ti");
+    s.lay_down();
+    s.feed(b"qqq\r\none\r\ntwo");
+    assert_eq!((s.rows(), s.history()), (vec!["qqq".to_owned(), "one".to_owned(), "two".to_owned()], vec!["red".to_owned()]));
+    assert_eq!(s.line(0)[0].style, vt::Style::DEFAULT);
+}
+
+#[test]
+fn a_main_screen_laid_down_stays_as_it_is_with_the_cursor_under_its_text() {
+    use vt::Cursor;
+    let mut s = screen(5, 3, b"1\r\n2\r\n3\r\n4\x1b[1;1H\x1b[?25l");
+    s.lay_down();
+    assert_eq!((s.rows(), s.history(), s.cursor()), (vec!["2".to_owned(), "3".to_owned(), "4".to_owned()], vec!["1".to_owned()], Cursor { row: 2, col: 0 }));
+    let mut s = screen(5, 3, b"1\x1b[3;3H");
+    s.lay_down();
+    assert_eq!((s.rows(), s.history_total(), s.cursor()), (vec!["1".to_owned(), "".to_owned(), "".to_owned()], 0, Cursor { row: 1, col: 0 }));
+    // An empty one too, and one of a single row.
+    let mut s = screen(5, 1, b"\x1b[?1049h");
+    s.lay_down();
+    assert_eq!((s.rows(), s.history_total(), s.cursor()), (vec!["".to_owned()], 0, Cursor { row: 0, col: 0 }));
+}
+
+#[test]
 fn a_snapshot_on_the_alternate_screen_keeps_the_wide_character_the_main_screens_saved_cursor_waits_after() {
     // The cursor saved waiting to wrap past a wide character at the edge:
     // re-arming the wait prints that character again, on the main screen,

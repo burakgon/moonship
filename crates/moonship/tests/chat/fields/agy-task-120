@@ -1,0 +1,40 @@
+]2;\[22;2t]2;Antigravity CLI\]7501;state=working:app=antigravity\  [Message] timestamp=2026-12-24T05:29:16Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your
+  subagents and background task
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> say: third answer of one
+
+[0m  third answer of one
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> slow 5: working
+
+[0m  working 1 2 3 4 5
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> while it works
+
+[0m  You said: while it works
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> bash: sleep 300 & echo started
+
+[0;32m●[0m [0;1;33mRan[0m [0;37m(sleep 300 & echo started)[0m [0;37m(ctrl+o to expand)
+
+[0m  Done: {"output": "Command exited with code 0.\n\nCommand output:\nstarted\r\n"}
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> bg: python3 -m http.server 8123
+
+[0;33m○[0m [0;1;33mRunning[0m [0;37m(python3 -m http.server 8123)[0m [0;37m(ctrl+o to expand)
+
+[0m  Done: {"output": "Tool is running as a background task with task id: 7d9b0be6-5a0c-4f90-a797-9f504e285c7c/task-
+  19\nTask logs are available at: file:///home/lab/.gemin
+
+[0;90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[0;94m>
+[0;90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[0m  [0;33m●[0m [08:32:26] [0;94mpython3 -m http.server 8123[0m [0;33mrunning
+[0;90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts[0m                                                               [0;2mGemini 4 Neon · xhigh · 1 task(s) · /tasks
+[35;3H[0m[?2004h[>5u[>4;2m

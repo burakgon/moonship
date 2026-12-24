@@ -46,19 +46,24 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
     Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}],"agents":{}}}"#, searched.read, searched.of, told.join(","), agents.text()))
 }
 
-/// `projects resume AGENT ID [chat]`: the Terminal that has it, if one
-/// has it already, or a new one that resumes it, in its own folder. A chat
-/// known from its journal alone opens again as that chat, to be read also
-/// where its agent is not here any more.
+/// `projects resume AGENT ID [chat [asleep]]`: the Terminal that has it, if
+/// one has it already, or a new one that resumes it, in its own folder. A
+/// chat known from its journal alone opens again as that chat, to be read
+/// also where its agent is not here any more. An agent that sleeps in it is
+/// woken in its Terminal, unless who asks leaves it `asleep`, as a task does.
 /// Nothing the caller says of it is taken but which it is: all else is
 /// looked up again, now.
-pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) -> Result<String, String> {
+pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool, wakes: bool) -> Result<String, String> {
     if !conversations::can_be(agent, id) {
         return Err("Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.".into());
     }
     let (held, others) = held(&mut stream)?;
     let found = conversations::find(agent, id, &others).ok_or(conversations::GONE)?;
-    if let Some(terminal) = terminal_of(&held, agent, id) {
+    if let Some(there) = there(&held, agent, id) {
+        let terminal = there.terminal;
+        if there.asleep && wakes {
+            exchange(&mut stream, false, &["wake-now", &terminal.to_string()])?;
+        }
         return Ok(format!(r#"{{"version":1,"terminal":{terminal},"open":true}}"#));
     }
     if !Path::new(&found.folder).is_dir() {
@@ -94,7 +99,15 @@ const OLDER: &str = "Update Moonship on the computer this chat was had on to ope
 
 /// A Terminal, the agent in it and the conversation it holds: of a chat,
 /// also the chat itself, for any agent.
-type Held = Vec<(u32, String, String)>;
+#[derive(Debug, PartialEq)]
+struct Held {
+    terminal: u32,
+    agent: String,
+    id: String,
+    /// It sleeps, and has its conversation still: opened a second time, two
+    /// programs would write in it once it wakes.
+    asleep: bool,
+}
 
 /// The folders the profiles of this computer have their agents keep their
 /// conversations in, as the Core knows them.
@@ -103,30 +116,34 @@ pub(super) fn homes(stream: &mut UnixStream) -> Result<Vec<conversations::Elsewh
 }
 
 /// Which conversation each Terminal here holds, with its agent: in an
-/// agent's own program, as its programs told, or in a chat, as the chat's
-/// file says. And the folders the profiles of this computer have their
-/// agents keep their own in, as the Core reads them.
-fn held(stream: &mut UnixStream) -> Result<(Held, Vec<conversations::Elsewhere>), String> {
+/// agent's own program, as its programs told, also while that sleeps, or in a
+/// chat, as the chat's file says. And the folders the profiles of this
+/// computer have their agents keep their own in, as the Core reads them.
+fn held(stream: &mut UnixStream) -> Result<(Vec<Held>, Vec<conversations::Elsewhere>), String> {
     let text = exchange(stream, false, &["holding"])?;
     let told = J::parse(&text).ok_or(super::UPDATE)?;
     let terminal = |item: &J| item.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
     let mut held = Vec::new();
     for item in told.arr("held") {
         if let (Some(terminal), Some(agent), Some(id)) = (terminal(item), item.str("agent"), item.str("id")) {
-            held.push((terminal, agent.to_owned(), id.to_owned()));
+            held.push(Held { terminal, agent: agent.to_owned(), id: id.to_owned(), asleep: item.flag("asleep") });
         }
     }
     for item in told.arr("chats") {
         let Some(chat) = item.str("chat").filter(|chat| crate::chat::journal::valid(chat)) else { continue };
         let Some(terminal) = terminal(item) else { continue };
-        held.push((terminal, String::new(), chat.to_owned()));
-        held.extend(crate::chat::journal::session(chat).map(|(agent, id)| (terminal, agent, id)));
+        held.push(Held { terminal, agent: String::new(), id: chat.to_owned(), asleep: false });
+        held.extend(crate::chat::journal::session(chat).map(|(agent, id)| Held { terminal, agent, id, asleep: false }));
     }
     let folder = |item: &J| item.str("home").map(Path::new).filter(|folder| folder.is_absolute()).map(Path::to_owned);
     let others = told.arr("homes").iter().filter_map(|item| Some(conversations::Elsewhere { profile: item.str("profile")?.to_owned(), agent: item.str("agent")?.to_owned(), folder: folder(item)? }));
     Ok((held, others.collect()))
 }
 
-fn terminal_of(held: &[(u32, String, String)], agent: &str, id: &str) -> Option<u32> {
-    held.iter().find(|(_, a, i)| i == id && (a == agent || a.is_empty())).map(|(terminal, ..)| *terminal)
+fn there<'a>(held: &'a [Held], agent: &str, id: &str) -> Option<&'a Held> {
+    held.iter().find(|held| held.id == id && (held.agent == agent || held.agent.is_empty()))
+}
+
+fn terminal_of(held: &[Held], agent: &str, id: &str) -> Option<u32> {
+    there(held, agent, id).map(|held| held.terminal)
 }

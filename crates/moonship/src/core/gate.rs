@@ -166,6 +166,9 @@ impl Core {
         if self.opened.contains(&(client, id)) {
             return Reply::Failed { reason: wire::OPENED.into() };
         }
+        if self.typed_asleep(id, &bytes) {
+            return Reply::Done;
+        }
         let bytes = match self.gates.get_mut(&id) {
             Some(gate) => gate.write(client, bytes, Instant::now()),
             None => Some(bytes),
@@ -266,6 +269,9 @@ impl Core {
     /// what the asker is told. The pty's foreground group is read here, in
     /// the turn that hands the bytes on.
     pub(super) fn agent_there(&self, id: u32, pid: Pid) -> Result<(), String> {
+        if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) {
+            return Err(crate::asleep::refusal(sleeper.agent.title(), id));
+        }
         let t = self.terminals.get(&id).filter(|t| t.exit_status.is_none()).ok_or_else(|| format!("no terminal {id}"))?;
         let conversation = self.layout.conversation(id).filter(|conversation| conversation.pid == pid).ok_or(wire::ELSEWHERE)?;
         let title = crate::conversations::title(conversation.agent);

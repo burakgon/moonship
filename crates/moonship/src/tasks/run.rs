@@ -640,10 +640,11 @@ fn changed_files(run: &Run) -> Option<u32> {
 }
 
 /// The Terminal of the conversation: where it is open, or a new one that
-/// goes on with it as a chat.
+/// goes on with it as a chat. An agent that sleeps in it is left so: a task
+/// adds nothing to what an agent's own program has.
 fn resume(agent: &str, id: &str) -> Result<u32, String> {
     let stream = crate::cli::connect().map_err(|_| "Moonship does not answer on this computer.")?;
-    let text = crate::projects::run(stream, false, &["resume", agent, id, "chat"])?;
+    let text = crate::projects::run(stream, false, &["resume", agent, id, "chat", "asleep"])?;
     let told = J::parse(&text).ok_or("Moonship gave an answer this run cannot read.")?;
     told.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32).ok_or_else(|| "The conversation did not open.".into())
 }

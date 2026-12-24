@@ -120,18 +120,23 @@ fn begins(screen: &Screen) -> Option<usize> {
 /// it. The further rows of a prompt stand two columns in: what stands under
 /// an earlier message, which has `›` before it as well, does not.
 pub fn unsent(screen: &Screen) -> bool {
+    field_typed(screen).unwrap_or(false)
+}
+
+/// The same, and none where the cursor stands in no prompt, as in a list.
+pub fn field_typed(screen: &Screen) -> Option<bool> {
     let mut typed = false;
     for at in (0..=screen.cursor().row).rev().take(24) {
         let row = prompt::row(screen, at, 0).0;
         typed |= !prompt::row(screen, at, 2).1.trim().is_empty();
         if row.starts_with(['›', '!']) {
-            return typed && screen.modes().cursor_visible;
+            return screen.modes().cursor_visible.then_some(typed);
         }
         if !row.is_empty() && !row.starts_with("  ") {
-            return false;
+            return None;
         }
     }
-    false
+    None
 }
 
 /// Whether `words` stand in the prompt, and nothing else.

@@ -465,6 +465,37 @@ impl Screen {
         }
     }
 
+    /// The screen a program leaves to be looked at until another goes on in
+    /// its place: what stood on the alternate screen stands in the same rows
+    /// of the main one, and what that had is in the history, so that all of
+    /// it can be scrolled to and nothing is cut as the screen gets narrower.
+    /// The modes, the pen, the margins, the tab stops and what was saved are
+    /// as at first, so that keys come plain; what was written of a sequence
+    /// is dropped. The cursor waits, hidden, in the row under the last text,
+    /// or in the last row where there is none.
+    pub fn lay_down(&mut self) {
+        self.parser = Parser::default();
+        let g = &mut self.grid;
+        let used = |cells: &[Row]| cells.iter().rposition(|row| row.iter().any(|cell| *cell != Cell::BLANK)).map_or(0, |last| last + 1);
+        let last = g.cells.len() - 1;
+        (g.top, g.bottom) = (0, last);
+        (g.pen, g.charsets, g.last, g.notifying) = (Style::DEFAULT, Charsets::default(), None, None);
+        if g.underneath.is_some() {
+            let shown = std::mem::take(&mut g.cells);
+            g.leave_alternate(false);
+            let main = used(&g.cells);
+            // Its last line went on in none of what follows it now.
+            g.unwrap_row(main.wrapping_sub(1));
+            g.scroll_up(main);
+            g.cells = shown;
+        }
+        (g.modes, g.saved) = (Modes { cursor_visible: false, ..Modes::default() }, None);
+        g.keyboard.clear();
+        g.titles.clear();
+        g.tabs = (0..g.cols()).map(|col| col % 8 == 0).collect();
+        (g.row, g.col) = (used(&g.cells).min(last), 0);
+    }
+
     /// Feeds output into the screen, dropping any records held before if
     /// these bytes carry a status report (OSC 7501). Returns whether any
     /// prior records were dropped.

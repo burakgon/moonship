@@ -1,0 +1,194 @@
+//! Whether words stand unsent in the field of an agent's own program, read off
+//! its screen: what one that goes to sleep would lose. And what the program
+//! says beside it of how it works, where it does not keep that with its
+//! conversation: what it is told as it wakes.
+//!
+//! Antigravity's as 1.6.4 draws it, OpenCode's as 2.6.7 does. The others' are
+//! read where their chats type.
+use super::prompt::{self, row, rule};
+use super::{codex, pi};
+use crate::agents::Agent;
+use vt::Screen;
+
+/// Whether something is typed, or put aside, and not sent. None where the
+/// field is not there, as while a list or a question stands in its place, or
+/// nobody can be sure whose words stand in it.
+pub fn typed(screen: &Screen, agent: Agent) -> Option<bool> {
+    match agent {
+        Agent::Claude => {
+            let prompt = prompt::prompt(screen)?;
+            let any = prompt.stashed || !prompt.draft.is_empty();
+            (prompt.sure || prompt.stashed).then_some(any)
+        }
+        Agent::Codex => codex::joined::field_typed(screen),
+        Agent::Pi => pi::follow::field_typed(screen),
+        Agent::Antigravity => antigravity(screen),
+        Agent::OpenCode => opencode(screen),
+        Agent::Acp(_) => None,
+    }
+}
+
+/// The words that have `agent` work as it does now, which it forgets with its
+/// program: Claude Code its effort, Antigravity all of it.
+pub fn works(screen: &Screen, agent: Agent) -> Vec<String> {
+    match agent {
+        Agent::Claude => prompt::effort(screen).map(|effort| vec!["--effort".into(), effort]).unwrap_or_default(),
+        Agent::Antigravity => beside(screen),
+        _ => Vec::new(),
+    }
+}
+
+/// The rows of `text` from `at` on, as they are drawn there.
+fn shows(screen: &Screen, at: usize, from: usize) -> bool {
+    !row(screen, at, from).0.trim().is_empty()
+}
+
+/// Antigravity's stands between two rules across the screen, `>` before its
+/// first row, or `!` where that goes to the shell. A list of its tasks may
+/// stand under it, closed by one more rule. Empty, it may show words of
+/// Antigravity's own, and only then a hint stands at the foot.
+fn antigravity(screen: &Screen) -> Option<bool> {
+    let rows = screen.size().1 as usize;
+    let rules: Vec<usize> = (0..rows).filter(|&at| rule(screen, at)).collect();
+    let around = rules.windows(2).rev().find(|two| two[0] + 1 < two[1] && row(screen, two[0] + 1, 0).0.starts_with(['>', '!']))?;
+    let hint = (around[1] + 1..rows).any(|at| row(screen, at, 0).0.starts_with("? for shortcuts"));
+    let first = around[0] + 1;
+    Some(!hint && (shows(screen, first, 1) || (first + 1..around[1]).any(|at| shows(screen, at, 0))))
+}
+
+/// How it calls its modes, but the usual one, of which it says nothing.
+const MODES: [&str; 3] = ["accept-edits", "auto", "plan"];
+
+/// What Antigravity says at the right of its last row: `plan · Gemini 4 Carbon
+/// · low`, and more behind it while it has tasks. A narrow Terminal may have
+/// no room for it.
+fn beside(screen: &Screen) -> Vec<String> {
+    let (cols, rows) = (screen.size().0 as usize, screen.size().1 as usize);
+    let last = (0..rows).rev().map(|at| row(screen, at, 0).0).find(|text| !text.is_empty()).unwrap_or_default();
+    // At the right, and not what it says at the left.
+    let Some(said) = last.rsplit("  ").next().map(str::trim).filter(|said| last.chars().count() + 1 >= cols && said.len() < last.len()) else { return Vec::new() };
+    let mut parts = said.split(" · ").peekable();
+    let mode = parts.next_if(|part| MODES.contains(part));
+    let model = parts.next().filter(|model| model.starts_with(char::is_alphabetic));
+    let effort = parts.next().and_then(|effort| match effort {
+        "xhigh" => Some("XHigh".to_owned()),
+        effort if prompt::models::LEVELS.contains(&effort) => Some(effort[..1].to_uppercase() + &effort[1..]),
+        _ => None,
+    });
+    // One without levels is named by itself alone.
+    let model = model.map(|model| effort.map_or_else(|| model.to_owned(), |effort| format!("{model} ({effort})")));
+    let words = |name: &str, value: Option<String>| value.map(|value| vec![name.to_owned(), value]).unwrap_or_default();
+    [words("--model", model), words("--mode", mode.map(str::to_owned))].concat()
+}
+
+/// OpenCode's has a bar at the left of every row, and ends in one across:
+/// an empty row, the words, an empty row, and which agent and model has them.
+/// Something of its own may stand at the right of it.
+fn opencode(screen: &Screen) -> Option<bool> {
+    let rows = screen.size().1 as usize;
+    let cells = |at: usize| screen.line(at).iter().map(|cell| screen.text(cell)).collect::<Vec<_>>();
+    let (foot, left, wide) = (0..rows).rev().find_map(|at| {
+        let cells = cells(at);
+        let left = cells.iter().position(|cell| *cell == "╹")?;
+        let wide = cells[left + 1..].iter().take_while(|cell| **cell == "▀").count();
+        (wide >= 8).then_some((at, left, wide))
+    })?;
+    let barred = (0..foot).rev().take_while(|&at| cells(at).get(left) == Some(&"┃")).count();
+    let text = |at: usize| cells(at).get(left + 1..left + 1 + wide).unwrap_or_default().concat().trim().to_owned();
+    // Its last two are not the person's.
+    let words: Vec<usize> = (foot - barred..foot.saturating_sub(2)).filter(|&at| !text(at).is_empty()).collect();
+    (barred >= 4).then(|| words.first().is_some_and(|&first| !text(first).starts_with(ASKS)))
+}
+
+/// What it says in an empty one before the first message.
+const ASKS: &str = "Ask anything… \"";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screen as an agent's own program left it, kept as one that watches
+    /// is given it.
+    fn kept(name: &str) -> Screen {
+        let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chat/fields").join(name)).unwrap();
+        let cols = name.rsplit('-').next().and_then(|cols| cols.parse().ok()).unwrap();
+        let mut screen = Screen::new(cols, if cols > 120 { 50 } else { 40 });
+        screen.feed(&bytes);
+        screen
+    }
+
+    #[test]
+    fn what_is_typed_to_antigravity_is_told_from_its_own_words() {
+        for (name, typed) in [
+            ("agy-empty-120", Some(false)),
+            ("agy-typed-120", Some(true)),
+            ("agy-typed-44", Some(true)),
+            ("agy-two-lines-120", Some(true)),
+            ("agy-shell-120", Some(true)),
+            ("agy-command-120", Some(true)),
+            ("agy-accept-120", Some(false)),
+            ("agy-accept-44", Some(false)),
+            ("agy-accept-typed-120", Some(true)),
+            ("agy-task-120", Some(false)),
+            ("agy-task-typed-120", Some(true)),
+            ("agy-light-accept-120", Some(false)),
+            ("agy-dark-typed-120", Some(true)),
+            ("agy-asks-120", None),
+        ] {
+            assert_eq!(super::typed(&kept(name), Agent::Antigravity), typed, "{name}");
+        }
+    }
+
+    #[test]
+    fn how_antigravity_works_now_is_read_beside_its_field() {
+        let words = |name: &str| works(&kept(name), Agent::Antigravity).join(" ");
+        assert_eq!(words("agy-empty-120"), "--model Gemini 4 Neon (XHigh)");
+        assert_eq!(words("agy-accept-120"), "--model Gemini 4 Neon (XHigh) --mode accept-edits");
+        assert_eq!(words("agy-typed-44"), "--model Gemini 4 Neon (XHigh) --mode accept-edits");
+        assert_eq!(words("agy-task-typed-120"), "--model Gemini 4 Neon (XHigh)");
+        assert_eq!(words("agy-asks-120"), "--model Gemini 4 Neon (XHigh)");
+        // No room for it: nothing is said that is not known.
+        assert_eq!(words("agy-accept-44"), "");
+    }
+
+    #[test]
+    fn what_is_typed_to_opencode_is_read_as_wide_as_its_field() {
+        for (name, typed) in [
+            ("opencode-home-empty-120", Some(false)),
+            ("opencode-home-typed-120", Some(true)),
+            ("opencode-rests-120", Some(false)),
+            ("opencode-rests-44", Some(false)),
+            ("opencode-rests-180", Some(false)),
+            ("opencode-typed-120", Some(true)),
+            ("opencode-typed-44", Some(true)),
+            ("opencode-two-lines-120", Some(true)),
+            ("opencode-pasted-120", Some(true)),
+            ("opencode-command-120", Some(true)),
+            ("opencode-shell-120", Some(false)),
+            ("opencode-plan-120", Some(false)),
+        ] {
+            assert_eq!(super::typed(&kept(name), Agent::OpenCode), typed, "{name}");
+        }
+        assert_eq!(super::typed(&kept("agy-empty-120"), Agent::OpenCode), None);
+    }
+
+    #[test]
+    fn a_field_that_is_not_there_is_no_empty_one() {
+        let screen = |rows: &[&str]| {
+            let mut screen = Screen::new(40, 12);
+            screen.feed(rows.join("\r\n").as_bytes());
+            screen
+        };
+        let rule = "─".repeat(40);
+        let codex = |last: &str| super::typed(&screen(&["• Done", "", last]), Agent::Codex);
+        assert_eq!((codex("› half a word"), codex("› \x1b[2mAsk Codex\x1b[22m\x1b[3G"), codex("Select a model")), (Some(true), Some(false), None));
+        let pi = |rows: &[&str]| super::typed(&screen(&[&[rule.as_str()], rows, &[rule.as_str()]].concat()), Agent::Pi);
+        // A list of Pi's own begins with an empty row; so may a person's words.
+        assert_eq!((pi(&["fix it"]), pi(&[""]), pi(&["", "one"])), (Some(true), Some(false), None));
+        assert_eq!(super::typed(&screen(&["Bye"]), Agent::Pi), None);
+        let claude = |line: &str| super::typed(&screen(&["● Done", "", &rule, line, &rule, "  ? for shortcuts"]), Agent::Claude);
+        assert_eq!((claude("❯ fix it"), claude("❯ ")), (Some(true), Some(false)));
+        assert_eq!(super::typed(&screen(&["Select model", "❯ 1. Opus"]), Agent::Claude), None);
+        assert!(crate::agents::OFFERED.into_iter().filter(|agent| agent.extra()).all(|agent| super::typed(&screen(&["> x"]), agent).is_none()));
+    }
+}

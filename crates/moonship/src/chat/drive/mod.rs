@@ -12,6 +12,7 @@ pub mod back;
 pub mod calls;
 pub mod claude;
 pub mod codex;
+pub mod fields;
 pub mod process;
 pub mod follow;
 pub mod helper;

@@ -79,6 +79,12 @@ fn parse<'a>(args: &'a [&'a str]) -> Result<(Agent, Options, &'a [&'a str]), Str
 /// The plain agent of a workspace, Helper or Resume, without a tab's tools.
 /// Replace this process so the Keeper still owns the agent itself.
 pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
+    start(program, args, None)
+}
+
+/// The same with these words alone, and with the variables of its `home` set,
+/// or taken away, where that is told.
+fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) -> Result<(), String> {
     crate::sys::launcher_signals();
     let path = std::path::Path::new(program);
     let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::launched(n)).ok_or("Unknown agent")?;
@@ -95,7 +101,13 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
         return Err("Unknown agent".into());
     };
     let mut command = agents::command(&path);
-    let words: Vec<String> = told.words.into_iter().chain(args.iter().map(|arg| (*arg).to_owned())).collect();
+    for (name, value) in home.unwrap_or_default() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let words: Vec<String> = told.words.into_iter().filter(|_| home.is_none()).chain(args.iter().map(|arg| (*arg).to_owned())).collect();
     let folder = std::env::current_dir().unwrap_or_default();
     if name == Agent::Codex.name() {
         codex::start::apart(&mut command, &words, &folder);
@@ -106,6 +118,71 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     let given = agent.and_then(|agent| given::to_a_terminal(&mut command, agent, &folder, &words, None).ok()).unwrap_or_default();
     let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(words).exec();
     Err(format!("Could not start {name}. {e}"))
+}
+
+/// What the launcher leaves with where an agent that slept is not started: it
+/// is not installed any more, its conversation is gone, or another program
+/// has that. Nothing is written then, and the Core says which.
+const NOT_BACK: [u8; 3] = [211, 212, 213];
+
+/// The words that start the agent of a conversation that slept, `command`,
+/// with the `words` it had, by the Moonship at `exe`: in the same `home`, each
+/// of its variables as it was there or as it was not, whatever its profile or
+/// the login shell says by now. Its words are all it is given, those of its
+/// profile among them. One whose conversation was found among those its agent
+/// keeps (`there`) is looked for before.
+pub fn back(exe: &str, command: &[String], words: &[String], home: &[(String, Option<String>)], there: bool) -> Vec<String> {
+    let mut argv = vec![exe.to_owned(), "exec-agent".into(), "--back".into()];
+    for (name, value) in home {
+        argv.extend(["--home".into(), value.as_ref().map_or_else(|| name.clone(), |value| format!("{name}={value}"))]);
+    }
+    argv.extend(there.then(|| "--there".to_owned()));
+    // A Codex by itself says so as it tells how it is resumed, too.
+    argv.extend(command.iter().chain(words.iter().filter(|word| command.get(3) != Some(word))).cloned());
+    argv
+}
+
+/// Why the launcher ended with `code` in place of starting `agent` again, if
+/// that is one of its own.
+pub fn not_back(code: i32, agent: Agent) -> Option<String> {
+    let which = NOT_BACK.iter().position(|own| i32::from(*own) == code)?;
+    Some(match which {
+        0 => crate::asleep::not_installed(agent.title()),
+        1 => crate::asleep::CONVERSATION_GONE.into(),
+        _ => crate::asleep::ELSEWHERE.into(),
+    })
+}
+
+/// Starts it, as [`back`] says.
+pub fn exec_back(args: &[&str]) -> Result<(), String> {
+    let (mut home, mut there, mut rest) = (Vec::new(), false, args);
+    loop {
+        match rest {
+            ["--home", one, after @ ..] => {
+                home.push(one.split_once('=').map_or((*one, None), |(name, value)| (name, Some(value))));
+                rest = after;
+            }
+            ["--there", after @ ..] => {
+                there = true;
+                rest = after;
+            }
+            _ => break,
+        }
+    }
+    let [name, words @ ..] = rest else { return Err("Unknown agent".into()) };
+    let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == *name).ok_or("Unknown agent")?;
+    let session = words.get(1).copied().unwrap_or_default();
+    let kept = crate::asleep::kept(agent, session, &home);
+    let leaves = |which: usize| -> ! { std::process::exit(i32::from(NOT_BACK[which])) };
+    match kept {
+        None if there => leaves(1),
+        Some(true) => leaves(2),
+        _ => {}
+    }
+    if crate::profiles::told(agent).program.is_none() && agents::resolve(name).is_none() {
+        leaves(0);
+    }
+    start(name, words, Some(&home))
 }
 
 /// An agent's own program where it is opened by its word alone, from a

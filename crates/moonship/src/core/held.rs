@@ -164,7 +164,7 @@ impl Core {
     /// The chat's own program in Terminal `id`, as this Core started it:
     /// the Terminal's first program, or the one a restore's sh runs and
     /// waits for. Never as a report says, nor by the order of numbers.
-    fn chat_program(&self, id: u32) -> Option<Pid> {
+    pub(super) fn chat_program(&self, id: u32) -> Option<Pid> {
         let top = self.terminals.get(&id).map(|t| t.pid).filter(|&pid| pid > 0)?;
         let chat = |pid: Pid| {
             let argv = sys::arguments(pid);

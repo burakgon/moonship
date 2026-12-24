@@ -338,7 +338,7 @@ pub(crate) fn holders(core: &mut UnixStream, first: u16, last: u16) -> BTreeMap<
 
 /// A program's name as a sentence has it: without the version that some
 /// servers write after theirs, as `next-server (v15.1.0)` does.
-fn shown_name(name: &str) -> String {
+pub(crate) fn shown_name(name: &str) -> String {
     let name = name.split_once(" (").map_or(name, |(name, _)| name);
     name.chars().filter(|c| !c.is_control()).take(40).collect::<String>().trim().to_owned()
 }

@@ -218,6 +218,12 @@ pub fn left_running(said: &str) -> bool {
     said.strip_suffix(" still running").is_some_and(|left| left.split(", ").all(one))
 }
 
+/// How many it left running, where its words are of nothing else.
+pub fn left(said: &str) -> usize {
+    let counts = said.strip_suffix(" still running").filter(|_| left_running(said)).into_iter().flat_map(|left| left.split(", "));
+    counts.filter_map(|one| one.split(' ').next()?.parse::<usize>().ok()).sum()
+}
+
 /// The command of Moonship's hook: run only in a Moonship Terminal, by the
 /// binary that keeps it, wherever it is installed; whatever becomes of
 /// it, claude goes on.
@@ -297,16 +303,18 @@ fn keep(file: Option<PathBuf>, answer: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{left_running, version_in};
+    use super::{left, left_running, version_in};
     use crate::update::Version;
 
     #[test]
     fn a_claude_code_that_only_left_commands_running_is_told_by_its_words() {
-        for said in ["1 shell still running", "2 shells still running", "1 monitor still running", "2 shells, 1 monitor still running"] {
+        for (said, count) in [("1 shell still running", 1), ("2 shells still running", 2), ("1 monitor still running", 1), ("2 shells, 1 monitor still running", 3)] {
             assert!(left_running(said), "{said}");
+            assert_eq!(left(said), count, "{said}");
         }
         for said in ["", "still running", "Reading retry.rs", "1 agent still running", "1 shell, 1 agent still running", "the tests are still running"] {
             assert!(!left_running(said), "{said}");
+            assert_eq!(left(said), 0, "{said}");
         }
     }
 

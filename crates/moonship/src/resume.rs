@@ -182,24 +182,47 @@ pub fn goes_on_in(shell: &str) -> bool {
 /// `theirs` names what the agent's profile gave the Terminal's environment:
 /// the shell that follows is none of the profile's.
 pub fn wrapped(shell: &str, then: &[String], command: Vec<String>, theirs: &[String]) -> Option<Vec<String>> {
-    if !goes_on_in(shell) || then.is_empty() || command.is_empty() {
+    if then.is_empty() {
         return None;
     }
-    // Each word of `then` quoted whole: in '…', each ' as '\''.
-    let then: Vec<String> = then.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect();
+    behind(shell, command, "", theirs, &quoted(then))
+}
+
+/// The same for an agent that slept, in Terminal `id`, whose shell follows it
+/// only once it was back in its conversation: the Moonship at `exe` asks the
+/// Core, and is told how the agent ended.
+pub fn woken(shell: &str, exe: &str, id: u32, then: &[String], command: Vec<String>, theirs: &[String]) -> Option<Vec<String>> {
+    if then.is_empty() {
+        return None;
+    }
+    let asks = format!("{} after-wake {id} $ended {}", quoted(&[exe.to_owned()]), quoted(then));
+    behind(shell, command, "ended=$?; ", theirs, &asks)
+}
+
+/// Each of `words` quoted whole for sh: in '…', each ' as '\''.
+fn quoted(words: &[String]) -> String {
+    words.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect::<Vec<_>>().join(" ")
+}
+
+/// `command` in the foreground of an sh that reads `after` once it ended, and
+/// becomes `then`.
+fn behind(shell: &str, command: Vec<String>, after: &str, theirs: &[String], then: &str) -> Option<Vec<String>> {
+    if !goes_on_in(shell) || command.is_empty() {
+        return None;
+    }
     // Names only: one sh could not unset would end it before the shell.
     let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).collect();
     let unset = if theirs.is_empty() { String::new() } else { format!("unset {}; ", theirs.join(" ")) };
-    let script = format!("{WAITS}{unset}exec {}", then.join(" "));
+    let script = format!("{WAITS}{after}{unset}exec {then}");
     Some(["/bin/sh", "-c", &script, shell].into_iter().map(str::to_owned).chain(command).collect())
 }
 
 /// How the sh begins that waits for an agent which came back.
 const WAITS: &str = r#"trap : INT; "$@"; "#;
 
-/// The program an sh in process `pid` waits for that `wrapped` made: none
-/// once it has ended, nor of any other shell. It runs in the group of that
-/// sh, which has the terminal all the while, as a shell has at its prompt.
+/// The program an sh in process `pid` waits for that `behind` made: none once
+/// it has ended, nor of any other shell. It runs in the group of that sh, which
+/// has the terminal all the while, as a shell has at its prompt.
 pub fn waited_for(pid: sys::Pid) -> Option<sys::Pid> {
     if !matches!(&sys::arguments(pid)[..], [_, flag, script, ..] if flag == "-c" && script.starts_with(WAITS)) {
         return None;

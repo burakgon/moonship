@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 /// How it calls itself in its reports.
 pub const APP: &str = "antigravity";
 
+/// Where it keeps its own, in the home folder.
+pub const FOLDER: &str = ".gemini/antigravity-cli";
+
 /// Commands of its own program: its server knows nothing of them, and they
 /// say nothing in a conversation.
 pub const COMMANDS: [&str; 37] = [

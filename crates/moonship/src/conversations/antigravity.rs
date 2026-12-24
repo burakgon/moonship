@@ -37,7 +37,7 @@ pub(crate) fn named(id: &str, read: u64) -> (Option<String>, u64) {
 /// Its own folder.
 pub(super) fn home() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())?;
-    Some(home.join(".gemini/antigravity-cli"))
+    Some(home.join(crate::antigravity::FOLDER))
 }
 
 pub(super) fn read(home: &Path, _: &mut Memo, only: Option<&str>) -> Vec<Conversation> {

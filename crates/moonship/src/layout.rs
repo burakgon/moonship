@@ -561,6 +561,22 @@ impl Layout {
         self.questions.clear(id);
     }
 
+    /// The agent in Terminal `id` was put to sleep: all its programs told of
+    /// themselves is over, and nobody signs with their secret any more. Its
+    /// place, its name and what the user has not read of it stay.
+    pub fn sleeps(&mut self, id: u32) {
+        self.inferred.remove(&id);
+        self.fronts.remove(&id);
+        self.gone.remove(&id);
+        self.tokens.remove(&id);
+        self.resumes.remove(&id);
+        self.away.remove(&id);
+        self.untold.remove(&id);
+        self.unsaid.remove(&id);
+        let resumes = &self.resumes;
+        self.served.retain(|pid| resumes.values().any(|by| by.contains_key(pid)));
+    }
+
     pub fn new_questions(&mut self, id: u32, already_reported: bool) {
         self.unseen.insert(id);
         if !already_reported {

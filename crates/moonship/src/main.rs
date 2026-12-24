@@ -167,6 +167,7 @@ fn main() -> ExitCode {
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
         ["exec-agent", "--here", program, args @ ..] => launch::exec_here(program, args),
+        ["exec-agent", "--back", args @ ..] => launch::exec_back(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
         ["begin", args @ ..] => begin::run(args),
         ["act", args @ ..] => match projects::actions::act(args) {
@@ -191,6 +192,12 @@ fn main() -> ExitCode {
         ["move", id, at] => move_to(id, at),
         ["close", id] => close(id, false),
         ["close", id, "--helpers"] => close(id, true),
+        ["sleep", args @ ..] => match asleep::line::sleep(args) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
+        ["wake", args @ ..] => asleep::line::wake(args),
+        ["after-wake", id, code, shell @ ..] => asleep::line::after_wake(id, code, shell),
         ["focus", id] => focus(id),
         ["rename", id, name] => rename(id, name),
         ["balance", id] => balance(id),
@@ -609,6 +616,8 @@ fn read(id: &str, history: bool) -> Result<(), String> {
 
 fn write(id: &str, text: &str) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    // To the Core these are keys as any, which one asleep takes for nothing.
+    asleep::line::awake(id)?;
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),

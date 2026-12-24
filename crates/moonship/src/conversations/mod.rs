@@ -341,6 +341,12 @@ fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Optio
     Some(found)
 }
 
+/// Whether `agent` keeps the conversation `id` in its folder `home`, and then
+/// whether a live program has it. None where it is not there.
+pub fn kept_in(agent: &str, home: &Path, id: &str) -> Option<bool> {
+    find_in(self::agent(agent)?, home, "", id).map(|found| found.running)
+}
+
 /// The command that resumes it, as ADR 0006 knows it.
 pub fn command(agent: &str, id: &str) -> Option<Vec<String>> {
     let argv: Vec<String> = match agent {

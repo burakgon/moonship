@@ -12,6 +12,7 @@ mod projects;
 mod list;
 mod held;
 mod sleep;
+mod sleeper;
 mod who;
 use crate::agents::Agent;
 use crate::antigravity;
@@ -126,6 +127,8 @@ struct Terminal {
     opened: Option<Instant>,
     /// What was typed to its shell and runs in front of it.
     typed: Typed,
+    /// How its agent stands with sleep.
+    rest: sleep::Rest,
 }
 
 /// The program in front of a Terminal's shell, and the agent it is. One that
@@ -399,6 +402,7 @@ impl Core {
         // An older Keeper keeps no layout: this Core keeps it to itself.
         core.keeper_current = layout.is_some();
         core.keeper_link = std::env::var(link::VERSION_VAR).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        core.take_sleepers(false);
         core.take_layout(&layout.unwrap_or_default());
         Ok(core)
     }
@@ -525,6 +529,11 @@ impl Core {
                 saved.remove(id);
             }
         }
+        // An agent asleep sleeps on, by its record; a Core of before, which
+        // reads none, opens its conversation as of any agent.
+        for (id, sleeper) in self.sleepers().filter(|(id, _)| saved.contains(*id)).collect::<Vec<_>>() {
+            saved.set_resume(id, 0, Resume { started: 0, depth: 0, uid: sys::uid(), time: 0, argv: sleeper.command.clone(), cwd: sleeper.folder.clone(), folder: String::new() });
+        }
         saved
     }
 
@@ -605,7 +614,10 @@ impl Core {
             // A chat says it is one in its report: the Sidebar tells, and
             // only then.
             self.layout_changed |= self.layout.chats() != chats || self.layout.talks() != talks;
+            // Whether it can be put to sleep now is told.
+            self.changed.insert(id);
         }
+        self.came_back(id);
     }
 
     /// Goes on with the conversation of the agent in Terminal `id` as a
@@ -613,6 +625,9 @@ impl Core {
     /// reported; the old one is hung up, and the chat starts the agent only
     /// once the old one is gone.
     fn as_chat(&mut self, id: u32) -> Reply {
+        if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) {
+            return Reply::Failed { reason: crate::asleep::refusal(sleeper.agent.title(), id) };
+        }
         if !self.live(id) {
             return Reply::Failed { reason: format!("no terminal {id}") };
         }
@@ -725,6 +740,7 @@ impl Core {
         self.find_antigravity(id);
         self.find_codex(id);
         self.keep_chat_title(id);
+        self.came_back(id);
     }
 
     /// Keeps what a chat calls its conversation in its title: its agent's
@@ -801,7 +817,9 @@ impl Core {
     /// write everywhere.
     fn find_codex(&mut self, id: u32) {
         let talks = self.layout.talks();
-        let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
+        // Also those that sleep: a name they have too is not this one's.
+        let asleep = self.sleepers().filter(|(other, _)| *other != id).map(|(_, sleeper)| sleeper.session.clone());
+        let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).chain(asleep).collect();
         let top = self.terminals.get(&id).filter(|_| self.has_codex(id)).map(|t| (t.pid, t.screen.title().to_owned()));
         if let Some((top, title)) = &top {
             self.codexes.entry(id).or_default().titled(title);
@@ -813,8 +831,17 @@ impl Core {
         let told = || self.layout.resumes_by(id).filter(|(pid, told)| told.time > 0 && sys::process(*pid).is_some());
         let tells = told().any(|(_, told)| !told.argv.is_empty());
         let teller = told().map(|(pid, _)| pid).find(|&pid| codex::in_front(pid) == Some(pid));
+        // One that woke was started with the conversation it slept in.
+        let woke = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()).filter(|sleeper| !sleeper.sleeps()).map(|sleeper| (sleeper.session.clone(), sleeper.folder.clone()));
         let shows = top.and_then(|(top, _)| {
             let kept = self.codexes.entry(id).or_default();
+            if let Some((session, folder)) = woke
+                && kept.names_one()
+                && kept.opened().is_none()
+                && let Some(pid) = Self::front_of(top).and_then(codex::in_front)
+            {
+                kept.opens(pid, session, folder);
+            }
             // What its chat had it open, until it shows another.
             if let Some((pid, session, folder)) = kept.opened() {
                 return Some(Untold { pid, session, folder });
@@ -852,6 +879,7 @@ impl Core {
         }
         self.memory_changed = true;
         self.restore_changed = true;
+        self.changed.insert(id);
     }
 
     /// The Codex in process `pid` of Terminal `id` was had to open `session`
@@ -907,6 +935,7 @@ impl Core {
             Some(shows) if known.as_ref() != Some(&shows) => {
                 self.memory_changed = true;
                 self.restore_changed = true;
+                self.changed.insert(id);
                 self.layout.forget_resumes(pid, |_| true);
                 if let Some(process) = sys::process(pid)
                     && self.hear_end(pid)
@@ -932,6 +961,9 @@ impl Core {
     fn talk(&mut self, id: u32) -> Reply {
         self.check_left(id);
         self.find_untold(id);
+        if let Some(told) = self.sleeper_talk(id) {
+            return told;
+        }
         let Some(terminal) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
             return Reply::Failed { reason: format!("no terminal {id}") };
         };
@@ -1003,10 +1035,22 @@ impl Core {
             Some(Err(e)) => return Reply::Failed { reason: format!("the Terminals to restore cannot be taken: {e}") },
             _ => bytes,
         });
-        let Some((_, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
+        let Some((owner, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
         let profiles = crate::profiles::read();
         let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
+        let mut asleep: BTreeMap<u32, sleeper::Sleeper> = sleeper::all().into_iter().filter(|sleeper| sleeper.owner == owner).map(|sleeper| (sleeper.terminal, sleeper)).collect();
+        // Keep the name of the lasting program, not the sh that waits for
+        // Resume and then execs it.
+        let lasting = argv.first().and_then(|shell| Path::new(shell).file_name()).map(|name| name.to_string_lossy().into_owned());
         for old in saved.terminals() {
+            // An agent that slept sleeps on: nothing is started.
+            if let Some(sleeper) = asleep.remove(&old) {
+                let workspace = saved.workspaces.get(&old).filter(|workspace| self.projects.contains(workspace)).cloned();
+                let id = self.lay_back(sleeper, lasting.as_deref(), (saved.profile(old), saved.extras(old)), workspace);
+                opened.insert(old, id);
+                ids.push(id);
+                continue;
+            }
             let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
             // What is resumed goes on as it was set up, in its profile's
             // home; the shell that follows it is none of the profile's.
@@ -1039,10 +1083,8 @@ impl Core {
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
             if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
-                // Keep the name of the lasting program, not the sh that
-                // waits for Resume and then execs it.
-                if let Some(name) = argv.first().and_then(|s| Path::new(s).file_name()) {
-                    self.layout.set_program(id, name.to_string_lossy().into_owned());
+                if let Some(name) = &lasting {
+                    self.layout.set_program(id, name.clone());
                 }
                 opened.insert(old, id);
                 ids.push(id);
@@ -1050,6 +1092,8 @@ impl Core {
         }
         self.layout.restore(saved, &opened);
         self.list_restored(&opened);
+        // One in a temp project, which nothing brings back.
+        asleep.values().for_each(sleeper::Sleeper::forget);
         self.keep_layout_now();
         Reply::Restored { ids }
     }
@@ -1152,6 +1196,7 @@ impl Core {
         // with the window closed too (0.31).
         crate::usage::alerts::start();
         crate::projects::watch::start();
+        self.clear_sleepers();
         self.files = files::Files::new(&self.exe);
         self.flusher = self.restore_path.clone().and_then(restore::Flusher::start);
         while !self.stopping {
@@ -1221,6 +1266,7 @@ impl Core {
                 let _ = self.kq.after(ev.ident, GRACE);
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
+            (sys::EVFILT_TIMER, _) if ev.ident >= sleep::TIMER => self.sleep_timer((ev.ident - sleep::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= gate::TIMER => self.gate_timer((ev.ident - gate::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
@@ -1429,7 +1475,7 @@ impl Core {
                 let folder = match workspace.as_deref().map(|id| self.projects.folder(id)) {
                     Some(Ok(folder)) => folder,
                     Some(Err(reason)) => return Reply::Failed { reason },
-                    None => (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd),
+                    None => t.asleep().map(|sleeper| sleeper.folder.clone()).or_else(|| (!t.ended).then(|| sys::folder(t.pid)).flatten()).unwrap_or(cwd),
                 };
                 match self.open_in(&argv, &folder, &env, None, workspace.as_deref(), None) {
                     Ok(new) => {
@@ -1466,6 +1512,7 @@ impl Core {
                     if let Some(pid) = redraw && !foreground(pid).1 && sys::shell_alone(pid) {
                         self.send_keeper(&ToKeeper::Redraw { id });
                     }
+                    self.keep_sleepers_screen(id);
                     Reply::Done
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
@@ -1652,6 +1699,9 @@ impl Core {
             Request::Activity | Request::Directory => {
                 let owner = self.who_asks(client).terminal();
                 let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {
+                    if let Some(sleeper) = t.asleep() {
+                        return Some(crate::directory::Live { terminal: id, app: sleeper.agent.word().into(), status: "asleep".into(), inferred: false, accepting: false, parent: 0, kind: String::new(), questions: 0 });
+                    }
                     if t.ended || t.exit_status.is_some() || self.layout.gone(id) {
                         return None;
                     }
@@ -1670,6 +1720,9 @@ impl Core {
                     .into_iter()
                     .filter_map(|id| {
                         let t = &self.terminals[&id];
+                        if let Some(sleeper) = t.asleep() {
+                            return Some(wire::Agent { id, status: "asleep".into(), kind: String::new(), app: sleeper.agent.word().into(), message: sleeper.said.clone(), inferred: false });
+                        }
                         let told = agent(id, t, &self.layout);
                         // Ctrl-Z stopped it: told as its row tells it (0.30).
                         if !t.typed.stopped || t.exit_status.is_some() {
@@ -1683,7 +1736,7 @@ impl Core {
                 Reply::Agents { agents }
             }
             Request::Watch { id } => match self.terminals.get_mut(&id) {
-                Some(t) if t.ended => Reply::Done,
+                Some(t) if t.ended && t.asleep().is_none() => Reply::Done,
                 Some(t) => {
                     t.watchers.push(client);
                     let _ = sys::socket_buffers(client);
@@ -1767,7 +1820,7 @@ impl Core {
     /// does, and `None` now.
     fn wait(&mut self, client: RawFd, id: u32) -> Option<Reply> {
         match self.terminals.get_mut(&id) {
-            Some(Terminal { exit_status: Some(status), .. }) => Some(Reply::Exited { status: *status }),
+            Some(t) if let Some(status) = t.exit_status.filter(|_| t.asleep().is_none()) => Some(Reply::Exited { status }),
             Some(t) => {
                 t.waiters.push(client);
                 None
@@ -1848,7 +1901,7 @@ impl Core {
         if colors.is_some() {
             t.screen.set_colors(colors);
         }
-        if matches!(self.layout.program(id), "zsh" | "bash") {
+        if matches!(self.layout.program(id), "zsh" | "bash") && t.asleep().is_none() {
             line_editor::Repaint::resize(&mut t.repaint, &mut t.screen, cols, rows);
         } else {
             t.repaint = None;
@@ -1944,6 +1997,8 @@ impl Core {
         let layout_changed = std::mem::take(&mut self.layout_changed) | self.projects.take_changed();
         let changed = std::mem::take(&mut self.changed);
         let fds: Vec<RawFd> = self.followers.keys().copied().collect();
+        let ready: BTreeSet<RawFd> = fds.iter().copied().filter(|fd| self.clients.get(fd).is_some_and(|c| c.outbox.is_empty())).collect();
+        let told = self.told_of(&changed, &ready);
         // All are told the same.
         let wanted = self.followers.values().any(|follower| layout_changed || follower.sidebar_due);
         // As it is told, and with its clock at rest: that the clock goes
@@ -1956,7 +2011,7 @@ impl Core {
             let Some(follower) = self.followers.get_mut(&fd) else { continue };
             follower.sidebar_due |= layout_changed;
             follower.due.extend(&changed);
-            if !self.clients.get(&fd).is_some_and(|c| c.outbox.is_empty()) {
+            if !ready.contains(&fd) {
                 continue;
             }
             let mut frames = Vec::new();
@@ -1968,14 +2023,13 @@ impl Core {
                 follower.sidebar = Some(resting.clone());
             }
             for id in std::mem::take(&mut follower.due) {
-                let Some(t) = self.terminals.get(&id) else {
+                let Some(frame) = told.get(&id) else {
                     follower.facts.remove(&id);
                     continue;
                 };
-                let frame = Reply::Facts(facts(id, t, &self.layout)).encode();
-                if follower.facts.get(&id) != Some(&frame) {
-                    frames.extend_from_slice(&frame);
-                    follower.facts.insert(id, frame);
+                if follower.facts.get(&id) != Some(frame) {
+                    frames.extend_from_slice(frame);
+                    follower.facts.insert(id, frame.clone());
                 }
             }
             if let Some(client) = self.clients.get_mut(&fd).filter(|_| !frames.is_empty()) {
@@ -1983,6 +2037,26 @@ impl Core {
                 self.flush(fd);
             }
         }
+    }
+
+    /// What the followers that are `ready` for it are told of each Terminal
+    /// that `changed` or that they are still owed, worked out once for all.
+    fn told_of(&mut self, changed: &BTreeSet<u32>, ready: &BTreeSet<RawFd>) -> BTreeMap<u32, Vec<u8>> {
+        if ready.is_empty() {
+            return BTreeMap::new();
+        }
+        let due: BTreeSet<u32> = self.followers.iter().filter(|(fd, _)| ready.contains(fd)).flat_map(|(_, follower)| &follower.due).chain(changed).copied().collect();
+        let told = |core: &mut Core, id: u32| {
+            let stands = core.stands(id);
+            let mut facts = facts(id, core.terminals.get(&id)?, &core.layout);
+            match stands {
+                sleep::Stands::Never => {}
+                sleep::Stands::Not(why) => (facts.sleep, facts.sleep_says) = (crate::asleep::NOT_NOW, why.into()),
+                sleep::Stands::Can(_) => facts.sleep = crate::asleep::CAN,
+            }
+            Some((id, Reply::Facts(facts).encode()))
+        };
+        due.into_iter().filter_map(|id| told(self, id)).collect()
     }
 
     /// Starts showing a Terminal to a viewer: its screen now, then its
@@ -1993,7 +2067,8 @@ impl Core {
         };
         // Its output streams on this connection from now on.
         let _ = sys::viewer_buffers(client);
-        let ended = t.ended;
+        // One whose agent sleeps goes on once that wakes.
+        let ended = t.ended && t.asleep().is_none();
         if !ended {
             t.viewers.push(client);
         }
@@ -2129,8 +2204,12 @@ impl Core {
     fn heard(&mut self, message: ToCore) {
         match message {
             ToCore::Output { id, bytes } => self.output(id, &bytes),
+            ToCore::Ended { id } if self.sleeper_ended(id, None) => {}
             ToCore::Ended { id } => self.output_ended(id),
             ToCore::Exited { id, status } => {
+                if self.sleeper_ended(id, Some(status)) {
+                    return;
+                }
                 let Some(t) = self.terminals.get_mut(&id) else { return };
                 t.exit_status = Some(status);
                 t.screen.program_exited();
@@ -2151,6 +2230,9 @@ impl Core {
                 }
             }
             ToCore::OpenFailed { id, reason } => {
+                if self.did_not_open(id, &reason) {
+                    return;
+                }
                 if let Some(t) = self.terminals.get_mut(&id) {
                     t.screen.feed(format!("moonship: {reason}\r\n").as_bytes());
                 }
@@ -2163,6 +2245,9 @@ impl Core {
     }
 
     fn output(&mut self, id: u32, bytes: &[u8]) {
+        if !self.writes(id) {
+            return;
+        }
         if !self.settling {
             self.settling = self.kq.after(SETTLE, Duration::from_secs(1)).is_ok();
         }
@@ -2429,7 +2514,7 @@ impl Core {
                 self.find_typed(id);
                 self.find_untold(id);
             }
-            let Some(t) = self.terminals.get_mut(&id) else { continue };
+            let Some(t) = self.terminals.get_mut(&id).filter(|t| t.asleep().is_none()) else { continue };
             let recent = t.received - t.ticked;
             t.ticked = t.received;
             if t.opened.is_some() {
@@ -2477,7 +2562,13 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), helper_chats: self.helper_chats(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
+        let mut told = self.layout.sidebar();
+        // The conversation of one asleep is shown as a chat too.
+        let followed = self.sleepers().filter(|(_, sleeper)| sleeper.followed).map(|(id, sleeper)| (id, sleeper.session.clone()));
+        told.talks.extend(followed.filter(|(id, _)| !self.layout.talks().iter().any(|(there, _)| there == id)));
+        told.talks.sort_unstable();
+        told.asleep = self.sleepers().filter(|(_, sleeper)| sleeper.sleeps()).map(|(id, sleeper)| (id, sleeper.since)).collect();
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), helper_chats: self.helper_chats(), ..told.with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.
@@ -2486,6 +2577,12 @@ impl Core {
         // What an agent left in a shell is over once it was looked at.
         if self.layout_changed {
             self.changed.extend(self.layout.all_gone());
+            // So is what one asleep came to; and one whose Helper works or
+            // answered is not to be put to sleep.
+            let mut asleep: Vec<u32> = self.sleepers().map(|(id, _)| id).collect();
+            asleep.extend(self.read_of_the_woken());
+            self.changed.extend(asleep);
+            self.changed.extend(self.layout.consultations.all().iter().map(|turn| turn.question.parent).filter(|parent| *parent != 0));
         }
         for &id in &self.changed {
             let Some(t) = self.terminals.get(&id) else { continue };
@@ -2505,14 +2602,21 @@ impl Core {
         let (status, kind) = (report.map(|r| r.status), report.and_then(|r| r.kind));
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
-        if self.layout.judge_record(id, status, kind) || uninferred {
+        if !self.waits_unread(id, status) && self.layout.judge_record(id, status, kind) || uninferred {
             self.keep_layout();
+        }
+        if status == Some(vt::Status::Working) {
+            self.came_back(id);
         }
     }
 
     /// Closes a Terminal: it leaves at once, whoever watched it or waited
     /// for its program hears that it is over, and the Keeper hangs it up.
     fn close(&mut self, id: u32) {
+        // One that slept is gone for good, whatever ends before the rest.
+        if let Some(sleeper) = self.terminals.get_mut(&id).and_then(|t| t.rest.sleeper.take()) {
+            sleeper.forget();
+        }
         self.layout.consultations.ended(id, true);
         self.output_ended(id);
         let Some(t) = self.terminals.remove(&id) else { return };
@@ -2598,6 +2702,34 @@ impl Core {
         Ok(start)
     }
 
+    /// The environment of what is started in Terminal `id`, in `cwd`: that of
+    /// the command that opened it, with what the project and `profile` add and
+    /// the Terminal's own `token`.
+    fn environment(&self, id: u32, cwd: &str, env: &[String], token: Option<&str>, profile: Option<&crate::profiles::Start>) -> Vec<(String, String)> {
+        let mut env = program_env(&self.runtime, &self.exe, id, env, token);
+        crate::projects::variables::give(&mut env, cwd, profile.map_or(&[], |start| &start.env));
+        // The mods a Claude Code started there loads: whoever's they are,
+        // Moonship's stands beside them.
+        let mods = env.iter().position(|(name, _)| name == claude::mods::NAMED).map(|at| env.remove(at).1);
+        env.extend(claude::mods::named(&mods.unwrap_or_default()).map(|mods| (claude::mods::NAMED.to_owned(), mods)));
+        // A home of its own is there from its first start: Codex takes no
+        // folder that is not, and what is kept there is its owner's alone.
+        if let Some(home) = profile.and_then(|start| start.home.as_deref()).filter(|home| !home.exists()) {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(home);
+        }
+        // Moonship is set up where the agent keeps its own as it is in its
+        // usual folder: an agent of another account tells how to resume it
+        // too, and is told where it runs.
+        if let Some(start) = profile
+            && let Some(folder) = &start.keeps
+            && let Some((agent, _)) = crate::profiles::named(&start.id)
+        {
+            crate::agents::follow(agent, folder);
+        }
+        env
+    }
+
     /// Opens a Terminal that runs `argv`. `through` is the profile of the
     /// Terminal this one stands in for, where it does.
     fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<crate::profiles::Through>) -> io::Result<u32> {
@@ -2631,27 +2763,7 @@ impl Core {
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
-        let mut env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
-        crate::projects::variables::give(&mut env, cwd, profile.as_ref().map_or(&[], |start| &start.env));
-        // The mods a Claude Code started there loads: whoever's they are,
-        // Moonship's stands beside them.
-        let mods = env.iter().position(|(name, _)| name == claude::mods::NAMED).map(|at| env.remove(at).1);
-        env.extend(claude::mods::named(&mods.unwrap_or_default()).map(|mods| (claude::mods::NAMED.to_owned(), mods)));
-        // A home of its own is there from its first start: Codex takes no
-        // folder that is not, and what is kept there is its owner's alone.
-        if let Some(home) = profile.as_ref().and_then(|start| start.home.as_deref()).filter(|home| !home.exists()) {
-            use std::os::unix::fs::DirBuilderExt;
-            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(home);
-        }
-        // Moonship is set up where the agent keeps its own as it is in its
-        // usual folder: an agent of another account tells how to resume it
-        // too, and is told where it runs.
-        if let Some(start) = &profile
-            && let Some(folder) = &start.keeps
-            && let Some((agent, _)) = crate::profiles::named(&start.id)
-        {
-            crate::agents::follow(agent, folder);
-        }
+        let mut env = self.environment(id, cwd, env, token.as_deref(), profile.as_ref());
         let mut start = self.launch_argv(argv, profile.is_some())?;
         // Codex's own program goes through the launcher by its word too, as
         // that shell has it: it is not to run its commands with the
@@ -2712,6 +2824,7 @@ impl Core {
                 written: None,
                 line_at: None,
                 typed: Typed::default(),
+                rest: sleep::Rest::default(),
                 opened: Some(Instant::now()),
             },
         );
@@ -2874,6 +2987,7 @@ impl Core {
             self.send(fd, &Reply::Failed { reason });
             self.serve_inbox(fd);
         }
+        self.wake_next();
     }
 
     /// The Keeper stayed as it was, so the Core does too.
@@ -2882,6 +2996,7 @@ impl Core {
             self.send(fd, &Reply::Failed { reason });
             self.serve_inbox(fd);
         }
+        self.wake_next();
     }
 
     fn state(&self, requester: Option<RawFd>) -> State {
@@ -2964,11 +3079,13 @@ impl Core {
                 written: None,
                 line_at: None,
                 typed: Typed::default(),
+                rest: sleep::Rest::default(),
                 opened: None,
             };
             core.terminals.insert(t.id, terminal);
         }
         // This Keeper has handed off already: it is this version.
+        core.take_sleepers(true);
         core.take_layout(&state.layout);
         for c in state.clients {
             let mut peer = Peer::new(UnixStream::from(sys::adopt(c.fd)?));
@@ -3070,6 +3187,7 @@ fn rebuild(held: Held) -> Terminal {
         written: None,
         line_at: None,
         typed: Typed::default(),
+        rest: sleep::Rest::default(),
         opened: None,
     }
 }
@@ -3111,7 +3229,7 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     if t.typed.stopped && t.exit_status.is_none() {
         (status, kind, message, inferred) = ("idle".into(), String::new(), STOPPED_JOB.into(), false);
     }
-    if app.is_empty() && let Some(typed) = t.typed.agent {
+    if app.is_empty() && let Some(typed) = t.typed.agent.or(t.rest.sleeper.as_ref().map(|sleeper| sleeper.agent)) {
         app = typed.word().into();
     }
     let (mut title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
@@ -3133,7 +3251,11 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     }
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id), sleep: 0, sleep_says: String::new() }
+    let mut facts = wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id), sleep: 0, sleep_says: String::new() };
+    if let Some(sleeper) = &t.rest.sleeper {
+        sleeper.tell(&mut facts, layout.unseen(id));
+    }
+    facts
 }
 
 /// Whether what a Terminal's records tell is over for the user too: the
@@ -3151,7 +3273,11 @@ pub fn seconds() -> u64 {
 /// What goes on in a Terminal's Agent, as `Facts::attention_status` tells it:
 /// none where there is no Agent.
 fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
+    if let Some(sleeper) = t.asleep() {
+        return Some(sleeper.phase());
+    }
     let status = speaking(t.screen.records()).map(|r| r.status).or_else(|| layout.inferred(id).map(|(status, _)| status));
+    let status = t.rest.unread_beside(status).map(|(unread, _)| *unread).or(status);
     let asks = layout.questions.count(id) > 0;
     if t.exit_status.is_some() {
         return (status.is_some() || asks).then_some(Phase::Ended);
@@ -3164,6 +3290,10 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     }
     if t.typed.stopped {
         return Some(Phase::Rests);
+    }
+    // One that woke is as it was until it tells.
+    if let (None, Some(sleeper)) = (status, &t.rest.sleeper) {
+        return Some(sleeper.phase());
     }
     Some(match status? {
         vt::Status::Idle | vt::Status::Done => Phase::Rests,
@@ -3184,8 +3314,25 @@ fn status_word(status: vt::Status) -> &'static str {
 }
 
 /// The Status of the Agent in a Terminal, if it is one: what its records
-/// report, or else what was guessed of it.
+/// report, or else what was guessed of it. One that woke is as it was before
+/// it slept until it tells more than that it stands at its prompt.
 fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
+    let told = reported(id, t, layout);
+    let status = speaking(t.screen.records()).map(|record| record.status);
+    if t.exit_status.is_some() || told.is_some() && status != Some(vt::Status::Idle) {
+        return told;
+    }
+    if let Some((status, said)) = t.rest.unread_beside(status) {
+        let app = told.map(|told| told.app).or(t.rest.sleeper.as_ref().map(|sleeper| sleeper.agent.word().into())).unwrap_or_default();
+        return Some(wire::Agent { id, status: status_word(*status).into(), kind: String::new(), app, message: said.clone(), inferred: false });
+    }
+    told.or_else(|| {
+        let sleeper = t.rest.sleeper.as_ref()?;
+        Some(wire::Agent { id, status: "idle".into(), kind: String::new(), app: sleeper.agent.word().into(), message: String::new(), inferred: false })
+    })
+}
+
+fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let records = t.screen.records();
     let Some(record) = speaking(records) else {
         if layout.questions.count(id) != 0 && layout.inferred(id).is_none() {

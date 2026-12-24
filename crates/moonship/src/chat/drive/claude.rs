@@ -2496,6 +2496,39 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
     [model, effort, mode]
 }
 
+/// What the end of the `record` of a Claude Code at rest tells of it: the
+/// effort of its last turn, and whether it set itself a time to go on at that
+/// is still to come, as a `/loop` without one does. Only since it `began`, in
+/// ms since 1970: what ran before it knew of times of its own.
+pub fn at_rest(record: &std::path::Path, began: f64) -> (Option<String>, bool) {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 8 << 20;
+    let (mut effort, mut goes_on) = (None, None);
+    let mut bytes = Vec::new();
+    if let Ok(mut file) = std::fs::File::open(record) {
+        let end = file.metadata().map_or(0, |meta| meta.len());
+        let _ = file.seek(SeekFrom::Start(end.saturating_sub(TAIL))).and_then(|_| file.take(TAIL).read_to_end(&mut bytes));
+    }
+    let stops = |part: &J| part.str("name") == Some("ScheduleWakeup") && part.get("input").is_some_and(|input| input.flag("stop"));
+    for line in String::from_utf8_lossy(&bytes).lines().rev() {
+        let sets = goes_on.is_none() && (line.contains(r#""scheduledFor""#) || line.contains(r#""ScheduleWakeup""#));
+        if !sets && (effort.is_some() || !line.contains(r#""effort""#)) {
+            continue;
+        }
+        let Some(entry) = J::parse_agent(line).filter(|entry| !entry.flag("isSidechain")) else { continue };
+        if let Some(at) = entry.get("toolUseResult").and_then(|result| result.num("scheduledFor")) {
+            goes_on = goes_on.or(Some(at > js::now_ms() && entry.str("timestamp").and_then(iso_ms).is_some_and(|told| told >= began)));
+        } else if entry.str("type") == Some("assistant") {
+            effort = effort.or_else(|| entry.str("effort").filter(|effort| !effort.is_empty()).map(str::to_owned));
+            goes_on = goes_on.or(entry.get("message").is_some_and(|message| message.arr("content").iter().any(stops)).then_some(false));
+        }
+        if effort.is_some() && goes_on.is_some() {
+            break;
+        }
+    }
+    (effort, goes_on.unwrap_or(false))
+}
+
 /// What was said in `session` after the turn of the message with uuid
 /// `after`, or all of it: each message of the person, its turn and what
 /// Claude said and did in it, as items. For a conversation that went on
@@ -2769,6 +2802,29 @@ mod review_tests {
 
     /// The real lab of 0.29: Claude Code 2.1.353 names its asking mode
     /// `manual`, and still takes `default`.
+    #[test]
+    fn a_loop_goes_on_until_its_time_has_come_or_it_is_stopped_and_the_effort_is_the_last_turns() {
+        let path = std::env::temp_dir().join(format!("ms-at-rest-{}.jsonl", std::process::id()));
+        let turn = |effort: &str| format!(r#"{{"type":"assistant","timestamp":"2026-12-24T05:37:47.439Z","effort":"{effort}","message":{{"content":[{{"type":"text","text":"Done"}}]}}}}"#);
+        let sets = |at: f64| format!(r#"{{"type":"user","timestamp":"2026-12-24T05:37:57.680Z","toolUseResult":{{"scheduledFor":{at},"clampedDelaySeconds":1200}}}}"#);
+        let stops = r#"{"type":"assistant","timestamp":"2026-12-24T05:38:00.000Z","message":{"content":[{"type":"tool_use","name":"ScheduleWakeup","input":{"stop":true}}]}}"#;
+        let told = iso_ms("2026-12-24T05:37:57.680Z").unwrap();
+        let (to_come, over) = (sets(js::now_ms() + 60_000.0), sets(told));
+        let at_rest = |lines: &[&str], began: f64| {
+            std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+            super::at_rest(&path, began)
+        };
+        let effort = |effort: &str| Some(effort.to_owned());
+        assert_eq!(at_rest(&[&turn("low"), &to_come, &turn("high")], told - 1.0), (effort("high"), true));
+        // A program before it set that one.
+        assert_eq!(at_rest(&[&to_come, &turn("high")], told + 1.0), (effort("high"), false));
+        assert_eq!(at_rest(&[&to_come, &over, &turn("low")], 0.0), (effort("low"), false));
+        assert_eq!(at_rest(&[&turn("low"), &to_come, stops], 0.0), (effort("low"), false));
+        assert_eq!(at_rest(&["{}", "x"], 0.0), (None, false));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(super::at_rest(&path, 0.0), (None, false));
+    }
+
     #[test]
     fn the_mode_claude_code_calls_manual_is_ask_first() {
         let session = "6d9b5079-d021-4612-86e5-6ea0cd1f1b32";

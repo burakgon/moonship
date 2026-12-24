@@ -298,6 +298,31 @@ fn at_nothing(path: &Path) -> Option<bool> {
     }
 }
 
+/// A command that a conversation left running, as it was run, and its process
+/// where that is told.
+pub type Left = (String, Option<Pid>);
+
+/// The commands that the conversation `thread` left running, where the server
+/// that listens at `path` has it. None where the server does not tell.
+pub fn left_running(path: &Path, thread: &str) -> Option<Vec<Left>> {
+    let mut server = Client::join(path)?;
+    let mut from = J::obj();
+    let mut left = Vec::new();
+    loop {
+        let told = server.ask("thread/backgroundTerminals/list", from.with("threadId", thread))?;
+        left.extend(told.arr("data").iter().map(|one| (one.str("command").unwrap_or_default().to_owned(), one.num("osPid").map(|pid| pid as Pid).filter(|pid| *pid > 1))));
+        from = match told.str("nextCursor") {
+            Some(next) => J::obj().with("cursor", next),
+            None => return Some(left),
+        };
+    }
+}
+
+/// Has that server end them. Whether it says that it did.
+pub fn end_left(path: &Path, thread: &str) -> bool {
+    Client::join(path).is_some_and(|mut server| server.ask("thread/backgroundTerminals/clean", J::obj().with("threadId", thread)).is_some())
+}
+
 /// One more client of a server, for as long as it may take to tell.
 struct Client {
     socket: Socket,

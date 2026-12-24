@@ -1,0 +1,40 @@
+]2;\[22;2t]2;⚑ 1 needs you · Antigravity CLI\]7501;state=blocked:kind=permission:app=antigravity:msg=QXBwcm92ZSBCYXNoOiBzbGVlcCAzMDAgJiBlY2hvIHN0YXJ0ZWQ=\  important information to pay attention to.
+
+  <SYSTEM_MESSAGE>
+  [Message] timestamp=2026-12-24T05:29:16Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your
+  subagents and background task
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> say: third answer of one
+
+[0m  third answer of one
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> slow 5: working
+
+[0m  working 1 2 3 4 5
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> while it works
+
+[0m  You said: while it works
+
+[0;90m────────────────────────────────────────────────────────────
+[0;1;34m> bash: sleep 300 & echo started
+
+[0;33m●[0m [0;1;33mRan[0m [0;37m(sleep 300 & echo started)[0m [0;37m(ctrl+o to expand)
+
+[0;1;33mCommand
+[0;90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[0;1;37mRequesting permission for:
+[0;37m   sleep 300 & echo started
+
+[0;1mRun this command?
+[0;94m> 1. Yes, run command
+[0m  2. Yes, and always allow in this conversation for commands that start with 'sleep'
+  3. Yes, and always allow for commands that start with 'sleep' (Persist to settings.json)
+  4. No, cancel
+
+  [0;1;94m↑/↓[0;90m Navigate · [0;1;94mtab[0;90m Amend · [0;1;94mctrl+g[0;90m edit/expand command
+esc to cancel[0m                                                       [0;2mGemini 4 Neon · xhigh · [0;33m⚑ 1 needs you[0;2m · alt+[ agents[40;1H[0m[?25l[?2004h[>5u[>4;2m

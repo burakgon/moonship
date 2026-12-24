@@ -190,6 +190,16 @@ pub struct Process {
     pub stopped: bool,
 }
 
+/// What a standard stream of a process goes to: how somebody speaks with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    Terminal,
+    /// A pipe or a socket, with a program at its other end.
+    Program,
+    /// A file, or nothing.
+    Other,
+}
+
 /// The job shell `shell` holds stopped, as Ctrl-Z leaves one, by the pid of
 /// the process that leads it: one the shell started, in a group of its own
 /// named by that pid, as the terminal's front was while it ran there. The
@@ -1281,6 +1291,41 @@ mod tests {
             let _ = child.wait();
             assert!(before <= started + TICK && started <= after + TICK, "{before} {started} {after}");
         }
+    }
+
+    #[test]
+    fn the_memory_a_process_takes_is_told_until_it_is_gone() {
+        let held = vec![1u8; 32 << 20];
+        assert!(footprint(std::process::id() as Pid) >= held.len() as u64 / 2 + u64::from(held[7]));
+        assert_eq!(footprint(Pid::MAX), 0);
+    }
+
+    #[test]
+    fn who_speaks_with_a_process_is_told_from_the_terminal_and_a_file() {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        // Told as soon as it is the program, and not the copy of this one.
+        let told = |pid: Pid, wanted: [Stream; 3]| (0..200).any(|_| streams(pid) == wanted || { std::thread::sleep(Duration::from_millis(10)); false });
+        assert!(told(child.id() as Pid, [Stream::Program, Stream::Other, Stream::Program]), "{:?}", streams(child.id() as Pid));
+        let _ = child.kill();
+        let _ = child.wait();
+        let there = spawn_in_pty(c"/bin/cat", &[c"cat".to_owned()], &[], None, Winsize { ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0 }).unwrap();
+        assert!(told(there.pid, [Stream::Terminal; 3]), "{:?}", streams(there.pid));
+        drop(there);
+        assert_eq!(streams(Pid::MAX), [Stream::Other; 3]);
+    }
+
+    #[test]
+    fn a_process_that_listens_on_a_port_is_told_from_one_that_does_not() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        for of in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(listener) = std::net::TcpListener::bind(of) else { continue };
+            let _to = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            assert!(listens(std::process::id() as Pid));
+        }
+        assert!(!listens(child.id() as Pid) && !listens(Pid::MAX));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

@@ -1,0 +1,24 @@
+]7501;state=idle:app=antigravity\
+  You said: The following is a
+  <SYSTEM_MESSAGE> not actually sent by
+  the user. It is provided by the system
+  as important information to pay
+  attention to.
+
+  <SYSTEM_MESSAGE>
+  [Message] timestamp=2026-12-
+  24T05:29:16Z sender=system
+  priority=MESSAGE_PRIORITY_LOW
+  content=[Notice] All your subagents and
+  background task
+
+[0;90m─────────────────────────────────────────
+[0;1;34m> say: third answer of one
+
+[0m  third answer of one
+
+[0;90m────────────────────────────────────────────
+[0;94m>[0m a longer message that has to be wrapped
+  over more rows
+[0;90m────────────────────────────────────────────
+[0m        [0;32maccept-edits[0;2m · Gemini 4 Neon · xhigh[22;17H[0m[?2004h[>5u[>4;2m

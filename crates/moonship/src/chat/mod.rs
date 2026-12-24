@@ -1024,6 +1024,26 @@ pub fn unsent_there(terminal: u32, agent: Option<crate::agents::Agent>) -> bool 
     }
 }
 
+/// What `screen` tells of the field of `agent`'s own program: whether words
+/// stand there unsent, as far as anybody can tell, and the words that have it
+/// work as it does now.
+pub fn field_there(screen: &vt::Screen, agent: crate::agents::Agent) -> (Option<bool>, Vec<String>) {
+    (drive::fields::typed(screen, agent), drive::fields::works(screen, agent))
+}
+
+/// The record of `session` of the Claude Code in process `pid`: there from
+/// its first message on.
+pub fn record_there(pid: i32, session: &str) -> Option<std::path::PathBuf> {
+    drive::claude::kept_in(&crate::claude::home_of(pid)?, session)
+}
+
+/// What the end of that record tells of a Claude Code at rest, which began in
+/// microsecond `began` since 1970: the effort it works with, and whether a
+/// loop of its own is to go on.
+pub fn at_rest(record: &std::path::Path, began: u64) -> (Option<String>, bool) {
+    drive::claude::at_rest(record, began as f64 / 1000.0)
+}
+
 /// How long the conversation of an agent that goes to sleep may take to be
 /// kept.
 const KEEPS: Duration = Duration::from_secs(10);

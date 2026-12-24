@@ -109,9 +109,9 @@ impl Drop for List {
 }
 
 /// What a Terminal's program told of its plan's stop, while its Status is
-/// the error it was told with and its program runs.
+/// the error it was told with and its program runs, or sleeps.
 pub(super) fn plan_stop(t: &Terminal) -> Option<PlanStop> {
-    let record = speaking(t.screen.records()).filter(|record| record.status == vt::Status::Error && t.exit_status.is_none())?;
+    let record = speaking(t.screen.records()).filter(|record| record.status == vt::Status::Error && (t.exit_status.is_none() || t.asleep().is_some()))?;
     PlanStop::from_osc(record.plan.as_deref()?)
 }
 
@@ -366,6 +366,9 @@ impl Core {
         let agent = crate::conversations::title(facts.agent());
         let agent = if agent.is_empty() { "An agent" } else { agent };
         let workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
+        if facts.sleep == crate::asleep::NOT_WOKEN {
+            return self.notify(New::new(Kind::Failed, format!("{agent} did not wake")).body(facts.sleep_says).workspace(workspace).terminal(id));
+        }
         // A plan's stop is no error: one of its own, with the words of the
         // way it waits, which takes the place of the one before of it.
         if facts.attention_status() == "error"

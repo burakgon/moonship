@@ -6,6 +6,10 @@ use crate::review::workspaces::Issue;
 /// What a workspace starts with: its command and environment.
 type Startup = (Vec<String>, Vec<String>);
 
+/// How long a conversation that was resumed may take until its agent tells
+/// that it has it.
+const COMES: Duration = Duration::from_secs(30);
+
 /// The profile a new workspace's agent word names; empty for a Terminal
 /// only, none for a program that is no agent's.
 fn started(agent: &str) -> Option<String> {
@@ -13,7 +17,7 @@ fn started(agent: &str) -> Option<String> {
 }
 
 /// The worker that asks found this agent as well. Start no other.
-fn startup(agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Startup, String> {
+pub(super) fn startup(agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Startup, String> {
     let program = crate::review::workspaces::program(agent, task, choice).map_err(Issue::message)?;
     if !agent.is_empty() && program.0[0] != executable {
         return Err(Issue::Unavailable.message().into());
@@ -90,7 +94,7 @@ impl Core {
             // Whether this Core runs the scheduled tasks, and why not.
             ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
             ["sleep-look", id] | ["sleep-look", id, "knowing", _] => self.sleep_look(id).map(|text| Reply::Text { text }),
-            ["sleep-now", id, reports, typed] => self.sleep_now(id, reports, typed).map(|text| Reply::Text { text }),
+            ["sleep-now", id, looked] => self.sleep_now(id, looked).map(|text| Reply::Text { text }),
             ["wake-now", id] => self.wake_now(id).map(|text| Reply::Text { text }),
             ["woke", id] => self.woke(id).map(|text| Reply::Text { text }),
             ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),
@@ -364,10 +368,13 @@ impl Core {
         // Until its agent tells, and a short while at most: one that never
         // tells, or ends before it does, leaves only a shell in its tab.
         self.resuming.retain(|terminal, (.., since)| {
-            !told.contains(terminal) && since.elapsed() < Duration::from_secs(30) && terminals.get(terminal).is_some_and(|t| t.exit_status.is_none())
+            !told.contains(terminal) && since.elapsed() < COMES && terminals.get(terminal).is_some_and(|t| t.exit_status.is_none())
         });
         held.extend(self.resuming.iter().map(|(terminal, (agent, id, _))| (*terminal, *agent, id.clone())));
         let held = held.into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
+        // One that sleeps has its conversation still, and is woken for it.
+        let asleep = self.sleepers().map(|(terminal, sleeper)| format!(r#"{{"terminal":{terminal},"agent":"{}","id":{},"asleep":{}}}"#, sleeper.agent.chat_name(), crate::json::quoted(&sleeper.session), sleeper.sleeps()));
+        let held = held.chain(asleep);
         let chats = self.layout.chats().into_iter().map(|(terminal, chat)| format!(r#"{{"terminal":{terminal},"chat":{}}}"#, crate::json::quoted(&chat)));
         // Where the profiles have their agents keep their own: the worker
         // that reads conversations reads them there too, by this one file.
@@ -378,6 +385,16 @@ impl Core {
             .collect();
         let homes = if homes.is_empty() { String::new() } else { format!(r#","homes":[{}]"#, homes.join(",")) };
         format!(r#"{{"version":1,"held":[{}],"chats":[{}]{homes}}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
+    }
+
+    /// The Terminal other than `id` that has the conversation `session` of
+    /// `agent`, as `chatAgents` names it: in the agent's own program, told or
+    /// on its way there, or in a chat. One asleep has it for itself.
+    pub(super) fn open_elsewhere(&self, id: u32, agent: &str, session: &str) -> Option<u32> {
+        let held = self.layout.held().into_iter().find(|(there, a, s)| *there != id && *a == agent && s == session).map(|(there, ..)| there);
+        let coming = || self.resuming.iter().find(|(there, (a, s, since))| **there != id && *a == agent && s == session && since.elapsed() < COMES && self.live(**there)).map(|(there, _)| *there);
+        let chat = || self.layout.chats().into_iter().find(|(there, chat)| self.live(*there) && crate::chat::journal::session(chat).is_some_and(|(a, s)| a == agent && s == session)).map(|(there, _)| there);
+        held.or_else(coming).or_else(chat)
     }
 
     /// A conversation the worker found closed, resumed in a new Terminal in

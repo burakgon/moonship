@@ -154,6 +154,22 @@ pub(crate) fn silenced(arguments: &[String]) -> bool {
     ours
 }
 
+/// The `words` a Codex was started with without Moonship's, which stand before
+/// its person's: they are said anew at every start.
+pub(crate) fn theirs(words: &[String]) -> &[String] {
+    let [remote, server, rest @ ..] = words else { return words };
+    let mut rest = ([remote.as_str(), server.as_str()] == JOINS).then_some(rest);
+    let mut theirs = words;
+    while let Some([set, setting, after @ ..]) = rest.filter(|rest| rest.len() > 1)
+        && set == "-c"
+        && setting.starts_with("shell_environment_policy.")
+    {
+        theirs = after;
+        rest = Some(after);
+    }
+    theirs
+}
+
 /// Where a Codex started with `words` runs its commands, as its program
 /// reads them; `has` tells whether it has a variable.
 fn runs<'a>(words: &'a [String], has: impl Fn(&str) -> bool) -> Runs<'a> {

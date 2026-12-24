@@ -261,6 +261,11 @@ impl Shown {
         other
     }
 
+    /// Whether its title names a conversation: it shows one.
+    pub fn names_one(&self) -> bool {
+        named(&self.said).is_some()
+    }
+
     /// Its chat had the Codex in process `pid` open `session`: its title and
     /// its reports of that change may come a moment later than this.
     pub fn opens(&mut self, pid: sys::Pid, session: String, folder: String) {

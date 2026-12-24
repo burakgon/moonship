@@ -543,9 +543,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return resuming::list(stream);
     }
     if !remote && let ["resume", agent, id, how @ ..] = args
-        && (how.is_empty() || how == ["chat"])
+        && matches!(how, [] | ["chat"] | ["chat", "asleep"])
     {
-        return resuming::resume(stream, agent, id, !how.is_empty());
+        return resuming::resume(stream, agent, id, !how.is_empty(), how.len() < 2);
     }
     if !remote && let ["files", id, key @ ..] = args
         && key.len() <= 1
@@ -798,22 +798,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
-    let timeout = match (remote, args) {
-        // An agent writes for two and a half minutes at most.
-        (true, ["write", ..]) => 180,
-        (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        // The other computer waits for its Terminal's opening up to 15.
-        (true, ["actions", _, "run", ..] | ["actions", _, _, "run", ..]) => 25,
-        // Git can merge, rebase or switch a large tree, and run hooks.
-        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
-        (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
-        (true, ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
-        // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "resume" | "tasks" | "issues", ..]) => 75,
-        (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
-        _ => 10,
-    };
-    ready(stream, Some(Duration::from_secs(timeout))).map_err(|_| UPDATE)?;
+    ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
@@ -837,6 +822,29 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
 }
 
+/// How long an answer to `args` may take, here or, `remote`, on another
+/// computer.
+fn patience(remote: bool, args: &[&str]) -> Duration {
+    Duration::from_secs(match (remote, args) {
+        // An agent writes for two and a half minutes at most.
+        (true, ["write", ..]) => 180,
+        (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
+        // The other computer waits for its Terminal's opening up to 15.
+        (true, ["actions", _, "run", ..] | ["actions", _, _, "run", ..]) => 25,
+        // Git can merge, rebase or switch a large tree, and run hooks.
+        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
+        (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
+        (true, ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
+        // Another computer reads its agents' files first.
+        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "resume" | "tasks" | "issues", ..]) => 75,
+        // It keeps the conversation of each agent first. To wake them is
+        // only noted, and answered at once.
+        (true, ["sleep", ..]) => crate::asleep::TAKES.as_secs(),
+        (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
+        _ => 10,
+    })
+}
+
 pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     let _ = std::thread::Builder::new().name("projects".into()).spawn(move || {
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
@@ -850,7 +858,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.
