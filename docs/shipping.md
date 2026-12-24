@@ -238,7 +238,10 @@ moonship projects switch WORKSPACE KEY sound new carry
 ```
 
 The discard preview lists in `files` each changed file with what a discard
-does to it (`kind` is `new`, `deleted` or `changed`). A discard first
+does to it (`kind` is `new`, `deleted` or `changed`) and a `key` of its own.
+The keys of the files that are given, with commas between them in the order
+of the preview, confirm those alone, also while an agent writes others; the
+preview's own key confirms all that changed. A discard first
 keeps the changes in Git's stash as "Discarded from" the workspace's name;
 its answer gives the stash, and `restore` brings it back. The answer gives
 none where nothing was left to keep, as of a file that was only taken out

@@ -231,9 +231,14 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         ("discard", []) => {
             let p = ship::discard_preview(folder)?;
             // Each file with what discarding does to it, for the words of
-            // the question that this key confirms.
-            let files: Vec<String> = p.files.iter()
-                .map(|(path, from, kind)| format!(r#"{{"path":{},"from":{},"kind":"{kind}"}}"#, quoted(path), quoted(from)))
+            // the question that this key confirms, and with a key of its own
+            // (0.41): the keys of those chosen confirm these alone, whatever
+            // is written beside them meanwhile.
+            let files: Vec<String> = p.files.iter().enumerate()
+                .map(|(at, (path, from, kind))| format!(
+                    r#"{{"path":{},"from":{},"kind":"{kind}","key":"{}"}}"#,
+                    quoted(path), quoted(from), key(action, id, &p.fingerprint_of(at)),
+                ))
                 .collect();
             Ok(format!(
                 r#"{{"version":1,"key":"{}","branch":{},"paths":[{}],"files":[{}]}}"#,
@@ -243,7 +248,12 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         ("discard", [given] | [given, "--", _, ..]) => {
             person(core, crate::who::GIT_PERSON)?;
             let p = ship::discard_preview(folder)?;
-            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            let whole = key(action, id, &p.fingerprint());
+            let seen = match rest.get(2..) {
+                Some(files) if *given != whole => p.chosen(files).map(|at| key(action, id, &p.fingerprint_of(at))).collect::<Vec<_>>().join(","),
+                _ => whole,
+            };
+            confirmed(core, id, folder, given, &seen)?;
             let name = super::super::exchange(core, false, &["ship-name", id]).unwrap_or_default();
             // A folder with no workspace name is named by its branch, as the
             // stash entry is.

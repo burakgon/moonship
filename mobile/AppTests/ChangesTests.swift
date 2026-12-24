@@ -1304,3 +1304,20 @@ struct DiffLandingTests {
         #expect(book.more?.files.first?.viewed == "viewed" && there.asked("pull-more").count == 3)
     }
 }
+
+/// A discard is confirmed by the keys of the files that were shown, a renamed
+/// one by both its names, so that another file an agent writes meanwhile does
+/// not take the yes away.
+@Test func aDiscardIsConfirmedByTheKeysOfItsFiles() throws {
+    let whole = ["discard", "w", "all"]
+    let told = try value(
+        #"{"key":"all","paths":["a","new","old"],"files":[{"path":"a","from":"","kind":"changed","key":"1"},{"path":"new","from":"old","kind":"changed","key":"2"}]}"#
+    )
+    #expect(Onward.discarding(told, whole) == ["discard", "w", "1,2", "--", "a", "old", "new"])
+    // A computer of before gives them none, and one without is one too many.
+    for before in [
+        #"{"key":"all","paths":["a"],"files":[{"path":"a","from":"","kind":"changed"}]}"#,
+        #"{"key":"all","paths":["a","b"],"files":[{"path":"a","from":"","kind":"changed","key":"1"},{"path":"b","from":"","kind":"new"}]}"#,
+        #"{"key":"all","paths":["a"]}"#,
+    ] { #expect(Onward.discarding(try value(before), whole) == whole) }
+}

@@ -127,6 +127,23 @@ class ShippingTest {
         // Without names it is all that the preview showed.
         shipping.discard(discard)
         assertArrayEquals(Request.projects(arrayOf("discard", "w1", key)).frame, seen.last().frame)
+        // A computer that gives each file a key of its own is told those of the chosen ones, a renamed one by both names.
+        val (one, two, three) = listOf("1", "2", "3").map { it.repeat(64) }
+        reply = """{"version":1,"key":"$key","branch":"ms/flaky","paths":["a.rs","new.rs","old.rs"],"files":[{"path":"a.rs","from":"","kind":"changed","key":"$one"},{"path":"new.rs","from":"old.rs","kind":"changed","key":"$two"}]}"""
+        val each = shipping.preview("discard", "w1")
+        reply = """{"version":1,"message":"Discarded 1 file.","kept":"${"c".repeat(40)}","stash":"Discarded from Flaky test"}"""
+        shipping.discard(each, listOf("new.rs"))
+        assertArrayEquals(Request.projects(arrayOf("discard", "w1", two, "--", "old.rs", "new.rs")).frame, seen.last().frame)
+        shipping.discard(each)
+        assertArrayEquals(Request.projects(arrayOf("discard", "w1", "$one,$two", "--", "a.rs", "old.rs", "new.rs")).frame, seen.last().frame)
+        // One without a key, or a name the preview does not have: by the key of all, as before.
+        reply = """{"version":1,"key":"$key","branch":"ms/flaky","paths":["a.rs","b.rs"],"files":[{"path":"a.rs","from":"","kind":"changed","key":"$three"},{"path":"b.rs","from":"","kind":"new"}]}"""
+        val half = shipping.preview("discard", "w1")
+        reply = """{"version":1,"message":"Discarded 2 files.","kept":"${"c".repeat(40)}","stash":"Discarded from Flaky test"}"""
+        shipping.discard(half)
+        assertArrayEquals(Request.projects(arrayOf("discard", "w1", key)).frame, seen.last().frame)
+        shipping.discard(each, listOf("gone.rs"))
+        assertArrayEquals(Request.projects(arrayOf("discard", "w1", key, "--", "gone.rs")).frame, seen.last().frame)
         // Nothing was left to keep, as of a file that was taken out of the index alone.
         reply = """{"version":1,"message":"Discarded 1 file."}"""
         assertEquals(Discarded(null, "", "Discarded 1 file."), shipping.discard(discard))

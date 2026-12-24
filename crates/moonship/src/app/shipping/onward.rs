@@ -7,6 +7,7 @@
 use super::state::{Operation, Paused, State, count, flag};
 use super::{Asked, Asking, Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
+use crate::json::Value;
 use crate::{projects, review::ship::{OFFLINE, REFUSED, SLOW, UNREACHABLE}};
 
 /// A key from a preview's answer.
@@ -171,6 +172,10 @@ pub fn folded_code(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// How many files are confirmed each by its own key; more go by the key of
+/// all that changed, which is short.
+const BY_FILE: usize = 100;
+
 /// The words of the question before a discard, from the preview its key
 /// comes from: the files as they were read after the press, not as the
 /// panel last showed them. The chosen files that have no changes any more
@@ -178,13 +183,19 @@ pub fn folded_code(text: &str) -> Vec<String> {
 pub fn discarding(mut asking: Asking, body: &str) -> Result<Asking, String> {
     let root = read(body).ok_or(UPDATE)?;
     let Asked::Discard(chosen) = &asking.what else { return Err(UPDATE.into()) };
-    let listed: Vec<(String, String, String)> = array(&root, "files").ok_or(UPDATE)?.iter()
-        .map(|file| Some((text(file, "path")?, text(file, "from").unwrap_or_default(), text(file, "kind")?)))
-        .collect::<Option<_>>()
-        .ok_or(UPDATE)?;
-    let rows: Vec<&(String, String, String)> = listed.iter().filter(|(path, from, _)| chosen.contains(path) || !from.is_empty() && chosen.contains(from)).collect();
+    let ours = |file: &Value| Some((text(file, "path")?, text(file, "from").unwrap_or_default(), text(file, "kind")?));
+    let all = array(&root, "files").ok_or(UPDATE)?;
+    let listed: Vec<(String, String, String)> = all.iter().map(ours).collect::<Option<_>>().ok_or(UPDATE)?;
+    let taken = |(path, from, _): &(String, String, String)| chosen.contains(path) || !from.is_empty() && chosen.contains(from);
+    let rows: Vec<&(String, String, String)> = listed.iter().filter(|file| taken(file)).collect();
     if rows.is_empty() {
         return Err("The chosen files have no changes any more.".into());
+    }
+    // Confirmed by the keys of these files where each has one (0.41), a yes
+    // holds although an agent writes others meanwhile.
+    let keys: Option<Vec<String>> = all.iter().zip(&listed).filter(|(_, file)| taken(file)).map(|(file, _)| text(file, "key")).collect();
+    if let Some(keys) = keys.filter(|keys| keys.len() <= BY_FILE) {
+        asking.key = keys.join(",");
     }
     let short = |path: &str| format!("“{}”", visible(path.rsplit('/').next().unwrap_or(path)));
     // A rename by both its names: the old comes back, the new leaves.

@@ -816,7 +816,7 @@ final class ChangesBook {
                 paths.count == 1
                     ? String(localized: "Discard 1 file?") : String(localized: "Discard \(paths.count) files?"),
                 named + "\n\n" + String(localized: "They are kept in Git’s stash first, and Undo brings them back."),
-                String(localized: "Discard"), yes)
+                String(localized: "Discard"), Onward.discarding(preview, yes))
         default: return nil
         }
     }

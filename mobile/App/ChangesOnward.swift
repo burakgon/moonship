@@ -33,6 +33,18 @@ enum Onward {
         return name
     }
 
+    /// The yes to a discard: by the keys of the files that were shown, each
+    /// one's own, so that it holds while an agent writes others. As before,
+    /// by the key of all that changed, where the computer gives no file a key
+    /// (0.40) or where they are too many, as in the window.
+    static func discarding(_ preview: ChatValue, _ whole: [String]) -> [String] {
+        let files = preview["files"]?.array ?? []
+        let keys = files.compactMap { $0["key"]?.string?.nilIfEmpty }
+        guard whole.count == 3, (1...100).contains(files.count), keys.count == files.count else { return whole }
+        let names = files.flatMap { [$0["from"], $0["path"]].compactMap { $0?.string?.nilIfEmpty } }
+        return [whole[0], whole[1], keys.joined(separator: ","), "--"] + names
+    }
+
     /// The branch this one started from.
     static func base(_ ship: ShipStatus?) -> String {
         guard let ship else { return "" }

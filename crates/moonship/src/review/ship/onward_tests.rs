@@ -65,6 +65,46 @@ fn discarded_files_are_kept_in_the_stash_and_undo_brings_them_back_as_they_were(
     });
 }
 
+/// An agent at work writes other files while a person reads the question: the
+/// yes is about the files that were chosen, and holds as long as these are
+/// what was shown.
+#[test]
+fn a_discard_holds_to_the_chosen_files_alone_while_others_are_written() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.save("b", "two\n");
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.save("a", "one changed\n");
+        repo.save("b", "two changed\n");
+        let read = |name: &str| fs::read_to_string(repo.0.join(name)).unwrap();
+        let preview = discard_preview(root).unwrap();
+        repo.save("b", "two changed by an agent\n");
+        repo.save("new", "an agent's\n");
+        assert_eq!(discard(preview.clone(), None, "x"), Err(STALE), "all that changed is not what was shown");
+        let (kept, count) = discard(preview, Some(&["a"]), "x").unwrap();
+        assert_eq!((count, read("a").as_str(), read("b").as_str(), read("new").as_str()), (1, "one\n", "two changed by an agent\n", "an agent's\n"));
+        assert_eq!(restore(root, &kept).unwrap(), (1, vec![]));
+        assert_eq!(read("a"), "one changed\n");
+        // The chosen file itself written, staged or committed meanwhile, or a
+        // commit beside it: that is asked about anew.
+        for (named, change) in [
+            ("written", &(|| repo.save("a", "one changed again\n")) as &dyn Fn()),
+            ("staged", &|| drop(repo.git(&["add", "a"]))),
+            ("another commit", &|| drop(repo.git(&["commit", "-qm", "more", "--", "b"]))),
+            ("gone", &|| drop(repo.git(&["checkout", "HEAD", "--", "a"]))),
+        ] {
+            let preview = discard_preview(root).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            change();
+            let before = read("a");
+            assert_eq!(discard(preview, Some(&["a"]), "x"), Err(STALE), "{named}");
+            assert_eq!(read("a"), before, "{named}");
+        }
+    });
+}
+
 /// Git keeps the whole index in a stash entry: another file that is staged is
 /// none of what was discarded, whatever is done to it since.
 #[test]

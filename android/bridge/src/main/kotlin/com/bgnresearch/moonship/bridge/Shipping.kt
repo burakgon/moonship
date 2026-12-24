@@ -231,11 +231,22 @@ class Shipping(private val send: suspend (Request) -> Reply) {
     /** Keeps [paths] in Git's stash, then puts them back as the last commit has them; without any, all that [preview] showed. */
     suspend fun discard(preview: GitPreview, paths: List<String> = emptyList()): Discarded {
         verify(preview.verb == "discard" && paths.size <= 10_000 && paths.all { it.safeLabel(4096) })
-        val named = if (paths.isEmpty()) emptyList() else listOf("--") + paths
-        return directory.call("discard", preview.workspace, preview.key, *named.toTypedArray()) {
+        val own = own(preview, paths)
+        val named = (own?.second ?: paths).let { if (it.isEmpty()) emptyList() else listOf("--") + it }
+        return directory.call("discard", preview.workspace, own?.first ?: preview.key, *named.toTypedArray()) {
             val stash = if (has("kept")) text("kept").also { verify((it.length == 40 || it.length == 64) && it.hexId()) } else null
             Discarded(stash, if (stash == null) "" else text("stash").take(512), optString("message", "").take(1024))
         }
+    }
+
+    /** The keys of [paths] alone, or of all that [preview] showed, with their names: a yes to them holds while an agent
+     * writes other files. None where the computer gives no file a key of its own (0.40), or where they are too many. */
+    private fun own(preview: GitPreview, paths: List<String>): Pair<String, List<String>>? {
+        val rows = preview.json.optJSONArray("files")?.let { rows -> List(rows.length()) { rows.optJSONObject(it) ?: return null } } ?: return null
+        val ours = rows.filter { paths.isEmpty() || it.optString("path") in paths || it.optString("from").ifEmpty { null } in paths }
+        val keys = ours.map { it.optString("key").takeIf(String::isKey) ?: return null }
+        val names = ours.flatMap { listOf(it.optString("from"), it.optString("path")) }.filter(String::isNotEmpty)
+        return if (keys.size in 1..BY_FILE && names.all { it.safeLabel(4096) }) keys.joinToString(",") to names else null
     }
 
     /** Asks the remote what it has now, as Fetch does; the computer's sentence on what came. */
@@ -395,6 +406,9 @@ private fun shipFiles(rows: JSONArray): List<ShipFile> {
             row.lines("added"), row.lines("removed"))
     }
 }
+
+/** How many files are discarded each by its own key, as the window does; more go by the key of all that changed. */
+private const val BY_FILE = 100
 
 private fun String.isKey() = length == 64 && all { it in '0'..'9' || it in 'a'..'f' }
 private fun String.key() = also { verify(isKey()) }

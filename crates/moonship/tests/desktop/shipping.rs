@@ -997,6 +997,36 @@ fn a_discard_offers_undo_for_what_it_kept_and_none_where_it_kept_nothing() {
     assert_eq!(std::fs::read_to_string(ship.folder.join("README.md")).unwrap(), "two\n");
 }
 
+/// The question names the files; an agent that writes another one while it
+/// stands does not take the yes away. One of those it names, written again,
+/// does.
+#[test]
+fn a_discard_goes_through_while_an_agent_writes_another_file() {
+    let mut ship = Ship::new();
+    // The question is about what the list shows, so the file is in it first.
+    let asks = |ship: &mut Ship| {
+        ship.stir();
+        ship.see(" M README.md +");
+        ship.app.click("ship more");
+        ship.app.choose("Discard All Changes…");
+        ship.see("\nship question ");
+    };
+    let read = |ship: &Ship| std::fs::read_to_string(ship.folder.join("README.md")).unwrap();
+    ship.write("README.md", "two\n");
+    asks(&mut ship);
+    ship.write("agent.txt", "at work\n");
+    ship.app.click("ship confirm");
+    ship.see("\nship undo ");
+    assert_eq!((read(&ship).as_str(), ship.git(&["status", "--porcelain"]).as_str()), ("one\n", "?? agent.txt"));
+    until(|| !ship.app.scene().contains(" M README.md +"));
+    ship.write("README.md", "three\n");
+    asks(&mut ship);
+    ship.write("README.md", "four, by an agent\n");
+    ship.app.click("ship confirm");
+    ship.see("The workspace or Git changed since the preview.");
+    assert_eq!(read(&ship), "four, by an agent\n");
+}
+
 #[test]
 fn a_merged_workspace_is_deleted_from_the_button() {
     let mut ship = Ship::at_github("MERGED SUCCESS");

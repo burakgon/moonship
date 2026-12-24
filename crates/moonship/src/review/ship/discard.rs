@@ -24,6 +24,8 @@ pub(crate) struct Discard {
     /// discarding does to it: `new` leaves the folder, `deleted` comes
     /// back, `changed` goes back to the last commit.
     pub files: Vec<(String, String, &'static str)>,
+    /// What each of `files` was as it was looked at, by itself.
+    each: Vec<[u8; 32]>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -36,6 +38,26 @@ impl Discard {
         w.tag(1).str("discard").str(&self.root).str(&self.head).str(&self.branch).bytes(&self.status);
         self.settings.seal(&mut w);
         crate::sys::sha256(&w.finish())
+    }
+
+    /// The same for one of `files` alone: another file that is written
+    /// meanwhile, as by an agent at work, is none of what was asked about.
+    pub(crate) fn fingerprint_of(&self, file: usize) -> [u8; 32] {
+        let mut w = crate::wire::Writer::default();
+        w.tag(1).str("discard-file").str(&self.root).str(&self.head).str(&self.branch).bytes(&self.each[file]);
+        self.settings.seal(&mut w);
+        crate::sys::sha256(&w.finish())
+    }
+
+    /// Which of `files` go where these paths are given, by either name.
+    pub(crate) fn chosen<'a>(&'a self, files: &'a [&'a str]) -> impl Iterator<Item = usize> + 'a {
+        self.files.iter().enumerate().filter(|(_, (path, from, _))| files.contains(&path.as_str()) || !from.is_empty() && files.contains(&from.as_str())).map(|(at, _)| at)
+    }
+
+    /// Whether what is to be discarded is as `earlier` had it.
+    fn stands(&self, earlier: &Discard, files: Option<&[&str]>) -> bool {
+        let seen = |of: &Discard, files| of.chosen(files).map(|at| of.fingerprint_of(at)).collect::<Vec<_>>();
+        files.map_or_else(|| self == earlier, |files| seen(self, files) == seen(earlier, files))
     }
 }
 
@@ -92,10 +114,23 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
     }
     // A file written again since it was shown is not what was chosen.
     let mut seen = listed.into_bytes();
+    let mut stamps: HashMap<&str, Vec<u8>> = HashMap::new();
     for path in &paths {
-        seen.extend(stamp(&Path::new(root).join(path)));
+        let stamp = stamp(&Path::new(root).join(path));
+        seen.extend(&stamp);
+        stamps.insert(path, stamp);
     }
-    Ok(Discard { branch, paths, files, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
+    let each = files.iter().map(|(path, from, _)| {
+        let mut w = crate::wire::Writer::default();
+        for row in rows.iter().filter(|row| row.path == *path) {
+            w.bytes(&[row.index, row.disk]);
+        }
+        for path in [path, from] {
+            w.str(path).bytes(stamps.get(path.as_str()).map_or(&[], Vec::as_slice));
+        }
+        crate::sys::sha256(&w.finish())
+    }).collect();
+    Ok(Discard { branch, files, each, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings, paths })
 }
 
 /// The stash entries, newest first: each one's commit and its message.
@@ -122,7 +157,7 @@ pub(super) fn entries(root: &str) -> Vec<(String, String)> {
 /// was kept, empty where there was nothing to keep, and how many files.
 pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> Result<(String, usize)> {
     let root = preview.root.clone();
-    if discard_preview(&root).map_err(|_| STALE)? != preview {
+    if !discard_preview(&root).map_err(|_| STALE)?.stands(&preview, files) {
         return Err(STALE);
     }
     let chosen: Vec<&str> = preview.paths.iter().map(String::as_str).filter(|path| files.is_none_or(|files| files.contains(path))).collect();
