@@ -539,7 +539,6 @@ fn open(
     let viewer = Viewer {
         fleet: Default::default(),
         lost: None,
-        forwards: Default::default(),
         connection: connection.clone(),
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
@@ -1181,7 +1180,6 @@ struct Delivered {
 
 struct Viewer {
     fleet: computers::Fleet,
-    forwards: super::forwards::Forwards,
     connection: Connection,
     /// Since when the computer in front has not answered.
     lost: Option<Instant>,

@@ -437,7 +437,6 @@ impl Fleet {
         &mut self,
         view: View,
         active: &Connection,
-        forwards: &mut super::super::forwards::Forwards,
     ) -> bool {
         let mut ended = Vec::new();
         self.jobs.retain(|name, job| {
@@ -479,7 +478,7 @@ impl Fleet {
                     // One connected since is no longer failed.
                     self.errors.retain(|name, _| self.hosts.iter().any(|h| &h.name == name && h.state == "offline"));
                     for old in scan.obsolete {
-                        forwards.stop_route(&old);
+                        crate::app::forwards::with(|open| open.stop_route(&old));
                         let name = old.name();
                         if self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
                             self.others.remove(name);
@@ -907,7 +906,7 @@ impl Viewer {
             return;
         }
         let connecting = self.fleet.after.is_some();
-        if self.fleet.poll(view, &self.connection, &mut self.forwards) {
+        if self.fleet.poll(view, &self.connection) {
             self.update_groups(view);
             if self.computers.is_some() {
                 view.request_frame();

@@ -2,7 +2,7 @@
 //! computer is forwarded to this one first, and only once it is asked for.
 //! A remote Terminal's number must never be passed to a local browser.
 use super::*;
-use crate::app::{forwards::Port, servers::Servers};
+use crate::app::{forwards::{self, Port}, servers::Servers};
 use crate::bridge::preview::Server;
 use std::rc::Rc;
 
@@ -88,7 +88,7 @@ impl Viewer {
     /// another computer the port it has there, not its forward's here.
     pub(super) fn server_port(&self, address: &str) -> Option<u16> {
         let (_, port, _) = development_link(address)?;
-        Some(self.forwards.behind(port).unwrap_or(port))
+        Some(forwards::with(|open| open.behind(port)).unwrap_or(port))
     }
 
     /// A link to a server of another computer in front opens here: in
@@ -106,7 +106,7 @@ impl Viewer {
 
     /// Opens what a link asked for, once it is known what listens there.
     pub(super) fn follow_link(&mut self, view: View) {
-        self.forwards.retain_live();
+        forwards::with(forwards::Forwards::retain_live);
         let Some(link) = &mut self.linked else { return };
         link.servers.poll();
         if link.servers.waits() {
@@ -131,7 +131,7 @@ impl Viewer {
     }
 
     pub(super) fn preview(&self, route: &Connection, server: Server) -> Preview {
-        Preview { route: route.clone(), server, path: None, port: self.forwards.find(route, &server), local: self.local_preview() }
+        Preview { route: route.clone(), server, path: None, port: forwards::with(|open| open.find(route, &server)), local: self.local_preview() }
     }
 
     /// The first way to open it that there is here.
@@ -211,7 +211,7 @@ impl Viewer {
     fn try_preview(&mut self, view: View, preview: &Preview, how: Open) -> Result<(), &'static str> {
         if how == Open::Stop {
             if let Some(port) = &preview.port {
-                self.forwards.stop(port);
+                forwards::with(|open| open.stop(port));
             }
             return Ok(());
         }
@@ -219,10 +219,10 @@ impl Viewer {
             return Err("This computer is not connected.");
         }
         let mut url = if preview.route.remote() {
-            if preview.port.as_ref().is_some_and(|port| self.forwards.find(&preview.route, &preview.server).is_none_or(|live| live.local != port.local)) {
+            if preview.port.as_ref().is_some_and(|port| forwards::with(|open| open.find(&preview.route, &preview.server)).is_none_or(|live| live.local != port.local)) {
                 return Err("This port was closed. Look for the server again.");
             }
-            self.forwards.start(&preview.route, preview.server, self.secure_previews)?.address()
+            forwards::with(|open| open.start(&preview.route, preview.server, self.secure_previews))?.address()
         } else {
             preview.server.url(self.secure_previews)
         };

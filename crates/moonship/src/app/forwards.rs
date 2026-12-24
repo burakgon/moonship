@@ -1,12 +1,14 @@
 //! A port is an explicit user action for a single already-listed development
-//! server. The listener belongs to one App window and one verified route.
-//! A tab switch never redirects it, even when both hosts have the same name.
+//! server. The listener belongs to the App and one verified route, whichever
+//! window shows its page. A tab switch never redirects it, even when both
+//! hosts have the same name.
 //! A sign-in on another computer has its port led there, too: the browser is
 //! here, and comes back to one that an agent listens at there.
 use super::connection::Connection;
 use crate::bridge::preview::{self, Server};
 use crate::mcp_list::signing;
 use crate::sys;
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
@@ -268,6 +270,19 @@ pub(super) struct Forwards {
     /// The ways back of sign-ins, which are on no list.
     sign_ins: Vec<Tunnel>,
 }
+
+thread_local! {
+    /// Those open, for every window: a page keeps its port as it goes to
+    /// another, and as the window closes it was opened in.
+    static OPEN: RefCell<Forwards> = RefCell::default();
+}
+
+/// Looks something up in them or changes them, and nothing else: no window
+/// is called.
+pub(super) fn with<R>(act: impl FnOnce(&mut Forwards) -> R) -> R {
+    OPEN.with_borrow_mut(act)
+}
+
 impl Forwards {
     /// Leads the port here that a browser comes back to from the sign-in at
     /// `url` to the same one on `route`'s computer, where an agent waits for

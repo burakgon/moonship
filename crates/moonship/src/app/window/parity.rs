@@ -43,7 +43,7 @@ impl Viewer {
     /// there first. Whether it finds its way back by itself: where it does
     /// not, the person pastes the address it ended on.
     pub(super) fn open_sign_in(&mut self, view: View, route: &Connection, beside: Option<u32>, url: &str) -> bool {
-        let comes_back = !route.remote() || self.forwards.lead(route, url);
+        let comes_back = !route.remote() || crate::app::forwards::with(|open| open.lead(route, url));
         self.open_link(view, beside, url);
         comes_back
     }
