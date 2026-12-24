@@ -57,6 +57,7 @@ mod tests {
     use super::super::asking::tests::heard::{chat, hears};
     use super::super::composer::Press;
     use super::super::feed::{Body, Cache, Opened, build};
+    use super::super::view::Want;
     use super::*;
     use crate::chat::js::J;
 
@@ -118,9 +119,10 @@ mod tests {
         let mut talk = chat();
         hears(&mut talk, &[r#"{"state":{"follows":true,"can":["queue","images","steer"],"options":[{"id":"model","shown":"GPT-6","locked":true}]}}"#.into()]);
         let model = |talk: &mut Talk| {
-            talk.asked.clear();
+            talk.wants.clear();
             talk.dock_press(Press::Model);
-            talk.asked.len()
+            assert!(talk.asked.is_empty(), "{:?}", talk.asked);
+            talk.wants.iter().filter(|want| matches!(want, Want::Terminal(_))).count()
         };
         assert_eq!(model(&mut talk), 1);
         assert!(talk.model_tip().unwrap().ends_with("(Show Terminal)"));
