@@ -359,12 +359,15 @@ fn standing(agent: Agent) -> Vec<(super::Written, Option<Server>)> {
 }
 
 /// Where Antigravity writes down the tools of each server it was given, a
-/// folder that is made anew whenever the server has told them. None of one
-/// that did not work as it was tried: it would be waited for in vain.
-pub fn antigravitys_tools() -> Vec<PathBuf> {
+/// folder that is made anew whenever the server has told them: beside what it
+/// keeps of its Terminals, or in the place that its chats had of their own
+/// before. None of a server that did not work as it was tried: it would be
+/// waited for in vain.
+pub fn antigravitys_tools() -> Vec<[PathBuf; 2]> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
     let works = |server: &Server| server.tried.as_ref().is_none_or(|tried| tried.answered == super::Answered::Works);
-    standing(Agent::Antigravity).into_iter().filter(|(_, server)| server.as_ref().is_some_and(works)).map(|(entry, _)| home.join(".gemini/antigravity-acp/mcp").join(entry.name)).collect()
+    let folders = |name: &str| ["antigravity-cli", "antigravity-acp"].map(|kept| home.join(".gemini").join(kept).join("mcp").join(name));
+    standing(Agent::Antigravity).into_iter().filter(|(_, server)| server.as_ref().is_some_and(works)).map(|(entry, _)| folders(&entry.name)).collect()
 }
 
 /// Which state of the list's file a chat was given: nothing of it is read

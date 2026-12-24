@@ -200,6 +200,54 @@ fn a_slow_server_holds_a_message_five_seconds() {
     assert_eq!(order(&ms, "acp"), ["begins", "some", "begins", "none", "first", "begins", "some", "second"], "{said}");
 }
 
+/// Antigravity begins a turn whether the servers of its list are there or
+/// not. What tools they have it writes down once they told them: the first
+/// message of each process waits for that, for five seconds at most, and for
+/// one that never does so only once.
+#[test]
+fn antigravitys_first_message_waits_for_its_servers() {
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    write_program(&ms.dir.join("bin/agy"), include_bytes!("acp.pl"));
+    ms.ok(&["mcp", "on", "memory", "agy", "--allow"]);
+    let (tells, file) = (ms.dir.join("home/tells-tools"), ms.dir.join("config/mcp-servers"));
+    let changes = |from: u32| {
+        let kept = std::fs::read_to_string(&file).unwrap();
+        let next = kept.replace(&format!("\"revision\": {from}"), &format!("\"revision\": {}", from + 1));
+        assert_ne!(next, kept);
+        std::fs::write(&file, next).unwrap();
+    };
+    std::fs::write(&tells, ".gemini/antigravity-cli/mcp/memory 1.5\n").unwrap();
+    let mut client = chat(&ms, "antigravity", "agy", include_str!("acp.pl"));
+    let mut say = |text: &str| {
+        let began = Instant::now();
+        send(&mut client, text);
+        assert!(quiet(&mut client).contains(&format!("You said: {text}")), "{}", log(&ms, "acp"));
+        began.elapsed()
+    };
+    say("first");
+    // Its folder of before is there, and says nothing of this process.
+    changes(3);
+    say("second");
+    // Where an earlier Antigravity wrote them down.
+    changes(4);
+    std::fs::write(&tells, ".gemini/antigravity-acp/mcp/memory 1.5\n").unwrap();
+    say("third");
+    say("fourth");
+    std::fs::remove_file(&tells).unwrap();
+    changes(5);
+    let waited = say("fifth");
+    changes(6);
+    let not = say("sixth");
+    let said = log(&ms, "acp");
+    let order: Vec<&str> = said.lines().filter(|line| ["pid ", "tools ", "prompt "].iter().any(|word| line.starts_with(word))).map(|line| if line.starts_with("pid ") { "begins" } else { line }).collect();
+    let (now, before) = ("tools .gemini/antigravity-cli/mcp/memory", "tools .gemini/antigravity-acp/mcp/memory");
+    assert_eq!(order, ["begins", now, "prompt first", "begins", now, "prompt second", "begins", before, "prompt third", "prompt fourth", "begins", "prompt fifth", "begins", "prompt sixth"], "{said}");
+    assert!(waited >= Duration::from_millis(4900) && not < waited, "{waited:?} {not:?}");
+    // It has them from its own list alone.
+    assert!(!said.contains("servers [{"), "{said}");
+}
+
 #[test]
 fn an_agent_that_cannot_resume_is_not_begun_again() {
     let ms = agents();

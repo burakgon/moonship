@@ -36,11 +36,11 @@ pub(super) struct Told {
     /// When its process began, and where Antigravity writes down the tools of
     /// those it has not begun yet, waited for until then.
     began: Option<SystemTime>,
-    tools: Vec<PathBuf>,
+    tools: Vec<[PathBuf; 2]>,
     tools_until: Option<Instant>,
     /// Those that did not come in time once: they may never, and are not
     /// waited for again.
-    missed: Vec<PathBuf>,
+    missed: Vec<[PathBuf; 2]>,
 }
 
 impl Acp {
@@ -111,7 +111,7 @@ impl Acp {
             return false;
         }
         self.told.tools = given::antigravitys_tools();
-        self.told.tools.retain(|folder| !self.told.missed.contains(folder));
+        self.told.tools.retain(|folders| !self.told.missed.contains(folders));
         self.told.tools_until = Some(Instant::now() + WAIT);
         self.tools_are_late()
     }
@@ -125,7 +125,8 @@ impl Acp {
     /// began.
     fn tools_are_late(&mut self) -> bool {
         let began = self.told.began;
-        self.told.tools.retain(|folder| !std::fs::metadata(folder).and_then(|folder| folder.modified()).is_ok_and(|at| began.is_none_or(|began| at >= began)));
+        let new = |folder: &PathBuf| std::fs::metadata(folder).and_then(|folder| folder.modified()).is_ok_and(|at| began.is_none_or(|began| at >= began));
+        self.told.tools.retain(|folders| !folders.iter().any(new));
         !self.told.tools.is_empty()
     }
 

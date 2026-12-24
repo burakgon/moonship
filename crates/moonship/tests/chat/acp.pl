@@ -4,6 +4,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use POSIX ();
 use Time::HiRes ();
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
@@ -65,6 +66,22 @@ while (defined(my $in = take())) {
             my ($word, $rest) = <$how> =~ /^(\S+) ?(.*)$/;
             select undef, undef, undef, $rest if $word eq 'slow';
             if ($word eq 'refuse') { out({ id => $id, error => { code => -32602, message => $rest } }); next }
+        }
+        # As Antigravity, which writes down the tools of a server of its own list once that has told them: each line of
+        # `tells-tools` is such a folder under its home, and after how many seconds.
+        if (open my $folders, '<', "$ENV{HOME}/tells-tools") {
+            local $SIG{CHLD} = 'IGNORE';
+            while (<$folders>) {
+                my ($folder, $seconds) = split;
+                next if fork;
+                close STDIN; close STDOUT;
+                select undef, undef, undef, $seconds;
+                my $at = $ENV{HOME};
+                for (split '/', $folder) { $at .= "/$_"; mkdir $at }
+                utime undef, undef, $at;
+                logged('tools', $folder);
+                POSIX::_exit(0);
+            }
         }
         out({ id => $id, result => { sessionId => $session, models => { availableModels => [{ modelId => 'neon-low', name => 'Neon (Low)' }], currentModelId => 'neon-low' },
             modes => { currentModeId => 'default', availableModes => [{ id => 'default', name => 'Default' }, { id => 'accept-edits', name => 'Accept edits' }, { id => 'plan', name => 'Plan' }] } } });
