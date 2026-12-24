@@ -154,6 +154,12 @@ fn awake(home: &Client) -> impl Fn() -> Vec<String> + use<> {
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.run(&["bridge", "disconnect", "studio"]);
+        // What follows a Terminal's conversation looks for its Moonship for a
+        // minute more, and keeps what was not sent then in a home that is
+        // gone.
+        for chat in std::fs::read_dir(self.0.join("r/chat")).into_iter().flatten().flatten() {
+            drop(desktop::Followed(chat.path()));
+        }
         let _ = self.run(&["shutdown"]);
         let trips = trips::read(&[&self.0, &self.lab()], &self.lab());
         let _ = std::fs::remove_dir_all(&self.0);

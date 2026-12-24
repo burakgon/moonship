@@ -113,6 +113,7 @@ mod tabs;
 mod usage_card;
 #[path = "talking.rs"]
 mod talking;
+pub(crate) use talking::Followed;
 #[path = "telling.rs"]
 mod telling;
 #[path = "temp.rs"]

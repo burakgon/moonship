@@ -2608,7 +2608,7 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
 /// The program that follows a Terminal's conversation for its chat at
 /// socket `.0`, as the window started it: ended at the test's end, whatever
 /// came, before its Moonship.
-pub(super) struct Followed(pub(super) std::path::PathBuf);
+pub(crate) struct Followed(pub(crate) std::path::PathBuf);
 
 impl Drop for Followed {
     fn drop(&mut self) {
