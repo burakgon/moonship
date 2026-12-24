@@ -1019,7 +1019,7 @@ are refused: a client that lets a person change what waits takes it back with `d
 The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory" and "rules"
 for Claude Code and Codex; "agents" for every agent that keeps its sub-agents in files, which are all but Pi and Cline,
 since 0.38, and for Claude Code alone before; "mcp", "context", "shell", "background", "thinking", "review" where the
-agent has them; "servers", since 0.41, for every agent that tells a chat no state of its MCP servers); an older program
+agent has them; "servers", since 0.40, for every agent that tells a chat no state of its MCP servers); an older program
 answers that it does not know the request, and a client leaves the panel out. These answers may come after others: by
 their key, once the agent or a look at its files has answered, within 20 seconds, else "Claude Code did not answer. Try
 again." (the agent's name) or "The files did not answer in time. Try again." One that hangs is not begun a second time
@@ -1037,7 +1037,7 @@ how full it is, not what fills it.", and of a Claude Code that `follows` "Withou
 full it is here, not what fills it.": no kind is made up. Without either word the panel is not offered. The word may come
 and go, so it is read from every state.
 
-The MCP servers of a chat's agent are looked at alike with "mcp" and with "servers" (0.41), never both. Claude Code in a
+The MCP servers of a chat's agent are looked at alike with "mcp" and with "servers" (0.40), never both. Claude Code in a
 chat of its own and Codex tell how each server stands: "mcp". A Claude Code in its Terminal and every other agent tell
 nothing: "servers". Their rows come from the list of the computer that has the chat (Settings › MCP Servers) and from the
 agent's own settings, and have no `state`, which an earlier client would take for a failed one: it does not know the word
@@ -1062,7 +1062,7 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      starting|failed|ready","where"?,"why"?,"version"?,
                                                                      "tools":[{"name","about"}],"can":["toggle",
                                                                      "reconnect","signin"]}]}
-                                                                     Since 0.41 a server has as well: `list`: true of one
+                                                                     Since 0.40 a server has as well: `list`: true of one
                                                                      of the computer's list, "Your list" (its `where` stays
                                                                      "dynamic"); `from` "message|start|chat": it is there,
                                                                      or is as the list has it now, from the next message,
@@ -1080,7 +1080,7 @@ conversation…", and a panel asked for meanwhile waits for it.
     {"key","do":"mcp","server","act":"on|off|reconnect"}             → the servers as `look` gives them, after the change
     {"key","do":"mcp","server","act":"signin"}                       → {"re","url"?,"waits","finish"?}: the page to sign in
                                                                      on; `waits`: the agent waits for the browser, or for
-                                                                     the address it ends on; `finish` (0.41): that address
+                                                                     the address it ends on; `finish` (0.40): that address
                                                                      is taken by `finish`, of Claude Code without the word
                                                                      as well
     {"key","do":"mcp","server","act":"finish","address"}             → the servers, once signed in

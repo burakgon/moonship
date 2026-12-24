@@ -2,7 +2,7 @@
 
 ADR-0002 says what survives when the App, an update or the Core ends, and ADR-0005 accepts that the end of the Keeper ends every program. Nothing said what a person then has. Tried, it was this. With the Keeper killed under an open window, the window went on with tabs that were dead, and where it could not read which Keeper it had, it said for good: “quit Moonship and open it again: your Terminals keep running.” That is true of a Keeper that lives and is out of reach, and untrue here. The layout kept for after a restart was written and renamed into place, and never flushed, so that a power cut could take it. And on a full disk one line that could not be written to the log ended the Keeper: `eprintln!` panics there, and a release ends at a panic.
 
-From 0.41:
+From 0.38:
 
 - **A Keeper that was killed is followed by another, unasked.** The window waits a second and a half, as a computer that shuts down ends the window too, then begins the next Keeper, has it bring the tabs back as after a restart, and goes over to it. It says once what happened: every program in the Terminals ended, and the text in them is gone; tabs and chats are back, with what was written there and not sent; the tab of a temp project is not. What the window itself holds, an open file with edits, a reply to a pull request, words for a commit, stands there again.
 - **One that was shut down, or that ended twice within a minute, is begun at a press of Start Again.** Somebody wanted the first, and the second would go on for ever. The two are told apart by what is left: a Keeper that is shut down takes its files in the runtime folder with it.
