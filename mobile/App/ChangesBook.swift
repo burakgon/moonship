@@ -1003,6 +1003,13 @@ final class ChangesBook {
         return others.compactMap { host.terminals[$0] }.first { $0.reads(in: folder) } ?? terminal
     }
 
+    /// A file of the folder for the page that opens it: asked of the Terminal
+    /// that reads the changes, in the folder it has now.
+    func target(_ path: String, line: Int = 1) -> ProjectTarget? {
+        guard let root = repo?.root, let reader else { return nil }
+        return ProjectTarget(terminal: reader, path: path, root: root, folder: reader.facts.folder, line: line)
+    }
+
     /// Git's list of the changes, over whichever connection reads it here.
     static func repository(for terminal: Terminal, on host: Computer) async throws -> Repository {
         guard host.online, host.terminals[terminal.id] === terminal else { throw BridgeFailure.disconnected }

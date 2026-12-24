@@ -55,7 +55,7 @@ struct ChangesView: View {
         }
         .modifier(ChangesAsking(book: book, output: route(.refusal)))
         .navigationDestination(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) {
-            if let file { ProjectPicker(host: host, terminal: book.reader ?? terminal, initial: file) }
+            if let file { ProjectPicker(host: host, terminal: file.terminal, initial: file) }
         }
         .onAppear {
             book.show(for: terminal, computer: fleet.computerName(host))
@@ -73,8 +73,8 @@ struct ChangesView: View {
 
     /// Opens a file of the folder, on a computer that opens files.
     private func opens(_ book: ChangesBook) -> ((String) -> Void)? {
-        guard !terminal.raw, let root = book.repo?.root, let folder = book.reader?.facts.folder else { return nil }
-        return { file = ProjectTarget(path: $0, root: root, folder: folder, line: 1) }
+        guard !terminal.raw, book.repo != nil, book.reader != nil else { return nil }
+        return { file = book.target($0) }
     }
 
     // MARK: Rows

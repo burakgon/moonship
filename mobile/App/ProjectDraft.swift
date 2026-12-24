@@ -35,6 +35,8 @@ enum ProjectCopy {
 }
 
 struct ProjectTarget {
+    /// The Terminal it is asked of.
+    let terminal: Terminal
     let path: String
     let root: String
     let folder: String

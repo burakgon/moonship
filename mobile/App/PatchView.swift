@@ -355,7 +355,7 @@ struct PatchView: View {
         .barSubtitle(PatchWords.subtitle(path, diff), beside: 3)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
-            if let opened { ProjectPicker(host: host, terminal: terminal, initial: opened) }
+            if let opened { ProjectPicker(host: host, terminal: opened.terminal, initial: opened) }
         }
         .alert("That did not work", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
@@ -585,11 +585,9 @@ struct PatchView: View {
     }
 
     private func open(_ diff: FileDiff, _ book: ChangesBook) {
-        guard let repo = book.repo, let reader = book.reader else { return }
         let half = place.here(diff).flatMap { row in diff.half(of: row).map { ($0, row - $0.offset) } }
-        opened = ProjectTarget(
-            path: path, root: repo.root, folder: reader.changesFolder,
-            line: half.flatMap { $0.0.patch.lines[$0.1...].first { $0.after != nil }?.after } ?? 1)
+        opened = book.target(
+            path, line: half.flatMap { $0.0.patch.lines[$0.1...].first { $0.after != nil }?.after } ?? 1)
     }
 
     private func send(_ row: Int, whole: Bool, in diff: FileDiff) {

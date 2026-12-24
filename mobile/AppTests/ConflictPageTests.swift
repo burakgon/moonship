@@ -10,21 +10,37 @@ import XCTest
 final class ConflictPageTests: XCTestCase {
     private let marked = "let ring = 1\n<<<<<<< topic\nlet rows = 2\n=======\nlet rows = 3\n>>>>>>> main\n"
 
-    /// A merge of main with `files`, of which those `open` still hold Git's markers.
-    private func stage(_ files: [String], open: [String], kinds: [String]? = nil) async throws -> Stage {
+    /// A merge of main with `files`, of which those `open` still hold Git's markers. Beside the
+    /// Terminal whose changes are shown the workspace has one in each folder of `beside`.
+    private func stage(
+        _ files: [String], open: [String], kinds: [String]? = nil, folder: String = "/shop", beside: [String] = []
+    ) async throws -> Stage {
         func list(_ rows: [String]) -> String { rows.map { #""\#($0)""# }.joined(separator: ",") }
         let paused =
             #"{"operation":"merge","onto":"main","branch":"topic","conflicts":[\#(list(files))],"unresolved":[\#(list(open))],"kinds":[\#(list(kinds ?? files.map { _ in "both-changed" }))]}"#
+        let terminals = [1] + beside.indices.map { TerminalID($0 + 2) }
         let stage = try await Stage([
+            "list": { _ in
+                #"{"version":1,"workspaces":[{"id":"\#(ScriptedComputer.id)","root":"/shop","project":"shop","name":"draw-less","folder":"/shop/draw-less","branch":"topic","terminals":\#(terminals),"git":true,"deletable":true}],"agents":[]}"#
+            },
             "ship": { _ in
                 #"{"version":1,"workspace":"\#(ScriptedComputer.id)","git":true,"branch":"topic","base":"main","head":"\#(String(repeating: "a", count: 40))","remote":"origin","target":"topic","repo":"team/shop","next":"none","step":"resolve","files":\#(files.count),"paused":\#(paused)}"#
-            }
+            },
         ])
-        stage.host.facts[1]?.folder = "/shop"
+        let host = stage.host
+        host.facts[1]?.folder = folder
+        for (at, folder) in beside.enumerated() {
+            let id = terminals[at + 1]
+            var facts = Facts(id: id)
+            facts.folder = folder
+            (host.facts[id], host.terminals[id]) = (facts, Terminal(id: id, host: host))
+        }
+        host.layout.rows = terminals.map { .terminal($0) }
+        host.projects.arrange(on: host)
         stage.computer.conflicts = files
         stage.computer.files = files
         for file in files { stage.computer.texts[file] = marked }
-        stage.fleet.open(.changes, of: 1, on: stage.host)
+        stage.fleet.open(.changes, of: 1, on: host)
         return stage
     }
 
@@ -35,6 +51,21 @@ final class ConflictPageTests: XCTestCase {
         try await stage.until("The file does not open") { stage.area(self.marked) != nil }
         // Nothing was settled by it.
         XCTAssertTrue(stage.computer.asked("resolve").isEmpty)
+    }
+
+    /// The folder of a Terminal can be elsewhere by now: another of its workspace reads the changes
+    /// then, and it is also the one that opens a file of them.
+    func testAFileIsOpenedByTheTerminalThatReadTheChanges() async throws {
+        let stage = try await stage(
+            ["rows.ml"], open: ["rows.ml"], folder: "/elsewhere", beside: ["/shop/draw-less/web"])
+        defer { stage.close() }
+        let host = stage.host
+        let book = host.projects.changes(of: stage.computer.terminal, on: host)
+        try await stage.until("The changes are not read") { book.repo != nil }
+        let target = try XCTUnwrap(book.target("rows.ml"))
+        XCTAssertEqual(target.terminal.id, 2)
+        stage.show(ProjectPicker(host: host, terminal: target.terminal, initial: target))
+        try await stage.until("The file does not open") { stage.area(self.marked) != nil }
     }
 
     /// Git still counts it as in conflict until the merge goes on: its row says that it is settled.
