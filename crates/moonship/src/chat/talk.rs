@@ -1841,6 +1841,9 @@ impl Talk {
                 "go" => {
                     self.held = None;
                     self.next(driver);
+                    if driver.blocked() && !self.queue().is_empty() {
+                        driver.waiting();
+                    }
                     Ok(J::obj())
                 }
                 "page" => self.page(request),

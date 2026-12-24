@@ -72,10 +72,19 @@ pub(super) fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
     place_whole(path, text)
 }
 
+fn beside(path: &std::path::Path, pid: u32) -> PathBuf {
+    path.with_extension(format!("{pid}.part"))
+}
+
+/// What program `pid` was writing for `path` as it was ended goes.
+pub(super) fn none_beside(path: &std::path::Path, pid: u32) {
+    let _ = std::fs::remove_file(beside(path, pid));
+}
+
 /// Writes `text` at `path`, for its owner alone, whole or not at all:
 /// beside it, then put in its place.
 pub(super) fn place_whole(path: &std::path::Path, text: &str) -> Result<(), String> {
-    let beside = path.with_extension(format!("{}.part", std::process::id()));
+    let beside = beside(path, std::process::id());
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create(true)

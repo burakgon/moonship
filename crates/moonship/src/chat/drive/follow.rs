@@ -13,6 +13,7 @@
 //! program is gone, or the Terminal shows another, which has a follower of
 //! its own.
 use super::asks::{self, Asks};
+use super::asleep::FELL_ASLEEP;
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
 use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
@@ -174,13 +175,14 @@ pub struct Follow {
 impl Follow {
     /// The conversation the Core `told` of: `read` reads it.
     pub fn new(watch: Watch, told: Told) -> Follow {
-        Follow {
+        let pid = told.pid;
+        let mut follow = Follow {
             watch,
             reader: Transcript::new(&told.folder),
-            version: crate::claude::version_of(told.pid),
-            began: crate::sys::process(told.pid).map_or(0, |process| process.started),
-            behind: crate::claude::session(told.pid).is_some_and(|session| session.background),
-            line: line::Line::new(told.pid),
+            version: None,
+            began: 0,
+            behind: false,
+            line: line::Line::new(pid),
             measured: measured::Measured::default(),
             told,
             served: Vec::new(),
@@ -216,7 +218,18 @@ impl Follow {
             quiet: None,
             copied: None,
             late: Vec::new(),
-        }
+        };
+        follow.runs_as(pid);
+        follow
+    }
+
+    /// Claude Code runs in process `pid`: what is known of that one.
+    fn runs_as(&mut self, pid: i32) {
+        self.told.pid = pid;
+        self.version = crate::claude::version_of(pid);
+        self.began = crate::sys::process(pid).map_or(0, |process| process.started);
+        self.behind = crate::claude::session(pid).is_some_and(|session| session.background);
+        (self.line, self.measured, self.chosen) = (line::Line::new(pid), measured::Measured::default(), chosen::Chosen::default());
     }
 
     /// Reads the conversation so far.
@@ -945,6 +958,31 @@ impl Driver for Follow {
         self.comes(Instant::now());
     }
 
+    /// What Claude Code wrote down last is read, and what is on its way to
+    /// it is over: a message not sent yet goes back, one sent may have come.
+    fn slept(&mut self) -> Option<(Watch, Told)> {
+        let slept = self.watch.slept()?;
+        self.grow();
+        self.landed(Instant::now());
+        self.none_changed(FELL_ASLEEP);
+        self.none_shown(FELL_ASLEEP);
+        self.none_measured();
+        for out in std::mem::take(&mut self.out).into_iter().rev() {
+            self.events.push(if out.step == Step::Lands { Event::Unsure(out.id) } else { Event::Unread(out.id) });
+        }
+        if let Some(card) = self.card.take() {
+            self.events.push(Event::Set(card.with("state", "gone")));
+        }
+        Some(slept)
+    }
+
+    fn woke(&mut self, watch: &mut Watch, told: &Told) -> Result<(), String> {
+        std::mem::swap(&mut self.watch, watch);
+        self.runs_as(told.pid);
+        self.heard(told.clone());
+        Ok(())
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.line.fd().into_iter().collect()
     }
@@ -1256,11 +1294,12 @@ mod turns {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    /// What the stand-in Core answers: the Terminal's Status, that the
-    /// Terminal is gone, or nothing any more, out of reach.
+    /// What the stand-in Core answers: the Terminal's Status, that its agent
+    /// sleeps, that the Terminal is gone, or nothing any more, out of reach.
     #[derive(Clone, Copy)]
     enum Core {
         Tells(&'static str),
+        Sleeps,
         Closed,
         Away,
     }
@@ -1279,8 +1318,11 @@ mod turns {
                 let reply = match (*core.lock().unwrap(), Request::decode(&frame)) {
                     (Core::Away, _) => return,
                     (Core::Closed, Some(Request::Talk { id })) => Reply::Failed { reason: format!("no terminal {id}") },
-                    (Core::Tells(status), Some(Request::Talk { .. })) => {
-                        let told = told(status);
+                    (core @ (Core::Tells(_) | Core::Sleeps), Some(Request::Talk { .. })) => {
+                        let told = match core {
+                            Core::Tells(status) => told(status),
+                            _ => Told { pid: 0, ..told(crate::asleep::TALK_ASLEEP) },
+                        };
                         Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent }
                     }
                     _ => Reply::Failed { reason: "Not in this test.".into() },
@@ -1361,6 +1403,34 @@ mod turns {
         assert!(follow.over() && *end.last().unwrap() - last <= SLOWEST * 2, "{:?}", end.last().map(|e| *e - last));
         let failed = failed(&follow.events());
         assert_eq!(failed, [("the words of m1".to_owned(), CLOSED.to_owned()), ("the words of m2".to_owned(), CLOSED.to_owned())]);
+    }
+
+    #[test]
+    fn as_claude_code_falls_asleep_what_was_not_typed_goes_back_and_it_goes_on_with_the_next_one() {
+        let core = Arc::new(Mutex::new(Core::Tells("blocked")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        for id in ["m1", "m2", "m3"] {
+            waits(&mut follow, id, start);
+        }
+        // Its Return was sent already.
+        (follow.out[0].step, follow.out[0].until) = (Step::Lands, start + Duration::from_secs(60));
+        follow.clients(1);
+        assert!(follow.slept().is_none());
+        *core.lock().unwrap() = Core::Sleeps;
+        let next = Instant::now() + Duration::from_secs(1);
+        follow.tick(next);
+        let (mut watch, slept) = follow.slept().unwrap();
+        assert!(slept.sleeps() && !follow.over() && follow.out.is_empty());
+        // Each goes to the head of the queue: the last first.
+        let back: Vec<Event> = follow.events().into_iter().filter(|event| matches!(event, Event::Unread(_) | Event::Unsure(_))).collect();
+        assert_eq!(back, [Event::Unread("m3".into()), Event::Unread("m2".into()), Event::Unsure("m1".into())]);
+        // The next one's process is asked about, by the watch it gave away.
+        *core.lock().unwrap() = Core::Tells("idle");
+        let awake = Told { pid: i32::MAX - 1, ..told("idle") };
+        follow.woke(&mut watch, &awake).unwrap();
+        assert_eq!((follow.told.pid, follow.told.status.as_str()), (i32::MAX - 1, "idle"));
+        assert!(follow.watch.hear(next + Duration::from_secs(1)).is_some_and(|heard| heard.is_ok()) && watch.hear(next).is_none());
     }
 
     #[test]

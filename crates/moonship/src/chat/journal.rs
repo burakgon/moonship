@@ -136,8 +136,18 @@ pub fn new_id() -> Result<String, String> {
 /// Terminal; none where the system tells nothing of the process.
 pub fn there(terminal: u32, pid: crate::sys::Pid) -> Option<String> {
     let started = crate::sys::process(pid)?.started;
-    let of = crate::sys::sha256(format!("{terminal} {pid} {started}").as_bytes());
-    Some(format!("{terminal:08x}{}", of.iter().take(12).map(|b| format!("{b:02x}")).collect::<String>()))
+    Some(of(terminal, &format!("{pid} {started}")))
+}
+
+/// The same where the agent sleeps, whose conversation is kept in the file
+/// `kept`: one for as long as it does.
+pub fn asleep(terminal: u32, kept: &str) -> String {
+    of(terminal, kept)
+}
+
+fn of(terminal: u32, what: &str) -> String {
+    let of = crate::sys::sha256(format!("{terminal} {what}").as_bytes());
+    format!("{terminal:08x}{}", of.iter().take(12).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// The Terminal such an id begins with. Any id does with some number: what

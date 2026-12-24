@@ -19,6 +19,7 @@ mod extension;
 use super::file::{Grow, Moved, Said, file_there, home_of};
 use super::line::Line;
 use crate::chat::drive::alone;
+use crate::chat::drive::asleep::FELL_ASLEEP;
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message, whole};
@@ -951,6 +952,41 @@ impl Driver for Follow {
         self.watch.clients(count);
     }
 
+    /// What Pi wrote down last is read, and what is on its way to it is
+    /// over: a message not sent yet goes back, one sent may have come. The
+    /// line goes, too: the next Pi comes to one of its own.
+    fn slept(&mut self) -> Option<(Watch, Told)> {
+        let slept = self.watch.slept()?;
+        self.grow();
+        while let Some(wish) = self.wishes.pop_front() {
+            self.done(wish, Err(FELL_ASLEEP.into()));
+        }
+        for out in std::mem::take(&mut self.out).into_iter().rev() {
+            match out.step {
+                Step::Lands | Step::Given(_) => self.told_of(out.id, Event::Unsure),
+                Step::Begins => {}
+                _ if out.id.is_empty() => self.failed(out, FELL_ASLEEP),
+                _ => {
+                    self.expected.retain(|sent| sent.id != out.id);
+                    self.events.push(Event::Unread(out.id));
+                }
+            }
+        }
+        if let Some(card) = self.card.take() {
+            self.events.push(Event::Set(card.with("state", "gone")));
+        }
+        self.extension = Extension::new(Line::new(self.watch.terminal, 0));
+        Some(slept)
+    }
+
+    fn woke(&mut self, watch: &mut Watch, told: &Told) -> Result<(), String> {
+        std::mem::swap(&mut self.watch, watch);
+        self.extension = Extension::new(Line::new(self.watch.terminal, told.pid));
+        self.told.pid = told.pid;
+        self.heard(told.clone());
+        Ok(())
+    }
+
     fn fds(&self) -> Vec<RawFd> {
         self.extension.line.fds()
     }
@@ -1157,14 +1193,15 @@ mod line {
         Told { agent: "pi".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: "blocked".into(), kind: "auth".into(), message: String::new(), reports: 1 }
     }
 
-    #[test]
-    fn a_line_run_with_a_bang_runs_within_five_seconds_or_never() {
+    /// A follower whose Core tells `told`, begun at `start`.
+    fn follower(told: Told, start: Instant) -> Follow {
         let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let tells = told.clone();
         std::thread::spawn(move || {
             while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
                 let reply = match Request::decode(&frame) {
                     Some(Request::Talk { .. }) => {
-                        let t = told();
+                        let t = tells.clone();
                         Reply::Talk { session: t.session, folder: t.folder, pid: t.pid, status: t.status, kind: t.kind, message: t.message, reports: t.reports, agent: t.agent }
                     }
                     _ => Reply::Failed { reason: "Not in this test.".into() },
@@ -1174,13 +1211,47 @@ mod line {
                 }
             }
         });
-        let start = Instant::now();
         let nowhere = std::env::temp_dir().join(format!("ms-pi-line-{}/7.sock", std::process::id()));
-        let mut follow = Follow::with(Watch::stand_in(7, ours, start), told(), Line::at(nowhere, 4242));
+        Follow::with(Watch::stand_in(7, ours, start), told, Line::at(nowhere, 4242))
+    }
+
+    /// What goes in, `text` as message `id`, at `step`.
+    fn out(id: &str, text: &str, step: Step, start: Instant) -> Out {
+        Out { id: id.into(), key: String::new(), text: text.into(), files: Vec::new(), words: text.into(), step, at: start, until: start + Duration::from_secs(60), since: start, unsent: None, behind: None }
+    }
+
+    #[test]
+    fn as_pi_falls_asleep_what_was_not_typed_goes_back_and_it_goes_on_with_the_next_one() {
+        let start = Instant::now();
+        let mut follow = follower(Told { pid: 0, status: crate::asleep::TALK_ASLEEP.into(), ..told() }, start);
+        follow.clients(1);
+        // The first is on its way; a line of the shell has no message.
+        for (id, text, step) in [("m1", "one", Step::Lands), ("m2", "two", Step::Waits), ("", "!make", Step::Waits), ("m3", "three", Step::Waits)] {
+            follow.out.push_back(out(id, text, step, start));
+        }
+        follow.tick(Instant::now());
+        let (mut watch, slept) = follow.slept().unwrap();
+        assert!(slept.sleeps() && !follow.over() && follow.out.is_empty());
+        let said: Vec<String> = follow.events().iter().filter_map(|event| match event {
+            Event::Set(item) => item.str("text").map(str::to_owned),
+            Event::Unread(id) => Some(format!("{id} back")),
+            Event::Unsure(id) => Some(format!("{id} unsure")),
+            _ => None,
+        }).collect();
+        assert_eq!(said, ["m3 back", "!make did not run: It fell asleep before that was done.", "m2 back", "m1 unsure"]);
+        follow.woke(&mut watch, &Told { pid: 4343, status: "idle".into(), ..told() }).unwrap();
+        assert_eq!((follow.told.pid, follow.told.status.as_str()), (4343, "idle"));
+        assert!(watch.hear(start + Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn a_line_run_with_a_bang_runs_within_five_seconds_or_never() {
+        let start = Instant::now();
+        let mut follow = follower(told(), start);
         follow.clients(1);
         // Refused at its paste: Pi is stopped in its shell.
         let behind = Some((crate::wire::held("Pi", 7), start));
-        follow.out.push_back(Out { id: String::new(), key: String::new(), text: "!make".into(), files: Vec::new(), words: "!make".into(), step: Step::Waits, at: start, until: start, since: start, unsent: None, behind });
+        follow.out.push_back(Out { until: start, behind, ..out("", "!make", Step::Waits, start) });
         let mut now = start;
         let ran = loop {
             follow.tick(now);

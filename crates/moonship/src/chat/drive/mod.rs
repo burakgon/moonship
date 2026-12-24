@@ -7,6 +7,7 @@ pub mod acp;
 pub mod alone;
 pub mod antigravity;
 pub mod asks;
+pub mod asleep;
 pub mod back;
 pub mod calls;
 pub mod claude;
@@ -510,6 +511,24 @@ pub trait Driver {
     }
     /// How many clients the program has now.
     fn clients(&mut self, _count: usize) {}
+    /// Once the agent it follows in a Terminal sleeps: its watch over that
+    /// Terminal, and what the Core told. It rests from then on, with all it
+    /// told; a message it was given and did not type goes back to the queue
+    /// (`Event::Unread`).
+    fn slept(&mut self) -> Option<(watch::Watch, watch::Told)> {
+        None
+    }
+    /// The agent is awake again in the same conversation, as the Core `told`:
+    /// it goes on with the new process, and takes its `watch` back; or says
+    /// why it cannot yet, and rests on.
+    fn woke(&mut self, _watch: &mut watch::Watch, _told: &watch::Told) -> Result<(), String> {
+        Err(ELSEWHERE.into())
+    }
+    /// Whether the agent sleeps: a message waits then for as long as nobody
+    /// wakes it, and `wake` alone says when that is looked at again.
+    fn asleep(&self) -> bool {
+        false
+    }
     /// Whether it can go back in its conversation to before a message of
     /// the person's, and begin a copy of the conversation at an answer.
     fn can_go_back(&self) -> bool {

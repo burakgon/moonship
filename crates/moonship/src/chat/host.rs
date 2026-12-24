@@ -365,7 +365,7 @@ impl Host {
             // Nothing rests or renews while the agent's own program runs in
             // front, or is about to: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none() && self.going.is_none()).map(|since| since + self.quiet);
-            let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
+            let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || (self.driver.blocked() && !self.driver.asleep()) || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
             // An answer that comes late is looked for now and then, while
             // its thread asks, and the conversation to go on in while the
             // turn before still runs: it may end with nothing else to come.

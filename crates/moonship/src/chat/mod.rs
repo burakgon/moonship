@@ -430,6 +430,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["brief", id] => print_brief(id).map(|()| 0),
         ["connect", id] => relay(id).map(|()| 0),
         ["follow", terminal] => follow(terminal).map(|()| 0),
+        // For an agent that goes to sleep, whose conversation is kept.
+        ["whole", terminal, path] => whole(terminal, path).map(|()| 0),
         // Beside the Core, which tells it of the agents at work.
         ["keep"] => kept::beside::run().map(|()| 0),
         // In an agent's own program, for a message typed to it there.
@@ -853,37 +855,21 @@ fn follow(terminal: &str) -> Result<(), String> {
         Err(why) => return Err(why),
     };
     let (pid, session) = (told.pid, told.session.clone());
-    let (driver, folder): (Box<dyn drive::Driver>, String) = match agent.as_str() {
-        crate::consult::HELPER => {
-            let helper = drive::helper::Helper::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
-            (agent, name) = helper.agent();
-            let folder = helper.folder().to_owned();
-            (Box::new(helper), folder)
-        }
-        "codex" => {
-            let joined = drive::codex::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
-            let folder = joined.folder().to_owned();
-            (Box::new(joined), folder)
-        }
-        "antigravity" => {
-            let joined = drive::antigravity::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
-            let folder = joined.folder().to_owned();
-            (Box::new(joined), folder)
-        }
-        "pi" => {
-            let mut follow = drive::pi::follow::Follow::new(watch, told);
-            follow.read();
-            let folder = follow.folder().to_owned();
-            (Box::new(follow), folder)
-        }
-        _ => {
-            let mut follow = drive::follow::Follow::new(watch, told);
-            follow.read();
-            let folder = follow.folder().to_owned();
-            (Box::new(follow), folder)
-        }
+    let mut chat = journal::there(terminal, pid);
+    let (driver, folder): (Box<dyn drive::Driver>, String) = if agent == crate::consult::HELPER {
+        let helper = drive::helper::Helper::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
+        (agent, name) = helper.agent();
+        let folder = helper.folder().to_owned();
+        (Box::new(helper), folder)
+    } else if told.sleeps() {
+        // Shown as it was kept, until a message wakes the agent.
+        chat = Some(journal::asleep(terminal, &told.kind));
+        (Box::new(drive::asleep::Asleep::of(watch, &told, &name, ways())), told.folder)
+    } else {
+        let (follower, folder) = follower(watch, told.clone(), drive::join::NEWEST).inspect_err(|why| tell(&listener, &path, why))?;
+        (Box::new(drive::asleep::Asleep::around(follower, terminal, &told, &name, ways())), folder)
     };
-    let chat = journal::there(terminal, pid).map_or_else(journal::new_id, Ok)?;
+    let chat = chat.map_or_else(journal::new_id, Ok)?;
     let head = J::obj()
         .with("chat", chat.as_str())
         .with("agent", agent.as_str())
@@ -898,6 +884,53 @@ fn follow(terminal: &str) -> Result<(), String> {
     let mut show = show::Show::new(&agent, false);
     show.pause(true);
     host::Host::new(talk, driver, show, listener, path, None)?.run()
+}
+
+/// What follows the conversation of an agent that is awake, one of the four
+/// the chat can show in its own program, as the Core `told` of it, once it
+/// has read that, as much as it `reads` where a server has it; and the
+/// folder the agent works in.
+fn follower(watch: drive::watch::Watch, told: drive::watch::Told, reads: drive::join::Reads) -> Result<(Box<dyn drive::Driver>, String), String> {
+    Ok(match told.agent.as_str() {
+        "codex" => {
+            let joined = drive::codex::joined::Joined::open(watch, told, reads)?;
+            let folder = joined.folder().to_owned();
+            (Box::new(joined), folder)
+        }
+        "antigravity" => {
+            let joined = drive::antigravity::joined::Joined::open(watch, told, reads)?;
+            let folder = joined.folder().to_owned();
+            (Box::new(joined), folder)
+        }
+        "pi" => {
+            let mut follow = drive::pi::follow::Follow::new(watch, told);
+            follow.read();
+            let folder = follow.folder().to_owned();
+            (Box::new(follow), folder)
+        }
+        "claude" => {
+            let mut follow = drive::follow::Follow::new(watch, told);
+            follow.read();
+            let folder = follow.folder().to_owned();
+            (Box::new(follow), folder)
+        }
+        _ => return Err("This Moonship cannot show that agent's conversation.".into()),
+    })
+}
+
+/// What the chat of an agent that may sleep asks of this Moonship.
+fn ways() -> drive::asleep::Ways {
+    let follows = |terminal| {
+        let (watch, told) = drive::watch::Watch::open(terminal)?;
+        if told.sleeps() { Err(drive::ELSEWHERE.to_owned()) } else { follower(watch, told, drive::join::NEWEST).map(|(follower, _)| follower) }
+    };
+    let wakes = |terminal| {
+        let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return false };
+        let _ = core.set_read_timeout(Some(Duration::from_secs(2)));
+        crate::asleep::wake(&mut core, &[terminal]);
+        true
+    };
+    drive::asleep::Ways { follows: Box::new(follows), screen: Box::new(|terminal: u32| crate::screen_of(&terminal.to_string()).ok()), wakes: Box::new(wakes) }
 }
 
 /// Whether the program at `path` that follows a conversation is gone: it
@@ -991,13 +1024,45 @@ pub fn unsent_there(terminal: u32, agent: Option<crate::agents::Agent>) -> bool 
     }
 }
 
+/// How long the conversation of an agent that goes to sleep may take to be
+/// kept.
+const KEEPS: Duration = Duration::from_secs(10);
+
 /// Keeps the whole conversation of the agent in Terminal `terminal` in a
 /// file at `path`, for its chat to show while it sleeps and after it woke:
 /// 64 MiB at most, the oldest left out with a line that says so, and within
-/// ten seconds. An error is why not; it goes to sleep all the same.
-#[allow(dead_code)]
+/// ten seconds. An error is why not; it goes to sleep all the same. Read by
+/// a program of its own, `moonship chat whole`: a long one takes memory that
+/// whoever asks here is not to hold.
 pub fn keep_whole(terminal: u32, path: &std::path::Path) -> Result<(), String> {
-    Err(format!("The conversation of Terminal {terminal} is not kept at {} yet.", path.display()))
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(crate::beside::own().map_err(|e| e.to_string())?);
+    command.args(["chat", "whole", &terminal.to_string()]).arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = crate::sys::detached(as_a_part(&mut command)).map_err(|e| e.to_string())?;
+    let until = Instant::now() + KEEPS;
+    let ended = loop {
+        match child.try_wait() {
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            Ok(ended) => break ended,
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let Some(ended) = ended else {
+        let _ = child.kill();
+        let _ = child.wait();
+        unsent::none_beside(path, child.id());
+        return Err(format!("It took longer than {} seconds.", KEEPS.as_secs()));
+    };
+    let mut said = String::new();
+    let _ = child.stderr.take().map(|mut said_to| said_to.read_to_string(&mut said));
+    if ended.success() { Ok(()) } else { Err(said.trim().to_owned()) }
+}
+
+/// `moonship chat whole TERMINAL PATH`, for [`keep_whole`] alone.
+fn whole(terminal: &str, path: &str) -> Result<(), String> {
+    let (watch, told) = drive::watch::Watch::open(terminal.parse().map_err(|_| USAGE)?)?;
+    let (mut follower, _) = follower(watch, told, drive::join::WHOLE)?;
+    drive::asleep::whole::keep(std::path::Path::new(path), follower.events())
 }
 
 /// The chat of Terminal `terminal` where one runs now: none is started

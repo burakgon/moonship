@@ -15,7 +15,7 @@ use crate::antigravity::{COMMANDS, server};
 use crate::chat::drive::calls::{Came, Calls, Failed, Place};
 use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
-use crate::chat::drive::join::{AGAIN, AWAY, BYTES, Elsewhere, ITEMS, JOIN, Outbox, READ, ask_there};
+use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, NEWEST, Outbox, Reads, ask_there};
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message};
 use crate::chat::js::{self, J};
@@ -162,13 +162,16 @@ pub struct Joined {
     elsewhere: Elsewhere,
     context: Option<J>,
     state: J,
+    /// How much of the conversation is read as it is joined.
+    reads: Reads,
     over: bool,
 }
 
 impl Joined {
-    /// Joins the conversation the Core `told` of, and reads what was said.
-    pub fn open(watch: Watch, told: Told) -> Result<Joined, String> {
+    /// Joins the conversation the Core `told` of, and `reads` what was said.
+    pub fn open(watch: Watch, told: Told, reads: Reads) -> Result<Joined, String> {
         let mut joined = Joined::new(watch, told);
+        joined.reads = reads;
         joined.join()?;
         Ok(joined)
     }
@@ -203,6 +206,7 @@ impl Joined {
             elsewhere: Elsewhere::default(),
             context: None,
             state: J::obj(),
+            reads: NEWEST,
             over: false,
         }
     }
@@ -215,7 +219,7 @@ impl Joined {
     /// is told then.
     fn join(&mut self) -> Result<(), String> {
         let begun = Instant::now();
-        let until = begun + JOIN;
+        let until = begun + self.reads.join;
         let there = server(self.told.pid).ok_or(GONE)?;
         let mut calls = Calls::new(Place { port: there.port, service: SERVICE, pass: (PASS, there.token) }).map_err(|_| GONE)?;
         let stream = calls.stream("StreamAgentStateUpdates", &listens(&self.told.session, last(FIRST)));
@@ -228,7 +232,7 @@ impl Joined {
         let known = if same { self.steps.keys().next_back().map_or(0, |last| last + 1) } else { self.first };
         let mut from = places(&state).first().copied().unwrap_or(0);
         let (mut before, mut count) = (Vec::new(), 0);
-        while from > known && count < ITEMS && calls.read() < BYTES && begun.elapsed() < READ {
+        while from > known && count < self.reads.items && calls.read() < self.reads.bytes && begun.elapsed() < self.reads.read {
             let page = J::obj().with("startIndex", from.saturating_sub(PAGE).max(known)).with("endIndexExclusive", from);
             let older = calls.stream("StreamAgentStateUpdates", &listens(&self.told.session, page));
             let Ok(state) = first(&mut calls, older, &mut early, until) else { break };
@@ -800,6 +804,21 @@ impl Driver for Joined {
 
     fn clients(&mut self, count: usize) {
         self.watch.clients(count);
+    }
+
+    fn slept(&mut self) -> Option<(Watch, Told)> {
+        let slept = self.watch.slept()?;
+        self.lost(Instant::now());
+        self.events.extend(self.out.give_back());
+        Some(slept)
+    }
+
+    /// Joined again as after a server that went: only what is new is told.
+    fn woke(&mut self, watch: &mut Watch, told: &Told) -> Result<(), String> {
+        self.told.pid = told.pid;
+        self.join()?;
+        std::mem::swap(&mut self.watch, watch);
+        Ok(())
     }
 
     fn blocked(&self) -> bool {

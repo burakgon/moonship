@@ -18,7 +18,7 @@ use super::items;
 use super::own::{self, Chosen, Own};
 use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
-use crate::chat::drive::join::{AGAIN, AWAY, BYTES, Elsewhere, ITEMS, JOIN, Outbox, READ, ask_there, only_there};
+use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, JOIN, NEWEST, Outbox, Reads, ask_there, only_there};
 use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message, open};
@@ -181,8 +181,9 @@ pub struct Joined {
     pending: HashMap<u64, For>,
     /// What came while something else was waited for.
     early: Vec<J>,
-    /// How many bytes came.
+    /// How many bytes came, and how much is read as it is joined.
     read: usize,
+    reads: Reads,
     events: Vec<Event>,
     turn: Option<Turn>,
     /// The turn that ran when the server went.
@@ -285,9 +286,10 @@ pub struct Joined {
 }
 
 impl Joined {
-    /// Joins the conversation the Core `told` of, and reads what was said.
-    pub fn open(watch: Watch, told: Told) -> Result<Joined, String> {
+    /// Joins the conversation the Core `told` of, and `reads` what was said.
+    pub fn open(watch: Watch, told: Told, reads: Reads) -> Result<Joined, String> {
         let mut joined = Joined::with(Holder::Terminal { watch, pid: told.pid }, &told.session, &told.folder);
+        joined.reads = reads;
         joined.join()?;
         Ok(joined)
     }
@@ -346,6 +348,7 @@ impl Joined {
             pending: HashMap::new(),
             early: Vec::new(),
             read: 0,
+            reads: NEWEST,
             events: Vec::new(),
             turn: None,
             here: None,
@@ -438,7 +441,7 @@ impl Joined {
     /// told yet comes first, then what goes on.
     fn join(&mut self) -> Result<(), String> {
         let begun = Instant::now();
-        let until = begun + JOIN;
+        let until = begun + self.reads.join;
         let path = match &self.holder {
             Holder::Terminal { pid, .. } => crate::codex::server(*pid),
             Holder::Chat(own) => own.path.clone(),
@@ -546,7 +549,7 @@ impl Joined {
             let known = again && page.arr("data").iter().any(|entry| entry.str("turnId").is_some_and(|turn| self.over_turns.contains(turn)));
             items.extend(page.arr("data").iter().cloned());
             cursor = page.get("nextCursor").cloned().unwrap_or_default();
-            if cursor == J::Null || known || items.len() >= ITEMS || self.read - before >= BYTES || begun.elapsed() >= READ {
+            if cursor == J::Null || known || items.len() >= self.reads.items || self.read - before >= self.reads.bytes || begun.elapsed() >= self.reads.read {
                 break;
             }
         }
@@ -1955,6 +1958,28 @@ impl Driver for Joined {
         if let Holder::Terminal { watch, .. } = &mut self.holder {
             watch.clients(count);
         }
+    }
+
+    /// It leaves the server, which else would keep the conversation open for
+    /// it.
+    fn slept(&mut self) -> Option<(Watch, Told)> {
+        let Holder::Terminal { watch, .. } = &mut self.holder else { return None };
+        let slept = watch.slept()?;
+        self.lost(Instant::now());
+        self.events.extend(self.out.give_back());
+        Some(slept)
+    }
+
+    /// Joined again as after a server that went: only what is new is told.
+    fn woke(&mut self, watch: &mut Watch, told: &Told) -> Result<(), String> {
+        if let Holder::Terminal { pid, .. } = &mut self.holder {
+            *pid = told.pid;
+        }
+        self.join().inspect_err(|_| self.socket = None)?;
+        if let Holder::Terminal { watch: ours, .. } = &mut self.holder {
+            std::mem::swap(ours, watch);
+        }
+        Ok(())
     }
 
     /// A chat's own does not begin in a folder the person has not trusted.

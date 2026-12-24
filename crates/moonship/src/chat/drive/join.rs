@@ -7,14 +7,24 @@ use crate::chat::js::J;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// How long joining may take, and how much of it reading what was said: a
-/// client waits for it.
+/// How long joining may take: a client waits for it.
 pub const JOIN: Duration = Duration::from_millis(2500);
-pub const READ: Duration = Duration::from_millis(1200);
-/// How much of a long conversation is read, from its end: this many items,
-/// or this many bytes of them.
-pub const ITEMS: usize = 3000;
-pub const BYTES: usize = 24 << 20;
+
+/// How much of a long conversation is read as it is joined, from its end:
+/// this many items, or this many bytes of them, for as long as `read` takes;
+/// and how long joining may take in all.
+#[derive(Debug, Clone, Copy)]
+pub struct Reads {
+    pub items: usize,
+    pub bytes: usize,
+    pub read: Duration,
+    pub join: Duration,
+}
+
+/// What a client waits for.
+pub const NEWEST: Reads = Reads { items: 3000, bytes: 24 << 20, read: Duration::from_millis(1200), join: JOIN };
+/// All of it, for one that is kept as its agent goes to sleep.
+pub const WHOLE: Reads = Reads { items: usize::MAX, bytes: 64 << 20, read: Duration::from_secs(7), join: Duration::from_secs(9) };
 /// How soon and for how long the server is looked for once it went: an
 /// agent may start it anew, as for an update.
 pub const AGAIN: Duration = Duration::from_millis(500);
@@ -103,6 +113,14 @@ impl<T: Clone> Outbox<T> {
     pub fn refuse(&mut self, why: &str) -> Vec<Event> {
         let waiting: Vec<String> = self.0.iter().filter(|(_, out)| out.way == Way::Waits).map(|(uuid, _)| uuid.clone()).collect();
         waiting.iter().filter_map(|uuid| self.failed(uuid, why)).collect()
+    }
+
+    /// Those that wait go back to the chat's queue, as the agent sleeps: the
+    /// last first, each before the one that came after it.
+    pub fn give_back(&mut self) -> Vec<Event> {
+        let mut waiting: Vec<(Instant, String)> = self.0.iter().filter(|(_, out)| out.way == Way::Waits).map(|(uuid, out)| (out.since, uuid.clone())).collect();
+        waiting.sort_by(|a, b| b.0.cmp(&a.0));
+        waiting.iter().filter_map(|(_, uuid)| self.0.remove(uuid)).map(|out| Event::Unread(out.id())).collect()
     }
 
     /// Those that go now, while no turn runs or also while one does.
@@ -260,6 +278,21 @@ mod tests {
         out.put("d".into(), item("4"), "words", false, ());
         out.next(true, now);
         assert_eq!(told(out.failed("d", "it refused")), ["4 failed it refused"]);
+    }
+
+    #[test]
+    fn what_still_waits_as_the_agent_falls_asleep_goes_back_the_last_first() {
+        let mut out: Outbox<()> = Outbox::new();
+        for (uuid, id) in [("c", "1"), ("a", "2"), ("b", "3")] {
+            out.put(uuid.into(), J::obj().with("id", id), "words", id != "1", ());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The first is given to it: only the server can say what became of
+        // that.
+        assert_eq!(out.next(false, Instant::now()).len(), 1);
+        assert_eq!(out.give_back(), [Event::Unread("3".into()), Event::Unread("2".into())]);
+        assert!(out.give_back().is_empty() && out.next(true, Instant::now()).is_empty());
+        assert_eq!(told(out.lost()), ["1 unsure"]);
     }
 
     #[test]

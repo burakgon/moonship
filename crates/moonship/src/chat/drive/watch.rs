@@ -1,6 +1,7 @@
 //! What the Core tells of a conversation that goes on in a Terminal, asked
 //! again and again while a client is there: the part every follower has.
 
+use crate::asleep::{TALK_ASLEEP, TALK_NOT_WOKEN, TALK_WAKING};
 use crate::consult::{Call, Turn};
 use crate::wire::{Reply, Request};
 use std::os::unix::net::UnixStream;
@@ -50,6 +51,14 @@ pub struct Told {
     pub kind: String,
     pub message: String,
     pub reports: u64,
+}
+
+impl Told {
+    /// Whether the agent sleeps, is on its way awake or did not wake: the
+    /// Terminal has no process of it then (`crate::asleep`).
+    pub fn sleeps(&self) -> bool {
+        self.pid == 0 && matches!(self.status.as_str(), TALK_ASLEEP | TALK_WAKING | TALK_NOT_WOKEN)
+    }
 }
 
 /// How long after the gate was shut the agent's screen shows what was typed
@@ -136,6 +145,9 @@ pub struct Watch {
     core: Option<UnixStream>,
     /// This connection has the Terminal's gate shut.
     shut: bool,
+    /// What the Core told of the agent as it was asleep: its follower hears
+    /// none of it, and gives the watch away for it ([`Watch::slept`]).
+    slept: Option<Told>,
     /// How the Core is reached anew once its connection broke.
     reach: fn() -> Option<UnixStream>,
     /// When the Core is asked next, and the pause after that ask.
@@ -188,7 +200,7 @@ impl Watch {
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, shut: false, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
+        Watch { terminal, core, shut: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -199,8 +211,20 @@ impl Watch {
 
     /// Asks the Core: what it tells, or why there is no conversation any
     /// more; nothing while the Core is away, as for an update: the next is
-    /// asked.
+    /// asked. Nor once the agent sleeps, which is not its follower's to
+    /// tell of.
     pub fn hear(&mut self, now: Instant) -> Option<Result<Told, String>> {
+        match self.hear_all(now) {
+            Some(Ok(told)) if told.sleeps() => {
+                self.slept = Some(told);
+                None
+            }
+            heard => heard,
+        }
+    }
+
+    /// The same, also of an agent that sleeps.
+    pub fn hear_all(&mut self, now: Instant) -> Option<Result<Told, String>> {
         let began = Instant::now();
         if self.core.is_none() {
             self.core = (self.reach)();
@@ -218,6 +242,26 @@ impl Watch {
         self.pause = if heard.is_some() && self.clients > 0 { EVERY } else { (self.pause * 2).clamp(EVERY, SLOWEST) };
         self.next = (now + self.pause).max(worked(now, began) + self.pause / 2);
         heard
+    }
+
+    /// Once the agent sleeps: what the Core told of that, and the watch
+    /// itself, for whoever shows the conversation until it wakes. One that
+    /// asks nobody stays in its place.
+    pub fn slept(&mut self) -> Option<(Watch, Told)> {
+        let told = self.slept.take()?;
+        self.let_go();
+        let nobody = Watch::nobody(self.terminal);
+        Some((std::mem::replace(self, nobody), told))
+    }
+
+    /// One that asks nobody.
+    pub fn nobody(terminal: u32) -> Watch {
+        Watch::with(terminal, None, || None, Instant::now())
+    }
+
+    /// A client has a minute to come from `now` on, as from the beginning.
+    pub fn anew(&mut self, now: Instant) {
+        self.alone = self.alone.map(|_| now);
     }
 
     /// Whether the Core has not been reached for longer than an update
@@ -244,6 +288,11 @@ impl Watch {
         }
         let core = self.core.as_mut().ok_or(Wrote::Not)?;
         match ask(core, self.terminal) {
+            // What goes in waits for the one that wakes.
+            Ok(Ok(told)) if told.sleeps() => {
+                (self.away, self.slept) = (None, Some(told));
+                Err(Wrote::Not)
+            }
             Ok(Ok(told)) if there(&told) => Ok(told.pid),
             Ok(_) => {
                 self.away = None;
