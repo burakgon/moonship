@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.ui.test.onAllNodesWithText
 import com.bgnresearch.moonship.bridge.Shell
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -54,6 +55,26 @@ internal class HandedToTerminalTest : ShellTour() {
         waitFor("its tab in front, with them") {
             host.selected == owner.id && owner.acceptsInput && (owner.draft == "Fold it." || owner.screen?.text?.contains("Fold it.") == true)
         }
+    }
+
+    /** What comes into its line while it asks could be taken for the answer. */
+    @Test fun anAgentThatAsksIsAnsweredFirst() {
+        val owner = ears()
+        fun told(status: String, questions: Int = 0) {
+            main { host.facts[owner.id] = owner.facts.copy(app = "claude", status = status, openAsyncQuestions = questions) }
+            handed(owner.id, "Say why.")
+        }
+        for ((status, questions) in listOf("blocked" to 0, "working" to 1)) {
+            told(status, questions)
+            ui.waitUntil(12_000) { ui.onAllNodesWithText(words(R.string.hand_answer_first)).fetchSemanticsNodes().isNotEmpty() }
+            shot("hand-answer-first")
+            Thread.sleep(400)
+            assertEquals("", heard(owner))
+            assertEquals("", ui.runOnUiThread { owner.draft })
+            main { fleet.notice = null }
+        }
+        told("working")
+        hears(owner, "Saywhy.")
     }
 
     @Test fun severalLinesGoIntoThePromptOfAProgramThatTakesThemAsOneText() {

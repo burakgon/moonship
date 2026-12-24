@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hand_copied">Bu çalışma alanında açık ajan yok: metin kopyalandı, istediğiniz yere yapıştırabilirsiniz.</string>
+    <string name="hand_answer_first">Önce ajanı yanıtlayın, sonra bunu yeniden gönderin.</string>
     <string name="hand_agent">Ajana Ver</string>
     <string name="hand_claude">Claude Code’a Ver</string>
     <string name="hand_codex">Codex’e Ver</string>
