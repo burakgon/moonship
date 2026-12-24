@@ -535,6 +535,24 @@ class ReelDragTest {
         check()
     }
 
+    /** So it is where the end, and the rows before it, are known from an earlier drag and nothing new comes to tell of them. A flick that does not reach back to the end only lets go. */
+    @Test fun aFlickAwayFromFarBeyondAKnownEndLeavesIt() {
+        val before = listOf(Finger("up", 25.0, 0.3), Finger("down", -60.0, 0.4))
+        for (claude in listOf(true, false)) for (trip in TRIPS) for ((speed, turns, least) in listOf(Triple(100.0, 0.25, 10), Triple(100.0, 0.28, 4), Triple(40.0, 0.28, 0))) for (seed in 1..TEXTS) {
+            lateinit var program: ReelTrial.Program
+            val all = ReelTrial(trip, before + Finger("", -speed, 0.3, flings = true, turns = turns), seed * 77L, claude, lenient = true) {
+                program = if (claude) Claude(document(900, it), 33) else Pager(document(900, it), 33, stride = 1, says = false)
+                program
+            }.run()
+            val name = "${if (claude) "Claude Code" else "another"}, $trip s, $speed rows/s, turns at $turns s"
+            note(name, all)
+            if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
+            val left = program.many - program.view - program.top
+            if (if (least == 0 && trip < 0.05) left != 0 else left < least) wrong += "$name: $left rows from its end"
+        }
+        check()
+    }
+
     /** A finger that rests asks for nothing, and one that only touched the text leaves the program where it is. */
     @Test fun aTouchThatGoesNowhereSendsNothing() {
         val sent = mutableListOf<Int>()

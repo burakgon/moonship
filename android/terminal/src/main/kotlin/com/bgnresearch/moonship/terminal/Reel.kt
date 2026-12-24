@@ -624,6 +624,7 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
             start(goal)
             phase = Phase.LANDING
             meant = near(far, 0)
+            goOnToMeant()
         } else if (abs(off) > least) {
             from = place
             goal = near(far, 0)
@@ -635,13 +636,19 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
         } else land(near(place, 0))
     }
 
-    /** The end that it ran into was none, only the rows were late: it glides on to where it was going. */
+    /** Where it was to come to rest lies away from the end that it stands at: it goes there once rows that way are known. */
+    private fun goOnToMeant() {
+        meant?.let { if (if (it > goal) !ends.first && ends.older > goal else !ends.last && ends.newer < goal) goOn(it) }
+    }
+
+    /** The end that it ran into was none, only the rows were late, or it was flung away from there: it glides on to where it was going. */
     private fun goOn(row: Double) {
-        start(place)
-        from = place
+        // Where it is shown past its end it goes from that: else it would run into it once more.
+        from = place.coerceIn(ends.newer, ends.older)
+        start(from)
         goal = row
         gone = 0.0
-        length = Glide.seconds(row - place, Glide.speed(abs(row - place), friction))
+        length = Glide.seconds(row - from, Glide.speed(abs(row - from), friction))
         phase = Phase.GLIDING
         meant = null
         ran = 0
@@ -695,7 +702,7 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
             val most = next.view * FAR
             if (phase == Phase.GLIDING && next.view < ends.view) land(nearest(goal.coerceIn(from - most, from + most)))
             ends = next
-            meant?.let { if (if (it > goal) !next.first && next.older > goal else !next.last && next.newer < goal) goOn(it) }
+            goOnToMeant()
         }
         if (dt == 0.0) return
         if (phase == Phase.GLIDING) {
