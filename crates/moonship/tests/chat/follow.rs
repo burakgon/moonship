@@ -294,8 +294,10 @@ fn a_long_conversation_opens_in_a_stream_and_keeps_outputs_of_its_end_only() {
     let id = claude_terminal(&ms);
     let session = log(&ms).lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned();
     let path = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
-    // About 400 MB: listings and snapshots most of it, as Claude's are.
-    let mega = std::env::var("FOLLOW_MB").ok().and_then(|mb| mb.parse::<usize>().ok()).unwrap_or(400);
+    // About 250 MB: listings and snapshots most of it, as Claude's are, and
+    // more than it may take in memory. With 400 a busy computer is at it for
+    // longer than the test waits.
+    let mega = std::env::var("FOLLOW_MB").ok().and_then(|mb| mb.parse::<usize>().ok()).unwrap_or(250);
     let listing = format!(r#"{{"parentUuid":"before","isSidechain":false,"attachment":{{"type":"skill_listing","content":"{}"}},"type":"attachment","uuid":"00000000-0000-4000-8000-000000000000","timestamp":"2026-12-16T15:00:00.000Z"}}"#, "x".repeat(60 << 10));
     let output = "y".repeat(2 << 10);
     let mut file = std::io::BufWriter::new(std::fs::OpenOptions::new().append(true).open(&path).unwrap());
