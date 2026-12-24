@@ -3521,9 +3521,9 @@ fn the_card_of_new_work_chooses_how_its_agent_opens_beside_it() {
     // A Terminal alone has no form to choose.
     app.click("chip agent");
     see(&mut app, "\nagent-picker choose ");
-    app.pick("Terminal only");
+    app.pick("Terminal Only");
     send_key(&mut app, 0x35, 0);
-    until(|| agent(&mut app).as_deref() == Some("Terminal only"));
+    until(|| agent(&mut app).as_deref() == Some("Terminal Only"));
     assert!(!app.scene().contains("\nnew-form "), "{}", app.scene());
 }
 

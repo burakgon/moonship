@@ -1431,7 +1431,7 @@ impl AgentPicker {
             Row::Agent(agent) => agent.title().to_owned(),
             Row::Shell if self.fallback_of().is_some() => "None".to_owned(),
             Row::Shell if self.opens() => "Terminal".to_owned(),
-            Row::Shell => "Terminal only".to_owned(),
+            Row::Shell => "Terminal Only".to_owned(),
             Row::Resume => "Resume a Conversation…".to_owned(),
             Row::Browser => "Browser".to_owned(),
         }

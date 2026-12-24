@@ -50,7 +50,7 @@ fn a_workspace_on_a_pull_requests_branch_starts_the_default_accounts_fallback_an
     let chosen = |app: &mut App| app.scene().lines().find_map(|line| line.strip_prefix("pulls start-agent ")).and_then(|line| line.rsplit(' ').next()).unwrap_or_default().to_owned();
     assert_eq!(chosen(&mut app), "agent:claude@work");
     let offered = app.menu_from("pulls start-agent");
-    assert!(offered.contains(&"Claude Code · Personal".to_owned()) && offered.contains(&"A Terminal alone".to_owned()), "{offered:?}");
+    assert!(offered.contains(&"Claude Code · Personal".to_owned()) && offered.contains(&"Terminal Only".to_owned()), "{offered:?}");
     app.choose("Claude Code · Work");
     assert_eq!(chosen(&mut app), "agent:claude@work");
     app.click("pulls start-go");

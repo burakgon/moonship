@@ -326,7 +326,7 @@ fn codex_in_a_terminal_is_said_to_go_without_the_projects_variables_there_alone(
     set("Orbit", "variable", "API_URL=https://orbit.example.invalid");
     page_of_row(&mut app, "local.Orbit", "Orbit");
     until(|| note_of(&mut app) == says);
-    for (other, back) in [("As a Chat", "In a Terminal"), ("Claude Code", "Codex"), ("Codex · Alone", "Codex"), ("Terminal only", "Codex")] {
+    for (other, back) in [("As a Chat", "In a Terminal"), ("Claude Code", "Codex"), ("Codex · Alone", "Codex"), ("Terminal Only", "Codex")] {
         pick(&mut app, "agent", other);
         assert_eq!(note_of(&mut app), None, "{other}: {}", app.scene());
         pick(&mut app, "agent", back);

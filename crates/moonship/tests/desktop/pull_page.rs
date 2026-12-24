@@ -1824,7 +1824,7 @@ fn offered_a_workspace(app: &mut App, number: u32) {
     app.click("pulls action Start a Workspace on This Branch");
     see(app, "\npulls start-go ");
     app.click("pulls start-agent");
-    app.choose("A Terminal alone");
+    app.choose("Terminal Only");
     until(|| app.scene().lines().any(|line| line.starts_with("pulls start-agent ") && line.ends_with(' ')));
 }
 

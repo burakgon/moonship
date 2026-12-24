@@ -117,7 +117,7 @@ fn pictures_of_the_page_of_new_work() {
         pictures.take(&mut app, name);
     }
     app.ask("resize 1360 820");
-    pick(&mut app, "agent", "Terminal only");
+    pick(&mut app, "agent", "Terminal Only");
     pictures.take(&mut app, "terminal");
     pick(&mut app, "agent", "Claude Code");
     app.ask(ESCAPE);

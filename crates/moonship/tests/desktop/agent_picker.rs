@@ -107,7 +107,7 @@ fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     choose(&mut app, "claude@work claude-haiku-5-5 high");
     // Each account in the computer's order, and the shell alone after a
     // rule; the one chosen highlighted, with what its plan has left.
-    rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
+    rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal Only"]);
     reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24% left");
     see(&mut app, "\npicker-left 1 warning\n");
     // Flush with the composer, 6 points under it and as wide: in pixels,
@@ -147,7 +147,7 @@ fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     assert!(line(&mut app, "picker-find field ").ends_with(" focused | "), "{}", app.scene());
     // A press on a row chooses it and stays; on the shell, the other
     // columns are empty, and so is the line under them.
-    app.pick("Terminal only");
+    app.pick("Terminal Only");
     chosen(&mut app, "- - -");
     assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\npicker-starts ") && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
     app.pick("Claude Code · Work");
@@ -261,7 +261,7 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     // lit: the right side is one pane with nothing in it, and no foot
     // under it.
     choose(&mut app, "codex - -");
-    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal only"]);
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal Only"]);
     down_to(&mut app, "new-profile");
     chosen(&mut app, "- - -");
     let pane = line(&mut app, "picker-pane ");
@@ -269,7 +269,7 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     send_key(&mut app, UP, 0);
     see(&mut app, "\npicker-keys agent\n");
     chosen(&mut app, "- - -");
-    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "Codex", "*Terminal only"]);
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "Codex", "*Terminal Only"]);
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     let pane: Vec<i32> = line(&mut app, "picker-pane ").split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(pane[1] + pane[3], card[1] + card[3], "{pane:?} {card:?}");
@@ -416,7 +416,7 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     let host = Client::new();
     let mut app = window(&host);
     choose(&mut app, "codex - -");
-    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal only"]);
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal Only"]);
     let card = |app: &mut App| -> Vec<i32> { line(app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect() };
     let whole = card(&mut app);
     // Letters in order find an account by its agent and its name, as the
@@ -439,7 +439,7 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     // Return chooses it, and the columns show again, the field empty.
     send_key(&mut app, RETURN, 0);
     chosen(&mut app, "claude@work claude-haiku-5-5 high");
-    rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
+    rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal Only"]);
     see(&mut app, "\npicker-keys model\n");
     reads(&mut app, "picker-find field ", " focused | ");
     // Nothing found says so, in a card as high as a row; Esc empties the

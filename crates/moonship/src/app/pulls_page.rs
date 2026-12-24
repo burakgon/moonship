@@ -900,7 +900,7 @@ impl PullsPage {
         let Some(start) = &self.start else { return Vec::new() };
         let mut items: Vec<Option<(String, bool, String)>> = start.agents.iter().map(|(word, title)| Some((title.clone(), start.agent == *word, format!("start-agent:{word}")))).collect();
         items.push(None);
-        items.push(Some(("A Terminal alone".to_owned(), start.agent.is_empty(), "start-agent:".to_owned())));
+        items.push(Some(("Terminal Only".to_owned(), start.agent.is_empty(), "start-agent:".to_owned())));
         items
     }
 
@@ -1036,7 +1036,7 @@ impl PullsPage {
         p.sized(Rect { width: p.px(16.), ..line }, Icon::Branch, 13., c.secondary);
         p.text(Rect { x: line.x + p.px(24.), width: inner - p.px(24.), ..line }, &format!("{} into {}", start.row.branch, start.row.base), Style::Code, Align::Start, c.label);
         caption(p, agent.y - p.px(24.), "Agent", "");
-        let shown = start.agents.iter().find(|(word, _)| *word == start.agent).map_or("A Terminal alone", |(_, title)| title);
+        let shown = start.agents.iter().find(|(word, _)| *word == start.agent).map_or("Terminal Only", |(_, title)| title);
         the::select(p, agent, shown, State::hover(lit(&Spot::StartAgent)), theme);
         let boxed = Rect { x: tell.x, y: tell.y + p.px(3.), width: p.px(16.), height: p.px(16.) };
         the::check(p, boxed, start.tell, State::hover(lit(&Spot::StartTell)), theme);

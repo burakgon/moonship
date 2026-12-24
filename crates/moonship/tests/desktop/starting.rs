@@ -310,7 +310,7 @@ fn an_agent_installed_since_the_page_opened_is_chosen_on_it_and_put_to_work() {
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     new_card(&mut app);
-    until(|| chip(&mut app, "agent") == "Terminal only");
+    until(|| chip(&mut app, "agent") == "Terminal Only");
     app.ask("commit Fix the rows");
     install_in(&host, ".local/bin/claude", AGENT);
     pick(&mut app, "agent", "Claude Code");
@@ -331,7 +331,7 @@ fn an_agent_that_takes_no_words_is_offered_under_the_plus_and_not_for_new_work()
     new_card(&mut app);
     picker(&mut app);
     until(|| picker_rows(&mut app).len() > 2);
-    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal Only"]);
     close_picker(&mut app);
     app.ask(ESCAPE);
     until(|| app.new_tab().iter().any(|row| row == "Gemini CLI"));
@@ -472,7 +472,7 @@ fn what_is_typed_meanwhile_is_for_the_new_terminal_and_never_for_the_old_one() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    pick(&mut app, "agent", "Terminal only");
+    pick(&mut app, "agent", "Terminal Only");
     // A shell is asked for no task: a name, if anything, and there is no
     // chat of it.
     assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Name it, or just start | A plain Terminal, with no agent")) && !app.scene().contains("\nnew-form "), "{}", app.scene());
@@ -823,7 +823,7 @@ fn the_keyboard_alone_is_enough() {
     app.ask("key down 30 0 09 09 09");
     app.ask("key down 31 0 20 20 20");
     see(&mut app, "\nagent-picker choose ");
-    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal Only"]);
     app.pick("Codex");
     close_picker(&mut app);
     // After a choice, what is typed is the task again.
@@ -1469,7 +1469,7 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     // opened, and stays.
     picker(&mut app);
     until(|| picker_column(&mut app, "model").iter().any(|model| model == "Haiku 5.5"));
-    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal Only"]);
     assert_eq!(picker_column(&mut app, "model"), ["*Default", "Haiku 5.5"]);
     assert_eq!(form(&mut app).as_deref(), Some("terminal"), "{}", app.scene());
     press_value(&mut app, "Haiku 5.5");
@@ -1548,7 +1548,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     // has left.
     picker(&mut app);
     until(|| app.picks().iter().any(|row| row == "Claude Code · Work | 24% left"));
-    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Claude Code · Work", "Codex", "Terminal only"]);
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Claude Code · Work", "Codex", "Terminal Only"]);
     // Its own model and effort first: it names none.
     app.pick("Claude Code · Work");
     until(|| chip(&mut app, "agent") == "Claude Code · Work");
@@ -2195,7 +2195,7 @@ fn without_an_agent_the_page_with_no_project_starts_a_terminal_in_the_folder_cho
     atlas(&host, false);
     let mut app = first_run(&host);
     // The chip says the shell as the picker names it.
-    assert_eq!(chip(&mut app, "agent"), "Terminal only");
+    assert_eq!(chip(&mut app, "agent"), "Terminal Only");
     app.click("new-place choose");
     see(&mut app, "picker card ");
     app.ask("commit atlas");

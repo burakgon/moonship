@@ -441,7 +441,7 @@ pub struct NewWorkspace {
 /// What the agent chip says of a program: the shell as the picker names
 /// it.
 fn shell_or(program: &str) -> &str {
-    if program.is_empty() { "Terminal only" } else { title(program) }
+    if program.is_empty() { "Terminal Only" } else { title(program) }
 }
 
 /// What a program is called.
@@ -2674,7 +2674,7 @@ mod tests {
         // A shell is no chat, whatever was chosen for agents.
         card.agent = String::new();
         assert!(!card.order().chat && !forms(&card));
-        assert_eq!((card.chip().says(), card.chosen().profile), ("Terminal only".to_owned(), None));
+        assert_eq!((card.chip().says(), card.chosen().profile), ("Terminal Only".to_owned(), None));
     }
 
     #[test]
@@ -2855,7 +2855,7 @@ mod tests {
         let (bar, mut card) = (bar(), card(true, true));
         card.source = None;
         card.composer.set("Fix the login");
-        assert_eq!((card.heading().as_str(), card.chip().says().as_str()), ("New Work", "Terminal only"));
+        assert_eq!((card.heading().as_str(), card.chip().says().as_str()), ("New Work", "Terminal Only"));
         // Its heading opens no menu where the computer has no project.
         let form = card.form(&bar, room());
         assert!(form.project.is_none() && form.card.halves[0].half.part == Part::Choose);

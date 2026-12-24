@@ -97,7 +97,7 @@ The card asks three things: what is to be done, who does it, and where.
   Work** on the project’s page in **Settings › Projects** sets it, never the
   one used last. The chip in the card opens the agent picker: each account of
   each agent with what its plan has left, the models of the one chosen and the
-  levels of effort of its model. Choose **Terminal only** for a shell. Then
+  levels of effort of its model. Choose **Terminal Only** for a shell. Then
   the field is the name. Where the agent can also be a chat, **Chat** and
   **Terminal** beside it choose how it opens. The chip says the model and
   effort chosen, such as “Opus 5.5 · High”: those the account is set up with,
