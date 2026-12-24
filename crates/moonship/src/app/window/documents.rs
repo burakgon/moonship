@@ -291,6 +291,29 @@ impl Viewer {
         }
     }
 
+    /// What is typed in the reviews of a computer that ended, and not kept
+    /// as a note, stays for its lines.
+    pub(super) fn keep_reviews(&mut self, route: &Connection) {
+        let mut left = VecDeque::new();
+        for review in std::mem::take(&mut self.editors.reviews) {
+            match review.connection.same(route) {
+                true => self.notebooks.store(review),
+                false => left.push_back(review),
+            }
+        }
+        self.editors.reviews = left;
+    }
+
+    /// Files open on a computer whose Terminals began anew stand beside those
+    /// of their folder, with what is typed in them.
+    pub(super) fn move_files(&mut self, old: &Connection) {
+        let Some(bar) = &self.bar else { return };
+        for file in self.files.iter_mut().chain(&mut self.editors.parked).filter(|file| file.connection.same(old)) {
+            file.connection = self.connection.clone();
+            file.id = bar.ids().into_iter().find(|&id| bar.works_in(id) == Some(file.folder.as_str())).unwrap_or(0);
+        }
+    }
+
     pub(super) fn park_editor(&mut self) {
         self.park_review();
         // A pull request in front goes behind its tab.

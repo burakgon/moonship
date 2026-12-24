@@ -131,6 +131,10 @@ impl Connection {
         if let Some(remote) = self.host() {
             return remote.stream();
         }
+        // The next one numbers its Terminals anew, and is another way.
+        if self.ended() {
+            return Err(io::Error::other("the Keeper has ended"));
+        }
         let stream = cli::local_connection(start)?.ok_or_else(|| io::Error::other("no Core is running"))?;
         let keeper = match bridge::Keeper::current() {
             Ok(keeper) => keeper,
@@ -157,10 +161,22 @@ impl Connection {
         if self.identity_notice().is_some() { String::new() } else { "Cannot reach this computer.".into() }
     }
 
+    /// Whether this computer's Keeper that this way leads to has ended, and
+    /// every program in its Terminals with it.
+    pub fn ended(&self) -> bool {
+        !self.remote() && self.0.keeper.get().is_some_and(|keeper| !keeper.lives())
+    }
+
+    /// Whether it was killed, and not shut down.
+    pub fn killed(&self) -> bool {
+        self.ended() && self.0.keeper.get().is_some_and(|keeper| bridge::Keeper::named().is_ok_and(|pid| pid == keeper.pid))
+    }
+
     pub fn identity_notice(&self) -> Option<String> {
         let mut lost = self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let since = (*lost)?;
-        if bridge::Keeper::current().is_ok_and(|k| self.0.keeper.get().is_none_or(|pin| *pin == k)) {
+        // Of one that ended nothing goes on: the window says that otherwise.
+        if self.ended() || bridge::Keeper::current().is_ok_and(|k| self.0.keeper.get().is_none_or(|pin| *pin == k)) {
             *lost = None;
             return None;
         }
@@ -197,6 +213,11 @@ impl Connection {
                 continue;
             }
             attempts += 1;
+            // A window with a list lets go of it itself, once what was
+            // written there is put aside.
+            if self.ended() && !self.0.single {
+                return None;
+            }
             if !self.remote() && attempts >= 40 {
                 self.retire();
                 return None;

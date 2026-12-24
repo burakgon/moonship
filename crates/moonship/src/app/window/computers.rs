@@ -9,6 +9,9 @@ use crate::bridge::{self, Computer, Step};
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+/// How long the window waits for a computer it is to go to.
+const VISIT: Duration = Duration::from_secs(20);
+
 #[derive(Default)]
 pub(super) struct Fleet {
     hosts: Vec<Computer>,
@@ -192,6 +195,25 @@ impl Fleet {
         self.after = None;
     }
 
+    /// The way to this computer, where another is in front.
+    pub(super) fn local(&self) -> Option<&Connection> {
+        self.others.get("local").map(|parked| &parked.connection)
+    }
+
+    /// Whether a computer that is not in front answers.
+    pub(super) fn reaches(&self, name: &str) -> bool {
+        self.ready(name)
+    }
+
+    /// Goes over to a computer as soon as it answers, unless that is so.
+    pub(super) fn visit(&mut self, view: View, name: &str, then: Then) {
+        if self.after.is_none() && !self.jobs.contains_key(name) {
+            self.due = None;
+            self.after = Some((name.to_owned(), then, Instant::now() + VISIT));
+            view.waker().wake_after(VISIT + Duration::from_millis(1));
+        }
+    }
+
     pub(super) fn bar_mut(&mut self, route: &Connection) -> Option<&mut Bar> {
         self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.bar)
     }
@@ -299,7 +321,8 @@ impl Fleet {
                 }
             };
             let result = match doing {
-                Doing::Connect if name == "local" => cli::local_connection(true).map(|_| ()).map_err(|e| trouble(e.to_string())),
+                // Its tabs come back as when the App opens on it.
+                Doing::Connect if name == "local" => cli::bring_back().map_err(|e| Trouble::said(e.to_string())),
                 Doing::Connect => follow(Next::Connect),
                 Doing::Install => follow(Next::Install),
                 Doing::Disconnect => change("disconnect", ""),
@@ -843,6 +866,7 @@ impl Viewer {
             // Over the page too, where it was asked for.
             (Doing::Disconnect, Err(trouble)) => self.toast_failed(view, format!("{name} did not disconnect. {}", trouble.says)),
             (Doing::Remove, Err(trouble)) => self.toast_failed(view, format!("{name} was not removed. {}", trouble.says)),
+            (Doing::Connect, result) if name == "local" => self.keeper_begun(view, result.map_err(|trouble| trouble.says)),
             // Its row says it, where the card is still there.
             (Doing::Install, Err(trouble)) if self.computers.is_none() => self.toast_failed(view, trouble.says),
             _ => {}
@@ -1039,6 +1063,12 @@ impl Viewer {
             current.park_reading(pane.id, pane.reading_position());
         }
         next.bar.inherit(current);
+        if name == self.connection.name() {
+            // The pages of the browser are the window's own. The Terminals
+            // they stood beside are gone, and their numbers others'.
+            current.browsers.retain(|_| false);
+            std::mem::swap(&mut next.bar.browsers, &mut current.browsers);
+        }
         std::mem::swap(&mut self.connection, &mut next.connection);
         std::mem::swap(current, &mut next.bar);
         std::mem::swap(&mut self.requests, &mut next.requests);
@@ -1046,6 +1076,7 @@ impl Viewer {
         std::mem::swap(&mut self.alerts, &mut next.alerts);
         std::mem::swap(&mut self.told, &mut next.told);
         if next.connection.name() == name {
+            self.carry_over(&next.connection);
             next.connection.retire();
         } else {
             self.fleet.others.insert(next.connection.name().to_owned(), next);
@@ -1230,8 +1261,8 @@ impl Viewer {
             self.fleet.run(view, name.clone(), Doing::Connect);
         }
         self.fleet.due = None;
-        self.fleet.after = Some((name, then, Instant::now() + Duration::from_secs(20)));
-        view.waker().wake_after(Duration::from_millis(20001));
+        self.fleet.after = Some((name, then, Instant::now() + VISIT));
+        view.waker().wake_after(VISIT + Duration::from_millis(1));
         self.refresh_machines(view);
     }
 

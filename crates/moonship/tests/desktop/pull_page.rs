@@ -722,6 +722,24 @@ fn a_pull_requests_tab_stays_with_its_computer_and_comes_back_with_the_reply_beg
     see(&mut app, " text Half a thought\n");
 }
 
+/// The background program killed under it, a reply begun is there again once
+/// the tabs are back: the window alone holds it.
+#[test]
+fn a_reply_begun_on_a_pull_request_stands_there_after_the_keeper_was_killed() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1280 800");
+    let pull = front(&app.scene());
+    super::keeper_ended::kill_keeper(&host);
+    let began = std::time::Instant::now();
+    while !app.scene().contains("\nended card ") {
+        assert!(began.elapsed().as_secs() < 60, "waited {:.1?} for the card: {}", began.elapsed(), app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    app.click("ended ok");
+    app.click(&pull);
+    see(&mut app, " text Half a thought\n");
+}
+
 /// A stand-in for gh with the open pull requests of team/Orbit, for the
 /// page of them all; none is closed or merged, and it knows nothing else.
 const LIST_GH: &str = r#"#!/bin/sh

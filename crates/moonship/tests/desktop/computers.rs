@@ -369,7 +369,7 @@ fn the_plus_beside_a_computer_adds_a_project_there() {
 }
 
 #[test]
-fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
+fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus_and_its_tabs_with_it() {
     let pair = Pair::new();
     let mut app = both(&pair);
     app.back_to("studio.Orbit");
@@ -378,9 +378,15 @@ fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
     until(|| app.row("local.Orbit").is_none());
     app.click("computer-new local");
     adds_to(&mut app, THIS);
-    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
+    // As when Moonship opens on it.
+    until(|| pair.here.ok(&["layout"]).matches("tab ").count() == 2);
+    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "1"));
     assert!(app.scene().contains("active-computer local "), "{}", app.scene());
     app.click("setting close");
+    for id in ["1", "2"] {
+        pair.here.ok(&["close", id]);
+    }
+    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
     // No tab of it is open: its page, and a shell once one is asked for.
     app.back_to("local.Orbit");
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));

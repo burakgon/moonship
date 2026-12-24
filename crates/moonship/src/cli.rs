@@ -191,6 +191,28 @@ pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     }
 }
 
+/// Starts this computer's Moonship where none runs, and has it bring back the
+/// tabs that wait to be, as the App does when it opens.
+pub fn bring_back() -> io::Result<()> {
+    let (argv, cwd, env) = local_shell(&crate::settings::current());
+    let restore = Request::Restore { argv, cwd, env };
+    let until = Instant::now() + BRINGS;
+    loop {
+        let core = local_connection(true).and_then(|core| core.ok_or_else(|| io::ErrorKind::NotConnected.into()));
+        match core.and_then(|mut core| exchange(&mut core, &restore)) {
+            Ok(Reply::Failed { reason }) => return Err(io::Error::other(reason)),
+            Ok(_) => return Ok(()),
+            // The Core of a Keeper that was just killed takes connections
+            // for a moment still, and answers none.
+            Err(e) if Instant::now() > until => return Err(e),
+            Err(_) => std::thread::sleep(RECONNECT_PAUSE),
+        }
+    }
+}
+
+/// How long that may take.
+const BRINGS: Duration = Duration::from_secs(10);
+
 /// Ends this computer's Keeper and its Core, and every program in a Terminal
 /// with them, and returns once both are gone, so that the next start is of a
 /// Moonship anew, which finds the tabs kept. Where none runs there is nothing

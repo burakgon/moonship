@@ -80,6 +80,7 @@ mod project_flags;
 mod row_menu;
 mod arranging;
 mod again;
+mod ended;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -643,6 +644,7 @@ fn open(
         updater,
         relaunched: None,
         again,
+        ended: Default::default(),
         asking: Default::default(),
         foot_of: None,
         looking: Default::default(),
@@ -1383,6 +1385,8 @@ struct Viewer {
     relaunched: Option<Vec<std::ffi::OsString>>,
     /// A Core of another login, which the window asks about.
     again: again::Again,
+    /// This computer's Keeper, once it ended under this window.
+    ended: ended::Ended,
     /// When the bar at the window's bottom last asked what the plans of the
     /// computer in front have left.
     asking: super::foot::Asking,
@@ -2863,6 +2867,7 @@ impl Viewer {
     }
 
     fn woken(&mut self, view: View) {
+        self.tend_ended(view);
         self.refresh_machines(view);
         self.follow_link(view);
         if self.reload.swap(false, Ordering::AcqRel) {

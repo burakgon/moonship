@@ -60,11 +60,14 @@ impl Keeper {
         sys::process(self.pid).is_some_and(|process| process.started == self.started)
     }
 
+    /// The number its file names, of one that runs or was killed: one that
+    /// is shut down takes the file away.
+    pub fn named() -> io::Result<i32> {
+        fs::read_to_string(Runtime::locate().keeper_pid_file())?.trim().parse::<i32>().map_err(io::Error::other)
+    }
+
     pub fn current() -> io::Result<Self> {
-        let pid = fs::read_to_string(Runtime::locate().keeper_pid_file())?
-            .trim()
-            .parse::<i32>()
-            .map_err(io::Error::other)?;
+        let pid = Self::named()?;
         let started = sys::process(pid)
             .ok_or_else(|| io::Error::other("Keeper is gone"))?
             .started;

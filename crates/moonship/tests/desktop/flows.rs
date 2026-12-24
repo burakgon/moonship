@@ -41,6 +41,8 @@ mod going_back;
 mod handing;
 #[path = "heard_by.rs"]
 mod heard_by;
+#[path = "keeper_ended.rs"]
+mod keeper_ended;
 #[path = "keys.rs"]
 mod keys;
 #[path = "links.rs"]

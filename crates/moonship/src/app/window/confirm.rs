@@ -53,6 +53,8 @@ pub(super) enum Matter {
     /// The Terminals of a Core of another login, to be started again: with
     /// what they held as this was asked.
     Again(crate::again::Held),
+    /// Nothing: something happened, and is told.
+    Told,
 }
 
 pub(super) struct Asked {
@@ -285,6 +287,7 @@ impl Viewer {
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
             Matter::Again(held) => self.again_answered(view, held),
+            Matter::Told => {}
         }
     }
 }

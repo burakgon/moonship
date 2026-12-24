@@ -1,0 +1,186 @@
+//! The Keeper of this computer ended under an open window, and every program
+//! in the Terminals with it (ADR-0061). One that was killed gives way to
+//! another by itself: the tabs come back as after a restart, the window goes
+//! over to them, and says once what happened. After `moonship shutdown`, or
+//! where the next one ended at once too, a button begins it.
+use super::computers::{Doing, Then};
+use super::*;
+use crate::app::question::{Question, Tone, Words};
+use crate::bridge::Keeper;
+
+/// How long the window waits before it begins another: a computer that shuts
+/// down ends the window too within that, and what ended has gone.
+const REST: Duration = Duration::from_millis(1500);
+/// One that ends again within this is not begun over and over.
+const SOON: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub(super) struct Ended {
+    seen: Option<Seen>,
+    /// When the window last began another by itself.
+    began: Option<Instant>,
+}
+
+struct Seen {
+    /// The way that led to it.
+    route: Connection,
+    since: Instant,
+    step: Step,
+    /// How many Terminals it held, and how many of them in temp projects.
+    held: usize,
+    temps: usize,
+    /// Nobody meant it to end.
+    killed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Rests,
+    /// Another is begun, and the tabs are brought back.
+    Begins,
+    /// The window goes over to it.
+    Returns,
+    /// The person is to say so.
+    Waits,
+}
+
+impl Viewer {
+    /// The way to this computer, in front or not.
+    fn local_route(&self) -> Option<&Connection> {
+        if self.connection.remote() { self.fleet.local() } else { Some(&self.connection) }
+    }
+
+    /// Notices that this computer's Keeper ended, and leads over to the next.
+    /// Before the computers are looked at, which lets go of the way to the
+    /// one that ended.
+    pub(super) fn tend_ended(&mut self, view: View) {
+        if self.ended.seen.is_none() {
+            let Some(route) = self.local_route().filter(|route| route.disconnected() && route.ended()).cloned() else { return };
+            self.keeper_ended(view, route);
+        }
+        let front = !self.connection.remote();
+        let there = match front {
+            true => self.told && !self.connection.stale(),
+            false => self.fleet.reaches("local"),
+        };
+        let next = self.local_route().cloned();
+        let Some(seen) = &self.ended.seen else { return };
+        if there && next.is_some_and(|route| !route.same(&seen.route)) {
+            return self.keeper_back(view);
+        }
+        match seen.step {
+            Step::Rests => match REST.checked_sub(seen.since.elapsed()) {
+                Some(left) => view.waker().wake_after(left + Duration::from_millis(1)),
+                None => {
+                    self.ended.began = Some(Instant::now());
+                    self.begin_keeper(view);
+                }
+            },
+            // Begun by another program meanwhile, as by a command.
+            Step::Waits if Keeper::current().is_ok() => self.begin_keeper(view),
+            // A card in front holds the way over up.
+            Step::Returns if front && !self.machine_blocked() => self.fleet.visit(view, "local", Then::Show),
+            _ => {}
+        }
+    }
+
+    fn keeper_ended(&mut self, view: View, route: Connection) {
+        let front = self.connection.same(&route);
+        let bar = if front { self.bar.as_ref() } else { self.fleet.bar(&route) };
+        let held: Vec<u32> = bar.map(|bar| bar.ids().into_iter().filter(|&id| bar.terminal_facts(id).is_some()).collect()).unwrap_or_default();
+        let temps = held.iter().filter(|&&id| bar.is_some_and(|bar| bar.workspace_of(id).is_some_and(|ws| ws.temp))).count();
+        let killed = route.killed();
+        let step = if killed && self.ended.began.is_none_or(|at| at.elapsed() > SOON) { Step::Rests } else { Step::Waits };
+        eprintln!("moonship: the Keeper of this computer ended, {}", if killed { "killed" } else { "shut down" });
+        if front {
+            // What was about its Terminals goes, and what was written stays.
+            (self.finding, self.agent_picker, self.renaming, self.hooking) = (None, None, None, None);
+            self.leave_front(view);
+        }
+        self.keep_reviews(&route);
+        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), temps, killed });
+        view.request_frame();
+    }
+
+    /// Begins another Keeper, and has it bring the tabs back.
+    pub(super) fn begin_keeper(&mut self, view: View) {
+        let Some(seen) = &mut self.ended.seen else { return };
+        seen.step = Step::Begins;
+        self.fleet.run(view, "local".into(), Doing::Connect);
+        view.request_frame();
+    }
+
+    /// Another Keeper runs, with the tabs, or could not be begun.
+    pub(super) fn keeper_begun(&mut self, view: View, begun: Result<(), String>) {
+        let Some(seen) = self.ended.seen.as_mut().filter(|seen| seen.step == Step::Begins) else { return };
+        seen.step = if begun.is_ok() { Step::Returns } else { Step::Waits };
+        if let Err(why) = begun {
+            self.toast_failed(view, format!("Moonship’s background program does not start: {why}"));
+        }
+        self.tend_ended(view);
+    }
+
+    /// The window is at the next one. Said once, and not to a person who
+    /// ended it, or had nothing open.
+    fn keeper_back(&mut self, view: View) {
+        if self.confirmation.is_some() {
+            return;
+        }
+        let Some(seen) = self.ended.seen.take() else { return };
+        if seen.killed && seen.held > 0 {
+            let words = Words { card: "ended card", cancel: "", accept: "ok" };
+            let mut question = Question::told(words, "Moonship’s background program ended".into(), lines(seen.held, seen.temps), "OK");
+            question.unasked();
+            self.ask(view, confirm::Matter::Told, question);
+        }
+        view.request_frame();
+    }
+
+    /// What goes on, as the word at the window's bottom says it, and whether
+    /// it has a button that begins another.
+    pub(super) fn ended_word(&self) -> Option<(&'static str, bool)> {
+        let seen = self.ended.seen.as_ref().filter(|seen| seen.route.same(&self.connection))?;
+        Some(match seen.step {
+            Step::Waits => ("Moonship’s background program has ended", true),
+            _ => ("Moonship’s background program ended. Bringing your tabs back…", false),
+        })
+    }
+
+    /// What the window holds of the computer in front goes on with the next
+    /// way to it, `old` being the one before.
+    pub(super) fn carry_over(&mut self, old: &Connection) {
+        for page in self.pull_page.iter_mut().chain(&mut self.pull_pages).filter(|page| page.connection.same(old)) {
+            page.connection = self.connection.clone();
+        }
+        self.move_files(old);
+    }
+}
+
+/// What ended, what is gone with it, and what is back.
+fn lines(held: usize, temps: usize) -> Vec<(Tone, String)> {
+    let mut lines = vec![(Tone::Plain, "Every program in the Terminals ended with it, and the text in them is gone.".to_owned())];
+    match temps {
+        0 => {}
+        1 => lines.push((Tone::Plain, "The tab of a temp project did not come back. Its folder is still there.".into())),
+        n => lines.push((Tone::Plain, format!("The {n} tabs of temp projects did not come back. Their folders are still there."))),
+    }
+    if held > temps {
+        let tabs = if temps == 0 { "Your tabs" } else { "Your other tabs" };
+        lines.push((Tone::Plain, format!("{tabs} and chats are back, with what you had written there and not sent. Agents are back in their conversations where they can be.")));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_ended_is_said_with_what_is_back_and_no_tab_is_promised_that_is_not() {
+        let said = |held, temps| lines(held, temps).into_iter().skip(1).map(|(_, line)| line).collect::<Vec<_>>();
+        let rest = "and chats are back, with what you had written there and not sent. Agents are back in their conversations where they can be.";
+        assert_eq!(said(3, 0), [format!("Your tabs {rest}")]);
+        assert_eq!(said(3, 1), ["The tab of a temp project did not come back. Its folder is still there.".to_owned(), format!("Your other tabs {rest}")]);
+        assert_eq!(said(2, 2), ["The 2 tabs of temp projects did not come back. Their folders are still there."]);
+    }
+}

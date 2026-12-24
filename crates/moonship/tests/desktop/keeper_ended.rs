@@ -1,0 +1,201 @@
+//! The background program, the Keeper, ends under an open window, and every
+//! program in the Terminals with it (ADR-0061): the tabs, the chats and what
+//! was written there come back, and the window says once what happened.
+use super::talking::{composer, open, press, written};
+use super::*;
+use std::time::{Duration, Instant};
+
+/// The card that says what happened.
+const CARD: &str = "\nended card ";
+/// What the window said while the Keeper lived and was out of reach, and
+/// must never say of one that ended.
+const UNTRUE: &str = "keep running";
+
+pub(super) fn keeper(host: &Client) -> Option<String> {
+    std::fs::read_to_string(host.0.join("r/keeper.pid")).ok().map(|pid| pid.trim().to_owned())
+}
+
+fn runs(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+}
+
+/// Kills the Keeper as the system does where the memory runs out.
+#[track_caller]
+pub(super) fn kill_keeper(host: &Client) -> String {
+    let pid = keeper(host).expect("a Keeper runs");
+    assert!(Command::new("kill").args(["-KILL", &pid]).status().unwrap().success());
+    pid
+}
+
+/// Looks at the window until `done` of what it shows, as long as a busy
+/// computer may take, and gives everything it showed on the way.
+#[track_caller]
+fn watch(app: &mut App, what: &str, mut done: impl FnMut(&str) -> bool) -> Vec<String> {
+    let (began, mut seen) = (Instant::now(), Vec::new());
+    loop {
+        let scene = app.scene();
+        let there = done(&scene);
+        seen.push(scene);
+        if there {
+            return seen;
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "waited {:.1?} for {what}: {}", began.elapsed(), seen.last().unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What the card says, line by line.
+fn said(scene: &str) -> Vec<&str> {
+    scene.lines().filter_map(|line| line.strip_prefix("ended-says Plain ")).collect()
+}
+
+/// The tabs of the strip by the words on them, once each: the panes of one
+/// tab all tell of it.
+fn names(scene: &str) -> Vec<String> {
+    let mut names: Vec<String> = scene.lines().filter(|line| line.starts_with("tab ")).filter_map(|line| line.splitn(8, ' ').nth(7)).map(str::to_owned).collect();
+    names.dedup();
+    names
+}
+
+/// The Core's split of a tab in two, whatever the numbers of its Terminals.
+fn split(host: &Client) -> bool {
+    host.ok(&["layout"]).lines().any(|line| line.starts_with("split row("))
+}
+
+#[test]
+fn a_killed_keeper_gives_way_to_another_with_the_tabs_the_chat_and_its_draft_and_it_is_said_once() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let server = terminal_in(&host, "Orbit", "Server");
+    let logs = terminal_in(&host, "Orbit", "Logs");
+    host.ok(&["join", &logs, &server, "right"]);
+    let chat = host.command(&["open", "--tab", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", "claude"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let chat = String::from_utf8(chat.stdout).unwrap().trim().to_owned();
+    host.ok(&["focus", &chat]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit before the end");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "You said: before the end");
+    app.ask("commit half a thought");
+    assert_eq!(composer(&mut app), "half a thought");
+    let before = names(&app.scene());
+    assert!(before.len() == 2 && split(&host), "{before:?}");
+
+    let killed = kill_keeper(&host);
+    let seen = watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD));
+    assert!(seen.iter().all(|scene| !scene.contains(UNTRUE)), "{}", seen.iter().find(|scene| scene.contains(UNTRUE)).unwrap());
+    let last = seen.last().unwrap();
+    assert!(last.contains("Moonship’s background program ended"), "{last}");
+    assert_eq!(
+        said(last),
+        [
+            "Every program in the Terminals ended with it, and the text in them is gone.",
+            "Your tabs and chats are back, with what you had written there and not sent. Agents are back in their conversations where they can be.",
+        ]
+    );
+    let now = keeper(&host).unwrap();
+    assert!(now != killed && runs(&now) && !runs(&killed));
+    // The chat names its tab once it runs.
+    watch(&mut app, "the tabs as they were", |scene| names(scene) == before);
+    assert!(split(&host), "{}", host.ok(&["layout"]));
+
+    // Return typed by habit leaves it there; its answer puts it away.
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    assert!(app.scene().contains(CARD));
+    app.click("ended ok");
+    watch(&mut app, "the chat with its draft", |scene| scene.contains("You said: before the end") && written(scene).as_deref() == Some("half a thought"));
+    // And it is said once.
+    std::thread::sleep(Duration::from_secs(3));
+    let scene = app.scene();
+    assert!(!scene.contains(CARD) && !scene.contains("\nlink "), "{scene}");
+
+    // The chat goes on where it was.
+    app.ask("focus in");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    watch(&mut app, "an answer in the chat that came back", |scene| scene.contains("You said: half a thought"));
+}
+
+#[test]
+fn a_keeper_that_is_shut_down_under_a_window_is_begun_again_at_a_press_and_not_before() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Server");
+    let mut app = open(&host);
+    see(&mut app, "\npane 1 ");
+    host.ok(&["shutdown"]);
+    let seen = watch(&mut app, "the word that it has ended", |scene| scene.contains("\nbutton begin "));
+    assert!(seen.iter().all(|scene| !scene.contains(UNTRUE)));
+    assert!(seen.last().unwrap().contains("Moonship’s background program has ended\n"), "{}", seen.last().unwrap());
+    // Whoever ended it wanted that.
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(keeper(&host).is_none());
+    assert!(app.scene().contains("\nbutton begin "));
+    app.click("button begin");
+    watch(&mut app, "the tab that was open", |scene| scene.contains("\npane 1 ") && !scene.contains("\nlink ") && names(scene) == ["Server"]);
+    // They know what they did.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!app.scene().contains(CARD));
+}
+
+#[test]
+fn a_keeper_killed_twice_in_a_minute_is_not_begun_over_and_over() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Server");
+    let mut app = open(&host);
+    see(&mut app, "\npane 1 ");
+    kill_keeper(&host);
+    watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD));
+    app.click("ended ok");
+    let killed = kill_keeper(&host);
+    watch(&mut app, "the word that it has ended", |scene| scene.contains("\nbutton begin "));
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(keeper(&host).as_deref(), Some(killed.as_str()), "another was begun");
+    app.click("button begin");
+    watch(&mut app, "the card once more", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
+}
+
+/// A window that cannot tell which Keeper it has says so, and after ten
+/// seconds what to do about it, for the programs run on. With the Keeper gone
+/// they do not, and it says that.
+#[test]
+fn a_window_out_of_touch_promises_nothing_of_programs_whose_keeper_ended() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Server");
+    let mut app = open(&host);
+    see(&mut app, "\npane 1 ");
+    let identity = host.0.join("r/keeper.pid");
+    let pid = keeper(&host).unwrap();
+    // In its place the living Keeper cannot repair it.
+    std::fs::remove_file(&identity).unwrap();
+    std::fs::create_dir(&identity).unwrap();
+    let engine = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap();
+    for pid in [engine.trim(), &pid] {
+        watch(&mut app, "the word that it lost touch", |scene| pid == engine.trim() || scene.contains("\nkeeper unverified "));
+        assert!(Command::new("kill").args(["-KILL", pid]).status().unwrap().success());
+    }
+    let seen = watch(&mut app, "the word that it has ended", |scene| scene.contains("\nbutton begin "));
+    std::thread::sleep(Duration::from_secs(11));
+    let last = app.scene();
+    assert!(seen.iter().chain([&last]).all(|scene| !scene.contains(UNTRUE)), "{last}");
+    std::fs::remove_dir(&identity).unwrap();
+    app.click("button begin");
+    watch(&mut app, "the tab that was open", |scene| scene.contains("\npane 1 ") && names(scene) == ["Server"]);
+}
+
+/// The window alone holds what is typed in a file and in a reply to a pull
+/// request.
+#[test]
+fn an_open_file_stands_there_with_what_is_typed_in_it_once_the_tabs_are_back() {
+    let host = Client::new();
+    let mut app = with_a_draft(&host);
+    kill_keeper(&host);
+    watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD));
+    app.click("ended ok");
+    keeps_the_draft(&host, &mut app);
+    see(&mut app, "\ntab 1 ");
+    see(&mut app, "\ntab 2 ");
+}

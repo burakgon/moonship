@@ -2965,7 +2965,12 @@ impl Core {
             let _ = peer.stream.set_write_timeout(Some(Duration::from_secs(1)));
             let _ = peer.stream.write_all(peer.outbox.as_slice());
         }
-        let _ = std::fs::remove_file(self.runtime.pid_file());
+        // Its Keeper killed, this one ends by itself, and the next one's may
+        // be there by now.
+        let file = self.runtime.pid_file();
+        if std::fs::read_to_string(&file).is_ok_and(|pid| pid == std::process::id().to_string()) {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 

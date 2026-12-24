@@ -4,6 +4,7 @@ use super::*;
 use crate::app::{
     card::{self, Paint},
     icons::Icon,
+    look,
     renderer::Align,
 };
 
@@ -14,8 +15,9 @@ const FADE: u8 = 0x8c;
 
 struct Word {
     card: Rect,
-    /// Connects again: none while that goes on by itself.
+    /// Connects again, or begins: none while that goes on by itself.
     button: Option<Rect>,
+    label: &'static str,
     says: String,
 }
 
@@ -40,18 +42,23 @@ impl Viewer {
 
     fn link_word(&self) -> Option<Word> {
         // The card of the computers says it too, and is enough.
-        let host = self.connection.host().filter(|_| self.is_lost() && !self.opening() && self.computers.is_none())?;
-        let away = self.fleet.connected(&host.name) == Some(false);
-        let says = if away { format!("{} is disconnected", host.name) } else { format!("Reconnecting to {}…", host.name) };
+        if !self.is_lost() || self.opening() || self.computers.is_some() {
+            return None;
+        }
+        let (says, away, label) = match self.connection.host() {
+            Some(host) if self.fleet.connected(&host.name) == Some(false) => (format!("{} is disconnected", host.name), true, "Connect"),
+            Some(host) => (format!("Reconnecting to {}…", host.name), false, ""),
+            None => self.ended_word().map(|(says, button)| (says.to_owned(), button, "Start Again"))?,
+        };
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
         let main = self.main_workspace();
-        let button = if away { px(80.) } else { 0 };
+        let button = if away { look::button_wide(label, false, self.glyphs.scale).max(px(75.)) + px(5.) } else { 0 };
         let wide = (Style::Tab.wide(&says) * self.glyphs.scale).ceil() as i32 + px(48.) + button;
         let width = wide.min(main.width - px(24.)).max(0);
         let height = px(38.);
         let card = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
         let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + px(5.), width: button - px(5.), height: height - px(10.) });
-        Some(Word { card, button, says })
+        Some(Word { card, button, label, says })
     }
 
     /// Whether a press was for the word.
@@ -59,8 +66,12 @@ impl Viewer {
         let Event::Mouse(m) = event else { return false };
         let Some(word) = self.link_word().filter(|word| word.card.contains(m.x, m.y)) else { return false };
         if m.kind == MouseKind::Down && word.button.is_some_and(|button| button.contains(m.x, m.y)) {
-            let name = self.connection.name().to_owned();
-            self.reach(view, name);
+            if self.connection.remote() {
+                let name = self.connection.name().to_owned();
+                self.reach(view, name);
+            } else {
+                self.begin_keeper(view);
+            }
         }
         true
     }
@@ -69,7 +80,7 @@ impl Viewer {
         let Some(word) = self.link_word() else { return };
         rows.push_str(&format!("link {} {}\n", word.card, word.says));
         if let Some(button) = word.button {
-            rows.push_str(&format!("button connect {button}\n"));
+            rows.push_str(&format!("button {} {button}\n", if self.connection.remote() { "connect" } else { "begin" }));
         }
     }
 
@@ -89,7 +100,7 @@ impl Viewer {
         p.text(Rect { x, width: end - x, ..area }, &word.says, Style::Tab, Align::Start, c.label);
         if let Some(button) = word.button {
             p.fill(button, 7., card::tint(c.label, 255));
-            p.text(button, "Connect", Style::Heading, Align::Center, self.theme.background);
+            p.text(button, word.label, Style::Heading, Align::Center, self.theme.background);
         }
     }
 
