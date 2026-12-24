@@ -263,6 +263,9 @@ struct ListMark: View {
 /// at most a bit less than half. Their words stand on one baseline.
 struct HelperLine: Layout {
     let gap: CGFloat
+    /// So much the second has in any case, where that is said, and no more
+    /// than three fifths of the row.
+    var keeps: CGFloat?
 
     private func bases(_ subviews: Subviews) -> [CGFloat] {
         subviews.map { $0.dimensions(in: .unspecified)[VerticalAlignment.firstTextBaseline] }
@@ -280,7 +283,8 @@ struct HelperLine: Layout {
         guard let name = subviews.first else { return }
         let says = subviews.dropFirst().first.map { $0.sizeThatFits(.unspecified).width + gap } ?? 0
         let room = bounds.width
-        let width = min(name.sizeThatFits(.unspecified).width, max(room - says, room * 0.55))
+        let kept = keeps.map { min($0 + gap, room * 0.6) } ?? room * 0.45
+        let width = min(name.sizeThatFits(.unspecified).width, room - min(says, kept))
         let bases = bases(subviews)
         let base = bounds.minY + (bases.max() ?? 0)
         name.place(

@@ -386,23 +386,41 @@ private struct BranchLine: View {
 
     var body: some View {
         if let name = StartNow(fleet).branch(for: fleet.startDraft.words) {
-            // The name is cut where both do not fit: its words are in the field.
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(verbatim: name).foregroundStyle(.primary)
-                Group {
-                    if let base { Text(verbatim: PlaceWords.beside(base)) }
-                    if more { arrow.accessibilityHidden(true) }
-                }
-                .fixedSize().foregroundStyle(Ink.secondary)
-            }
-            .lineLimit(1)
+            NameAndBase(name: name, base: base, more: more)
         } else if more {
             // The arrow goes to the next line with the last word, never alone.
-            Text("\(PlaceWords.unnamed(from: base))\u{00A0}\(arrow)").foregroundStyle(Ink.secondary)
+            Text("\(PlaceWords.unnamed(from: base))\u{00A0}\(NameAndBase.arrow)").foregroundStyle(Ink.secondary)
         } else {
             Text(verbatim: PlaceWords.unnamed(from: base)).foregroundStyle(Ink.secondary)
         }
     }
+}
 
-    private var arrow: Text { Text(Image(systemName: "chevron.down")).font(.caption2.weight(.semibold).scaled(by: 0.8)) }
+/// A new branch's name and what it starts from, on one line. Where both do
+/// not fit that gives way, cut in its middle, down to about the length of
+/// "from main"; only then the name does, at its end: its words are in the
+/// field.
+struct NameAndBase: View {
+    let name: String
+    let base: String?
+    let more: Bool
+    @ScaledMetric(relativeTo: .footnote) private var least: CGFloat = 80
+
+    var body: some View {
+        HelperLine(gap: 4, keeps: least) {
+            Text(verbatim: name).foregroundStyle(.primary)
+            if base != nil || more {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if let base { Text(verbatim: PlaceWords.beside(base)).truncationMode(.middle) }
+                    if more { Self.arrow.fixedSize().accessibilityHidden(true) }
+                }
+                .foregroundStyle(Ink.secondary)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    fileprivate static var arrow: Text {
+        Text(Image(systemName: "chevron.down")).font(.caption2.weight(.semibold).scaled(by: 0.8))
+    }
 }

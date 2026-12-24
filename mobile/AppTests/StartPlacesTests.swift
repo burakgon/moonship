@@ -398,6 +398,39 @@ extension NewWorkRules {
         try await computer.until { StartNow(fleet).branches?.changed == 5 }
     }
 
+    /// Beside a starting branch with a long name the new one keeps its own, and
+    /// a short one stands whole beside a long name.
+    @Test func aNewBranchKeepsItsNameBesideALongBase() throws {
+        /// How much ink each column of it has.
+        func ink(_ view: some View, width: CGFloat? = nil) throws -> [Int] {
+            let drawn = view.font(.footnote).lineLimit(1).frame(width: width, alignment: .leading)
+            let picture = try #require(
+                ImageRenderer(content: drawn.background(.white).environment(\.colorScheme, .light)).cgImage)
+            let (wide, high) = (picture.width, picture.height)
+            var grey = [UInt8](repeating: 255, count: wide * high)
+            grey.withUnsafeMutableBytes { into in
+                CGContext(
+                    data: into.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide,
+                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+                )?.draw(picture, in: CGRect(x: 0, y: 0, width: wide, height: high))
+            }
+            return (0..<wide).map { x in (0..<high).reduce(0) { $0 + 255 - Int(grey[$1 * wide + x]) } }
+        }
+        /// As wide as its half of the card is on a phone.
+        func line(_ name: String, from base: String) throws -> [Int] {
+            try ink(NameAndBase(name: name, base: base, more: false), width: 150)
+        }
+        func isWhole(_ words: [Int], in part: ArraySlice<Int>) -> Bool {
+            let (words, part) = (words.reduce(0, +), part.reduce(0, +))
+            return words > 0 && abs(part - words) * 20 < words
+        }
+        let name = try ink(Text(verbatim: "fix-draw"))
+        #expect(isWhole(name, in: try line("fix-draw", from: "release/the-new-window").prefix(name.count)))
+        let base = try ink(Text(verbatim: PlaceWords.beside("main")).foregroundStyle(Ink.secondary))
+        let long = try line("draw-only-what-changed-in-the-list", from: "main")
+        #expect(isWhole(base, in: long.suffix(base.count + 2)))
+    }
+
     /// The page in a window of its own, until the returned is called.
     private func show(
         _ fleet: Fleet, size: CGSize = CGSize(width: 402, height: 700), type: DynamicTypeSize = .large
