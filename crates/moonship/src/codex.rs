@@ -190,6 +190,12 @@ pub(crate) fn records(home: &Path, ms: u64) -> impl Iterator<Item = (String, Pat
     })
 }
 
+/// Whether the Codex at `home` keeps the record of conversation `id`, whatever
+/// its list of names says.
+pub fn keeps(home: &Path, id: &str) -> bool {
+    begun(id).is_some_and(|at| records(home, at).any(|(kept, _)| kept == id))
+}
+
 /// The folder a conversation works in: the first line of its `record` says.
 fn folder(record: &Path) -> Option<String> {
     let mut line = String::new();
@@ -290,7 +296,7 @@ impl Shown {
         let has_name = named(&self.said).is_some();
         self.opened.take_if(|opened| {
             if has_name && !opened.kept {
-                opened.kept = home(opened.pid).zip(begun(&opened.session)).is_some_and(|(home, at)| records(&home, at).any(|(id, _)| id == opened.session));
+                opened.kept = home(opened.pid).is_some_and(|home| keeps(&home, &opened.session));
             }
             let anothers = has_name && !opened.kept && opened.at.elapsed().is_ok_and(|since| since > NAMING);
             anothers || sys::process(opened.pid).is_none()

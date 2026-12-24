@@ -277,7 +277,14 @@ pub fn kept(agent: Agent, session: &str, home: &[(&str, Option<&str>)]) -> Optio
             crate::profiles::kept_by(agent, &variables)?
         }
     };
-    crate::conversations::kept_in(agent.chat_name(), &folder, session).filter(|_| agent != Agent::Antigravity || crate::antigravity::keeps(&folder, session))
+    let found = crate::conversations::kept_in(agent.chat_name(), &folder, session);
+    match agent {
+        Agent::Antigravity => found.filter(|_| crate::antigravity::keeps(&folder, session)),
+        // It is found by its name, which Codex has in a file of its own. That
+        // may lose one, and the conversation is there all the same.
+        Agent::Codex => found.or_else(|| crate::codex::keeps(&folder, session).then_some(false)),
+        _ => found,
+    }
 }
 
 #[cfg(test)]
@@ -313,7 +320,8 @@ mod tests {
     }
 
     /// Looked for in the home it had, whatever this one is. What was typed to
-    /// an Antigravity stays in its history once the conversation is gone.
+    /// an Antigravity stays in its history once the conversation is gone. That
+    /// of a Codex may have lost its name.
     #[test]
     fn a_conversation_that_is_gone_is_told_from_one_that_is_kept() {
         const ID: &str = "7b5e0f7c-1d2e-4c3b-9a8f-2f4f6f1c9e21";
@@ -324,6 +332,19 @@ mod tests {
         let there = |home: &Path| kept(Agent::Antigravity, ID, &[("HOME", home.to_str())]);
         assert_eq!(there(&home), None);
         std::fs::write(own.join(format!("conversations/{ID}.db")), "").unwrap();
+        assert_eq!(there(&home), Some(false));
+        assert_eq!(there(&home.join("other")), None);
+
+        const NAMED: &str = "01a2a7e5-2b23-7a42-9124-667cf77800ad";
+        let there = |home: &Path| kept(Agent::Codex, NAMED, &[("HOME", home.to_str()), ("CODEX_HOME", None)]);
+        let day = home.join(".codex/sessions/2026/12/24");
+        let (record, names) = (day.join(format!("rollout-2026-12-24T11-52-22-{NAMED}.jsonl")), home.join(".codex/session_index.jsonl"));
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(&names, format!("{{\"id\":\"{NAMED}\",\"thread_name\":\"Fix the login\",\"updated_at\":\"2026-12-24T11:52:25Z\"}}\n")).unwrap();
+        assert_eq!(there(&home), None);
+        std::fs::write(&record, "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/w/orbit\"}}\n").unwrap();
+        assert_eq!(there(&home), Some(false));
+        std::fs::write(&names, "").unwrap();
         assert_eq!(there(&home), Some(false));
         assert_eq!(there(&home.join("other")), None);
         std::fs::remove_dir_all(&home).unwrap();
