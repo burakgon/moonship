@@ -1791,6 +1791,11 @@ const IN_CONVERSATION: &str = "One Conversation, a New Message Each Run";
 const LABEL: f64 = 132.;
 const RUN_WHEN: f64 = 112.;
 
+/// A fact's name, on two lines where one has no room for it.
+fn named(fact: &str, scale: f64) -> Vec<String> {
+    lines_of(fact, Style::Message, px(LABEL - 8., scale), 2, scale)
+}
+
 /// What the empty page offers to start from (0.31): its badge, name,
 /// words, kind of schedule, time, days and check. T3 Code offers three
 /// (`ScheduledTasksSettings.tsx`, `TASK_TEMPLATES`); these are the
@@ -1933,7 +1938,7 @@ fn limit_fact(minutes: u32) -> String {
 
 /// The task in plain words, a fact a row: When, Where and Who and
 /// Permission; then those not as a new task has them: Check First, Time
-/// Limit, Missed While Asleep; then what holds it back, in the caution
+/// Limit, Missed While the Computer Slept; then what holds it back, in the caution
 /// colour. When it runs next is said under its name.
 fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String, Ink)> {
     let mut facts: Vec<(String, String, Ink)> = Vec::new();
@@ -1973,7 +1978,7 @@ fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String
         fact("Time Limit", format!("{} · {overlap}", limit_fact(minutes)), Ink::Label);
     }
     if task.flag("catchUp") {
-        fact("Missed While Asleep", "Runs once when the computer wakes".into(), Ink::Label);
+        fact("Missed While the Computer Slept", "Runs once when the computer wakes".into(), Ink::Label);
     }
     if !conversation {
         if let Some(why) = task.str("barred") {
@@ -2022,8 +2027,8 @@ fn run_chip(run: &J) -> (String, Ink) {
         "stopped" => (format!("Stopped{took}"), Ink::Blocked),
         "skipped" if run.str("why") == Some("The last run still went.") => ("Skipped: the last still went".into(), Ink::Secondary),
         "skipped" => ("Skipped by check".into(), Ink::Secondary),
-        "missed" if count > 1 => (format!("Missed while asleep ×{count}"), Ink::Secondary),
-        "missed" => ("Missed while asleep".into(), Ink::Secondary),
+        "missed" if count > 1 => (format!("Missed while the computer slept ×{count}"), Ink::Secondary),
+        "missed" => ("Missed while the computer slept".into(), Ink::Secondary),
         "paused" => ("Switched itself off".into(), Ink::Blocked),
         "asking" => ("Waiting for you".into(), Ink::Blocked),
         "running" => ("Running".into(), Ink::Secondary),
@@ -2352,7 +2357,7 @@ impl TasksPage {
         let label_w = p(LABEL);
         for (label, value, tone) in facts(section, task, self.now_line(self.now_wanted())) {
             let said = lines_of(&value, Style::Message, room - label_w, 5, scale);
-            let h = p(LINE) * said.len().max(1) as i32;
+            let h = p(LINE) * said.len().max(named(&label, scale).len()).max(1) as i32;
             l.parts.push((Part::Pair(label, said, tone), Rect { x, y, width: room, height: h }));
             y += h + p(8.);
         }
@@ -2623,7 +2628,8 @@ impl TasksPage {
         label("If the Last Run Still Goes", &mut y, &mut l.parts);
         l.parts.push((Part::Select(S::Overlap, form.overlap.title().into()), Rect { x: fx, y, width: fw.min(p(260.)), height: control }));
         y += control + p(14.);
-        l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Run a time missed while asleep once at wake".into()), Rect { x: fx, y, width: fw, height: p(22.) }));
+        label("Missed While the Computer Slept", &mut y, &mut l.parts);
+        l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Run once when it wakes".into()), Rect { x: fx, y: if over { y } else { y + p(4.) }, width: fw, height: p(22.) }));
     }
 
     fn at(&self, layout: &Layout, x: f64, y: f64) -> Option<Spot> {
@@ -3436,7 +3442,9 @@ impl TasksPage {
                 }
                 Part::Pair(label, lines, tone) => {
                     let label_w = p.px(LABEL);
-                    p.text(Rect { x: r.x, y: r.y, width: label_w, height: p.px(LINE) }, label, Style::Message, Align::Start, c.secondary);
+                    for (n, said) in named(label, scale).iter().enumerate() {
+                        p.text(Rect { x: r.x, y: r.y + p.px(LINE) * n as i32, width: label_w, height: p.px(LINE) }, said, Style::Message, Align::Start, c.secondary);
+                    }
                     for (n, said) in lines.iter().enumerate() {
                         let row = Rect { x: r.x + label_w, y: r.y + p.px(LINE) * n as i32, width: r.width - label_w, height: p.px(LINE) };
                         p.text(row, said, Style::Message, Align::Start, ink(*tone, theme));
@@ -3712,7 +3720,7 @@ mod tests {
             assert!(line(&said, &format!("tasks fact {fact} ")).is_some(), "{fact} in {said}");
         }
         assert!(line(&said, "tasks fact When ").unwrap().ends_with(" Weekdays at 09:00"), "{said}");
-        for fact in ["Check First", "Time Limit", "Missed While Asleep"] {
+        for fact in ["Check First", "Time Limit", "Missed While the Computer Slept"] {
             assert!(line(&said, &format!("tasks fact {fact} ")).is_none(), "{fact} in {said}");
         }
         assert!(!said.contains("Run again") && !said.contains("Run now"), "{said}");
@@ -3727,7 +3735,7 @@ mod tests {
         let said = page.describe(room(), SCALE);
         assert!(line(&said, "tasks fact Check First ").is_some_and(|l| l.ends_with(" test -f Cargo.lock succeeds")), "{said}");
         assert!(line(&said, "tasks fact Time Limit ").is_some_and(|l| l.ends_with(" 1 hour · skipped if the last run still goes")), "{said}");
-        assert!(line(&said, "tasks fact Missed While Asleep ").is_some(), "{said}");
+        assert!(line(&said, "tasks fact Missed While the Computer Slept ").is_some(), "{said}");
         page.chosen = Some((0, "t4".into()));
         assert!(line(&page.describe(room(), SCALE), "tasks says ").is_some_and(|l| l.ends_with(" Off")));
     }
@@ -3747,6 +3755,44 @@ mod tests {
         assert!(words.x + words.width <= cancel.x && cancel.x < go.x, "{words} {cancel} {go}");
         assert_eq!(page.at(&layout, center(go).0, center(go).1), Some(Spot::DeleteYes));
         assert_eq!(page.at(&layout, center(cancel).0, center(cancel).1), Some(Spot::DeleteNo));
+    }
+
+    /// What slept is the computer: an agent that sleeps misses nothing.
+    #[test]
+    fn a_time_missed_names_the_computer_that_slept_and_no_word_of_it_is_cut() {
+        let run = |count: u32| run_chip(&J::parse(&format!(r#"{{"end":"missed","count":{count}}}"#)).unwrap()).0;
+        assert_eq!((run(1), run(3)), ("Missed while the computer slept".to_owned(), "Missed while the computer slept ×3".to_owned()));
+        let mut page = page(TASKS);
+        page.chosen = Some((0, "t2".into()));
+        let drawn = |page: &TasksPage| {
+            let mut marks = Vec::new();
+            page.draw(room(), SCALE, &DARK, &mut marks);
+            let texts = marks.into_iter().filter_map(|mark| if let Mark::Label { text, style, x, y, width, .. } = mark { Some((text.into_owned(), style, x, y, i32::from(width))) } else { None });
+            texts.collect::<Vec<_>>()
+        };
+        // Its name in two lines beside what it says, in the task and in the
+        // form.
+        for form in [false, true] {
+            if form {
+                let task = page.sections[0].tasks[1].clone();
+                page.form = Some(Form { more: true, ..Form::of(0, &task, "2026-12-21") });
+            }
+            let texts = drawn(&page);
+            let at = |words: &str| texts.iter().find(|(text, ..)| text == words).unwrap_or_else(|| panic!("no {words:?} in {texts:?}"));
+            let (first, second) = (at("Missed While the"), at("Computer Slept"));
+            let says = at(if form { "Run once when it wakes" } else { "Runs once when the computer wakes" });
+            assert_eq!((second.2, second.3 - first.3), (first.2, px(LINE, SCALE)), "{form}");
+            assert!((says.3 - first.3).abs() <= px(1., SCALE) && says.2 > first.2, "{form}: {says:?} {first:?}");
+            for (text, style, _, _, width) in [first, second, says] {
+                assert!(wide(*style, text, SCALE) <= *width, "{text}");
+            }
+        }
+        // What stands under it in the task keeps its distance.
+        page.form = None;
+        let layout = page.lay_out(room(), SCALE);
+        let pairs: Vec<_> = layout.parts.iter().filter(|(part, _)| matches!(part, Part::Pair(..))).map(|(_, r)| *r).collect();
+        assert!(pairs.windows(2).all(|two| two[1].y - (two[0].y + two[0].height) == px(8., SCALE)), "{pairs:?}");
+        assert!(pairs.iter().any(|r| r.height == 2 * px(LINE, SCALE)), "{pairs:?}");
     }
 
     #[test]
