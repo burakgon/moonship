@@ -1101,6 +1101,12 @@ impl View {
         Waker(state_of(self.0).wake.clone())
     }
 
+    /// Once this window closes, what would wake it wakes the other instead:
+    /// what was begun for it goes on there.
+    pub fn hand_wakes(self, to: View) {
+        let _ = state_of(self.0).wake.heir.set(to.waker());
+    }
+
     /// Hands the view a key as AppKit would: for tests, which have no
     /// keyboard. Its `base` and `shifted` are taken for the layout's, so
     /// that a test passes whatever layout the user has; the text input
@@ -1916,7 +1922,8 @@ impl Drawable {
 
 /// Wakes the main thread from any thread: the view gets an [`Event::Wake`].
 /// Wakes not yet delivered are one. Once the window closed they do nothing,
-/// as those of one made for no window.
+/// as those of one made for no window, unless it handed them on
+/// ([`View::hand_wakes`]).
 #[derive(Debug, Clone, Default)]
 pub struct Waker(Arc<Wake>);
 
@@ -1926,6 +1933,8 @@ struct Wake {
     /// The view, which only the main thread touches: null for none.
     view: usize,
     pending: AtomicBool,
+    /// What is woken in its place once its window closed.
+    heir: OnceLock<Waker>,
 }
 
 impl Wake {
@@ -1940,6 +1949,16 @@ impl Wake {
     fn tell(&self, event: Event) {
         if let Some(view) = self.view() {
             deliver(view, event);
+        }
+    }
+
+    /// Wakes that window, or the one that gets its wakes since it closed. On
+    /// the main thread.
+    fn arrive(&self) {
+        match (self.view(), self.heir.get()) {
+            (Some(view), _) => deliver(view, Event::Wake),
+            (None, Some(heir)) => heir.wake(),
+            (None, None) => {}
         }
     }
 }
@@ -1969,14 +1988,14 @@ impl Waker {
 extern "C" fn woken_later(context: *mut c_void) {
     // SAFETY: the reference `wake_after` gave.
     let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
-    wake.tell(Event::Wake);
+    wake.arrive();
 }
 
 extern "C" fn woken(context: *mut c_void) {
     // SAFETY: the reference `wake` gave.
     let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
     wake.pending.store(false, Ordering::Release);
-    wake.tell(Event::Wake);
+    wake.arrive();
 }
 
 /// A menu to show, and where: none for where the pointer is.
@@ -2070,7 +2089,7 @@ impl State {
             cursor: Cell::new(CGRect::default()),
             size: Cell::new((0, 0, 1.0)),
             fixed_scale,
-            wake: Arc::new(Wake { view: view as usize, pending: AtomicBool::new(false) }),
+            wake: Arc::new(Wake { view: view as usize, ..Wake::default() }),
             pasteboard_name: RefCell::new(None),
             pasteboard: RefCell::new(None),
             pasteboard_stand_in: RefCell::new(None),

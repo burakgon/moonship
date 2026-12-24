@@ -128,6 +128,9 @@ thread_local! {
     static HERE: Cell<u32> = const { Cell::new(0) };
     /// The number given last.
     static GIVEN: Cell<u32> = const { Cell::new(0) };
+    /// What wakes a window that closed and what is woken in its place, where
+    /// it handed that on.
+    static HEIRS: RefCell<Vec<(Waker, Waker)>> = const { RefCell::new(Vec::new()) };
     /// The main loop has begun.
     static RUNNING: Cell<bool> = const { Cell::new(false) };
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
@@ -286,6 +289,12 @@ extern "C" fn wake(window: Ptr) -> i32 {
     if let Some(_here) = Here::of(window) {
         state().wake.1.store(false, Ordering::Release);
         emit(Event::Wake);
+        return 0;
+    }
+    let heir = HEIRS.with_borrow(|heirs| heirs.iter().find(|(gone, _)| gone.0 as usize == window as usize).cloned());
+    if let Some((gone, heir)) = heir {
+        gone.1.store(false, Ordering::Release);
+        heir.wake();
     }
     0
 }
@@ -731,6 +740,12 @@ impl View {
     }
     pub fn waker(self) -> Waker {
         self.at(|s| s.wake.clone()).unwrap_or_default()
+    }
+    /// Once this window closes, what would wake it wakes the other instead:
+    /// what was begun for it goes on there.
+    pub fn hand_wakes(self, to: View) {
+        let heir = to.waker();
+        self.at(|s| HEIRS.with_borrow_mut(|heirs| heirs.push((s.wake.clone(), heir))));
     }
     pub fn size(self) -> (usize, usize, f64) {
         self.at(|s| s.size.get()).unwrap_or((0, 0, 1.))

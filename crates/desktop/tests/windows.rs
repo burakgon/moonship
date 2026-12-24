@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use desktop::graphics::Device;
-use desktop::window::{App, Event, Handler, Key, KeyKind, Menu, MenuItem, MouseKind, OptionKey, Policy, View, Window, modifiers};
+use desktop::window::{App, Event, Handler, Key, KeyKind, Menu, MenuItem, MouseKind, OptionKey, Policy, View, Waker, Window, modifiers};
 
 thread_local! {
     static APP: App = App::new(Policy::Prohibited).unwrap();
@@ -36,6 +36,7 @@ const CASES: &[(&str, fn())] = &[
     ("a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last", a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last),
     ("what_a_window_says_of_its_menus_holds_in_new_ones", what_a_window_says_of_its_menus_holds_in_new_ones),
     ("a_wake_for_a_window_that_went_does_nothing", a_wake_for_a_window_that_went_does_nothing),
+    ("a_window_that_closes_hands_its_wakes_on", a_window_that_closes_hands_its_wakes_on),
     ("a_window_closes_in_the_middle_of_its_own_event", a_window_closes_in_the_middle_of_its_own_event),
     ("a_window_opened_after_one_closed_starts_clean", a_window_opened_after_one_closed_starts_clean),
     ("each_window_shows_its_own_tip", each_window_shows_its_own_tip),
@@ -252,6 +253,35 @@ fn a_wake_for_a_window_that_went_does_nothing() {
     assert_eq!((heard.of("one"), heard.of("next")), (vec![], vec![]));
     next.view().waker().wake();
     assert_eq!(heard.once("next", "wake"), ["wake"]);
+}
+
+fn a_window_that_closes_hands_its_wakes_on() {
+    let heard = Heard::default();
+    let (one, two, other) = (open("one", &heard), open("two", &heard), open("other", &heard));
+    let waker = one.view().waker();
+    one.view().hand_wakes(two.view());
+    // While it is open they are its own.
+    waker.wake();
+    assert_eq!(heard.once("one", "wake"), ["wake"]);
+    assert_eq!(heard.of("two"), [""; 0]);
+    // Also one that was on its way as it closed, and each that comes after.
+    waker.wake();
+    drop(one);
+    assert_eq!(heard.once("two", "wake"), ["wake"]);
+    waker.wake_after(Duration::from_millis(1));
+    assert_eq!(heard.once("two", "wake"), ["wake"]);
+    let elsewhere = waker.clone();
+    std::thread::spawn(move || elsewhere.wake()).join().unwrap();
+    assert_eq!(heard.once("two", "wake"), ["wake"]);
+    // The one that got them closes too: they go on to the next.
+    two.view().hand_wakes(other.view());
+    drop(two);
+    waker.wake();
+    assert_eq!(heard.once("other", "wake"), ["wake"]);
+    // What wakes no window wakes none of these.
+    Waker::default().wake();
+    system::turn(Duration::from_millis(50));
+    assert_eq!(heard.of("other"), [""; 0]);
 }
 
 fn a_window_closes_in_the_middle_of_its_own_event() {
