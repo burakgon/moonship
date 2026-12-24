@@ -302,6 +302,8 @@ pub struct PullPage {
     /// shows.
     asked: u64,
     shown: u64,
+    /// It was read since `news` was last asked for.
+    fresh: bool,
     method: Option<Method>,
     says: Option<(String, bool)>,
     /// When the next look was asked to wake the window.
@@ -596,6 +598,7 @@ impl PullPage {
             armed: None,
             asked: 0,
             shown: 0,
+            fresh: false,
             method: None,
             says: None,
             alarm: None,
@@ -1066,7 +1069,14 @@ impl PullPage {
             self.focus = thread.and_then(|id| page.threads.iter().position(|thread| thread.id == *id)).map(Spot::Field);
         }
         self.page = Some(page);
-        self.unread = None;
+        (self.unread, self.fresh) = (None, true);
+    }
+
+    /// Its number and how it stands, once each time it was read: the list and
+    /// Changes tell of it too, and look at it seldom.
+    pub fn news(&mut self) -> Option<super::pull_marks::Mark> {
+        let page = self.page.as_ref().filter(|_| std::mem::take(&mut self.fresh))?;
+        Some(super::pull_marks::Mark { number: page.number, state: page.state.to_owned(), checks: page.checks_state().to_owned(), ..Default::default() })
     }
 
     /// It takes long enough for an arc to turn.

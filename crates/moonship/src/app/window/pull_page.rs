@@ -158,6 +158,11 @@ impl Viewer {
         for page in &mut self.pull_pages {
             page.hear(view);
         }
+        self.tend_page_in_front(view);
+        self.tell_what_pages_read();
+    }
+
+    fn tend_page_in_front(&mut self, view: View) {
         let Some(page) = &mut self.pull_page else { return };
         if page.connection.retired() && !page.connection.same(&self.connection) {
             self.close_pull_page(view);
@@ -178,6 +183,19 @@ impl Viewer {
             }
         }
         self.tell_page_its_agent();
+    }
+
+    /// What the pages read of their pull requests is said in Changes and in
+    /// the list as well, as that one is merged now.
+    fn tell_what_pages_read(&mut self) {
+        for page in self.pull_page.iter_mut().chain(&mut self.pull_pages) {
+            let Some(mark) = page.news() else { continue };
+            self.shipping.saw_pull(&page.connection, &page.id, &mark);
+            let listed = self.bar.as_ref().filter(|_| page.connection.same(&self.connection)).and_then(|bar| bar.pulls.get(&page.id));
+            if listed.is_some_and(|listed| listed.number == mark.number && (&listed.state, &listed.checks) != (&mark.state, &mark.checks)) {
+                self.pull_marks.again();
+            }
+        }
     }
 
     /// Gives the words to the workspace's agent for the person to read and

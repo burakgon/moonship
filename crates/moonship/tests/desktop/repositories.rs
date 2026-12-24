@@ -244,6 +244,7 @@ esac
 input=$(cat)
 case "$input" in *'"name":"server"'*) of=server ;; *) of=web ;; esac
 case "$input" in
+    *mergePullRequest*) cp "$HOME/$of.merged" "$HOME/$of.page"; echo '{"data":{}}' ;;
     *viewerDefaultMergeMethod*) cat "$HOME/$of.page" ;;
     *) cat "$HOME/$of.reply" ;;
 esac
@@ -1922,6 +1923,28 @@ fn the_pull_request_of_the_one_repository_in_a_folder_has_one_page_and_work_goes
     app.click("pulls start-go");
     until(|| app.row("local.Review:_Sign_in_once").is_some_and(|row| row.front));
     assert_eq!(made_from(&host, &web), git_in(&web, &host.0, &["rev-parse", "topic"]));
+}
+
+/// A pull request that is merged on its page is merged in its row at once,
+/// also while another repository is the chosen one.
+#[test]
+fn a_pull_request_merged_on_its_page_is_merged_in_changes() {
+    let mut both = Both::with(|host, web, server| {
+        at_github(host, web, server);
+        let open = std::fs::read_to_string(host.0.join("web.page")).unwrap();
+        std::fs::write(host.0.join("web.merged"), open.replace(r#""state":"OPEN""#, r#""state":"MERGED""#)).unwrap();
+    });
+    both.says("repository 0 web, chosen, #12 Checks passed");
+    both.app.click("ship pull");
+    see(&mut both.app, "\npr merge ");
+    both.app.click("ship-repository 1");
+    both.is_chosen("server");
+    both.app.click("pr merge");
+    see(&mut both.app, "\npr cancel ");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    both.app.click("pr merge");
+    both.says("repository 0 web, #12 Merged");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("pr-mark ") && line.contains(" #12 merged ")));
 }
 
 /// The window that has a workspace has the pull requests of all of its

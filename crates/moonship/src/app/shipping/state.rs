@@ -314,25 +314,42 @@ pub struct Pull {
     pub checks: Checks,
 }
 
+impl Standing {
+    fn named(word: &str) -> Self {
+        match word {
+            "draft" => Self::Draft,
+            "merged" => Self::Merged,
+            "closed" => Self::Closed,
+            _ => Self::Open,
+        }
+    }
+}
+
+impl Checks {
+    fn named(word: &str) -> Self {
+        match word {
+            "passing" => Self::Passing,
+            "failing" => Self::Failing,
+            "running" => Self::Running,
+            _ => Self::None,
+        }
+    }
+}
+
 impl Pull {
     pub fn read(body: &str, value: &Value) -> Option<Self> {
         Some(Self {
             number: number(body, value.get("number")?)?,
             title: text(value, "title")?,
             url: text(value, "url").filter(|url| url.starts_with("https://"))?,
-            state: match text(value, "state")?.as_str() {
-                "draft" => Standing::Draft,
-                "merged" => Standing::Merged,
-                "closed" => Standing::Closed,
-                _ => Standing::Open,
-            },
-            checks: match text(value, "checks")?.as_str() {
-                "passing" => Checks::Passing,
-                "failing" => Checks::Failing,
-                "running" => Checks::Running,
-                _ => Checks::None,
-            },
+            state: Standing::named(&text(value, "state")?),
+            checks: Checks::named(&text(value, "checks")?),
         })
+    }
+
+    /// How it and its checks stand by now, in its computer's words.
+    pub fn stands(&mut self, state: &str, checks: &str) {
+        (self.state, self.checks) = (Standing::named(state), Checks::named(checks));
     }
 }
 

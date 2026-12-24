@@ -545,6 +545,21 @@ impl Work {
         self.settle();
     }
 
+    /// Its page read how its pull request stands, later than GitHub was asked
+    /// here. Merged or closed since, it is for GitHub to say what comes next.
+    fn saw_pull(&mut self, mark: &super::pull_marks::Mark) {
+        let known = self.seen.as_mut().and_then(|seen| seen.state.pull.as_mut());
+        let Some(pull) = known.filter(|pull| u64::from(pull.number) == mark.number) else { return };
+        let before = pull.clone();
+        pull.stands(&mark.state, &mark.checks);
+        if pull.state != before.state {
+            self.clock.again(Look::There);
+        }
+        if *pull != before {
+            self.settle();
+        }
+    }
+
     /// Puts the two answers together.
     fn settle(&mut self) {
         let Some(here) = &self.here else { return };

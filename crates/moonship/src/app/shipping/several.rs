@@ -915,6 +915,16 @@ impl Shipping {
         behind
     }
 
+    /// What the page of a pull request read of it: Changes says the same from
+    /// then on, wherever it names that.
+    pub fn saw_pull(&mut self, connection: &Connection, id: &str, mark: &PullMark) {
+        let rows = self.several.iter_mut().filter(|several| several.connection.same(connection));
+        for pull in rows.filter_map(|several| several.one_mut(id)?.brief.as_mut()?.pull.as_mut()).filter(|pull| pull.number == mark.number) {
+            (pull.state, pull.checks) = (mark.state.clone(), mark.checks.clone());
+        }
+        self.works.iter_mut().filter(|work| work.id == id && work.connection.same(connection)).for_each(|work| work.saw_pull(mark));
+    }
+
     /// What is not committed in each repository of the row in front, as the
     /// diff page has it: those with changes first, as they stand in the
     /// panel. Nothing where there is one alone.
