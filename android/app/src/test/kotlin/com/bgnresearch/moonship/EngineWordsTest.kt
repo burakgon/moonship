@@ -254,6 +254,28 @@ class EngineWordsTest {
         }
     }
 
+    /** What the computer says of the setups and the pull requests of a workspace of several repositories. */
+    @Test fun whatIsSaidOfSeveralRepositoriesIsSaidInTurkish() {
+        for ((english, turkish) in listOf(
+            "Setting up server: uv sync" to "server kuruluyor: uv sync",
+            "Setting up: pnpm install: twice" to "Kuruluyor: pnpm install: twice",
+            "Setting up server" to "server kuruluyor",
+            "Set up acme/server" to "acme/server kuruldu",
+            "Setup of server failed" to "server kurulumu başarısız oldu",
+            "Setup of server ended with 4." to "server kurulumu 4 koduyla bitti.",
+            "Setup of server was stopped." to "server kurulumu durduruldu.",
+            "Setup of server may have run." to "server kurulumu çalışmış olabilir.",
+            "Moonship could not run the setup of server: No such file" to "Moonship server kurulumunu çalıştıramadı: No such file",
+            "Go On" to "Devam Et",
+            "web and server are still open." to "web ve server hâlâ açık.",
+            "server is still open." to "server hâlâ açık.",
+            "4 other repositories are still open." to "4 depo daha açık.",
+        )) assertEquals(turkish, words.sentences(english))
+        // The title of a setup's step names it, whatever its verb would say.
+        assertEquals("server kuruluyor", words.step("Setting up server", "run", "doing"))
+        assertEquals("server kuruldu", words.step("Set up server", "run", "failed"))
+    }
+
     /** The two kinds of notification of 0.31 as the Core words them (`usage/alerts.rs`): the limit's name a renewed one
      * carries and the time a banked reset ends in come out whole in Turkish; a name no row knows stays as the Core wrote it. */
     @Test fun aRenewedLimitAndABankedResetAreSaidWhole() {

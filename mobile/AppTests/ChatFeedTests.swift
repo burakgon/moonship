@@ -95,6 +95,27 @@ import Testing
         #expect(steps(.messages).isEmpty && steps(.messages, ["r"]) == ["steps-r"])
     }
 
+    /// A new workspace of several repositories has a setup of each, before
+    /// the first turn: every one stands by itself, as the only one does.
+    @Test func eachRepositorysSetupIsALineOfItsOwn() {
+        func setup(_ id: String, _ state: String) -> ChatItem {
+            item(["id": id, "kind": "step", "at": 1, "verb": "run", "title": "Set up web", "what": "make", "state": state])
+        }
+        func rows(_ states: [String], _ shows: ChatShows) -> [String] {
+            let setups = zip(["setup", "setup-2", "setup-3"], states).map(setup)
+            return ChatFeed.rows(setups + finished, state: nil, opened: [], shows: shows).compactMap { row in
+                guard case .steps(let id, let folded, let shown, _) = row else { return nil }
+                return folded.isEmpty && shown.map(\.id) == [id] ? id : "folded"
+            }
+        }
+        for shows in [ChatShows.hide, .everything] {
+            #expect(rows(["done"], shows).prefix(1) == ["setup"])
+            #expect(rows(["done", "done", "done"], shows).prefix(3) == ["setup", "setup-2", "setup-3"])
+            #expect(rows(["done", "failed"], shows).prefix(2) == ["setup", "setup-2"])
+        }
+        #expect(rows(["done"], .messages) == rows(["done", "done"], .messages))
+    }
+
     @Test func aTurnCutByAPageWaitsForItsHead() {
         // The page began inside t0: its steps and words, without its head.
         let cut =

@@ -206,6 +206,32 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         #expect(!read.matches(nil, of: repo.id) && !read.matches(greeting, terminal: 0, folder: repo.folder))
     }
 
+    /// What the computer says of several repositories, by the table the
+    /// phone carries, which is Android's word for word.
+    @Test func whatTheComputerSaysOfSeveralIsSaidInTurkish() throws {
+        var file = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { file.deleteLastPathComponent() }
+        file.append(path: "App/tr.lproj/Engine.strings")
+        let words = ChatWords(try #require(NSDictionary(contentsOf: file) as? [String: String]))
+        for (english, turkish) in [
+            ("Setting up server: uv sync", "server kuruluyor: uv sync"),
+            ("Setting up: pnpm install: twice", "Kuruluyor: pnpm install: twice"),
+            ("Setting up server", "server kuruluyor"),
+            ("Set up acme/server", "acme/server kuruldu"),
+            ("Setup of server failed", "server kurulumu başarısız oldu"),
+            ("Setup of server ended with 4.", "server kurulumu 4 koduyla bitti."),
+            ("Setup of server was stopped.", "server kurulumu durduruldu."),
+            ("Setup of server may have run.", "server kurulumu çalışmış olabilir."),
+            ("Moonship could not run the setup of server: No such file", "Moonship server kurulumunu çalıştıramadı: No such file"),
+            ("Go On", "Devam Et"),
+            ("web and server are still open.", "web ve server hâlâ açık."),
+            ("server is still open.", "server hâlâ açık."),
+            ("4 other repositories are still open.", "4 depo daha açık."),
+        ] {
+            #expect(words.sentences(english) == turkish)
+        }
+    }
+
     @Test func aRepositoryThatCannotBeReadSaysWhy() throws {
         let call = try GitReview(list("beside").workspaces[0].id, greeting: Greeting(hello))
         func refusal(_ words: String) -> Data {

@@ -752,6 +752,12 @@ final class ChatFeed {
                 // never folded with what the agent did.
                 flushSteps(open: false)
                 rows.append(.steps(id: item.id, folded: [], shown: lines(item)))
+            case "step" where item.turn == nil && (item.id == "setup" || item.id.hasPrefix("setup-")):
+                // The setup of each repository of the workspace stands as the
+                // only one does: folded together they would not say which.
+                flushSteps(open: false)
+                steps = [item]
+                flushSteps(open: false)
             case "step":
                 if !(item.state == "doing" && asking.contains(item.id)) { steps.append(item) }
             case "plan": break
