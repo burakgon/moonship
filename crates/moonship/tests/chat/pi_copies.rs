@@ -151,7 +151,8 @@ fn a_copy_of_a_pi_gone_back_in_is_of_the_way_the_chat_shows() {
         assert_eq!(copied(&ms, n), said(way));
         n += 1;
     };
-    assert!(back(&mut client, &message(&first, "two")).1.contains(r#""ok":true"#));
+    let gone = back(&mut client, &message(&first, "two")).1;
+    assert!(gone.contains(r#""ok":true"#), "{gone}");
     forked(&mut client, &["one"]);
     turned(&ms, &id, &mut client, "other");
     forked(&mut client, &["one", "other"]);
