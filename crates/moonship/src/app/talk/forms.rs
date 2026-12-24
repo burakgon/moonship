@@ -5,13 +5,23 @@
 //! start, until they choose its console.
 
 use crate::app::{connection::Connection, kept, sidebar::Bar};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// No more are remembered of a computer: the one chosen first goes.
 const MOST: usize = 200;
 
+/// By computer, and how often a window of the program had chosen when this
+/// one took that in last.
 #[derive(Default)]
-pub struct Forms(HashMap<String, Held>);
+pub struct Forms(HashMap<String, Held>, u64);
+
+thread_local! {
+    /// How often the windows of the program chose, and what is chosen of each
+    /// computer since the last did: what one chose holds in the others too,
+    /// and none writes over it.
+    static CHOSEN: RefCell<(u64, HashMap<String, Vec<String>>)> = RefCell::default();
+}
 
 /// Before the name of a Helper whose console was chosen. No session of an
 /// agent begins so.
@@ -71,6 +81,10 @@ impl Held {
 
     fn keep(&mut self, computer: &str) {
         self.keep_at(file(computer).as_deref());
+        CHOSEN.with_borrow_mut(|(times, chosen)| {
+            *times += 1;
+            chosen.insert(computer.to_owned(), self.chats.clone());
+        });
     }
 
     fn keep_at(&mut self, path: Option<&std::path::Path>) {
@@ -110,9 +124,24 @@ fn file(computer: &str) -> Option<std::path::PathBuf> {
 }
 
 impl Forms {
+    /// Takes in what the other windows chose since.
+    fn catch_up(&mut self) {
+        CHOSEN.with_borrow(|(times, chosen)| {
+            if std::mem::replace(&mut self.1, *times) == *times {
+                return;
+            }
+            for (computer, held) in &mut self.0 {
+                if let Some(chats) = chosen.get(computer) {
+                    held.chats.clone_from(chats);
+                }
+            }
+        });
+    }
+
     /// Takes what the computer in front tells of its conversations, and
     /// `between`, those it tells nothing of for a moment, as they were.
     pub fn sync(&mut self, route: &Connection, bar: &Bar, between: Vec<(u32, String)>) {
+        self.catch_up();
         let name = route.name();
         if !self.0.contains_key(name) {
             self.0.insert(name.to_owned(), Held::of(name));
@@ -143,9 +172,15 @@ impl Forms {
 
     /// A person chose how the conversation in Terminal `id` shows.
     pub fn choose(&mut self, route: &Connection, bar: &Bar, id: u32, chat: bool) {
-        let (name, Some(session)) = (route.name(), bar.talk_of(id)) else { return };
+        if let Some(session) = bar.talk_of(id) {
+            self.chosen(route.name(), session, chat, bar.helper_chat(id));
+        }
+    }
+
+    fn chosen(&mut self, name: &str, session: &str, chat: bool, helper: bool) {
+        self.catch_up();
         let held = self.0.entry(name.to_owned()).or_insert_with(|| Held::of(name));
-        held.choose(session, chat, bar.helper_chat(id));
+        held.choose(session, chat, helper);
         held.keep(name);
     }
 }
@@ -190,6 +225,31 @@ mod tests {
         // Over, it is no conversation any more.
         forms.sync(&route, &bar, vec![]);
         assert_eq!(forms.shows(&route, &bar, 3), None);
+    }
+
+    /// Each window knows which conversations show as chats. What is chosen
+    /// in one holds in the others, and none writes over what another keeps.
+    #[test]
+    fn what_is_chosen_in_one_window_holds_in_every_other() {
+        let folder = std::env::temp_dir().join(format!("ms-forms-windows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        kept::TESTS.with(|own| own.replace(Some(folder.clone())));
+        let (route, bar) = (Connection::default(), Bar::new(crate::app::sidebar::Shared::default()));
+        let (name, going) = (route.name(), || vec![(3, "a".to_owned()), (4, "b".to_owned())]);
+        let [mut one, mut two] = [Forms::default(), Forms::default()];
+        one.sync(&route, &bar, going());
+        two.sync(&route, &bar, going());
+        one.chosen(name, "a", true, false);
+        two.chosen(name, "b", true, false);
+        let kept = || std::fs::read_to_string(file(name).unwrap()).unwrap_or_default();
+        assert_eq!(kept(), "a\nb");
+        one.sync(&route, &bar, going());
+        assert_eq!([3, 4].map(|id| (one.chat(&route, &bar, id), two.chat(&route, &bar, id))), [(true, true); 2]);
+        one.chosen(name, "a", false, false);
+        two.sync(&route, &bar, going());
+        assert_eq!((kept().as_str(), two.chat(&route, &bar, 3)), ("b", false));
+        kept::TESTS.with(|own| own.replace(None));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
