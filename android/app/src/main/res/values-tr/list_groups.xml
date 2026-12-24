@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_called">%1$s grubu</string>
+    <string name="group_fold">Grubu Katla</string>
+    <string name="group_show">Grubu Aç</string>
+    <string name="group_move">Gruba Taşı</string>
+    <string name="group_move_to">Şu Gruba Taşı: %1$s</string>
+    <string name="group_leave">Grubundan Çıkar</string>
+    <string name="group_no">Grup Yok</string>
+    <string name="group_new_ask">Yeni Grup…</string>
+    <string name="group_new">Yeni Grup</string>
+    <string name="group_pinned">Sabitlenen, bütün grupların üstünde durur: önce sabitlemeyi kaldırın</string>
+    <string name="group_rename_ask">Yeniden Adlandır…</string>
+    <string name="group_rename">Grubu Yeniden Adlandır</string>
+    <string name="group_colour">Renk</string>
+    <string name="group_colour_to">Renk: %1$s</string>
+    <string name="group_blue">Mavi</string>
+    <string name="group_orange">Turuncu</string>
+    <string name="group_purple">Mor</string>
+    <string name="group_teal">Camgöbeği</string>
+    <string name="group_red">Kırmızı</string>
+    <string name="group_green">Yeşil</string>
+    <string name="group_pink">Pembe</string>
+    <string name="group_yellow">Sarı</string>
+    <string name="group_plain">Yok</string>
+    <string name="group_apart">Grubu Dağıt</string>
+    <string name="list_up">Yukarı Taşı</string>
+    <string name="list_down">Aşağı Taşı</string>
+    <string name="list_older">Projelerini düzenlemek için %1$s üzerindeki Moonship’i güncelleyin.</string>
+    <string name="list_unmoved">%1$s bağlı değil. Hiçbir şey taşınmadı.</string>
+    <string name="list_unanswered">%1$s yanıt vermedi. Yapılıp yapılmadığı listede görünür.</string>
+</resources>

@@ -9,10 +9,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import com.bgnresearch.moonship.bridge.Endpoint
+import kotlinx.coroutines.launch
 import org.junit.Test
 
-/** The home list in its states: at work, put away, filtered, searched, asked of, away and empty. [work], [two], [away] and [lying] are run with `scene=yes`, [put] with
- * `sample`, [empty] with `empty`, [shells] with any. */
+/** The home list in its states: at work, put away, filtered, searched, asked of, arranged, away and empty. [work], [arranged], [two], [away] and [lying] are run with
+ * `scene=yes`, [put] with `sample`, [empty] with `empty`, [shells] with any. */
 internal class TourList : Tour() {
     private fun scene() {
         begin(workspaces = 5)
@@ -198,6 +199,72 @@ internal class TourList : Tour() {
             shot("put-archived", 700)
             tap("list-filter")
             tap("filter-all")
+        }
+    }
+
+    /** As a person arranged it: its groups open and folded, what stands above them and what was archived, and the menus and the question that make them. */
+    @Test fun arranged() {
+        scene()
+        val (orbit, atlas, ledger, notes) = ui.runOnUiThread<List<String>> { listOf("orbit", "atlas", "ledger", "notes").map { name -> host.projects.listing.projects.keys.first { it.endsWith("/$name") } } }
+        fun change(vararg words: String) {
+            var over = false
+            main { host.scope.launch { host.projects.arrange { words.toList() }; over = true } }
+            waitFor(words.joinToString(" "), 20_000) { over }
+        }
+        fun group(name: String) = ui.runOnUiThread<String> { host.projects.listing.groups.first { it.name == name }.id }
+        change("groups", "new", "Work", orbit)
+        change("groups", "put", atlas, group("Work"))
+        change("groups", "color", group("Work"), "blue")
+        change("groups", "new", "Home", notes)
+        change("groups", "color", group("Home"), "yellow")
+        part("groups") {
+            top()
+            shot("arranged", 900)
+            see("group-Home")
+            shot("arranged-end", 400)
+            see("group-Work")
+            tap("group-Work")
+            shot("arranged-folded", 900)
+            hold("group-Work")
+            shot("arranged-menu-group", 500)
+            tap("group-colour")
+            shot("arranged-menu-colours", 500)
+            back()
+        }
+        part("project") {
+            val row = "workspace-" + workspace("ledger")
+            see(row)
+            hold(row)
+            shot("arranged-menu-project", 500)
+            scroll("row-group")
+            tap("row-group")
+            shot("arranged-menu-places", 500)
+            scroll("to-new-group")
+            tap("to-new-group")
+            ui.waitUntil(8_000) { exists("group-name-field") }
+            shot("arranged-name", 900)
+            node("group-name-field").performTextInput("work")
+            shot("arranged-name-taken", 700)
+            leave("group-name-field")
+        }
+        part("above") {
+            main { host.board.pinProject(ledger, true) }
+            waitFor("ledger on top") { host.projects.listing.workspaces.any { it.root == ledger && it.pinned } }
+            main { host.board.archiveProject(notes) }
+            waitFor("notes put away") { host.projects.listing.workspaces.any { it.root == notes && it.archived } }
+            // What is said of it lies over the end of the list, and what is said next waits for it.
+            waitFor("the word of it") { fleet.notices.shown != null }
+            main { while (fleet.notices.shown != null) fleet.notices.turn() }
+            top()
+            shot("arranged-above", 900)
+            see("away-archived")
+            tap("away-archived")
+            see("workspace-" + workspace("notes"))
+            shot("arranged-archived", 700)
+        }
+        part("older") {
+            main { Arranger(fleet, host).older() }
+            shot("arranged-older", 700)
         }
     }
 

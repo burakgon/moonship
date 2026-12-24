@@ -138,6 +138,10 @@ internal fun ListQuestions(fleet: Fleet) {
         val over = { if (ListFoot.closing === ask) ListFoot.closing = null }
         if (stands(fleet, ask, over)) TerminalClosePrompt(fleet, ask.intent, over)
     }
+    ListFoot.naming?.let { ask ->
+        val over = { if (ListFoot.naming === ask) ListFoot.naming = null }
+        if (stands(fleet, ask, over)) NameOfGroup(fleet, ask, over)
+    }
     val ask = ListFoot.renaming ?: return
     val done = { if (ListFoot.renaming === ask) ListFoot.renaming = null }
     if (!stands(fleet, ask, done)) return
@@ -152,7 +156,7 @@ internal fun ListQuestions(fleet: Fleet) {
 /** Whether the person is still where [ask] was asked, and its computer still among theirs. Where not, it is [over]. */
 @Composable
 private fun stands(fleet: Fleet, ask: RowQuestion, over: () -> Unit): Boolean {
-    val here = fleet.spot == ask.spot && ask.host in fleet.saved
+    val here = fleet.spot == ask.spot && ask.host in fleet.saved && (ask as? NamingGroup)?.gone != true
     LaunchedEffect(ask, here) { if (!here) over() }
     return here
 }

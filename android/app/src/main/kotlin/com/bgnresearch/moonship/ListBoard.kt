@@ -35,6 +35,8 @@ internal class ListBoard(private val host: Computer) {
     private var pullsRead = -1L
     /** The project feet opened here: "done/ROOT", "snoozed/ROOT". */
     val open = mutableStateMapOf<String, Boolean>()
+    /** What was written for the name of a group and did not become it, for the next time that is asked: by its id, or the folder of the project it was to be for. */
+    val names = HashMap<String, String>()
     /** This computer's rows were once in the list with all that was to be known of them. From then on they stay there. */
     var whole by mutableStateOf(false)
 
@@ -136,6 +138,10 @@ internal object ListFoot {
     var renaming by mutableStateOf<Renaming?>(null)
     /** A tab whose row was asked to close it. */
     var closing by mutableStateOf<RowClosing?>(null)
+    /** A group whose name is asked for. */
+    var naming by mutableStateOf<NamingGroup?>(null)
+    /** Nothing is asked. */
+    val free get() = snoozing == null && renaming == null && closing == null && naming == null
 
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true) {
         if (words.isNotEmpty()) note = Note(words, undo, failed, ofList)
@@ -150,6 +156,18 @@ internal class Snoozing(spot: Fleet.Spot, host: Computer, val row: ListRow) : Ro
 
 /** A workspace or a tab that is given another name. */
 internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null) : RowQuestion(spot, host)
+
+/** The name of a [group], or of a new one for the project in the folder [root]. A name that was [refused] stands in the field, with [why]. */
+internal class NamingGroup(spot: Fleet.Spot, host: Computer, val group: String?, val root: String = "", val refused: String? = null, val why: String? = null) :
+    RowQuestion(spot, host) {
+    private val key = group ?: root
+    /** What was written for it before and did not become its name, now or as it was asked last. */
+    val written: String? = refused ?: host.board.names.remove(key)
+    fun keep(name: String) { host.board.names[key] = name }
+    /** What it is asked for is not in the list any more. A computer that is reached anew first tells what it has. */
+    val gone get() = host.projects.known && host.projects.listing.let { if (group != null) it.groups.none { one -> one.id == group } else root !in it.projects }
+    fun again(refused: String, why: String) = NamingGroup(spot, host, group, root, refused, why)
+}
 
 /** A tab that is to be closed. */
 internal class RowClosing(spot: Fleet.Spot, host: Computer, val intent: CloseIntent) : RowQuestion(spot, host)
@@ -204,11 +222,14 @@ internal fun List<Row>.marked(marks: ListMarks?, now: Long): List<Row> = onEach 
  * names and nothing that was put away: what needs the person (it asks, it failed; a question that sleeps too), what works, what was
  * looked at since [startOfDay], or the archived ones. A project has no heading then without a row that is shown. [hideDone] leaves the
  * Done line out, [hideEmpty] workspaces without agents. A project that was archived itself is one of those that wait under one line at the
- * end of the list. */
+ * end of the list. The heading of a group stands over the first of its projects of which something is shown; folded it keeps in sight what
+ * needs the person, each row under its project. */
 internal fun putAway(
     rows: List<Row>, marks: ListMarks?, now: Long, filter: String = "all", hideDone: Boolean = false, hideEmpty: Boolean = false,
     open: (String) -> Boolean = { false }, startOfDay: Long = 0,
 ): List<Row> {
+    // It needs the person now: it asks, it failed, or nothing goes on without them after its plan's stop.
+    fun needs(row: Row) = row.signal == Signal.Waiting || row.signal == Signal.Failed || row.signal == Signal.PlanNeedsYou
     fun shows(row: Row): Boolean = when {
         hideEmpty && row.entry?.let { !it.own && it.agents.isEmpty() } == true -> false
         filter == "archived" -> row.put == ListMark.Put.Archived
@@ -216,21 +237,25 @@ internal fun putAway(
         // One on its way is what the person asked for a moment ago.
         filter == "all" || row is StartRow -> true
         row.put != null && !(filter == "needs" && row.put == ListMark.Put.Snoozed && row.signal == Signal.Waiting) -> false
-        // A conversation its plan stopped needs the person only where nothing goes on without them.
-        filter == "needs" -> row.signal == Signal.Waiting || row.signal == Signal.Failed || row.signal == Signal.PlanNeedsYou
+        filter == "needs" -> needs(row)
         filter == "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
         filter == "today" -> row.listRow()?.let { (marks?.touched?.get(it) ?: 0) >= startOfDay } == true
         else -> true
     }
     val out = ArrayList<Row>(rows.size)
+    val headed = HashSet<GroupRow>()
     val gone = ArrayList<Row>()
+    val groups = HashMap<String, GroupRow>()
     var at = 0
     while (at < rows.size) {
-        val heading = rows[at] as? ProjectRow
-        if (heading == null) { out += rows[at++]; continue }
-        var end = at + 1
-        while (end < rows.size && rows[end] !is ProjectRow) end++
-        val under = (if (heading.sum != null) heading.under else rows.subList(at + 1, end)).marked(marks, now)
+        val heading = rows[at++]
+        // That of a group waits for the first of its projects that is shown.
+        if (heading is GroupRow) groups[heading.group.id] = heading
+        else if (heading !is ProjectRow) out += heading
+        if (heading !is ProjectRow) continue
+        var end = at
+        while (end < rows.size && rows[end] !is ProjectRow && rows[end] !is GroupRow) end++
+        val under = (if (heading.sum != null) heading.under else rows.subList(at, end)).marked(marks, now)
         at = end
         if (heading.archived && filter != "archived") {
             if (filter != "all") continue
@@ -238,14 +263,16 @@ internal fun putAway(
             if (heading.sum == null) gone += under
             continue
         }
-        val shown = if (heading.archived) under.toHashSet() else under.filterTo(HashSet(), ::shows)
-        if (filter != "all") {
-            // What a row stands under comes with it: the agent a Helper hangs from, the name of a task. That name alone says nothing.
-            for (row in under) if (row is HelperRow && row in shown) under.firstOrNull { it is AgentRow && it.agent.terminal == row.helper.under }?.let(shown::add)
-            for (row in under) if (row is TaskRow) {
-                if (under.any { it !== row && it.entry === row.entry && it in shown }) shown += row else if (row.entry.spreads) shown -= row
-            }
-            if (shown.isEmpty() && !heading.archived) continue
+        val shown = if (heading.archived) under.toHashSet() else if (filter == "all") under.filterTo(HashSet(), ::shows) else kept(under, ::shows)
+        if (filter != "all" && shown.isEmpty() && !heading.archived) continue
+        val group = heading.entry.stand.under?.let { groups[it.id] }
+        if (group != null && headed.add(group)) out += group
+        if (group?.sum != null) {
+            val asks = kept(under) { it in shown && (it.put == null || filter != "all") && if (it is StartRow) it.start.failure != null else needs(it) }
+            val sight = (if (asks.isEmpty()) emptyList() else listOf(heading)) + if (heading.sum == null) under.filter { it in asks } else emptyList()
+            group.sight += sight
+            out += sight
+            continue
         }
         out += heading
         if (heading.sum != null) continue
@@ -261,7 +288,19 @@ internal fun putAway(
             if (opened) out += away
         }
     }
+    // What is moved past another thing goes beside what is seen there.
+    if (filter == "all") arranged(out)
     if (gone.isEmpty()) return out
     out += AwayRow(ARCHIVED, ARCHIVED, gone.count { it is ProjectRow }, open(ARCHIVED))
     return if (open(ARCHIVED)) out + gone else out
+}
+
+/** Those of a project's rows that [shows] names, with what they stand under: the agent a Helper hangs from, the name of a task. That name alone says nothing. */
+private fun kept(rows: List<Row>, shows: (Row) -> Boolean): Set<Row> {
+    val kept = rows.filterTo(HashSet(), shows)
+    for (row in rows) if (row is HelperRow && row in kept) rows.firstOrNull { it is AgentRow && it.agent.terminal == row.helper.under }?.let(kept::add)
+    for (row in rows) if (row is TaskRow) {
+        if (rows.any { it !== row && it.entry === row.entry && it in kept }) kept += row else if (row.entry.spreads) kept -= row
+    }
+    return kept
 }

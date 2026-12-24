@@ -114,6 +114,7 @@ class ListCasesTest {
      * asks most under it, its age how many agents are there; its line is its branch. */
     private fun shown(rows: List<Row>) = rows.map { row ->
         val words = when (row) {
+            is GroupRow -> listOf("group", row.group.name, row.sum?.signal?.word.orEmpty(), row.sum?.agents?.toString().orEmpty(), "")
             is ProjectRow -> listOf("project", row.name, row.sum?.signal?.word.orEmpty(), row.sum?.agents?.toString().orEmpty(), row.branch)
             is TaskRow -> {
                 val entry = row.entry

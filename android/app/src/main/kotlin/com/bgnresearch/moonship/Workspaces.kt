@@ -235,7 +235,9 @@ private fun LazyListScope.part(page: ListPage, list: Listed, alone: Boolean, sti
     if (alone && !host.profile.isBridge && list.rows.isNotEmpty()) item("shells/" + host.id, "title") { SectionTitle(t(R.string.home_shells)) }
     if (!alone && list.none && !list.away && !list.waits) item("empty/" + host.id, "words") { WaysIn(page, host) }
     list.rows.forEachIndexed { at, row ->
-        item(host.id + "/" + row.key, row::class) { Box(moves()) { ListLine(page, host, row, first = at == 0, gone = list.away) } }
+        // A project stands right under the heading of its group.
+        val first = at == 0 || list.rows[at - 1] is GroupRow
+        item(host.id + "/" + row.key, row::class) { Box(moves()) { ListLine(page, host, row, first, gone = list.away) } }
     }
     if (list.talks.isEmpty()) return
     item("talks/" + host.id, "title") { SectionTitle(t(R.string.resume_found)) }
@@ -439,7 +441,7 @@ internal fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String,
     val listing = projects.listing
     val last = buildMap { for (ws in listing.workspaces) projects.destination(ws)?.let { put(ws.id, it.id) } }
     return listRows(listing.workspaces, sidebar, tabs, folded, query, selected, last, starts(fleet, listing),
-        titles = profileTitles(sidebar.profiles, listing.profiles)) { ws ->
+        titles = profileTitles(sidebar.profiles, listing.profiles), groups = listing.groups) { ws ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(query, true) } == true }
     }
 }

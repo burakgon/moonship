@@ -5,6 +5,7 @@ import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.PlanStop
+import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -156,8 +157,13 @@ internal class Stand(
     val pinned: Boolean = false,
     /** It was taken out of the list with all that is in it. */
     val archived: Boolean = false,
+    /** The group it was put in. */
+    val group: ProjectGroup? = null,
 ) {
     enum class Top { Pinned, Terminal }
+
+    /** The group whose heading it stands under. Before the others it stands by itself, and is back in its group once nothing puts it there. */
+    val under get() = if (top == null) group else null
 }
 
 /** A workspace as the list shows it. */
@@ -176,6 +182,8 @@ internal class Entry(
     val since: Long? = null,
     /** Where its project stands. */
     val stand: Stand = Stand(),
+    /** A pinned Terminal is in it. */
+    val pinned: Boolean = false,
 ) {
     val name get() = if (own) workspace.project else workspace.name
     /** Nothing is open in the project's own folder: its heading steps back. */
@@ -230,22 +238,31 @@ internal sealed interface Leads {
     data class Work(val start: Starting) : Leads
 }
 
-/** What a folded project tells in its heading: how many agents are there, and the sign of the one that asks most, [name]. The sign leads there where that one wants the
+/** What a folded project or group tells in its heading: how many agents are there, and the sign of the one that asks most, [name]. The sign leads there where that one wants the
  * person: who works, or waits for its plan, wants nobody. */
 internal class Sum(val agents: Int, val signal: Signal, val wants: Leads?, val name: String)
 
 internal sealed class Row(val key: String, val depth: Int) {
     /** Where it was put away, as the list shows it now ([putAway] says it). */
     var put: ListMark.Put? = null
+    /** What a person can move it past there; none where it stays in its place. */
+    var steps: Steps? = null
 }
 
 /** A project's heading, by its first workspace: [folds] where something is under it, [sum] while that is folded, and [under] what
- * stands there then. */
-internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?, val under: List<Row> = emptyList()) : Row(key, 0) {
+ * stands there then. [saved]: its computer keeps it; one that is only on its way has no place there yet, and the Terminals of no project never have. */
+internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?, val under: List<Row> = emptyList(),
+    val saved: Boolean = entry.workspace.id.isNotEmpty()) : Row(key, 0) {
     val name get() = entry.workspace.project
     val branch get() = if (entry.own) entry.workspace.branch else ""
     /** A press on it opens its page, and starts nothing. */
     val leads: Leads get() = Leads.Page(entry.workspace)
+}
+
+/** The heading over the projects of a group that stand under it, by their [roots]; [sum] while that is folded. */
+internal class GroupRow(key: String, val group: ProjectGroup, val roots: Set<String>, val sum: Sum?) : Row(key, 0) {
+    /** What is in sight of a folded one all the same ([putAway] says it). */
+    var sight: List<Row> = emptyList()
 }
 
 /** A workspace made for a task: one row by its name, or with several agents its name on a line of its own. */
@@ -284,13 +301,14 @@ internal fun listRows(
     hues: Map<String, Int> = hues(workspaces),
     /** The title of the profile each Terminal was started through, where the Sidebar names one (0.25). */
     titles: Map<Int, String> = emptyMap(),
+    groups: List<ProjectGroup> = emptyList(),
     holds: (WorkspaceInfo) -> Boolean = { false },
 ): List<Row> {
     val order = sidebar.ordered.withIndex().associate { (at, id) -> id to at }
     val open = workspaces.associateWith { ws -> ws.terminals.filter { it in order && it in tabs }.sortedBy { order[it] } }
     /** The first of a workspace's pinned Terminals, by its place in the Sidebar. */
     fun pin(ws: WorkspaceInfo) = ws.terminals.filter { it in sidebar.pins }.minOfOrNull { order[it] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
-    val stands = stands(workspaces, ::pin)
+    val stands = stands(workspaces, groups, ::pin)
     // A Helper stands under its opener, wherever the computer counts it.
     val inTabs = open.values.flatten().toSet()
     fun opened(id: Int) = generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.any { it in inTabs }
@@ -304,15 +322,15 @@ internal fun listRows(
         entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id], titles, stands.getValue(ws.root))
     }
     val rows = mutableListOf<Row>()
-    var at = 0
-    while (at < entries.size) {
-        val root = entries[at].workspace.root
-        var end = at
-        while (end < entries.size && entries[end].workspace.root == root) end++
-        block(entries.subList(at, end), starts.filter { it.order.source.root == root }, root in folded, query, rows) {
-            it.found(query) || holds(it)
+    val blocks = entries.groupBy { it.workspace.root }.map { (root, all) -> Block(all, starts.filter { it.order.source.root == root }) }
+    val headed = HashSet<String>()
+    for (block in blocks) {
+        // Over the first of a group's projects stands its heading. What is typed finds projects, and says no groups.
+        val group = block.stand.under?.takeIf { query.isEmpty() && headed.add(it.id) }
+        if (group != null) blocks.filter { it.stand.under?.id == group.id && !it.stand.archived }.let { all ->
+            rows += GroupRow("g/" + group.id, group, all.mapTo(HashSet()) { it.root }, if (group.id in folded) sum(all) else null)
         }
-        at = end
+        block(block, block.root in folded, query, rows) { it.found(query) || holds(it) }
     }
     // Those on their way to a project not in the list yet: under a heading of their own.
     val away = starts.filter { started -> entries.none { it.workspace.root == started.order.source.root } }
@@ -334,9 +352,13 @@ private fun inOrder(workspaces: List<WorkspaceInfo>, stands: Map<String, Stand>,
         .flatMap { (_, all) -> all.sortedWith(compareBy({ !own(it) }, pin)) }
 
 /** Where each project stands, by its folder. */
-private fun stands(workspaces: List<WorkspaceInfo>, pin: (WorkspaceInfo) -> Int): Map<String, Stand> = workspaces.groupBy { it.root }.mapValues { (_, all) ->
-    val pinned = all.any { it.pinned }
-    Stand(if (all.any { pin(it) != Int.MAX_VALUE }) Stand.Top.Terminal else if (pinned) Stand.Top.Pinned else null, pinned, all.any { it.archived })
+private fun stands(workspaces: List<WorkspaceInfo>, groups: List<ProjectGroup>, pin: (WorkspaceInfo) -> Int): Map<String, Stand> {
+    val grouped = groups.flatMap { group -> group.projects.map { it to group } }.toMap()
+    return workspaces.groupBy { it.root }.mapValues { (root, all) ->
+        val pinned = all.any { it.pinned }
+        val top = if (all.any { pin(it) != Int.MAX_VALUE }) Stand.Top.Terminal else if (pinned) Stand.Top.Pinned else null
+        Stand(top, pinned, all.any { it.archived }, grouped[root])
+    }
 }
 
 /** Whether a workspace is its project's own folder. */
@@ -373,12 +395,18 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
     }
     return Entry(ws, hue, own, agents, helpers, speaker?.id, speaker?.signal ?: Signal.None,
         speaker?.says?.takeUnless { it.isEmpty } ?: Said(abbreviate(ws.folder)),
-        speaker?.takeIf { it.followed }?.let { sidebar.since[it.id] }, stand)
+        speaker?.takeIf { it.followed }?.let { sidebar.since[it.id] }, stand, ws.terminals.any { it in sidebar.pins })
+}
+
+/** A project of the list: its workspaces, and what is on its way to it. */
+private data class Block(val entries: List<Entry>, val starts: List<Starting>) {
+    val root get() = entries.first().workspace.root
+    val stand get() = entries.first().stand
 }
 
 /** A project's heading and what stands under it. */
-private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean, query: String, rows: MutableList<Row>,
-    found: (WorkspaceInfo) -> Boolean) {
+private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<Row>, found: (WorkspaceInfo) -> Boolean) {
+    val (entries, starts) = of
     // Two names under one project that begin alike are cut where they differ.
     val all = entries.flatMap { it.agents }
     val block = entries.map { entry ->
@@ -386,7 +414,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
             val shared = all.filter { it !== agent }.maxOfOrNull { alike(agent.name, it.name) } ?: 0
             Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal, agent.made)
         }
-        Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since, entry.stand)
+        Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since, entry.stand, entry.pinned)
     }
     val first = block.first()
     val folds = block.size > 1 || starts.isNotEmpty() || block.any { !it.own || it.spreads || it.helpers.isNotEmpty() }
@@ -394,15 +422,16 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
     val under = mutableListOf<Row>()
     for (entry in block) under += rowsOf(entry)
     under += starts.map { StartRow("s/" + it.id, it, first.hue) }
+    fun heading(sum: Sum? = null) = ProjectRow("p/$root", first, folds, sum, if (sum == null) emptyList() else under, entries.any { it.workspace.id.isNotEmpty() })
     if (query.isEmpty()) {
         val away = folded && folds
-        rows += if (away) ProjectRow("p/$root", first, folds, sum(block, starts), under) else ProjectRow("p/$root", first, folds, null)
+        rows += heading(if (away) sum(listOf(of)) else null)
         if (!away) rows += under
         return
     }
-    // A project or a workspace that is found shows all under it; an agent or a Helper that is found, its heading over it.
-    if (first.workspace.project.contains(query, true) || first.own && found(first.workspace)) {
-        rows += ProjectRow("p/$root", first, folds, null)
+    // A project that is found, by its group's name too, or a workspace shows all under it; an agent or a Helper that is found, its heading over it.
+    if (first.workspace.project.contains(query, true) || first.own && found(first.workspace) || of.stand.group?.name?.contains(query, true) == true) {
+        rows += heading()
         rows += under
         return
     }
@@ -413,7 +442,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
             is HelperRow -> found(row.entry.workspace) && !row.entry.own || row.helper.name.contains(query, true) ||
                 row.helper.line.text.contains(query, true) || row.helper.made?.contains(query, true) == true
             is StartRow -> row.start.name.contains(query, true)
-            is ProjectRow, is AwayRow, is ShellRow -> false
+            is GroupRow, is ProjectRow, is AwayRow, is ShellRow -> false
         }
     }.toMutableSet()
     // What a found row stands under comes with it: the agent a Helper hangs under, the name of a task with several.
@@ -425,7 +454,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
         if (row is HelperRow && !row.entry.own) under.filterIsInstance<TaskRow>().firstOrNull { it.entry === row.entry }?.let(found::add)
     }
     if (found.isEmpty()) return
-    rows += ProjectRow("p/$root", first, folds, null)
+    rows += heading()
     rows += under.filter { it in found }
 }
 
@@ -451,8 +480,8 @@ private fun rowsOf(entry: Entry): List<Row> {
     return rows + helpers { it.under == null }
 }
 
-/** All that goes on in a project, told as one. */
-private fun sum(block: List<Entry>, starts: List<Starting>): Sum {
+/** All that goes on in these projects, told as one. */
+private fun sum(blocks: List<Block>): Sum {
     var signal = Signal.None
     var wants: Leads? = null
     var name = ""
@@ -462,13 +491,15 @@ private fun sum(block: List<Entry>, starts: List<Starting>): Sum {
         wants = leads.takeUnless { state == Signal.Working || state == Signal.Plan }
         name = of
     }
-    for (entry in block) {
-        for (agent in entry.agents) tell(agent.signal, Leads.Tab(agent.terminal), agent.name)
-        for (helper in entry.helpers) tell(helper.signal, Leads.Tab(helper.terminal), helper.name)
-        if (entry.agents.isEmpty()) tell(entry.signal, entry.speaker?.let(Leads::Tab), entry.name)
+    for (block in blocks) {
+        for (entry in block.entries) {
+            for (agent in entry.agents) tell(agent.signal, Leads.Tab(agent.terminal), agent.name)
+            for (helper in entry.helpers) tell(helper.signal, Leads.Tab(helper.terminal), helper.name)
+            if (entry.agents.isEmpty()) tell(entry.signal, entry.speaker?.let(Leads::Tab), entry.name)
+        }
+        for (start in block.starts) tell(if (start.failure != null) Signal.Failed else Signal.Working, Leads.Work(start), start.name)
     }
-    for (start in starts) tell(if (start.failure != null) Signal.Failed else Signal.Working, Leads.Work(start), start.name)
-    return Sum(block.sumOf { it.agents.size }, signal, wants, name)
+    return Sum(blocks.sumOf { block -> block.entries.sumOf { it.agents.size } }, signal, wants, name)
 }
 
 /** How much two names have in common from the start. */

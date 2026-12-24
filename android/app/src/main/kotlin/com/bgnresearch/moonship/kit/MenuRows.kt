@@ -54,19 +54,22 @@ internal class MenuGroup(val heading: String?, val beside: Boolean) {
      * keyboard begin at the one that is [first] for them, wherever it stands. */
     fun item(words: String, icon: G? = null, tag: String = "", note: String? = null, chosen: Boolean? = null, enabled: Boolean = true,
         danger: Boolean = false, mark: (@Composable () -> Unit)? = null, first: Boolean = false, onClick: () -> Unit) {
-        said += MenuRow(words, icon, tag, note, chosen, enabled, danger, mark, null, first, onClick)
+        said += MenuRow(words, icon, tag, note, chosen, enabled, danger, mark, null, first, run = onClick)
     }
 
-    /** A row that opens more rows, in its own menu and with a way back over them. */
+    /** A row that opens more rows, in its own menu and with a way back over them. TalkBack's actions of a thing have no menu in them: [flat] are the ones that stand
+     * there in its place. */
     fun more(words: String, icon: G? = null, tag: String = "", note: String? = null, enabled: Boolean = true,
-        mark: (@Composable () -> Unit)? = null, rows: MenuRows.() -> Unit) {
-        said += MenuRow(words, icon, tag, note, null, enabled, false, mark, rows, false) {}
+        mark: (@Composable () -> Unit)? = null, flat: (MenuGroup.() -> Unit)? = null, rows: MenuRows.() -> Unit) {
+        said += MenuRow(words, icon, tag, note, null, enabled, false, mark, rows, false, flat) {}
     }
 }
 
 internal class MenuRow(
     val words: String, val icon: G?, val tag: String, val note: String?, val chosen: Boolean?, val enabled: Boolean, val danger: Boolean,
-    val mark: (@Composable () -> Unit)?, val opens: (MenuRows.() -> Unit)?, val first: Boolean, val run: () -> Unit,
+    val mark: (@Composable () -> Unit)?, val opens: (MenuRows.() -> Unit)?, val first: Boolean, private val flat: (MenuGroup.() -> Unit)? = null, val run: () -> Unit,
 ) {
     val key get() = tag.ifEmpty { words }
+    /** What it is among TalkBack's actions. */
+    val actions: List<MenuRow> get() = flat?.let { MenuGroup(null, beside = false).apply(it).rows } ?: listOf(this)
 }

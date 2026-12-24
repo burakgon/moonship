@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The groups a person puts projects in, and the order of the list: the heading of a group, the menus that arrange it, and why something was not moved. -->
+    <string name="group_called">Group %1$s</string>
+    <string name="group_fold">Fold Group</string>
+    <string name="group_show">Show Group</string>
+    <string name="group_move">Move to Group</string>
+    <string name="group_move_to">Move to Group %1$s</string>
+    <string name="group_leave">Move Out of Its Group</string>
+    <string name="group_no">No Group</string>
+    <string name="group_new_ask">New Group…</string>
+    <string name="group_new">New Group</string>
+    <string name="group_pinned">What is pinned stands above every group: unpin it first</string>
+    <string name="group_rename_ask">Rename Group…</string>
+    <string name="group_rename">Rename Group</string>
+    <string name="group_colour">Colour</string>
+    <string name="group_colour_to">Colour: %1$s</string>
+    <string name="group_blue">Blue</string>
+    <string name="group_orange">Orange</string>
+    <string name="group_purple">Purple</string>
+    <string name="group_teal">Teal</string>
+    <string name="group_red">Red</string>
+    <string name="group_green">Green</string>
+    <string name="group_pink">Pink</string>
+    <string name="group_yellow">Yellow</string>
+    <string name="group_plain">None</string>
+    <string name="group_apart">Take Group Apart</string>
+    <string name="list_up">Move Up</string>
+    <string name="list_down">Move Down</string>
+    <string name="list_older">Update Moonship on %1$s to arrange its projects.</string>
+    <string name="list_unmoved">%1$s is not connected. Nothing was moved.</string>
+    <string name="list_unanswered">%1$s did not answer. The list shows whether it was done.</string>
+</resources>

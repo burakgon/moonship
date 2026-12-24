@@ -125,6 +125,7 @@ internal class ListPage(
 @Composable
 internal fun ListLine(page: ListPage, host: Computer, row: Row, first: Boolean, gone: Boolean) {
     when (row) {
+        is GroupRow -> GroupLine(page, host, row, first, gone)
         is ProjectRow -> HeadingLine(page, host, row, first, gone)
         is TaskRow -> TaskLine(page, host, row, gone)
         is AgentRow -> AgentLine(page, host, row, gone)
@@ -137,10 +138,10 @@ internal fun ListLine(page: ListPage, host: Computer, row: Row, first: Boolean, 
 
 /** What stands in a row's frame, in this list and in the Inbox: a [mark] in the column of those, then its [words]. A press, a long press with the
  * row's [menu], a [swipe] and TalkBack all find the same things to do. [asks] is the part of the menu that a swipe goes to by itself: until when it
- * is snoozed. */
+ * is snoozed. One that lies on a [plane] of its own has it as wide as the others' faces. */
 @Composable
 internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, high: Dp = ListSize.low, depth: Int = 0, lit: Boolean = false, faded: Float = 1f,
-    title: Boolean = false, state: String? = null, rule: Boolean = false, press: (() -> Unit)?, menu: (MenuRows.() -> Unit)? = null,
+    title: Boolean = false, state: String? = null, rule: Boolean = false, plane: Color? = null, gap: Dp = ListSize.gap, press: (() -> Unit)?, menu: (MenuRows.() -> Unit)? = null,
     asks: (MenuRows.() -> Unit)? = null, swipe: ((ask: () -> Unit) -> RowSwipe)? = null, end: (@Composable () -> Unit)? = null,
     mark: @Composable () -> Unit, words: @Composable () -> Unit) {
     var shown by remember { mutableStateOf(false) }
@@ -154,7 +155,8 @@ internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, hi
     val hairline = ink.hairline
     Swipeable(key, swipe?.invoke { raise(true) }, page.open) {
         Box(Modifier.padding(horizontal = ListSize.outside)) {
-            Row(Modifier.fillMaxWidth().face(lit || shown, ListSize.corner).alpha(faded), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().then(if (plane == null) Modifier else Modifier.background(plane, RoundedCornerShape(ListSize.corner)))
+                .face(lit || shown, ListSize.corner, card = plane != null).alpha(faded), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = high).testTag(tag)
                     // A Helper hangs from the mark of the agent that opened it.
                     .then(if (!rule) Modifier else Modifier.drawBehind {
@@ -171,12 +173,12 @@ internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, hi
                         if (press != null || menu != null) role = Role.Button
                         if (lit) selected = true
                         if (menu != null) customActions = MenuRows { words, values -> resources.getString(words, *values) }.apply(menu).groups.flatMap { it.rows }
-                            .filter { it.enabled }.map { row -> CustomAccessibilityAction(row.words) { if (row.opens != null) raise(true) else row.run(); true } }
+                            .flatMap { it.actions }.filter { it.enabled }.map { row -> CustomAccessibilityAction(row.words) { if (row.opens != null) raise(true) else row.run(); true } }
                     }
                     .padding(start = ListSize.inside + step * depth, end = if (end == null) ListSize.inside else 0.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(ListSize.marks), contentAlignment = Alignment.Center) { mark() }
-                    Box(Modifier.weight(1f).padding(start = ListSize.gap)) { words() }
+                    Box(Modifier.weight(1f).padding(start = gap)) { words() }
                 }
                 end?.invoke()
             }
@@ -324,14 +326,7 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
             state = if (folds) t(if (sum != null) R.string.home_folded else R.string.home_unfolded) else null,
             press = press, menu = headingRows(page, host, row, if (folds) fold else null),
             end = if (!folds) null else ({
-                if (sign != null && wants != null) {
-                    val spoken = t(R.string.home_go_to, visibleText(sign.name))
-                    Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
-                        .clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else fleet.follow(host, wants) }
-                        .testTag("sign-" + ws.project).semantics { contentDescription = spoken }, contentAlignment = Alignment.CenterEnd) {
-                        StatusGlyph(Status.of(sign.signal), size = 20.dp.grown())
-                    }
-                }
+                if (sign != null && wants != null) SignTo(page, host, sign, wants, "sign-" + ws.project)
                 Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
                     .clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else fold() }
                     .testTag("fold-" + ws.project).semantics { hideFromAccessibility() }.padding(end = 4.dp), contentAlignment = Alignment.CenterEnd) {
@@ -350,6 +345,17 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
                     }
                 })
         }
+    }
+}
+
+/** The sign of a folded heading, which leads to the one that [wants] the person. */
+@Composable
+internal fun SignTo(page: ListPage, host: Computer, sign: Sum, wants: Leads, tag: String) {
+    val spoken = t(R.string.home_go_to, visibleText(sign.name))
+    Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
+        .clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else page.fleet.follow(host, wants) }
+        .testTag(tag).semantics { contentDescription = spoken }, contentAlignment = Alignment.CenterEnd) {
+        StatusGlyph(Status.of(sign.signal), size = 20.dp.grown())
     }
 }
 
@@ -551,7 +557,7 @@ private fun restore(host: Computer, row: TaskRow, searching: Boolean): (@Composa
 internal const val AWAY = .6f
 private const val PUT = .7f
 
-private fun faded(row: Row, gone: Boolean) = if (gone) AWAY else if (row.put != null || row.archived) PUT else 1f
+internal fun faded(row: Row, gone: Boolean) = if (gone) AWAY else if (row.put != null || row.archived) PUT else 1f
 
 private fun ListPage.show(host: Computer, terminal: Int) {
     if (!host.interactive) return connect(host)
@@ -621,9 +627,10 @@ internal fun Fleet.follow(host: Computer, leads: Leads) = when (leads) {
 }
 
 /** Whether a row is of what is open beside the list: an agent's or a Helper's row stands for itself, its workspace's for any other Terminal there, a folded
- * project's for all in it (the window's `in_front`). While new work is written it is what that is for. */
-private fun lit(page: ListPage, host: Computer, row: Row): Boolean {
+ * project's for all in it (the window's `in_front`), a folded group's for what has no row in sight. While new work is written it is what that is for. */
+internal fun lit(page: ListPage, host: Computer, row: Row): Boolean {
     if (!page.beside) return false
+    if (row is GroupRow) return row.sum != null && page.fleet.project(host) in row.roots && row.sight.none { lit(page, host, it) }
     page.fleet.newWork?.let { return it.lights(host, row) }
     if (page.fleet.selected !== host) return false
     val focus = host.selected ?: return false
@@ -635,8 +642,15 @@ private fun lit(page: ListPage, host: Computer, row: Row): Boolean {
         is AgentRow -> row.agent.terminal == focus
         is ProjectRow -> if (row.sum != null) shown?.root == row.entry.workspace.root else row.entry.own && !row.entry.hasRow(focus) && of(row.entry.workspace)
         is TaskRow -> !row.entry.hasRow(focus) && of(row.entry.workspace)
-        is StartRow, is AwayRow -> false
+        is GroupRow, is StartRow, is AwayRow -> false
     }
+}
+
+/** The project of [host] that is open beside the list, or that new work is written for there, by its folder. */
+private fun Fleet.project(host: Computer): String? {
+    val work = newWork ?: return if (selected === host) host.projects.active?.root else null
+    if (work.draft.computer != host.id) return null
+    return (work.sent ?: work.draft.start)?.order?.source?.root ?: work.draft.source?.root
 }
 
 /** The project the work is for, or the row whose folder is chosen for it; once it was sent, its own. */

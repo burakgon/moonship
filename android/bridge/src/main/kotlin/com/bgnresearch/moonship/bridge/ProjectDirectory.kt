@@ -100,10 +100,12 @@ class ProjectListing(
     val actions: Boolean = false,
     /** It keeps the order a person gives its list, and tells every device of it at once, as of a project that is pinned or archived. */
     val arranges: Boolean = false,
+    /** The groups a person put its projects in, in the order of the list. */
+    val groups: List<ProjectGroup> = emptyList(),
 ) {
     /** The same list with other rows or profiles: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
-        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges)
+        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -233,6 +235,9 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
     /** Both are settings of the project. */
     private suspend fun holds(root: String, what: String, on: Boolean) { answer("settings", root, what, if (on) "on" else "off") }
 
+    /** Moves something in those lists or changes the groups there, in the [words] of the computer's own command, `order …` or `groups …`: the list as it is then. */
+    suspend fun arrange(words: List<String>): ProjectListing = call(*words.toTypedArray()) { listing() }
+
     /** The conversations the computer's agents keep, newest first. Only read. */
     suspend fun conversations(): List<Conversation> = call("conversations") { conversations() }
 
@@ -306,10 +311,12 @@ private fun JSONObject.rows(): ProjectListing {
         }
     }
     val tasks = enabled("workspaceTasks")
+    val arranges = opt("projectOrder") == true
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
-        LastStart.of(opt("lastStart")), enabled("actions"), opt("projectOrder") == true)
+        LastStart.of(opt("lastStart")), enabled("actions"), arranges,
+        if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList())
 }
 
 private fun JSONObject.programs(field: String): List<String> {

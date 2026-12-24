@@ -28,7 +28,7 @@ Search is at the top, under the computer's name. Beside the name are **Filter**,
 
 A project's own row has **Remove from Moonship…**, and so has the **…** beside it in **More** › **Projects**. The question names the tabs that close, what was written there and not sent, who still works there and the rows and settings that go; its folders stay as they are. If something changes meanwhile, it is asked anew.
 
-Touch and hold a project's name: **Pin to Top** puts it above the others, and **Archive** takes it out of the list into **Archived** at its end, where it has **Restore**. The computer keeps both for every window and phone.
+The list stands in your order. Touch and hold a project, a workspace or a group for **Move Up** and **Move Down**. **Move to Group** puts a project into a group or takes it out, and **New Group…** there makes one for it. A tap on a group's heading folds it, on this phone alone: under it stay the rows that need you. Hold the heading to rename the group, give it a colour or take it apart, which leaves its projects where they are. **Pin to Top** puts a project above every group, and **Archive** takes it out of the list into **Archived** at its end, with **Restore**. The computer keeps all of this for every window and phone; on an earlier Moonship it cannot, and the phone says to update it.
 
 The menu of a computer, at its name, has **New Work…**, **Open Folder…**, **Resume a Conversation…**, **Disconnect** and its settings. An offline computer says so, with **Connect** beside it or at the foot.
 

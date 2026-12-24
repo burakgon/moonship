@@ -62,7 +62,7 @@ private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo,
 private fun MenuRows.projectRows(page: ListPage, host: Computer, row: ProjectRow) = group {
     val ws = row.entry.workspace
     val stand = row.entry.stand
-    val keeps = host.projects.listing.arranges && ws.id.isNotEmpty()
+    val keeps = host.projects.listing.arranges && row.saved
     if (row.entry.own || keeps) pinRow(this, host, ws.takeIf { row.entry.own }, project = if (keeps) ws.root else null, stand.pinned)
     if (stand.archived) item(t(R.string.list_restore), G.RotateCcw, "project-restore") { host.board.restoreProject(ws.root) }
     else if (keeps) item(t(R.string.home_archive), G.Archive, "project-archive") { host.board.archiveProject(ws.root) }
@@ -123,6 +123,7 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     return {
         markRows(page, host, mark, row.put)
         keepRows(page, host, ws, mark)
+        group { stepRows(this, Arranger(page.fleet, host), row) }
         startRows(page, host, ws)
         leaveRows(page, host, ws)
     }
@@ -134,6 +135,11 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
     val ws = row.entry.workspace
     return {
         projectRows(page, host, row)
+        val arranger = Arranger(page.fleet, host)
+        if (row.saved && !row.archived) group {
+            placeRows(this, page, host, arranger, row)
+            stepRows(this, arranger, row)
+        }
         if (row.entry.own) startRows(page, host, ws)
         else group {
             if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newBranch(host, ws) }

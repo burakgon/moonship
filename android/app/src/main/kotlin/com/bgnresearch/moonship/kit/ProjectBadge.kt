@@ -28,6 +28,8 @@ internal object ProjectHue {
     val count get() = all.size
 
     fun letters(hue: Int, dark: Boolean): Color = all[hue.mod(all.size)].let { Color(if (dark) it.first else it.second) }
+    /** The colour itself, as the dot of a group has it. */
+    fun dot(hue: Int): Color = Color(all[hue.mod(all.size)].third)
     fun fill(hue: Int, dark: Boolean): Color = Color(all[hue.mod(all.size)].third).copy(alpha = if (dark) 0x2b / 255f else 0x22 / 255f)
 }
 

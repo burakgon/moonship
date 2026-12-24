@@ -74,13 +74,14 @@ internal fun WrittenAtOnce(focus: FocusRequester) {
 /** Asks for a name in one field. Its words are chosen, so typing replaces them; the keyboard's Done gives the answer. Left empty it
  * means the name the thing has by itself, which stands as the [hint]. A name that was not changed is not saved again.
  *
- * [problem] says why a name cannot be taken, or null. Whoever raises this holds it, not the row it is about: the row can go while
+ * The field begins with [value], the name the thing has, or with [start] where something else was written for it before.
+ * [problem] says why a name cannot be taken, or null; "" where nobody needs to be told. Whoever raises this holds it, not the row it is about: the row can go while
  * the name is typed. On a phone on its side the keyboard leaves no room for a dialog: there it is a sheet, with the title and Save
  * in one line over the field. */
 @Composable
 internal fun NameAlert(title: String, value: String, hint: String, save: (String) -> Unit, dismiss: () -> Unit, tag: String = "name", message: String? = null,
-    confirm: String = t(R.string.save), problem: @Composable (String) -> String? = { null }) {
-    val field = rememberTextFieldState(value, TextRange(0, value.length))
+    confirm: String = t(R.string.save), start: String = value, problem: @Composable (String) -> String? = { null }) {
+    val field = rememberTextFieldState(start, TextRange(0, start.length))
     val focus = remember { FocusRequester() }
     val name = field.text.toString().trim()
     val wrong = problem(name)
@@ -94,7 +95,7 @@ internal fun NameAlert(title: String, value: String, hint: String, save: (String
         Column(verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
             BasicTextField(field, Modifier.fillMaxWidth().focusRequester(focus).semantics {
                 contentDescription = title
-                if (wrong != null) error(wrong)
+                if (!wrong.isNullOrEmpty()) error(wrong)
             }.tagged("$tag-field"), textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done), onKeyboardAction = { give() },
                 decorator = { words ->
@@ -104,7 +105,7 @@ internal fun NameAlert(title: String, value: String, hint: String, save: (String
                         words()
                     }
                 })
-            if (wrong != null) NameText(wrong, Modifier.tells(wrong), ink.danger, Type.second)
+            if (!wrong.isNullOrEmpty()) NameText(wrong, Modifier.tells(wrong), ink.danger, Type.second)
         }
     }
     val about: @Composable () -> Unit = { if (message != null) NameText(message, color = ink.muted) }

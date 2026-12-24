@@ -208,6 +208,28 @@ internal class WorkspaceLibrary(private val host: Computer) {
         }
     }
 
+    private val turns = ListTurns({ host.bridge.takeIf { host.interactive } }, { snapshot }, { if (changing) host.app.getString(R.string.project_busy) else null }) { words ->
+        val bridge = host.bridge
+        generation++
+        changing = true
+        // Where it is refused, what it was asked of may have changed meanwhile.
+        var stale = true
+        try {
+            val next = ProjectDirectory(host::request).arrange(words)
+            if (host.bridge === bridge) install(next)
+            stale = false
+        } finally {
+            if (host.bridge === bridge) {
+                changing = false
+                if (stale || refreshPending) host.scope.launch { refresh() }
+                refreshPending = false
+            }
+        }
+    }
+
+    /** Changes the order of the computer's list or its groups in its turn ([ListTurns.take]), and gives back why it did not. */
+    suspend fun arrange(words: () -> List<String>?): Unarranged? = turns.take(words)
+
     fun create(fleet: Fleet, row: WorkspaceInfo, name: String) {
         if (row !in listing.workspaces) return
         submit(fleet, { create(row.id, name) }, opensTerminal = true) { id -> fleet.show(host, id) }

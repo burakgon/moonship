@@ -27,6 +27,7 @@ class ListRowsTest {
     private fun rows(sidebar: Sidebar, query: String = "", folded: Set<String> = emptySet(), list: List<WorkspaceInfo> = listOf(orbit, flaky, atlas)) =
         listRows(list, sidebar, tabs, folded, query).map { row ->
             when (row) {
+                is GroupRow -> "group " + row.group.name
                 is ProjectRow -> "project " + row.name
                 is TaskRow -> "task " + row.entry.name
                 is AgentRow -> "${row.depth} agent ${row.agent.name}"

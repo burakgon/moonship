@@ -116,6 +116,34 @@ class ProjectDirectoryTest {
         assertEquals(words.map { Request.projects(arrayOf("settings", "/work/Işık", *it.toTypedArray())).frame.toList() }, asked.map { it.frame.toList() })
     }
 
+    /** A project is in one group at most, and a group holds what the list has: what does not read is left out by itself. */
+    @Test fun aComputersGroupsAreReadInItsOrder() = runBlocking {
+        fun told(groups: String, order: String = "true") = ProjectDirectory {
+            Reply.Text("""{"version":1,"agents":[],"projectOrder":$order,"groups":$groups,"workspaces":[${listOf("orbit", "atlas", "kite").joinToString(",") {
+                """{"id":"$it","root":"/code/$it","project":"$it","name":"$it","folder":"/code/$it","branch":"main","terminals":[]}"""
+            }}]}""")
+        }
+        val list = told("""[{"id":"5f","name":"İş","color":"yellow","projects":["/code/orbit","/code/gone","/code/kite"]},7,
+            {"id":"60","name":"Side","color":"mauve","projects":["/code/kite","/code/atlas",3]},{"id":"61","name":"None","color":"","projects":["/code/kite"]},
+            {"id":"6 2","name":"Odd","projects":["/code/kite"]},{"id":"5f","name":"Again","projects":["/code/atlas"]}]""").list()!!
+        assertEquals(listOf(ProjectGroup("5f", "İş", 7, listOf("/code/orbit", "/code/kite")), ProjectGroup("60", "Side", null, listOf("/code/atlas"))), list.groups)
+        assertEquals(list.groups, list.with(profiles = emptyList()).groups)
+        // What stands there is no list, or the computer does not say that it keeps an order: there are none, and the projects are all there.
+        for (none in listOf(told("{}"), told("[]"), told("""[{"id":"5f","name":"Work","color":"blue","projects":["/code/orbit"]}]""", order = "1")).map { it.list()!! })
+            assertEquals(emptyList<ProjectGroup>() to 3, none.groups to none.workspaces.size)
+    }
+
+    /** One change names what a thing is put beside, never a whole order; the list as it is then is the answer. */
+    @Test fun aChangeOfTheOrderAnswersWithTheList() = runBlocking {
+        val asked = mutableListOf<Request>()
+        val client = ProjectDirectory { asked += it; Reply.Text(listing.replace("\"bots\":[]", "\"projectOrder\":true")) }
+        val moves = listOf(listOf("order", "/work/Işık", "before", "5f"), listOf("groups", "new", "Ay ışığı", "/work/Işık"))
+        for (words in moves) assertEquals(listOf("one", "two", "three"), client.arrange(words).workspaces.map { it.id })
+        assertEquals(moves.map { Request.projects(it.toTypedArray()).frame.toList() }, asked.map { it.frame.toList() })
+        val refused = ProjectDirectory { throw LinkException(Failure.Remote, "There is a group of that name.") }
+        assertEquals("There is a group of that name.", (runCatching { refused.arrange(moves[1]) }.exceptionOrNull() as LinkException).detail)
+    }
+
     @Test fun anOldComputerCanSendRetiredValuesWithoutHidingAnyWorkspace() = runBlocking {
         val client = ProjectDirectory { Reply.Text(listing.replace("review", "archived").replace("team/isik#42", "old")) }
         assertEquals(listOf("one", "two", "three"), client.list()!!.workspaces.map { it.id })
