@@ -204,6 +204,7 @@ Recent commit subjects of the repository, newest first:
 %sBranch %s into %s
 Commits of the branch, newest first:
 The repository's template:
+Not enough messages
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
 %s in Terminal %s is asleep: moonship wake %s.
@@ -571,6 +572,8 @@ Its time limit of %s passed
 %s%s, which is no failure: %s.
 A step in the cron line's %s is from 1 to %s.
 %s in Terminal %s%s
+A new conversation begins here:
+%s%s no longer has what was said above in mind.
 
 # A name, or the signs around one.
 Moonship Workspaces

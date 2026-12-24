@@ -467,9 +467,7 @@
 "It goes on in the Terminal already." = "Zaten Terminal’de devam ediyor.";
 "It goes on in the Terminal: begin anew there." = "Terminal’de devam ediyor: orada baştan başlayın.";
 "Begin anew once it is quiet." = "Çalışması bitince baştan başlayın.";
-"A new conversation begins here: Codex no longer has what was said above in mind." = "Burada yeni bir konuşma başlıyor: Codex yukarıda söylenenleri artık aklında tutmuyor.";
-"A new conversation begins here: Claude Code no longer has what was said above in mind." = "Burada yeni bir konuşma başlıyor: Claude Code yukarıda söylenenleri artık aklında tutmuyor.";
-"A new conversation begins here: Pi no longer has what was said above in mind." = "Burada yeni bir konuşma başlıyor: Pi yukarıda söylenenleri artık aklında tutmuyor.";
+"A new conversation begins here: %@ no longer has what was said above in mind." = "Burada yeni bir konuşma başlıyor: %@ yukarıda söylenenleri artık aklında tutmuyor.";
 "It went back to an earlier point of the conversation." = "Konuşmanın daha önceki bir noktasına döndü.";
 "Sign in with pi in a Terminal (/login), then send again." = "Bir Terminal’de pi ile giriş yapın (/login), sonra yeniden gönderin.";
 "Pi asks something in the Terminal." = "Pi Terminal’de bir şey soruyor.";
@@ -1660,6 +1658,7 @@
 "Queue paused. Open the Helper to continue." = "Kuyruk duraklatıldı. Sürdürmek için yardımcıyı açın.";
 "%@ is unavailable in this Helper" = "%@ bu yardımcıda kullanılamıyor";
 "Stopped before starting" = "Başlamadan durduruldu";
+"%1$@ stopped: %2$@" = "%1$@ durdu: %2$@";
 "%1$@ stopped (%2$@). No final answer was received." = "%1$@ durdu (%2$@). Son bir yanıt gelmedi.";
 "Antigravity did not return one successful result" = "Antigravity başarılı bir sonuç vermedi";
 "Claude Code did not finish successfully" = "Claude Code işini başarıyla bitirmedi";
