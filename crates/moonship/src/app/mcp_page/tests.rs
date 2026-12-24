@@ -355,6 +355,27 @@ fn a_new_variables_value_may_be_written_before_its_name() {
     assert_eq!(rows(&page), 1);
 }
 
+/// While a server is being added its form takes nothing more: that would go
+/// with the form.
+#[test]
+fn a_form_on_its_way_takes_nothing_more() {
+    let mut page = every_state();
+    page.begin(&Waker::default());
+    page.write("npx -y notes-server", true, &Waker::default());
+    let field = |page: &mut McpPage, more: &str| {
+        page.focus = Some(Spot::Field(Field::Name));
+        page.write(more, false, &Waker::default());
+        page.fields().unwrap().name.text().to_owned()
+    };
+    let before = field(&mut page, "my-");
+    assert!(before.contains("my-") && before.contains("notes"), "{before}");
+    page.computers[0].goes_on("", &Trial::Sent(Job::Add("[]".into())));
+    assert_eq!(field(&mut page, "more"), before);
+    page.focus = Some(Spot::Paste);
+    page.write(" --more", false, &Waker::default());
+    assert!(!page.computers[0].form.as_ref().unwrap().paste.field.value.contains("more"));
+}
+
 /// The menu of a row has the words its page has on its buttons.
 #[test]
 fn a_rows_menu_says_what_the_buttons_of_its_page_say() {

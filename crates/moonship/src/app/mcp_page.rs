@@ -1824,9 +1824,12 @@ impl McpPage {
 
     /// What is typed or pasted goes where the keys are.
     fn write(&mut self, text: &str, pasted: bool, waker: &Waker) {
+        if self.form_goes() {
+            return;
+        }
         match self.focus.clone() {
             Some(Spot::Paste) => {
-                let Some(form) = self.computer_mut().filter(|computer| !computer.adding()).and_then(|computer| computer.form.as_mut()) else { return };
+                let Some(form) = self.computer_mut().and_then(|computer| computer.form.as_mut()) else { return };
                 form.paste.field.clear_composing();
                 let fits = form.paste.insert(text);
                 form.read(pasted);
@@ -2025,12 +2028,18 @@ impl McpPage {
         matches!(key.code, 0x7b | 0x7c | 0x7d | 0x7e | 0x73 | 0x77) || primary && matches!(key.base.to_ascii_lowercase().as_str(), "a" | "c")
     }
 
+    /// Whether the form is on its way: what was written in it now would go
+    /// with it as it is added.
+    fn form_goes(&self) -> bool {
+        self.computer().is_some_and(|computer| computer.form.is_some() && computer.adding())
+    }
+
     fn edit(&mut self, view: View, key: &Key, laid: &Laid) {
+        if self.form_goes() {
+            return;
+        }
         match self.focus.clone() {
             Some(Spot::Paste) => {
-                if self.computer().is_some_and(Computer::adding) {
-                    return;
-                }
                 let before = self.computer().and_then(|computer| computer.form.as_ref()).map(|form| form.paste.field.value.clone());
                 self.editor(laid, |editor, r| editor.key(view, key, r, laid.scale));
                 if let Some(form) = self.computer_mut().and_then(|computer| computer.form.as_mut())
