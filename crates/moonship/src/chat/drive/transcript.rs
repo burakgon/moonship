@@ -55,6 +55,10 @@ pub struct Transcript {
     queued: Vec<Queued>,
     /// What Claude took into the turn that ran: its pictures come after.
     absorbed: Vec<Queued>,
+    /// What waited and was told as never read.
+    lost: Vec<Queued>,
+    /// How many of what waited begin turns of their own, whose records come.
+    begins: usize,
     /// Messages a client sent, typed into the Terminal for it.
     ours: Vec<Ours>,
     /// The items that go by another name than their record's, by that: a
@@ -96,6 +100,9 @@ pub struct Transcript {
     /// The line being read: the file it is in, where it begins there, and
     /// how long it is. What it has pictures of is read there again.
     pub here: Option<(Book, u64, usize)>,
+    /// Where several processes have the conversation open, when the oldest of
+    /// them began: what was typed since may wait in any of them.
+    pub shared: Option<f64>,
 }
 
 /// A message typed while Claude worked: its words as Claude keeps them, its
@@ -344,7 +351,7 @@ impl Transcript {
             self.turn.take_if(|turn| is(&turn.id));
             self.ended.take_if(|(_, turn)| is(turn));
             self.steps.retain(|id, _| !is(id));
-            for queued in [&mut self.queued, &mut self.absorbed] {
+            for queued in [&mut self.queued, &mut self.absorbed, &mut self.lost] {
                 queued.retain(|queued| queued.ours || !queued.item.str("id").is_some_and(is));
             }
             self.events.push(Event::Gone(gone));
@@ -549,8 +556,18 @@ impl Transcript {
         }
         // Typed at a prompt at rest, where nothing waits: what still does
         // here waited in a process that ended.
-        if record.str("promptSource") == Some("typed") {
-            self.unread(f64::INFINITY);
+        match record.str("promptSource") {
+            Some("typed") => self.unread(self.shared.unwrap_or(f64::INFINITY)),
+            Some("queued") if self.begins > 0 => self.begins -= 1,
+            Some("queued") => {
+                if let Some(queued) = self.found(&words)
+                    && !queued.ours
+                    && let Some(id) = queued.item.str("id")
+                {
+                    self.events.push(Event::Gone(vec![id.to_owned()]));
+                }
+            }
+            _ => {}
         }
         self.next(record);
         // A turn still open ended unseen.
@@ -763,14 +780,29 @@ impl Transcript {
         }
     }
 
+    /// Whether a message waits, as far as the transcript tells.
+    pub fn waits(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
     /// What was typed before `began` and waits still was never read, and says
     /// so: the process that it waited in has ended.
     pub fn unread(&mut self, began: f64) {
         let (left, queued) = std::mem::take(&mut self.queued).into_iter().partition(|queued: &Queued| queued.when < began);
         self.queued = queued;
-        for Queued { item, .. } in left {
-            self.set(item.with("state", "failed").with("why", UNREAD));
+        for queued in left {
+            self.set(queued.item.clone().with("state", "failed").with("why", UNREAD));
+            self.lost.push(queued);
         }
+    }
+
+    /// What was told as never read, and is read now: the conversation was open
+    /// in two Terminals, and it waited in the other. It is told as sent again.
+    fn found(&mut self, words: &str) -> Option<Queued> {
+        let at = self.lost.iter().position(|lost| lost.words == words)?;
+        let queued = self.lost.remove(at);
+        self.set(queued.item.clone());
+        Some(queued)
     }
 
     fn queue(&mut self, record: &J, when: f64) {
@@ -798,6 +830,7 @@ impl Transcript {
             // It begins the next turn as a message of its own.
             Some("dequeue") if !self.queued.is_empty() => {
                 let queued = self.queued.remove(0);
+                self.begins += 1;
                 if let Some(id) = queued.item.str("id").filter(|_| !queued.ours) {
                     self.events.push(Event::Gone(vec![id.to_owned()]));
                 }
@@ -811,8 +844,8 @@ impl Transcript {
             }
             // Taken into the turn that runs.
             Some("remove") => {
-                if let Some(at) = self.queued.iter().position(|queued| queued.words == words) {
-                    let mut queued = self.queued.remove(at);
+                let at = self.queued.iter().position(|queued| queued.words == words);
+                if let Some(mut queued) = at.map(|at| self.queued.remove(at)).or_else(|| self.found(&words)) {
                     let waited = self.ours.len();
                     self.ours.retain(|ours| !queued.ours || ours.item.str("id") != queued.item.str("id"));
                     // Read again: in the turn it was taken into.
@@ -1346,6 +1379,35 @@ mod tests {
         // One that waits in the process that has it now.
         assert_eq!(read(&[queue("enqueue", "Four", 11)], began), ["Four: sent"]);
         assert_eq!(read(&[queue("dequeue", "", 12), from(4, 3, "Four", "queued")], began), ["Four: sent"]);
+    }
+
+    /// A conversation that was open in two Terminals, read once both have
+    /// ended: a message typed into the one says nothing of what waited in the
+    /// other, which was read later.
+    #[test]
+    fn what_waited_in_one_terminal_and_was_read_there_is_sent_whatever_was_typed_in_another_meanwhile() {
+        let queue = |operation: &str, words: &str, n: u32| format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-17T10:26:{n:02}.000Z","content":"{words}"}}"#);
+        let from = |n: u32, parent: u32, words: &str, source: &str| record(n, Some(parent), &format!(r#""promptSource":"{source}","type":"user","message":{{"role":"user","content":"{words}"}}"#));
+        let taken = record(3, Some(2), r#""type":"attachment","attachment":{"type":"queued_command","prompt":"Taken into the turn","source_uuid":"q1","origin":{"kind":"human"}}"#);
+        let lines = [
+            from(1, 0, "Look at it", "typed"),
+            queue("enqueue", "Taken into the turn", 1),
+            queue("enqueue", "Its own turn", 2),
+            queue("enqueue", "Never read", 3),
+            from(2, 1, "There meanwhile", "typed"),
+            queue("remove", "Taken into the turn", 4),
+            taken,
+            queue("dequeue", "", 5),
+            from(4, 3, "Its own turn", "queued"),
+            // The same words again are another message.
+            queue("enqueue", "Never read", 6),
+            queue("dequeue", "", 7),
+            from(5, 4, "Never read", "queued"),
+        ];
+        let items = items(&mut Transcript::new("/tmp/orbit"), None, lines.iter().map(|line| line.as_bytes().to_vec()));
+        let how = |item: &J| Some(format!("{}: {}", item.str("text")?, item.str("why").or_else(|| item.str("state"))?));
+        let said: Vec<String> = items.iter().filter(|item| item.str("kind") == Some("user")).filter_map(how).collect();
+        assert_eq!(said, ["Look at it: sent", "Taken into the turn: sent", &format!("Never read: {UNREAD}"), "There meanwhile: sent", "Its own turn: sent", "Never read: sent"]);
     }
 
     #[test]

@@ -829,6 +829,12 @@ impl Follow {
         if meta.len() == self.read || file.seek(SeekFrom::Start(self.read)).is_err() {
             return;
         }
+        // One left to the background goes on in another process itself.
+        let (whole, left) = (self.read == 0, self.from.is_some() || self.behind);
+        if !left && (whole || self.reader.waits()) {
+            let other = crate::claude::open_beside(self.told.pid, &self.told.session);
+            self.reader.shared = other.map(|other| other.min(self.began) as f64 / 1000.0);
+        }
         let size = meta.len();
         let book = crate::chat::pictures::Book::new(&path, &meta);
         let mut buffer = vec![0u8; CHUNK];
@@ -858,9 +864,9 @@ impl Follow {
             self.tell();
         }
         // What waited in an earlier process of the conversation went with it.
-        // One left to the background goes on in another process itself.
-        if self.from.is_none() && !self.behind {
-            self.reader.unread(self.began as f64 / 1000.0);
+        // What is written while it is followed waits in one that is there.
+        if whole && !left {
+            self.reader.unread(self.reader.shared.unwrap_or(self.began as f64 / 1000.0));
             self.tell();
         }
     }

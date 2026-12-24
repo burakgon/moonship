@@ -891,7 +891,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $n++;
         my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
         my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357');
-        $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }) . "\n"
+        $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, promptSource => 'typed', timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }) . "\n"
             . $json->encode({ %row, type => 'assistant', uuid => $answered, parentUuid => $asked, effort => $efforts[$effort], requestedModel => $id, timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", model => $id, role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }) . "\n");
         $last = $answered;
         if ($late) { $late = 0; $report->() }

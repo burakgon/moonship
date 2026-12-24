@@ -3,7 +3,7 @@
 use super::claude::{log, logged, quiet, send, STAND_IN, claude_chat};
 use super::*;
 
-fn alive(pid: &str) -> bool {
+pub(super) fn alive(pid: &str) -> bool {
     Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
 }
 

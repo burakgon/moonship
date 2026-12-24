@@ -157,17 +157,31 @@ fn version_in(program: &str) -> Option<crate::update::Version> {
 
 /// The sessions called `name` that run in the background of the Claude
 /// Code in process `beside`, each by its process: none without a name.
-/// They are written down where that one keeps its own.
 pub fn in_background(beside: sys::Pid, name: &str) -> Vec<(sys::Pid, Session)> {
     if name.is_empty() {
         return Vec::new();
     }
+    running(beside, |session| session.background && session.name.trim() == name)
+}
+
+/// When the oldest Claude Code began, in microseconds since 1970, that has
+/// the conversation `session` open too, beside the one in process `pid`: open
+/// in two Terminals, it has one transcript, which both write.
+pub fn open_beside(pid: sys::Pid, session: &str) -> Option<u64> {
+    let others = running(pid, |other| other.id == session);
+    others.iter().filter(|(other, _)| *other != pid).filter_map(|(other, _)| Some(sys::process(*other)?.started)).min()
+}
+
+/// The sessions that `takes` takes, each by its process, while that runs.
+/// They are written down where the Claude Code in process `beside` keeps its
+/// own.
+fn running(beside: sys::Pid, takes: impl Fn(&Session) -> bool) -> Vec<(sys::Pid, Session)> {
     let Some(sessions) = home_of(beside).map(|home| home.join("sessions")) else { return Vec::new() };
     let files = std::fs::read_dir(&sessions).into_iter().flatten().flatten();
     let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse::<sys::Pid>().ok());
     let found = pids.filter_map(|pid| Some((pid, written(&sessions.join(format!("{pid}.json")))?)));
     // One that was killed left its file behind.
-    found.filter(|(pid, session)| session.background && session.name.trim() == name && sys::process(*pid).is_some()).collect()
+    found.filter(|(pid, session)| takes(session) && sys::process(*pid).is_some()).collect()
 }
 
 /// The conversation that `session`, which process `pid` has in the

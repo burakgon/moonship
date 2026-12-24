@@ -1935,13 +1935,110 @@ fn a_message_that_claude_code_had_taken_and_not_read_as_its_terminal_closed_is_s
     let taken = send(&mut client, "read this next");
     client.until(|l| item(l, &taken).is_some_and(|i| i.contains(r#""state":"sent""#)));
     // It waits there: another chat of this Terminal does not say otherwise.
-    let of = |first: &[String]| first.iter().flat_map(|line| line.split(r#"{"id":""#).map(str::to_owned).collect::<Vec<_>>()).filter(|item| item.contains(r#""text":"read this next""#)).collect::<Vec<_>>();
-    let shown = of(&Client::reach(&ms, &id).1);
+    let shown = told_of(&Client::reach(&ms, &id).1, "read this next");
     assert!(shown.len() == 1 && shown[0].contains(r#""state":"sent""#), "{shown:?}");
     drop(client);
     ms.ok(&["close", &id]);
-    let shown = of(&Client::reach(&ms, &opened_again(&ms)).1);
+    let shown = told_of(&Client::reach(&ms, &opened_again(&ms)).1, "read this next");
     assert!(shown.len() == 1 && shown[0].contains(r#""state":"failed""#) && shown[0].contains(r#""why":"Claude Code ended before it read this.""#), "{shown:?}");
+}
+
+/// The message `words` as `lines` tell of it, each time they do, from its id
+/// on.
+fn told_of(lines: &[String], words: &str) -> Vec<String> {
+    let says = format!(r#""text":"{words}""#);
+    lines.iter().flat_map(|line| line.split(r#"{"id":""#).skip(1)).filter(|item| item.contains(&says)).map(str::to_owned).collect()
+}
+
+/// Whether it is one message each time, and sent.
+fn one_sent(told: &[String]) -> bool {
+    let id = |item: &String| item.split('"').next().map(str::to_owned);
+    !told.is_empty() && told.iter().all(|item| id(item) == id(&told[0]) && item.contains(r#""state":"sent""#))
+}
+
+/// A line of Claude Code's own on what waits in it.
+fn queue(operation: &str, words: &str) -> String {
+    format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-16T15:02:04.000Z","content":"{words}"}}"#)
+}
+
+/// The line after the one that takes a message off what waits: it is read in
+/// the turn that runs.
+fn read_there(uuid: &str, words: &str) -> String {
+    format!(r#"{{"parentUuid":"before","isSidechain":false,"attachment":{{"type":"queued_command","prompt":"{words}","source_uuid":"q-{uuid}","commandMode":"prompt","origin":{{"kind":"human"}}}},"type":"attachment","uuid":"{uuid}","timestamp":"2026-12-16T15:02:05.000Z"}}"#)
+}
+
+fn answer(uuid: &str, words: &str) -> String {
+    format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"assistant","message":{{"id":"m-{uuid}","model":"claude-haiku-5-5","role":"assistant","content":[{{"type":"text","text":"{words}"}}],"stop_reason":null}},"uuid":"{uuid}","timestamp":"2026-12-16T15:02:06.000Z"}}"#)
+}
+
+/// A message typed while Claude Code works is the same message as it is taken
+/// into the turn, also where the two lines that tell of it are read a moment
+/// apart. One that Up takes back into the prompt is gone.
+#[test]
+fn a_message_that_waits_in_claude_code_stays_the_same_as_it_is_taken_and_goes_as_it_is_taken_back() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let mut lines = Vec::new();
+    let steps = [
+        ("waits", vec![user("u-run", "Run it", "02:03"), queue("enqueue", "In one"), queue("enqueue", "In two"), queue("enqueue", "Taken back")], "Taken back"),
+        ("one", vec![queue("remove", "In one"), read_there("x1", "In one"), answer("a1", "Read the first")], "Read the first"),
+        ("two", vec![queue("remove", "In two"), answer("a2", "Between the two lines")], "Between the two lines"),
+        ("rest", vec![read_there("x2", "In two"), answer("a3", "Read the second")], "Read the second"),
+        ("back", vec![queue("popAll", "Taken back"), answer("a4", "All is read")], "All is read"),
+    ];
+    for (n, (name, records, last)) in steps.into_iter().enumerate() {
+        self::records(&ms, name, &records);
+        say(&ms, &id, &format!("append {name}"), "appended", n + 1);
+        lines.extend(client.until(|l| l.contains(last)));
+    }
+    for words in ["In one", "In two"] {
+        let told = told_of(&lines, words);
+        assert!(one_sent(&told), "{told:?}");
+    }
+    let gone: Vec<&String> = lines.iter().filter(|line| line.contains(r#""gone":["#)).collect();
+    let back = told_of(&lines, "Taken back")[0].split('"').next().unwrap().to_owned();
+    assert!(gone.len() == 1 && gone[0].contains(&format!(r#""gone":["{back}"]"#)), "{gone:?}");
+}
+
+/// One conversation may be open in two Terminals, whose Claude Codes write one
+/// transcript. What waits in the first is not lost, neither as the second
+/// begins nor as something is said there, and is one message as it is read;
+/// what waited in it as its Terminal closed was not.
+#[test]
+fn a_message_that_waits_in_claude_code_is_not_said_to_be_lost_where_another_terminal_has_its_conversation_open_too() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let agent = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    boxed(&ms, &id);
+    let (mut first, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status working", "told", 1);
+    ms.ok(&["write", &id, "read this next\r"]);
+    let mut here = first.until(|l| l.contains("read this next"));
+    let other = opened_again(&ms);
+    let (mut second, mut there) = Client::reach(&ms, &other);
+    say(&ms, &other, "said there meanwhile", "answered", 1);
+    here.extend(first.until(|l| l.contains("Terminal answer to: said there meanwhile")));
+    there.extend(second.until(|l| l.contains("Terminal answer to: said there meanwhile")));
+    records(&ms, "taken", &[queue("remove", "read this next"), read_there("x1", "read this next"), answer("a1", "It is read")]);
+    say(&ms, &id, "append taken", "appended", 1);
+    here.extend(first.until(|l| l.contains("It is read")));
+    there.extend(second.until(|l| l.contains("It is read")));
+    for lines in [here, there] {
+        let told = told_of(&lines, "read this next");
+        assert!(one_sent(&told), "{told:?}");
+    }
+    ms.ok(&["write", &id, "lost with the first\r"]);
+    second.until(|l| l.contains("lost with the first"));
+    ms.ok(&["close", &id]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while super::review::alive(&agent) {
+        assert!(Instant::now() < deadline, "{agent} goes on without its Terminal");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    say(&ms, &other, "said there alone", "answered", 2);
+    let told = told_of(&second.until(|l| l.contains("Terminal answer to: said there alone")), "lost with the first");
+    assert!(told.len() == 1 && told[0].contains(r#""state":"failed""#) && told[0].contains(r#""why":"Claude Code ended before it read this.""#), "{told:?}");
 }
 
 /// What a chat could not type before its Terminal closed stands in the next
