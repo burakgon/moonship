@@ -24,7 +24,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   followed there, and offers no change of form that stops an agent. A client that remembers how a person looks at a
   conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
   chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
-  socket and lines for as long as it has clients and a minute more, and while a message waits to be typed, keeps
+  socket and lines for as long as it has clients and a minute more, while a message waits to be typed, and while its
+  conversation is to go on at its plan's reset (`goOn` below, 0.40), keeps
   nothing on the disk, and ends when the Terminal, its conversation or its program ends, a chat takes the Terminal, or
   Moonship stays out of reach for a minute (the moments of an update are waited through). What it could not type then
   (0.29; what was given with an answer too, 0.38) is kept by the agent's conversation, `failed` with its words and `why`,
@@ -432,7 +433,9 @@ STATE:
                                           does not go on. `missed`: it was to go on, and did not, because what was
                                           said in the Terminal could not be read back, or which conversation the
                                           chat holds could not be told
-     "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29); `can` has
+     "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29), also in a
+                                          Terminal, whose chat says so over the field with "Don't Go On", and where its
+                                          agent sleeps, which is woken for it once (0.40); `can` has
                                           "go-on" while `usedUp` has an `until` and nothing waits in `queue`
      "background":3?,                     sub-agents still at work in the background; absent when none: Claude Code's
                                           and, since 0.38, Codex's, those of an Antigravity in a Terminal, and those an

@@ -16,6 +16,8 @@
     <string name="release_sleep_hint">Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.</string>
     <string name="release_servers">Tek bir MCP sunucusu listesi</string>
     <string name="release_servers_hint">Sunucuyu bilgisayarda bir kez yazın, her ajan kullansın. Sohbetin Hakkında sayfası sunucuları ve araçlarını gösterir.</string>
+    <string name="release_goes_on">Planı sıfırlanınca devam eder</string>
+    <string name="release_goes_on_hint">Terminal’deki bir Codex’in sohbeti de artık planı sıfırlanınca ne zaman devam edeceğini yazar. Devam Etme bunu geri alır.</string>
     <string name="release_ran">Testler gerçekten geçti mi?</string>
     <string name="release_ran_hint">Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.</string>
     <string name="release_scroll">Metin parmağınızın altında kalır</string>

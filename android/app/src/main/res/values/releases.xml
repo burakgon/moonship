@@ -16,6 +16,8 @@
     <string name="release_sleep_hint">Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it.</string>
     <string name="release_servers">One list of MCP servers</string>
     <string name="release_servers_hint">Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools.</string>
+    <string name="release_goes_on">It goes on at the reset</string>
+    <string name="release_goes_on_hint">The chat of a Codex in a Terminal now says, too, when it goes on after its plan’s reset. Don’t Go On takes that back.</string>
     <string name="release_ran">Did the tests really pass?</string>
     <string name="release_ran_hint">Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed.</string>
     <string name="release_scroll">Text stays under your finger</string>

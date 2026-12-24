@@ -68,6 +68,9 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
             Detail(t(R.string.release_servers), Modifier.testTag("release-servers"),
                 subtitle = t(R.string.release_servers_hint), icon = icon(G.Plug))
             Rule(inset)
+            Detail(t(R.string.release_goes_on), Modifier.testTag("release-goes-on"),
+                subtitle = t(R.string.release_goes_on_hint), icon = icon(G.Clock3))
+            Rule(inset)
             Detail(t(R.string.release_ran), Modifier.testTag("release-ran"),
                 subtitle = t(R.string.release_ran_hint), icon = icon(G.CircleCheck))
             Rule(inset)

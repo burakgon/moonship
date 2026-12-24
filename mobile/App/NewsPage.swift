@@ -33,6 +33,11 @@ struct NewsPage: View {
                         "Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools."
                 )
                 NewRow(
+                    sign: "clock", name: "It goes on at the reset",
+                    detail:
+                        "The chat of a Codex in a Terminal now says, too, when it goes on after its plan’s reset. Don’t Go On takes that back."
+                )
+                NewRow(
                     sign: "checkmark.circle", name: "Did the tests really pass?",
                     detail:
                         "Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed."

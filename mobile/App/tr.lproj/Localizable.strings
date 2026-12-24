@@ -2070,6 +2070,8 @@
 "Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it." = "Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.";
 "One list of MCP servers" = "Tek bir MCP sunucusu listesi";
 "Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools." = "Sunucuyu bilgisayarda bir kez yazın, her ajan kullansın. Sohbetin Hakkında sayfası sunucuları ve araçlarını gösterir.";
+"It goes on at the reset" = "Planı sıfırlanınca devam eder";
+"The chat of a Codex in a Terminal now says, too, when it goes on after its plan’s reset. Don’t Go On takes that back." = "Terminal’deki bir Codex’in sohbeti de artık planı sıfırlanınca ne zaman devam edeceğini yazar. Devam Etme bunu geri alır.";
 "Did the tests really pass?" = "Testler gerçekten geçti mi?";
 "Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed." = "Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.";
 "Text stays under your finger" = "Metin parmağınızın altında kalır";
