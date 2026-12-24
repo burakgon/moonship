@@ -1124,23 +1124,40 @@ mod tests {
                 assert!(signed.status.success(), "{signed:?}");
             }
         };
-        copy(&program);
-        // A process another test starts that very moment holds the copy
-        // open for writing until it runs its own program: tried again.
-        let mut child = crate::started::started(|| std::process::Command::new(&program).arg("30").spawn()).unwrap();
-        let pid = child.id() as sys::Pid;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !moonship(pid) {
-            assert!(Instant::now() < deadline, "{:?}", sys::program_path(pid));
-            std::thread::sleep(Duration::from_millis(10));
+        // A new file renamed over the old path, as an update puts it on
+        // Linux; and the folder it lies in moved aside, another put in its
+        // place and the old one deleted, as an update does with the app on a
+        // Mac.
+        let over = |_: &std::path::Path| {
+            copy(&dir.join("moonship.new"));
+            std::fs::rename(dir.join("moonship.new"), &program).unwrap();
+        };
+        let aside = |dir: &std::path::Path| {
+            let stage = dir.with_extension("stage");
+            std::fs::rename(dir, &stage).unwrap();
+            std::fs::create_dir(dir).unwrap();
+            copy(&program);
+            std::fs::remove_dir_all(&stage).unwrap();
+        };
+        for update in [&over as &dyn Fn(&std::path::Path), &aside] {
+            copy(&program);
+            // A process another test starts that very moment holds the copy
+            // open for writing until it runs its own program: tried again.
+            let mut child = crate::started::started(|| std::process::Command::new(&program).arg("30").spawn()).unwrap();
+            let pid = child.id() as sys::Pid;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !moonship(pid) {
+                assert!(Instant::now() < deadline, "{:?}", sys::program_path(pid));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            update(&dir);
+            let after = sys::program_path(pid);
+            let still = moonship(pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(still, "{after:?}");
+            std::fs::remove_file(&program).unwrap();
         }
-        // A new file renamed over the old path, as an update puts it.
-        copy(&dir.join("moonship.new"));
-        std::fs::rename(dir.join("moonship.new"), &program).unwrap();
-        let after = sys::program_path(pid);
-        let still = moonship(pid);
-        let _ = child.kill();
-        let _ = child.wait();
         let _ = std::fs::remove_dir_all(&dir);
         let other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
         let stranger = moonship(other.id() as sys::Pid);
@@ -1148,6 +1165,5 @@ mod tests {
         let _ = other.kill();
         let _ = other.wait();
         assert!(!stranger);
-        assert!(still, "{after:?}");
     }
 }

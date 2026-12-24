@@ -96,13 +96,19 @@ pub fn shell_alone(shell: Pid) -> bool {
 
 use std::os::unix::ffi::OsStrExt;
 
-/// The file of the program process `pid` runs, as the kernel knows it.
+/// The file of the program process `pid` runs, as the kernel knows it. It
+/// may know none where that is deleted, as an update deletes the version of
+/// before: then the path this user's process was started from.
 pub fn program_path(pid: Pid) -> Option<std::path::PathBuf> {
     let mut path = [0u8; 4096];
     // SAFETY: the kernel writes at most `size` bytes to the buffer.
     let told = unsafe { proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    let bytes = path.get(..usize::try_from(told).ok().filter(|&n| n > 0)?)?;
-    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    let named = |bytes: &[u8]| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    if let Some(bytes) = usize::try_from(told).ok().filter(|&n| n > 0).and_then(|n| path.get(..n)) {
+        return Some(named(bytes));
+    }
+    let raw = started_with(pid)?;
+    raw.get(4..)?.split(|&b| b == 0).next().filter(|path| !path.is_empty()).map(named)
 }
 
 /// The processes whose parent is `pid`, and those of process group
