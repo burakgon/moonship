@@ -47,16 +47,22 @@ pub(crate) enum Unmade {
     Taken,
     /// Others are still being made in this repository.
     Busy,
-    /// Anything else, in a sentence, and that nothing of it stays.
+    /// Anything else, in a sentence.
     Why(String),
-    /// The same where some of it could not be taken back.
+    /// The same where its new branch could not be taken back.
     Left(String),
 }
 
-/// What is said after why nothing came of it, where `whole` is taken back;
-/// else some of it is still in `folder`.
-pub(crate) fn after(whole: bool, folder: &Path) -> String {
-    if whole { "Nothing was made.".into() } else { format!("What was made of it is still in {}.", folder.display()) }
+/// What is said after why nothing came of it: what could not be taken back,
+/// which is in `folder`, or the new `branch` in the repositories `kept`.
+pub(crate) fn after(folder: &Path, branch: &str, kept: &[&str]) -> String {
+    let files = folder.symlink_metadata().is_ok().then(|| format!("What was made of it is still in {}.", folder.display()));
+    let branches = kept.split_last().map(|(last, others)| {
+        let others = if others.is_empty() { String::new() } else { format!("{} and ", others.join(", ")) };
+        format!("The branch {branch} is still in {others}{last}.")
+    });
+    let said: Vec<String> = files.into_iter().chain(branches).collect();
+    if said.is_empty() { "Nothing was made.".into() } else { said.join(" ") }
 }
 
 /// A repository's turn: who has it is the only one of Moonship to make a
@@ -134,7 +140,7 @@ pub(crate) fn make(it: &Sought, until: Instant) -> Result<(), Unmade> {
             return Err(Unmade::Taken);
         }
         let why = reason(&said.err);
-        return Err(if take_back(it) { Unmade::Why(why) } else { Unmade::Left(why) });
+        return Err(if take_back(it) { Unmade::Left(why) } else { Unmade::Why(why) });
     }
     note(it, path);
     Ok(())
@@ -197,18 +203,17 @@ pub(crate) fn began(folder: &Path) -> Option<String> {
     rows.iter().find(|(key, _)| *key == start).map(|(_, start)| (*start).to_owned())
 }
 
-/// Takes back one that was made just now, while other repositories of the
-/// same work could not be: whether all of it is gone.
+/// Takes back one that was made just now, where others of the same work
+/// could not be: whether its branch stays all the same.
 pub(crate) fn unmake(it: &Sought) -> bool {
-    let turn = Turn::of(&it.dir, Instant::now() + Duration::from_secs(20));
-    let gone = take_back(it);
-    drop(turn);
-    gone
+    let _turn = Turn::of(&it.dir, Instant::now() + Duration::from_secs(20));
+    take_back(it)
 }
 
 /// The worktree, also one Git did not finish and holds locked; its branch,
-/// which was not there before, unless it has a commit of its own by now;
-/// and what was noted of that.
+/// which was not there before; and what was noted of that. The branch stays,
+/// which is told, where it has a commit of its own by now or another Git
+/// holds the list of them.
 fn take_back(it: &Sought) -> bool {
     let limit = Duration::from_secs(60);
     if let Some(path) = it.path.to_str() {
@@ -225,7 +230,7 @@ fn take_back(it: &Sought) -> bool {
     if !stays {
         let _ = git(&it.dir, &["config", "--local", "--remove-section", &format!("branch.{}", it.branch)], None, FAILED);
     }
-    !stays && it.path.symlink_metadata().is_err()
+    stays
 }
 
 /// Why, as Git says it, in a sentence.
@@ -283,6 +288,15 @@ mod tests {
         ] {
             assert_eq!(clash(&all, wanted), known, "{wanted}");
         }
+    }
+
+    #[test]
+    fn what_could_not_be_taken_back_is_named() {
+        let gone = Path::new("/nowhere/fix");
+        assert_eq!(after(gone, "ms/fix", &[]), "Nothing was made.");
+        assert_eq!(after(gone, "ms/fix", &["web"]), "The branch ms/fix is still in web.");
+        assert_eq!(after(gone, "ms/fix", &["web", "server", "docs"]), "The branch ms/fix is still in web, server and docs.");
+        assert_eq!(after(Path::new("/"), "ms/fix", &["web"]), "What was made of it is still in /. The branch ms/fix is still in web.");
     }
 
     #[test]

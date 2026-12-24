@@ -235,10 +235,11 @@ fn a_core_of_before_gets_an_empty_link_and_no_command_that_left() {
     assert_eq!(sent, b"");
 
     let folder = repo.to_str().unwrap();
-    // It knows no `place`, and the folder it tells of is that place.
+    // It knows no `repositories-of` and no `place`: the folder it tells of
+    // is its one repository and that place.
     let known = |text: &str| Frame::new(18).s(text);
-    let place = || [Frame::new(4).s("Unknown Projects command."), known(folder)];
-    let answers = [place(), place(), place(), [known("ready"), known("7")]].into_iter().flatten().collect();
+    let folder_alone = || [Frame::new(4).s("Unknown Projects command."), known(folder)];
+    let answers = [folder_alone(), folder_alone(), folder_alone(), folder_alone(), [known("ready"), known("7")]].into_iter().flatten().collect();
     let asked = asked(&core, answers);
     let result = host.ok(&["projects", "create", &id, "Better search"]);
     assert_eq!(integer(&result, "version"), 1);
@@ -248,9 +249,9 @@ fn a_core_of_before_gets_an_empty_link_and_no_command_that_left() {
     let project = std::fs::read_dir(host.0.join("Moonship Workspaces")).unwrap().next().unwrap().unwrap();
     let made = project.path().join("better-search");
     let made = made.to_str().unwrap();
-    assert_eq!(asked[..6], [(); 3].map(|()| [request(&["place", &id]), request(&["folder", &id])]).concat());
-    assert_eq!(asked[6], request(&["creation-slot", &id, made, "", "Better search"]));
-    assert_eq!(asked[7], request(&["open-created", &id, made, "", "", "", "Better search"]));
+    assert_eq!(asked[..8], ["repositories-of", "place", "place", "place"].map(|word| [request(&[word, &id]), request(&["folder", &id])]).concat());
+    assert_eq!(asked[8], request(&["creation-slot", &id, made, "", "Better search"]));
+    assert_eq!(asked[9], request(&["open-created", &id, made, "", "", "", "Better search"]));
 }
 
 /// A phone of before shows the Tasks it read before this computer was

@@ -1405,7 +1405,8 @@ impl Catalog {
         if self.data.workspaces.iter().any(|w| Path::new(&w.folder).starts_with(folder)) {
             return Err(super::repositories::UNCHECKED.into());
         }
-        // What shares the folder is of the work of the one that has it.
+        // A row that shares its folder with another is in the work of that
+        // one.
         let own = self.data.workspaces.iter().filter(|w| w.folder == at).min_by_key(|w| w.additional).map_or(row, |w| &w.id);
         let row = self.repositories.kept().work_row(&at).unwrap_or(own).to_owned();
         let root = self.repositories.kept().project_of(&row, &at);

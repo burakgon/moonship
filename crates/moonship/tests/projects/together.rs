@@ -3,7 +3,7 @@
 //! together, one more that joins, and a deletion of all of it.
 use super::deletion::says;
 use super::repositories::{add, asked, id_of, repository, row};
-use super::worktrees::{branch, filled, head, place, private, stands, text, why_not};
+use super::worktrees::{branch, filled, head, place, private, spoil, stands, text, why_not};
 use super::*;
 use std::fs;
 use std::path::Path;
@@ -182,12 +182,20 @@ fn a_name_that_one_has_is_passed_over_for_all() {
 #[test]
 fn where_one_cannot_be_made_none_stays() {
     let two = Two::new();
-    // Git cannot write one file of server's: its object is gone.
-    let object = says(&two.server, &["rev-parse", "HEAD:notes"]);
-    let object = two.server.join(".git/objects").join(&object[..2]).join(&object[2..]);
-    fs::remove_file(&object).unwrap();
+    spoil(&two.server);
     let why = two.refused("Fix login", &[]);
     assert!(why.starts_with("server: Git could not make its folder") && why.ends_with(" Nothing was made."), "{why}");
+    two.nothing_made(&[]);
+    // Another Git holds the list of web's branches, so that the one made
+    // there cannot go again: it is named, and its folder is gone.
+    let held = two.web.join(".git/packed-refs.lock");
+    fs::write(&held, "").unwrap();
+    let why = two.refused("Fix login", &[]);
+    assert!(why.starts_with("server: Git could not make its folder") && why.ends_with(". The branch ms/fix-login is still in web."), "{why}");
+    assert!(!two.place("fix-login").exists());
+    fs::remove_file(&held).unwrap();
+    assert_eq!(two.refused("Fix login", &[]), "web has a branch ms/fix-login already. Write another name.");
+    git(&two.web, &["branch", "--quiet", "-D", "ms/fix-login"]);
     two.nothing_made(&[]);
     // One without a commit takes no part, and says why where it is asked
     // for by name.
@@ -708,6 +716,11 @@ fn a_deletion_that_stops_halfway_keeps_its_row() {
     let sign: String = sha256("server")[..4].iter().map(|b| format!("{b:02x}")).collect();
     let aside = place.with_file_name(format!(".deleting-fix-login.{sign}.{}", "ab".repeat(16)));
     git(&two.server, &["worktree", "move", text(&server), text(&aside)]);
+    // Beside another of its kind a person has to look, and is told where.
+    let other = place.with_file_name(format!(".deleting-fix-login.{sign}.{}", "cd".repeat(16)));
+    fs::create_dir(&other).unwrap();
+    assert_eq!(why_not(&two.host, &["projects", "delete", &row]), "server: An interrupted deletion needs attention. Check this worktree and Git’s stash in a Terminal.");
+    fs::remove_dir(&other).unwrap();
     two.host.ok(&["projects", "delete", &row]);
     whole();
 

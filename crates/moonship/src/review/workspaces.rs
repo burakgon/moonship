@@ -749,13 +749,15 @@ fn create(
     creation.status = if creation.latest { newest(dir, &base, &mut head) } else { "local" };
     ensure_parent(project, home)?;
     let sought = making::Sought { dir: dir.into(), path: target.clone(), work: None, branch: branch.clone(), head: head.clone(), base: base.branch() };
-    making::make(&sought, std::time::Instant::now() + making::PATIENCE).map_err(|unmade| match unmade {
-        making::Unmade::Taken => Issue::Conflict,
-        making::Unmade::Busy => Issue::Busy,
-        making::Unmade::Why(ref why) | making::Unmade::Left(ref why) => {
-            creation.why = format!("{why} {}", making::after(matches!(unmade, making::Unmade::Why(_)), &target));
-            Issue::Check
-        }
+    making::make(&sought, std::time::Instant::now() + making::PATIENCE).map_err(|unmade| {
+        let (why, stays) = match &unmade {
+            making::Unmade::Taken => return Issue::Conflict,
+            making::Unmade::Busy => return Issue::Busy,
+            making::Unmade::Why(why) => (why, false),
+            making::Unmade::Left(why) => (why, true),
+        };
+        creation.why = format!("{why} {}", making::after(&target, &branch, &[project.name.as_str()][..usize::from(stays)]));
+        Issue::Check
     })?;
     let (_, after) = checkouts(root).map_err(|_| Issue::Check)?;
     after

@@ -50,6 +50,13 @@ pub(super) fn stands(folder: &Path, source: &Path, on: &str, base: &str) {
     assert_eq!((noted("moonshipFolder"), noted("moonshipStart"), noted("moonshipBase")), (text(folder).to_owned(), head(source), base.to_owned()));
 }
 
+/// Takes from the repository at `folder` what its file `notes` holds: Git
+/// cannot write that one any more.
+pub(super) fn spoil(folder: &Path) {
+    let object = says(folder, &["rev-parse", "HEAD:notes"]);
+    fs::remove_file(folder.join(".git/objects").join(&object[..2]).join(&object[2..])).unwrap();
+}
+
 /// The private folder Git keeps for the worktree at `folder`.
 pub(super) fn private(folder: &Path) -> PathBuf {
     PathBuf::from(says(folder, &["rev-parse", "--absolute-git-dir"]))
@@ -86,6 +93,27 @@ fn what_is_noted_of_a_new_branch_waits_for_another_git_that_holds_the_settings()
     for n in 1..=6 {
         stands(&self::place(&host, &project, &format!("many-{n}")), &web, &format!("ms/many-{n}"), "main");
     }
+}
+
+/// Where Git cannot write its files, why is said, and nothing stays in the
+/// way of the next try. A branch that another Git keeps there is named.
+#[test]
+fn a_worktree_that_git_cannot_make_says_why_and_is_taken_back() {
+    let host = Host::new();
+    let web = filled(&host, "code/web", "main");
+    let project = add(&host, &web);
+    let place = place(&host, &project, "fix-login");
+    spoil(&web);
+    let create = ["projects", "create", &project, "Fix login"];
+    let why = why_not(&host, &create);
+    assert!(why.starts_with("Git could not make its folder: ") && why.ends_with(". Nothing was made."), "{why}");
+    let branches = || says(&web, &["branch", "--format=%(refname:short)"]);
+    assert_eq!((branches().as_str(), place.exists()), ("main", false));
+    let held = web.join(".git/packed-refs.lock");
+    fs::write(&held, "").unwrap();
+    let why = why_not(&host, &create);
+    assert!(why.starts_with("Git could not make its folder: ") && why.ends_with(". The branch ms/fix-login is still in web."), "{why}");
+    assert_eq!((branches().as_str(), place.exists()), ("main\nms/fix-login", false));
 }
 
 /// Git holds a worktree locked until it stands. One whose making was cut

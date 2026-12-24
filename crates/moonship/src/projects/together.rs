@@ -123,9 +123,10 @@ impl Project {
             }
         }
         let Some(first) = parts.first() else { return Err(refused.unwrap_or_else(|| NONE.into())) };
-        // An earlier window says one branch to start from. Where that is the
-        // one of the piece of work it asks from, the others start from
-        // theirs there; and with a commit of that one, from where they are.
+        // An earlier window says where the first one starts, and nothing of
+        // the others. Where that is the branch the piece of work it asks from
+        // is on, each of them starts from its own there; where it is a
+        // commit, from the one it is at.
         let there = if options.commit.is_some() { Some(From::Head) } else { (options.base == Some(first.point.here.key)).then_some(From::Here) };
         let others: Vec<(usize, From<'_>, bool)> = parts
             .iter()
@@ -281,14 +282,14 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
         }
         let mut warnings: Vec<String> = beside.copy(root, &place).iter().map(|name| format!("{name} could not be copied whole.")).collect();
         let sought: Vec<Sought> = parts.iter().zip(&ways).map(|(part, way)| part.point.sought(&place, place.join(way), &branch)).collect();
-        if let Err((at, unmade, whole)) = make(&sought, until) {
-            let whole = std::fs::remove_dir_all(&place).is_ok() && whole;
+        if let Err((at, unmade, kept)) = make(&sought, until) {
+            let after = nothing(&place, &branch, &parts, &kept);
             // Somebody made that branch in this moment.
             if unmade == Unmade::Taken {
                 parts[at].branches = making::branches(&sought[at].dir).unwrap_or_default();
                 match had(&parts[at], &branch) {
-                    Some(_) if !written && whole => continue,
-                    Some(why) => return Err(format!("{why} {}", making::after(whole, &place))),
+                    Some(_) if !written && kept.is_empty() && !place.exists() => continue,
+                    Some(why) => return Err(format!("{why} {after}")),
                     None => {}
                 }
             }
@@ -297,7 +298,7 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
                 Unmade::Busy => Issue::Busy.message().to_owned(),
                 Unmade::Why(why) | Unmade::Left(why) => why,
             };
-            return Err(format!("{}: {why} {}", parts[at].one.name, making::after(whole, &place)));
+            return Err(format!("{}: {why} {after}", parts[at].one.name));
         }
         // What each brings along, into its own worktree.
         let all: Vec<(&Part<'_>, &Sought)> = parts.iter().zip(&sought).collect();
@@ -307,9 +308,8 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
             Ok(opened) => opened,
             Err(why) if why == super::CHECK => return Err(why),
             Err(why) => {
-                let whole = unmake(&sought, &vec![true; sought.len()]);
-                let whole = std::fs::remove_dir_all(&place).is_ok() && whole;
-                return Err(format!("{why} {}", making::after(whole, &place)));
+                let kept = unmake(&sought, &vec![true; sought.len()]);
+                return Err(format!("{why} {}", nothing(&place, &branch, &parts, &kept)));
             }
         };
         if options.repositories.is_some() {
@@ -329,35 +329,48 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
 }
 
 /// Makes all of them, an outer one before those inside it and else side by
-/// side: they are of different repositories. Where one cannot be, the others
-/// are taken back: which it was, why, and whether nothing of any stays.
-fn make(all: &[Sought], until: Instant) -> Result<(), (usize, Unmade, bool)> {
+/// side: they are of different repositories. Where one cannot be, those that
+/// were made are taken back: which it was, why, and where the new branch
+/// stays all the same.
+fn make(all: &[Sought], until: Instant) -> Result<(), (usize, Unmade, Vec<usize>)> {
     let mut made = vec![false; all.len()];
     for wave in waves(all) {
-        let mut failed = None;
+        let mut failed = Vec::new();
         for (&at, said) in wave.iter().zip(each(&wave, |&at| making::make(&all[at], until))) {
             match said {
                 Ok(()) => made[at] = true,
-                Err(why) => failed = failed.or(Some((at, why))),
+                Err(why) => failed.push((at, why)),
             }
         }
-        if let Some((at, why)) = failed {
-            let whole = unmake(all, &made) && !matches!(why, Unmade::Left(_));
-            return Err((at, why, whole));
+        let left: Vec<usize> = failed.iter().filter(|(_, why)| matches!(why, Unmade::Left(_))).map(|(at, _)| *at).collect();
+        if let Some((at, why)) = failed.into_iter().next() {
+            let mut kept = unmake(all, &made);
+            kept.extend(left);
+            kept.sort_unstable();
+            return Err((at, why, kept));
         }
     }
     Ok(())
 }
 
 /// Takes back those that were made, one inside another before that one:
-/// whether nothing of them stays.
-fn unmake(all: &[Sought], made: &[bool]) -> bool {
-    let mut whole = true;
+/// where the new branch stays all the same.
+fn unmake(all: &[Sought], made: &[bool]) -> Vec<usize> {
+    let mut kept = Vec::new();
     for wave in waves(all).into_iter().rev() {
         let wave: Vec<usize> = wave.into_iter().filter(|at| made[*at]).collect();
-        whole &= each(&wave, |&at| making::unmake(&all[at])).into_iter().all(|gone| gone);
+        let stays = each(&wave, |&at| making::unmake(&all[at]));
+        kept.extend(wave.iter().zip(stays).filter(|(_, stays)| *stays).map(|(at, _)| *at));
     }
-    whole
+    kept
+}
+
+/// Removes the folder of a piece of work that was not to be, and says what
+/// of it is there all the same.
+fn nothing(place: &Path, branch: &str, parts: &[Part<'_>], kept: &[usize]) -> String {
+    let _ = std::fs::remove_dir_all(place);
+    let kept: Vec<&str> = kept.iter().map(|at| parts[*at].one.name.as_str()).collect();
+    making::after(place, branch, &kept)
 }
 
 /// By how many of the others each is inside: those that are in none first.
@@ -443,21 +456,19 @@ pub(super) fn join(mut core: UnixStream, row: &str, id: &str, from: Option<Key>)
     let status = point.newest();
     let (within, path) = beside(work, one).ok_or_else(|| Issue::NoAccess.message().to_owned())?;
     let sought = point.sought(&within, path, &branch);
+    let after = |stays: bool| making::after(&sought.path, &branch, &[one.name.as_str()][..usize::from(stays)]);
     making::make(&sought, until).map_err(|unmade| match unmade {
-        Unmade::Taken => named(&format!("This branch or folder already exists. {}", making::after(true, &sought.path))),
+        Unmade::Taken => named("This branch or folder already exists. Nothing was made."),
         Unmade::Busy => named(Issue::Busy.message()),
-        Unmade::Why(why) => named(&format!("{why} {}", making::after(true, &sought.path))),
-        Unmade::Left(why) => named(&format!("{why} {}", making::after(false, &sought.path))),
+        Unmade::Why(why) => named(&format!("{why} {}", after(false))),
+        Unmade::Left(why) => named(&format!("{why} {}", after(true))),
     })?;
     let warnings = along(&one.name, &one.folder, &sought.path);
     let folder = sought.path.to_str().ok_or(Issue::NoAccess.message())?;
     let told = match exchange(&mut core, false, &["repository-join", row, &one.id, folder]) {
         Ok(told) => told,
         Err(why) if why == super::CHECK => return Err(why),
-        Err(why) => {
-            let whole = making::unmake(&sought);
-            return Err(format!("{why} {}", making::after(whole, &sought.path)));
-        }
+        Err(why) => return Err(format!("{why} {}", after(making::unmake(&sought)))),
     };
     // Its id in this piece of work, and the tab its setup runs in.
     let (id, terminal) = told.split_once('\n').ok_or(super::CHECK)?;

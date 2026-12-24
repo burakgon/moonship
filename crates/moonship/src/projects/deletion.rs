@@ -88,11 +88,11 @@ impl Fate {
         }
         if !of.place.is_empty() {
             let work = Path::new(&of.place);
-            let mut outer: Vec<&Path> = of.repositories.iter().map(|one| Path::new(&one.folder)).collect();
+            let mut outer: Vec<_> = of.repositories.iter().collect();
             // An outer one stands again before those inside it.
-            outer.sort_by_key(|folder| folder.components().count());
-            for folder in outer {
-                removal::recover(folder, Some(work))?;
+            outer.sort_by_key(|one| Path::new(&one.folder).components().count());
+            for one in outer {
+                removal::recover(Path::new(&one.folder), Some(work)).map_err(|why| format!("{}: {why}", one.name))?;
             }
             let there = work.is_dir() || of.repositories.iter().any(|one| Path::new(&one.folder).is_dir());
             return Ok(if there { Self::Deleted } else { Self::Missing });

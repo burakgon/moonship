@@ -133,9 +133,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         project with several repositories one of each
                                         that is ticked, all on a branch of one name
   create ID NAME [--repositories ID,ID] [--from ID KEY]...
-                                        in the project's own and in these instead,
-                                        which are ticked from then on, each from a
-                                        starting point of its own
+                                        the same in the project's own repository and
+                                        in these alone, which stay ticked; --from
+                                        says where one of them starts
   join ID REPOSITORY [--from KEY]       one more repository of the project for a
                                         workspace that is there, on the same branch
   rename ID NAME                        change the workspace name, keeping folder and branch
