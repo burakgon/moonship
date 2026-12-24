@@ -20,7 +20,7 @@ mod address;
 mod program;
 mod secrets;
 
-use super::{Answered, MOST_TOOLS, Runs, SILENT, Server, Tool, Tried, given};
+use super::{Answered, List, MOST_TOOLS, Runs, SILENT, Server, Tool, Tried, given};
 use crate::agents::environment;
 use crate::chat::js::J;
 use secrets::Secrets;
@@ -107,6 +107,42 @@ fn variable(name: &str) -> Option<String> {
 /// `text`, which `server` or an agent said, in one line without a key in it.
 pub fn without_keys(server: &Server, text: &str) -> String {
     Secrets::of(server, &variable).dotted(&line(text))
+}
+
+/// `text`, which an agent said of the servers it has, in the same way: of
+/// any in this computer's list.
+pub fn without_any_key(text: &str) -> String {
+    let list = super::path().and_then(|path| super::read_at(&path).ok()).unwrap_or_default();
+    list.servers.iter().fold(Secrets::default().dotted(&line(text)), |text, server| Secrets::of(server, &variable).hidden(&text))
+}
+
+/// What an agent tells a chat's panel of its servers in `answer`, in the same
+/// way and no more of it than is shown: one of `list` may repeat what it was
+/// given.
+pub fn plain_rows(list: &List, mut answer: J) -> J {
+    let mut rows = answer.arr("servers").to_vec();
+    for row in &mut rows {
+        let secrets = row.str("name").and_then(|name| list.of(name)).map_or_else(Secrets::default, |server| Secrets::of(server, &variable));
+        let plain = |of: &mut J, what: &str, most: usize| {
+            if let Some(text) = of.str(what).map(line) {
+                // A name and a version may be a row of letters and digits.
+                let text = if matches!(what, "why" | "about") { secrets.dotted(&text) } else { secrets.hidden(&text) };
+                of.set(what, super::cut(&text, most));
+            }
+        };
+        plain(row, "why", MOST_WHY);
+        plain(row, "version", 100);
+        let mut tools = row.arr("tools").to_vec();
+        for tool in &mut tools {
+            plain(tool, "name", 200);
+            plain(tool, "about", 200);
+        }
+        if !tools.is_empty() {
+            row.set("tools", J::Arr(tools));
+        }
+    }
+    answer.set("servers", J::Arr(rows));
+    answer
 }
 
 /// What an agent was told by `server`, as Moonship tells it.

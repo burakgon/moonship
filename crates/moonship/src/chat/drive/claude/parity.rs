@@ -457,12 +457,12 @@ fn mcp_servers(answer: &J) -> J {
                 row.set("where", scope);
             }
             if let Some(error) = server.str("error").filter(|e| !e.is_empty()) {
-                row.set("why", error.chars().take(300).collect::<String>());
+                row.set("why", error);
             }
             if let Some(version) = server.get("serverInfo").and_then(|i| i.str("version")) {
                 row.set("version", version);
             }
-            let tools: Vec<J> = server.arr("tools").iter().filter_map(|t| Some(J::obj().with("name", t.str("name")?).with("about", t.str("description").unwrap_or_default().chars().take(200).collect::<String>()))).collect();
+            let tools: Vec<J> = server.arr("tools").iter().filter_map(|t| Some(J::obj().with("name", t.str("name")?).with("about", t.str("description").unwrap_or_default()))).collect();
             row.set("tools", J::Arr(tools));
             // Claude Code's toggle works for every server it lists.
             row.set("can", J::Arr(vec![J::from("toggle"), J::from("reconnect"), J::from("signin")]));

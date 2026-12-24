@@ -115,6 +115,8 @@ impl Later {
             let Waiting { key, keep, of, .. } = self.waiting.remove(at);
             match (result, of) {
                 (Ok(answer), Some(of)) if answer.get("servers").is_some() => self.job("mcp", &key, keep, move || Ok(of.with_the_list(Some(answer)))),
+                // Its words, too, may repeat what a server was given.
+                (Err(Refusal { why, offer: None }), Some(_)) => self.job("mcp", &key, keep, move || Err(crate::mcp_list::client::without_any_key(&why))),
                 (result, _) => {
                     let line = line(&key, result);
                     self.done.push((key, line, keep));

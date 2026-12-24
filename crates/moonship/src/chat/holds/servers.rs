@@ -11,7 +11,7 @@ use crate::agents::{Agent, OFFERED};
 use crate::chat::js::J;
 use crate::mcp_list::asked::{self, Here};
 use crate::mcp_list::told::{How, Server, Signs, Told, Used};
-use crate::mcp_list::{Answered, SILENT, given, own};
+use crate::mcp_list::{Answered, SILENT, client, given, own};
 use crate::sys;
 use std::path::Path;
 
@@ -80,9 +80,11 @@ impl Of {
         if let Some(whole) = answer.as_ref().filter(|answer| answer.get("soon").is_some()) {
             return whole.clone();
         }
-        let told = crate::mcp_list::path().map(|path| asked::tell(&path, &Here::look(&path))).unwrap_or_default();
+        let path = crate::mcp_list::path();
+        let told = path.as_ref().map(|path| asked::tell(path, &Here::look(path))).unwrap_or_default();
         let has = Has { listed: self.listed(), own: if answer.is_none() { self.own() } else { vec![] } };
-        shown(answer, self, &has, &told)
+        let list = path.and_then(|path| crate::mcp_list::read_at(&path).ok()).unwrap_or_default();
+        shown(answer.map(|answer| client::plain_rows(&list, answer)), self, &has, &told)
     }
 
     /// The servers of the list that its program has.

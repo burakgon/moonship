@@ -151,19 +151,35 @@ fn a_change_of_the_list_says_when_the_chat_has_it() {
     assert_eq!(rows(&mut client), ["github until chat", "search from chat"]);
 }
 
+/// A server may repeat what it was given, in its reason and in its tools'
+/// words, and its agent passes that on.
+#[test]
+fn what_an_agent_says_of_a_server_of_the_list_has_no_key_in_it() {
+    let (ms, _, mut client) = claude_chat();
+    listed(&ms);
+    std::fs::write(ms.dir.join("home/claude-mcp"), r#"[{"name":"search","status":"failed","scope":"dynamic","error":"401\n for sk-made-up-0001"},{"name":"tracker","status":"connected","scope":"dynamic","serverInfo":{"version":"2 made-up-0003"},"tools":[{"name":"look","description":"As made-up-0003"}]}]"#).unwrap();
+    let told = client.ask(LOOK);
+    assert!(told.contains(r#""why":"401  for ••••••••""#) && told.contains(r#""version":"2 ••••••••""#) && told.contains(r#""about":"As ••••••••""#), "{told}");
+    tells_no_more_than_names(&told);
+    // Nor where it could not do what a person asks of one.
+    std::fs::write(ms.dir.join("home/claude-mcp-refuses"), "The server said: made-up-0003 is not known").unwrap();
+    let told = client.ask(r#"{"do":"mcp","server":"tracker","act":"reconnect"}"#);
+    assert!(told.contains("Claude Code says: The server said: •••••••• is not known"), "{told}");
+}
+
 /// An agent that would not have them says so, in the chat and here.
 #[test]
 fn an_agent_that_did_not_take_the_list_has_none_of_it() {
     for (agent, stand_in) in [("gemini", include_str!("acp.pl")), ("claude", super::claude::STAND_IN)] {
         let ms = agents();
-        list(&ms, &[GITHUB]);
-        std::fs::write(ms.dir.join("home/servers"), "refuse mcpServers: not allowed here\n").unwrap();
+        list(&ms, &[GITHUB, r#"{"name":"keyed","command":["keyed-mcp"],"variables":{"TOKEN":"hunter-two"},"revision":1}"#]);
+        std::fs::write(ms.dir.join("home/servers"), "refuse mcpServers: not allowed here, hunter-two\n").unwrap();
         let mut client = chat(&ms, agent, agent, stand_in);
         send(&mut client, "first");
         quiet(&mut client);
         // It may have said so before the chat was greeted.
         let (_, all) = Client::hello(&ms, "1", r#"{"hello":1,"app":"test","last":40}"#);
-        assert!(all.concat().contains("did not take your MCP servers. It says: mcpServers: not allowed here"), "{agent}: {all:?}");
+        assert!(all.concat().contains("did not take your MCP servers. It says: mcpServers: not allowed here, ••••••••"), "{agent}: {all:?}");
         assert_eq!(rows(&mut client), ["It did not take them, and says why in this chat"], "{agent}");
     }
 }

@@ -235,7 +235,7 @@ fn mcp_servers(answer: &J) -> J {
             };
             let mut row = J::obj().with("name", name).with("state", state);
             if let Some(why) = server.str("toolsError").filter(|e| !e.is_empty()) {
-                row.set("why", why.chars().take(300).collect::<String>());
+                row.set("why", why);
             }
             if let Some(version) = server.get("serverInfo").and_then(|i| i.str("version")) {
                 row.set("version", version);
@@ -248,7 +248,7 @@ fn mcp_servers(answer: &J) -> J {
                 .map(J::members)
                 .unwrap_or_default()
                 .iter()
-                .map(|(name, tool)| J::obj().with("name", tool.str("name").unwrap_or(name)).with("about", tool.str("description").unwrap_or_default().chars().take(200).collect::<String>()))
+                .map(|(name, tool)| J::obj().with("name", tool.str("name").unwrap_or(name)).with("about", tool.str("description").unwrap_or_default()))
                 .collect();
             tools.sort_by(|a, b| a.str("name").cmp(&b.str("name")));
             row.set("tools", J::Arr(tools));

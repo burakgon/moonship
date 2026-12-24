@@ -109,7 +109,8 @@ impl Acp {
         self.told.servers.in_vain();
         self.told.servers.in_vain();
         self.told.refused = true;
-        self.note("warn", &format!("{} did not take your MCP servers. It says: {why}", self.title()));
+        // It may say it with a part of what it was given.
+        self.note("warn", &format!("{} did not take your MCP servers. It says: {}", self.title(), crate::mcp_list::client::without_any_key(why)));
     }
 
     /// Whether what it is given waits for the tools of Antigravity's servers.

@@ -117,7 +117,7 @@ impl Claude {
         if self.told.takes_none && !std::mem::replace(&mut self.told.refused, true) {
             let why = response.str("error").unwrap_or_default();
             // One that does not know the request names it.
-            let words = if why.contains("mcp_set_servers") { "Update Claude Code to give it your MCP servers.".to_owned() } else { format!("Claude Code did not take your MCP servers. It says: {why}") };
+            let words = if why.contains("mcp_set_servers") { "Update Claude Code to give it your MCP servers.".to_owned() } else { format!("Claude Code did not take your MCP servers. It says: {}", crate::mcp_list::client::without_any_key(why)) };
             self.note("warn", words.trim_end_matches([' ', ':']), None);
         }
         self.let_go();

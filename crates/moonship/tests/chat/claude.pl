@@ -1397,7 +1397,10 @@ while (defined(my $in = take())) {
                 $told = { mcpServers => $json->decode(join '', <$has>) };
                 $_->{status} = 'connected' for grep { $main::joined{ $_->{name} } } @{ $told->{mcpServers} };
             }
-            out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $told } });
+            # With the words in `claude-mcp-refuses` it does not connect one again.
+            my %answer = (subtype => 'success', response => $told);
+            if ($sub eq 'mcp_reconnect' && open my $why, '<', "$ENV{HOME}/claude-mcp-refuses") { %answer = (subtype => 'error', error => join '', <$why>) }
+            out({ type => 'control_response', response => { request_id => $in->{request_id}, %answer } });
         }
     } elsif ($type eq 'user') {
         if ($main::late) { $main::late = 0; state('idle'); }
