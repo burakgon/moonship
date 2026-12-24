@@ -609,9 +609,10 @@ impl Bar {
         if self.foot.on { self.foot.top() } else { self.size.1 as i32 }
     }
 
-    /// Whether a workspace of the computer in front is muted.
+    /// Whether a workspace of the computer in front is muted, and with it each
+    /// of its repositories.
     pub fn workspace_muted(&self, workspace: &str) -> bool {
-        !workspace.is_empty() && self.sidebar.list.muted(&Row::Workspace(workspace.to_owned()))
+        !workspace.is_empty() && self.sidebar.list.muted(&Row::Workspace(self.projects.row_id(workspace).to_owned()))
     }
 
     /// Whether a Terminal of the computer in front is muted: its

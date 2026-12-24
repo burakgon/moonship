@@ -143,7 +143,7 @@ fn rung(app: &mut App) -> (Vec<String>, Vec<String>) {
 
 /// How it rings when `ask` has agents ask, together: what sounds then and
 /// what is posted, and nothing more after it.
-fn rings(app: &mut App, ask: impl FnOnce()) -> (Vec<String>, Vec<String>) {
+pub(super) fn rings(app: &mut App, ask: impl FnOnce()) -> (Vec<String>, Vec<String>) {
     let before = rung(app);
     ask();
     // An Alert is due 150 ms after the first agent asked: one that rings

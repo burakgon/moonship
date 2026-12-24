@@ -128,12 +128,13 @@ impl Bar {
         self.window_with(id).map(|window| *window == self.holds)
     }
 
-    /// The window a workspace is in.
+    /// The window a workspace is in, by its id or that of one of its
+    /// repositories.
     pub fn window_of(&self, workspace: &str) -> &Holds {
         if self.windows.none() {
             return &Holds::Everything;
         }
-        match self.projects.find(workspace) {
+        match self.projects.row_of(workspace) {
             Some(ws) => self.window_of_listed(ws),
             None => self.windows.window_of(workspace, None),
         }
@@ -192,7 +193,7 @@ impl Bar {
             Action::Add { project, .. } => self.window_of_project(project),
             // The page of its project, with its folder chosen there; a temp
             // project has one of its own.
-            Action::Work { workspace, .. } => match self.projects.find(workspace) {
+            Action::Work { workspace, .. } => match self.projects.row_of(workspace) {
                 Some(ws) if !ws.temp => self.window_of_project(&ws.root),
                 _ => self.window_of(workspace),
             },

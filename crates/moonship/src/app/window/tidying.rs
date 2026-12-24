@@ -934,7 +934,8 @@ impl Viewer {
             return true;
         }
         if !open && !notice.workspace.is_empty() {
-            self.list_action(view, Action::Open { computer, workspace: notice.workspace.clone(), terminal: None });
+            let workspace = self.bar.as_ref().map_or(&*notice.workspace, |bar| bar.projects.row_id(&notice.workspace)).to_owned();
+            self.list_action(view, Action::Open { computer, workspace, terminal: None });
         }
         false
     }
@@ -947,9 +948,10 @@ impl Viewer {
         if notice.kind != Kind::Checks || crate::notifications::from_program(&notice.about) {
             return self.open_pull_at(view, &notice.workspace, &notice.link);
         }
-        // Whose it is where files go by repository, the link says.
-        match self.bar.as_ref().and_then(|bar| bar.projects.find(&notice.workspace)) {
-            Some(ws) if ws.by_repository() => return self.open_pull_at(view, &notice.workspace, &notice.link),
+        // By a repository's own id it is that one's. By the workspace's, where
+        // files go by repository, the link says whose it is.
+        match self.bar.as_ref().and_then(|bar| bar.projects.row_of(&notice.workspace)) {
+            Some(ws) if ws.by_repository() && ws.id == notice.workspace => return self.open_pull_at(view, &notice.workspace, &notice.link),
             Some(_) => {}
             None => return false,
         }

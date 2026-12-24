@@ -1732,6 +1732,49 @@ fn the_pull_request_of_the_one_repository_in_a_folder_has_one_page_and_work_goes
     assert_eq!(made_from(&host, &web), git_in(&web, &host.0, &["rev-parse", "topic"]));
 }
 
+/// The window that has a workspace has the pull requests of all of its
+/// repositories: what is pressed in the main one for the second, in Pull
+/// Requests or on news that its computer tells by that one's own id, opens
+/// there. Muted, the workspace has no news of any of them.
+#[test]
+fn the_pull_request_of_the_second_opens_in_the_window_that_has_the_workspace() {
+    let mut both = Both::with(|host, web, server| {
+        at_github(host, web, server);
+        terminal_in(host, "Atlas", "Notes");
+        std::fs::write(host.0.join("config/settings"), "pull-watch = off\nring-checks = sound\n").unwrap();
+    });
+    both.says("repository 1 server, #8 Checks failing");
+    let list = both.host.ok(&["projects", "list"]);
+    let at = list.find(r#"","name":"server","at":"#).unwrap();
+    let server = &list[at - 32..at];
+    let (app, host) = (&mut both.app, &both.host);
+    let news = |title: &str| drop(host.ok(&["list", "notify", "checks", title, "server: test failed", server, "0", "https://github.com/acme/server/pull/8", title]));
+    assert_eq!(own_window::rings(app, || news("One")).0.len(), 1);
+    host.ok(&["list", "mute", first_workspace(&list), "on"]);
+    until(|| own_window::rings(app, || news("Two")).0.is_empty());
+
+    let own = own_window::open(app, &own_window::project(host, "web"));
+    let there = |app: &mut App| own_window::within(app, own, pull_tabs);
+    let is_there = |app: &mut App| {
+        until(|| matches!(&there(app)[..], [tab] if tab.starts_with("front server #8")));
+        assert!(pull_tabs(app).is_empty() && !app.scene().contains("\npr page "), "{}", app.scene());
+        own_window::within(app, own, |app| app.click("tab 1"));
+        until(|| matches!(&there(app)[..], [tab] if tab.starts_with("back server #8")));
+    };
+    app.ask("focus in");
+    app.ask("command 121");
+    see(app, "\npulls row #8 ");
+    app.click("pulls row #8");
+    see(app, "\npulls action Open ");
+    app.click("pulls action Open");
+    is_there(app);
+    app.ask("focus in");
+    app.click("button bell");
+    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(" | Two |")));
+    app.click("bell-row 0");
+    is_there(app);
+}
+
 /// Two repositories whose names are cut say which is which wherever they
 /// stand: on the button and over the commits.
 #[test]

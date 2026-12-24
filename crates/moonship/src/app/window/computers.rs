@@ -1157,7 +1157,7 @@ impl Viewer {
     pub(super) fn resume_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
         // Another window may have reopened this while the search was up.
-        match bar.projects.find(id).map(|ws| bar.workspace_terminal(ws)) {
+        match bar.projects.row_of(id).map(|ws| bar.workspace_terminal(ws)) {
             Some(Some(t)) => {
                 self.look_at(view, t);
                 self.restore_workspace(view, t);
@@ -1170,7 +1170,7 @@ impl Viewer {
     /// project's, of any other the same with its folder chosen.
     pub(super) fn workspace_page(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.find(id) else {
+        let Some(ws) = bar.projects.row_of(id) else {
             // Deleted or taken off meanwhile, here or in another window.
             let why = bar.projects.error.clone().filter(|_| !bar.projects.ready);
             return self.opening_failed(view, why.as_deref().unwrap_or("This workspace is gone."));

@@ -179,6 +179,12 @@ impl Projects {
     pub fn row_of(&self, id: &str) -> Option<&Workspace> {
         self.find(id).or_else(|| self.workspaces.iter().find(|ws| ws.holds(id)))
     }
+
+    /// The id of that row, for what is known by rows alone; the same where
+    /// none has it.
+    pub fn row_id<'a>(&'a self, id: &'a str) -> &'a str {
+        self.row_of(id).map_or(id, |ws| &ws.id)
+    }
 }
 
 impl Projects {

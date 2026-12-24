@@ -42,7 +42,7 @@ impl Viewer {
         let Some(bar) = self.list_named(computer) else { return self.another(computer, &Holds::Everything) };
         // What a list of its own has yet to hear of was led to it.
         let told = match action {
-            Action::Open { workspace, .. } | Action::Work { workspace, .. } | Action::CloseTemp(workspace) => bar.projects.find(workspace).is_some(),
+            Action::Open { workspace, .. } | Action::Work { workspace, .. } | Action::CloseTemp(workspace) => bar.projects.row_of(workspace).is_some(),
             Action::Agent { terminal, .. } | Action::Helper { terminal, .. } => bar.window_with(*terminal).is_some(),
             _ => true,
         };
@@ -64,7 +64,8 @@ impl Viewer {
         }
     }
 
-    /// The other window a workspace is in, by its id.
+    /// The other window a workspace is in, by its id or that of one of its
+    /// repositories.
     pub(super) fn window_of(&self, computer: &str, workspace: &str) -> Option<View> {
         self.window_for(&Action::Open { computer: computer.to_owned(), workspace: workspace.to_owned(), terminal: None })
     }
