@@ -174,21 +174,24 @@ pub(super) fn given(agent: Agent, argv: &[String], profile: &[String], folder: &
     // Antigravity says all of it in one line, or nothing.
     let seen = |name: &str| works.words.iter().any(|word| word == name) || agent == Agent::Antigravity && works.rights;
     let (all, tools) = own(agent, argv);
+    // Each of them counts once.
     let mut profile: Vec<&String> = profile.iter().collect();
+    let mut of = |word: &String| profile.iter().position(|one| *one == word).map(|at| profile.remove(at)).is_some();
     let mut given = Given { again: tools.into_iter().collect(), lost: Vec::new() };
     // Whether it can be let do everything, and whether it is told to ask.
     let (mut may_all, mut asks) = (false, false);
     let mut words = all;
     while let [word, rest @ ..] = words {
-        // Each of them counts once.
-        let of_profile = profile.iter().position(|one| *one == word).map(|at| profile.remove(at)).is_some();
+        let of_profile = of(word);
         words = rest;
         // What stands behind it is a message.
         if word == "--" {
             break;
         }
-        // The conversation, a message, a command that opens one.
+        // The conversation, a message, a command that opens one; of the
+        // profile's, the value of an option that is not known here.
         if word.len() < 2 || !word.starts_with('-') {
+            given.again.extend(of_profile.then(|| word.clone()));
             continue;
         }
         let (mut name, mut value) = word.split_once('=').map_or((word.as_str(), None), |(name, value)| (name, Some(value)));
@@ -213,6 +216,11 @@ pub(super) fn given(agent: Agent, argv: &[String], profile: &[String], folder: &
         };
         let (values, rest) = rest.split_at(its);
         words = rest;
+        if of_profile {
+            for value in values {
+                of(value);
+            }
+        }
         let value = value.or(values.first().map(String::as_str)).unwrap_or_default();
         let mut whole: Vec<String> = std::iter::once(word).chain(values).cloned().collect();
         match name {
@@ -405,5 +413,9 @@ mod tests {
         // Nor in one that woke already, whose conversation is named first.
         let woken = given(Agent::Claude, &words("claude --resume 7b1 --verbose --chrome --moon"), &words("--model opus --verbose --chrome"), "/w", now(""), || false);
         assert_eq!(woken, Given { again: words("--verbose --chrome"), lost: words("--moon") });
+        // One that is not known here has its value, and a message is none.
+        let of = |line: &str| given(Agent::Claude, &words(line), &words("--effort high --moon full"), "/w", now("--effort low"), || false);
+        assert_eq!(of("claude --effort high --moon full high full"), Given { again: words("--moon full --effort low"), lost: vec![] });
+        assert_eq!(of("claude --resume 7b1 --moon full --effort low"), Given { again: words("--moon full --effort low"), lost: vec![] });
     }
 }

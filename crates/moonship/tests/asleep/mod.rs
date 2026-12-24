@@ -919,7 +919,7 @@ fn return_wakes_it_in_the_same_conversation_profile_folder_and_words() {
     let ms = person_of_several();
     // The profile gives it an option that Moonship does not know, too.
     let profiles = ms.dir.join("config/profiles");
-    std::fs::write(&profiles, std::fs::read_to_string(&profiles).unwrap().replace("--add-dir /a", "--moon --add-dir /a")).unwrap();
+    std::fs::write(&profiles, std::fs::read_to_string(&profiles).unwrap().replace("--add-dir /a", "--moon full --add-dir /a")).unwrap();
     let mut open = ms.command(&["open", "--", "claude@work", "--settings", "x.json", "--model", "opus", "fix the login"]);
     let mut claude = Claude::opened(&ms, open.current_dir(ms.dir.join("home/orbit")));
     let as_whom = format!("in orbit home={}/homes/work note=work profile=claude@work", ms.dir.display());
@@ -928,7 +928,7 @@ fn return_wakes_it_in_the_same_conversation_profile_folder_and_words() {
     claude.wakes(2);
     assert_eq!(ran(&ms)[1], as_whom);
     // The model is the conversation's own. Its first message was sent once.
-    assert_eq!(starts(&ms)[1], format!("--resume {} --moon --add-dir /a --settings x.json --effort medium --permission-mode default", claude.session));
+    assert_eq!(starts(&ms)[1], format!("--resume {} --moon full --add-dir /a --settings x.json --effort medium --permission-mode default", claude.session));
     // Once more, with the words it has now, none of which is lost.
     claude.rests();
     claude.falls_asleep();
