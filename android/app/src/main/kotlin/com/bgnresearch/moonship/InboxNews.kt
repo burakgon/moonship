@@ -255,6 +255,10 @@ internal class InboxComputer(
 
     private fun title(notice: Notice) = words.say(notice.title)
 
+    /** The id of the workspace a notification is of. One of a second repository has that repository's own. */
+    private fun home(notice: Notice): String = if (notice.workspace in workspaces) notice.workspace else
+        workspaces.entries.firstOrNull { (_, place) -> notice.workspace in place.repositories.values }?.key ?: notice.workspace
+
     /** What was said, under a name, in one line: the notification's words, else what it is titled. */
     private fun said(notice: Notice) = words.sentences(notice.body).summaryLine().ifEmpty { title(notice) }
 
@@ -264,7 +268,8 @@ internal class InboxComputer(
     private fun tab(terminal: Int, item: InboxNews.Item): InboxRow {
         val notice = item.newest
         val agent = agents.firstOrNull { it.terminal == terminal }
-        val workspace = workspaces[notice.workspace]
+        val home = home(notice)
+        val workspace = workspaces[home]
         val run = runName(terminal, item)
         val name = listOf(run, agent?.name, workspace?.name, notice.about).firstOrNull { !it.isNullOrEmpty() }
         val sign = when (notice.kind) {
@@ -279,7 +284,7 @@ internal class InboxComputer(
             agent?.project ?: workspace?.project.orEmpty(), if (name == null && notice.body.isEmpty()) "" else said(notice), sign,
             when {
                 open -> InboxRow.Goes.Tab(terminal)
-                workspace != null -> InboxRow.Goes.Workspace(notice.workspace)
+                workspace != null -> InboxRow.Goes.Workspace(home)
                 else -> InboxRow.Goes.Gone
             },
             apart = run == null && (agent?.apart ?: (workspace?.apart == true)),
@@ -293,15 +298,17 @@ internal class InboxComputer(
     private fun pull(link: String, item: InboxNews.Item): InboxRow {
         val notice = item.newest
         val number = link.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').toLongOrNull()
-        val workspace = workspaces[notice.workspace]
+        val home = home(notice)
+        val workspace = workspaces[home]
         val there = workspace?.repositories.orEmpty()
+        val own = if (home == notice.workspace) null else there.entries.firstOrNull { it.value == notice.workspace }
         // The name of a repository there stands before what is said ("server: Merged into main."). Any other belongs to the words, as that of whoever wrote
         // a comment does; the repository is then the one whose request this is.
-        val named = there.entries.filter { notice.body.startsWith(it.key + ": ") }.maxByOrNull { it.key.length }
+        val named = (own?.let(::listOf) ?: there.entries).filter { notice.body.startsWith(it.key + ": ") }.maxByOrNull { it.key.length }
         val said = notice.body.drop(named?.let { it.key.length + 2 } ?: 0)
-        val one = named ?: there.entries.firstOrNull { pulls[it.value]?.link == link }
+        val one = own ?: named ?: there.entries.firstOrNull { pulls[it.value]?.link == link }
         // Each repository of several has a note of its own, and so has the only one in a folder without Git.
-        val of = if (there.isEmpty()) notice.workspace else one?.value
+        val of = if (there.isEmpty()) home else one?.value
         val note = of?.let { pulls[it] }?.takeIf { it.number == number }
         val merged = notice.title == "Merged"
         val waits = !merged && note?.waits == true
@@ -319,7 +326,7 @@ internal class InboxComputer(
             workspace?.project?.takeIf { it != called }.orEmpty(),
             if (why) joined(words.say(came), told) else told, if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
             // A page of the web where it is of no workspace, or of a repository, that is there.
-            if (workspace == null || of == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(notice.workspace, number, link, of), past = !merged && !waits, waits = waits)
+            if (workspace == null || of == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(home, number, link, of), past = !merged && !waits, waits = waits)
     }
 
     /** A task's news that left no tab. One an agent made, or that switched itself off, waits until it is switched on or taken away. */
@@ -358,6 +365,7 @@ internal class InboxComputer(
     private fun alone(item: InboxNews.Item): InboxRow {
         val notice = item.newest
         val plan = notice.kind == "renewed" || notice.kind == "resets"
+        val home = home(notice)
         val mark = when {
             plan -> maker(notice.title)?.let { InboxRow.Mark.Maker(it) } ?: InboxRow.Mark.Icon(G.Gauge)
             notice.kind == "checks" -> InboxRow.Mark.Icon(G.ListChecks)
@@ -367,7 +375,7 @@ internal class InboxComputer(
         val goes = when {
             plan -> InboxRow.Goes.Usage
             notice.terminal in tabs -> InboxRow.Goes.Tab(notice.terminal)
-            notice.workspace in workspaces -> InboxRow.Goes.Workspace(notice.workspace)
+            home in workspaces -> InboxRow.Goes.Workspace(home)
             notice.link.isNotEmpty() -> InboxRow.Goes.Page(notice.link)
             notice.terminal != 0 || notice.workspace.isNotEmpty() -> InboxRow.Goes.Gone
             else -> InboxRow.Goes.Nowhere
@@ -379,7 +387,7 @@ internal class InboxComputer(
         }
         // A banked reset in its last day is gone unless the person uses it.
         val waits = notice.kind == "resets" && item.unread.isNotEmpty()
-        return row(item, notice.number.toString(), mark, title(notice), workspaces[notice.workspace]?.project.orEmpty(),
+        return row(item, notice.number.toString(), mark, title(notice), workspaces[home]?.project.orEmpty(),
             joined(if (notice.byProgram) words.say(notice.about) else null, words.sentences(notice.body).summaryLine()), sign, goes,
             past = sign == Signal.Plan && !waits, state = state, waits = waits)
     }

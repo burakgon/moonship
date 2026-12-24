@@ -25,6 +25,10 @@ import kotlinx.coroutines.yield
 internal fun List<WorkspaceInfo>.holding(id: String): WorkspaceInfo? =
     firstOrNull { it.id == id } ?: firstOrNull { row -> row.repositories.any { it.id == id } }
 
+/** Whether what is told of this [id], a workspace's or that of a repository in it, is of one that was [muted]. */
+internal fun List<WorkspaceInfo>.isMuted(id: String, muted: Set<String>) =
+    id.isNotEmpty() && muted.isNotEmpty() && (holding(id)?.id ?: id) in muted
+
 /** The repository with this [id] as a workspace of its own; the workspace itself where it names none of that id. */
 internal fun WorkspaceInfo.part(id: String): WorkspaceInfo = repositories.firstOrNull { it.id == id }?.let(::alone) ?: this
 

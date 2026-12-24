@@ -243,6 +243,26 @@ class InboxTest {
             row("Checks failed", "server: lint failed.", InboxComputer.Place("web", "Fix")).says())
     }
 
+    /** One of a second repository has that one's own id: its row is of the workspace that holds it, leads to that request, and is as quiet as the workspace. */
+    @Test fun aNotificationOfASecondRepositoryIsOfTheWorkspaceThatHoldsIt() {
+        val list = Examples.list(Examples.repositories("lists", "beside")).workspaces
+        val item = list[1]
+        val server = item.repositories[1].id
+        val eight = "https://github.com/acme/server/pull/8"
+        val place = InboxComputer.Place("web", "Fix", repositories = item.repositories.associate { it.name to it.id })
+        fun row(body: String, checks: String? = null) = computer(news(notice(4, "checks", "Checks failed", """"body":"$body","workspace":"$server","link":"$eight"""", at = 1500)),
+            workspaces = mapOf(item.id to place),
+            pulls = checks?.let { mapOf(server to PullNote(8, "open", it, false, of = server)) }.orEmpty()).single()
+        for (body in listOf("server: lint failed.", "lint failed.")) assertEquals(listOf("server #8 Fix", "web", "lint failed.", Goes.Pull(item.id, 8, eight, server)),
+            row(body).let { listOf(it.title, it.place, it.line.text, it.goes) })
+        assertTrue(row("server: lint failed.", "failing").waits && !row("server: lint failed.", "passing").waits)
+        // No other's name is taken off the words, as that of whoever wrote a comment.
+        assertEquals("web: Is it kept?", row("web: Is it kept?").line.text)
+        assertEquals(listOf(true, true, false, false, false), listOf(item.id, server, list[0].id, "gone", "").map { list.isMuted(it, setOf(item.id)) })
+        // One that is in no workspace now is muted by its own id alone, as before.
+        assertEquals(listOf(true, false), listOf("gone", server).map { list.isMuted(it, setOf("gone")) })
+    }
+
     /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. */
     @Test fun theOnlyRepositoryOfAFolderHasItsOwnNote() {
         for (said in listOf("lint failed.", "web: lint failed.")) {
@@ -252,6 +272,10 @@ class InboxTest {
             assertTrue(row("failing").waits && !row("passing").waits)
             assertEquals(listOf("#7 acme", "lint failed.", Goes.Pull("row", 7, pull7, "one")), row("failing").let { listOf(it.title, it.line.text, it.goes) })
         }
+        // Or it is told of by that id.
+        val told = news(notice(4, "checks", "Checks failed", """"body":"lint failed.","workspace":"one","link":"$pull7"""", at = 1500))
+        val row = computer(told, workspaces = mapOf("row" to InboxComputer.Place("acme", "acme", repositories = mapOf("web" to "one")))).single()
+        assertEquals(listOf("#7 acme", Goes.Pull("row", 7, pull7, "one")), listOf(row.title, row.goes))
     }
 
     /** A row has one mark, however many repositories have a request: of the one that needs a look first. */

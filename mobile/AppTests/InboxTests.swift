@@ -409,6 +409,41 @@ extension Refusal {
         #expect(mac.rows()[0].goes == page)
     }
 
+    /// One of a second repository has that one's own id: its row is of the
+    /// workspace that holds it, leads to that request, and is as quiet as
+    /// the workspace.
+    @Test func aNotificationOfASecondRepositoryIsOfTheWorkspaceThatHoldsIt() throws {
+        let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", "beside")).utf8))
+        let item = list.workspaces[1]
+        let (row, web, server) = (item.id.word, item.repos[0].id, item.repos[1].id)
+        let eight = "https://github.com/acme/server/pull/8"
+        func told(_ body: String) -> String {
+            notice(4, "checks", "Checks failed", #""body":"\#(body)","workspace":"\#(server.word)","link":"\#(eight)""#)
+        }
+        for body in ["server: lint failed.", "lint failed.", "web: Is it kept?"] {
+            var mac = try computer(told(body))
+            mac.workspaces = [row: ("web", "Fix")]
+            mac.repositories = [row: ["web": web, "server": server]]
+            let its = try #require(mac.rows().first)
+            #expect(its.title == "server #8 Fix" && its.place == "web")
+            // No other's name is taken off the words, as that of whoever
+            // wrote a comment.
+            #expect(its.line == (body.hasPrefix("web") ? body : "lint failed."))
+            #expect(its.goes == .pull(workspace: row, repository: server.key, page: URL(string: eight)))
+        }
+        // Muted with its workspace, and found by it.
+        let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        host.projects.take(list, on: host)
+        let its = try #require(try notices(told("server: lint failed.")).notifications.first)
+        var state = ListState()
+        state.muted = [row]
+        host.layout.list = state
+        #expect(host.mutes(its) && host.projects.row(of: server.word)?.workspace?.id == item.id)
+        state.muted = [list.workspaces[0].id.word]
+        host.layout.list = state
+        #expect(!host.mutes(its))
+    }
+
     /// Before the words stands a repository's name only where the workspace
     /// has one of that name: who wrote a comment is named there too.
     @Test func aNameBeforeTheWordsIsARepositoryOnlyWhereTheWorkspaceHasIt() throws {

@@ -99,7 +99,7 @@ internal class NoticeBook(private val host: Computer, private val board: ListBoa
     }
 
     /** Whether what a notification is of is muted: it stands in the Inbox, and counts nowhere. */
-    fun mutes(notice: Notice) = notice.workspace.isNotEmpty() && notice.workspace in board.marks?.muted.orEmpty() ||
+    fun mutes(notice: Notice) = host.projects.listing.workspaces.isMuted(notice.workspace, board.marks?.muted.orEmpty()) ||
         notice.terminal != 0 && StatusHold.muted(notice.terminal, host.sidebar)
 
     /** Reads them where they changed since they were read, or where that did not come. What does not come is asked again, a few times. */

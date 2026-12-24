@@ -227,7 +227,11 @@ extension Computer {
     /// and counts nowhere.
     func mutes(_ notice: ListNotice) -> Bool {
         guard let muted = layout.list?.muted, !muted.isEmpty else { return false }
-        if !notice.workspace.isEmpty, muted.contains(notice.workspace) { return true }
+        if !notice.workspace.isEmpty,
+            muted.contains(projects.row(of: notice.workspace)?.workspace?.id.word ?? notice.workspace)
+        {
+            return true
+        }
         var tab = notice.terminal
         while let opener = layout.parents[tab] { tab = opener }
         return tab != 0 && muted.contains(String(tab))
@@ -465,11 +469,19 @@ struct InboxComputer {
         notice.body.isEmpty ? words.local(notice.title) : words.sentences(notice.body)
     }
 
+    /// The id of the workspace a notification is of. One of a second
+    /// repository has that repository's own.
+    private func home(_ notice: ListNotice) -> String {
+        if workspaces[notice.workspace] != nil { return notice.workspace }
+        return repositories.first { $0.value.values.contains { $0.word == notice.workspace } }?.key ?? notice.workspace
+    }
+
     /// A tab whose agent waits for nobody now, or that was closed.
     private func tab(_ terminal: TerminalID, _ item: InboxNews.Item) -> InboxRow {
         let notice = item.newest
         let agent = agents.first { $0.id == terminal }
-        let workspace = workspaces[notice.workspace]
+        let home = home(notice)
+        let workspace = workspaces[home]
         let run = runName(terminal, item)
         let name = [run, agent?.name, workspace?.name, notice.about].compactMap { $0 }.first { !$0.isEmpty }
         let sign: StatusGlyph.State =
@@ -484,13 +496,13 @@ struct InboxComputer {
         return row(
             item, InboxRow.tab(id, terminal),
             run == nil ? .agent(agent?.mark ?? Self.maker(notice.title)) : .symbol("clock"),
-            name ?? words.local(notice.title), apart: run == nil && (agent?.apart ?? apart.contains(notice.workspace)),
+            name ?? words.local(notice.title), apart: run == nil && (agent?.apart ?? apart.contains(home)),
             place: agent?.project ?? workspace?.project ?? "",
             line: name == nil && notice.body.isEmpty ? "" : said(notice), sign,
             // Its question was answered, its failure left behind.
             past: sign != .done && agent.map { StatusGlyph.State($0.state) } != sign,
             again: !open || unseen.contains(terminal),
-            open ? .tab(terminal) : workspace != nil ? .workspace(notice.workspace) : .gone)
+            open ? .tab(terminal) : workspace != nil ? .workspace(home) : .gone)
     }
 
     /// It goes by its own title where the computer's note of it is known, else
@@ -498,17 +510,20 @@ struct InboxComputer {
     private func pull(_ link: String, _ item: InboxNews.Item) -> InboxRow {
         let notice = item.newest
         let number = URL(string: link).flatMap { Int($0.lastPathComponent) }
-        let there = repositories[notice.workspace] ?? [:]
+        let home = home(notice)
+        let there = repositories[home] ?? [:]
+        let own = home == notice.workspace ? nil : there.first { $0.value.word == notice.workspace }
         // The name of a repository there stands before what is said ("server:
         // Merged into main."). Any other belongs to the words, as that of
         // whoever wrote a comment does; the repository is then the one whose
         // request this is.
-        let named = there.filter { notice.body.hasPrefix("\($0.key): ") }.max { $0.key.count < $1.key.count }
+        let named = (own.map { [$0] } ?? Array(there)).filter { notice.body.hasPrefix("\($0.key): ") }
+            .max { $0.key.count < $1.key.count }
         let said = String(notice.body.dropFirst(named.map { $0.key.count + 2 } ?? 0))
-        let one = named ?? there.first { notice.page != nil && pulls[$0.value.word]?.page == notice.page }
+        let one = own ?? named ?? there.first { notice.page != nil && pulls[$0.value.word]?.page == notice.page }
         // Each repository of several has a note of its own, and so has the
         // only one in a folder without Git.
-        let key = there.isEmpty ? notice.workspace : one?.value.word
+        let key = there.isEmpty ? home : one?.value.word
         let note = key.flatMap { pulls[$0] }.flatMap { $0.number == number ? $0 : nil }
         let merged = notice.title == "Merged"
         let waits = !merged && note?.waits == true
@@ -520,7 +535,7 @@ struct InboxComputer {
         let says = said.hasPrefix("The agent was not told")
         let came = says ? String(notice.title.dropLast(untold.count)) : notice.title
         let told = said.isEmpty ? words.local(notice.title) : words.sentences(said)
-        let workspace = workspaces[notice.workspace]
+        let workspace = workspaces[home]
         // The only one goes without its name.
         let several = there.count > 1 ? one : nil
         let title = ReviewSource.visible(note?.title ?? "")
@@ -540,7 +555,7 @@ struct InboxComputer {
             merged ? .done : asks ? .question : .failed, past: !merged && !waits, waits: waits,
             gone
                 ? notice.page.map(InboxRow.Goes.page) ?? .gone
-                : .pull(workspace: notice.workspace, repository: several?.value.key, page: notice.page))
+                : .pull(workspace: home, repository: several?.value.key, page: notice.page))
     }
 
     /// A task's news that left no tab. One an agent made, or that switched
@@ -583,6 +598,7 @@ struct InboxComputer {
     /// What stands for itself: a plan that renewed, what a program posted.
     private func alone(_ item: InboxNews.Item) -> InboxRow {
         let notice = item.newest
+        let home = home(notice)
         let whose = notice.byProgram ? words.local(notice.about) : ""
         let line = [whose, notice.body.isEmpty ? "" : words.sentences(notice.body)].filter { !$0.isEmpty }
         let mark: InboxRow.Mark
@@ -600,8 +616,8 @@ struct InboxComputer {
                 .usage
             } else if tabs.contains(notice.terminal) {
                 .tab(notice.terminal)
-            } else if workspaces[notice.workspace] != nil {
-                .workspace(notice.workspace)
+            } else if workspaces[home] != nil {
+                .workspace(home)
             } else if let page = notice.page {
                 .page(page)
             } else {
@@ -611,7 +627,7 @@ struct InboxComputer {
         let waits = notice.kind == .resets && !item.unread.isEmpty
         return row(
             item, "\(id)-\(notice.number)", mark, words.local(notice.title),
-            place: workspaces[notice.workspace]?.project ?? "", line: line.joined(separator: " · "), sign,
+            place: workspaces[home]?.project ?? "", line: line.joined(separator: " · "), sign,
             past: sign == .limit && !waits, waits: waits, goes)
     }
 

@@ -503,9 +503,12 @@ final class Projects {
         if let row = row(for: terminal) { last[row.id] = terminal }
     }
 
-    /// A workspace by its id in the computer's list, and a project by its
-    /// folder, as the computer told them last.
-    func row(of workspace: String) -> Row? { rows.first { $0.workspace?.id.word == workspace } }
+    /// A workspace by its id in the computer's list, or by that of one of its
+    /// repositories, and a project by its folder, as the computer told them last.
+    func row(of workspace: String) -> Row? {
+        rows.first { $0.workspace?.id.word == workspace }
+            ?? rows.first { $0.workspace?.repos.contains { $0.id.word == workspace } == true }
+    }
     func group(of root: String) -> Group? { told.first { $0.primary?.root.utf8.elementsEqual(root.utf8) == true } }
     /// The repositories of the project that `item` is in, where the computer
     /// tells of any: those that a piece of work was made in can be fewer.
