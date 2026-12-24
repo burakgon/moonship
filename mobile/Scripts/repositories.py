@@ -4,8 +4,8 @@ their pictures show.
 
   web    with server and docs beside it, and three works in web and server: "Keep the login" has files to commit in both
          and a commit to push in server, "Show the plan" files in web and a commit to push in server, "Sign in once" a
-         pull request of each, the checks of server's failed. In the project's own folders server has a change, and a
-         branch "next" to start from.
+         pull request of each, with a notification of each: web's was approved, the checks of server's failed. In the
+         project's own folders server has a change, and a branch "next" to start from.
   acme   a folder without Git that holds eight of them: a merge waits in api, one has a long name, one a commit to push.
          Beside them lie a note, and a recording too large to go along with new work.
   sketch a folder without Git that holds one alone, pages, with a change in it, and a drawing beside it.
@@ -228,6 +228,11 @@ request("web", 12, "Sign in once", "Asks for the password once a month.\n\nGoes 
         "APPROVED")
 request("server", 8, "Keep the login", "A token lasts thirty days.\n\nGoes with acme/web#12.", False, "BLOCKED",
         "REVIEW_REQUIRED")
+# Told in the words of the computer's watch: of which of several it is stands before what is said.
+for name, number, title, said in (("web", 12, "A review came", "ada approved it."),
+                                  ("server", 8, "Checks failed", "test failed.")):
+    run(moonship, "list", "notify", "checks", title, f"{name}: {said}", signs["id"], signs["terminal"],
+        f"https://github.com/acme/{name}/pull/{number}", f"pr-{name}")
 
 if "chats" in sys.argv[1:]:
     # The stand-in writes a journal of its own for each of so many.

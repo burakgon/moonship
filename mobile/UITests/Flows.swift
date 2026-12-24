@@ -7811,8 +7811,8 @@ final class Flows: XCTestCase {
     /// name that Android's picture of it has (TourRepositories.kt), so that
     /// both can be laid beside each other. MS_TEST_PARTS names the parts and
     /// their order: list, changes, folder, gone, requests, files, column,
-    /// pulls, alone, then those that change what the others show: work,
-    /// join, together, deletion; and chats, with MS_TEST_CHAT_AGENT=1.
+    /// pulls, bell, alone, then those that change what the others show:
+    /// work, join, together, deletion; and chats, with MS_TEST_CHAT_AGENT=1.
     /// MS_TEST_TURKISH=1 and MS_TEST_LARGE=1 show them in Turkish and in the
     /// largest text.
     func testSeveralRepositoriesInPictures() throws {
@@ -7837,6 +7837,13 @@ final class Flows: XCTestCase {
                 openMore("more-pulls")
                 XCTAssertTrue(element("pull-row-server #8").waitForExistence(timeout: 40), app.debugDescription)
                 picture("pulls", after: 2)
+                homeTab("agents")
+            case "bell":
+                homeTab("inbox")
+                let told = placeRow("inbox-row-pull-", "server #8 Keep the login")
+                XCTAssertTrue(told.waitForExistence(timeout: 20), app.debugDescription)
+                XCTAssertTrue(placeRow("inbox-row-pull-", "web #12 Sign in once").exists, app.debugDescription)
+                picture("bell", after: 2)
                 homeTab("agents")
             case "alone": theOnlyOneOfAFolder()
             case "work": workInSeveral()

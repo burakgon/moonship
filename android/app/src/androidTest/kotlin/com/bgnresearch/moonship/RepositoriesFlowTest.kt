@@ -162,6 +162,21 @@ internal class RepositoriesFlowTest : Tour() {
         waitFor(told, 20_000) { session.screen?.text?.contains(told) == true }
     }
 
+    /** What was told of the request of the second one names it, and a press leads to its page. */
+    @Test fun whatIsToldOfARequestLeadsToItsRepository() {
+        begin(workspaces = 5)
+        val ws = checkNotNull(work("Sign in once"))
+        val row = "inbox-row-pull-https://github.com/acme/server/pull/8"
+        tap(HomeTab.Inbox.tag)
+        waitFor("what was told", 20_000) { exists(row) }
+        ui.waitForIdle()
+        val said = node(row).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().joinToString() + allOf(row)
+        assertTrue(said, "server #8 Keep the login" in said && "test failed." in said && "server: " !in said)
+        tap(row)
+        val its = PullPage.subject(host, ws.repositories.first { it.name == "server" }.id, 8)
+        waitFor("its page", 20_000) { fleet.below?.subject == its && (fleet.below as PullPage).pull?.optInt("number") == 8 }
+    }
+
     @Test fun newWorkGetsItsBranchWhereThatWasTicked() {
         begin(workspaces = 5)
         val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == "web" } }

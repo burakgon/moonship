@@ -143,6 +143,14 @@ internal class TourRepositories : SceneTour() {
             shot("repos-pulls", 900)
             leave()
         }
+        part("bell") {
+            main { fleet.home() }
+            tap(HomeTab.Inbox.tag)
+            waitFor("what was told of both", 20_000) { exists("inbox-row-pull-https://github.com/acme/server/pull/8") && exists("inbox-row-pull-https://github.com/acme/web/pull/12") }
+            shot("repos-bell", 900)
+            tap(HomeTab.Agents.tag)
+            leave()
+        }
         part("list") {
             main { fleet.home() }
             shot("repos-list", 1_200)
