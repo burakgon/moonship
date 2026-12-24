@@ -193,7 +193,7 @@ impl Opening {
                 // One that says itself that it asks does so already. What
                 // the answer changes there leaves it the question it is.
                 let from = if says { now } else { now + ASKS_AFTER };
-                let low = live.screen.cursor().row as usize * 2 >= rows.len();
+                let low = live.screen.cursor().row * 2 >= rows.len();
                 let held = self.question.take().filter(|_| same).map_or(self.held.len(), |asked| asked.held);
                 self.question = Some(Asked { text, from, held, low });
                 view.waker().wake_after(ASKS_AFTER + Duration::from_millis(1));

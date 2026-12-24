@@ -327,6 +327,21 @@ fn pictures_of_the_chat_of_a_sleeper() {
     both(&mut app, "wakes");
 }
 
+/// What an agent asks as it wakes, before it takes the words that woke it.
+#[test]
+#[ignore = "takes pictures: SLEEP_PICTURES=FOLDER cargo test --test bridges -- --ignored sleeping_pictures"]
+fn pictures_of_a_question_before_the_words_that_woke_it() {
+    let pictures = Pictures::new();
+    let host = super::sleeping::computer();
+    let asks = "This session is 3h old and 182k tokens.\n\n❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is\n  3. Don't ask me again";
+    let (mut app, _) = super::sleeping::sent_to_one_that_asks(&host, asks);
+    see(&mut app, "\nopening asks ");
+    pictures.take(&mut app, "asks-first");
+    sized(&mut app, NARROW);
+    see(&mut app, "\nopening asks ");
+    pictures.take(&mut app, "asks-first-narrow");
+}
+
 /// An agent asleep on another computer: its row and its menu there, that
 /// computer's, its Terminal, and both while that computer is away.
 #[test]

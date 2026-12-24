@@ -349,6 +349,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     // Right after Add and Sign In…: the page goes, and the agent starts in
     // a Terminal to sign in, as Sign in… starts it.
     open_page(&mut app);
+    settled(&mut app);
     app.click("button agents-add local");
     see(&mut app, "\nagents-new ");
     app.ask("commit Solo");
@@ -468,6 +469,7 @@ fn a_form_written_on_after_esc_says_again_that_the_next_one_leaves_it() {
     lab(&host.0, now);
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
+    settled(&mut app);
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add local ");
     let said = "Esc again leaves it, and what was typed.";
@@ -2684,6 +2686,7 @@ fn command_return_in_the_form_keeps_the_row_being_typed_first_and_adds_nothing_w
     lab(&host.0, now);
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
+    settled(&mut app);
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add ");
     app.ask("commit Keyed");
@@ -2733,6 +2736,7 @@ fn a_paste_of_more_lines_than_rows_take_at_once_says_what_it_left_out_and_each_f
     lab(&host.0, now);
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
+    settled(&mut app);
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add ");
     to_variables(&mut app);

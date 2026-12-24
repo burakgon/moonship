@@ -799,22 +799,29 @@ fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
     assert!(!app.scene().contains("\nnotes-head send "), "{}", app.scene());
 }
 
-/// Where the agent asks something as it wakes, the notes of a review do not
-/// go into that question: it is answered in its Terminal, by the first keys
-/// too, and they stand in its field then.
-fn asks_first(asks: &str) {
-    let host = computer();
+/// A window whose notes of a review were sent to an agent that slept, which
+/// `asks` something as it wakes; and the agent's Terminal.
+pub(super) fn sent_to_one_that_asks(host: &Client, asks: &str) -> (App, String) {
     std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
-    let id = claude(&host);
-    let mut app = window(&host, 1280, 800);
+    let id = claude(host);
+    let mut app = window(host, 1280, 800);
     until_offered(&mut app, &format!("agent local.{id}"), "Put to Sleep");
-    put(&mut app, &host, &id);
+    put(&mut app, host, &id);
     host.ok(&["focus", "1"]);
     see(&mut app, "\npane-keys 1 ");
     super::handing::note(&mut app, "Why this line?");
     std::fs::write(host.0.join("first-asks"), asks).unwrap();
     app.click("notes-head send");
-    until_written(&host, &id, asks);
+    until_written(host, &id, asks.lines().next().unwrap());
+    (app, id)
+}
+
+/// Where the agent asks something as it wakes, the notes of a review do not
+/// go into that question: it is answered in its Terminal, by the first keys
+/// too, and they stand in its field then.
+fn asks_first(asks: &str) {
+    let host = computer();
+    let (mut app, id) = sent_to_one_that_asks(&host, asks);
     // The box of before is no longer there to be taken for one that waits.
     assert!(!rows_of(&host, &id).contains("?forshortcuts"), "{}", rows_of(&host, &id));
     until(|| { let scene = app.scene(); scene.contains("\nopening written ") || scene.contains("\nopening asks ") });
