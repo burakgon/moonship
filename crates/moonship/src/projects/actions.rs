@@ -606,16 +606,24 @@ fn list_of(root: &str, kept: Option<&Kept>, setups: &BTreeMap<String, super::set
     out
 }
 
-/// The project's main checkout of a folder on this computer.
+/// The main checkout of the repository that a folder on this computer is a
+/// checkout of: what is kept for a repository, and not for a project, is
+/// kept by it.
 pub fn root_of(folder: &str) -> String {
     super::checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root)
+}
+
+/// The folder of the project that a folder on this computer is of, whose
+/// actions these are.
+pub fn project_of(folder: &str) -> String {
+    super::repositories::root_of(folder).unwrap_or_else(|| folder.trim_end_matches('/').to_owned())
 }
 
 /// The actions that test or check the project of `folder`, by the sign each
 /// has: its name, its command and what that looks at. For what ran in a turn
 /// of a chat (`chat::ran`).
 pub fn checks(folder: &str) -> Vec<(String, String, crate::chat::ran::Kind)> {
-    let root = root_of(folder);
+    let root = project_of(folder);
     let all = load();
     let kind = |action: &Action| crate::chat::ran::kind_of(&action.name, &action.icon);
     list(&root, all.get(&root)).into_iter().filter(|listed| listed.source != Source::Setup).filter_map(|Listed { action, .. }| Some((action.name.clone(), action.command.clone(), kind(&action)?))).collect()
@@ -623,7 +631,7 @@ pub fn checks(folder: &str) -> Vec<(String, String, crate::chat::ran::Kind)> {
 
 /// Whether the project of `folder` has tests, as far as its own files say.
 pub fn proposes_tests(folder: &str) -> bool {
-    !folder.is_empty() && propose(Path::new(&root_of(folder))).iter().any(|proposal| proposal.action.icon == "test")
+    !folder.is_empty() && propose(Path::new(&project_of(folder))).iter().any(|proposal| proposal.action.icon == "test")
 }
 
 /// What the list of a project's own folder says of its actions, for the
@@ -982,7 +990,7 @@ fn put(list: &mut Vec<Action>, action: Action, most: usize) -> Result<(), String
 /// The action a word names of the project a folder is in, with its
 /// project's root: its id, or a name it alone bears.
 pub fn find(folder: &str, word: &str) -> Result<(Listed, String), String> {
-    let root = root_of(folder);
+    let root = project_of(folder);
     let all = load();
     let listed = list(&root, all.get(&root));
     pick(&listed, word).map(|listed| (listed.clone(), root.clone()))
@@ -1025,7 +1033,7 @@ pub fn program_of(exe: &str, argv: &[String], folder: &str) -> Option<Result<Pro
         _ => return None,
     };
     let id = word.strip_prefix(WORD)?;
-    let root = root_of(folder);
+    let root = project_of(folder);
     let all = load();
     let Some(listed) = list(&root, all.get(&root)).into_iter().find(|l| l.id == id) else {
         return Some(Err(format!("This project has no action {id}.")));
@@ -1049,7 +1057,7 @@ pub fn program_of(exe: &str, argv: &[String], folder: &str) -> Option<Result<Pro
 /// said yes to. The setup runs first in the agent's own Terminal, as
 /// before.
 pub fn made(folder: &str) -> Vec<Vec<String>> {
-    let root = root_of(folder);
+    let root = project_of(folder);
     if root == folder {
         return vec![];
     }
@@ -1063,7 +1071,7 @@ pub fn made(folder: &str) -> Vec<Vec<String>> {
 
 /// The actions to run before a workspace in `folder` is deleted.
 pub fn deleting(folder: &str) -> Vec<Action> {
-    let root = root_of(folder);
+    let root = project_of(folder);
     let all = load();
     list(&root, all.get(&root)).into_iter().filter(|l| l.source != Source::Setup && l.action.when == When::Deleting && l.on).map(|l| l.action).collect()
 }

@@ -710,9 +710,12 @@ pub fn value(store: &Store, root: &str, name: &str) -> Result<String, String> {
     Ok(format!(r#"{{"version":1,"name":{},"value":{}}}"#, quoted(name), quoted(value)))
 }
 
-/// The project a folder is in: its main checkout, or the nearest folder
-/// above it that has settings, for a project without Git.
+/// The project a folder is in: its work's, its main checkout, or the
+/// nearest folder above it that has settings, for a project without Git.
 pub fn root_of(folder: &str, store: &Store) -> Option<String> {
+    if let Some(root) = super::repositories::now().work_root(folder) {
+        return Some(root);
+    }
     let path = Path::new(folder);
     let checkout = super::checkout::folder(path);
     if let Some(root) = checkout.to_str().and_then(super::checkout::describe).map(|(root, _)| root) {

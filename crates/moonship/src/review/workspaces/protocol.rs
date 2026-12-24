@@ -411,7 +411,7 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
     // Resolve a saved ID on this Core. Its directory outlives any shell,
     // and a live shell can cd without changing its workspace.
     let folder = if let Some(source) = &call.saved {
-        let folder = crate::projects::saved_folder(&mut core, &source.id).map_err(|_| Issue::Missing)?;
+        let folder = crate::projects::saved_place(&mut core, &source.id).map_err(|_| Issue::Missing)?;
         if sys::sha256(folder.as_bytes()) != call.folder || call.browse.is_some() {
             return Err(Issue::Changed);
         }

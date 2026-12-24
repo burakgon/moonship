@@ -272,7 +272,7 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
         Place::Terminal(id, folder) => super::super::transport::terminal_folder(&mut core, id, folder).map_err(|_| Issue::Changed)?,
         Place::Workspace(id) => {
             let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
-            crate::projects::saved_folder(&mut core, &id).map_err(|_| Issue::Changed)?
+            crate::projects::saved_place(&mut core, &id).map_err(|_| Issue::Changed)?
         }
     };
     call.perform(Path::new(&folder))

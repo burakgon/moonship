@@ -588,6 +588,9 @@ mod who;
 
 #[path = "projects/temps.rs"]
 mod temps;
+
+#[path = "projects/repositories.rs"]
+mod repositories;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

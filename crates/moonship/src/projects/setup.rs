@@ -445,9 +445,10 @@ pub fn stopped(status: std::process::ExitStatus) -> bool {
     status.code().is_none_or(|code| code == 130)
 }
 
-/// The main checkout of the project a workspace's folder is in.
+/// The folder of the project a workspace's folder is of: none for a folder
+/// without Git that is no workspace's.
 pub fn root_of(folder: &str) -> Option<String> {
-    super::checkout::describe(folder).map(|(root, _)| root)
+    super::repositories::root_of(folder)
 }
 
 /// Changes the setup of the project at `root`: `--on`, `--off`, `--set

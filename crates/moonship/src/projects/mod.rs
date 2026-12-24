@@ -29,6 +29,7 @@ mod cloning;
 mod making;
 pub(crate) mod order;
 pub(crate) mod ports;
+pub(crate) mod repositories;
 pub(crate) mod settings;
 pub(crate) mod tools;
 pub(crate) mod variables;
@@ -394,7 +395,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -710,13 +711,13 @@ fn send_waiting(stream: &mut UnixStream, args: &[&str]) -> Result<String, String
     }
 }
 
-/// The main checkout of the project a folder on this computer is in.
+/// The folder of the project that a folder on this computer is of.
 fn setup_root(folder: &str) -> Result<String, String> {
     let path = std::path::Path::new(folder);
     if !path.is_absolute() || !path.is_dir() {
         return Err("Choose a project folder on this computer.".into());
     }
-    Ok(checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root))
+    Ok(repositories::root_of(folder).unwrap_or_else(|| folder.trim_end_matches('/').to_owned()))
 }
 
 /// Asks this computer's Core who the caller is, as `setup-access` and the
@@ -730,8 +731,19 @@ pub(crate) fn access_with(stream: &mut UnixStream, args: &[&str]) -> Result<Stri
     exchange(stream, false, args)
 }
 
+/// Where Git works for a workspace or a repository, by its id.
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {
     exchange(stream, false, &["folder", id])
+}
+
+/// A workspace's own folder, with all that stands in it: of one without Git
+/// that holds repositories that folder, where [`saved_folder`] is the first
+/// of them. A Core that knows no such word has one repository for each.
+pub(crate) fn saved_place(stream: &mut UnixStream, id: &str) -> Result<String, String> {
+    match exchange(stream, false, &["place", id]) {
+        Err(why) if why == UNKNOWN => saved_folder(stream, id),
+        told => told,
+    }
 }
 
 /// Whether this computer's Core grants `word` to the process that asks, by
@@ -795,7 +807,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship" | "files", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };

@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
-    let folder = super::saved_folder(&mut core, id)?;
+    let folder = super::saved_place(&mut core, id)?;
     let changed = uncommitted(&folder);
     let call = Call::saved(id, &folder).with_default();
     let Answer::Project(project) = workspaces::run(core, false, call).map_err(|issue| issue.message())? else {
@@ -48,7 +48,7 @@ fn uncommitted(folder: &str) -> mpsc::Receiver<Option<usize>> {
 /// workspace page (0.31): `{"version":1,"commits":[{"hash","subject",
 /// "author","time"}]}`, newest first.
 pub(super) fn commits(mut core: UnixStream, id: &str) -> Result<String, String> {
-    let folder = super::saved_folder(&mut core, id)?;
+    let folder = super::saved_place(&mut core, id)?;
     let rows = workspaces::newest_commits(&folder, 30).map_err(|issue| issue.message())?;
     let rows: Vec<String> = rows
         .iter()
@@ -62,7 +62,7 @@ pub(super) fn commits(mut core: UnixStream, id: &str) -> Result<String, String> 
 /// folder as they are.
 pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
     const FILES: &str = "Use projects files ID [KEY].";
-    let folder = super::saved_folder(&mut core, id)?;
+    let folder = super::saved_place(&mut core, id)?;
     let commit = match key {
         None => None,
         Some(key) => {
@@ -167,7 +167,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
     if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
-    let folder = super::saved_folder(&mut core, id)?;
+    let folder = super::saved_place(&mut core, id)?;
     // Copies that would outlast the wait are refused before anything is
     // made: a workspace never goes on being made after a refusal.
     super::bring::ready(std::path::Path::new(&folder))?;
