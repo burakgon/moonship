@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,6 +93,23 @@ class ChatCardsTest {
         assertEquals("orbit", trust.folder)
         assertEquals("the whole of it is to be read too", "/Users/ada/Developer/orbit/", trust.what)
         assertNull(Asked.of(card("what" to "/Users/ada")).folder)
+    }
+
+    /** Of a project with several repositories one card asks about them all: each folder stands there whole, by itself. */
+    @Test fun theQuestionOfTrustNamesEachOfSeveralFolders() {
+        val folders = listOf("/Users/ada/Developer/acme/web", "/Users/ada/Developer/acme/server")
+        val several = card("trust" to true, "folders" to JSONArray(folders), "what" to folders.joinToString(), "why" to "It can run commands here.")
+        val asked = Asked.of(several)
+        assertEquals(folders, asked.folders)
+        assertEquals("they are not said twice, nor is one of them alone in the title", null to null, asked.what to asked.folder)
+        assertTrue(asked.any)
+        assertEquals(folders, trustedIn(several))
+        // One folder is what the card is about, as ever; no other card names any.
+        for (one in listOf(card("trust" to true, "what" to folders[0]), card("trust" to true, "what" to folders[0], "folders" to JSONArray(folders.take(1))))) {
+            assertEquals(Triple("web", folders[0], emptyList<String>()), Asked.of(one).let { Triple(it.folder, it.what, it.folders) })
+            assertEquals(folders.take(1), trustedIn(one))
+        }
+        assertEquals(emptyList<String>(), trustedIn(several.put("trust", false)))
     }
 
     /** A tool's input may be one line of megabytes. */

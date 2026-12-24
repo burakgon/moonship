@@ -45,6 +45,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -497,7 +498,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val diff = item.json.optString("diff").takeIf { it.isNotEmpty() && !gone }
     val code = (diff ?: item.json.optString("code")).takeIf { it.isNotEmpty() && !gone }
     val line = when {
-        beforehand -> item.json.optString("what").trimEnd('/').substringAfterLast('/')
+        beforehand -> called(trustedIn(item.json), LocalResources.current)
         diff != null -> item.json.optString("short").ifEmpty { item.json.optString("what") }
         else -> item.json.optString("short").ifEmpty { code.orEmpty() }
     }

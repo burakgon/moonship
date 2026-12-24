@@ -44,6 +44,7 @@ internal class CardGalleryTest(private val look: Look) {
         private const val GONE = "--- a/docs/release notes.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-# Release notes\n-Nothing yet.\n--- a/docs/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-Moved.\n"
         private const val LONG = "A pane that nobody sees still draws its last frame once a second. Should it keep that frame in memory, so that it is there at once, " +
             "or give it back and draw anew when it is shown?"
+        private val FOLDERS = listOf("/Users/ada/Developer/acme/web", "/Users/ada/Developer/worktrees/acme/fix-login/server")
     }
 
     @get:Rule(order = 0) val around = LookRule(look)
@@ -76,6 +77,8 @@ internal class CardGalleryTest(private val look: Look) {
         },
         "terminal" to Shown { asks(approval("a", 2).put("choices", JSONArray()).put("action", JSONObject().put("id", "terminal").put("name", "Show Terminal"))) },
         "trust" to Shown { asks(approval("a", 1).put("title", "Do you trust this folder?").put("what", "/Users/ada/Developer/orbit").put("trust", true)
+            .put("why", "Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.").also { it.remove("code") }) },
+        "trust-several" to Shown { asks(approval("a", 1).put("title", "Do you trust these folders?").put("what", FOLDERS.joinToString()).put("folders", JSONArray(FOLDERS)).put("trust", true)
             .put("why", "Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.").also { it.remove("code") }) },
         "plan" to Shown {
             tells(turn("t1"), words("planned-9", "t1", "1. Count the frames of each pane\n2. Mark a pane that is not shown\n3. Leave it out\n4. Measure again"))
@@ -147,7 +150,8 @@ internal class CardGalleryTest(private val look: Look) {
             if (ui.whole(card).height < finger) wrong += "$at: too low for a finger"
             return
         }
-        for (words in ui.cutIn(card)) wrong += "$at: “${words.take(40)}” is cut"
+        // Of a folder's long path the middle goes, where its words are not large.
+        for (words in ui.cutIn(card)) if (look.text != "1.0" || words !in FOLDERS) wrong += "$at: “${words.take(40)}” is cut"
         val answers = ui.answersOf(card)
         if (answers.isEmpty() && card != "chat-limit") wrong += "$at: it has no answers"
         try {

@@ -207,6 +207,11 @@ class EngineWordsTest {
         assertEquals("one\n\ntwo", words.sentences("one\n\ntwo"))
         // A key of more than one sentence is taken whole, and one sentence as the table says it.
         assertEquals(words.say("Codex was not started. Its folder is not trusted."), words.sentences("Codex was not started. Its folder is not trusted."))
+        // The folders of several repositories, named one after another in Turkish too.
+        assertEquals("Bu klasörlere güveniyor musunuz?", words.say("Do you trust these folders?"))
+        assertEquals("Claude Code başlatılmadı. web, server ve docs klasörlerine güvenilmiyor.",
+            words.sentences("Claude Code was not started. The folders web, server and docs are not trusted."))
+        assertEquals("Codex başlatılmadı. server klasörüne güvenilmiyor.", words.sentences("Codex was not started. The folder server is not trusted."))
         assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))
         assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
     }

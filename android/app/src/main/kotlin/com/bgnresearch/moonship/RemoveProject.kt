@@ -104,7 +104,7 @@ private fun Removal.page(name: String): Say? = when (name) {
 private fun joined(all: List<Say>): Say = all.reduce { before, one -> Say.of(R.string.remove_and_on, before, one) }
 
 /** "zsh, Fix login and npm run dev": four names at most, then how many more there are of the [count]. */
-private fun listed(names: List<String>, count: Int): Any {
+internal fun listed(names: List<String>, count: Int): Any {
     val shown = names.take(4)
     return when {
         shown.isEmpty() -> count.toString()

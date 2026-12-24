@@ -626,6 +626,14 @@ import Testing
             words.lines("For a sub-agent: Turing\nTo measure it\nIt may then use the network.")
                 == "Bir alt ajan için: Turing\nTo measure it\nArdından ağı kullanabilir.")
         #expect(words.local("Allow mcp__db__query?") == "mcp__db__query kullanılsın mı?")
+        // The folders of several repositories, named one after another in Turkish too.
+        #expect(words.local("Do you trust these folders?") == "Bu klasörlere güveniyor musunuz?")
+        #expect(
+            words.sentences("Claude Code was not started. The folders web, server and docs are not trusted.")
+                == "Claude Code başlatılmadı. web, server ve docs klasörlerine güvenilmiyor.")
+        #expect(
+            words.sentences("Codex was not started. The folder server is not trusted.")
+                == "Codex başlatılmadı. server klasörüne güvenilmiyor.")
         // The phone carries the same list, in Turkish.
         let bundled = try #require(
             Bundle(for: ChatListLayout.self).path(
@@ -848,6 +856,36 @@ import Testing
                 localized: "Not trusted: \("orbit")") + " · MacBook")
     }
 
+    /// Of a project with several repositories one card asks about them all:
+    /// each folder is there whole, and the line it leaves names every one.
+    @Test func theQuestionOfTrustNamesEachOfSeveralFolders() {
+        func trust(_ fields: [String: Any], answered choice: String = "no") -> ChatItem {
+            item(
+                [
+                    "id": "t", "kind": "ask", "of": "allow", "trust": true, "title": "Do you trust these folders?",
+                    "choices": [
+                        ["id": "yes", "name": "Trust and Go On", "main": true],
+                        ["id": "no", "name": "Don’t Trust", "no": true],
+                    ],
+                    "answer": ["by": "MacBook", "choice": choice], "state": "answered",
+                ].merging(fields) { $1 })
+        }
+        let folders = ["/Users/ada/Developer/acme/web", "/Users/ada/Developer/acme/server"]
+        let several: [String: Any] = ["folders": folders, "what": folders.joined(separator: ", ")]
+        #expect(ChatAsk.folders(trust(several)) == folders)
+        let both = String(localized: "\("web") and \("server")")
+        #expect(
+            ChatAsk.line(trust(several), said: nil, me: "x", device: "iPhone") == String(
+                localized: "Not trusted: \(both)") + " · MacBook")
+        #expect(
+            ChatAsk.line(trust(several, answered: "yes"), said: nil, me: "x", device: "iPhone") == String(
+                localized: "trusted.folders %@", defaultValue: "Trusted \(both)") + " · MacBook")
+        // One folder is what the card is about, as ever; no other card names any.
+        #expect(ChatAsk.folders(trust(["what": folders[0]])) == [folders[0]])
+        #expect(ChatAsk.folders(trust(["what": folders[0], "folders": [folders[0]]])) == [folders[0]])
+        #expect(ChatAsk.folders(trust(several.merging(["trust": false]) { $1 })).isEmpty)
+    }
+
     @Test func anAskWithoutATurnIsDrawnAndItsLineStays() {
         // A request from work in the background has no turn: an ordinary approval.
         let open = item([
@@ -953,7 +991,7 @@ import Testing
         #expect(!ChatAsk.decided(there))
         let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
         #expect(
-            ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? "
+            ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == ChatWords.local("Run this command?") + " "
                 + String(localized: "(withdrawn)"))
     }
 

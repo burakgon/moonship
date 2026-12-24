@@ -245,20 +245,41 @@ enum ChatAsk {
         return named?["no"]?.bool == true ? "xmark.circle" : "checkmark.circle"
     }
 
+    /// The folders the question of trust is about, whole: where they are
+    /// several each by itself (`folders`), else what it is about. None of any
+    /// other card.
+    static func folders(_ item: ChatItem) -> [String] {
+        guard item["trust"]?.bool == true else { return [] }
+        let several = (item["folders"]?.strings ?? []).filter { !$0.isEmpty }
+        return several.count > 1 ? several : [item["what"]?.string ?? ""].filter { !$0.isEmpty }
+    }
+
+    /// The last part of each, as a sentence names them: "orbit", "web and server".
+    static func called(_ folders: [String]) -> String {
+        let names = folders.map { $0.split(separator: "/").last.map(String.init) ?? "" }
+        return names.count > 1 ? ProjectRemoval.listed(names, of: names.count) : names.first ?? ""
+    }
+
     /// The line an answered card leaves, as the desktop words it: "Allowed
     /// cargo check · MacBook", "Not allowed: rm -rf build · you, on the iPhone".
     static func line(_ item: ChatItem, said: String?, me: String, device: String) -> String {
         let answer = item["answer"]
         var words: String
         if item.state == "gone" {
-            words = (item["title"]?.string ?? "") + " " + String(localized: "(withdrawn)")
+            words = ChatWords.local(item["title"]?.string ?? "") + " " + String(localized: "(withdrawn)")
         } else if item["trust"]?.bool == true {
-            // "Trusted orbit", "Not trusted: orbit": the folder's last part.
+            // "Trusted orbit", "Not trusted: web and server".
             let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
-            let folder = (item["what"]?.string ?? "").split(separator: "/").last.map(String.init) ?? ""
-            words =
-                named?["no"]?.bool == true
-                ? String(localized: "Not trusted: \(folder)") : String(localized: "Trusted \(folder)")
+            let folders = folders(item)
+            let called = called(folders)
+            if named?["no"]?.bool == true {
+                words = String(localized: "Not trusted: \(called)")
+            } else {
+                words =
+                    folders.count > 1
+                    ? String(localized: "trusted.folders %@", defaultValue: "Trusted \(called)")
+                    : String(localized: "Trusted \(called)")
+            }
         } else if item["of"]?.string == "allow" {
             let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
             let yes = named?["no"]?.bool != true
@@ -360,6 +381,7 @@ struct ChatApprovalCard: View {
     /// chat, for its answers stand under it.
     @ScaledMetric(relativeTo: .caption) private var sevenLines: CGFloat = 132
     @Environment(\.chatHeight) private var chat
+    @Environment(\.dynamicTypeSize) private var size
     private var room: CGFloat { min(sevenLines, max(96, chat / 3)) }
     @State private var position = ScrollPosition(idType: String.self)
     @State private var shown: Set<String> = []
@@ -502,13 +524,19 @@ struct ChatApprovalCard: View {
 
     private func name(_ choice: ChatValue) -> String { ChatVisible.text(ChatWords.local(choice["name"]?.string ?? "")) }
 
-    /// A folder's last part, where the agent asks to be trusted there.
+    /// A folder's last part, where the agent asks to be trusted there alone.
     private var trustedFolder: String? {
-        guard asked["trust"]?.bool == true else { return nil }
-        let folder = (asked["what"]?.string ?? "").split(separator: "/").last.map(String.init) ?? ""
+        let folders = ChatAsk.folders(asked)
+        let folder = folders.count == 1 ? ChatAsk.called(folders) : ""
         return folder.isEmpty ? nil : folder
     }
     private var trusts: Bool { trustedFolder != nil }
+
+    /// Several folders it asks about at once: each stands on a line of its own.
+    private var folders: [String] {
+        let folders = ChatAsk.folders(asked)
+        return folders.count > 1 ? folders : []
+    }
 
     private var title: String {
         // A folder's trust (0.31), as drawn: who asks, and where.
@@ -702,13 +730,22 @@ struct ChatApprovalCard: View {
         ForEach(Array(lines.enumerated()), id: \.offset) { at, line in
             codeLine(line, first: at == 0, last: at == lines.count - 1).id("line-\(at)")
         }
+        let folders = folders
+        ForEach(Array(folders.enumerated()), id: \.offset) { at, folder in
+            // Its end says which it is: a long one is cut in its middle, and
+            // read out whole. Large words have no such line, and are whole.
+            Text(verbatim: ChatVisible.text(folder)).font(.footnote.monospaced())
+                .lineLimit(size.isAccessibilitySize ? nil : 1).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, at == 0 ? 0 : 6)
+                .accessibilityIdentifier("ask-folder-\(at)").id("folder-\(at)")
+        }
         ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) { member in
             Text(verbatim: ChatVisible.text(ChatWords.shared.lines(asked[member]?.string ?? ""))).font(.footnote)
                 .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 .id("after-" + member)
         }
-        if lines.isEmpty, let what = asked["what"]?.string, !what.isEmpty, asked["code"] == nil {
+        if lines.isEmpty, folders.isEmpty, let what = asked["what"]?.string, !what.isEmpty, asked["code"] == nil {
             // A tool's arguments, where nothing else says what is asked.
             Text(verbatim: ChatVisible.text(what)).font(.footnote.monospaced())
                 .fixedSize(horizontal: false, vertical: true).id("after-what")

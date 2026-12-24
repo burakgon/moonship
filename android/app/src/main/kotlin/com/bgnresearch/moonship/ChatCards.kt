@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
@@ -119,7 +121,7 @@ internal const val LONG_TITLE = 110
  * field goes along with its no as what to do instead.
  *
  * Nothing of what is asked is hidden: it wraps, never ends in an ellipsis, and shows its control and bidirectional characters as what they
- * are. Allow counts once the end of it has been in view; until then a press brings that in. */
+ * are; of several folders each keeps its beginning and its end. Allow counts once the end of it has been in view; until then a press brings that in. */
 @Composable
 internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
     val asks = room.asks
@@ -284,15 +286,17 @@ internal class Asked(
     val file: String?,
     /** What a change takes away whole, where it does nothing else and the card is about just that: the title names it, and asks to delete it. */
     val gone: String?,
-    /** The last part of the folder an agent asks to be trusted in. */
+    /** The last part of the folder an agent asks to be trusted in, where that is one. */
     val folder: String?,
+    /** Several folders it asks about at once, whole: each stands on a line of its own. */
+    val folders: List<String>,
     val what: String?, val lines: List<AskedLine>, val change: Boolean, val why: String?, val partial: String?,
     /** It asks whether to start on a plan: it names the text it asks about. One of an older program does not, and is told by its no, which keeps planning. */
     val plan: Boolean) {
     val added = lines.count { it.tone == Tone.Added && !it.more }
     val removed = lines.count { it.tone == Tone.Removed && !it.more }
     /** There is more to read than its title. */
-    val any get() = what != null || lines.isNotEmpty() || why != null || partial != null
+    val any get() = what != null || folders.isNotEmpty() || lines.isNotEmpty() || why != null || partial != null
 
     companion object {
         fun of(json: JSONObject): Asked {
@@ -304,13 +308,27 @@ internal class Asked(
             val named = change?.lines.orEmpty().filter { it.tone == Tone.File || it.tone == Tone.Gone }
             val gone = named.joinToString(", ") { it.text }.takeIf { names -> named.isNotEmpty() && named.all { it.tone == Tone.Gone } && names == what?.let { visible(it, breaks = false) } }
             val choices = json.optJSONArray("choices")
-            return Asked(file, gone, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
-                what?.takeUnless { gone != null || file != null && file in it },
+            val folders = trustedIn(json)
+            return Asked(file, gone, folders.singleOrNull()?.let(::lastPart)?.ifEmpty { null }, folders.takeIf { it.size > 1 }.orEmpty(),
+                what?.takeUnless { gone != null || file != null && file in it || folders.size > 1 },
                 inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, words("why"), words("partial"),
                 json.opt("plan") is String || (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
         }
     }
 }
+
+/** The folders the question of trust is about, whole: where they are several each by itself (`folders`), else what it is about. None of any other card. */
+internal fun trustedIn(card: JSONObject): List<String> {
+    if (!card.optBoolean("trust")) return emptyList()
+    val several = card.optJSONArray("folders")?.let { all -> (0 until all.length()).mapNotNull { at -> (all.opt(at) as? String)?.ifEmpty { null } } }.orEmpty()
+    return if (several.size > 1) several else listOfNotNull((card.opt("what") as? String)?.ifEmpty { null })
+}
+
+private fun lastPart(folder: String) = folder.trimEnd('/').substringAfterLast('/')
+
+/** The last part of each of [folders], as a line names them: "orbit", "web and server". */
+internal fun called(folders: List<String>, resources: Resources): String =
+    listed(folders.map(::lastPart), folders.size).let { if (it is Say) it.words(resources) else it.toString() }
 
 /** The lines of a command or of a tool's input. What ends with a break has no line after it. */
 private fun codeLines(code: String) = code.removeSuffix("\n").split('\n').map { AskedLine(it) }
@@ -352,7 +370,7 @@ private val NUMBERED = Regex("^ *\\d+[.)]")
  * that goes [on] to its end. [seen] once that was in view. */
 @Composable
 private fun AskedBody(asked: Asked, title: String?, list: LazyListState, end: BringIntoViewRequester, card: String, on: () -> Unit, seen: () -> Unit) {
-    val before = (if (title != null) 1 else 0) + (if (asked.what != null) 1 else 0)
+    val before = (if (title != null) 1 else 0) + (if (asked.what != null) 1 else 0) + asked.folders.size
     // How many lines begin from each one on.
     val from = remember(asked) { IntArray(asked.lines.size + 1).also { all -> for (at in asked.lines.indices.reversed()) all[at] = all[at + 1] + if (asked.lines[at].more) 0 else 1 } }
     val below by remember(asked, before, list) { derivedStateOf {
@@ -372,6 +390,11 @@ private fun AskedBody(asked: Asked, title: String?, list: LazyListState, end: Br
             if (title != null) item("title") { NameText(title, Modifier.padding(bottom = Measure.gap)) }
             if (asked.what != null) item("what") {
                 NameText(visible(asked.what, breaks = false), Modifier.padding(bottom = if (asked.lines.isEmpty()) 0.dp else 6.dp), color = ink.muted, style = Type.code)
+            }
+            // The end of a folder says which it is: a long one is cut in its middle, and read out whole. Large words have no such line, and are whole.
+            for ((at, folder) in asked.folders.withIndex()) item("folder-$at") {
+                Text(visible(folder, breaks = false), Modifier.padding(top = if (at == 0) 0.dp else 6.dp).testTag("allow-folder-$at"), color = ink.text, style = Type.code,
+                    maxLines = if (largeText) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis)
             }
             items(asked.lines.size) { at -> CodeLine(asked.lines[at], asked.change, first = at == 0, last = at == asked.lines.lastIndex) }
             if (asked.why != null) item("why") {
