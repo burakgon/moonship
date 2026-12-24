@@ -466,12 +466,19 @@ fn a_going_back_that_moonship_stopped_in_is_told_by_the_next_reader() {
     say(&ms, &id, "three", "• You said: three", 1);
     let first = client.until(|l| l.contains("You said: three")).join("\n");
     assert_eq!(heard(&ms).pop().unwrap(), (old.clone(), "three".to_owned()));
+    // The chat has the answer before Codex in the Terminal shows that it is
+    // done with it, and nothing is typed there until it does.
+    ms.wait_for_screen(&id, |rows| rows.contains(&"• You said: three") && !rows.iter().any(|r| r.contains("esc to interrupt")));
     // As the command had gone in: Codex shows the copy, and the note with
     // Undo is there.
     told(&ms, "codex-fork-late", "0");
     told(&ms, "codex-swap", "0.6");
     client.say(&format!(r#"{{"key":"k-2","do":"rewind","id":"{}"}}"#, message(&first, "three")));
-    logs(&ms, "swaps /resume");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !log(&ms).contains("swaps /resume") {
+        assert!(Instant::now() < deadline, "not typed: {:?}", client.lines.try_iter().filter(|l| l.contains(r#""re":"k-2""#)).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(10));
+    }
     killed(&ms, &id);
     drop(client);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Thread forked from")));

@@ -172,8 +172,11 @@ sub frame {
     return pack('CCn', 0x80 | $kind, 126, $n) . $body if $n < 65536;
     return pack('CCNN', 0x80 | $kind, 127, 0, $n) . $body;
 }
+# One that asked and is gone by the time of the answer is told nothing: Perl would warn of its closed socket in the
+# Terminal, right in the prompt.
 sub give {
     my ($client, $message) = @_;
+    return if !$client->{sock}->opened;
     my $bytes = frame(1, $json->encode($message));
     $client->{sock}->blocking(1);
     while (length $bytes) { my $n = syswrite $client->{sock}, $bytes; last unless $n; substr $bytes, 0, $n, '' }
