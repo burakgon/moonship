@@ -177,8 +177,11 @@ fn no_value_and_no_address_is_on_a_command_line() {
 #[test]
 fn what_an_agent_was_given_goes_once_none_runs_with_it() {
     let ms = lab();
-    // Of Pi, which names its process anew, the system tells no argument.
-    for (agent, waits) in [("claude", "read -r _"), ("pi", "exec cat"), ("opencode", "read -r _")] {
+    // Of Pi, which names its process anew, the system tells no argument, and
+    // of the environment macOS tells only where a program is none of its own,
+    // as sh is: a wait of Moonship's stands for the two that are known by it.
+    let waits = format!("exec '{}' wait {}", ms.dir.join("moonship").display(), ms.open(&["cat"]));
+    for (agent, waits) in [("claude", "read -r _"), ("pi", waits.as_str()), ("opencode", waits.as_str())] {
         write_program(&ms.dir.join("bin").join(agent), format!("#!/bin/sh\necho \"RUNS $$\"\n{waits}\n").as_bytes());
     }
     let made = || std::fs::read_dir(ms.dir.join("run")).unwrap().flatten().filter(|file| ["moonship-mcp-", "moonship-pi-mcp-"].iter().any(|name| file.file_name().to_string_lossy().starts_with(name)));

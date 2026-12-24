@@ -1136,7 +1136,7 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
     let ms = person_of_several();
     let orbit = ms.dir.join("home/orbit");
     let mut open = ms.command(&["open", "--", "claude"]);
-    let claude = Claude::opened(&ms, open.current_dir(&orbit).env("MOONSHIP_WAKE_SILENCE_MS", "2000"));
+    let claude = Claude::opened(&ms, open.current_dir(&orbit).env("MOONSHIP_WAKE_SILENCE_MS", "6000"));
     claude.falls_asleep();
     let mut typed = Claude::typed(&ms, "cd ~/orbit && claude");
     typed.falls_asleep();

@@ -329,9 +329,11 @@ impl Moonship {
         assert!(!inherited, "a program inherited the Core's files:\n{listing}");
     }
 
-    /// Waits until the Terminal's screen shows what `wanted` looks for.
+    /// Waits until the Terminal's screen shows what `wanted` looks for. A
+    /// busy Mac takes seconds to start a program it has not seen before, as
+    /// every stand-in of a test is.
     fn wait_for_screen(&self, id: &str, mut wanted: impl FnMut(&[&str]) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let screen = self.ok(&["read", id]);
             let rows: Vec<&str> = screen.lines().collect();
