@@ -4,13 +4,16 @@
 set -eu
 [ -f "$HOME/.moonship-android-fixture" ] || exit 78
 case "${1:-}" in
-  --no-daemon|--mcp-config|--standalone|--extension)
+  --no-daemon|--mcp-config|--mcp-config=*|--standalone|--extension)
     # Report grants only. Never echo provider arguments or environment.
     browser=${MOONSHIP_TAB_BROWSER:-0}
     questions=${MOONSHIP_TAB_QUESTIONS:-0}
     review=${MOONSHIP_TAB_REVIEW:-0}
-    case " $* ${OPENCODE_CONFIG_CONTENT:-} " in *--review*) review=1 ;; esac
-    case " $* ${OPENCODE_CONFIG_CONTENT:-} " in *--browser*) browser=1 ;; esac
+    # Claude Code has its servers in a file that its first word names.
+    given=" $* ${OPENCODE_CONFIG_CONTENT:-} "
+    case "$1" in --mcp-config=*) given="$given$(cat "${1#--mcp-config=}")" ;; esac
+    case "$given" in *--review*) review=1 ;; esac
+    case "$given" in *--browser*) browser=1 ;; esac
     case " $* " in *" --settings "*|*"hooks.UserPromptSubmit="*) questions=1 ;; esac
     printf 'Interactive %s B%s Q%s R%s\n' "${0##*/}" "$browser" "$questions" "$review"
     # Only the disposable emulator project has this path and marker.
