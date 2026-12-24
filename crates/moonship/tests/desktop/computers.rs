@@ -568,6 +568,26 @@ fn new_work_half_written_waits_with_its_computer_and_the_heading_takes_it_to_ano
     assert_eq!(task_written(&mut app), "Read the log");
 }
 
+/// The heading of new work names its project first: a computer with a long
+/// name is cut beside it in a narrow window, and takes none of its room.
+#[test]
+fn a_projects_name_stands_whole_in_a_narrow_heading_beside_a_computer_with_a_long_one() {
+    let pair = Pair::new();
+    let far = "studio-in-the-cellar-behind-the-old-kitchen-door";
+    terminal_in(&pair.there, "Orbit", "There");
+    pair.run(&["bridge", "add", far, "dev@studio"]);
+    pair.run(&["bridge", "connect", far]);
+    let mut app = App::start(&pair.here, &["--on", far, "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, &format!("\nworkspace {far}.Orbit "));
+    app.ask("command 81");
+    see(&mut app, "\nchip project ");
+    let [_, _, wide, _] = app.place_of("chip project");
+    app.ask("resize 620 700");
+    until(|| app.place_of("new-lead page")[2] < 620);
+    assert_eq!(app.place_of("chip project")[2], wide);
+}
+
 /// A new action half typed waits with its project: the same folder on another
 /// computer has its own, and one computer that does not answer keeps no
 /// other's sheet waiting.

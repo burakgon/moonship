@@ -170,7 +170,9 @@ impl NewWorkspace {
         // there are others.
         let lead = Rect { y, height: px(LEAD), ..column };
         let project = (self.source.is_some() || bar.projects.mains().next().is_some()).then(|| {
-            let on = self.heading_on().map_or(0., |on| 10. + Style::Body.wide(&on));
+            // The computer gives way to the project's name, as far as a
+            // third of the line.
+            let on = self.heading_on().map_or(0., |on| (10. + Style::Body.wide(&on)).min(wide / 3.));
             let tile = if self.source.is_some() { TILE + TILE_GAP } else { 0. };
             let wide = (4. + tile + Style::Display.wide(&self.heading()) + 9. + 14. + 8.).min(wide - on).max(60.);
             Rect { width: px(wide), ..lead }
