@@ -309,7 +309,7 @@ struct ChatSlash: Identifiable, Equatable {
             .panel(.context),
             feed.tellsKinds || feed.tellsContext && !feed.commands.contains { $0.name == "/context" })
         add(
-            "/agents", String(localized: "Sub-agents: the helpers at work, and the types it may start"),
+            "/agents", String(localized: "Sub-agents: the ones at work, and the types it may start"),
             .panel(.agents), can.contains("agents"))
         add("/mcp", String(localized: "MCP servers, their tools, and turning one off"), .panel(.mcp), can.contains("mcp"))
         add("/todos", String(localized: "The to-do list of this conversation"), .panel(.todos), ["claude", "codex"].contains(agent))

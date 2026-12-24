@@ -69,7 +69,7 @@ pub fn about(of: &str) -> &'static str {
         MCP => "The servers whose tools the agent reaches, and signing in to them",
         MEMORY => "The files the agent reads at every start",
         RULES => "What the agent may run without asking",
-        AGENTS => "The helpers at work, and the types the agent may start",
+        AGENTS => "The ones at work, and the types the agent may start",
         TODOS => "What the agent does in this turn, step by step",
         REVIEW => "Codex reviews your changes, a branch or a commit",
         _ => "",

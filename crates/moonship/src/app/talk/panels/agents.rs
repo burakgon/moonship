@@ -69,7 +69,7 @@ impl Kind for Agents {
                 lines.push(Line::Row(Row { icon: Some(Icon::Agent), dot: Some(Tone::Working), title: what.clone(), ..Row::default() }));
             }
         } else if told.flag("untold") {
-            lines.push(Line::Say(format!("{} does not say which helpers work now.", self.agent), Tone::Quiet, vec![]));
+            lines.push(Line::Say(format!("{} does not say which sub-agents work now.", self.agent), Tone::Quiet, vec![]));
         }
         lines.push(Line::Heading("Types".into()));
         if all.is_empty() {
@@ -160,7 +160,7 @@ mod tests {
         };
         let none = "No sub-agent types are set up for this folder yet.";
         agents.took(&J::parse(r#"{"agents":[],"folder":"/orbit/.opencode/agents","untold":true}"#).unwrap());
-        assert_eq!(words(&agents), ["OpenCode does not say which helpers work now.", "Types", none, "A new one is a file in .opencode/agents: its name, when to use it, its tools, then what it is. [New Sub-agent]"]);
+        assert_eq!(words(&agents), ["OpenCode does not say which sub-agents work now.", "Types", none, "A new one is a file in .opencode/agents: its name, when to use it, its tools, then what it is. [New Sub-agent]"]);
         // One that is seen at work is no longer a thing it does not say.
         let mut conv = Conversation::default();
         conv.apply(&J::parse(r#"{"n":1,"set":[{"id":"a","kind":"step","verb":"agent","title":"Asking a sub-agent","what":"Survey the tests","state":"doing"}]}"#).unwrap());

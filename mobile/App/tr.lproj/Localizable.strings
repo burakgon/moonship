@@ -2012,13 +2012,13 @@
 "Tokens used" = "Harcanan token";
 "Cost, as the agent counts it" = "Maliyet, ajanın hesabıyla";
 "How full the conversation is, and what fills it where the agent says" = "Konuşmanın ne kadar dolu olduğu ve ajan söylüyorsa neyin doldurduğu";
-"Sub-agents: the helpers at work, and the types it may start" = "Alt ajanlar: çalışan yardımcılar ve başlatabileceği türler";
+"Sub-agents: the ones at work, and the types it may start" = "Alt ajanlar: çalışanlar ve başlatabileceği türler";
 "%@ cannot show Context in this chat." = "%@ bu sohbette Bağlam’ı gösteremiyor.";
 "%@ cannot show Sub-agents in this chat." = "%@ bu sohbette Alt Ajanlar’ı gösteremiyor.";
 "1 sub-agent working" = "1 alt ajan çalışıyor";
 "%lld sub-agents working" = "%lld alt ajan çalışıyor";
 "Working now" = "Şu an çalışanlar";
-"%@ does not say which helpers work now." = "%@ şu anda hangi yardımcıların çalıştığını söylemiyor.";
+"%@ does not say which sub-agents work now." = "%@ şu anda hangi alt ajanların çalıştığını söylemiyor.";
 "Types" = "Türler";
 "Built in" = "Yerleşik";
 "No sub-agent types are set up for this folder yet." = "Bu klasör için henüz alt ajan türü kurulmadı.";

@@ -34,7 +34,7 @@ pub const PARITY: &[Slash] = &[
     Slash { name: "/mcp", about: "MCP servers, their tools, and signing in", hint: "", agents: &[], offered: |f| f.can("mcp"), run: Run::Chat(|talk, _| open(talk, MCP)) },
     Slash { name: "/memory", about: "Instructions: the files it reads at every start, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
     Slash { name: "/permissions", about: "Allowed commands: what it may run without asking, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
-    Slash { name: "/agents", about: "Sub-agents: the helpers at work, and the types it may start", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
+    Slash { name: "/agents", about: "Sub-agents: the ones at work, and the types it may start", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
     Slash { name: "/todos", about: if cfg!(target_os = "linux") { "To-dos: what it does in this turn (Ctrl+T)" } else { "To-dos: what it does in this turn (⌃T)" }, hint: "", agents: &["claude", "codex"], offered: |f| offered(f, TODOS), run: Run::Chat(|talk, _| open(talk, TODOS)) },
     Slash { name: "/review", about: "Codex reviews changes, a branch or a commit", hint: "", agents: &[], offered: |f| f.can("review"), run: Run::Chat(|talk, _| open(talk, REVIEW)) },
     Slash { name: "/cost", about: "What this conversation used, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },

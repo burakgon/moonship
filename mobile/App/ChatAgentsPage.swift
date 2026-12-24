@@ -89,7 +89,7 @@ struct ChatAgentsPage: View {
                 SectionTitle("Working now")
             }
         } else if told?["untold"]?.bool == true {
-            Text("\(feed.agentName) does not say which helpers work now.").foregroundStyle(Ink.secondary)
+            Text("\(feed.agentName) does not say which sub-agents work now.").foregroundStyle(Ink.secondary)
                 .listRowSeparator(.hidden).accessibilityIdentifier("chat-agents-untold")
         }
     }

@@ -96,7 +96,7 @@ fn sub_agents_lists_the_types_an_agent_keeps_in_files_says_what_it_does_not_tell
     std::fs::write(folder.join("reviewer.md"), "---\ndescription: Reads a change for faults\nmode: subagent\n---\nYou read changes.\n").unwrap();
     let (_, mut app) = chat(&host, "opencode", "OpenCode", "{\"after\":0,\"looks\":{\"listed-agents\":{\"untold\":true}}}\n{\"after\":0,\"state\":{\"can\":[\"stop\",\"queue\"],\"form\":\"chat\"}}");
     app.ask("command 265");
-    let (untold, new) = ("OpenCode does not say which helpers work now.", "A new one is a file in .opencode/agents: its name, when to use it, its tools, then what it is. [New Sub-agent]");
+    let (untold, new) = ("OpenCode does not say which sub-agents work now.", "A new one is a file in .opencode/agents: its name, when to use it, its tools, then what it is. [New Sub-agent]");
     assert_eq!(says(&mut app, "agents"), [untold, "Types", "This project", "reviewer | .opencode/agents/reviewer.md | Reads a change for faults [Open] [Use]", new]);
     app.click("parity-act-new");
     see(&mut app, "\nparity-notice Made new-agent: press Open beside it to say what it does.");

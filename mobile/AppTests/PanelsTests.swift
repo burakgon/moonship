@@ -204,12 +204,12 @@ import Testing
                 words(
                     "A new one is a file in \(".codex/agents"): its name, when to use it, its tools, then what it is."))
         )
-        #expect(!talk.reads(words("\("Codex") does not say which helpers work now.")))
+        #expect(!talk.reads(words("\("Codex") does not say which sub-agents work now.")))
         // None, of an agent that does not say who works, and where it is not known where one goes.
         talk.answers["look"] = #""agents":[],"folder":"/shop/.x","untold":true,"new":false"#
         try await talk.show(page(talk))
         try await talk.until { talk.reads(words("No sub-agent types are set up for this folder yet.")) }
-        #expect(talk.reads(words("\("Codex") does not say which helpers work now.")) && !talk.shows("chat-agents-new"))
+        #expect(talk.reads(words("\("Codex") does not say which sub-agents work now.")) && !talk.shows("chat-agents-new"))
         // Where the computer says why none is made there, that stands in its place.
         let why = "No new sub-agent is made here: .codex/agents leads out of this project, to ~/shared."
         talk.answers["look"] = #""agents":[],"folder":"/shop/.codex/agents","new":false,"why":"\#(why)""#
@@ -218,7 +218,7 @@ import Testing
         #expect(!talk.shows("chat-agents-new"))
         talk.begin(with: [helper("a", "Survey the retry tests")])
         try await talk.until { talk.reads("Survey the retry tests") }
-        #expect(!talk.reads(words("\("Codex") does not say which helpers work now.")))
+        #expect(!talk.reads(words("\("Codex") does not say which sub-agents work now.")))
     }
 
     /// Its name goes before the words that stand in the field, and the
