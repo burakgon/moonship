@@ -558,7 +558,10 @@ final class ChangesBook {
         guard writing == .amend, let ship, ship.head != amendOf else { return false }
         writing = nil
         amending = nil
-        if result == nil { result = String(localized: "The last commit is another one now: the amend was closed.") }
+        // Of one whose folder is gone its name says so.
+        if result == nil, ship.git {
+            result = String(localized: "The last commit is another one now: the amend was closed.")
+        }
         return true
     }
 

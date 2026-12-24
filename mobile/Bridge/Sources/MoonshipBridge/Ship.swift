@@ -191,6 +191,11 @@ public struct ShipStatus: ProjectResponse, Equatable {
 }
 
 extension ShipStatus {
+    /// What is left of a repository whose folder is gone, of which its
+    /// computer reads nothing.
+    public static let gone = try? JSONDecoder().decode(
+        ShipStatus.self, from: Data(#"{"version":1,"git":false,"step":"none"}"#.utf8))
+
     /// What GitHub said last of a workspace, and how far its commits had got
     /// as its computer knew it just before.
     public struct Seen: Sendable {

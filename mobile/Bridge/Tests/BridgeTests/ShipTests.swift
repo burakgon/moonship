@@ -190,6 +190,8 @@ private func preview(staged: [String], unstaged: [String]?) throws -> CommitPrev
         #expect(status.git)
         let plain = try ship(#"{"version":1,"workspace":"w","git":false,"next":"none","reason":"Open a Git checkout or initialize this folder with git init."}"#)
         #expect(!plain.git && plain.programs == nil && plain.recent.isEmpty)
+        let gone = try #require(ShipStatus.gone)
+        #expect(!gone.git && gone.branch.isEmpty && gone.step == "none" && gone.changes == nil && gone.commits == nil)
         // A setting that names a program is no hook, and a list left empty is none.
         let setting = try ship(#"{"version":1,"workspace":"w","next":"none","programs":{"allowed":true,"list":[{"key":"filter.lfs.clean"},{"key":"pre-push","hook":true}]}}"#)
         #expect(setting.programs?.hooks == false && setting.programs?.allowed == true)

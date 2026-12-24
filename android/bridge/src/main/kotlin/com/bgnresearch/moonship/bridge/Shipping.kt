@@ -39,6 +39,12 @@ data class ShipStatus(
     /** What of the repository's own runs programs, such as its hooks; none where it has no such thing, or a computer does not say (0.29). */
     val programs: OwnPrograms? = null,
 ) {
+    companion object {
+        /** What is left of a repository whose folder is gone, of which its computer reads nothing. */
+        fun gone(workspace: String) = ShipStatus(workspace, branch = "", head = "", base = "", files = 0, added = 0, removed = 0, linesComplete = true, ahead = 0,
+            published = false, remote = "", target = "", repo = "", refresh = false, checked = false, pr = null, next = "none", reason = "", step = "none", git = false)
+    }
+
     /** Something for Changes to show: files, commits to push or to pull, a pull request, or a Git operation that waits. */
     val anything get() = files > 0 || ahead > 0 || behind > 0 || rewritten || pr != null || paused != null
 

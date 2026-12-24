@@ -40,8 +40,8 @@ final class Repositories {
     private(set) var looks = [Data: RepositoryLook]()
     /// That last look by itself.
     @ObservationIgnored private var told = [Data: RepositoryLook]()
-    /// Those that held no repository as they were read whole, though that look
-    /// says nothing of it: all are looked at once more for each.
+    /// Those that could not be read whole, or held no repository then, though
+    /// that look says nothing of it: all are looked at once more for each.
     @ObservationIgnored private var unsure = Set<Data>()
     /// Those whose folder that look found gone, or there again, where the list
     /// of projects says otherwise: that is read anew once for each.
@@ -290,6 +290,7 @@ final class Repositories {
             let read = reads[key, default: 0] > begun || isWhole(key)
             looks[key] = look.problem.isEmpty && read ? whole(one, look) ?? look : look
         }
+        for one in all where told[one.id.key]?.problem == RepositoryWords.gone { host?.projects.lose(one.id.key) }
         unfold(afresh: false)
         // Where the computer counts otherwise now, they are read again, and
         // the heading follows them.
@@ -320,9 +321,8 @@ final class Repositories {
         if ship.git {
             unsure.remove(key)
             looks[key] = RepositoryLook(ship, of: one.id, before: told[key] ?? looks[key])
-        } else if told[key]?.isThere != false, unsure.insert(key).inserted {
-            // Why there is no repository only the look at all of them says.
-            look()
+        } else {
+            doubt(key)
         }
         unfold(afresh: false)
         if next == key { turn(to: key) }
@@ -331,8 +331,15 @@ final class Repositories {
 
     /// It could not be read: nothing waits for it.
     func missed(_ key: Data) {
+        doubt(key)
         if next == key { turn(to: key) }
         show()
+    }
+
+    /// Whether there is still a repository only the look at all of them says.
+    private func doubt(_ key: Data) {
+        guard host?.canInteract == true, told[key]?.isThere != false, unsure.insert(key).inserted else { return }
+        look()
     }
 
     /// The computer told its list: the project may have others by now.

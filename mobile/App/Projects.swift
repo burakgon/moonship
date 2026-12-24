@@ -224,6 +224,16 @@ final class Projects {
         repositories(holding: key)?.read(status, of: key)
     }
 
+    /// The folder of a repository is gone: nothing that was read of it is
+    /// true of it any more.
+    func lose(_ key: Data) {
+        guard ships[key]?.git != false, let gone = ShipStatus.gone else { return }
+        shipping[key]?.cancel()
+        looks[key]?.cancel()
+        (looks[key], asking[key], seen[key], missed[key]) = (nil, nil, nil, nil)
+        store(gone, for: key)
+    }
+
     /// Reads what waits in a row that came in front, and what GitHub says of
     /// it. Of several repositories the computer looks at all of them once,
     /// and GitHub is asked of the chosen one.

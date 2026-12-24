@@ -111,7 +111,10 @@ class RepositoriesTest {
         assertFalse(several.isThere(several.all.first()))
         assertEquals("Its folder is not there.", several.looks[id("web")]?.problem)
         assertNull(book.field)
+        // Nothing stands there of what was read of it before, nor why it is not read now: its name says that.
         assertNull(ChangesSteps.main(checkNotNull(book.ship)))
+        assertTrue(book.files.isEmpty() && book.commits.none && book.name == "web")
+        assertNull(book.failure)
         assertEquals(listOf("server"), several.order.changed.names())
         assertNull(footLine(book, typing = false, several))
         several.looked()
@@ -138,6 +141,37 @@ class RepositoriesTest {
         look(id("web"), github = false, again = true)
         until { several.looks[id("web")]?.problem == RepositoryWords.GONE }
         assertFalse(several.isThere(several.all.first()))
+        assertEquals(false, changes("web").ship?.git)
+    }
+
+    @Test fun oneWithoutItsRepositorySaysSoAsSoonAsItIsRead() = withRepositories("beside", 1) {
+        open()
+        this["web"].bare = true
+        look(id("web"), github = false, again = true)
+        until { several.looks[id("web")]?.problem == "There is no Git repository in this folder." }
+        assertFalse(several.isThere(several.all.first()))
+        assertTrue(changes("web").ship?.git == false && lists == 0)
+    }
+
+    @Test fun anAmendWaitsForItsFolderWithoutAWord() = withRepositories("beside", 1) {
+        answers["amend"] = { """{"version":1,"key":"$KEY","branch":"ms/fix","head":"1","message":"Keep the login","on":"","paths":[],"hooks":false,"signed":false}""" }
+        open()
+        val book = changes("web")
+        idle()
+        book.writeAmend()
+        until { book.field == Writing.Amend }
+        book.amended.type("Keep the login for a month")
+        this["web"].gone = true
+        several.look()
+        until { book.ship?.git == false }
+        assertNull(book.field)
+        assertNull(book.result)
+        this["web"].gone = false
+        several.looked()
+        until { book.ship?.git == true }
+        book.writeAmend()
+        until { book.field == Writing.Amend }
+        assertEquals("Keep the login for a month", book.amended.text)
     }
 
     /** The look at all of them asks no server. A pull request that was opened just now stays at its repository's name as another is chosen, though the

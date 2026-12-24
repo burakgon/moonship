@@ -57,6 +57,8 @@ internal interface ChangesDesk {
     fun look(workspace: String, github: Boolean, again: Boolean)
     /** Returns once the newest look at the computer itself is there. */
     suspend fun looked(workspace: String)
+    /** The folder of a repository is gone: nothing that was read of it is true of it any more. */
+    fun lose(workspace: String)
     /** An agent works in the workspace's folder. */
     fun works(workspace: WorkspaceInfo): Boolean
     /** Why something did not go, in words to show. */
@@ -444,7 +446,8 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         if (writing != Writing.Amend || ship == null || ship.head == amendOf) return false
         writing = null
         amending = null
-        if (result == null) result = Say.of(R.string.changes_amend_closed)
+        // Of one whose folder is gone its name says so.
+        if (result == null && ship.git) result = Say.of(R.string.changes_amend_closed)
         return true
     }
 

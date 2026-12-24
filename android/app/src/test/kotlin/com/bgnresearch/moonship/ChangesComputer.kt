@@ -138,6 +138,10 @@ internal open class ChangesComputer(override val scope: CoroutineScope, val answ
     override suspend fun looked(workspace: String) {
         while (true) (looks[workspace]?.takeUnless { it.there.isCompleted } ?: return).there.await()
     }
+    override fun lose(workspace: String) {
+        looks[workspace]?.job?.cancel()
+        if (ships[workspace]?.git != false) tell(ShipStatus.gone(workspace), workspace)
+    }
     override fun works(workspace: WorkspaceInfo) = working
     override fun words(error: Exception) = Say.theirs((error as? LinkException)?.detail ?: error.toString())
     override fun keep(words: WorkWords) {

@@ -122,7 +122,9 @@ import Testing
         #expect(several.chosen == web && !several.isThere(gone))
         #expect(several.looks[web]?.problem == "Its folder is not there.")
         #expect(several.order.changed.map(\.name) == ["server"])
+        // Nothing stands there of what was read of it before.
         #expect(book.field == nil && book.ship.flatMap(ChangesSteps.main) == nil)
+        #expect(book.files.isEmpty && book.ship?.branch.isEmpty == true && book.ship?.commits == nil)
         await several.looked()
         await several.looked()
         #expect(there.computer.asked("list").count == lists + 1)
@@ -152,7 +154,51 @@ import Testing
         there.repositories[0].isGone = true
         book.refresh(github: false)
         try await there.computer.until { several.looks[there.key("web")]?.problem == RepositoryWords.gone }
-        #expect(several.all.first.map(several.isThere) == false)
+        #expect(several.all.first.map(several.isThere) == false && book.ship?.git == false)
+    }
+
+    @Test func oneWithoutItsRepositorySaysSoAsSoonAsItIsRead() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let several = try await there.open()
+        let book = there.book("web")
+        await book.settled()
+        let lists = there.computer.asked("list").count
+        there.repositories[0].isBare = true
+        book.refresh(github: false)
+        try await there.computer.until {
+            several.looks[there.key("web")]?.problem == "There is no Git repository in this folder."
+        }
+        #expect(several.all.first.map(several.isThere) == false && book.ship?.git == false)
+        #expect(there.computer.asked("list").count == lists)
+    }
+
+    @Test func anAmendWaitsForItsFolderWithoutAWord() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let key = String(repeating: "ab", count: 32)
+        there.computer.answers["amend"] = { _ in
+            """
+            {"version":1,"key":"\(key)","branch":"ms/fix","head":"1","message":"Keep the login","on":"","paths":[],\
+            "hooks":false,"signed":false}
+            """
+        }
+        let several = try await there.open()
+        let book = there.book("web")
+        try await there.computer.until { several.takesPress && book.ship != nil }
+        book.writeAmend()
+        try await there.computer.until { book.field == .amend }
+        book.amended.text = "Keep the login for a month"
+        there.repositories[0].isGone = true
+        several.look()
+        try await there.computer.until { book.ship?.git == false }
+        #expect(book.field == nil && book.result == nil)
+        there.repositories[0].isGone = false
+        await several.looked()
+        try await there.computer.until { book.ship?.git == true }
+        book.writeAmend()
+        try await there.computer.until { book.field == .amend }
+        #expect(book.amended.text == "Keep the login for a month")
     }
 
     /// The look at all of them asks no server. A pull request that was opened

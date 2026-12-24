@@ -75,7 +75,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     /** That last look by itself. */
     private var told = emptyMap<String, RepositoryLook>()
 
-    /** Those that held no repository as they were read whole, though that look says nothing of it: all are looked at once more for each. */
+    /** Those that could not be read whole, or held no repository then, though that look says nothing of it: all are looked at once more for each. */
     private val unsure = HashSet<String>()
 
     /** Those whose folder that look found gone, or there again, where the list of projects says otherwise: that is read anew once for each. */
@@ -311,6 +311,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             val read = (reads[one.id] ?: 0) > begun || isWhole(one.id)
             seen[one.id] = (if (read && look.problem.isEmpty()) whole(one.id, look) else null) ?: look
         }
+        for (one in all) if (answer[one.id]?.problem == RepositoryWords.GONE) desk.lose(one.id)
         unfold(afresh = false)
         // Where the computer counts otherwise now, they are read again, and the heading follows them.
         for (one in all) {
@@ -334,8 +335,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         if (ship.git) {
             unsure -= id
             seen[id] = RepositoryLook.of(ship, told[id] ?: seen[id])
-        // Why there is no repository only the look at all of them says.
-        } else if (told[id]?.there != false && unsure.add(id)) look()
+        } else doubt(id)
         unfold(afresh = false)
         if (next == id) turn(id)
         show()
@@ -343,8 +343,14 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     /** It could not be read: nothing waits for it. */
     fun missed(id: String) {
+        doubt(id)
         if (next == id) turn(id)
         show()
+    }
+
+    /** Whether there is still a repository only the look at all of them says. */
+    private fun doubt(id: String) {
+        if (desk.ready && told[id]?.there != false && unsure.add(id)) look()
     }
 
     /** The computer told its list: the project may have others by now. */

@@ -178,6 +178,11 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
     override suspend fun looked(workspace: String) {
         while (true) (looks[workspace]?.takeUnless { it.there.isCompleted } ?: return).there.await()
     }
+    override fun lose(workspace: String) {
+        looks[workspace]?.job?.cancel()
+        for (map in listOf(seen, missed, asked)) map.remove(workspace)
+        if (answers[workspace]?.git != false) store(workspace, ShipStatus.gone(workspace))
+    }
     override fun works(workspace: WorkspaceInfo) = workspace.terminals.any { host.sessions[it]?.signal == Signal.Working }
     override fun words(error: Exception) = Say.theirs(host.wordsOf(error))
     override fun keep(words: WorkWords) = WorkShelf.of(host.app).keep(words)

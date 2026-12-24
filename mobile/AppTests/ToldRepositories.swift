@@ -51,6 +51,8 @@ enum Told {
         var look: [String: Any]
         /// Its folder is not there.
         var isGone = false
+        /// Its folder is there, and Git's own in it is not.
+        var isBare = false
     }
 
     private(set) var computer: ScriptedComputer!
@@ -184,9 +186,9 @@ enum Told {
             "added": 0, "removed": 0, "complete": true, "behind": 0, "conflicts": 0, "paused": "", "problem": "",
         ]
         let all = repositories.map { one -> [String: Any] in
-            if one.isGone {
-                let gone = ["id": one.id, "name": one.name, "branch": "", "problem": RepositoryWords.gone]
-                return clean.merging(gone) { $1 }
+            if one.isGone || one.isBare {
+                let why = one.isGone ? RepositoryWords.gone : "There is no Git repository in this folder."
+                return clean.merging(["id": one.id, "name": one.name, "branch": "", "problem": why]) { $1 }
             }
             return clean.merging(one.look) { $1 }.merging([
                 "files": one.files.count, "staged": one.files.count(where: \.staged), "ahead": one.ahead,
@@ -197,7 +199,8 @@ enum Told {
 
     private func whole(_ at: Int) -> String {
         let one = repositories[at]
-        if one.isGone {
+        if one.isGone { return "This workspace folder moved or is unavailable. Check the folder on this computer." }
+        if one.isBare {
             return Told.text([
                 "version": 1, "workspace": one.id, "git": false, "branch": "", "head": "", "base": "", "remote": "",
                 "target": "", "repo": "", "next": "none", "step": "none", "files": 0, "added": 0, "removed": 0,

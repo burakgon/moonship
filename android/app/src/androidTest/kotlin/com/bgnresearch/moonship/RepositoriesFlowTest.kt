@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlinx.coroutines.Dispatchers
@@ -213,6 +215,36 @@ internal class RepositoriesFlowTest : Tour() {
         val split = told.take(2) + "''" + told.drop(2)
         main { session.write("$line && echo $split\r".toByteArray()) }
         waitFor(told, 20_000) { session.screen?.text?.contains(told) == true }
+    }
+
+    /** The folder of the chosen one is taken away while its Changes are open, and put back: it says so at its name, without a branch, a file or a button, and
+     * then all of it is there again. */
+    @Test fun aFolderThatGoesIsNotThereUntilItIsBack() {
+        begin(workspaces = 5)
+        val several = changesOf("Keep the login")
+        see("changes-repository-server")
+        tap("changes-repository-server")
+        waitFor("the second one") { several.name(several.chosen) == "server" }
+        val commit = context.resources.getQuantityString(R.plurals.changes_commit, 2, 2).within("server")
+        ui.waitUntil(12_000) { exists("next-step") && says("next-step") == commit }
+        fun moves(from: String, to: String, told: String, so: () -> Boolean) {
+            main { session.write("mv ../$from ../$to\r".toByteArray()) }
+            Thread.sleep(1_000)
+            node("changes-list").performTouchInput { swipeDown() }
+            waitFor(told, 20_000, so)
+            ui.waitForIdle()
+        }
+        moves("server", "away", "that it is gone") { several.all.last().missing && several.book(several.chosen).ship?.git == false }
+        shot("repos-went", 900)
+        assertEquals("server", several.chosen())
+        val heading = node("changes-repository-server").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+        val gone = EngineWords.of(context, context.resources.configuration.locales[0].language)?.sentences(RepositoryWords.GONE) ?: RepositoryWords.GONE
+        assertTrue(heading, heading.endsWith(gone))
+        assertFalse(exists("next-step") || exists("changes-branch") || exists("change-server:src/db.py"))
+        moves("away", "server", "it again") { !several.all.last().missing && several.look("server").files == 2 }
+        ui.waitUntil(12_000) { exists("next-step") && says("next-step") == commit }
+        assertTrue(exists("changes-branch"))
+        see("change-server:src/db.py")
     }
 
     /** What was told of the request of the second one names it, and a press leads to its page. */

@@ -44,6 +44,9 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
 
         /** Its folder is not there. */
         var gone = look.optString("problem") == RepositoryWords.GONE
+
+        /** Its folder is there, and Git's own in it is not. */
+        var bare = look.optString("problem") == BARE
     }
 
     /** Which row of the list it is about, and what else is in it by the names [more]. */
@@ -127,14 +130,15 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         val all = repositories.map { one ->
             val look = JSONObject("""{"added":0,"removed":0,"complete":true,"behind":0,"conflicts":0,"paused":"","problem":""}""")
             for (key in one.look.keys()) look.put(key, one.look.get(key))
-            if (one.gone) JSONObject(look, arrayOf("id", "name", "at", "folder")).put("branch", "").put("problem", RepositoryWords.GONE)
+            if (one.gone || one.bare) JSONObject(look, arrayOf("id", "name", "at", "folder")).put("branch", "").put("problem", if (one.gone) RepositoryWords.GONE else BARE)
             else look.put("files", one.files.size).put("staged", one.files.count { it.second }).put("ahead", one.ahead)
         }
         return JSONObject().put("version", 1).put("workspace", own.id).put("repositories", JSONArray(all)).put("found", JSONArray()).toString()
     }
 
     private fun whole(one: Repository): String {
-        if (one.gone) return JSONObject(told()).put("workspace", one.id).put("git", false).put("branch", "").put("head", "").put("base", "").put("target", "").put("repo", "")
+        if (one.gone) return "This workspace folder moved or is unavailable. Check the folder on this computer."
+        if (one.bare) return JSONObject(told()).put("workspace", one.id).put("git", false).put("branch", "").put("head", "").put("base", "").put("target", "").put("repo", "")
             .put("why", "Open a Git checkout or initialize this folder with git init.").toString()
         one.look.optString("problem").let { if (it.isNotEmpty()) return it }
         val conflicts = one.look.optInt("conflicts")
@@ -180,6 +184,9 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
     }
 
     private companion object {
+        /** What it says of one without a repository. */
+        const val BARE = "There is no Git repository in this folder."
+
         /** Others beside the first, on a branch where nothing waits. */
         fun others(names: List<String>) = names.mapIndexed { at, name ->
             JSONObject().put("id", "%032x".format(0xa0 + at)).put("name", name).put("at", "../$name").put("folder", "/home/dev/$name").put("branch", "main")
