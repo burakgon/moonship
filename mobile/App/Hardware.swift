@@ -58,6 +58,7 @@ extension Fleet {
             // The search is the agents' list's.
             self.homeTab = .agents
             self.compactColumn = .sidebar
+            self.putList(away: false)
             self.searchRequested += 1
         }
         bind("New Work", "n") { self.startWorkspace() }

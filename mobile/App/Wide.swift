@@ -1,34 +1,43 @@
 import MoonshipBridge
 import SwiftUI
 
-/// A wide screen: the tabs and the terminal in one card, and the panel
-/// Changes | Files beside it, which can be put away.
+/// The work and, where there is room for it and a person opened it, a column
+/// beside it with Changes, the pull request, About and the files.
 struct WideWorkspace: View {
     @Bindable var host: Computer
-    /// The halves of an open foldable: no panel across the hinge.
+    /// The tabs and the Terminal stand on the window's ground as a card.
+    let card: Bool
+    /// The halves of an open foldable: no column across the hinge.
     let book: Bool
     /// The width of the fold the card must start after.
     var fold: CGFloat = 0
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
-    @AppStorage("wide-panel") private var panel = true
+    @Environment(\.horizontalSizeClass) private var size
     @Environment(Preferences.self) private var preferences
     @State private var width: CGFloat = 0
 
     /// The column stands beside the work wherever the work keeps a chat's
-    /// measure or sixty columns of a terminal (0.31: the inner screen of a
-    /// folding phone too); never across a hinge.
-    private var room: Bool { !book && width - 336 >= min(380, 60 * preferences.type.cellAdvance + 32) }
+    /// measure or sixty columns of a Terminal: on a smaller screen only while
+    /// the list is away. Never across a hinge.
+    private var room: Bool {
+        size == .regular && !book && host.profile.mode == .moonship
+            && width - 336 >= min(380, 60 * preferences.type.cellAdvance + 32)
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            MainArea(host: host, wide: room, panel: $panel)
-                .clipShape(.rect(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
+        @Bindable var preferences = preferences
+        HStack(spacing: card ? 8 : 0) {
+            MainArea(host: host, side: room ? $preferences.column : nil)
+                .modifier(WorkCard(on: card))
                 .frame(maxWidth: .infinity)
-            if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {
+            if preferences.column && room, let terminal = host.selectedTerminal {
                 WidePanel(host: host, terminal: terminal)
                     .frame(width: min(360, max(300, width * 0.36)))
+                    .background(theme.backdrop)
+                    .overlay(alignment: .leading) {
+                        if !card { Rectangle().fill(Ink.edge.opacity(0.6)).frame(width: 1) }
+                    }
                     .transition(.move(edge: .trailing))
             }
         }
@@ -37,13 +46,24 @@ struct WideWorkspace: View {
         } action: {
             width = $0
         }
-        .padding(.leading, 8 + fold).padding(.trailing, 8).padding(.vertical, 8)
-        .background(theme.backdrop)
-        .animation(.snappy, value: panel)
-        .onChange(of: room && host.profile.mode == .moonship, initial: true) { _, column in
-            fleet.pagesInColumn = column
-        }
+        .padding(.leading, card ? 8 + fold : 0).padding(.trailing, card ? 8 : 0).padding(.vertical, card ? 8 : 0)
+        .background(card ? theme.backdrop : .clear)
+        .animation(.snappy, value: preferences.column)
+        .onChange(of: room, initial: true) { _, column in fleet.pagesInColumn = column }
         .onDisappear { fleet.pagesInColumn = false }
+    }
+}
+
+private struct WorkCard: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.clipShape(.rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
+        } else {
+            content
+        }
     }
 }
 

@@ -23,6 +23,8 @@ struct MoonshipApp: App {
 struct WindowRoot: View {
     @State private var fleet: Fleet
     @State private var availableWidth: CGFloat = 0
+    /// Since when the window is as wide as that.
+    @State private var resized = ContinuousClock.now
     /// The window without the keyboard.
     @State private var window = CGSize.zero
     @State private var opening = true
@@ -59,7 +61,6 @@ struct WindowRoot: View {
     @State private var book = false
     @State private var hinge: CGFloat?
     @State private var fold: CGFloat = 0
-    @State private var hiddenForSpace = false
     /// The place whose list is in sight.
     @State private var listed: HomeTab?
     /// A page over the session was left, and it is not seen yet for what.
@@ -81,13 +82,13 @@ struct WindowRoot: View {
         return nil
     }
 
-    /// A person may reopen the sidebar to drag out another pane. A
-    /// successful split or a change of posture needs a fresh fit even
-    /// when the previous configuration was tight too.
-    private struct Space: Equatable {
-        let count: Int
-        let book: Bool
-        let preview: Bool
+    /// Why the work has the list's room too.
+    private enum Alone: Equatable {
+        /// A pane fills the screen. A person may draw the list in over it:
+        /// another pane or another posture takes the room anew.
+        case full(panes: Int, book: Bool)
+        /// The person put the list away.
+        case left
     }
 
     /// Room for two panes side by side: the window's. On a screen held
@@ -99,14 +100,15 @@ struct WindowRoot: View {
         return PaneSpace.permitsSplit(CGSize(width: window.width - list, height: window.height))
     }
 
-    /// The list stays at the left of a wide screen: only full screen, which
-    /// a person asks for, puts it away. A split that needs more room shares
-    /// the card, as its panes do on a phone.
-    private var spaceRequest: Space? {
-        guard horizontal == .regular, availableWidth > 0, let host = fleet.current, host.fullScreen,
-            let node = host.group
-        else { return nil }
-        return Space(count: node.ids.count, book: book, preview: false)
+    /// The list stays at the left of a wide screen until a person puts it
+    /// away or asks for a full screen. A split that needs more room shares the
+    /// card, as its panes do on a phone.
+    private var alone: Alone? {
+        if horizontal == .regular, availableWidth > 0, let host = fleet.current, host.fullScreen, let node = host.group
+        {
+            return .full(panes: node.ids.count, book: book)
+        }
+        return fleet.workAlone ? .left : nil
     }
 
     /// One frame everywhere (0.32): the system's tab view of the four
@@ -166,8 +168,10 @@ struct WindowRoot: View {
         let pages = Binding(get: { fleet.openPages }, set: { fleet.openPages = $0 })
         // The session stands alone on a narrow screen, as `hidesPlaces` says of it.
         let alone = horizontal == .compact && fleet.homeTab == place && column.wrappedValue == .detail
-        return PlaceSplit(visibility: $fleet.visibility, column: column, hinge: listToHinge) {
-            list()
+        let visibility = Binding(get: { fleet.visibility }, set: { hear(of: $0) })
+        return PlaceSplit(visibility: visibility, column: column, hinge: listToHinge, away: fleet.workAlone) {
+            // The sign for it stands in the work's head, whether the list does or not.
+            list().toolbar(removing: .sidebarToggle)
                 .onAppear {
                     listed = place
                     guard leaving, fleet.homeTab == place else { return }
@@ -180,11 +184,28 @@ struct WindowRoot: View {
             // push over it.
             if fleet.homeTab == place {
                 NavigationStack(path: pages) { detail.onAppear { leaving = false }.opensWorkPages() }
+                    .toolbar(removing: .sidebarToggle)
             }
         }
         // Said of the whole place too: beside a list a session's own word for
         // its pane on the whole screen is not heard.
         .toolbarVisibility(immersive || alone ? .hidden : .automatic, for: .tabBar)
+    }
+
+    /// The system tells what it shows of the list. While the window is as wide
+    /// as it was, that is a person, who drew the list in or out with a finger.
+    /// As it folds or turns, it is nobody's wish: the list is as it was left.
+    private func hear(of visibility: NavigationSplitViewVisibility) {
+        fleet.visibility = visibility
+        let since = resized
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard fleet.expanded, fleet.visibility == visibility, let host = fleet.current, !host.fullScreen,
+                host.selectedTerminal != nil
+            else { return }
+            let still = since == resized && since.duration(to: .now) > .seconds(1)
+            fleet.putList(away: still ? visibility == .detailOnly : fleet.listAway)
+        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -196,10 +217,9 @@ struct WindowRoot: View {
                 if fleet.wide { WideStart(fold: book ? fold : 0) } else { StartPage() }
             }
             .hidesPlaces(inFront: inFront)
-        } else if let host = fleet.current, fleet.wide {
-            WideWorkspace(host: host, book: book, fold: book ? fold : 0).id(host.id).hidesPlaces(inFront: inFront)
         } else if let host = fleet.current {
-            MainArea(host: host).id(host.id).hidesPlaces(inFront: inFront)
+            WideWorkspace(host: host, card: fleet.wide, book: book, fold: book ? fold : 0).id(host.id)
+                .hidesPlaces(inFront: inFront)
         } else {
             ContentUnavailableView("Choose a computer", systemImage: "laptopcomputer")
         }
@@ -284,7 +304,8 @@ struct WindowRoot: View {
             proxy.size.width
         } action: { width in
             availableWidth = width
-            // Room for the work as a card with a third column (0.32).
+            resized = .now
+            // Room for the work as a card (0.32).
             let wide = width >= 1000
             if fleet.wide != wide { fleet.wide = wide }
         }
@@ -307,17 +328,7 @@ struct WindowRoot: View {
         .onChange(of: fleet.sessionInSight) { _, inSight in if inSight { fleet.current?.readInFront() } }
         .onChange(of: fleet.pendingClose == nil) { fleet.panelDismissed?() }
         .onChange(of: roomForPanes, initial: true) { _, room in fleet.roomForPanes = room }
-        .onChange(of: spaceRequest, initial: true) { _, request in
-            if request != nil {
-                if fleet.visibility != .detailOnly {
-                    hiddenForSpace = true
-                    fleet.visibility = .detailOnly
-                }
-            } else if hiddenForSpace {
-                if fleet.visibility == .detailOnly { fleet.visibility = horizontal == .regular ? .all : .automatic }
-                hiddenForSpace = false
-            }
-        }
+        .onChange(of: alone, initial: true) { _, alone in fleet.visibility = alone == nil ? .all : .detailOnly }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             for host in fleet.computers { host.trimCache(aggressive: true) }
         }

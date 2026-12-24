@@ -298,13 +298,19 @@ denetler: denetimi en son alan. Denetim, görüntü kesilince ve uygulamadan
 ## Geniş ekranlar ve klavye
 
 iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve
-Terminal tek bir kartta durur. Yer olduğunda **Değişiklikler**, **Pull
-Request**, **Hakkında** ve **Dosyalar** sağda durur; olmadığında Terminal’in
-yerine açılır. Kitap duruşunda her yarı menteşenin kendi tarafında kalır.
-Klavyeyle: ⌘N yeni iş, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara,
-⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌥⌘G
-Değişiklikler, ⇧⌘C kopyalama modu. Bir sohbette ⌘Return gönderir, Return yeni
-satır açar.
+Terminal tek bir kartta durur. Çalışma alanının üst satırı **Listeyi Gizle**
+işaretiyle başlar: dokununca çalışma alanı bütün genişliği alır. Aynı işaret,
+**Listeyi Göster**, listeyi geri getirir. Yer varsa **+** ve **…** yanında
+**Yan Bölmeyi Göster** durur: sağda **Değişiklikler**, **Pull Request**,
+**Hakkında** ve **Dosyalar** bölmesini açar. Yer yoksa bunlar Terminal’in
+yerine açılır. Aygıtı katlasanız, çevirseniz ya da uygulamayı kapatsanız da
+ikisi bıraktığınız gibi kalır. Kitap duruşunda her yarı menteşenin kendi
+tarafında kalır.
+
+Klavyeyle: ⌘N yeni iş, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara, ⌘J sıradaki
+bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌃⌥⌘↑ ve ⌃⌥⌘↓ içinde
+bulunduğunuz satırı taşır, ⌥⌘G Değişiklikler, ⇧⌘C kopyalama modu. Bir
+sohbette ⌘Return gönderir, Return yeni satır açar.
 
 ## Diğer
 

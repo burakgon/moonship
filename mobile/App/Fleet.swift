@@ -241,6 +241,8 @@ final class Fleet {
         if place.holdsWork, !expanded { compactColumn = left[place] ?? .sidebar }
         homeTab = place
         if old.holdsWork { left[old] = column }
+        // Its list is what a person goes there for.
+        if place == .inbox { putList(away: false) }
     }
 
     private func updateVisibility() {
@@ -249,12 +251,30 @@ final class Fleet {
         if !showsDetail { host.selectedTerminal?.keyboard = false }
         host.reconcile()
     }
+    /// What the split views with the work show of their list. The system says
+    /// it too: as a finger draws the list in or out, and as a window folds.
     var visibility: NavigationSplitViewVisibility = .all
+    /// The list was put away from beside the session. It stays so over a fold
+    /// and a turn, and the next window, or the app as it starts again, begins
+    /// as this one was left.
+    private(set) var listAway = UserDefaults.standard.bool(forKey: "list-away")
+    /// It is away now: with no session there the list is, whatever was left.
+    var workAlone: Bool { listAway && current?.selectedTerminal != nil }
+
+    /// Puts the list away from beside the session, or brings it back.
+    func putList(away: Bool) {
+        if listAway != away {
+            listAway = away
+            UserDefaults.standard.set(away, forKey: "list-away")
+        }
+        let next = workAlone ? NavigationSplitViewVisibility.detailOnly : .all
+        if visibility != next { withAnimation { visibility = next } }
+    }
     var locked = Preferences.shared.lock
     var expanded = false
-    /// The window has room for the work as a card with a third column beside
-    /// it (about 1000 points, a tablet's); a folding phone's inner screen has
-    /// the list beside the work instead (0.32).
+    /// The window is as wide as a tablet's (about 1000 points): the work
+    /// stands in it as a card. On a folding phone's inner screen it fills all
+    /// that the list leaves (0.32).
     var wide = false
     /// The window is short: one thin line at the top of the work.
     var short = false

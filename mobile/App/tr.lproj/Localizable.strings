@@ -132,6 +132,10 @@
 "Forget on This Device" = "Bu Aygıtta Unut";
 "Forward" = "İleri";
 "Full Screen" = "Tam Ekran";
+"Hide List" = "Listeyi Gizle";
+"Show List" = "Listeyi Göster";
+"Hide Side Panel" = "Yan Bölmeyi Gizle";
+"Show Side Panel" = "Yan Bölmeyi Göster";
 "Home" = "Baş";
 "Hostname or IP address" = "Bilgisayar adı veya IP adresi";
 "Idle" = "Boşta";

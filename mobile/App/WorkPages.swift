@@ -124,7 +124,7 @@ extension Fleet {
         if pagesInColumn, let tool = page.tool {
             host.inspectorTool = tool
             if tool == .about { host.aboutAsked = AboutAsked(terminal: terminal, page: page) }
-            UserDefaults.standard.set(true, forKey: "wide-panel")
+            Preferences.shared.column = true
         } else {
             pages = [WorkRoute(page, terminal, on: host)]
         }

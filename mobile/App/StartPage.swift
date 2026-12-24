@@ -69,6 +69,9 @@ struct StartPage: View {
                     Button("Back", systemImage: "chevron.backward") { fleet.backFromNewWork() }
                         .accessibilityIdentifier("new-workspace-back")
                 }
+            } else if fleet.expanded, fleet.current?.selectedTerminal != nil {
+                // It stands where the session did, and the list may be away.
+                ToolbarItem(placement: .topBarLeading) { ListToggle() }
             }
         }
         .tint(.primary)

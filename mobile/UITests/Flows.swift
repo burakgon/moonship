@@ -8096,28 +8096,89 @@ final class Flows: XCTestCase {
         capture("Largest type, further", fold: false)
     }
 
-    func testAWideScreenKeepsTheListTheCardAndThePanelSideBySide() throws {
+    /// Beside a session the list goes with one press and comes back with one,
+    /// and so does the side panel, where there is room for that. Both stay as
+    /// they were left: over a fold, a turn and an end of the app. The Terminal
+    /// is told each new size once.
+    func testTheListAndTheSidePanelGoWithOnePressAndStayAsTheyWereLeft() throws {
         try start()
-        guard app.windows.firstMatch.frame.width >= 700 else {
-            throw XCTSkip("Only a wide screen shows the list, the card and the panel together.")
+        let list = app.buttons["list-toggle"].firstMatch, side = app.buttons["panel-toggle"].firstMatch
+        guard list.waitForExistence(timeout: 4) else {
+            throw XCTSkip("Only a wide screen has the list beside the work.")
         }
-        let device = XCUIDevice.shared
-        device.orientation = .landscapeLeft
+        let device = XCUIDevice.shared, panel = app.buttons["panel-changes"].firstMatch
         defer { device.orientation = .portrait }
-        // The card and its third column need about 1000 points; an open Duo
-        // has the list beside the work instead (0.32).
-        guard app.windows.firstMatch.frame.width >= 1000 else {
-            throw XCTSkip("Only a window of about 1000 points shows the card and the panel.")
+        func isAway(_ away: Bool, _ when: String) {
+            comes(when + "\n" + app.debugDescription) {
+                list.exists && list.label == (away ? "Show List" : "Hide List") && self.listStandsHere() != away
+            }
         }
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(element("workspace-tabs").exists)
-        // Changes from the "…": the panel beside the card where the terminal
-        // keeps 80 columns; elsewhere (an open Duo) Changes alone.
-        XCTAssertTrue(openChanges(), app.debugDescription)
-        XCTAssertTrue(
-            element("panel-changes").waitForExistence(timeout: 5) || element("next-step").waitForExistence(timeout: 5),
-            app.debugDescription)
-        capture("Wide", fold: false, fullDisplay: true)
+        // It says every size that it is given.
+        let grid = try newTestTerminal()
+        app.typeText(
+            "perl -e '$|=1;$SIG{WINCH}=sub{print\"sized \",++$n,\".\\r\\n\"};print\"sized 0.\\r\\n\";sleep 1 while 1'\n"
+        )
+        func sizes() -> Int {
+            let told = (grid.value as? String ?? "").components(separatedBy: "sized ").last ?? ""
+            return Int(told.prefix { $0.isNumber }) ?? -1
+        }
+        comes("It never began.\n" + app.debugDescription) { sizes() >= 0 }
+        if app.keyboards.firstMatch.exists { button("keyboard").tap() }
+        func once(_ key: XCUIElement, _ what: String) {
+            sleep(2)
+            let before = sizes()
+            key.tap()
+            sleep(3)
+            XCTAssertEqual(sizes(), before + 1, "\(what): how often the Terminal heard of its size")
+        }
+        isAway(false, "At first")
+        let beside = grid.frame.width
+        once(list, "The list goes")
+        isAway(true, "After one press")
+        XCTAssertGreaterThan(grid.frame.width, beside + 200)
+        // The driver folds a Duo here and opens it again.
+        capture("The list away")
+        isAway(true, "After a fold")
+        once(list, "The list comes")
+        isAway(false, "After another press")
+        XCTAssertEqual(grid.frame.width, beside, accuracy: 1)
+        capture("The list beside the session", fold: false)
+
+        // Nobody has asked for the side panel yet.
+        list.tap()
+        isAway(true, "Put away for the side panel")
+        XCTAssertFalse(panel.exists, app.debugDescription)
+        if side.waitForExistence(timeout: 3) {
+            XCTAssertEqual(side.label, "Show Side Panel")
+            once(side, "The side panel comes")
+            XCTAssertTrue(panel.waitForExistence(timeout: 5), app.debugDescription)
+            button("panel-files").tap()
+            capture("The side panel", fold: false)
+        }
+        device.orientation = .landscapeLeft
+        sleep(3)
+        isAway(true, "Turned")
+        capture("Turned", fold: false, fullDisplay: true)
+        device.orientation = .portrait
+        sleep(3)
+        isAway(true, "Turned back")
+        endTestTerminal(grid, immediately: true)
+        app.terminate()
+        try start()
+        isAway(true, "After the app opened again")
+        if side.waitForExistence(timeout: 3) {
+            XCTAssertEqual(side.label, "Hide Side Panel")
+            XCTAssertTrue(button("panel-files").isSelected, app.debugDescription)
+            side.tap()
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+        // New Work stands in the session's place, and the list comes back to it.
+        connectSimulatedKeyboard()
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 5), app.debugDescription)
+        capture("New Work without the list", fold: false)
+        list.tap()
+        isAway(false, "Beside New Work")
     }
 
     // MARK: The space of every screen (0.29)

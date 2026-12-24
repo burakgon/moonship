@@ -3,9 +3,8 @@ import SwiftUI
 
 struct MainArea: View {
     @Bindable var host: Computer
-    /// In a wide window's card, beside the panel.
-    var wide = false
-    var panel: Binding<Bool> = .constant(false)
+    /// Whether the column beside the work is open, where there is room for it.
+    var side: Binding<Bool>?
     private var immersive: Bool { host.immersive }
     @Environment(\.dynamicTypeSize) private var type
     @Environment(Fleet.self) private var fleet
@@ -59,23 +58,6 @@ struct MainArea: View {
     /// Another tab than the one in front waits for the person.
     private var othersWait: Bool {
         fleet.waitingAgents.contains { !($0.0 === host && $0.1 == host.selected) }
-    }
-
-    /// Changes: the column beside the card on a wide screen, else a page
-    /// over the session.
-    private func openChanges() {
-        guard let terminal = host.selectedTerminal else { return }
-        if wide, fleet.pagesInColumn {
-            // Changes opens the column, and closes it where it shows Changes (0.31).
-            if panel.wrappedValue && host.inspectorTool == .changes {
-                panel.wrappedValue = false
-            } else {
-                host.inspectorTool = .changes
-                panel.wrappedValue = true
-            }
-        } else {
-            fleet.open(.changes, of: terminal.id, on: host)
-        }
     }
 
     /// More than one pane is in sight.
@@ -233,6 +215,7 @@ struct MainArea: View {
     /// the side holds the items, the switch and Next Waiting stand at its foot.
     @ToolbarContentBuilder private var bar: some ToolbarContent {
         if let terminal = host.selectedTerminal, !immersive {
+            if widthClass == .regular { ToolbarItem(placement: .topBarLeading) { ListToggle() } }
             if !firstRow {
                 // Beside back on an iPhone; level with the list's head beside it.
                 // As a Duo opens, the bar would lay the tabs out at the width
@@ -247,8 +230,16 @@ struct MainArea: View {
             ToolbarItem(placement: .topBarTrailing) {
                 NewTabMenu(host: host)
             }
+            if let side {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(side.wrappedValue ? "Hide Side Panel" : "Show Side Panel", systemImage: "sidebar.trailing") {
+                        side.wrappedValue.toggle()
+                    }
+                    .accessibilityIdentifier("panel-toggle")
+                }
+            }
             ToolbarOverflowMenu {
-                SessionMenu(host: host, terminal: terminal, work: work, changes: openChanges).equatable()
+                SessionMenu(host: host, terminal: terminal, work: work).equatable()
             }
             if column && !(firstRow && typing) && !footAway {
                 // Only on the cover: the inner screen's column holds the
@@ -357,7 +348,6 @@ struct SessionMenu: View, Equatable {
     let host: Computer
     let terminal: Terminal
     let work: WorkspaceWork
-    let changes: () -> Void
     @Environment(Fleet.self) private var fleet
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
@@ -368,7 +358,7 @@ struct SessionMenu: View, Equatable {
         let item = host.projects.row(for: terminal.id)?.workspace
         let pull = item.flatMap { host.projects.ships[$0.id.key]?.pr }
         ControlGroup {
-            Button("Changes", systemImage: "plusminus", action: changes)
+            Button("Changes", systemImage: "plusminus") { fleet.open(.changes, of: terminal.id, on: host) }
                 .accessibilityIdentifier("workspace-changes")
             Button("Files", systemImage: "folder") { fleet.openFiles(of: terminal.id, on: host) }
                 .accessibilityIdentifier("workspace-files")

@@ -108,7 +108,12 @@ final class Computer: Identifiable {
     let conversations = ComputerConversations()
     @ObservationIgnored private(set) lazy var sleeping = SleepBook(self)
     let unsent = UnsentMessages()
-    var inspectorTool: InspectorTool = .changes
+    /// What the column beside the work shows: one thing for every computer, as
+    /// a person left it.
+    var inspectorTool: InspectorTool {
+        get { Preferences.shared.tool }
+        set { Preferences.shared.tool = newValue }
+    }
     /// What of About was asked for, where the column shows it.
     var aboutAsked = AboutAsked()
     var facts = [TerminalID: Facts]()
@@ -1588,7 +1593,6 @@ final class Computer: Identifiable {
         standby.reset(clearCount: userStopped)
         projects.disconnect()
         conversations.disconnect()
-        inspectorTool = .changes
         connectionID = UUID()
         earlyScreen?.detach()
         earlyScreen = nil
@@ -1723,7 +1727,7 @@ final class Computer: Identifiable {
 
 /// The third column of a wide screen (0.31): Changes, the pull request,
 /// what a chat is (About), and the project's files.
-enum InspectorTool: String { case changes, pull, about, files }
+enum InspectorTool: String, Codable { case changes, pull, about, files }
 
 /// The alerts of a computer's Terminals whose status a reader of before
 /// shows as an error: each waits for the next Sidebar answer, or three

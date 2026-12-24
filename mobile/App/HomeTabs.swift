@@ -45,6 +45,8 @@ struct PlaceSplit<List: View, Detail: View>: View {
     @Binding var column: NavigationSplitViewColumn
     /// The list's width in book posture: up to the hinge.
     var hinge: CGFloat?
+    /// The person put the list away.
+    var away = false
     @ViewBuilder var list: List
     @ViewBuilder var detail: Detail
     @Environment(\.horizontalSizeClass) private var size
@@ -66,10 +68,11 @@ struct PlaceSplit<List: View, Detail: View>: View {
         .ignoresSafeArea(.container, edges: size == .regular ? .top : [])
         .background { RoomUnderPlaces() }
         .tint(.primary)
-        // A window that folds has its list again as it opens. The system sees
-        // to that, but not under a cover or a question: there it puts the list
-        // away as the width goes, before the window is narrow, and leaves it so.
-        .onChange(of: size) { if $1 == .compact { visibility = .all } }
+        // A window that folds has its list as it was left when it opens. The
+        // system sees to that, but not under a cover or a question: there it
+        // puts the list away as the width goes, before the window is narrow,
+        // and leaves it so.
+        .onChange(of: size) { if $1 == .compact { visibility = away ? .detailOnly : .all } }
     }
 }
 
@@ -113,6 +116,18 @@ private struct RoomUnderPlaces: UIViewRepresentable {
             places.setTabBarHidden(true, animated: false)
             places.setTabBarHidden(false, animated: false)
         }
+    }
+}
+
+/// Puts the list away from beside the work, or brings it back: the first sign
+/// of the work's head, where the list is beside it or was.
+struct ListToggle: View {
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let away = fleet.visibility == .detailOnly
+        Button(away ? "Show List" : "Hide List", systemImage: "sidebar.leading") { fleet.putList(away: !away) }
+            .accessibilityIdentifier("list-toggle")
     }
 }
 

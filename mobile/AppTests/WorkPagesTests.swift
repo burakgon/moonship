@@ -57,16 +57,54 @@ import Testing
         #expect(fleet.openPages.map(\.page) == [.changes])
     }
 
-    @Test func aWideColumnShowsWhatItCanAndTheRestStandsOverTheSession() throws {
+    /// The list beside a session goes and comes by its sign, and the next
+    /// window begins as this one was left. With no session it is there.
+    @Test func aListThatWasPutAwayStaysAwayFromItsSession() throws {
         let (fleet, host, ids) = try window()
-        let shown = UserDefaults.standard.object(forKey: "wide-panel")
+        let left = UserDefaults.standard.object(forKey: "list-away")
         defer {
-            UserDefaults.standard.set(shown, forKey: "wide-panel")
+            UserDefaults.standard.set(left, forKey: "list-away")
             fleet.shutdown()
         }
+        fleet.resize(true)
+        fleet.putList(away: false)
+        #expect(!fleet.workAlone && fleet.visibility == .all)
+        fleet.putList(away: true)
+        #expect(fleet.workAlone && fleet.visibility == .detailOnly)
+        let next = Fleet(windows: ProfileWindows())
+        defer { next.shutdown() }
+        #expect(next.listAway && !next.workAlone)
+        // Another session finds it as it was left, and none has it there.
+        fleet.select(host, ids[1])
+        #expect(fleet.workAlone)
+        host.selected = nil
+        #expect(!fleet.workAlone && fleet.listAway)
+        fleet.select(host, ids[0])
+        #expect(fleet.workAlone)
+        // A place that is left and come back to is as it was; notifications are gone to for their list.
+        fleet.go(to: .more)
+        fleet.go(to: .agents)
+        #expect(fleet.workAlone)
+        fleet.go(to: .inbox)
+        #expect(!fleet.workAlone && fleet.visibility == .all)
+        fleet.putList(away: true)
+        // The search is the list's.
+        fleet.workspaceKeys().first { $0.input == "p" }?.action()
+        #expect(!fleet.listAway && fleet.visibility == .all && fleet.searchRequested == 1)
+    }
+
+    @Test func aWideColumnShowsWhatItCanAndTheRestStandsOverTheSession() throws {
+        let (fleet, host, ids) = try window()
+        let settings = Preferences.shared
+        let (column, tool) = (settings.column, settings.tool)
+        defer {
+            (settings.column, settings.tool) = (column, tool)
+            fleet.shutdown()
+        }
+        settings.column = false
         fleet.pagesInColumn = true
         fleet.open(.pull, of: ids[0], on: host)
-        #expect(fleet.openPages.isEmpty && host.inspectorTool == .pull && UserDefaults.standard.bool(forKey: "wide-panel"))
+        #expect(fleet.openPages.isEmpty && host.inspectorTool == .pull && settings.column)
         // A chat's About too, at the part asked for; no other session's.
         fleet.open(.about(.context), of: ids[0], on: host)
         #expect(fleet.openPages.isEmpty && host.inspectorTool == .about)

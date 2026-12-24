@@ -238,6 +238,8 @@ final class Preferences {
         var haptics = true
         var lock = false
         var alerts = false
+        var column = false
+        var tool = InspectorTool.changes
 
         init() {}
 
@@ -255,6 +257,8 @@ final class Preferences {
             haptics = read(.haptics, haptics)
             lock = read(.lock, lock)
             alerts = read(.alerts, alerts)
+            column = read(.column, column)
+            tool = read(.tool, tool)
         }
     }
     private var values: Values {
@@ -296,6 +300,16 @@ final class Preferences {
     var alerts: Bool {
         get { values.alerts }
         set { values.alerts = newValue }
+    }
+    /// The column beside the work, which nobody sees before somebody opens
+    /// it, and what it shows: both as they were left.
+    var column: Bool {
+        get { values.column }
+        set { values.column = newValue }
+    }
+    var tool: InspectorTool {
+        get { values.tool }
+        set { values.tool = newValue }
     }
     var themes: [Theme] { [.dark, .light, .oled] + [custom].compactMap { $0 } }
     func theme(for scheme: ColorScheme) -> Theme {
