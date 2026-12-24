@@ -157,7 +157,7 @@ internal class ReviewBook {
         val entries = notes(folder).toMutableList()
         val index = entries.indexOfFirst { it.id == updated.id }
         if (index < 0) entries.add(updated) else entries[index] = updated
-        appendReview("", entries.joinToString("\n\n") { it.message })
+        appendReview("", message(entries))
         groups[folder] = Collection(entries)
     }
 
@@ -174,11 +174,14 @@ internal class ReviewBook {
         groups[folder] = Collection(entries)
     }
 
-    fun transfer(folder: String, existing: String): String {
-        val entries = notes(folder)
-        if (entries.isEmpty()) throw LinkException(Failure.Invalid)
-        val result = appendReview(existing, entries.joinToString("\n\n") { it.message })
-        groups.remove(folder)
-        return result
+    /** An agent has [those]; what was written since stays. */
+    fun handed(folder: String, those: List<ReviewComment>) {
+        val left = notes(folder).filterNot { note -> those.any { it.id == note.id } }
+        if (left.isEmpty()) groups.remove(folder) else groups[folder] = Collection(left)
+    }
+
+    companion object {
+        /** Notes as an agent reads them: each with the lines it is about. */
+        fun message(notes: List<ReviewComment>) = notes.joinToString("\n\n") { it.message }
     }
 }

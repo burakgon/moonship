@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import com.bgnresearch.moonship.bridge.Shell
 import com.bgnresearch.moonship.bridge.Sleep
@@ -125,6 +126,38 @@ internal class HandedToTerminalTest : ShellTour() {
         main { host.facts[other.id] = other.facts.copy(status = "blocked") }
         gone("send-to")
         ui.waitUntil(12_000) { ui.onAllNodesWithText(words(R.string.hand_answer_first)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Notes on a change are offered to the same agents. They stay where they were written until one has them. */
+    @Test fun notesOnAChangeGoToTheAgentThatIsChosen() {
+        val one = ears()
+        val other = ears()
+        val source = ReviewSource("draw.rs", staged = false, revision = null)
+        fun left() = ui.runOnUiThread { one.review.notes(one.facts.folder).size }
+        main {
+            host.facts[one.id] = one.facts.copy(app = "claude", name = "Skip idle frames")
+            host.facts[other.id] = other.facts.copy(app = "codex", name = "Release notes")
+            one.review.save(one.facts.folder, ReviewComment(source, "", 1..1, "draw.rs:12\n\n    +    if idle {", "Say why."))
+            one.review.save(one.facts.folder, ReviewComment(source, "", 3..3, "draw.rs:14\n\n    +    }", "And this?"))
+            fleet.open(ReviewPage(one))
+        }
+        wait("review-send")
+        shot("notes", 400)
+        tap("review-send")
+        wait("send-to-${other.id}")
+        shot("notes-which", 400)
+        tap("send-to-cancel")
+        gone("send-to")
+        assertEquals("nobody has them", 2, left())
+        node("review-send").assertIsDisplayed()
+        tap("review-send")
+        wait("send-to-${other.id}")
+        ui.waitForIdle()
+        Thread.sleep(400)
+        tap("send-to-${other.id}")
+        waitFor("its tab in front, with them in its field") { host.selected == other.id && fleet.panel == null && "Say why." in other.draft && "And this?" in other.draft }
+        assertEquals(0, left())
+        assertEquals("", heard(one) + heard(other) + ui.runOnUiThread { one.draft })
     }
 
     /** They wait in the field over its keys, and it sleeps on until the person sends them. */

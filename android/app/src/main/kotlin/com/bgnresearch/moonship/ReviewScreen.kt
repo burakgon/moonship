@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +41,7 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
     val edit = page.comment
     when {
         edit != null -> ReviewEditor(page, edit)
-        page.bare || page.notesVisible -> ReviewNotes(page, back)
+        page.bare || page.notesVisible -> ReviewNotes(fleet, page, back)
         page.focus != null -> if (viewed != null) PatchScreen(fleet, page, viewed, expanded = false, back) else {
             val path = visibleText(page.focus)
             Column(Modifier.fillMaxSize()) {
@@ -62,12 +63,6 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
                 }
             },
         )
-    }
-    LaunchedEffect(page.composing) {
-        if (page.composing && fleet.panel === page) {
-            page.composing = false
-            fleet.composeFor(page.terminal)
-        }
     }
 }
 
@@ -198,7 +193,7 @@ private fun ReviewEditor(page: ReviewPage, note: ReviewComment) {
 }
 
 @Composable
-private fun ReviewNotes(page: ReviewPage, back: () -> Unit) {
+private fun ReviewNotes(fleet: Fleet, page: ReviewPage, back: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Top(t(R.string.review_notes), page.host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
             Tool(G.Undo2, t(R.string.undo), Modifier.testTag("notes-undo"), enabled = page.canRestore) { page.undo() }
@@ -219,7 +214,7 @@ private fun ReviewNotes(page: ReviewPage, back: () -> Unit) {
                 }
             }
         }
-        Action(t(R.string.review_transfer), Modifier.padding(14.dp).testTag("review-transfer"), G.SquarePen,
-            enabled = page.notes.isNotEmpty() && page.ready && page.anchor.target.selected) { page.compose() }
+        if (page.notes.isNotEmpty()) Action(pluralStringResource(R.plurals.review_send, page.notes.size, page.notes.size), Modifier.padding(14.dp).testTag("review-send"),
+            G.Bot, enabled = page.ready) { page.hand(fleet) }
     }
 }

@@ -20,12 +20,14 @@
     <string name="review_comment">Yorumunuz</string>
     <string name="review_notes">İnceleme Notları</string>
     <string name="review_remove">Notu Kaldır</string>
-    <string name="review_transfer">Notları Taslağa Aktar</string>
+    <plurals name="review_send">
+        <item quantity="one">%1$d Notu Ajana Gönder</item>
+        <item quantity="other">%1$d Notu Ajana Gönder</item>
+    </plurals>
     <string name="review_tip">Not eklemek veya bir değişiklik hakkında soru sormak için satıra dokunun.</string>
-    <string name="review_note_hint">Notlarınız taslağa aktarılana kadar bu Terminal’de kalır.</string>
+    <string name="review_note_hint">Notlarınız bir ajana gidene kadar burada kalır.</string>
     <string name="review_too_long">Bu seçim taslak için fazla uzun. Daha az satır seçin.</string>
     <string name="review_notes_full">Bu notlar tek taslağa sığmıyor. Notları kısaltın veya ikinci bir inceleme başlatın.</string>
-    <string name="review_draft_full">Taslakta yeterli yer yok. Taslağı kısaltıp tekrar deneyin.</string>
     <string name="review_removed">Not kaldırıldı</string>
     <string name="review_discard">Bu düzenleme silinsin mi?</string>
     <string name="review_discard_hint">Kaydedilmemiş yorumunuz silinecek.</string>

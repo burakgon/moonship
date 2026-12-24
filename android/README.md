@@ -82,7 +82,7 @@ A computer with Moonship before 0.17 starts the work without a task: the field n
 
 ## Review and ship
 
-**Changes** shows on one page the branch and where it started from, its pull request with its checks, the changed files and the commits since the base; the next step is one button at the foot. The mark beside a file says whether it goes into the next commit. Tap a file for its diff, or a commit for its files; tap a line of a diff to add a note. **Move Notes to Draft** puts the notes in a message to the agent. Pull down to read again.
+**Changes** shows on one page the branch and where it started from, its pull request with its checks, the changed files and the commits since the base; the next step is one button at the foot. The mark beside a file says whether it goes into the next commit. Tap a file for its diff, or a commit for its files; tap a line of a diff to add a note. **Send 2 Notes to the Agent** hands them over, and asks which agent where several could take them. Pull down to read again.
 
 - **Commit 3 Files…** opens a proposed message under the files, whose marks can still be changed. Moonship commits exactly the marked files as they are on disk. If a hook refuses it, **Show Output** has what the hook printed, and your message stays.
 - **Push 2 Commits** pushes at once. Moonship asks first only when the push runs hooks.

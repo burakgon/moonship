@@ -67,7 +67,6 @@ internal class ReviewPage(
     var comment by mutableStateOf<ReviewComment?>(null)
     var editing by mutableStateOf("")
     var notesVisible by mutableStateOf(false)
-    var composing by mutableStateOf(false)
 
     /** A computer that takes no step of Changes here stages a file from its diff, after a question. */
     var confirming by mutableStateOf(false)
@@ -203,36 +202,28 @@ internal class ReviewPage(
     fun remove(note: ReviewComment) = terminal.review.remove(projectFolder, note)
     fun undo() = terminal.review.restore(projectFolder)
 
-    fun excerpt(value: PatchView, title: String, range: IntRange, addNote: Boolean) {
+    fun excerpt(fleet: Fleet, value: PatchView, title: String, range: IntRange, addNote: Boolean) {
         if (detail !== value) return
         try {
             val quote = value.patch.excerpt(title, range)
             if (addNote) edit(ReviewComment(value.source, value.patch.fingerprint, range, quote))
-            else compose(quote)
+            else hand(fleet, quote)
         } catch (_: LinkException) {
             problem = R.string.review_too_long
         }
     }
 
-    /** Transfer leaves the draft unsent. The origin, terminal, folder and
-     * Keeper must all still match before consuming any collected notes. */
-    fun compose(quote: String? = null) {
-        if (!anchor.target.selected || !connected || terminal.raw) {
+    /** The notes together, or the lines that are asked about, go to the workspace's agent like other words: into its field, to be read there and sent.
+     * The notes stay here until an agent has them. */
+    fun hand(fleet: Fleet, quote: String? = null) {
+        val place = host.projects.listing.workspace(terminal.id)
+        if (!connected || terminal.raw || place == null) {
             problem = R.string.project_folder_changed
             return
         }
-        try {
-            val draft = terminal.agent
-            if (!draft.editable) throw LinkException(Failure.Conflict)
-            val updated = if (quote == null) terminal.review.transfer(projectFolder, draft.text)
-                else appendReview(draft.text, quote)
-            draft.change(updated)
-            draft.task = false
-            problem = null
-            notesVisible = false
-            composing = true
-        } catch (error: LinkException) {
-            problem = if (error.failure == Failure.Overflow) R.string.review_draft_full else error.failure.message()
-        }
+        problem = null
+        if (quote != null) return handToAgent(fleet, host, place, quote)
+        val handed = notes
+        handToAgent(fleet, host, place, ReviewBook.message(handed)) { terminal.review.handed(projectFolder, handed) }
     }
 }

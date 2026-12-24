@@ -178,7 +178,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         fun action(note: Boolean, hunk: Boolean) {
             val indices = if (hunk) patch.hunk(span.first) else span
             dismiss()
-            page.excerpt(view, title, indices, addNote = note)
+            page.excerpt(fleet, view, title, indices, addNote = note)
         }
         Sheet(portion, dismiss) {
             SelectionContainer {

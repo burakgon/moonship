@@ -20,12 +20,14 @@
     <string name="review_comment">Your comment</string>
     <string name="review_notes">Review Notes</string>
     <string name="review_remove">Remove Note</string>
-    <string name="review_transfer">Move Notes to Draft</string>
+    <plurals name="review_send">
+        <item quantity="one">Send %1$d Note to the Agent</item>
+        <item quantity="other">Send %1$d Notes to the Agent</item>
+    </plurals>
     <string name="review_tip">Tap a line to add a note or ask about a change.</string>
-    <string name="review_note_hint">Your notes stay in this Terminal until you move them to a draft.</string>
+    <string name="review_note_hint">Your notes stay here until an agent has them.</string>
     <string name="review_too_long">This selection is too long for a draft. Choose fewer lines.</string>
     <string name="review_notes_full">These notes won’t fit in one draft. Shorten them or start a second review.</string>
-    <string name="review_draft_full">There isn’t enough room in this draft. Shorten it and try again.</string>
     <string name="review_removed">Note removed</string>
     <string name="review_discard">Discard this edit?</string>
     <string name="review_discard_hint">Your unsaved comment will be lost.</string>

@@ -63,10 +63,14 @@ class ReviewPatchTest {
         state.restore("/repo")
         assertEquals("changed", state.notes("/repo").first().text)
         assertFalse(state.canUndo("/repo"))
-        assertThrows(LinkException::class.java) { state.transfer("/repo", "ê".repeat(REVIEW_LIMIT / 2)) }
-        assertEquals(2, state.notes("/repo").size)
-        val draft = state.transfer("/repo", "Please review.")
-        assertEquals("Please review.\n\noriginal\n\nchanged\n\nsecond\n\nchecked", draft)
+        val since = other.copy(id = "since", text = "Written since.")
+        assertThrows(LinkException::class.java) { state.save("/repo", since.copy(text = "ê".repeat(REVIEW_LIMIT / 2))) }
+        val sent = state.notes("/repo")
+        assertEquals("original\n\nchanged\n\nsecond\n\nchecked", ReviewBook.message(sent))
+        state.save("/repo", since)
+        state.handed("/repo", sent)
+        assertEquals("what an agent does not have stays", listOf(since), state.notes("/repo"))
+        state.handed("/repo", listOf(since))
         assertTrue(state.notes("/repo").isEmpty())
         assertEquals("first", state.notes("/other").single().text)
     }
