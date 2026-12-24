@@ -32,8 +32,10 @@ struct Held {
     /// The sessions shown as chats, and the Helpers shown in their consoles,
     /// the last chosen last.
     chats: Vec<String>,
-    /// The session of each Terminal as it was last told.
+    /// The session of each Terminal as it was last told, and the Keeper that
+    /// gave them their numbers.
     had: Vec<(u32, String)>,
+    keeper: String,
     /// Those of Terminals whose program was had to show another one, and
     /// tells of none for a moment: each shows as it did until then.
     between: Vec<(u32, String)>,
@@ -61,7 +63,7 @@ impl Held {
                 (Vec::new(), Some(why))
             }
         };
-        Held { chats, had: vec![], between: vec![], unread }
+        Held { chats, had: vec![], keeper: String::new(), between: vec![], unread }
     }
 
     /// How the conversation `session` was chosen to show: as a chat, or in
@@ -147,6 +149,12 @@ impl Forms {
             self.0.insert(name.to_owned(), Held::of(name));
         }
         if let Some(held) = self.0.get_mut(name) {
+            // Another Keeper gives each Terminal another number, which one
+            // beside it had: nothing was begun anew in any of them.
+            let keeper = route.numbered_by();
+            if held.keeper != keeper {
+                (held.keeper, held.had) = (keeper, vec![]);
+            }
             held.between = between;
             let changed = if held.between.is_empty() { held.told(bar.talks()) } else { held.told(&[bar.talks(), &held.between].concat()) };
             if changed {
@@ -192,7 +200,7 @@ mod tests {
     #[test]
     fn a_conversation_begun_anew_in_its_terminal_shows_as_the_one_before() {
         let told = |of: &[(u32, &str)]| of.iter().map(|(id, session)| (*id, (*session).to_owned())).collect::<Vec<_>>();
-        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![], between: vec![], unread: None };
+        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![], keeper: String::new(), between: vec![], unread: None };
         // After a restart the sessions are found where they are now.
         assert!(!held.told(&told(&[(3, "a"), (4, "c")])));
         assert!(held.told(&told(&[(3, "d"), (4, "e")])));
@@ -212,7 +220,7 @@ mod tests {
         let route = Connection::default();
         let name = route.name().to_owned();
         let mut forms = Forms::default();
-        let held = Held { chats: vec!["a".into()], had: vec![(3, "a".into())], between: vec![], unread: None };
+        let held = Held { chats: vec!["a".into()], had: vec![(3, "a".into())], keeper: String::new(), between: vec![], unread: None };
         forms.0.insert(name.clone(), held);
         let bar = Bar::new(crate::app::sidebar::Shared::default());
         assert_eq!(forms.shows(&route, &bar, 3), None);
@@ -225,6 +233,23 @@ mod tests {
         // Over, it is no conversation any more.
         forms.sync(&route, &bar, vec![]);
         assert_eq!(forms.shows(&route, &bar, 3), None);
+    }
+
+    /// As the background program was killed, each conversation came back in
+    /// a Terminal whose number another one had: it was taken for one begun
+    /// anew there, and two of three chats stood as Terminals from then on.
+    #[test]
+    fn conversations_that_come_back_under_other_numbers_show_as_they_did() {
+        let route = Connection::default();
+        let name = route.name().to_owned();
+        let of = |first: u32| ["a", "b", "c"].iter().zip(first..).map(|(session, id)| (id, (*session).to_owned())).collect::<Vec<_>>();
+        let mut forms = Forms::default();
+        let held = Held { chats: vec!["a".into(), "b".into(), "c".into()], had: of(6), keeper: "7 1766600000000001".into(), between: vec![], unread: None };
+        forms.0.insert(name.clone(), held);
+        let bar = Bar::new(crate::app::sidebar::Shared::default());
+        forms.sync(&route, &bar, of(7));
+        assert_eq!((forms.0[&name].chats.join(" ").as_str(), &forms.0[&name].had), ("a b c", &of(7)));
+        assert!([7, 8, 9].iter().all(|id| forms.chat(&route, &bar, *id)));
     }
 
     /// Each window knows which conversations show as chats. What is chosen
@@ -254,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_helper_chosen_to_show_its_console_does_until_chosen_again_and_an_agent_leaves_no_word() {
-        let mut held = Held { chats: vec!["a".into()], had: vec![], between: vec![], unread: None };
+        let mut held = Held { chats: vec!["a".into()], had: vec![], keeper: String::new(), between: vec![], unread: None };
         assert_eq!((held.chosen("a"), held.chosen("h")), (Some(true), None));
         held.choose("h", false, true);
         held.choose("a", false, false);
