@@ -13,10 +13,6 @@
     <string name="chat_failed">başarısız</string>
     <string name="chat_stopped">durduruldu</string>
     <string name="chat_refused">reddedildi</string>
-    <plurals name="chat_passed">
-        <item quantity="one">%1$d geçti</item>
-        <item quantity="other">%1$d geçti</item>
-    </plurals>
     <string name="chat_earlier">%1$s önce</string>
     <string name="chat_plan_of">%1$d / %2$d</string>
     <string name="chat_unsure">Ulaşmış olabilir.</string>

@@ -4,6 +4,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -102,6 +103,18 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list) { follow }) { room.drawing = it } }
+    // A turn whose commands were asked for has its line at the top, and them under it.
+    LaunchedEffect(room.sought, rows) {
+        val key = room.sought ?: return@LaunchedEffect
+        val at = rows.indexOfFirst { it.key == key }
+        if (at >= 0) {
+            follow = false
+            list.scrollToItem(at + waits.size + if (compacting) 1 else 0)
+            val seen = list.layoutInfo
+            seen.visibleItemsInfo.firstOrNull { it.key == key }?.let { list.scrollBy(it.offset + it.size - (seen.viewportEndOffset - seen.afterContentPadding).toFloat()) }
+            room.sought = null
+        }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var invitation by remember(room) { mutableStateOf<WebInvitation?>(null) }
@@ -150,6 +163,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     invitation?.let { WebReview(it) { invitation = null } }
+    // A picture in it is looked at over it.
+    ChatRanSheet(room)
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
     room.drawing?.let { ChatDrawingLook(it) { room.drawing = null } }
     RewindQuestion(room)
@@ -327,72 +342,100 @@ private val read = object : android.util.LruCache<Pair<String, Boolean>, List<Md
 private fun readCached(text: String, open: Boolean): List<MdBlock> =
     read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
-/** Under an answer: what its turn changed, and the buttons that copy it and go on from it. The newest one's have their words where the whole row has room for
- * them; those of the answers before it are their signs alone. Nothing in it is cut, and it has one row however large the words are. */
+/** Under an answer: what its turn changed and what ran in it, and the buttons that copy it and go on from it. The newest one's have their words where the whole row
+ * has room for them; those of the answers before it are their signs alone. What ran says it in fewer words before any of these goes; where it has no room beside
+ * them, and where something is wrong with it, it has a line of its own over them. Nothing in it is cut, however large the words are. */
 @Composable
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
     val files = row.turn.json.optInt("files")
+    val ran = ranOf(row.turn)
+    val alone = ran?.line?.alone == true
     val tint = if (row.newest) ink.muted else ink.quiet
     val sign = ANSWER_SIGN.grown()
     Layout(listOf({
         if (files > 0) {
             val words = pluralStringResource(R.plurals.chat_files, files, files)
             // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
-            FilesButton(row.turn, words) {
+            FilesButton(row.turn, words, arrow = ran == null) {
                 val turn = room.turnOf(row.turn, words)
                 if (turn != null) state.fleet.open(ReviewPage(session, turn = turn)) else state.openChanges()
             }
         }
+    }, {
+        if (ran != null) RanButton(room, row.turn, ran)
     }, {
         row.words?.let {
             ChatCopyButton(it.copied, Modifier.testTag("copy-${it.id}"), named = true, tint = tint)
             // Fork from Here and Continue with Another Agent (0.29), beside Copy.
             AnswerTakeback(state, room, it, tint)
         }
-    })) { (changes, buttons), constraints ->
+    })) { (changes, runs, buttons), constraints ->
         val changed = changes.firstOrNull()
+        val told = runs.firstOrNull()
         val target = Measure.target.roundToPx()
+        val gap = Measure.gap.roundToPx()
         val wide = constraints.maxWidth
         val own = changed?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
-        val worded = row.newest && own + 4.dp.roundToPx() + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide
+        val near = 4.dp.roundToPx()
+        // All that ran says beside the files, else its short words, else nothing: then it stands over them.
+        val beside = if (told == null || alone) 0 else {
+            val left = wide - (if (changed == null) 0 else own + gap) - (if (buttons.isEmpty()) 0 else near + target * buttons.size)
+            listOf(told.maxIntrinsicWidth(Constraints.Infinity), told.minIntrinsicWidth(Constraints.Infinity)).firstOrNull { it <= left } ?: 0
+        }
+        val planes = own + if (beside == 0) 0 else beside + if (changed == null) 0 else gap
+        val worded = row.newest && planes + near + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide
         val others = buttons.map { it.measure(if (worded) Constraints() else Constraints(maxWidth = target)) }
         // Alone, their signs stand as far in as the words they copy.
-        val from = if (changed != null) 4.dp.roundToPx() else if (worded) -ANSWER_SIDE.roundToPx() else (sign.roundToPx() - target) / 2
-        val first = changed?.measure(Constraints(maxWidth = (wide - from - others.sumOf { it.width }).coerceAtLeast(0)))
-        val high = maxOf(first?.height ?: 0, others.maxOfOrNull { it.height } ?: 0)
-        layout(wide, high) {
-            if (first != null) first.placeRelative(0, (high - first.height) / 2)
-            var x = (first?.width ?: 0) + from
+        val from = if (planes > 0) near else if (worded) -ANSWER_SIDE.roundToPx() else (sign.roundToPx() - target) / 2
+        val over = told?.takeIf { beside == 0 }?.measure(Constraints(maxWidth = wide))
+        val second = told?.takeIf { beside > 0 }?.measure(Constraints(maxWidth = beside))
+        val rest = from + others.sumOf { it.width } + if (second == null) 0 else second.width + gap
+        val first = changed?.measure(Constraints(maxWidth = (wide - rest).coerceAtLeast(0)))
+        val top = over?.height ?: 0
+        val high = maxOf(first?.height ?: 0, second?.height ?: 0, others.maxOfOrNull { it.height } ?: 0)
+        layout(wide, top + high) {
+            over?.placeRelative(0, 0)
+            first?.placeRelative(0, top + (high - first.height) / 2)
+            second?.placeRelative(if (first == null) 0 else first.width + gap, top + (high - second.height) / 2)
+            var x = (first?.width ?: 0) + (if (second == null) 0 else second.width + if (first == null) 0 else gap) + from
             for (one in others) {
-                one.placeRelative(x, (high - one.height) / 2)
+                one.placeRelative(x, top + (high - one.height) / 2)
                 x += one.width
             }
         }
     }
 }
 
-/** How many [files] a turn changed, and by how many lines: it opens these changes. Where there is no room for all of it the arrow goes first. */
+/** The plane a button under an answer is seen on. The finger has 48 dp of it. */
 @Composable
-private fun FilesButton(turn: ChatItem, files: String, open: () -> Unit) {
+internal fun Modifier.footPlane(press: MutableInteractionSource): Modifier =
+    heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(Plane.raised).indication(press, LocalIndication.current).padding(horizontal = 12.dp, vertical = 6.dp)
+
+/** How many [files] a turn changed, and by how many lines: it opens these changes. Its [arrow] goes first where there is no room for all of it, and has none where
+ * something else stands beside it. */
+@Composable
+private fun FilesButton(turn: ChatItem, files: String, arrow: Boolean, open: () -> Unit) {
     val add = turn.json.optInt("add")
     val del = turn.json.optInt("del")
     val press = remember { MutableInteractionSource() }
     val words = Type.row.merge(FIGURES)
     Box(Modifier.heightIn(min = Measure.target).clickable(press, null, onClickLabel = t(R.string.about_review), role = Role.Button, onClick = open).testTag("files-${turn.id}"),
         contentAlignment = Alignment.Center) {
-        Layout({
+        Layout(listOf({
             Text(files, color = ink.text, style = words)
+        }, {
             if (add > 0) Text("+$add", color = ink.good, style = words, maxLines = 1, softWrap = false)
             if (del > 0) Text("−$del", color = ink.danger, style = words, maxLines = 1, softWrap = false)
-            Glyph(G.ChevronRight, tint = ink.muted, size = 14.dp.grown())
-        }, Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(Plane.raised).indication(press, LocalIndication.current).padding(horizontal = 12.dp, vertical = 6.dp)) { parts, constraints ->
+        }, {
+            if (arrow) Glyph(G.ChevronRight, tint = ink.muted, size = 14.dp.grown())
+        }), Modifier.footPlane(press)) { (names, lines, arrows), constraints ->
             val gap = 6.dp.roundToPx()
-            val counts = parts.subList(1, parts.size - 1).map { it.measure(Constraints()) }
-            val arrow = parts.last().measure(Constraints())
-            val name = parts.first()
+            val counts = lines.map { it.measure(Constraints()) }
+            val way = arrows.firstOrNull()?.measure(Constraints())
+            val name = names.first()
             val counted = counts.sumOf { gap + it.width }
-            val arrowed = !constraints.hasBoundedWidth || name.maxIntrinsicWidth(Constraints.Infinity) + counted + gap + arrow.width <= constraints.maxWidth
-            val rest = counted + if (arrowed) gap + arrow.width else 0
+            val arrowed = way?.takeIf { !constraints.hasBoundedWidth || name.maxIntrinsicWidth(Constraints.Infinity) + counted + gap + it.width <= constraints.maxWidth }
+            val rest = counted + if (arrowed == null) 0 else gap + arrowed.width
             val first = name.measure(if (constraints.hasBoundedWidth) Constraints(maxWidth = (constraints.maxWidth - rest).coerceAtLeast(0)) else Constraints())
             val high = maxOf(first.height, constraints.minHeight)
             layout(first.width + rest, high) {
@@ -402,7 +445,7 @@ private fun FilesButton(turn: ChatItem, files: String, open: () -> Unit) {
                     one.placeRelative(x, (high - one.height) / 2)
                     x += one.width + gap
                 }
-                if (arrowed) arrow.placeRelative(x, (high - arrow.height) / 2)
+                arrowed?.placeRelative(x, (high - arrowed.height) / 2)
             }
         }
     }

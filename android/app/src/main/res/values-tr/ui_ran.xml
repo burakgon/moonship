@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ran_title">Neler Çalıştı</string>
+    <string name="ran_open">Neler Çalıştı’yı aç</string>
+
+    <string name="ran_tests">Testler</string>
+    <string name="ran_build">Derleme</string>
+    <string name="ran_types">Tip denetimi</string>
+    <string name="ran_lint">Lint</string>
+    <string name="ran_format">Biçim denetimi</string>
+    <string name="ran_checks">Denetimler</string>
+    <string name="ran_types_short">Tipler</string>
+    <string name="ran_format_short">Biçim</string>
+
+    <string name="ran_failed_of">%2$,d testten %1$s başarısız</string>
+    <string name="ran_failed">%1$s başarısız</string>
+    <string name="ran_failed_before">%1$s son değişiklikten önce başarısızdı</string>
+    <string name="ran_passed_before">%1$s son değişiklikten önce geçti</string>
+    <string name="ran_running">%1$s sürüyor</string>
+    <string name="ran_running_short">%1$s sürüyor</string>
+    <string name="ran_then">%1$s geçti, sonra %2$s çalıştı</string>
+    <string name="ran_none">0 test çalıştı</string>
+    <string name="ran_none_short">0 test</string>
+    <string name="ran_unfinished">%1$s bitmedi</string>
+    <string name="ran_unknown">%1$s çalıştı, sonuç bilinmiyor</string>
+    <string name="ran_passed">%1$s geçti</string>
+    <plurals name="ran_passed_tests">
+        <item quantity="one">1 test geçti</item>
+        <item quantity="other">%1$,d test geçti</item>
+    </plurals>
+    <plurals name="ran_passed_tests_short">
+        <item quantity="one">1 test</item>
+        <item quantity="other">%1$,d test</item>
+    </plurals>
+    <string name="ran_untested">Test çalışmadı</string>
+    <string name="ran_untested_short">Test yok</string>
+    <plurals name="ran_commands_ran">
+        <item quantity="one">1 komut çalıştı</item>
+        <item quantity="other">%1$,d komut çalıştı</item>
+    </plurals>
+    <plurals name="ran_commands">
+        <item quantity="one">1 komut</item>
+        <item quantity="other">%1$,d komut</item>
+    </plurals>
+    <plurals name="ran_pictures">
+        <item quantity="one">1 resim</item>
+        <item quantity="other">%1$,d resim</item>
+    </plurals>
+    <plurals name="ran_recordings">
+        <item quantity="one">1 kayıt</item>
+        <item quantity="other">%1$,d kayıt</item>
+    </plurals>
+    <string name="ran_allowed">%1$,d izin</string>
+    <string name="ran_not_allowed">%1$,d ret</string>
+    <string name="ran_allowed_and_not">%1$,d izin, %2$,d ret</string>
+
+    <string name="ran_end_passed">geçti</string>
+    <string name="ran_end_passed_some">%1$,d geçti</string>
+    <string name="ran_end_skipped">%1$,d geçti, %2$,d atlandı</string>
+    <string name="ran_end_failed_some">%1$,d başarısız</string>
+    <string name="ran_end_failed_of">%1$,d başarısız, %2$,d geçti</string>
+    <string name="ran_end_running">sürüyor</string>
+    <string name="ran_end_unfinished">bitmedi</string>
+    <string name="ran_end_unknown">sonuç bilinmiyor</string>
+    <string name="ran_end_refused">izin verilmedi</string>
+
+    <string name="ran_piped">Çıktısı %1$s geçti, nasıl bittiği görünmüyor.</string>
+    <string name="ran_piped_other">Çıktısı başka bir komuttan geçti, nasıl bittiği görünmüyor.</string>
+    <string name="ran_joined">Başka komutlarla tek satırda çalıştı, nasıl bittiği görünmüyor.</string>
+    <string name="ran_untold">Ajan çıkış kodunu söylemiyor.</string>
+    <string name="ran_stale">Bundan sonra dosyalar değişti.</string>
+    <string name="ran_after">Bundan sonra %1$s çalıştı. Dosya değiştirip değiştirmediği burada bilinmiyor.</string>
+    <string name="ran_times">%1$s çalıştırmada geçti.</string>
+    <string name="ran_inside">Bir alt ajan çalıştırdı.</string>
+
+    <string name="ran_no_tests">Test çalışmadı.</string>
+    <string name="ran_more">%1$,d tane daha</string>
+    <plurals name="ran_others">
+        <item quantity="one">1 komut daha</item>
+        <item quantity="other">%1$,d komut daha</item>
+    </plurals>
+    <string name="ran_others_failed">%1$s başarısız</string>
+    <string name="ran_open_turn">Turu aç</string>
+    <string name="ran_yes">%1$s için izin verildi</string>
+    <string name="ran_no">İzin verilmedi: %1$s</string>
+    <string name="ran_access">%1$s ile çalıştı.</string>
+    <string name="ran_unseen">Alt ajanlarının ne çalıştırdığı burada söylenmiyor.</string>
+
+    <string name="ran_open_output">Çıktısını aç</string>
+    <string name="ran_no_output">Çıktı yok.</string>
+    <string name="ran_cut">Baştaki %1$s gösterilmiyor.</string>
+</resources>

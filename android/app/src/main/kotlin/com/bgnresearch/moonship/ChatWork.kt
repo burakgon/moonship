@@ -301,7 +301,7 @@ private fun StepSign(item: ChatItem) {
     }
 }
 
-/** What came of a step: the lines it changed, how many tests passed, its time, or how it failed. While it runs, for how long. */
+/** What came of a step: the lines it changed, how much it found, its time, or how it failed. While it runs, for how long. */
 @Composable
 private fun StepEnd(room: ChatRoom, item: ChatItem) {
     val add = item.json.optInt("add", 0)
@@ -324,7 +324,6 @@ private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
     if (item.state == "stopped") return t(R.string.chat_stopped) to ink.muted
     if (item.state == "refused") return t(R.string.chat_refused) to ink.muted
-    PASSED.find(item.out)?.let { val n = it.groupValues[1].toIntOrNull() ?: return@let; return pluralStringResource(R.plurals.chat_passed, n, n) to ink.muted }
     if (json.optString("verb") == "search" && item.out.isNotBlank()) {
         val count = item.out.lines().count { it.isNotBlank() }
         return pluralStringResource(R.plurals.chat_results, count, count) to ink.muted
@@ -332,8 +331,6 @@ private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     if (json.optLong("ms") >= 1_000 && json.optString("verb") in setOf("run", "agent")) return duration(json.optLong("ms")) to ink.muted
     return null
 }
-
-private val PASSED = Regex("(\\d+) passed")
 
 /** What the agent did: what kind of thing, on what, and what came of it. It opens to its change, to its output or to what it found; what a command prints is
  * in sight as it comes. What can be stopped alone has its Stop beside it, while the conversation goes on. */
@@ -559,4 +556,4 @@ private fun AnsweredFirst(room: ChatRoom, item: ChatItem) {
 }
 
 @Composable
-private fun deviceKind(): String = t(if (LocalConfiguration.current.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)
+internal fun deviceKind(): String = t(if (LocalConfiguration.current.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)

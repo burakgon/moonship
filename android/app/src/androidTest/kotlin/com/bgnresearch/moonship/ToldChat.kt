@@ -92,12 +92,19 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private var tell: ((ByteArray) -> Unit)? = null
     private var end: (LinkException) -> Unit = {}
     private var n = 0
+    private val hello = JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
 
     init {
         // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there, and only the app in front of a person.
         now("phase", Phase.Online)
         now("background", false)
         if (follows) now("sidebar", host.sidebar.copy(talks = mapOf(TERMINAL to room.chat)))
+        begins("k")
+        tells()
+        isReady()
+    }
+
+    private fun begins(epoch: String) {
         room.line.connect { _, receive, over ->
             tell = receive
             end = over
@@ -109,9 +116,16 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 override fun close() { tell = null }
             }
         }
-        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from))
-        tells()
-        say(numbered().put("ready", true))
+        say(hello.put("epoch", epoch))
+    }
+
+    /** That this is all there is of it so far. */
+    fun isReady() = say(numbered().put("ready", true))
+
+    /** Its program began anew: nothing of the conversation is there until it is told again. */
+    fun beginsAnew() {
+        items.clear()
+        begins("anew")
     }
 
     @Suppress("UNCHECKED_CAST")

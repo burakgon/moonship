@@ -85,6 +85,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     var looking by mutableStateOf<ChatPicture?>(null)
     /** The diagram that was pressed, while it is looked at. */
     var drawing by mutableStateOf<ChatDrawing?>(null)
+    /** Where What Ran stands. */
+    val ran = RanPlace(line, host.scope)
     /** When each step was first seen doing something, for its running time. */
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null
@@ -273,6 +275,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // The ids of another conversation may be those of this one, and its agent and its folder others.
         if (hello != null && line.hello?.chat != hello?.chat) {
             shelf.clear()
+            ran.close()
             asks.anew()
             offered.forget()
             named.forget()
@@ -406,6 +409,14 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     // Taking a turn back (0.29): Edit from Here, Undo; Fork and Continue start a chat of their own.
     /** A row the list scrolls to once: a step opened from the strip. */
     var goTo by mutableStateOf<String?>(null)
+    /** One that it brings to its top, once: the line of a turn whose commands were asked for. */
+    var sought by mutableStateOf<String?>(null)
+
+    /** Opens [turn] at every command in it, of the work as much of it as a chat [shows], and brings its beginning into sight. */
+    fun openCommands(turn: String, shows: String) {
+        for (key in commandsOf(turn, items, opened, shows)) opened[key] = true
+        sought = "f$turn"
+    }
 
     /** The message asked about for Edit from Here, while the question is open. */
     var rewinding by mutableStateOf<ChatItem?>(null)
@@ -487,7 +498,8 @@ internal sealed interface ChatRow {
     data class Run(val id: String, val items: List<ChatItem>, val open: Boolean = false) : ChatRow { override val key get() = "r" + id }
     /** A finished turn, folded with the pictures of its work or open, and how many steps it holds. */
     data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0) : ChatRow { override val key get() = "f" + turn.id }
-    /** Under a finished turn's last words: the files it changed, and the buttons that copy those [words] and go on from them. [newest]: the last of these. */
+    /** Under a finished turn's last words: the files it changed, what ran in it, and the buttons that copy those [words] and go on from them. [newest]: the
+     * last of these. */
     data class Foot(val turn: ChatItem, val words: ChatItem?, val newest: Boolean = false) : ChatRow { override val key get() = "c" + turn.id }
     data class Answered(val item: ChatItem) : ChatRow { override val key get() = "a" + item.id }
     data class Note(val item: ChatItem) : ChatRow { override val key get() = "n" + item.id }
@@ -624,12 +636,12 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                         if (open || messages) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of),
                         own.count { it.kind == "step" }))
                     val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
-                    val files = item.json.optInt("files") > 0
+                    val tells = item.json.optInt("files") > 0 || ChatRan.told(item)
                     if (open) {
                         val from = rows.size
                         addAll(rows, own, agents, opened, running = false, shows)
                         val words = if (last == null) null else (from until rows.size).firstOrNull { (rows[it] as? ChatRow.Words)?.item === last }
-                        if (words != null) rows.add(words + 1, ChatRow.Foot(item, last)) else if (files) rows.add(ChatRow.Foot(item, null))
+                        if (words != null) rows.add(words + 1, ChatRow.Foot(item, last)) else if (tells) rows.add(ChatRow.Foot(item, null))
                     } else {
                         // Right under the last words, or under the turn's line where it said none: what it left running in the background, in sight until
                         // it ends (where only messages show, once opened from the strip), and the turn's foot.
@@ -637,7 +649,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                             val left = own.filter { it.kind == "step" && it.state == "doing" && (!messages || opened[stripKey(it.id)] == true) }
                             for (step in left) add(rows, step, 0, agents, opened)
                             // Alone under a step the buttons would be that step's.
-                            if (files || last != null && left.isEmpty()) rows.add(ChatRow.Foot(item, last))
+                            if (tells || last != null && left.isEmpty()) rows.add(ChatRow.Foot(item, last))
                         }
                         if (last == null) under()
                         // Folded: what the person said and decided, what it was answered, its last words and the notes that ask for a hand stay, each

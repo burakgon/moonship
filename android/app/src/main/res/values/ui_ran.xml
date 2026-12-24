@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- What tests, builds and checks ran in a finished turn and how they ended, on the button under its answer. -->
+    <string name="ran_title">What Ran</string>
+    <string name="ran_open">Open What Ran</string>
+
+    <!-- What it speaks of, as a sentence begins with it; and those with another name where they stand alone. -->
+    <string name="ran_tests">Tests</string>
+    <string name="ran_build">Build</string>
+    <string name="ran_types">Type check</string>
+    <string name="ran_lint">Lint</string>
+    <string name="ran_format">Format check</string>
+    <string name="ran_checks">Checks</string>
+    <string name="ran_types_short">Types</string>
+    <string name="ran_format_short">Format</string>
+
+    <string name="ran_failed_of" tools:ignore="PluralsCandidate">%1$s of %2$,d tests failed</string>
+    <string name="ran_failed">%1$s failed</string>
+    <string name="ran_failed_before">%1$s failed before the last change</string>
+    <string name="ran_passed_before">%1$s passed before the last change</string>
+    <string name="ran_running">%1$s still running</string>
+    <string name="ran_running_short">%1$s running</string>
+    <string name="ran_then">%1$s passed, then %2$s ran</string>
+    <string name="ran_none">0 tests ran</string>
+    <string name="ran_none_short">0 tests</string>
+    <string name="ran_unfinished">%1$s did not finish</string>
+    <string name="ran_unknown">%1$s ran, result not known</string>
+    <string name="ran_passed">%1$s passed</string>
+    <plurals name="ran_passed_tests">
+        <item quantity="one">1 test passed</item>
+        <item quantity="other">%1$,d tests passed</item>
+    </plurals>
+    <plurals name="ran_passed_tests_short">
+        <item quantity="one">1 test</item>
+        <item quantity="other">%1$,d tests</item>
+    </plurals>
+    <string name="ran_untested">No tests ran</string>
+    <string name="ran_untested_short">No tests</string>
+    <plurals name="ran_commands_ran">
+        <item quantity="one">Ran 1 command</item>
+        <item quantity="other">Ran %1$,d commands</item>
+    </plurals>
+    <plurals name="ran_commands">
+        <item quantity="one">1 command</item>
+        <item quantity="other">%1$,d commands</item>
+    </plurals>
+    <plurals name="ran_pictures">
+        <item quantity="one">1 picture</item>
+        <item quantity="other">%1$,d pictures</item>
+    </plurals>
+    <plurals name="ran_recordings">
+        <item quantity="one">1 recording</item>
+        <item quantity="other">%1$,d recordings</item>
+    </plurals>
+    <string name="ran_allowed" tools:ignore="PluralsCandidate">%1$,d allowed</string>
+    <string name="ran_not_allowed" tools:ignore="PluralsCandidate">%1$,d not allowed</string>
+    <string name="ran_allowed_and_not" tools:ignore="PluralsCandidate">%1$,d allowed, %2$,d not</string>
+
+    <!-- How one run ended. -->
+    <string name="ran_end_passed">passed</string>
+    <string name="ran_end_passed_some" tools:ignore="PluralsCandidate">%1$,d passed</string>
+    <string name="ran_end_skipped" tools:ignore="PluralsCandidate">%1$,d passed, %2$,d skipped</string>
+    <string name="ran_end_failed_some" tools:ignore="PluralsCandidate">%1$,d failed</string>
+    <string name="ran_end_failed_of" tools:ignore="PluralsCandidate">%1$,d failed, %2$,d passed</string>
+    <string name="ran_end_running">running</string>
+    <string name="ran_end_unfinished">did not finish</string>
+    <string name="ran_end_unknown">result not known</string>
+    <string name="ran_end_refused">not allowed</string>
+
+    <!-- What more there is to know of it. -->
+    <string name="ran_piped">Its output went through %1$s, which hides how it ended.</string>
+    <string name="ran_piped_other">Its output went through another command, which hides how it ended.</string>
+    <string name="ran_joined">It ran in one line with other commands, which hides how it ended.</string>
+    <string name="ran_untold">The agent tells no exit status.</string>
+    <string name="ran_stale">Files changed after this.</string>
+    <string name="ran_after">%1$s ran after this. Whether it changed files is not known here.</string>
+    <string name="ran_times">Passed on the %1$s run.</string>
+    <string name="ran_inside">By a sub-agent.</string>
+
+    <!-- What else its turn had. -->
+    <string name="ran_no_tests">No tests ran.</string>
+    <string name="ran_more" tools:ignore="PluralsCandidate">%1$,d more</string>
+    <plurals name="ran_others">
+        <item quantity="one">1 other command</item>
+        <item quantity="other">%1$,d other commands</item>
+    </plurals>
+    <string name="ran_others_failed">%1$s failed</string>
+    <string name="ran_open_turn">Open the turn</string>
+    <string name="ran_yes">Allowed %1$s</string>
+    <string name="ran_no">Not allowed: %1$s</string>
+    <string name="ran_access">Ran with %1$s.</string>
+    <string name="ran_unseen">What its sub-agents ran is not told here.</string>
+
+    <!-- What one run printed. -->
+    <string name="ran_open_output">Open its output</string>
+    <string name="ran_no_output">No output.</string>
+    <string name="ran_cut">The first %1$s are not shown.</string>
+</resources>
