@@ -29,12 +29,16 @@ Moonship updates itself
   programs,chats,words,waits  e2e  chat::survives::an_update_leaves_the_programs_the_words_not_sent_and_the_message_that_waits
   programs  e2e  no_output_is_lost_or_repeated_across_a_handoff
   chats  e2e  chat::care::once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journal
+  programs  e2e  asleep::it_sleeps_on_through_an_update_a_crash_and_a_restart
+  programs  e2e  asleep::one_on_its_way_awake_gets_there_through_a_crash_and_an_update
 Its engine is killed
   programs,chats,words,waits  e2e  chat::survives::a_kill_of_the_engine_leaves_the_programs_the_words_not_sent_and_the_message_that_waits
   programs  e2e  programs_survive_a_core_crash_and_their_screens_come_back
   programs  e2e  a_core_crash_loses_no_history_however_much_output_came_before
   chats  e2e  chat::claude::a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_sends_nothing_twice
   waits  e2e  chat::follow::a_message_waiting_while_claude_code_asks_outlives_moonship_out_of_reach_and_goes_once_it_asks_no_more
+  programs  e2e  asleep::it_sleeps_on_through_an_update_a_crash_and_a_restart
+  programs  e2e  asleep::one_on_its_way_awake_gets_there_through_a_crash_and_an_update
 Its background program is killed
   programs,chats,words,waits  e2e  chat::survives::a_kill_of_the_keeper_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_that_waits
   programs,chats,words  bridges  desktop::keeper_ended::a_killed_keeper_gives_way_to_another_with_the_tabs_the_chat_and_its_draft_and_it_is_said_once
@@ -44,12 +48,14 @@ The computer restarts
   programs  e2e  claude_code_comes_back_in_its_conversation_after_a_reboot_by_its_hook
   programs  e2e  chat::agy::an_antigravity_comes_back_with_the_conversation_it_showed_after_a_reboot
   programs  e2e  chat::survives::a_codex_a_pi_and_an_opencode_go_on_with_their_conversations_after_each_restart_by_their_own_word
+  programs  e2e  asleep::it_sleeps_on_through_an_update_a_crash_and_a_restart
   chats  e2e  chat::care::after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself
   programs,chats,words,waits  computer  restart
 The power goes out
   programs,chats,words,waits  computer  power
 The disk is full
   programs,chats,words  e2e  chat::survives::a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word
+  programs  e2e  chat::survives::a_full_disk_keeps_an_agent_awake_and_loses_none_that_sleeps
   programs  e2e/Linux  chat::survives::after_a_restart_with_a_full_disk_the_tabs_come_back
   programs  e2e  chat::survives::after_a_restart_with_a_full_disk_that_has_the_files_of_the_login_too_the_window_says_so_and_goes_on_with_room
 You log out of your Mac and in again

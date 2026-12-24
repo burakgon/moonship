@@ -883,6 +883,18 @@ impl std::fmt::Debug for Call {
 mod tests {
     use super::*;
 
+    /// Another computer keeps a conversation before it puts its agent to
+    /// sleep, of many one after the other: who asks waits as long as that may
+    /// take, and does not take it for out of reach. To wake them is answered
+    /// at once.
+    #[test]
+    fn another_computer_has_the_time_to_put_all_its_agents_to_sleep() {
+        for args in [&["sleep", "quiet"][..], &["sleep", "7"], &["sleep", "7,9", "knowing", "typed"]] {
+            assert_eq!(patience(true, args), crate::asleep::TAKES);
+        }
+        assert_eq!(patience(true, &["wake", "7,9"]), Duration::from_secs(10));
+    }
+
     #[test]
     fn a_run_asked_over_a_bridges_channel_is_answered_with_its_terminal() {
         // A Bridge keeps the channel to its Core non-blocking; the Core

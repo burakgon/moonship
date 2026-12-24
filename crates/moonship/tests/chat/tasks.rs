@@ -784,3 +784,19 @@ fn the_words_of_a_run_that_ended_unseen_never_go_by_themselves() {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+
+/// One that sleeps in its own Terminal has its conversation still: a task adds
+/// nothing there, says where that is, and wakes nobody.
+#[test]
+fn a_task_leaves_an_agent_asleep_in_its_conversation_and_says_where_that_is() {
+    let ms = crate::asleep::person();
+    let claude = crate::asleep::Claude::begins(&ms, &[]);
+    claude.falls_asleep();
+    trust_in_records(&ms, &ms.dir.join("folder"));
+    let made = ms.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "Fix it", "--conversation", "claude", &claude.session]);
+    let task = field(&made, "id").unwrap();
+    ms.ok(&["tasks", "run", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains(&format!("Its conversation goes on in Terminal {} in the agent's own program, where a task cannot add a message.", claude.id)), "{run}");
+    assert_eq!((crate::asleep::state(&ms, &claude.id)[0].as_str(), crate::asleep::starts(&ms).len()), ("asleep", 1));
+}

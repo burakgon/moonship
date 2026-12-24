@@ -448,6 +448,32 @@ fn what_runs_where_an_agent_has_finished_is_named_by_its_own_name() {
     assert_eq!(said(&mut app), [WHERE, "Busy sleep is still running.", BACK]);
 }
 
+/// Nothing of one that sleeps would end or be lost, and it sleeps on in its
+/// tab.
+#[test]
+fn an_agent_asleep_is_not_named_and_sleeps_on() {
+    const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+    let home = Home::new();
+    crate::made_up::agent(&home.client.0, "codex");
+    let id = home.opened(&[home.client.0.join(".local/bin/codex").to_str().unwrap(), "resume", CONVERSATION]);
+    until_written(&home.client, &id, "resumed codex");
+    home.ok(BEFORE, &["rename", &id, "Fix login"]);
+    until(|| home.command(BEFORE, &["sleep", &id, "--anyway"]).status().unwrap().success());
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [WHERE, BACK]);
+    app.click("again again");
+    let words = given(&mut app);
+    let window = app.child.id();
+    drop(app);
+    assert!(home.helper(window, &words).wait().unwrap().success());
+    let mut app = home.window();
+    until(|| home.ok(NOW, &["status"]).contains("\tasleep\t"));
+    assert!(home.ok(NOW, &["layout"]).contains("asleep ") && crate::made_up::started(&home.client.0).lines().count() == 1);
+    until(|| app.scene().contains("Fix login"));
+    assert!(!offers(&mut app), "{}", app.scene());
+}
+
 #[test]
 fn a_core_of_another_login_that_holds_nothing_gives_way_without_a_question() {
     let home = Home::new();

@@ -5,6 +5,7 @@
 //! program does.
 use super::*;
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::AtomicBool;
 
 /// Asks until there is an answer, as long as a busy computer may take, and says
 /// what was seen last where none came.
@@ -24,10 +25,13 @@ fn wanted(there: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
     if there { Ok(()) } else { Err(seen()) }
 }
 
-/// A Moonship whose Claude Code is the stand-in of the chats.
-fn person() -> Moonship {
+/// A Moonship whose Claude Code is the stand-in of the chats, and keeps its
+/// conversations where Claude Code does.
+pub fn person() -> Moonship {
     let ms = Moonship::with_agents();
     write_program(&ms.dir.join("bin/claude"), include_bytes!("../chat/claude.pl"));
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
     ms
 }
 
@@ -37,13 +41,13 @@ fn log(ms: &Moonship) -> Vec<String> {
 }
 
 /// The words each of them was started with, in turn.
-fn starts(ms: &Moonship) -> Vec<String> {
+pub fn starts(ms: &Moonship) -> Vec<String> {
     log(ms).iter().filter_map(|line| line.strip_prefix("argv")).map(|words| words.trim().to_owned()).collect()
 }
 
 /// The Status, the program and the last words `moonship status` tells of
 /// Terminal `id`.
-fn state(ms: &Moonship, id: &str) -> [String; 3] {
+pub fn state(ms: &Moonship, id: &str) -> [String; 3] {
     let status = ms.ok(&["status"]);
     let line = status.lines().find(|line| line.split('\t').next() == Some(id)).unwrap_or_default();
     let told: Vec<&str> = line.split('\t').collect();
@@ -51,10 +55,17 @@ fn state(ms: &Moonship, id: &str) -> [String; 3] {
 }
 
 /// The files Moonship keeps of agents that sleep.
-fn files(ms: &Moonship) -> Vec<String> {
+pub fn files(ms: &Moonship) -> Vec<String> {
     let mut all: Vec<String> = std::fs::read_dir(ms.dir.join("state/asleep")).into_iter().flatten().filter_map(|file| file.ok()?.file_name().into_string().ok()).collect();
     all.sort();
     all
+}
+
+/// Whether the agent in Terminal `id` has a record among them, as one has that
+/// sleeps or is not yet back in its conversation.
+fn has_record(ms: &Moonship, id: &str) -> bool {
+    let of_it = format!("\"terminal\":{id},");
+    files(ms).iter().filter(|file| file.ends_with(".sleeper")).any(|file| std::fs::read_to_string(ms.dir.join("state/asleep").join(file)).unwrap_or_default().contains(&of_it))
 }
 
 /// A connection to the Core, as a window's or a phone's of any version.
@@ -92,27 +103,124 @@ impl Wire {
         if tag == 18 { Ok(said) } else { Err(said) }
     }
 
+    /// What a chat that follows the agent in Terminal `id` is told of it, or
+    /// why there is nothing to follow.
+    fn talk(&mut self, id: &str) -> Result<Talk, String> {
+        let (tag, body) = self.ask(61, id, &[]);
+        let mut told = Words(&body);
+        if tag != 26 {
+            return Err(told.words());
+        }
+        let (session, _folder, pid) = (told.words(), told.words(), told.number());
+        Ok(Talk { session, pid, status: told.words(), kept: told.words(), why: told.words() })
+    }
+
+    /// Follows the list, as every window and phone does.
+    fn follows(ms: &Moonship) -> Wire {
+        let mut list = Wire::new(ms);
+        list.0.write_all(&[1, 0, 0, 0, 19]).unwrap();
+        list
+    }
+
+    /// All that the list told of Terminal `id` since this was asked last, in
+    /// turn.
+    fn told_of(&mut self, id: &str) -> Vec<Facts> {
+        let mut asks = vec![5, 0, 0, 0, 61];
+        asks.extend(id.parse::<u32>().unwrap().to_le_bytes());
+        self.0.write_all(&asks).unwrap();
+        let mut all = Vec::new();
+        loop {
+            let (tag, body) = read_frame(&mut self.0);
+            let mut told = Words(&body);
+            match tag {
+                14 if told.number().to_string() == id => {
+                    let (_title, _program, exited, sleep) = (told.words(), told.words(), told.number(), told.number());
+                    assert_eq!(exited, 0, "it is told as ended");
+                    let (status, says, _app) = (told.words(), told.words(), told.words());
+                    all.push(Facts { status, message: told.words(), sleep, says });
+                }
+                // The answer to what was asked comes after all of it.
+                4 | 26 => return all,
+                _ => {}
+            }
+        }
+    }
+
     /// Types `keys` into Terminal `id`.
     fn types(&mut self, id: &str, keys: &[u8]) -> u8 {
         self.ask(4, id, &[&(keys.len() as u32).to_le_bytes(), keys].concat()).0
     }
 }
 
-/// One Claude Code, in Terminal `id`.
-struct Claude<'a> {
-    ms: &'a Moonship,
-    id: String,
+/// The fields of an answer, in turn.
+struct Words<'a>(&'a [u8]);
+
+impl Words<'_> {
+    fn number(&mut self) -> u32 {
+        let (number, rest) = self.0.split_at(4);
+        self.0 = rest;
+        u32::from_le_bytes(number.try_into().unwrap())
+    }
+
+    fn words(&mut self) -> String {
+        let long = self.number() as usize;
+        let (words, rest) = self.0.split_at(long);
+        self.0 = rest;
+        String::from_utf8(words.to_vec()).unwrap()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Talk {
     session: String,
-    pid: String,
+    pid: u32,
+    status: String,
+    /// The file its conversation is kept in while it sleeps.
+    kept: String,
+    why: String,
+}
+
+#[derive(Debug, PartialEq)]
+struct Facts {
+    status: String,
+    message: String,
+    /// 1 it can, 2 it is asleep, 3 it wakes, 4 it did not, 5 not now.
+    sleep: u32,
+    says: String,
+}
+
+/// One Claude Code, in Terminal `id`.
+pub struct Claude<'a> {
+    ms: &'a Moonship,
+    pub id: String,
+    pub session: String,
+    pub pid: String,
 }
 
 impl<'a> Claude<'a> {
     /// Opens one that was started with `words`, drew its field, answered a
     /// first message and rests.
-    fn begins(ms: &'a Moonship, words: &[&str]) -> Claude<'a> {
+    pub fn begins(ms: &'a Moonship, words: &[&str]) -> Claude<'a> {
+        Claude::opened(ms, &mut ms.command(&[&["open", "--", "claude"], words].concat()))
+    }
+
+    /// The same, as `command` opens it.
+    fn opened(ms: &'a Moonship, command: &mut Command) -> Claude<'a> {
         let before = log(ms).len();
-        let id = ms.open(&[&["claude"], words].concat());
-        let claude = Claude::found(ms, id, before);
+        let out = started::started(|| command.output()).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let claude = Claude::found(ms, String::from_utf8(out.stdout).unwrap().trim().to_owned(), before);
+        claude.settles();
+        claude
+    }
+
+    /// The same, as a person types `line` to a shell of theirs.
+    fn typed(ms: &'a Moonship, line: &str) -> Claude<'a> {
+        let shell = ms.open(&["sh", "-i"]);
+        ms.wait_for_screen(&shell, at_prompt);
+        let before = log(ms).len();
+        ms.ok(&["write", &shell, &format!("{line}\r")]);
+        let claude = Claude::found(ms, shell, before);
         claude.settles();
         claude
     }
@@ -139,20 +247,50 @@ impl<'a> Claude<'a> {
         self.ms.ok(&["write", &self.id, words]);
     }
 
-    fn screen(&self) -> String {
+    pub fn screen(&self) -> String {
         self.ms.ok(&["read", &self.id])
     }
 
-    /// Types a line for the stand-in, which shows `said` as it did that.
+    /// Types a line for the stand-in, which shows `said` as it did that, and
+    /// then its field, where it has one, empty again.
     #[track_caller]
     fn does(&self, line: &str, said: &str) {
         self.types(&format!("{line}\r"));
-        until(said, || wanted(self.screen().contains(said), || self.screen()));
+        until(said, || {
+            let screen = self.screen();
+            wanted(screen.contains(said) && !screen.lines().any(|row| row.starts_with('❯') && row.contains(line)), || screen)
+        });
     }
 
-    /// Its conversation, as it keeps that itself.
+    /// Its conversation, as it keeps that itself, in whichever home.
     fn record(&self) -> PathBuf {
-        self.ms.dir.join(format!("home/.claude/projects/stand-in/{}.jsonl", self.session))
+        let homes = ["home/.claude", "home/other", "homes/work"].map(|home| self.ms.dir.join(home).join("projects"));
+        let folders = homes.iter().flat_map(|home| std::fs::read_dir(home).into_iter().flatten().flatten());
+        let name = format!("{}.jsonl", self.session);
+        folders.map(|folder| folder.path().join(&name)).find(|record| record.exists()).unwrap_or_else(|| name.into())
+    }
+
+    /// What the list tells of it.
+    fn facts(&self) -> Facts {
+        let mut list = Wire::follows(self.ms);
+        loop {
+            if let Some(now) = list.told_of(&self.id).pop() {
+                return now;
+            }
+        }
+    }
+
+    /// Waits until the list tells this of it.
+    #[track_caller]
+    fn tells(&self, status: &str, message: &str, sleep: u32, says: &str) {
+        let wants = Facts { status: status.into(), message: message.into(), sleep, says: says.into() };
+        until(message, || { let told = self.facts(); wanted(told == wants, || format!("{told:?}")) });
+    }
+
+    /// As it stands after it woke: it draws its field and rests.
+    pub fn rests(&self) {
+        self.does("box", "boxed");
+        self.does("status idle", "told");
     }
 
     /// Types a message, and waits for the answer.
@@ -181,13 +319,13 @@ impl<'a> Claude<'a> {
 
     /// Asks for sleep as the command line does: whether it fell asleep, and
     /// what was said.
-    fn sleep(&self, more: &[&str]) -> (bool, String) {
+    pub fn sleep(&self, more: &[&str]) -> (bool, String) {
         let out = self.ms.run(&[&["sleep", self.id.as_str()], more].concat());
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     }
 
     #[track_caller]
-    fn falls_asleep(&self) {
+    pub fn falls_asleep(&self) {
         let (slept, said) = self.sleep(&[]);
         assert!(slept && said.starts_with(&format!("Terminal {} is asleep.\n", self.id)), "{said}");
         assert_eq!(state(self.ms, &self.id)[0], "asleep");
@@ -196,18 +334,18 @@ impl<'a> Claude<'a> {
     /// Presses Return there, as any window or phone does, and waits until it is
     /// in its conversation again, for the `turn`th time started.
     #[track_caller]
-    fn wakes(&mut self, turn: usize) {
+    pub fn wakes(&mut self, turn: usize) {
         let before = log(self.ms).len();
         assert_eq!(Wire::new(self.ms).types(&self.id, b"\r"), 3);
         self.woke(turn, before);
     }
 
-    /// Waits until it is, and the file of it as a sleeper gone.
+    /// Waits until it is, and its record as of a sleeper gone.
     #[track_caller]
     fn woke(&mut self, turn: usize, before: usize) {
         let woken = Claude::found(self.ms, self.id.clone(), before);
         assert_eq!(woken.session, self.session);
-        until("the agent back in its conversation", || wanted(state(self.ms, &self.id)[0] != "asleep" && files(self.ms).is_empty(), || format!("{:?} {:?}", state(self.ms, &self.id), files(self.ms))));
+        until("the agent back in its conversation", || wanted(state(self.ms, &self.id)[0] != "asleep" && !has_record(self.ms, &self.id), || format!("{:?} {:?}", state(self.ms, &self.id), files(self.ms))));
         assert_eq!(starts(self.ms).len(), turn);
         self.pid = woken.pid;
     }
@@ -298,8 +436,7 @@ fn a_second_return_starts_it_once_and_is_not_typed() {
         claude.woke(turn, before);
         std::thread::sleep(Duration::from_millis(200));
         assert!(!log(&ms).iter().any(|line| line == "empty"), "{:#?}", log(&ms));
-        claude.does("box", "boxed");
-        claude.does("status idle", "told");
+        claude.rests();
     }
     // One that is awake takes it as any program does.
     ms.ok(&["wake", &claude.id]);
@@ -339,12 +476,7 @@ fn one_that_works_asks_or_is_stopped_is_not_put_to_sleep() {
     claude.does("status error plan=goes-on,9999999999,", "told");
     stays("It goes on by itself later.");
     // What is typed to a shell can be stopped there.
-    let shell = ms.open(&["sh", "-i"]);
-    ms.wait_for_screen(&shell, at_prompt);
-    let before = log(&ms).len();
-    ms.ok(&["write", &shell, "claude\r"]);
-    let stopped = Claude::found(&ms, shell, before);
-    stopped.settles();
+    let stopped = Claude::typed(&ms, "claude");
     stopped.types("\x1a");
     until("its stop", || wanted(state(&ms, &stopped.id)[2].starts_with("Stopped"), || ms.ok(&["status"])));
     assert_eq!(stopped.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. It is stopped with Ctrl-Z.\n", stopped.id)));
@@ -370,6 +502,7 @@ fn one_that_tells_no_status_is_not_ended_while_it_works() {
     claude.does("works untold", "works untold");
     assert_eq!(state(&ms, &claude.id)[0], "");
     let said = (false, format!("Terminal {} stays awake. It is working.\n", claude.id));
+    let mut list = Wire::follows(&ms);
     assert_eq!(claude.sleep(&[]), said);
     assert_eq!(claude.sleep(&["--anyway"]), said);
     let another = ms.open(&["cat"]);
@@ -384,10 +517,15 @@ fn one_that_tells_no_status_is_not_ended_while_it_works() {
     assert_eq!(ms.ok(&["sleep", "--quiet"]), asks);
     assert_eq!(plain.sleep(&[]), (false, format!("{asks}With --anyway it is put to sleep all the same.\n")));
     // Nor is one whose screen moves, whatever stands there.
-    plain.types("in 1 moves for 4\r");
+    plain.types("in 1 moves for 8\r");
     until("it to move", || wanted(plain.screen().contains("moves 2"), || plain.screen()));
-    assert_eq!(plain.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. It has begun to work.\n", plain.id)));
+    assert_eq!(plain.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. It is working.\n", plain.id)));
     assert!([&claude, &plain].iter().all(|agent| still_running(&agent.pid)));
+    // No window or phone saw it asleep for a moment meanwhile.
+    for agent in [&claude, &plain] {
+        let told = list.told_of(&agent.id);
+        assert!(told.iter().all(|told| told.sleep == 1 && told.message.is_empty()), "{told:?}");
+    }
     claude.does("rests untold", "rests untold");
     claude.falls_asleep();
     claude.wakes(3);
@@ -537,4 +675,513 @@ fn several_at_once_lose_nothing_and_say_who_stays() {
     back.sort();
     slept.sort();
     assert_eq!(back, slept);
+}
+
+/// Notes where Claude Code runs and as whom, then is the stand-in.
+const AS_WHOM: &str = r#"#!/bin/sh
+printf 'in %s home=%s note=%s profile=%s\n' "$(basename "$(pwd -P)")" "${CLAUDE_CONFIG_DIR-none}" "${NOTE-none}" "${MOONSHIP_PROFILE-none}" >> "$HOME/ran"
+exec /usr/bin/perl "${0%/*}/../claude.pl" "$@"
+"#;
+
+/// The same person, of whose Claude Code is told where and as whom it runs, in
+/// a folder of theirs, `orbit`, and whose shell has it keep its own elsewhere.
+fn person_of_several() -> Moonship {
+    let ms = person();
+    std::fs::rename(ms.dir.join("bin/claude"), ms.dir.join("claude.pl")).unwrap();
+    write_program(&ms.dir.join("bin/claude"), AS_WHOM.as_bytes());
+    write_program(&ms.dir.join("shell/sh"), b"#!/bin/sh\nexport CLAUDE_CONFIG_DIR=\"$HOME/of-the-shell\"\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n");
+    std::fs::create_dir_all(ms.dir.join("home/orbit")).unwrap();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    works_at(&ms, "homes/work");
+    ms
+}
+
+/// Their other account, Work, with its own folder `home`.
+fn works_at(ms: &Moonship, home: &str) {
+    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {}\narguments = --add-dir /a\nenvironment = NOTE=work\n", ms.dir.join(home).display())).unwrap();
+}
+
+fn ran(ms: &Moonship) -> Vec<String> {
+    std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default().lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn return_wakes_it_in_the_same_conversation_profile_folder_and_words() {
+    let ms = person_of_several();
+    let mut open = ms.command(&["open", "--", "claude@work", "--settings", "x.json", "--model", "opus", "fix the login"]);
+    let mut claude = Claude::opened(&ms, open.current_dir(ms.dir.join("home/orbit")));
+    let as_whom = format!("in orbit home={}/homes/work note=work profile=claude@work", ms.dir.display());
+    assert_eq!(ran(&ms), [as_whom.as_str()]);
+    claude.falls_asleep();
+    claude.wakes(2);
+    assert_eq!(ran(&ms)[1], as_whom);
+    // The model is the conversation's own. Its first message was sent once.
+    assert_eq!(starts(&ms)[1], format!("--resume {} --add-dir /a --settings x.json --effort medium", claude.session));
+    // Once more, with the words it has now.
+    claude.rests();
+    claude.falls_asleep();
+    claude.wakes(3);
+    assert_eq!((&ran(&ms)[2], &starts(&ms)[2]), (&as_whom, &starts(&ms)[1]));
+}
+
+#[test]
+fn a_home_set_by_hand_comes_back_and_a_shell_follows_only_where_it_was_typed_in_one() {
+    let ms = person_of_several();
+    let mut claude = Claude::typed(&ms, "cd ~/orbit && NOTE=mine CLAUDE_CONFIG_DIR=~/other claude --chrome");
+    let home = ms.dir.join("home");
+    let as_whom = |note: &str, name: &str| format!("in orbit home={}/{name} note={note} profile=none", home.display());
+    assert_eq!(ran(&ms), [as_whom("mine", "other")]);
+    claude.falls_asleep();
+    claude.wakes(2);
+    assert_eq!(ran(&ms)[1], as_whom("none", "other"));
+    assert_eq!(starts(&ms)[1], format!("--resume {} --chrome --effort medium", claude.session));
+    // It is typed to as before, and leaves the person in their shell.
+    claude.says("after all");
+    claude.types("/exit\r");
+    until("its end", || wanted(!still_running(&claude.pid), || claude.screen()));
+    claude.types("echo here ${PWD##*/} ${CLAUDE_CONFIG_DIR##*/}\r");
+    until("the shell", || wanted(claude.screen().lines().any(|row| row == "here orbit of-the-shell"), || claude.screen()));
+    // One that Moonship opened ends with its Terminal.
+    let mut own = Claude::begins(&ms, &[]);
+    own.falls_asleep();
+    own.wakes(4);
+    own.types("/exit\r");
+    assert_eq!(ms.exit_code(&own.id), Some(0));
+}
+
+#[test]
+fn no_other_account_is_ever_taken() {
+    let ms = person_of_several();
+    let mut open = ms.command(&["open", "--", "claude@work"]);
+    let mut claude = Claude::opened(&ms, &mut open);
+    let as_whom = ran(&ms)[0].clone();
+    assert!(as_whom.contains("/homes/work note=work"), "{as_whom}");
+    // Its account has another folder now: its conversation is in the old one.
+    claude.falls_asleep();
+    works_at(&ms, "homes/new");
+    claude.wakes(2);
+    assert_eq!(ran(&ms)[1], as_whom);
+    // Nor is there an account by its name any more.
+    claude.rests();
+    claude.falls_asleep();
+    std::fs::write(ms.dir.join("config/profiles"), "").unwrap();
+    ms.ok(&["wake", &claude.id]);
+    claude.tells("error", "It did not wake: Its profile was removed.", 4, "Its profile was removed.");
+    assert_eq!(starts(&ms).len(), 2);
+    works_at(&ms, "homes/work");
+    claude.wakes(3);
+    assert_eq!(ran(&ms)[2], as_whom);
+}
+
+#[test]
+fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
+    let ms = person_of_several();
+    let orbit = ms.dir.join("home/orbit");
+    let mut open = ms.command(&["open", "--", "claude"]);
+    let claude = Claude::opened(&ms, open.current_dir(&orbit).env("MOONSHIP_WAKE_SILENCE_MS", "2000"));
+    claude.falls_asleep();
+    let mut typed = Claude::typed(&ms, "cd ~/orbit && claude");
+    typed.falls_asleep();
+    let (shown, kept) = (claude.screen(), files(&ms));
+    let program = |script: &str| write_program(&ms.dir.join("bin/claude"), script.as_bytes());
+    let moves = |from: &std::path::Path, to: &std::path::Path| std::fs::rename(from, to).unwrap();
+    let not_woken = |agent: &Claude, why: &str| {
+        assert_eq!(Wire::new(&ms).types(&agent.id, b"\r"), 3);
+        let says = format!("It did not wake: {why}");
+        agent.tells("error", &says, 4, why);
+        // As a command has it: asleep, and why it is still.
+        let [status, _, message] = state(&ms, &agent.id);
+        assert_eq!([status, message], ["asleep", &says]);
+        // What it said before it slept is there, and no shell in its place.
+        assert!(agent.screen().contains("answered") && !at_prompt(&agent.screen().lines().collect::<Vec<_>>()), "{}", agent.screen());
+        assert_eq!(files(&ms), kept);
+    };
+    for agent in [&claude, &typed] {
+        let (record, away) = (agent.record(), ms.dir.join("away"));
+        moves(&record, &away);
+        not_woken(agent, "Its conversation is gone.");
+        moves(&away, &record);
+        // Two programs would write it as one: a Claude Code outside Moonship
+        // goes on with it, as its file of sessions says.
+        let mut outside = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let session = format!(r#"{{"pid":{},"sessionId":"{}","cwd":"/","kind":"interactive"}}"#, outside.id(), agent.session);
+        std::fs::write(ms.dir.join(format!("home/.claude/sessions/{}.json", outside.id())), session).unwrap();
+        not_woken(agent, "Its conversation is open outside Moonship.");
+        outside.kill().unwrap();
+        outside.wait().unwrap();
+        moves(&orbit, &away);
+        not_woken(agent, "Its folder is no longer there.");
+        moves(&away, &orbit);
+        let bin = ms.dir.join("bin/claude");
+        moves(&bin, &away);
+        not_woken(agent, "Claude Code is not installed any more.");
+        moves(&away, &bin);
+        std::fs::write(ms.dir.join("home/fail-start"), "Error: could not reach the service.\n").unwrap();
+        not_woken(agent, "Error: could not reach the service.");
+        program("#!/bin/sh\nexit 3\n");
+        not_woken(agent, "It ended without a word.");
+        program("#!/bin/sh\necho $$ > \"$HOME/silent\"\nexec sleep 7373\n");
+        not_woken(agent, "It said nothing for a minute.");
+        let silent = std::fs::read_to_string(ms.dir.join("home/silent")).unwrap().trim().to_owned();
+        until("the silent one's end", || wanted(!still_running(&silent), || silent.clone()));
+        program(AS_WHOM);
+    }
+    // With what the program said that ended, below.
+    assert!(claude.screen().trim_start().starts_with(shown.trim()), "{}", claude.screen());
+    // Each was started once in vain, as it could not reach the service.
+    let before = log(&ms).len();
+    assert_eq!(Wire::new(&ms).types(&claude.id, b"\r"), 3);
+    until("the first awake", || wanted(files(&ms).len() < kept.len(), || format!("{:?}", files(&ms))));
+    assert_eq!(Claude::found(&ms, claude.id.clone(), before).session, claude.session);
+    typed.wakes(6);
+    claude.says("after all");
+}
+
+/// Who follows an agent for its chat is never told that there is none: that
+/// would end the page of it for good.
+#[test]
+fn a_chat_is_told_at_every_moment_how_its_agent_stands() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    claude.says("said last");
+    let awake = until("a chat that follows it", || Wire::new(&ms).talk(&claude.id).and_then(|told| wanted(told.pid.to_string() == claude.pid, || format!("{told:?}")).map(|()| told)));
+    // Asked as often as the Core answers, until it is awake again.
+    let (id, over) = (claude.id.clone(), AtomicBool::new(false));
+    let told = std::thread::scope(|scope| {
+        let asks = scope.spawn(|| {
+            let mut chat = Wire::new(&ms);
+            let mut told: Vec<(Talk, bool)> = Vec::new();
+            while !over.load(Ordering::Relaxed) {
+                let now = chat.talk(&id).unwrap();
+                if told.last().is_none_or(|(last, _)| *last != now) {
+                    let kept = std::fs::read_to_string(&now.kept).unwrap_or_default();
+                    told.push((now, ["the first words", "said last", "Terminal answer to: said last"].iter().all(|said| kept.contains(said))));
+                }
+            }
+            told
+        });
+        claude.falls_asleep();
+        until("its sleep", || wanted(Wire::new(&ms).talk(&claude.id).is_ok_and(|told| told.status == "asleep"), String::new));
+        claude.wakes(2);
+        until("its chat awake", || Wire::new(&ms).talk(&claude.id).and_then(|told| wanted(told.pid.to_string() == claude.pid, || format!("{told:?}"))));
+        over.store(true, Ordering::Relaxed);
+        asks.join().unwrap()
+    });
+    assert!(told.iter().all(|(told, _)| told.session == claude.session), "{told:#?}");
+    // As the agent awake while its conversation is kept, which is there whole
+    // as soon as it is told of as asleep.
+    let turns: Vec<&str> = told.iter().map(|(told, _)| if told.pid > 0 { "awake" } else { told.status.as_str() }).collect();
+    let (before, after) = (turns.iter().position(|turn| *turn == "asleep").unwrap(), turns.iter().rposition(|turn| *turn == "waking").unwrap() + 1);
+    assert_eq!(told[0].0, awake);
+    assert!(turns[..before].iter().chain(&turns[after..]).all(|turn| *turn == "awake") && !turns[after..].is_empty(), "{told:#?}");
+    assert!(turns[before..after].iter().all(|turn| ["asleep", "waking"].contains(turn)), "{told:#?}");
+    assert!(told[before..after].iter().all(|(told, whole)| *whole && told.why.is_empty()), "{told:#?}");
+}
+
+/// A chat asks a moment after it had its agent woken, and takes what it hears
+/// for what came of that.
+#[test]
+fn one_that_is_called_is_on_its_way_before_that_is_answered() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    claude.falls_asleep();
+    let mut chat = Wire::new(&ms);
+    let mut called = || {
+        chat.projects(&["wake-now", &claude.id]).unwrap();
+        let told = chat.talk(&claude.id).unwrap();
+        (told.status, told.why)
+    };
+    let (record, away) = (claude.record(), ms.dir.join("away"));
+    std::fs::rename(&record, &away).unwrap();
+    let on_its_way = ("waking".to_owned(), String::new());
+    for _ in 0..2 {
+        assert_eq!(called(), on_its_way);
+        claude.tells("error", "It did not wake: Its conversation is gone.", 4, "Its conversation is gone.");
+        let told = Wire::new(&ms).talk(&claude.id).unwrap();
+        assert_eq!((told.status.as_str(), told.why.as_str(), told.session.as_str()), ("error", "Its conversation is gone.", claude.session.as_str()));
+        // It is read on, from what was kept.
+        assert!(std::fs::read_to_string(&told.kept).unwrap().contains("the first words"));
+    }
+    std::fs::rename(&away, &record).unwrap();
+    let before = log(&ms).len();
+    assert_eq!(called(), on_its_way);
+    claude.woke(2, before);
+}
+
+#[test]
+fn an_answer_nobody_read_waits_while_it_sleeps_and_after_it_woke() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    let front = ms.open(&["cat"]);
+    let words = "The login is fixed";
+    let ends = |claude: &Claude, status: &str| {
+        ms.ok(&["focus", &front]);
+        claude.does(&format!("status {status} msg=VGhlIGxvZ2luIGlzIGZpeGVk"), "told");
+        claude.tells(status, words, 1, "");
+        claude.falls_asleep();
+        claude.tells(status, "Asleep · Press Return to wake it", 2, words);
+    };
+    let calls = |claude: &mut Claude, turn: usize| {
+        let before = log(&ms).len();
+        ms.ok(&["wake", &claude.id]);
+        claude.woke(turn, before);
+    };
+    // Woken by who does not look at it, and at its prompt again.
+    ends(&claude, "done");
+    calls(&mut claude, 2);
+    claude.tells("done", words, 1, "");
+    claude.rests();
+    claude.tells("done", words, 1, "");
+    ms.ok(&["focus", &claude.id]);
+    claude.tells("idle", "", 1, "");
+    // Read while it sleeps.
+    ends(&claude, "error");
+    ms.ok(&["focus", &claude.id]);
+    claude.tells("idle", "Asleep · Press Return to wake it", 2, words);
+    calls(&mut claude, 3);
+    claude.rests();
+    claude.tells("idle", "", 1, "");
+    // What it says next is news again.
+    ends(&claude, "done");
+    calls(&mut claude, 4);
+    claude.does("box", "boxed");
+    claude.does("status working", "told");
+    claude.tells("working", "", 5, "Working");
+}
+
+#[test]
+fn it_sleeps_on_through_an_update_a_crash_and_a_restart() {
+    let ms = person();
+    let beside = ms.open(&["sh", "-i"]);
+    let mut claude = Claude::begins(&ms, &["--chrome"]);
+    let mut typed = Claude::typed(&ms, "claude --settings x.json");
+    ms.ok(&["rename", &claude.id, "Fix the login"]);
+    ms.ok(&["join", &claude.id, &beside, "right"]);
+    ms.ok(&["focus", &beside]);
+    claude.does("status done msg=VGhlIGxvZ2luIGlzIGZpeGVk", "told");
+    claude.falls_asleep();
+    typed.falls_asleep();
+    let (layout, kept, shown) = (ms.ok(&["layout"]), files(&ms), [claude.screen(), typed.screen()]);
+    let sleeps_on = |claude: &Claude, typed: &Claude| {
+        claude.tells("done", "Asleep · Press Return to wake it", 2, "The login is fixed");
+        typed.tells("idle", "Asleep · Press Return to wake it", 2, "");
+        assert_eq!([claude.screen(), typed.screen()], shown);
+        assert_eq!((starts(&ms).len(), files(&ms)), (2, kept.clone()));
+        assert!(facts_line(&ms, &claude.id).starts_with(&format!("terminal {}\tFix the login\t", claude.id)));
+    };
+    sleeps_on(&claude, &typed);
+    // To the next version, twice; and through a crash of that.
+    for _ in 0..2 {
+        ms.install_update();
+        ms.ok(&["handoff"]);
+        assert_eq!(ms.ok(&["layout"]), layout);
+        sleeps_on(&claude, &typed);
+        ms.crash_core();
+        assert_eq!(ms.ok(&["layout"]), layout);
+        sleeps_on(&claude, &typed);
+    }
+    // The computer restarts, twice, and the tabs are brought back: where they
+    // were, under numbers of now, and nothing is started.
+    for _ in 0..2 {
+        ms.reboot();
+        ms.open(&["cat"]);
+        let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
+        let [.., first, second, third] = ids.as_slice() else { panic!("{ids:?}") };
+        assert!(ms.ok(&["layout"]).contains(&format!("split row({first}:1,{second}:1)")), "{}", ms.ok(&["layout"]));
+        (claude.id, typed.id) = (second.clone(), third.clone());
+        sleeps_on(&claude, &typed);
+    }
+    // Each wakes as ever, the one that was typed in a shell before it.
+    claude.wakes(3);
+    typed.wakes(4);
+    assert!(files(&ms).is_empty(), "{:?}", files(&ms));
+    assert_eq!(starts(&ms)[2..], [format!("--resume {} --chrome --effort medium", claude.session), format!("--resume {} --settings x.json --effort medium", typed.session)]);
+    claude.says("after all");
+    typed.types("/exit\r");
+    until("its end", || wanted(!still_running(&typed.pid), || typed.screen()));
+    typed.types("echo a shell\r");
+    until("the shell", || wanted(typed.screen().lines().any(|row| row == "a shell"), || typed.screen()));
+}
+
+#[test]
+fn one_on_its_way_awake_gets_there_through_a_crash_and_an_update() {
+    let ms = person();
+    std::fs::rename(ms.dir.join("bin/claude"), ms.dir.join("claude.pl")).unwrap();
+    // It says nothing as long as `held` is there.
+    write_program(&ms.dir.join("bin/claude"), b"#!/bin/sh\nwhile [ -e \"$HOME/held\" ]; do sleep 0.02; done\nexec /usr/bin/perl \"${0%/*}/../claude.pl\" \"$@\"\n");
+    let held = ms.dir.join("home/held");
+    let mut claude = Claude::begins(&ms, &[]);
+    let next = |update: bool| {
+        if update {
+            ms.install_update();
+            ms.ok(&["handoff"]);
+        } else {
+            ms.crash_core();
+        }
+    };
+    for (turn, update) in [(2, false), (3, true)] {
+        claude.falls_asleep();
+        std::fs::write(&held, "").unwrap();
+        let before = log(&ms).len();
+        assert_eq!(Wire::new(&ms).types(&claude.id, b"\r"), 3);
+        claude.tells("idle", "Waking…", 3, "");
+        next(update);
+        claude.tells("idle", "Waking…", 3, "");
+        assert!(claude.screen().contains("told"), "{}", claude.screen());
+        std::fs::remove_file(&held).unwrap();
+        claude.woke(turn, before);
+        claude.rests();
+    }
+    // Called while its old program still ends, which the next one waits for.
+    for (turn, update) in [(4, false), (5, true)] {
+        std::fs::write(ms.dir.join("home/leaves-late"), "1").unwrap();
+        claude.falls_asleep();
+        let before = log(&ms).len();
+        assert_eq!(Wire::new(&ms).types(&claude.id, b"\r"), 3);
+        next(update);
+        claude.woke(turn, before);
+        let log = log(&ms)[before..].to_vec();
+        let at = |line: &str| log.iter().position(|told| told.starts_with(line));
+        assert!(at("left ").is_none_or(|left| Some(left) < at("argv --resume")), "{log:#?}");
+        std::fs::remove_file(ms.dir.join("home/leaves-late")).unwrap();
+        claude.rests();
+    }
+}
+
+#[test]
+fn closing_a_sleeper_removes_its_files() {
+    let ms = person();
+    let [claude, mut other] = [(); 2].map(|()| Claude::begins(&ms, &[]));
+    claude.falls_asleep();
+    let its = files(&ms);
+    assert_eq!(its.len(), 3, "{its:?}");
+    other.falls_asleep();
+    ms.ok(&["close", &claude.id]);
+    until("its files gone", || wanted(!files(&ms).iter().any(|file| its.contains(file)), || format!("{:?}", files(&ms))));
+    assert!(!ms.ok(&["layout"]).lines().any(|line| line == format!("asleep {}", claude.id) || line == format!("tab {}", claude.id)));
+    assert_eq!(state(&ms, &claude.id)[0], "");
+    assert_eq!(String::from_utf8_lossy(&ms.run(&["wake", &claude.id]).stderr), format!("moonship: no terminal {}\n", claude.id));
+    // One closed as it is on its way leaves no program either.
+    let on_its_way = Claude::begins(&ms, &[]);
+    on_its_way.falls_asleep();
+    ms.ok(&["wake", &on_its_way.id]);
+    ms.ok(&["close", &on_its_way.id]);
+    until("nothing of it", || {
+        let left = Command::new("pgrep").args(["-f", &format!("resume {}", on_its_way.session)]).output().unwrap();
+        wanted(files(&ms).len() == 3 && left.stdout.is_empty(), || format!("{:?} {left:?}", files(&ms)))
+    });
+    // The other is as it was.
+    assert_eq!(state(&ms, &other.id)[0], "asleep");
+    let before = log(&ms).len();
+    ms.ok(&["wake", &other.id]);
+    let turn = starts(&ms).len().max(4);
+    until("the other", || wanted(files(&ms).is_empty(), || format!("{:?}", files(&ms))));
+    other.woke(turn.max(starts(&ms).len()), before);
+}
+
+/// Two programs never write in one conversation: whoever opens it again is
+/// led to the agent that sleeps in it, and wakes that.
+#[test]
+fn who_resumes_its_conversation_is_led_to_it_and_wakes_it() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    claude.falls_asleep();
+    let its = format!(r#""id":"{}""#, claude.session);
+    let open = format!(r#""terminal":{}"#, claude.id);
+    for words in [&["projects", "conversations"][..], &["projects", "conversations", "--with", "first words"]] {
+        let told = ms.ok(words);
+        let one = told.split_once(&its).map(|(_, rest)| rest.split("},{").next().unwrap_or_default().to_owned()).unwrap_or_default();
+        assert!(one.contains(&open), "{told}");
+    }
+    assert_eq!((state(&ms, &claude.id)[0].as_str(), starts(&ms).len()), ("asleep", 1));
+    let (before, all) = (log(&ms).len(), ms.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count());
+    assert_eq!(ms.ok(&["projects", "resume", "claude", &claude.session]).trim(), format!(r#"{{"version":1,"terminal":{},"open":true}}"#, claude.id));
+    claude.woke(2, before);
+    assert_eq!(ms.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), all);
+}
+
+/// Each of the others comes back by the words it told itself.
+#[test]
+fn a_codex_a_pi_and_an_opencode_wake_in_their_own_conversations() {
+    let ms = Moonship::with_agents();
+    for (name, id) in [("codex", CONVERSATION), ("pi", CONVERSATION), ("opencode", SESSION)] {
+        let how = if name == "codex" { "resume" } else { "--session" };
+        let terminal = ms.open(&[name, how, id]);
+        ms.wait_for_screen(&terminal, |rows| rows.iter().any(|row| row.starts_with(&format!("reported {id}"))));
+        until("its way back", || wanted(ms.run(&["sleep", &terminal, "--anyway"]).status.success(), || ms.ok(&["status"])));
+        let asleep = |there: bool| until(name, || { let status = ms.ok(&["status"]); wanted(status.lines().any(|line| line.starts_with(&format!("{terminal}\tasleep\t"))) == there, || status) });
+        asleep(true);
+        assert_eq!(Wire::new(&ms).types(&terminal, b"\r"), 3);
+        asleep(false);
+        let twice = format!("resumed {name} {id} in ");
+        until(name, || { let screen = ms.ok(&["read", &terminal]); wanted(screen.matches(&twice).count() == 2, || screen) });
+        until("its record gone", || wanted(files(&ms).is_empty(), || format!("{:?}", files(&ms))));
+    }
+}
+
+/// The stand-in of Codex's own program, with the server in the background that
+/// every Codex shares.
+fn shared_codex() -> Moonship {
+    let ms = Moonship::with_agents();
+    let codex = ms.dir.join("bin/codex");
+    write_program(&codex, include_bytes!("../chat/shared.pl"));
+    let begun = started::started(|| ms.command_from(&codex, &["app-server", "daemon", "start"]).output()).unwrap();
+    assert!(begun.status.success(), "{begun:?}");
+    ms
+}
+
+/// What it wrote down of itself.
+fn codex_log(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default()
+}
+
+/// A Codex started with `words`, in a conversation of its own that begins with
+/// `said`: its Terminal and the conversation, which is not `other`.
+fn codex_begins(ms: &Moonship, words: &[&str], said: &str, other: &str) -> (String, String) {
+    let id = ms.open(&[&["codex"], words].concat());
+    let shows = |what: &str| until(what, || { let screen = ms.ok(&["read", &id]); wanted(screen.contains(what), || screen) });
+    shows("Stand-in Codex in a terminal");
+    ms.ok(&["write", &id, "/new\r"]);
+    shows("a new conversation");
+    ms.ok(&["write", &id, &format!("{said}\r")]);
+    shows(&format!("typed: {said}"));
+    let talk = until("its conversation", || {
+        let talk = Wire::new(ms).talk(&id).map_err(|why| format!("{why}\n{}", codex_log(ms)))?;
+        wanted(talk.session != other, || format!("{talk:?}")).map(|()| talk)
+    });
+    (id, talk.session)
+}
+
+/// What a Codex left running is run for it by the server that every Codex
+/// shares: that is not of its Terminal, and is ended all the same.
+#[test]
+fn a_command_a_codex_left_at_its_shared_server_is_named_and_ends_with_it() {
+    let ms = shared_codex();
+    let (id, session) = codex_begins(&ms, &[], "behind pnpm dev", "");
+    // It draws no field as it shares that server.
+    let asked = format!("Terminal {id} stays awake, or something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n  pnpm is still running, and ends.\nWith --anyway it is put to sleep all the same.\n");
+    until("its command named", || { let said = ms.run(&["sleep", &id]).stdout; let said = String::from_utf8_lossy(&said).into_owned(); wanted(said == asked, || format!("{said}\n{}\n{}", ms.ok(&["read", &id]), codex_log(&ms))) });
+    assert!(!codex_log(&ms).contains("thread/backgroundTerminals/clean"));
+    ms.ok(&["sleep", &id, "--anyway"]);
+    until("its end", || wanted(codex_log(&ms).contains(&format!("thread/backgroundTerminals/clean {session} open=behind-1")), || codex_log(&ms)));
+    assert_eq!(state(&ms, &id)[0], "asleep");
+}
+
+/// A Codex that was started with options does not tell how it is resumed: it
+/// is known by its title. One that woke is known by what it was woken with,
+/// also where another conversation has the same name.
+#[test]
+fn a_codex_known_by_its_title_wakes_beside_another_conversation_of_the_same_name() {
+    let ms = shared_codex();
+    let first = codex_begins(&ms, &["--search"], "Fix the login", "");
+    let (id, session) = codex_begins(&ms, &["--search"], "Fix the login", &first.1);
+    until("its sleep", || { let out = ms.run(&["sleep", &id, "--anyway"]); wanted(out.status.success(), || format!("{out:?}\n{}", codex_log(&ms))) });
+    // The other shows one more, so that nobody has the first of that name.
+    ms.ok(&["write", &first.0, "/new\r"]);
+    until("the other's end", || Wire::new(&ms).talk(&first.0).map_or(Ok(()), |talk| wanted(talk.session != first.1, || format!("{talk:?}"))));
+    ms.ok(&["wake", &id]);
+    until("its conversation again", || {
+        let talk = Wire::new(&ms).talk(&id)?;
+        wanted(talk.session == session && talk.pid != 0 && files(&ms).is_empty(), || format!("{talk:?}\n{:?}\n{}", files(&ms), codex_log(&ms)))
+    });
 }

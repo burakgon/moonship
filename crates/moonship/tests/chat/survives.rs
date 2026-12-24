@@ -3,6 +3,7 @@
 //! `tools/test-restart.py` those that need a computer of their own.
 use super::claude::{log, send, STAND_IN};
 use super::*;
+use crate::asleep::{files, state, Claude};
 
 /// Said to the chat while Claude Code works, for when it is done.
 const WAITS: &str = "then run the tests";
@@ -519,6 +520,34 @@ fn a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word() {
         let mut app = AppWindow::open_app(&ms);
         app.ask("resize 1280 800");
         shows(&mut app, "the chat with the words in its field", |scene| scene.contains("before it was full") && field_of(scene) == Some("kept and more!"));
+    });
+}
+
+/// An agent falls asleep only where the way back into its conversation can be
+/// kept, and one that sleeps already is as it was.
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "makes and mounts a disk image: tools/survives.sh runs it")]
+fn a_full_disk_keeps_an_agent_awake_and_loses_none_that_sleeps() {
+    Disk::with("chat::survives::a_full_disk_keeps_an_agent_awake_and_loses_none_that_sleeps", |disk| {
+        let ms = disk.person("ms");
+        std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
+        let mut asleep = Claude::begins(&ms, &[]);
+        let mut awake = Claude::begins(&ms, &[]);
+        asleep.falls_asleep();
+        let (kept, shown) = (files(&ms), asleep.screen());
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        disk.fill();
+        assert_eq!(awake.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. There is no room to keep its screen.\n", awake.id)));
+        // Its program goes on, and nothing half is left of it.
+        assert!(still_running(&awake.pid));
+        assert_eq!(files(&ms), kept);
+        kill_the_engine(&ms);
+        assert_eq!((state(&ms, &asleep.id)[0].as_str(), asleep.screen()), ("asleep", shown));
+        disk.make_room();
+        assert_eq!(files(&ms), kept);
+        asleep.wakes(3);
+        awake.falls_asleep();
+        awake.wakes(4);
     });
 }
 

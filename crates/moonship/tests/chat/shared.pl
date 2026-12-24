@@ -61,6 +61,8 @@ my $alone = grep({ $_ eq '--no-daemon' } @ARGV) || grep({ $_ eq '-c' } @ARGV) &&
 my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && reached();
 # Started with other options it does not tell how to resume what it shows.
 my $mute = grep { /^-/ && $_ ne '--no-daemon' } @ARGV;
+# Such a one may stand behind the conversation it goes on with.
+@ARGV = grep { $_ ne '--search' } @ARGV;
 $ENV{PWD} = getcwd();
 my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
 $project //= '/';

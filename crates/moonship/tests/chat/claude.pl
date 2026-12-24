@@ -20,7 +20,11 @@ for my $i (0 .. $#ARGV) {
     $mode = $ARGV[$i + 1] if $ARGV[$i] eq '--permission-mode';
 }
 my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
-my $file = "$home/projects/stand-in/$session.jsonl";
+# `own-folders` in its home: it keeps a conversation as Claude Code does, in a
+# folder named for the one it is had in, which its records name.
+my %there = -e "$ENV{HOME}/own-folders" ? (cwd => Cwd::getcwd()) : ();
+my $place = "$home/projects/" . (%there ? $there{cwd} =~ s/[^A-Za-z0-9]/-/gr : 'stand-in');
+my $file = "$place/$session.jsonl";
 # Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
 # keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
 # wait for before it changes a file; a stand-in waits for this, however busy the computer is, for 8 seconds at most.
@@ -63,8 +67,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # Its own interface in a Terminal: says it runs, tells the Terminal how
     # to resume it, and answers each line until /exit, in its transcript.
     $session ||= sprintf('%08x-1111-4111-8111-%012x', $$, time);
-    $file = "$home/projects/stand-in/$session.jsonl";
-    mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
+    $file = "$place/$session.jsonl";
+    mkdir "$home"; mkdir "$home/projects"; mkdir $place;
     my $report = sub {
         return unless defined $ENV{OSC7577_TOKEN};
         require Digest::SHA; require MIME::Base64;
@@ -925,7 +929,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->("ran $command"); next;
         }
         logged('message', length $line);
-        if (open my $said, '>>:encoding(UTF-8)', "$ENV{HOME}/said") { print $said "$line\n" }
+        # Closed at once: whoever sees the answer finds there what was said.
+        if (open my $said, '>>:encoding(UTF-8)', "$ENV{HOME}/said") { print $said "$line\n"; close $said }
         $back->();
         if ($swallow) { $swallow = 0; $draw->(); next }
         # Drawn as Claude Code draws, it keeps what comes while it works.
@@ -938,7 +943,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $keeps_files->() if $tells;
         $n++;
         my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
-        my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357');
+        my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357', %there);
         $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, promptSource => 'typed', timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }) . "\n"
             . $json->encode({ %row, type => 'assistant', uuid => $answered, parentUuid => $asked, effort => $efforts[$effort], requestedModel => $id, timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", model => $id, role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }) . "\n");
         $last = $answered;

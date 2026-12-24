@@ -115,15 +115,18 @@ impl Earlier<'_> {
     }
     /// Facts (tag 14): the Terminal they are of.
     fn facts(frame: &[u8]) -> Got<u32> {
+        Earlier::told(frame).map(|(id, ..)| id)
+    }
+    /// The same, whether its program has ended, and its Status, what kind of
+    /// thing it asks for, its agent and its words.
+    fn told(frame: &[u8]) -> Got<(u32, bool, [String; 4])> {
         let mut r = Earlier { data: frame, at: 1 };
         let id = r.u32()?;
         r.string()?;
         r.string()?;
-        r.flag()?;
+        let exited = r.flag()?;
         r.u32()?;
-        for _ in 0..4 {
-            r.string()?;
-        }
+        let told = [r.string()?, r.string()?, r.string()?, r.string()?];
         r.u64()?;
         if r.available() > 0 {
             r.flag()?;
@@ -143,7 +146,7 @@ impl Earlier<'_> {
                 return Err("malformed");
             }
         }
-        Ok(id)
+        Ok((id, exited, told))
     }
 }
 
@@ -237,4 +240,38 @@ fn a_window_and_commands_of_0_17_see_a_chats_terminal_as_a_terminal_previous_ver
         std::thread::sleep(Duration::from_millis(50));
     }
     window.frame(&ms);
+}
+
+/// To a phone of before an agent asleep is one that rests and says how it is
+/// woken, in a Terminal that did not end. And to a Core of before, should one
+/// go back to it, a Terminal as any, with the way into its conversation.
+#[test]
+fn a_phone_and_a_core_of_before_are_told_of_an_agent_asleep_as_of_any() {
+    let ms = crate::asleep::person();
+    let mut claude = crate::asleep::Claude::begins(&ms, &[]);
+    let id: u32 = claude.id.parse().unwrap();
+    let list = |ms: &Moonship| {
+        let its = |frame: &&Vec<u8>| frame[0] == 14 && Earlier::told(frame).unwrap().0 == id;
+        let frames = followed(ms, |frames| frames.iter().any(|frame| frame[0] == 13) && frames.iter().any(|frame| its(&frame)));
+        let (rows, _, projects) = Earlier::sidebar(frames.iter().find(|frame| frame[0] == 13).unwrap()).unwrap();
+        assert!(rows.contains(&id) && projects != 0, "{rows:?}");
+        let (_, ended, [status, _, app, words]) = Earlier::told(frames.iter().rfind(its).unwrap()).unwrap();
+        assert!(!ended && app == "claude-code", "{app}");
+        [status, words]
+    };
+    assert_eq!(list(&ms), ["idle", ""]);
+    claude.falls_asleep();
+    assert_eq!(list(&ms), ["idle", "Asleep · Press Return to wake it"]);
+    // What comes back after a restart of the computer, as every Core since
+    // 0.28 reads it: a layout of an encoding it knows.
+    ms.ok(&["layout"]);
+    let kept = std::fs::read(ms.dir.join("state/restore")).unwrap();
+    let layout = &kept[4 + 1 + 12 + 4..];
+    assert!(layout[4] <= 15, "a Core of before reads no layout of {}", layout[4]);
+    let has = |words: &str| layout.windows(words.len()).any(|at| at == words.as_bytes());
+    assert!(has("--resume") && has(&claude.session));
+    // The Return of such a phone wakes it.
+    claude.wakes(2);
+    claude.rests();
+    assert_eq!(list(&ms), ["idle", ""]);
 }
