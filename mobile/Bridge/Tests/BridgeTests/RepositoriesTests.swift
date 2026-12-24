@@ -227,6 +227,23 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             ("web and server are still open.", "web ve server hâlâ açık."),
             ("server is still open.", "server hâlâ açık."),
             ("4 other repositories are still open.", "4 depo daha açık."),
+            (
+                "Went back to before “Fix it”. The files were taken back too, in web. Those in server and docs stay as they are.",
+                "“Fix it” öncesine dönüldü. web deposundaki dosyalar da geri alındı. server ve docs depolarındakiler olduğu gibi kalıyor."
+            ),
+            // A reason the table knows is said with the sentence it stands in; another as it came.
+            (
+                "server could not be taken back: That checkpoint is no longer kept. Nothing was changed.",
+                "server geri alınamadı: O kontrol noktası artık tutulmuyor. Hiçbir şey değişmedi."
+            ),
+            (
+                "Those in server stay as they are: Git could not keep the files.",
+                "server deposundakiler olduğu gibi kalıyor: Git dosyaları tutamadı."
+            ),
+            (
+                "Those in server stay as they are: fatal: bad object.",
+                "server deposundakiler olduğu gibi kalıyor: fatal: bad object."
+            ),
         ] {
             #expect(words.sentences(english) == turkish)
         }

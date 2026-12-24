@@ -270,6 +270,15 @@ class EngineWordsTest {
             "web and server are still open." to "web ve server hâlâ açık.",
             "server is still open." to "server hâlâ açık.",
             "4 other repositories are still open." to "4 depo daha açık.",
+            "Went back to before “Fix it”. The files were taken back too, in web. Those in server and docs stay as they are." to
+                "“Fix it” öncesine dönüldü. web deposundaki dosyalar da geri alındı. server ve docs depolarındakiler olduğu gibi kalıyor.",
+            // A reason the table knows is said with the sentence it stands in; another as it came.
+            "server could not be taken back: That checkpoint is no longer kept. Nothing was changed." to
+                "server geri alınamadı: O kontrol noktası artık tutulmuyor. Hiçbir şey değişmedi.",
+            "Those in server stay as they are: Git could not keep the files." to
+                "server deposundakiler olduğu gibi kalıyor: Git dosyaları tutamadı.",
+            "Those in server stay as they are: fatal: bad object." to
+                "server deposundakiler olduğu gibi kalıyor: fatal: bad object.",
         )) assertEquals(turkish, words.sentences(english))
         // The title of a setup's step names it, whatever its verb would say.
         assertEquals("server kuruluyor", words.step("Setting up server", "run", "doing"))

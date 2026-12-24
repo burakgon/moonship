@@ -78,7 +78,8 @@ internal class EngineWords(table: String) {
      * a name the table does not know stays as it came. */
     fun sender(name: String): String = maker(name) ?: say(name)
 
-    /** [text] in the table's language, or as it came. */
+    /** [text] in the table's language, or as it came. A reason in it that is a sentence of the table is said too
+     * ("…, so it cannot be taken back: Git could not keep the files."). */
     fun say(text: String): String {
         if (text.isEmpty()) return text
         whole[text]?.let { return it }
@@ -86,7 +87,7 @@ internal class EngineWords(table: String) {
             val found = key.key.matchEntire(text) ?: continue
             // A sender inside a sentence: "Bunu bir Terminal’deki bir program gönderdi."
             if (key === sentThis) return key.fill(found) { place -> sender(place).let { if (it.startsWith("Bir ")) "b" + it.substring(1) else it } }
-            return key.fill(found) { place -> maker(place) ?: place }
+            return key.fill(found) { place -> maker(place) ?: place.takeIf { it.endsWith('.') }?.let(whole::get) ?: place }
         }
         return text
     }

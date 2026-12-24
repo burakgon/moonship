@@ -195,13 +195,17 @@ public struct ChatWords: Sendable {
 
     /// `english` as a key with places says it, the longest first; a maker
     /// or a sender in a place is said too ("Made by a program in Terminal
-    /// 3", "Pull requests sent this."), small where the sentence goes on.
+    /// 3", "Pull requests sent this."), small where the sentence goes on,
+    /// and so is a reason that is a sentence of the table ("…, so it cannot
+    /// be taken back: Git could not keep the files.").
     private func placed(_ english: String, in patterns: [Pattern]) -> String? {
         for pattern in patterns {
             if let places = pattern.places(in: english) {
                 return pattern.said(places) { place, begins in
-                    let said = sender(String(place))
-                    return begins ? said : Self.within(said, of: String(place))
+                    let place = String(place)
+                    if place.hasSuffix("."), let reason = whole[place] { return reason }
+                    let said = sender(place)
+                    return begins ? said : Self.within(said, of: place)
                 }
             }
         }
