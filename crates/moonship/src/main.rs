@@ -476,6 +476,16 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          longer counts as unseen
        moonship close <id> [--helpers]   close the Terminal, hanging its program up;
                                          with --helpers, the Terminals it opened too
+       moonship sleep <id>... [--anyway] put the quiet agents of these Terminals to
+                                         sleep: their programs end, and the Terminals
+                                         keep their last screens and conversations; one
+                                         that would lose something, as words typed and
+                                         not sent, stays awake and says what, unless a
+                                         person adds --anyway
+       moonship sleep --quiet            the same for every quiet agent here but the
+                                         one looked at
+       moonship wake <id>...             bring such agents back in their conversations,
+                                         as Return in the Terminal or a message does
        moonship attach <id>              show the Terminal here and type into it;
                                          Ctrl-\\ detaches
        moonship app [<id>]               open the App: the Sidebar, and the Terminal
