@@ -394,21 +394,27 @@ def exercise(cli, home, server, listener):
 
             fixture["check_moves"](lambda text: ask(text)[3:].strip(), web, moving, reopened, type_z)
 
-            # What a page asks over a window that closes is asked over the next.
+            # What a page asks holds the window it is in and no other. It is
+            # asked over the next one once that closes.
             ask(f"page elsewhere take {moving}")
             ask(f"page elsewhere layout {moving},20,40,500,400,0")
             ask("page elsewhere show")
             retry(lambda: named("Elsewhere"))
+            web("show", reopened)
+            retry(lambda: rect("browser-pane", reopened))
             before = windows()
             web("eval", moving, "answer = null, setTimeout(() => answer = confirm('Go on?'), 50)")
             retry(lambda: windows() - before)
+            x, y, w, h = rect("browser-pane", reopened)
+            into(reopened, win, x + border + 70, y + top + h - 82)
+            retry(lambda: web("eval", reopened, "target.value") == "z")
             ask("page elsewhere close")
             question = min(retry(lambda: windows() - before), key=int)
             xdo("windowfocus", "--sync", question)
             xdo("key", "Return")
             retry(lambda: question not in windows())
             assert web("eval", moving, "answer") is True
-            print("A page's question goes along with it")
+            print("A page's question holds its own window, and goes along with it")
             print("quit", file=app.stdin, flush=True)
             assert app.wait(timeout=12) == 0
             print("Reopened after the last tab and quit with a loaded page")

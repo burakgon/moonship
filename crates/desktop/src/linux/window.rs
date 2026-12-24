@@ -23,6 +23,8 @@ library!(c"libgtk-4.so.1",
     gtk_get_minor_version() -> u32;
     gtk_init_check() -> i32;
     gtk_window_new() -> Ptr;
+    gtk_window_group_new() -> Ptr;
+    gtk_window_group_add_window(group: Ptr, window: Ptr);
     gtk_window_destroy(win:Ptr);
     gtk_window_set_title(win:Ptr,title:*const c_char);
     gtk_window_set_default_size(win:Ptr,w:i32,h:i32);
@@ -500,6 +502,10 @@ impl Window {
         // destroys the parent.
         unsafe {
             let native = gtk_window_new();
+            // A dialog over it holds no other window.
+            let group = gtk_window_group_new();
+            gtk_window_group_add_window(group, native);
+            g_object_unref(group);
             // No title bar of GTK's: Moonship's strip is the window's top, as
             // on the Mac, with the primary menu's button and the window's own
             // buttons drawn in it. A title bar that is never shown keeps the
