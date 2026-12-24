@@ -1085,7 +1085,7 @@ mod tests {
             let drop = goes_on(&chat, "Drop", &waits);
             chat.ask(drop);
             chat.files_done();
-            let sent = chat.ask(send("and the tests"));
+            let sent = chat.asks(send("and the tests"));
             assert_eq!(chat.had().len(), 1, "its files are kept first");
             let key = chat.ask(rewind(&first).with("files", files));
             chat.files_done();

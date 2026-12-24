@@ -209,7 +209,9 @@ fn a_turn_in_a_terminal_goes_back_in_both_repositories_and_comes_again() {
     let (lines, answer) = asks(&mut client, &back(r#","all":true"#));
     assert!(answer.contains(r#""ok":true"#) && lines.contains(after_the_message(example("back"))), "{lines}\n{answer}");
     assert_eq!(files(&all), as_committed);
-    // Undone in the program that reads it next, too.
+    // Undone in the program that reads it next, too, which comes once Codex
+    // shows the copy.
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Thread forked from")));
     let (mut client, _) = anew(&ms, &id, client);
     let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
     assert!(answer.contains(r#""ok":true"#), "{answer}");

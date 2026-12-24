@@ -138,13 +138,26 @@ pub(crate) fn begun<Agent: Driver + Clone + 'static>(head: J, there: Agent, path
 impl<Agent> Read<Agent> {
     /// A request of a person's: its key, for its answer.
     pub(crate) fn ask(&mut self, request: J) -> String {
+        let key = self.asks(request);
+        self.host.settle();
+        key
+    }
+
+    /// The same, before the program looks at what came of it: the files kept
+    /// ahead of a message are not known to be yet, however fast that was.
+    pub(crate) fn asks(&mut self, request: J) -> String {
         self.keys += 1;
         let key = format!("k-{}", self.keys);
-        self.ask_as(&key, request);
+        self.hears(&key, request);
         key
     }
 
     fn ask_as(&mut self, key: &str, request: J) {
+        self.hears(key, request);
+        self.host.settle();
+    }
+
+    fn hears(&mut self, key: &str, request: J) {
         let person = Who { inside: false, by: "Ada".into() };
         let request = request.with("key", key);
         let answer = match self.host.takeback(-1, &request, &person) {
@@ -154,7 +167,6 @@ impl<Agent> Read<Agent> {
         if let Some(answer) = answer.as_deref().and_then(J::parse) {
             self.said.insert(key.to_owned(), answer);
         }
-        self.host.settle();
     }
 
     pub(crate) fn answer(&self, key: &str) -> Option<J> {
