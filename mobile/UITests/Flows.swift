@@ -5745,8 +5745,9 @@ final class Flows: XCTestCase {
         button("keyboard").tap()
         if slowly {
             app.typeText(
-                "(cd ~/.local/bin; mv claude claude-now; printf '#!/bin/sh\\ncase \"$*\" in *--resume*) sleep 5;; esac\\n"
-                    + "exec \"$HOME/.local/bin/claude-now\" \"$@\"\\n' > claude; chmod +x claude)\n")
+                "(cd ~/.local/bin; mkdir -p now; mv claude now; "
+                    + "printf '#!/bin/sh\\ncase \"$*\" in *--resume*) sleep 5;; esac\\n"
+                    + "exec \"$HOME/.local/bin/now/claude\" \"$@\"\\n' > claude; chmod +x claude)\n")
         }
         app.typeText("touch ~/boxed; \"$HOME/.local/bin/claude\"\n")
         XCTAssertTrue(holds(grid, "for shortcuts"), grid.debugDescription)
@@ -5786,7 +5787,7 @@ final class Flows: XCTestCase {
         menuButton(close).tap()
         questionButton("confirm-close", close).tap()
         XCTAssertTrue(questionButton("confirm-close", close).waitForNonExistence(timeout: 10), app.debugDescription)
-        let plain = "rm ~/boxed; cd ~/.local/bin; [ ! -e claude-now ] || mv -f claude-now claude; echo found=plain"
+        let plain = "rm ~/boxed; cd ~/.local/bin; [ ! -e now/claude ] || mv -f now/claude claude; echo found=plain"
         XCTAssertTrue(computer(plain, shows: "found=plain"))
     }
 
