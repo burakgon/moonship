@@ -736,14 +736,14 @@
 "Available after the first answer." = "İlk yanıttan sonra kullanılabilir.";
 
 /* 0.29: chat: waiting messages */
-"Send or put back the one being changed first." = "Önce değiştirilmekte olanı gönderin ya da geri koyun.";
+"Send or put back the one being edited first." = "Önce düzenlenmekte olanı gönderin ya da geri koyun.";
 "%lld waiting" = "%lld bekliyor";
 "Send All Now" = "Hepsini Şimdi Gönder";
 "Show Fewer" = "Daha Azını Göster";
 "%lld more wait · Show All" = "%lld tane daha bekliyor · Tümünü Göster";
 "Clear All" = "Tümünü Temizle";
 "Resume" = "Sürdür";
-"Being changed in the field. Send puts it back here." = "Alanda değiştiriliyor. Gönder, onu buraya geri koyar.";
+"Being edited in the field. Send puts it back here." = "Alanda düzenleniyor. Gönder, onu buraya geri koyar.";
 "A file" = "Bir dosya";
 "Send Now" = "Şimdi Gönder";
 "Move Up" = "Yukarı Taşı";
@@ -823,7 +823,7 @@
 "Take the Files Back Too" = "Dosyaları da Geri Al";
 "The message" = "Mesaj";
 "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are." = "Dosyaları da Geri Al, o zamandan beri dosyalarda değişenleri sizinkiler dahil geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
-"%@ returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back." = "%@ değiştirilip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner. Geri Al hepsini geri getirir.";
+"%@ returns to the field to be edited and sent again, and the conversation goes back to before it. Undo brings it all back." = "%@ düzenlenip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner. Geri Al hepsini geri getirir.";
 "No other agent here has a chat yet." = "Burada henüz sohbeti olan başka bir ajan yok.";
 "A new chat begins with this conversation so far; this one stays as it is." = "Bu konuşmanın şimdiye kadarki hâliyle yeni bir sohbet başlar; bu sohbet olduğu gibi kalır.";
 "Continue with Another Agent" = "Başka Bir Ajanla Sürdür";
@@ -1753,7 +1753,7 @@
 "Two versions of this draft differed: both stand here." = "Bu taslağın iki sürümü farklıydı: ikisi de burada.";
 "It waits its turn: it goes once the question above is answered." = "Sırasını bekliyor: yukarıdaki soru yanıtlanınca gider.";
 "Or answer in your own words" = "Ya da kendi sözlerinizle yanıtlayın";
-"It went to the agent before it could be changed." = "Değiştirilemeden ajana gitti.";
+"It went to the agent before it could be edited." = "Düzenlenemeden ajana gitti.";
 
 /* A message whose conversation ended before it could go. */
 "Your message was not sent" = "Mesajınız gönderilmedi";
@@ -1961,7 +1961,7 @@
 "Going back…" = "Geri dönülüyor…";
 "Undoing…" = "Geri alınıyor…";
 "Beginning a new conversation…" = "Yeni bir konuşma başlatılıyor…";
-"%@ returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back." = "%@ değiştirilip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner, Terminal’inde de. Geri Al hepsini geri getirir.";
+"%@ returns to the field to be edited and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back." = "%@ düzenlenip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner, Terminal’inde de. Geri Al hepsini geri getirir.";
 "Take the Files Back Too also undoes what the agent changed in the files since then. A file changed after that stays as it is and is named. Files Git ignores stay as they are." = "Dosyaları da Geri Al, ajanın o zamandan beri dosyalarda değiştirdiklerini de geri alır. Ondan sonra değişen bir dosya olduğu gibi kalır ve adıyla söylenir. Git’in yok saydığı dosyalar olduğu gibi kalır.";
 "The files cannot be taken back: %@" = "Dosyalar geri alınamaz: %@";
 "The files cannot be taken back: no checkpoint of them was kept when it was sent." = "Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı.";

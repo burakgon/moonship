@@ -136,7 +136,7 @@ extension ChatFeed {
     /// else it is changed where it waits.
     func change(_ item: ChatItem) {
         guard editing == nil else {
-            problemWithSend = String(localized: "Send or put back the one being changed first.")
+            problemWithSend = String(localized: "Send or put back the one being edited first.")
             return
         }
         let moves = state?.can.contains("move") == true
@@ -149,7 +149,7 @@ extension ChatFeed {
     }
 
     /// What is said where a message went on while it was changed.
-    static var wentOn: String { String(localized: "It went to the agent before it could be changed.") }
+    static var wentOn: String { String(localized: "It went to the agent before it could be edited.") }
 
     /// The message being changed leaves the queue, or it would go meanwhile
     /// as it was. Where the chat has not said that it did, that is asked for
@@ -368,7 +368,7 @@ struct ChatQueue: View {
     /// The message being changed is in the field: Send puts it back here.
     private var beingChanged: some View {
         line {
-            Text("Being changed in the field. Send puts it back here.").foregroundStyle(Ink.secondary)
+            Text("Being edited in the field. Send puts it back here.").foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Cancel Edit") { feed.putBack() }
                 .fontWeight(.medium).foregroundStyle(Brand.blue)

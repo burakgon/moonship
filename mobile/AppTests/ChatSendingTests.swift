@@ -83,6 +83,10 @@ import UIKit
         talk.feed.change(item)
         try await talk.until { talk.feed.draft == "Draw the ring" && talk.shows("chat-send") }
         #expect(!talk.shows("chat-queue") && talk.label("chat-send") == String(localized: "Send"))
+        // It is said as what was pressed is called, and one is edited at a time.
+        try await talk.until { talk.reads(String(localized: "Being edited in the field. Send puts it back here.")) }
+        talk.feed.change(item)
+        #expect(talk.feed.problemWithSend == String(localized: "Send or put back the one being edited first."))
         talk.feed.write("Draw the ring in blue")
         try await talk.press("chat-send")
         try await talk.until { talk.feed.editing == nil }

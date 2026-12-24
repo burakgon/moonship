@@ -202,11 +202,11 @@ struct ChatRewindQuestion: ViewModifier {
                 there
                 ? String(
                     localized:
-                        "\(message) returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back."
+                        "\(message) returns to the field to be edited and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back."
                 )
                 : String(
                     localized:
-                        "\(message) returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."
+                        "\(message) returns to the field to be edited and sent again, and the conversation goes back to before it. Undo brings it all back."
                 )
             Text(verbatim: goes + "\n\n" + files)
         }
