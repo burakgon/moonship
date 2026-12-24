@@ -84,6 +84,9 @@ targets:
       # What the list shows, as cases: the window's and Android's tests read it too.
       - path: ../docs/cases/list.txt
         buildPhase: resources
+      # Where a row lands that is moved in it: Android's tests read it too.
+      - path: ../docs/cases/moving.txt
+        buildPhase: resources
     dependencies:
       - target: Moonship
     settings:

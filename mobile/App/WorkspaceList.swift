@@ -338,6 +338,7 @@ struct WorkspaceList: View {
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var pixels
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var query = ""
     /// The search is in use: the system shows it over the list.
@@ -354,6 +355,8 @@ struct WorkspaceList: View {
     /// The Done and Snoozed lines opened on this phone.
     @State private var openedAway: Set<String> = []
     @State private var marking = ListMarking()
+    /// Takes a row along with the finger.
+    @State private var carrier = ListCarrier()
     private var filter: ListShows { ListShows(rawValue: filterWord) ?? .all }
     /// Ages go on once a minute while the list is seen.
     @State private var minute = Date.now
@@ -406,8 +409,20 @@ struct WorkspaceList: View {
         .environment(\.defaultMinListRowHeight, 1)
         .overlay { emptiness(all, search) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onAppear { seen = true }
-        .onDisappear { seen = false }
+        .sensoryFeedback(.selection, trigger: fleet.moving.places) { _, _ in Preferences.shared.haptics }
+        .sensoryFeedback(.impact(weight: .medium), trigger: fleet.moving.hold?.joins == true) { _, joins in
+            joins && Preferences.shared.haptics
+        }
+        .onAppear {
+            seen = true
+            carrier.moving = fleet.moving
+            carrier.arranger = { id in fleet.computers.first { $0.id == id }.map(arranger) }
+            fleet.stepInFront = step
+        }
+        .onDisappear {
+            seen = false
+            fleet.stepInFront = nil
+        }
         // Nothing runs while the list is not seen.
         .task(id: seen && phase == .active) {
             guard seen && phase == .active else { return }
@@ -504,10 +519,12 @@ struct WorkspaceList: View {
                 host: host, name: name, page: nil, shells: shells, sessions: matched,
                 shown: whole || !shells.isEmpty || !matched.isEmpty)
         }
-        let page = ListPage(
-            host.listing.entries(now: host.clock()), folded: folded[host.id] ?? [], search: search, computer: name,
-            found: { found(host, $0, search) }, put: { host.putAway($0) }, opened: openedAway,
-            filter: host.keepsList ? filter : .all, hideDone: hideDone)
+        let page = fleet.moving.page(of: host.id) {
+            ListPage(
+                host.listing.entries(now: host.clock()), folded: folded[host.id] ?? [], search: search, computer: name,
+                found: { found(host, $0, search) }, put: { host.putAway($0) }, opened: openedAway,
+                filter: host.keepsList ? filter : .all, hideDone: hideDone)
+        }
         let talks = conversations(on: host, search)
         return Listed(
             host: host, name: name, page: page, talks: talks, shown: !page.rows.isEmpty || !talks.isEmpty || whole)
@@ -842,38 +859,100 @@ struct WorkspaceList: View {
         .padding(.horizontal, size.outside + size.inside).padding(.top, 10)
     }
 
-    @ViewBuilder private func listed(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
-        let entry = page.entries[row.entry]
+    /// A row where it stands in the list: apart from what is above it. One
+    /// that is under the finger leaves its room there.
+    private func listed(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let first = row.id == page.rows.first?.id && fleet.computers.count < 2
-        switch row.kind {
-        case .group:
+        let place = ListPlace(host: host.id, row: row.id)
+        let mark = RowMark(place: place, carrier: carrier) { lift(row, of: page, on: host, $0) }
+        let room: CGFloat =
+            switch row.kind {
             // Its plane sets it apart from the rows above it by itself.
-            if let group = entry.group {
-                self.group(group, row, of: page, on: host).padding(.top, first ? 0 : size.between / 2)
-            }
-        case .project:
+            case .group: first ? 0 : size.between / 2
             // Apart from the rows above it, or from its computer's name.
-            project(row, of: page, on: host)
-                .opacity(entry.archived ? 0.7 : 1)
-                .padding(.top, first || row.close ? 0 : size.between)
-                .overlay(alignment: .top) {
-                    if row.endsGroup {
-                        Rectangle().fill(Ink.rule).frame(height: 1)
-                            .padding(.horizontal, size.outside + size.inside).padding(.top, size.between / 2)
-                    }
-                }
-        case .task: task(entry, row, of: page, on: host)
-        case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
-        case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)
-        case .away(let kind, let count):
+            case .project: first || row.close ? 0 : size.between
             // Of the whole computer, it stands apart from its last project.
-            awayLine(kind, count, row: row).padding(.top, kind == .archived ? size.between / 2 : 0)
+            case .away(.archived, _): size.between / 2
+            case .task, .agent, .helper, .away: 0
+            }
+        return look(row, of: page, on: host, mark)
+            .opacity(fleet.moving.away == place ? 0 : 1)
+            .padding(.top, room)
+            .overlay(alignment: .top) {
+                if row.endsGroup {
+                    Rectangle().fill(Ink.rule).frame(height: 1)
+                        .padding(.horizontal, size.outside + size.inside).padding(.top, size.between / 2)
+                }
+            }
+    }
+
+    /// A row by itself. `mark`: what stands behind its face in the list.
+    @ViewBuilder private func look(_ row: ListRow, of page: ListPage, on host: Computer, _ mark: RowMark? = nil)
+        -> some View
+    {
+        let entry = page.entries[row.entry]
+        switch row.kind {
+        case .group: if let group = row.group { self.group(group, row, of: page, on: host, mark) }
+        case .project: project(row, of: page, on: host, mark).opacity(entry.archived ? 0.7 : 1)
+        case .task: task(entry, row, of: page, on: host, mark)
+        case .agent(let n): agent(entry.agents[n], row, of: page, on: host, mark)
+        case .helper(let n): helper(entry.helpers[n], row, of: page, on: host, mark)
+        case .away(let kind, let count): awayLine(kind, count, row: row, mark)
         }
+    }
+
+    /// What a person takes hold of with a row: what it is of, with all that is
+    /// its own, where that has another place to go to.
+    private func lift(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowMark.Face) -> ListLift? {
+        guard let thing = page.thing(of: row), let hold = ListHold(thing, on: page) else { return nil }
+        let folds = [.group, .project].contains(row.kind) && !page.folded.contains(thing.word)
+        return ListLift(
+            hold: hold, refused: arranger(host).refusal(of: thing), picture: picture(row, of: page, on: host, face),
+            folded: folds ? picture(row, of: hold.home, on: host, face) : nil, above: fleet.computers.count > 1,
+            below: fleet.computers.last !== host)
+    }
+
+    /// A picture of a row, as large as its face.
+    private func picture(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowMark.Face) -> UIImage? {
+        let renderer = ImageRenderer(
+            content: look(row, of: page, on: host).frame(width: face.cell.width).environment(fleet)
+                .environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, type).environment(\.pictured, true))
+        renderer.scale = pixels
+        guard let whole = renderer.cgImage else { return nil }
+        // The row stands at the foot of its cell.
+        let top = CGFloat(whole.height) / pixels - (face.cell.height - face.rect.minY)
+        let rect = CGRect(x: face.rect.minX, y: top, width: face.rect.width, height: face.rect.height)
+        return whole.cropping(to: rect.applying(CGAffineTransform(scaleX: pixels, y: pixels)))
+            .map { UIImage(cgImage: $0, scale: pixels, orientation: .up) }
+    }
+
+    /// Moves what the lit row is of a step up or down. An agent alone in its
+    /// folder stands for that, as the lit row of a Helper does for its agent.
+    private func step(_ up: Bool) {
+        for host in fleet.computers {
+            let arranger = arranger(host)
+            guard let page = arranger.page(), let thing = inFront(of: page, on: host) else { continue }
+            if let refused = arranger.refusal(of: thing) { arranger.say(refused) } else { arranger.move(thing, up: up) }
+        }
+    }
+
+    private func inFront(of page: ListPage, on host: Computer) -> ListThing? {
+        guard let row = page.rows.last(where: { inFront($0, of: page, on: host) }) else { return nil }
+        let entry = page.entries[row.entry]
+        let agent: TerminalID? =
+            switch row.kind {
+            case .agent(let n): entry.agents[n].id
+            case .helper(let n): entry.helpers[n].under
+            default: nil
+        }
+        if let agent, page.steps(of: .agent(agent)) != (nil, nil) { return .agent(agent) }
+        guard row.kind != .group, row.kind != .project else { return page.thing(of: row) }
+        return entry.own ? .project(entry.root) : entry.row.workspace.map { .workspace($0.id.word) }
     }
 
     /// A project's Done or Snoozed rows, or a computer's archived projects,
     /// folded into one line with a count.
-    private func awayLine(_ kind: PutAway, _ count: Int, row: ListRow) -> some View {
+    private func awayLine(_ kind: PutAway, _ count: Int, row: ListRow, _ mark: RowMark?) -> some View {
         let open = openedAway.contains(row.id)
         let (symbol, words, id) = switch kind {
         // Those done: "Done" alone says a row's state.
@@ -900,7 +979,7 @@ struct WorkspaceList: View {
                 Image(systemName: open ? "chevron.down" : "chevron.right")
                     .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect)
+            .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect).background { mark }
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
         .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
@@ -929,7 +1008,7 @@ struct WorkspaceList: View {
         guard beside, fleet.expanded else { return false }
         let entry = page.entries[row.entry]
         if row.kind == .group {
-            guard let group = entry.group, page.folded.contains(group.id) else { return false }
+            guard let group = row.group, page.folded.contains(group.id) else { return false }
             return page.entries.contains { $0.under?.id == group.id && !$0.archived && holdsFront($0, on: host) }
                 && !page.rows.contains { $0.kind != .group && inFront($0, of: page, on: host) }
         }
@@ -1002,7 +1081,7 @@ struct WorkspaceList: View {
         }
     }
 
-    /// What arranges a computer's list, from the menus of its rows.
+    /// What arranges a computer's list, from its rows.
     private func arranger(_ host: Computer) -> ListArranger {
         ListArranger(host: host, fleet: fleet, marking: marking) {
             contents(of: host, CommandSearch(query), query.isEmpty ? folded : [:]).page
@@ -1012,7 +1091,9 @@ struct WorkspaceList: View {
     /// A group's heading, over its projects: the arrow that folds them, its
     /// colour and its name. Folded it says how many agents are there and the
     /// state that asks most, as a project's does.
-    private func group(_ group: ProjectGroup, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+    private func group(
+        _ group: ProjectGroup, _ row: ListRow, of page: ListPage, on host: Computer, _ mark: RowMark?
+    ) -> some View {
         let folded = page.folded.contains(group.id)
         let sum = folded ? page.sum(of: group) : nil
         let fold = { fold(group.id, on: host) }
@@ -1060,6 +1141,9 @@ struct WorkspaceList: View {
             // Fainter beside the work, where the row in front has a face.
             plane.fill(Plane.raised.laid).opacity(beside ? 0.6 : 1)
             if inFront(row, of: page, on: host) { plane.fill(Color.primary.opacity(0.12)) }
+            // What is held goes in here.
+            if fleet.moving.enters(group.id, of: host.id) { plane.fill(GroupDot.ink(group.colour).opacity(0.22)) }
+            mark
         }
         .opacity(host.online ? 1 : 0.6)
         .padding(.horizontal, size.groupOutside)
@@ -1068,7 +1152,7 @@ struct WorkspaceList: View {
     /// A project's heading: its tile, name and branch, and the arrow that
     /// folds what is under it. Folded it says how many agents are there and
     /// the state that asks most.
-    private func project(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+    private func project(_ row: ListRow, of page: ListPage, on host: Computer, _ mark: RowMark?) -> some View {
         let first = row.entry
         let entry = page.entries[first]
         let folded = page.folded.contains(entry.root)
@@ -1161,7 +1245,7 @@ struct WorkspaceList: View {
                 .accessibilityHidden(!Self.testing)
             }
         }
-        .face(inFront(row, of: page, on: host))
+        .face(inFront(row, of: page, on: host), mark)
         .opacity(host.online ? 1 : 0.6)
         // More room above a project than under it, before its rows.
         .padding(.top, 6)
@@ -1282,7 +1366,9 @@ struct WorkspaceList: View {
 
     /// A workspace made for a task: by its name, with what its one agent
     /// says, or its name over the rows of its agents.
-    private func task(_ entry: ListEntry, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+    private func task(_ entry: ListEntry, _ row: ListRow, of page: ListPage, on host: Computer, _ behind: RowMark?)
+        -> some View
+    {
         let one = entry.one
         let says = entry.says
         let state = entry.spreads ? WorkspaceState.quiet : entry.state
@@ -1300,7 +1386,7 @@ struct WorkspaceList: View {
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed,
                 pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
             )
-            .face(inFront(row, of: page, on: host))
+            .face(inFront(row, of: page, on: host), behind)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1334,11 +1420,13 @@ struct WorkspaceList: View {
             if let row = marked(entry) {
                 RowMarkItems(host: host, row: row, marking: marking, grouped: grouped) { ask(host, row) }
             }
-            actions(entry, of: page, host, mute: marked(entry))
+            actions(entry, of: page, host, mute: marked(entry), flat: !grouped)
         }
     }
 
-    private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+    private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer, _ behind: RowMark?)
+        -> some View
+    {
         let maker = agent.maker
         let mark = marked(page.entries[row.entry], agent: agent.id)
         let until = row.away == .snoozed ? until(host, mark) : nil
@@ -1351,7 +1439,7 @@ struct WorkspaceList: View {
                 ink: lineInk(agent.state, stopped: agent.stopped),
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed
             )
-            .face(inFront(row, of: page, on: host))
+            .face(inFront(row, of: page, on: host), behind)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1359,7 +1447,10 @@ struct WorkspaceList: View {
             .joined(separator: ", ")))
         .accessibilityValue(told(agent.state, until ?? agent.line, until == nil ? agent.ago : nil))
         .accessibilityIdentifier("agent-row-\(agent.id)")
-        .accessibilityActions { tabMenu(host, agent.id, mark: mark, grouped: false) }
+        .accessibilityActions {
+            tabMenu(host, agent.id, mark: mark, grouped: false)
+            StepItems(thing: .agent(agent.id), page: page, arranger: arranger(host))
+        }
         .contextMenu { tabMenu(host, agent.id, mark: mark) }
         .opacity(row.away == nil ? 1 : 0.7)
         .modifier(rowMarks(host, mark))
@@ -1392,7 +1483,9 @@ struct WorkspaceList: View {
     }
 
     /// A Helper, one line under the agent that opened it.
-    private func helper(_ helper: ListHelper, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+    private func helper(_ helper: ListHelper, _ row: ListRow, of page: ListPage, on host: Computer, _ behind: RowMark?)
+        -> some View
+    {
         let deep = CGFloat(row.deep)
         let large = type.isAccessibilitySize
         return Button {
@@ -1442,7 +1535,7 @@ struct WorkspaceList: View {
                     .padding(
                         .leading, size.inside + (deep - 1) * size.step + (large ? size.mark : size.column) / 2 - 0.75)
             }
-            .face(inFront(row, of: page, on: host))
+            .face(inFront(row, of: page, on: host), behind)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1482,8 +1575,8 @@ struct WorkspaceList: View {
         .contextMenu { tabMenu(host, id, mark: nil) }
     }
 
-    /// What a workspace's row offers past its marks: the row itself, where
-    /// it stands, what starts from it, and taking it away. `heading`: of its
+    /// What a workspace's row offers past its marks: the row itself, its
+    /// group, what starts from it, and taking it away. `heading`: of its
     /// project; one whose own folder is not in the list has no more than the
     /// first two. `flat`: as VoiceOver's actions, which have no menus.
     @ViewBuilder private func actions(
@@ -1520,11 +1613,10 @@ struct WorkspaceList: View {
                 if whole { SleepItem(host: host, terminals: entry.row.terminals, flat: flat, say: marking.say) }
             }
             Section {
-                if !heading {
-                    StepItems(thing: .workspace(item.id.word), page: page, arranger: arranger(host))
-                } else if !entry.archived {
-                    GroupChoice(entry: entry, arranger: arranger(host), flat: flat)
-                    StepItems(thing: .project(entry.root), page: page, arranger: arranger(host))
+                if heading, !entry.archived { GroupChoice(entry: entry, arranger: arranger(host), flat: flat) }
+                if flat {
+                    let thing = heading ? ListThing.project(entry.root) : .workspace(item.id.word)
+                    StepItems(thing: thing, page: page, arranger: arranger(host))
                 }
             }
             if whole {
@@ -1732,9 +1824,13 @@ struct SearchFieldName: UIViewRepresentable {
 
 extension View {
     /// The soft face under the row open beside the work, as a sidebar marks
-    /// the one chosen, with the row's words in inks for it.
-    fileprivate func face(_ lit: Bool) -> some View {
-        background { RoundedRectangle(cornerRadius: 12).fill(lit ? Color.primary.opacity(0.12) : .clear) }
-            .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
+    /// the one chosen, with the row's words in inks for it. `mark` stands
+    /// behind it, as large.
+    fileprivate func face(_ lit: Bool, _ mark: RowMark? = nil) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: 12).fill(lit ? Color.primary.opacity(0.12) : .clear)
+            mark
+        }
+        .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
     }
 }

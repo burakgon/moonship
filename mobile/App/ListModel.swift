@@ -280,6 +280,13 @@ enum WorkspaceState: Int, Comparable {
                 entries.append(entry)
             }
         }
+        // The tab of each agent, with all that is beside it in a Split.
+        var tabs = [TerminalID: (place: Int, pinned: Bool)]()
+        for (place, tab) in layout.rows.enumerated() {
+            let ids = tab.ids
+            let pinned = ids.contains(where: layout.pins.contains)
+            for id in ids { tabs[id] = (place, pinned) }
+        }
         // Two names under one project that begin alike keep their ends.
         var first = 0
         while first < entries.count {
@@ -290,6 +297,8 @@ enum WorkspaceState: Int, Comparable {
                     var others = names
                     others.remove(at: others.firstIndex(of: agent.name) ?? 0)
                     entries[at].agents[n].shared = others.map { Self.alike(agent.name, $0) }.max() ?? 0
+                    entries[at].agents[n].tab = tabs[agent.id]?.place
+                    entries[at].agents[n].pinned = tabs[agent.id]?.pinned == true
                 }
             }
             first = end
@@ -437,6 +446,11 @@ struct ListAgent: Identifiable {
     var stopped = false
     /// It was put to sleep, whatever sign it keeps.
     var sleeps = false
+    /// Which of the computer's tabs it is in, by their order: those of a
+    /// Split are in one. None where another Terminal opened it.
+    var tab: Int?
+    /// Its tab is pinned: it stands before those that are not.
+    var pinned = false
     /// Whether there is something for the second line of its row.
     var says: Bool { !line.isEmpty || ago != nil }
 }
@@ -550,6 +564,9 @@ struct ListRow: Identifiable {
     /// How far in it stands.
     let deep: Int
     let id: String
+    /// Of a group's heading, that group: the project it is listed by may be
+    /// on its way out of it.
+    var group: ProjectGroup? = nil
     /// Put away: it stands under its project's Done or Snoozed line, or on
     /// the archived page.
     var away: PutAway? = nil
@@ -596,10 +613,10 @@ enum ListShows: String, CaseIterable, Identifiable {
 
 /// The page of one computer: its workspaces, and the rows shown of them.
 struct ListPage {
-    let entries: [ListEntry]
-    let rows: [ListRow]
+    private(set) var entries: [ListEntry]
+    private(set) var rows: [ListRow]
     /// The projects and the groups folded here, by their folders and ids.
-    let folded: Set<String>
+    private(set) var folded: Set<String>
     /// All there is, is shown: what stands beside another here is what it is
     /// moved past.
     let whole: Bool
@@ -667,20 +684,16 @@ struct ListPage {
                 // An archived project is there though nothing is open in it.
                 if shown.isEmpty && away.isEmpty && !(filter == .archived && head.archived) { continue }
             }
-            if let group = head.under {
-                if headed.insert(group.id).inserted {
-                    rows.append(ListRow(kind: .group, entry: first, deep: 0, id: "g" + group.id))
-                }
-                heading.close = rows.last?.kind == .group
-                // Folded, it keeps in sight no more than what needs the
-                // person, each row under its project.
-                if folded.contains(group.id) {
-                    let asks = Self.kept(shown, by: .needsYou, in: entries)
-                    if !asks.isEmpty { rows += [heading] + (folded.contains(head.root) ? [] : asks) }
-                    continue
-                }
-            } else if let last = rows.last {
-                heading.endsGroup = last.kind != .group && entries[last.entry].under != nil
+            if let group = head.under, headed.insert(group.id).inserted {
+                rows.append(ListRow(kind: .group, entry: first, deep: 0, id: "g" + group.id, group: group))
+            }
+            Self.stand(&heading, after: rows.last, in: entries)
+            // Folded, a group keeps in sight no more than what needs the
+            // person, each row under its project.
+            if let group = head.under, folded.contains(group.id) {
+                let asks = Self.kept(shown, by: .needsYou, in: entries)
+                if !asks.isEmpty { rows += [heading] + (folded.contains(head.root) ? [] : asks) }
+                continue
             }
             rows.append(heading)
             guard !folded.contains(head.root) else { continue }
@@ -702,6 +715,31 @@ struct ListPage {
         }
         self.rows = rows
         self.gone = gone
+    }
+
+    /// How a project's heading stands apart from the row above it.
+    private static func stand(_ heading: inout ListRow, after last: ListRow?, in entries: [ListEntry]) {
+        let under = entries[heading.entry].under
+        heading.close = under != nil && last?.kind == .group
+        heading.endsGroup =
+            under == nil && last.map { $0.kind != .group && entries[$0.entry].under != nil } ?? false
+    }
+
+    /// The page as it is while something in it is moved: with these rows of
+    /// its own, `root` in this group or in none, and `folding` folded too.
+    func arranged(_ rows: [ListRow], putting root: String? = nil, in group: ProjectGroup? = nil, folding: String? = nil)
+        -> ListPage
+    {
+        var page = self
+        if let folding { page.folded.insert(folding) }
+        if let root {
+            for at in entries.indices where entries[at].root == root { page.entries[at].group = group }
+        }
+        page.rows = rows
+        for at in rows.indices where rows[at].kind == .project && !page.entries[rows[at].entry].archived {
+            Self.stand(&page.rows[at], after: at > 0 ? page.rows[at - 1] : nil, in: page.entries)
+        }
+        return page
     }
 
     /// The rows what is typed finds, each under its project.

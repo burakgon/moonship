@@ -19,14 +19,6 @@ extension Computer {
         guard order.count > 1, let index = order.firstIndex(of: selected) else { return }
         selectFromKeyboard(order[(index + delta % order.count + order.count) % order.count])
     }
-
-    func shiftRow(_ delta: Int) {
-        guard canInteract, let selected, let index = layout.rows.firstIndex(where: { $0.ids.contains(selected) }) else {
-            return
-        }
-        let destination = max(0, min(layout.rows.count - 1, index + delta))
-        if destination != index { perform(.move(selected, UInt32(destination + 1))) }
-    }
 }
 
 /// All bindings are scoped to one window. Build the set again at invocation
@@ -70,6 +62,11 @@ extension Fleet {
         }
         bind("New Work", "n") { self.startWorkspace() }
         bind("Next Waiting Agent", "j") { self.nextWaitingAgent() }
+        // The lit row of the list, where that is beside the work.
+        if expanded, let step = stepInFront {
+            bind("Move Up", UIKeyCommand.inputUpArrow, [.control, .alternate, .command]) { step(true) }
+            bind("Move Down", UIKeyCommand.inputDownArrow, [.control, .alternate, .command]) { step(false) }
+        }
         // A page over the session has the keys: none of them is the Terminal's.
         guard let host = current, let terminal = host.selectedTerminal, showsDetail, openPages.isEmpty else {
             return keys

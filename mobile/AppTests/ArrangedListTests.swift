@@ -64,7 +64,7 @@ import Testing
         page.rows.map { row in
             let entry = page.entries[row.entry]
             return switch row.kind {
-            case .group: "[\(entry.group?.name ?? "")]"
+            case .group: "[\(row.group?.name ?? "")]"
             case .project: entry.project
             case .task: "w:" + entry.name.replacingOccurrences(of: " ", with: "_")
             case .agent(let n): "a\(entry.agents[n].id)"
@@ -261,7 +261,7 @@ import Testing
         let two = groups(("Work", "blue", ["orbit", "atlas"]), ("Side", "", ["kite"]))
         func steps(_ thing: ListThing, _ page: ListPage) -> [String?] {
             let steps = page.steps(of: thing)
-            return [steps.up, steps.down]
+            return [steps.up?.word, steps.down?.word]
         }
         let more = four + [row("web", nil, [7]), row("web", "One", [8]), row("web", "Two", [9]), row("web", "Three", [10])]
         let page = ListPage(try computer(more, two).entries())
@@ -279,6 +279,9 @@ import Testing
         #expect(steps(.workspace("id-Two"), page) == ["id-One", "id-Three"])
         #expect(steps(.workspace("id-web"), page) == [nil, nil])
         #expect(steps(.workspace("id-Flaky test"), page) == [nil, nil])
+        // An agent among those of its folder, and nothing where it is alone.
+        #expect(steps(.agent(4), page) == [nil, "5"] && steps(.agent(5), page) == ["4", nil])
+        #expect(steps(.agent(1), page) == [nil, nil] && steps(.agent(2), page) == [nil, nil])
         #expect(steps(.project("/code/gone"), page) == [nil, nil])
         // Folded, a group moves as before, and nothing in it does.
         let folded = ListPage(try computer(more, two, states: [3: "blocked"]).entries(), folded: ["work"])
@@ -302,7 +305,7 @@ import Testing
         let page = ListPage(try computer(rows, one, pins: [14]).entries())
         #expect(stands(page) == "kite a14 orbit a1 w:Flaky_test atlas a12 lumen a13 web a7")
         // Of the same group, or of none.
-        #expect(page.steps(of: .project("/code/orbit")).up == nil && page.steps(of: .project("/code/orbit")).down == "/code/atlas")
+        #expect(page.steps(of: .project("/code/orbit")) == (nil, .project("/code/atlas")))
         #expect(page.steps(of: .project("/code/atlas")).down == nil && page.steps(of: .project("/code/lumen")).up == nil)
         // Kite stands by its pinned Terminal, though it is pinned itself.
         #expect(page.steps(of: .project("/code/kite")).down == nil)

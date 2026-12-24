@@ -42,6 +42,7 @@ struct StatusGlyph: View {
     let state: State
     var size: CGFloat = 20
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.pictured) private var pictured
 
     var body: some View {
         sign
@@ -56,7 +57,13 @@ struct StatusGlyph: View {
         case .working, .waking:
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.16), lineWidth: 2)
-                WorkingArc(tint: state == .working ? Brand.blue : Ink.secondary, still: still).allowsHitTesting(false)
+                let tint = state == .working ? Brand.blue : Ink.secondary
+                if pictured {
+                    Circle().trim(to: WorkingArcView.share).rotation(.degrees(WorkingArcView.start))
+                        .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                } else {
+                    WorkingArc(tint: tint, still: still).allowsHitTesting(false)
+                }
             }
             .padding(2)
         case .question:
@@ -75,6 +82,11 @@ struct StatusGlyph: View {
             Color.clear
         }
     }
+}
+
+extension EnvironmentValues {
+    /// What is drawn becomes a picture, in which nothing goes round.
+    @Entry var pictured = false
 }
 
 /// The part of the working sign that goes round. Agents work for hours, and
@@ -99,6 +111,9 @@ private struct WorkingArc: UIViewRepresentable {
 final class WorkingArcView: UIView {
     /// How long it takes to go round once.
     static let round: CFTimeInterval = 1.1
+    /// Where the arc begins, in degrees, and how much of the ring it is.
+    static let start: CGFloat = -50
+    static let share: CGFloat = 0.3
     static let turning = "turning"
     private var still = true
 
@@ -126,11 +141,11 @@ final class WorkingArcView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let start = -50 * CGFloat.pi / 180
+        let start = Self.start * .pi / 180
         arc?.path =
             UIBezierPath(
                 arcCenter: CGPoint(x: bounds.midX, y: bounds.midY), radius: min(bounds.width, bounds.height) / 2,
-                startAngle: start, endAngle: start + 0.3 * 2 * .pi, clockwise: true
+                startAngle: start, endAngle: start + Self.share * 2 * .pi, clockwise: true
             ).cgPath
     }
 

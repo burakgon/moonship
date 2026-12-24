@@ -115,6 +115,11 @@ final class Fleet {
     /// What the Tasks place has open.
     let tasksPlace = TasksPlace()
     let morePlace = MorePlace()
+    /// What of the list is being moved in this window.
+    let moving = ListMoving()
+    /// Moves what the lit row of the list is of a step up (true) or down, while
+    /// there is a list.
+    @ObservationIgnored var stepInFront: ((Bool) -> Void)?
     /// What is being written in the window's sheets and questions.
     let forms = FormWords()
     /// A computer that is being added, as far as that has come.

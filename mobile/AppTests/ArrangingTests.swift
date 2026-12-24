@@ -5,9 +5,9 @@ import XCTest
 
 @testable import Moonship
 
-/// A person arranges a computer's list from the menus of its rows: what the
-/// computer is asked, once and in turn, and what is said where it was not
-/// done.
+/// A person arranges a computer's list, with the finger, from the menus of its
+/// rows and by VoiceOver: what the computer is asked, once and in turn, and
+/// what is said where it was not done.
 @MainActor final class ArrangingTests: XCTestCase {
     /// What the list of the computer is, from the top down: projects by their
     /// names, those of a group in it. It is changed as the Core changes it.
@@ -19,6 +19,8 @@ import XCTest
         var tops: [Top] = [
             .project("shop"), .group(id: "work", name: "Work", colour: "blue", ["orbit", "atlas"]), .project("notes"),
         ]
+        /// The Terminals open in each project.
+        var open = ["shop": [1], "orbit": [2], "atlas": [3]]
         /// It keeps no order of a person's.
         var older = false
 
@@ -29,7 +31,7 @@ import XCTest
                 rows.append(
                     #"""
                     {"id":"\#(name)","project":"\#(name)","root":"/w/\#(name)","name":"\#(name)","folder":"/w/\#(name)",
-                    "branch":"main","terminals":[\#(["shop": "1", "orbit": "2", "atlas": "3"][name] ?? "")],"git":true}
+                    "branch":"main","terminals":\#(open[name] ?? []),"git":true}
                     """#)
             }
             for top in tops {
@@ -66,13 +68,14 @@ import XCTest
     private func stage(_ order: Order) async throws -> Stage {
         let stage = try await Stage(["list": { _ in order.told }, "order": { order.place($0) }])
         let host = stage.host
-        for id in [TerminalID(2), 3] {
+        let open = order.open.values.joined().map(TerminalID.init).sorted()
+        for id in open where id != 1 {
             var facts = Facts(id: id)
             (facts.program, facts.app, facts.status, facts.title) = ("claude", "claude-code", id == 3 ? "blocked" : "idle", "Agent \(id)")
             host.facts[id] = facts
             host.terminals[id] = Terminal(id: id, host: host)
         }
-        host.layout.rows = [1, 2, 3].map { .terminal($0) }
+        host.layout.rows = open.map { .terminal($0) }
         host.projects.arrange(on: host)
         stage.fleet.compactColumn = .sidebar
         return stage
@@ -113,6 +116,112 @@ import XCTest
             stage.host.entries.map(\.project) == ["notes", "orbit", "atlas", "shop"]
         }
         XCTAssertNil(marking.said)
+    }
+
+    /// What was let go of somewhere stands there at once, and stays as the
+    /// computer's own list has it there. Where it is not done it goes back,
+    /// and that is said.
+    func testWhatIsLetGoOfStandsThereAtOnceAndGoesBackWhereItIsNotDone() async throws {
+        let order = Order()
+        let stage = try await stage(order)
+        defer { stage.close() }
+        let marking = ListMarking()
+        let arranger = arranger(stage, marking)
+        func names() -> [String] {
+            let page = stage.fleet.moving.page(of: stage.host.id) { ListPage(stage.host.entries) }
+            return page.rows.compactMap { row in
+                switch row.kind {
+                case .group: row.group?.name
+                case .project: page.entries[row.entry].project
+                default: nil
+                }
+            }
+        }
+        XCTAssertEqual(names(), ["shop", "Work", "orbit", "atlas", "notes"])
+        // The computer takes its time.
+        stage.computer.answers["order"] = { _ in nil }
+        arranger.land(.project("/w/shop"), .after(.project("/w/orbit")))
+        XCTAssertEqual(names(), ["Work", "orbit", "shop", "atlas", "notes"])
+        try await stage.until("It is not asked") {
+            stage.computer.asked("order") == [["order", "/w/shop", "after", "/w/orbit"]]
+        }
+        order.tops = [.group(id: "work", name: "Work", colour: "blue", ["orbit", "shop", "atlas"]), .project("notes")]
+        stage.computer.answers["order"] = { _ in order.told }
+        stage.computer.release()
+        try await stage.until("The list is as it was") {
+            stage.host.entries.map(\.project) == ["orbit", "shop", "atlas", "notes"]
+        }
+        XCTAssertEqual(names(), ["Work", "orbit", "shop", "atlas", "notes"])
+        XCTAssertNil(marking.said)
+
+        let why = "This group is not in the list any more. Refresh Projects."
+        stage.computer.answers["groups"] = { _ in why }
+        arranger.land(.project("/w/notes"), .into(.group("work")))
+        XCTAssertEqual(names(), ["Work", "orbit", "shop", "atlas", "notes"])
+        XCTAssertEqual(
+            stage.fleet.moving.page(of: stage.host.id) { ListPage(stage.host.entries) }.group(
+                over: .project("/w/notes")), "work")
+        try await stage.until("It is not said") { marking.said?.words == ChatWords.local(why) }
+        XCTAssertNil(
+            stage.fleet.moving.page(of: stage.host.id) { ListPage(stage.host.entries) }.group(
+                over: .project("/w/notes")))
+        XCTAssertEqual(stage.computer.asked("groups"), [["groups", "put", "/w/notes", "work"]])
+        // Where it was, nothing is asked.
+        arranger.land(.project("/w/notes"), .home)
+        // With another project it makes a group, once that has a name.
+        arranger.land(.project("/w/notes"), .into(.project("/w/shop")))
+        XCTAssertEqual(stage.fleet.panel?.id, Panel.name(.newGroup(stage.host.id, ["/w/shop", "/w/notes"])).id)
+        XCTAssertEqual(stage.computer.asked("groups").count, 1)
+        stage.fleet.panel = nil
+    }
+
+    /// An agent goes among those of its folder as its tab does, by the place
+    /// this has among the others then.
+    func testAnAgentsTabIsMovedBesideAnothers() async throws {
+        let order = Order()
+        order.open["orbit"] = [2, 4, 5]
+        let stage = try await stage(order)
+        defer { stage.close() }
+        let marking = ListMarking()
+        let arranger = arranger(stage, marking)
+        func agents() -> [TerminalID] {
+            let page = stage.fleet.moving.page(of: stage.host.id) { ListPage(stage.host.entries) }
+            return page.rows.compactMap { row in
+                guard case .agent(let n) = row.kind, page.entries[row.entry].project == "orbit" else { return nil }
+                return page.entries[row.entry].agents[n].id
+            }
+        }
+        XCTAssertEqual(agents(), [2, 4, 5])
+        arranger.land(.agent(2), .after(.agent(4)))
+        XCTAssertEqual(agents(), [4, 2, 5])
+        // The tabs are 1, 3, 4, 5 without it.
+        try await stage.until("It is not asked") { stage.computer.moved == [[2, 4]] }
+        stage.host.layout.rows = [1, 3, 4, 2, 5].map { .terminal($0) }
+        stage.host.projects.arrange(on: stage.host)
+        XCTAssertEqual(agents(), [4, 2, 5])
+        // A step up, which the first of the folder has none of.
+        arranger.move(.agent(5), up: true)
+        arranger.move(.agent(4), up: true)
+        try await stage.until("It is not asked") { stage.computer.moved == [[2, 4], [5, 4]] }
+        XCTAssertNil(marking.said)
+
+        stage.computer.movesNone = "no terminal 5"
+        stage.host.layout.rows = [1, 3, 4, 5, 2].map { .terminal($0) }
+        stage.host.projects.arrange(on: stage.host)
+        arranger.land(.agent(5), .before(.agent(4)))
+        XCTAssertEqual(agents(), [5, 4, 2])
+        try await stage.until("It is not said") { marking.said?.words == ChatWords.local("no terminal 5") }
+        XCTAssertEqual(agents(), [4, 5, 2])
+        // A computer that keeps no order of projects moves its tabs all the same.
+        XCTAssertNil(arranger.refusal(of: .agent(4)))
+        order.older = true
+        stage.host.projects.refresh(on: stage.host)
+        try await stage.until("The list is not read") { stage.host.projects.catalog?.arranges == false }
+        XCTAssertNil(arranger.refusal(of: .agent(4)))
+        XCTAssertEqual(arranger.refusal(of: .project("/w/shop")), .older)
+        stage.host.disconnect()
+        XCTAssertEqual(arranger.refusal(of: .agent(4)), .away)
+        XCTAssertEqual(arranger.refusal(of: .project("/w/shop")), .away)
     }
 
     /// An answer that is lost leaves open whether it was done: it is not
@@ -186,7 +295,7 @@ import XCTest
         XCTAssertFalse(arranger.ready)
         XCTAssertTrue(arranger.groups.isEmpty)
         marking.said = nil
-        arranger.older()
+        arranger.say(.older)
         XCTAssertEqual(marking.said?.words, ArrangeIssue.older.words("Office"))
         XCTAssertTrue(marking.said?.words.contains("Office") == true)
         marking.said = nil
@@ -262,7 +371,7 @@ import XCTest
         let stage = try await stage(order)
         defer { stage.close() }
         let (fleet, host) = (stage.fleet, stage.host)
-        let asked = NameAsked.newGroup(host.id, "/w/shop")
+        let asked = NameAsked.newGroup(host.id, ["/w/shop"])
         let taken = ChatWords.local(ArrangeIssue.taken)
         let create = String(localized: "Create")
         func alert() throws -> UIAlertController { try XCTUnwrap(stage.over as? UIAlertController) }

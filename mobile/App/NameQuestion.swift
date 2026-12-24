@@ -11,8 +11,9 @@ enum NameAsked: Hashable {
     case project(UUID, String)
     /// A group of the list, by its id.
     case group(UUID, String)
-    /// A new group for a project, by the project's folder.
-    case newGroup(UUID, String)
+    /// A new group for projects, by their folders: it stands where the first
+    /// of them does.
+    case newGroup(UUID, [String])
     /// A session of an SSH computer, to go to or to make, and where.
     case session(UUID, Multiplexer)
 
@@ -157,8 +158,9 @@ extension Fleet {
         switch asked {
         case .tab(let tab): return host.terminals[tab.id] != nil
         case .workspace(_, let id): return host.projects.catalog == nil || host.projects.row(of: id) != nil
-        case .project(_, let root), .newGroup(_, let root):
-            return host.projects.catalog == nil || host.projects.group(of: root) != nil
+        case .project(_, let root): return host.projects.catalog == nil || host.projects.group(of: root) != nil
+        case .newGroup(_, let roots):
+            return host.projects.catalog == nil || roots.allSatisfy { host.projects.group(of: $0) != nil }
         case .group(_, let id): return host.projects.catalog?.groups.contains { $0.id == id } != false
         case .session: return true
         }
@@ -235,8 +237,8 @@ extension Fleet {
                     _ = try await host.projectAnswer(["settings", root, "name", name]).get()
                 case .group(_, let id):
                     try await host.projects.arrange(on: host) { ["groups", "rename", id, name] }
-                case .newGroup(_, let root):
-                    try await host.projects.arrange(on: host) { ["groups", "new", name, root] }
+                case .newGroup(_, let roots):
+                    try await host.projects.arrange(on: host) { ["groups", "new", name] + roots }
                 }
                 forms[asked.field] = nil
             } catch let issue as ArrangeIssue {

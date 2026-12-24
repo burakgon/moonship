@@ -4859,17 +4859,102 @@ final class Flows: XCTestCase {
         XCTFail("\(headings) stand at \(tops())\n" + app.debugDescription)
     }
 
-    /// The list in a person's own order and groups, all of it by the menus
-    /// of its rows (MS_TEST_SCENE=list).
+    /// Holds a row of the list until it lifts, brings its middle over another
+    /// one, so far down that as it stands now (0 is its top, 1 its foot), and
+    /// lets go of it there after so many seconds.
+    private func carry(_ row: String, over other: String, at part: CGFloat, rest: TimeInterval = 0.3) {
+        let place = button(other).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: part))
+        button(row).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 0.8, thenDragTo: place, withVelocity: 260, thenHoldForDuration: rest)
+    }
+
+    /// Rows of the list are held and moved (MS_TEST_SCENE=list): an agent
+    /// among those of its folder, a piece of work among those of its project,
+    /// and a project between others, or onto one of them, which makes a group
+    /// of the two.
+    func testRowsOfTheListAreMovedWithTheFinger() throws {
+        _ = try startScene()
+        let notes = "workspace-row-notes", atlas = "workspace-row-atlas", orbit = "workspace-row-orbit"
+        func agent(_ words: String) -> String {
+            agentRows.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch.identifier
+        }
+        let fix = agent("Fix the list"), asks = agent("Release 0.24"), review = agent("Review of render.rs")
+        let why = agent("Why do frames drop")
+        stands(orbit, fix, asks, review, why)
+        // Held and let go of where it is, it has its menu, with no steps in it.
+        button(review).press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Rename Tab…"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Move Up"].exists || app.buttons["Move Down"].exists, app.debugDescription)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).tap()
+        XCTAssertTrue(app.buttons["Rename Tab…"].waitForNonExistence(timeout: 5), app.debugDescription)
+
+        carry(review, over: asks, at: 0.2)
+        stands(orbit, fix, review, asks, why)
+        carry(fix, over: why, at: 0.8)
+        stands(orbit, review, asks, why, fix)
+        // Out of its folder it may not go: it is back where it was.
+        carry(review, over: orbit, at: 0.3)
+        carry(asks, over: orbit, at: -1.5)
+        stands(orbit, review, asks, why, fix)
+        capture("Agents moved", fold: false)
+        if app.windows.firstMatch.frame.height > 800 {
+            let skip = "workspace-row-Skip idle frames", flaky = "workspace-row-Flaky test"
+            stands(orbit, skip, flaky, atlas)
+            carry(flaky, over: skip, at: 0.3)
+            stands(orbit, flaky, skip, atlas)
+        }
+
+        // Folded, the three projects are in sight on every screen.
+        button("fold-orbit").tap()
+        stands(orbit, atlas, notes)
+        carry(notes, over: orbit, at: 0.1)
+        stands(notes, orbit, atlas)
+        // Held over the middle of another, the two become a group, once that
+        // has its name.
+        carry(notes, over: orbit, at: 0.5, rest: 1.2)
+        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
+        capture("A group of two", fold: false)
+        app.buttons["Cancel"].firstMatch.tap()
+        stands(notes, orbit, atlas)
+        carry(notes, over: orbit, at: 0.5, rest: 1.2)
+        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
+        app.textFields.firstMatch.typeText("Side work")
+        button("group-create").tap()
+        stands("group-Side work", orbit, notes, atlas)
+        // Over the heading of a group it goes in there, and out of it again.
+        carry(atlas, over: "group-Side work", at: 0.5, rest: 1.2)
+        stands("group-Side work", orbit, notes, atlas)
+        carry(atlas, over: "group-Side work", at: 0.05)
+        stands(atlas, "group-Side work", orbit, notes)
+        carry("group-Side work", over: atlas, at: 0.2)
+        stands("group-Side work", orbit, notes, atlas)
+        capture("Projects moved", fold: false)
+        arrange("group-Side work", "Take Group Apart")
+        XCTAssertTrue(app.buttons["group-Side work"].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+        stands(orbit, notes, atlas)
+
+        // Beside the work a keyboard moves the row that is lit.
+        button("fold-orbit").tap()
+        button(asks).tap()
+        guard listStandsHere() else { return }
+        connectSimulatedKeyboard()
+        app.typeKey(.upArrow, modifierFlags: [.command, .option, .control])
+        stands(orbit, asks, review, why, fix)
+        app.typeKey(.downArrow, modifierFlags: [.command, .option, .control])
+        stands(orbit, review, asks, why, fix)
+    }
+
+    /// The list in a person's own order and groups, by the menus of its rows
+    /// and by the finger (MS_TEST_SCENE=list).
     func testTheListIsArrangedFromItsMenus() throws {
         _ = try startScene()
         let notes = "workspace-row-notes", atlas = "workspace-row-atlas", orbit = "workspace-row-orbit"
         // Folded, the three projects are in sight on every screen.
         button("fold-orbit").tap()
         stands(orbit, atlas, notes)
-        arrange(notes, "Move Up")
+        carry(notes, over: atlas, at: 0.1)
         stands(orbit, notes, atlas)
-        arrange(notes, "Move Up")
+        carry(notes, over: orbit, at: 0.1)
         stands(notes, orbit, atlas)
 
         // A group of one, by the name that is asked for.
@@ -4883,9 +4968,9 @@ final class Flows: XCTestCase {
         arrange(notes, "Move to Group", "Side work")
         stands(orbit, "group-Side work", atlas, notes)
         // In it, it moves among its own; the group among what stands by itself.
-        arrange(notes, "Move Up")
+        carry(notes, over: atlas, at: 0.1)
         stands(orbit, "group-Side work", notes, atlas)
-        arrange("group-Side work", "Move Up")
+        carry("group-Side work", over: orbit, at: 0.4)
         stands("group-Side work", notes, atlas, orbit)
         capture("Arranged", fold: false)
 

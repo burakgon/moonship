@@ -1,76 +1,6 @@
 import MoonshipBridge
 import SwiftUI
 
-/// What a person moves in the list, by what its computer knows it by.
-enum ListThing: Equatable {
-    /// By its folder.
-    case project(String)
-    /// By their ids.
-    case group(String), workspace(String)
-
-    var word: String {
-        switch self {
-        case .project(let word), .group(let word), .workspace(let word): word
-        }
-    }
-}
-
-extension ListPage {
-    /// What a thing would be moved past, one step up and one step down: a
-    /// project of a group among that group's, any other and a group among
-    /// what stands by itself, and a workspace among those of its project. Of
-    /// what the page shows: while it shows less than all there is, nothing
-    /// moves, as what lies between is not seen.
-    func steps(of thing: ListThing) -> (up: String?, down: String?) {
-        let mates = mates(of: thing)
-        guard let at = mates.firstIndex(of: thing.word) else { return (nil, nil) }
-        return (at > 0 ? mates[at - 1] : nil, at + 1 < mates.count ? mates[at + 1] : nil)
-    }
-
-    /// What stands in one row with a thing, from the top down and with the
-    /// thing itself.
-    private func mates(of thing: ListThing) -> [String] {
-        guard whole else { return [] }
-        func headings(_ stands: (ListEntry) -> Bool, groups: Bool = false) -> [String] {
-            rows.compactMap { row in
-                let entry = entries[row.entry]
-                switch row.kind {
-                case .group where groups: return entry.group?.id
-                case .project where !entry.archived && stands(entry):
-                    // One that is only on its way has no place yet, and the
-                    // Terminals of no project never have one.
-                    return project(row.entry).contains { $0.start == nil && $0.row.workspace != nil } ? entry.root : nil
-                default: return nil
-                }
-            }
-        }
-        let alone = { (entry: ListEntry) in entry.top == nil && entry.group == nil }
-        switch thing {
-        case .group: return headings(alone, groups: true)
-        case .project(let root):
-            guard let of = entries.first(where: { $0.root == root }), !of.archived else { return [] }
-            switch (of.top, of.group) {
-            // By the order of the pinned Terminals it stands where it is.
-            case (.terminal?, _): return []
-            case (.pinned?, let group): return headings { $0.top == .pinned && $0.group?.id == group?.id }
-            case (nil, nil): return headings(alone, groups: true)
-            case (nil, let group?): return folded.contains(group.id) ? [] : headings { $0.under?.id == group.id }
-            }
-        case .workspace(let id):
-            guard let of = entries.first(where: { $0.row.workspace?.id.word == id }), !of.archived,
-                of.under.map({ folded.contains($0.id) }) != true
-            else { return [] }
-            return rows.compactMap { row in
-                let entry = entries[row.entry]
-                guard row.kind == .task, row.away == nil, entry.root == of.root, !entry.pinned, entry.start == nil else {
-                    return nil
-                }
-                return entry.row.workspace?.id.word
-            }
-        }
-    }
-}
-
 /// Why the list of a computer was not changed as a person asked.
 enum ArrangeIssue: Error, Equatable {
     /// Its Moonship keeps no order of a person's yet.
@@ -110,11 +40,8 @@ extension Projects {
     /// in those of the computer's own command, asked for once the one before
     /// it is in the list; none where there is nothing to change by then.
     func arrange(on host: Computer, _ words: @escaping @MainActor () -> [String]?) async throws(ArrangeIssue) {
-        let bridge = host.bridge
-        let before = arranging
-        let change = Task { [weak self] () -> ArrangeIssue? in
-            _ = await before?.value
-            guard let self, let bridge, host.bridge === bridge, host.canInteract, let catalog else { return .away }
+        try await inTurn(on: host) { [weak self] in
+            guard let self, let catalog else { return .away }
             guard catalog.arranges else { return .older }
             guard let words = words() else { return nil }
             do {
@@ -133,30 +60,97 @@ extension Projects {
                 return .unanswered
             }
         }
+    }
+
+    /// Moves the tab of an agent beside that of another one, in turn with the
+    /// changes above. Which tab it is then goes by those there are by then.
+    func move(_ id: TerminalID, _ landing: ListLanding, on host: Computer) async throws(ArrangeIssue) {
+        try await inTurn(on: host) {
+            guard let place = host.layout.place(of: id, landing) else { return nil }
+            let before = host.layout.rows
+            do {
+                _ = try await host.request(.move(id, place))
+            } catch BridgeFailure.remote(let why) {
+                return .refused(why)
+            } catch {
+                return .unanswered
+            }
+            // The answer and the tabs come each their own way.
+            for _ in 0..<40 where host.layout.rows == before { try? await Task.sleep(for: .milliseconds(50)) }
+            return nil
+        }
+    }
+
+    /// Asks for a change once the one before it is done, on the connection
+    /// there was as it was asked for.
+    private func inTurn(on host: Computer, _ ask: @escaping @MainActor () async -> ArrangeIssue?)
+        async throws(ArrangeIssue)
+    {
+        let bridge = host.bridge
+        let before = arranging
+        let change = Task { () -> ArrangeIssue? in
+            _ = await before?.value
+            guard let bridge, host.bridge === bridge, host.canInteract else { return .away }
+            return await ask()
+        }
         arranging = change
         if let issue = await change.value { throw issue }
     }
 }
 
-/// What arranges the list of a computer, from the menus of its rows. Where
-/// it was not done, the list's foot says why.
+/// What arranges the list of a computer: from its rows, moved with the finger
+/// or from their menus. Where it was not done, the list's foot says why.
 @MainActor
 struct ListArranger {
     let host: Computer
     let fleet: Fleet
     let marking: ListMarking
-    /// The page as it is when that is asked.
+    /// The page as the list shows it when that is asked.
     let page: () -> ListPage?
 
     /// Its Moonship keeps the order a person gives the list.
     var ready: Bool { host.projects.catalog?.arranges == true }
     var groups: [ProjectGroup] { host.projects.catalog?.groups ?? [] }
 
+    /// Why a thing would not be moved now.
+    func refusal(of thing: ListThing) -> ArrangeIssue? {
+        guard host.canInteract else { return .away }
+        if case .agent = thing { return nil }
+        return ready ? nil : .older
+    }
+
     /// Moves a thing past what stands above or below it by then.
     func move(_ thing: ListThing, up: Bool) {
-        change {
+        let step = {
             let steps = page()?.steps(of: thing)
-            return (up ? steps?.up : steps?.down).map { ["order", thing.word, up ? "before" : "after", $0] }
+            return up ? steps?.up.map(ListLanding.before) : steps?.down.map(ListLanding.after)
+        }
+        if case .agent = thing {
+            if let landing = step() { land(thing, landing) }
+        } else {
+            change { step()?.words(for: thing) }
+        }
+    }
+
+    /// Puts a thing where it was let go of. The list shows it there at once,
+    /// and goes back where its computer does not do it. A new group of two
+    /// projects is made once it has a name.
+    func land(_ thing: ListThing, _ landing: ListLanding) {
+        switch landing {
+        case .home: break
+        case .into(.project(let other)): fleet.panel = .name(.newGroup(host.id, [other, thing.word]))
+        default:
+            let landed = fleet.moving.land(thing, landing, on: host.id)
+            Task {
+                do throws(ArrangeIssue) {
+                    if case .agent(let id) = thing {
+                        try await host.projects.move(id, landing, on: host)
+                    } else {
+                        try await host.projects.arrange(on: host) { landing.words(for: thing) }
+                    }
+                } catch { say(error) }
+                fleet.moving.settle(landed)
+            }
         }
     }
 
@@ -198,35 +192,33 @@ struct ListArranger {
         }
     }
 
-    /// Says that its Moonship is too old for this.
-    func older() { say(.older) }
-
     private func change(_ words: @escaping @MainActor () -> [String]?) {
         Task {
             do throws(ArrangeIssue) { try await host.projects.arrange(on: host, words) } catch { say(error) }
         }
     }
 
-    private func say(_ issue: ArrangeIssue) {
+    /// Says at the list's foot why something of it was not done.
+    func say(_ issue: ArrangeIssue) {
         withAnimation { marking.said = .init(words: issue.words(fleet.computerName(host)), undo: nil) }
     }
 }
 
-/// "Move Up" and "Move Down" in a row's menu, where there is something to
-/// move past.
+/// "Move Up" and "Move Down" among VoiceOver's actions of a row, where there is
+/// something to move past: a finger takes the row itself.
 struct StepItems: View {
     let thing: ListThing
     let page: ListPage
     let arranger: ListArranger
 
     var body: some View {
-        if arranger.ready {
+        if arranger.refusal(of: thing) == nil {
             let steps = page.steps(of: thing)
             if steps.up != nil {
-                Button("Move Up", systemImage: "arrow.up") { arranger.move(thing, up: true) }
+                Button("Move Up") { arranger.move(thing, up: true) }
             }
             if steps.down != nil {
-                Button("Move Down", systemImage: "arrow.down") { arranger.move(thing, up: false) }
+                Button("Move Down") { arranger.move(thing, up: false) }
             }
         }
     }
@@ -242,7 +234,7 @@ struct GroupChoice: View {
 
     var body: some View {
         if !arranger.ready {
-            Button("Move to Group", systemImage: Self.symbol) { arranger.older() }
+            Button("Move to Group", systemImage: Self.symbol) { arranger.say(.older) }
         } else if flat {
             ForEach(arranger.groups.filter { $0.id != entry.group?.id }) { group in
                 Button("Move to Group \(group.name)") { arranger.put(entry.root, in: group.id) }
@@ -281,7 +273,7 @@ struct GroupChoice: View {
     /// top of the list without one, and nothing would tell of the group.
     private var new: some View {
         Button {
-            arranger.fleet.panel = .name(.newGroup(arranger.host.id, entry.root))
+            arranger.fleet.panel = .name(.newGroup(arranger.host.id, [entry.root]))
         } label: {
             Label("New Group…", systemImage: "plus")
             if entry.top != nil { Text("What is pinned stands above every group: unpin it first") }
@@ -290,8 +282,8 @@ struct GroupChoice: View {
     }
 }
 
-/// The menu of a group's heading: folding it, where it stands, what it is
-/// called and its colour, and taking it apart.
+/// The menu of a group's heading: folding it, what it is called and its
+/// colour, and taking it apart.
 struct GroupItems: View {
     let group: ProjectGroup
     let page: ListPage
@@ -308,7 +300,7 @@ struct GroupItems: View {
                 systemImage: folded ? "chevron.right" : "chevron.down", action: fold)
         }
         if arranger.host.online {
-            Section { StepItems(thing: .group(group.id), page: page, arranger: arranger) }
+            if flat { StepItems(thing: .group(group.id), page: page, arranger: arranger) }
             Section {
                 Button("Rename Group…", systemImage: "pencil") {
                     arranger.fleet.panel = .name(.group(arranger.host.id, group.id))

@@ -59,13 +59,19 @@ Bir projenin adına dokununca sayfası açılır; orada yeni iş başlatır ya d
 kaldığınız yerden sürdürürsünüz. Dokunmak hiçbir şey başlatmaz. Sağındaki ok
 projeyi katlar. Katlanmış bir projenin işareti sizi bekleyen ajana götürür.
 
-Liste sizin sıranızla durur. Bir projeye, çalışma alanına ya da gruba uzun
-basınca **Yukarı Taşı** ve **Aşağı Taşı** çıkar. **Gruba Taşı** projeyi bir
-gruba koyar ya da grubundan çıkarır; oradaki **Yeni Grup…** ona yeni bir grup
-açar. Grubun başlığına dokununca grup yalnızca bu telefonda katlanır, altında
-sizi bekleyen satırlar kalır. Başlığa uzun basınca grubu yeniden
-adlandırabilir, ona renk verebilir ya da **Grubu Dağıt** ile dağıtabilirsiniz;
-projeleri yerinde kalır, **Geri Al** grubu geri getirir. **En Üste Sabitle**
+Liste sizin sıranızla durur. Bir projeyi, çalışma alanını, ajanı ya da grubu
+basılı tutup sürükleyin: satır parmağınızla gelir, ötekiler ona yer açar ve
+bıraktığınız yerde kalır. Ajan kendi klasöründekilerin, çalışma alanı kendi
+projesindekilerin arasında yer değiştirir. Proje, bıraktığınız yere göre bir
+gruba girer ya da grubundan çıkar. Onu başka bir projenin ortasında kısa bir
+süre tutarsanız ikisi bir grup olur ve grubun adı sorulur. Projenin
+menüsündeki **Gruba Taşı** da bunu yapar; **Yeni Grup…** oradadır. Arama ya da
+filtre bazı satırları gizlerken hiçbir şey taşınmaz.
+
+Grubun başlığına dokununca grup yalnızca bu telefonda katlanır, altında sizi
+bekleyen satırlar kalır. Başlığa uzun basınca grubu yeniden adlandırabilir,
+ona renk verebilir ya da **Grubu Dağıt** ile dağıtabilirsiniz; projeleri
+yerinde kalır, **Geri Al** grubu geri getirir. **En Üste Sabitle**
 projeyi bütün grupların üstüne
 koyar. **Arşivle** onu listeden çıkarır, listenin sonundaki **Arşivlenenler**
 satırına koyar; **Geri Yükle** oradan geri getirir. Bunların hepsini bilgisayar

@@ -54,13 +54,19 @@ Tap a project's name for its page, to start or go on there; nothing starts
 by the tap. The arrow at its right folds the project. The sign of a folded
 one goes to the agent that waits for you.
 
-The list stands in your order. Hold a project, a workspace or a group for
-**Move Up** and **Move Down**. **Move to Group** puts a project into a group
-or takes it out, and **New Group…** there makes one for it. A tap on a
-group's heading folds it, on this phone alone: under it stay the rows that
-need you. Hold the heading to rename the group, give it a colour or take it
-apart, which leaves its projects where they are; **Undo** makes it again.
-**Pin to Top** puts a
+The list stands in your order. Hold a project, a workspace, an agent or a
+group and go on with the finger: the row comes along, the others make room,
+and it stands where you let go. An agent stays among those of its folder, and
+a workspace in its project. A project goes into a group, or out of one, by
+where you let go of it. Held for a moment over the middle of another project,
+the two become a group, and you give it a name. **Move to Group** in a
+project's menu does the same, with **New Group…** for a new one. Nothing is
+moved while a search or a filter leaves rows out.
+
+A tap on a group's heading folds it, on this phone alone: under it stay the
+rows that need you. Hold the heading to rename the group, give it a colour or
+take it apart, which leaves its projects where they are; **Undo** makes it
+again. **Pin to Top** puts a
 project above every group, and **Archive** takes it out of the list into
 **Archived** at its end, with **Restore**. The computer keeps all of this for
 every window and phone; on an earlier Moonship it cannot, and the phone says

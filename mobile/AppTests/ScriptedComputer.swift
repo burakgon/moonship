@@ -47,6 +47,10 @@ import Testing
     private(set) var openedIn = [String?]()
     /// It says nothing as a Terminal is to be closed.
     var keepsStill = false
+    /// The tabs it was asked to move, each by its Terminal and the place it is
+    /// to have, and why it moves none: nil, it does.
+    private(set) var moved = [[UInt32]]()
+    var movesNone: String?
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -108,6 +112,10 @@ import Testing
         pipe.closes = { [weak self] terminals in
             self?.closed.append(terminals)
             return self?.keepsStill == false
+        }
+        pipe.moves = { [weak self] id, place in
+            self?.moved.append([id, place])
+            return self?.movesNone
         }
         pipe.opens = { [weak self] words, workspace in
             guard let self else { return 0 }
@@ -236,6 +244,8 @@ import Testing
         var unmerged: (@MainActor () -> [String]?)?
         var runs: (@MainActor (TerminalID) -> String?)?
         var opens: (@MainActor ([String], String?) -> TerminalID)?
+        /// Why it is not done.
+        var moves: (@MainActor (TerminalID, UInt32) -> String?)?
         /// Whether it is answered.
         var closes: (@MainActor ([TerminalID]) -> Bool)?
         private var bytes = Data()
@@ -301,6 +311,11 @@ import Testing
                 }
                 let words = words(after: rest.dropFirst(4), Int(number(rest)))
                 return send(id, Data([1]) + little(Int(MainActor.assumeIsolated { opens?(words, workspace) ?? 0 })))
+            }
+            // 15 moves the tab of a Terminal to a place among the others.
+            if all.count == 13, all[4] == 15 {
+                let why = MainActor.assumeIsolated { moves?(number(all.dropFirst(5)), number(all.dropFirst(9))) }
+                return why.map { reply(id, $0) } ?? done(id)
             }
             // 22 asks what runs in a Terminal.
             if all.count == 9, all[4] == 22 {
