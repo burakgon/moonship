@@ -598,7 +598,7 @@ impl Core {
             command
         };
         let token = (sys::uid() != 0).then(resume::token).flatten();
-        let mut env = self.environment(id, &sleeper.folder, &env, token.as_deref(), profile.as_ref());
+        let mut env = self.environment(id, &sleeper.folder, self.layout.workspaces.get(&id).map(String::as_str), &env, token.as_deref(), profile.as_ref());
         if let Some(first) = self.layout.workspaces.get(&id).and_then(|workspace| self.projects.ports(workspace)) {
             crate::projects::ports::tell(&mut env, first);
         }

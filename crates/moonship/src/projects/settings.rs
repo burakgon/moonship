@@ -713,12 +713,9 @@ pub fn value(store: &Store, root: &str, name: &str) -> Result<String, String> {
 /// The project a folder is in: its work's, its main checkout, or the
 /// nearest folder above it that has settings, for a project without Git.
 pub fn root_of(folder: &str, store: &Store) -> Option<String> {
-    if let Some(root) = super::repositories::now().work_root(folder) {
-        return Some(root);
-    }
     let path = Path::new(folder);
-    let checkout = super::checkout::folder(path);
-    if let Some(root) = checkout.to_str().and_then(super::checkout::describe).map(|(root, _)| root) {
+    let checkout = super::checkout::folder(path).to_str();
+    if let Some(root) = super::repositories::root_of(folder).or_else(|| checkout.and_then(super::repositories::root_of)) {
         return Some(root);
     }
     path.ancestors().filter_map(Path::to_str).find(|at| store.projects.contains_key(*at)).map(str::to_owned)

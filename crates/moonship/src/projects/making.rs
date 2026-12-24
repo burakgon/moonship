@@ -392,68 +392,96 @@ fn in_the_way(to: &Path, linked: &[String]) -> Option<String> {
 }
 
 /// The project's folder moved to `to`: its workspaces are joined to it
-/// again, it is in the list there, and its settings go with it. Where
-/// `to` may hold another repository, nothing is done without `anyway`,
-/// and the answer says how it differs.
+/// again, and those that have a worktree of a repository inside it; it is
+/// in the list there, and its settings go with it. Where `to` may hold
+/// another repository, nothing is done without `anyway`, and the answer
+/// says how it differs. A project without Git is known by the repositories
+/// it has in its folder.
 pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to: &str, anyway: bool) -> Result<String, String> {
     let none = "That folder holds no Git repository of its own.";
     // As the list has it: its real path.
     let real = Path::new(to).canonicalize().map_err(|_| none)?;
     let to = real.to_str().ok_or(none)?;
     let to_path = real.as_path();
-    if !to.starts_with('/') || !to_path.join(".git").is_dir() {
-        return Err(none.into());
+    let store = super::settings::read()?;
+    let known = super::settings::identity_of(&store, root);
+    let has = |way: &Path| to_path.join(way).join(".git").exists();
+    let inside = if known.first.is_empty() { super::repositories::inside(root) } else { Vec::new() };
+    let whole = to_path.join(".git").is_dir();
+    if !to.starts_with('/') || !whole && !inside.iter().any(|way| has(way)) {
+        return Err(if inside.is_empty() { none } else { "That folder holds none of the project’s repositories." }.into());
     }
     if Path::new(root).is_dir() {
         return Err("The project’s folder is still where it was.".into());
     }
-    let store = super::settings::read()?;
     if store.projects.contains_key(to) {
         return Err(super::settings::TAKEN.into());
     }
-    let known = super::settings::identity_of(&store, root);
     if !known.first.is_empty() && !git(to_path, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(5)).is_some_and(|roots| roots.lines().any(|line| line.trim() == known.first)) {
         return Err("That folder holds another repository: its first commit is not this project’s.".into());
     }
-    // Git joins the workspaces to the folder where it is now.
+    // Git joins the workspaces to the folder where it is now, each worktree
+    // in the repository it is of.
     let listing = super::exchange(core, false, &["list"])?;
-    let mut linked = Vec::new();
+    let mut linked: std::collections::BTreeMap<PathBuf, Vec<String>> = std::collections::BTreeMap::new();
     let mut ids = Vec::new();
     let mut open = 0;
     if let Some(value) = crate::json::parse(&listing)
         && let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces")
     {
         for item in items {
-            let text = |key: &str| item.get(key).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
-            let folder = text("folder");
-            if folder == to || text("root") == to {
+            let text = |of: &crate::json::Value, key: &str| of.get(key).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
+            let folder = text(item, "folder");
+            if folder == to || text(item, "root") == to {
                 return Err("That folder is a project in Moonship already. Remove it from Moonship first, if it is the same.".into());
             }
             if folder == root {
-                ids.push(text("id"));
+                ids.push(text(item, "id"));
                 if let Some(crate::json::Value { kind: crate::json::Kind::Array(terminals), .. }) = item.get("terminals") {
                     open += terminals.len();
                 }
-            } else if Path::new(&folder).join(".git").is_file() && fs::read_to_string(Path::new(&folder).join(".git")).is_ok_and(|link| link.contains(&format!("{root}/.git/worktrees/"))) {
-                linked.push(folder);
+                continue;
+            }
+            let worktrees = match item.get("repositories") {
+                Some(crate::json::Value { kind: crate::json::Kind::Array(several), .. }) => several.iter().map(|one| (text(one, "source"), text(one, "folder"))).collect(),
+                _ => vec![(root.to_owned(), folder)],
+            };
+            for (source, folder) in worktrees {
+                let Ok(way) = Path::new(&source).strip_prefix(root) else { continue };
+                let link = Path::new(&folder).join(".git");
+                if link.is_file() && fs::read_to_string(&link).is_ok_and(|link| link.contains(&format!("{source}/.git/worktrees/"))) {
+                    let of = linked.entry(to_path.join(way)).or_default();
+                    if !of.contains(&folder) {
+                        of.push(folder);
+                    }
+                }
             }
         }
     }
-    if !anyway && let Some(differs) = difference(&known, to_path) {
+    let differs = if whole {
+        difference(&known, to_path)
+    } else {
+        let gone: Vec<&str> = inside.iter().filter(|way| !has(way)).filter_map(|way| way.to_str()).collect();
+        (!gone.is_empty()).then(|| format!("Not in that folder: {}.", gone.join(", ")))
+    };
+    if !anyway && let Some(differs) = differs {
         return Ok(format!(r#"{{"version":1,"differs":{}}}"#, quoted(&differs)));
     }
     // Never joined where that repository keeps a workspace of the same
     // name for another folder: its commits would go there.
-    if let Some(folder) = in_the_way(to_path, &linked) {
+    if let Some(folder) = linked.iter().find_map(|(of, folders)| in_the_way(of, folders)) {
         return Err(format!("The workspace at {} stands in the way: that folder’s Git keeps a workspace of the same name for another folder, so it is not the repository the project moved to.", tilde(Path::new(&folder))));
     }
     // Its Terminals run in the folder it moved to: they keep the row it has.
     if open > 0 {
         return Err(if open == 1 { "Close the project’s Terminal first: 1 is open.".to_owned() } else { format!("Close the project’s Terminals first: {open} are open.") });
     }
-    let mut repair = vec!["worktree", "repair", "--"];
-    repair.extend(linked.iter().map(String::as_str));
-    let repaired = linked.is_empty() || git_said(to_path, &repair, Duration::from_secs(30)).ok;
+    let mut repaired = true;
+    for (of, folders) in &linked {
+        let mut repair = vec!["worktree", "repair", "--"];
+        repair.extend(folders.iter().map(String::as_str));
+        repaired &= git_said(of, &repair, Duration::from_secs(30)).ok;
+    }
     let added = super::exchange(core, false, &["add", to])?;
     let workspace = workspace_of(&added, to).unwrap_or_default();
     // What is kept of it moves while its rows are still there: no list is
@@ -470,5 +498,5 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     if let Err(why) = kept {
         note = [note, format!("Its settings stayed behind: {why}")].join(" ").trim().to_owned();
     }
-    Ok(format!(r#"{{"version":1,"root":{},"workspace":{},"joined":{},"note":{}}}"#, quoted(to), quoted(&workspace), linked.len(), quoted(&note)))
+    Ok(format!(r#"{{"version":1,"root":{},"workspace":{},"joined":{},"note":{}}}"#, quoted(to), quoted(&workspace), linked.values().map(Vec::len).sum::<usize>(), quoted(&note)))
 }

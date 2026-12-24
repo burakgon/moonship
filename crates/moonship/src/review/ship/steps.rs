@@ -267,7 +267,7 @@ pub(crate) fn stash_drop_at(root: &str, hash: &str, at: &str) -> Result<String> 
 }
 
 /// Makes `folder` a repository on `main`, with a first commit of what is in
-/// it: what it ignores, and `.env` files, left out.
+/// it: what it ignores, `.env` files and other repositories left out.
 pub(crate) fn init(folder: &str) -> Result<String> {
     let at = Path::new(folder);
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -284,8 +284,14 @@ pub(crate) fn init(folder: &str) -> Result<String> {
     let mut make = crate::review::ship::programs::git(at)?;
     make.args(["init", "--quiet", "--initial-branch=main"]);
     update(&mut make, None, 30, FAILED)?;
+    // A repository somewhere below stays one of its own: taken in, it would
+    // be a name in this one's history that opens nothing.
+    let mut look = command(folder)?;
+    look.args(["ls-files", "--others", "--exclude-standard", "-z"]);
+    let names = super::super::capture(&mut look, None, Duration::from_secs(60), 64 << 20, false, FAILED).unwrap_or_default();
+    let inner: Vec<&str> = names.split(|byte| *byte == 0).filter_map(|path| std::str::from_utf8(path).ok()?.strip_suffix('/')).collect();
     let mut add = command(folder)?;
-    add.args(["-c", "core.hooksPath=/dev/null", "add", "-A"]);
+    add.args(["-c", "core.hooksPath=/dev/null", "add", "-A", "--", "."]).args(inner.iter().map(|path| format!(":(exclude,literal){path}")));
     update(&mut add, None, 300, FAILED)?;
     // What looks like a key stays out of the first commit; where it cannot
     // be taken out, there is no first commit.
@@ -306,11 +312,16 @@ pub(crate) fn init(folder: &str) -> Result<String> {
     if update(&mut commit, None, 120, FAILED).is_err() {
         return Ok("Made a Git repository here. Set your Git name and email, then commit what is in it.".into());
     }
-    Ok(if left.is_empty() {
-        "Made a Git repository here, with a first commit of its files.".into()
-    } else {
-        format!("Made a Git repository here, with a first commit of its files. {}", left_out(&left))
-    })
+    let mut said = "Made a Git repository here, with a first commit of its files.".to_owned();
+    if !left.is_empty() {
+        said = format!("{said} {}", left_out(&left));
+    }
+    match inner.as_slice() {
+        [] => {}
+        [one] => said = format!("{said} {one} is a Git repository of its own and was left out."),
+        all => said = format!("{said} {} Git repositories in it are of their own and were left out: {}{}.", all.len(), all[..all.len().min(4)].join(", "), if all.len() > 4 { " and more" } else { "" }),
+    }
+    Ok(said)
 }
 
 /// Makes `name` on GitHub, private or public, adds it as `origin` and

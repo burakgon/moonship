@@ -102,6 +102,17 @@ pub(super) fn describe(folder: &str) -> Option<(String, String)> {
     Some((main().unwrap_or_else(|| folder.into()), current(&dir)?))
 }
 
+/// The folder of the repository that `folder` is a submodule of, where it
+/// is one: Git keeps a submodule's Git folder within that one's.
+pub(super) fn submodule_of(folder: &str) -> Option<String> {
+    let (_, private) = git_dir(Path::new(folder))?;
+    let private = private?;
+    let git = private.ancestors().find(|path| path.ends_with(".git"))?;
+    let within: Vec<&str> = private.strip_prefix(git).ok()?.iter().filter_map(|part| part.to_str()).collect();
+    // Of a worktree of the outer one they stand in the worktree's own.
+    matches!(within.as_slice(), ["modules", _, ..] | ["worktrees", _, "modules", ..]).then(|| git.parent()?.to_str().map(str::to_owned))?
+}
+
 /// Watch HEAD itself. Even a prompt can touch index.lock without the
 /// branch changing.
 struct Head {

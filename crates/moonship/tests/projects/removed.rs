@@ -221,7 +221,7 @@ fn the_private_list_is_read_and_written_as_before() {
     let seen = host.ok(&["projects", "list"]);
     assert_eq!(asked.join().unwrap(), [request(&["with-temps", "list"]), request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
-    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"mcpServers":true,"lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,"projectOrder":true,"groups":[],"ports":true,"tempProjects":true,"temps":[]"#, ""));
+    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"mcpServers":true,"lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,"projectOrder":true,"groups":[],"ports":true,"projectRepositories":true,"tempProjects":true,"temps":[]"#, ""));
 }
 
 #[test]
@@ -235,8 +235,11 @@ fn a_core_of_before_gets_an_empty_link_and_no_command_that_left() {
     assert_eq!(sent, b"");
 
     let folder = repo.to_str().unwrap();
-    let answers = [folder, folder, folder, "ready", "7"].map(|text| Frame::new(18).s(text));
-    let asked = asked(&core, answers.into());
+    // It knows no `place`, and the folder it tells of is that place.
+    let known = |text: &str| Frame::new(18).s(text);
+    let place = || [Frame::new(4).s("Unknown Projects command."), known(folder)];
+    let answers = [place(), place(), place(), [known("ready"), known("7")]].into_iter().flatten().collect();
+    let asked = asked(&core, answers);
     let result = host.ok(&["projects", "create", &id, "Better search"]);
     assert_eq!(integer(&result, "version"), 1);
     assert_eq!(integer(&result, "terminal"), 7);
@@ -245,9 +248,9 @@ fn a_core_of_before_gets_an_empty_link_and_no_command_that_left() {
     let project = std::fs::read_dir(host.0.join("Moonship Workspaces")).unwrap().next().unwrap().unwrap();
     let made = project.path().join("better-search");
     let made = made.to_str().unwrap();
-    assert_eq!(asked[..3], [(); 3].map(|()| request(&["folder", &id])));
-    assert_eq!(asked[3], request(&["creation-slot", &id, made, "", "Better search"]));
-    assert_eq!(asked[4], request(&["open-created", &id, made, "", "", "", "Better search"]));
+    assert_eq!(asked[..6], [(); 3].map(|()| [request(&["place", &id]), request(&["folder", &id])]).concat());
+    assert_eq!(asked[6], request(&["creation-slot", &id, made, "", "Better search"]));
+    assert_eq!(asked[7], request(&["open-created", &id, made, "", "", "", "Better search"]));
 }
 
 /// A phone of before shows the Tasks it read before this computer was

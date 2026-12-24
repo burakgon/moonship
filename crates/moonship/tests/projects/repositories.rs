@@ -375,6 +375,12 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
     }
 }
 
+/// Whether the names in `folder` can be read; what stands in it can.
+fn listing(folder: &Path, readable: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(if readable { 0o755 } else { 0o311 })).unwrap();
+}
+
 #[test]
 fn an_earlier_version_sees_one_repository_and_its_removal_leaves_every_folder() {
     let mut all = shapes();
@@ -385,11 +391,17 @@ fn an_earlier_version_sees_one_repository_and_its_removal_leaves_every_folder() 
         let list = host.ok(&["projects", "list"]);
         let told = row(&list, &folder);
         assert!(told.contains(r#""deletable":true"#) && told.contains(r#""place":"#), "{told}");
-        // An earlier Moonship on this computer knows nothing of the file.
+        // An earlier Moonship on this computer knows nothing of the file,
+        // and looks for no repository in a folder: this one finds none in
+        // one whose names it cannot read.
         host.ok(&["shutdown"]);
         let kept = std::fs::read(file(host)).unwrap();
         let away = host.0.join("state/away");
         std::fs::rename(file(host), &away).unwrap();
+        let acme = host.0.join("acme");
+        if acme.exists() {
+            listing(&acme, false);
+        }
         let list = host.ok(&["projects", "list"]);
         let id = id_of(&list, &folder);
         let told = row(&list, &folder);
@@ -403,6 +415,9 @@ fn an_earlier_version_sees_one_repository_and_its_removal_leaves_every_folder() 
         assert!(folder.is_dir() && !file(host).exists());
         // Back on this version all is there but the row it took out.
         host.ok(&["shutdown"]);
+        if acme.exists() {
+            listing(&acme, true);
+        }
         std::fs::rename(&away, file(host)).unwrap();
         assert_eq!(std::fs::read(file(host)).unwrap(), kept);
         let list = host.ok(&["projects", "list"]);
@@ -482,4 +497,403 @@ fn a_list_of_repositories_that_does_not_read_is_left_as_it_is_and_projects_go_on
     host.ok(&["shutdown"]);
     host.ok(&["projects", "list"]);
     assert_eq!(std::fs::read(file(&host)).unwrap(), bytes);
+}
+
+/// What `projects repositories FOLDER` answers: the names of those the
+/// project has, and the folders of those that are only offered.
+#[track_caller]
+fn names(told: &str) -> (Vec<&str>, Vec<&str>) {
+    let (_, own) = told.split_once(r#""repositories":["#).unwrap_or_else(|| panic!("{told}"));
+    let (own, found) = own.split_once(r#"],"found":["#).unwrap_or_else(|| panic!("{told}"));
+    let named = own.split(r#""name":""#).skip(1).map(|rest| rest.split_once('"').unwrap().0).collect();
+    (named, found.split_once(']').unwrap().0.split(',').map(|path| path.trim_matches('"')).filter(|path| !path.is_empty()).collect())
+}
+
+/// The names a row of the list has.
+fn listed(row: &str) -> Vec<String> {
+    row.split_once(r#""repositories":["#).map_or_else(Vec::new, |(_, all)| all.split(r#""name":""#).skip(1).map(|rest| rest.split_once('"').unwrap().0.to_owned()).collect())
+}
+
+fn of(host: &Host, root: &Path, change: &[&str]) -> String {
+    host.ok(&[&["projects", "repositories", root.to_str().unwrap()], change].concat())
+}
+
+#[track_caller]
+fn refused(host: &Host, root: &Path, change: &[&str]) -> String {
+    let said = host.fails(&[&["projects", "repositories", root.to_str().unwrap()], change].concat());
+    said.trim_end().strip_prefix("moonship: ").unwrap_or(&said).to_owned()
+}
+
+#[test]
+fn repositories_one_level_down_are_found_and_a_ninth_only_offers_them() {
+    let host = Host::new();
+    let acme = host.0.join("acme");
+    for path in ["acme/web", "acme/api", "acme/old/deeper"] {
+        repository(&host, path, "main");
+    }
+    std::fs::create_dir(acme.join("notes")).unwrap();
+    // Adding the folder finds what is right beneath it.
+    let list = host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    assert_eq!(listed(&row(&list, &acme)), ["api", "web"], "{list}");
+    let told = of(&host, &acme, &[]);
+    assert_eq!(names(&told), (vec!["api", "web"], vec![]));
+    assert!(told.contains(r#""ticked":true"#) && told.starts_with(&format!(r#"{{"version":1,"root":"{}","repositories":["#, acme.display())), "{told}");
+    // One that is cloned into it later is there once the folder is looked
+    // at again, as Settings do and the next look at its changes.
+    repository(&host, "acme/docs", "main");
+    assert_eq!(names(&of(&host, &acme, &[])).0, ["api", "web", "docs"]);
+    // Eight stay when a ninth comes: that one is offered.
+    for n in 0..5 {
+        repository(&host, &format!("acme/part-{n}"), "main");
+    }
+    assert_eq!(names(&of(&host, &acme, &[])).0.len(), 8);
+    let ninth = repository(&host, "acme/zoo", "main");
+    let told = of(&host, &acme, &[]);
+    assert_eq!((names(&told).0.len(), names(&told).1), (8, vec![ninth.to_str().unwrap()]));
+    // A folder that has nine when it is added has none by itself.
+    for n in 0..9 {
+        repository(&host, &format!("many/r{n}"), "main");
+    }
+    let many = host.0.join("many");
+    let list = host.ok(&["projects", "add", many.to_str().unwrap()]);
+    assert_eq!(listed(&row(&list, &many)), Vec::<String>::new());
+    let told = of(&host, &many, &[]);
+    assert_eq!((names(&told).0, names(&told).1.len()), (vec![], 9));
+    let told = of(&host, &many, &["add", many.join("r3").to_str().unwrap()]);
+    assert_eq!((names(&told).0, names(&told).1.len()), (vec!["r3"], 8));
+    assert_eq!(listed(&row(&host.ok(&["projects", "list"]), &many)), ["r3"]);
+    // Inside a repository others are never taken by themselves.
+    let app = repository(&host, "app", "main");
+    let engine = repository(&host, "app/engine", "main");
+    let list = host.ok(&["projects", "add", app.to_str().unwrap()]);
+    assert_eq!(listed(&row(&list, &app)), Vec::<String>::new());
+    assert_eq!(names(&of(&host, &app, &[])), (vec!["app"], vec![engine.to_str().unwrap()]));
+}
+
+#[test]
+fn a_project_of_an_earlier_version_gets_its_repositories_when_moonship_starts() {
+    let host = Host::new();
+    let acme = host.0.join("acme");
+    std::fs::create_dir(&acme).unwrap();
+    add(&host, &acme);
+    host.ok(&["shutdown"]);
+    for path in ["acme/web", "acme/api"] {
+        repository(&host, path, "main");
+    }
+    // Nobody asks for them: the list tells them a moment after the start.
+    until(|| listed(&row(&host.ok(&["projects", "list"]), &acme)) == ["api", "web"]);
+}
+
+#[test]
+fn one_taken_out_is_not_found_again() {
+    let host = Host::new();
+    let (api, web) = (repository(&host, "acme/api", "main"), repository(&host, "acme/web", "main"));
+    let acme = host.0.join("acme");
+    let list = host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    let id = row(&list, &acme).split(r#"{"id":""#).nth(3).unwrap()[..32].to_owned();
+    let told = of(&host, &acme, &["remove", web.to_str().unwrap()]);
+    assert_eq!(names(&told), (vec!["api"], vec![web.to_str().unwrap()]));
+    assert!(web.join(".git").is_dir());
+    // Not by another look, nor by the one after a start.
+    assert_eq!(names(&of(&host, &acme, &[])).0, ["api"]);
+    host.ok(&["shutdown"]);
+    host.ok(&["projects", "list"]);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(names(&of(&host, &acme, &[])), (vec!["api"], vec![web.to_str().unwrap()]));
+    // A person puts it back, as the one it was.
+    let told = of(&host, &acme, &["add", web.to_str().unwrap()]);
+    assert_eq!((names(&told).0, field(&told, "added")), (vec!["api", "web"], id.as_str()));
+    // By its id too, and one that stands elsewhere is forgotten whole.
+    let server = repository(&host, "server", "main");
+    let told = of(&host, &acme, &["add", server.to_str().unwrap()]);
+    let server = field(&told, "added").to_owned();
+    assert_eq!(names(&of(&host, &acme, &["remove", &server])), (vec!["api", "web"], vec![]));
+    assert_eq!(refused(&host, &acme, &["remove", &server]), "This repository is not in the project any more. Refresh Projects.");
+    // The last one that is not in the folder takes the file's entry along.
+    let web = repository(&host, "web", "main");
+    add(&host, &web);
+    of(&host, &web, &["add", api.to_str().unwrap()]);
+    assert_eq!(listed(&row(&host.ok(&["projects", "list"]), &web)), ["web", "api"]);
+    of(&host, &web, &["remove", api.to_str().unwrap()]);
+    assert_eq!(listed(&row(&host.ok(&["projects", "list"]), &web)), Vec::<String>::new());
+}
+
+#[test]
+fn each_refusal_says_why() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    git(&server, &["worktree", "add", "--quiet", "-b", "fix", host.0.join("server-fix").to_str().unwrap()]);
+    git(&web, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", server.to_str().unwrap(), "engine"]);
+    std::fs::create_dir(host.0.join("notes")).unwrap();
+    let at = |name: &str| host.0.join(name).to_str().unwrap().to_owned();
+    // The project comes first.
+    assert_eq!(refused(&host, &web, &["add", &at("server")]), "Add this folder as a project first.");
+    add(&host, &web);
+    for (path, why) in [
+        (at("web/engine"), "engine is a submodule of web: it comes with web."),
+        (at("server-fix"), "This is a worktree of server. Add server’s own folder."),
+        (at("notes"), "There is no Git repository in this folder."),
+        (at("nothing"), "Choose an existing folder on this computer."),
+        (at("web"), "web is in this project already."),
+        ("studio:/work/server".to_owned(), "All repositories of a project are on one computer."),
+    ] {
+        assert_eq!(refused(&host, &web, &["add", &path]), why, "{path}");
+    }
+    assert_eq!(refused(&host, &web, &["add"]), "Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.");
+    assert!(!file(&host).exists());
+    of(&host, &web, &["add", &at("server")]);
+    assert_eq!(refused(&host, &web, &["add", &at("server")]), "server is in this project already.");
+    let own = id_of(&host.ok(&["projects", "list"]), &web);
+    assert_eq!(refused(&host, &web, &["remove", &own]), "This is the project’s own repository.");
+    assert_eq!(refused(&host, &web, &["remove", &at("notes")]), "This repository is not in the project any more. Refresh Projects.");
+    // Its own and 31 others are as many as a project holds.
+    let folders: Vec<PathBuf> = (0..31).map(|n| host.0.join(format!("gone-{n}"))).collect();
+    Kept { projects: vec![(&web, folders.iter().enumerate().map(|(n, folder)| (id(n as u8), folder.as_path(), 0)).collect())], works: vec![] }.keep(&host);
+    assert_eq!(refused(&host, &web, &["add", &at("server")]), "A project holds up to 32 repositories.");
+    of(&host, &web, &["remove", folders[4].to_str().unwrap()]);
+    of(&host, &web, &["add", &at("server")]);
+    // A home folder that is one itself, as some keep their dotfiles.
+    git(&host.0, &["init", "--quiet", "-b", "main"]);
+    git(&host.0, &["commit", "--quiet", "--allow-empty", "-m", "Dotfiles"]);
+    assert_eq!(refused(&host, &web, &["add", host.0.to_str().unwrap()]), "Your home folder cannot be a repository of a project.");
+}
+
+/// A program in a Terminal asks a person for it.
+#[test]
+fn which_repositories_a_project_has_is_a_persons_to_say_and_anyone_may_read_it() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    add(&host, &web);
+    let said = in_a_terminal(&host, &web, &format!("\"$MOONSHIP_EXE\" projects repositories '{}' add '{}'", web.display(), server.display()));
+    assert!(said.contains("change which repositories a project has") && !file(&host).exists(), "{said}");
+    let told = in_a_terminal(&host, &web, &format!("\"$MOONSHIP_EXE\" projects repositories '{}'", web.display()));
+    assert_eq!(names(&told).0, ["web"], "{told}");
+    // Of a repository elsewhere the computer that has the project says it.
+    let here = Host::new();
+    here.bridge_to(&host);
+    let folder = web.to_str().unwrap();
+    let told = here.ok(&["--on", "studio", "projects", "repositories", folder, "add", server.to_str().unwrap()]);
+    assert_eq!(names(&told).0, ["web", "server"]);
+    assert_eq!(names(&here.ok(&["--on", "studio", "projects", "repositories", folder])).0, ["web", "server"]);
+    assert_eq!(names(&here.ok(&["--on", "studio", "projects", "repositories", folder, "remove", server.to_str().unwrap()])).0, ["web"]);
+}
+
+/// What `script` prints in a Terminal in `folder`. A Terminal is not told
+/// where this test's Moonship keeps its files.
+fn in_a_terminal(host: &Host, folder: &Path, script: &str) -> String {
+    let out = host.0.join("said");
+    let _ = std::fs::remove_file(&out);
+    let script = format!("export MOONSHIP_RESTORE='{1}/state/restore'; {{ {script}; }} > '{0}.part' 2>&1; mv '{0}.part' '{0}'", out.display(), host.0.display());
+    let opened = host.command(&["open", "--", "/bin/sh", "-c", &script]).current_dir(folder).output().unwrap();
+    assert!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
+    until(|| out.exists());
+    std::fs::read_to_string(&out).unwrap()
+}
+
+#[test]
+fn a_moved_project_keeps_its_repositories() {
+    let mut all = shapes();
+    let (_, above) = all.remove(1);
+    let (_, beside) = all.remove(0);
+    // A repository that moved: the one beside it stands where it stood.
+    let (web, moved) = (beside.0.join("web"), beside.0.join("site"));
+    std::fs::rename(&web, &moved).unwrap();
+    let said = beside.ok(&["projects", "relocate", web.to_str().unwrap(), moved.to_str().unwrap(), "--anyway"]);
+    assert!(said.contains(r#""joined":1"#) && field(&said, "note").is_empty(), "{said}");
+    let list = beside.ok(&["projects", "list"]);
+    let work = beside.0.join("Moonship Workspaces/web-0000/fix/web");
+    assert_eq!((listed(&row(&list, &moved)), listed(&row(&list, &work))), (vec!["site".to_owned(), "server".into()], vec!["site".into(), "server".into()]), "{list}");
+    assert_eq!(field(&row(&list, &work), "root"), moved.to_str().unwrap());
+    git(&work, &["status"]);
+    // A folder without Git that moved, with all that is in it.
+    let (acme, moved) = (above.0.join("acme"), above.0.join("company"));
+    std::fs::rename(&acme, &moved).unwrap();
+    let to = |folder: &Path, more: &[&str]| [&["projects", "relocate", acme.to_str().unwrap(), folder.to_str().unwrap()], more].concat().into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let run = |args: Vec<String>| above.run(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let elsewhere = above.0.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let none = run(to(&elsewhere, &[]));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("That folder holds none of the project’s repositories."), "{none:?}");
+    // One of them alone may be another folder: a person says so.
+    std::fs::rename(moved.join("web"), above.0.join("web")).unwrap();
+    let asks = String::from_utf8(run(to(&moved, &[])).stdout).unwrap();
+    assert_eq!(field(&asks, "differs"), "Not in that folder: web.");
+    std::fs::rename(above.0.join("web"), moved.join("web")).unwrap();
+    let said = String::from_utf8(run(to(&moved, &[])).stdout).unwrap();
+    assert!(said.contains(r#""joined":2"#) && field(&said, "note").is_empty(), "{said}");
+    let list = above.ok(&["projects", "list"]);
+    let work = above.0.join("Moonship Workspaces/acme-0000/fix");
+    assert_eq!((listed(&row(&list, &moved)), listed(&row(&list, &work))), (vec!["api".to_owned(), "web".into()], vec!["api".into(), "web".into()]), "{list}");
+    assert_eq!((field(&row(&list, &work), "root"), rows(&list).len()), (moved.to_str().unwrap(), 2));
+    for name in ["api", "web"] {
+        git(&work.join(name), &["status"]);
+        // Nothing went that Git keeps of them.
+        assert!(told_by(&moved.join(name), &["worktree", "list"]).contains(work.join(name).to_str().unwrap()));
+    }
+}
+
+/// What Git prints in `folder`.
+fn told_by(folder: &Path, args: &[&str]) -> String {
+    let out = Command::new("/usr/bin/git").env_clear().env("HOME", folder).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").current_dir(folder).args(args).output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+}
+
+/// Gives a repository somebody to commit as.
+fn signs(folder: &Path) {
+    git(folder, &["config", "user.name", "Test"]);
+    git(folder, &["config", "user.email", "test@example.invalid"]);
+}
+
+#[test]
+fn every_git_verb_takes_a_repositorys_id() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "develop"));
+    signs(&web);
+    signs(&server);
+    let row = add(&host, &web);
+    let told = of(&host, &web, &["add", server.to_str().unwrap()]);
+    let id = field(&told, "added").to_owned();
+    std::fs::write(web.join("page"), "one\n").unwrap();
+    for name in ["draw.rs", "sound.rs"] {
+        std::fs::write(server.join(name), "one\n").unwrap();
+    }
+    let before = (told_by(&web, &["rev-parse", "HEAD"]), told_by(&web, &["status", "--porcelain"]));
+    let run = |args: &[&str]| host.ok(&[&["projects", args[0], &id], &args[1..]].concat());
+    // Each is of server, and the row's own id stays web's.
+    let step = run(&["ship"]);
+    assert_eq!((field(&step, "workspace"), field(&step, "branch"), integer(&step, "files"), field(&step, "next")), (id.as_str(), "develop", 2, "commit"));
+    assert_eq!(field(&host.ok(&["projects", "ship", &row]), "branch"), "main");
+    run(&["stage", "--", "draw.rs"]);
+    assert_eq!(told_by(&server, &["diff", "--cached", "--name-only"]), "draw.rs");
+    run(&["unstage", "--", "draw.rs"]);
+    run(&["stage-all"]);
+    assert_eq!(told_by(&server, &["diff", "--cached", "--name-only"]), "draw.rs\nsound.rs");
+    run(&["unstage-all"]);
+    let plan = run(&["commit"]);
+    run(&["commit", field(&plan, "key"), "Draw it", "--", "draw.rs"]);
+    assert_eq!(told_by(&server, &["log", "-1", "--format=%s", "--name-only"]), "Draw it\n\ndraw.rs");
+    let plan = run(&["amend"]);
+    run(&["amend", field(&plan, "key"), "Draw it better", "--"]);
+    assert_eq!(told_by(&server, &["log", "-1", "--format=%s"]), "Draw it better");
+    assert!(run(&["log", "0", "5"]).contains("Draw it better"));
+    let plan = run(&["discard"]);
+    run(&["discard", field(&plan, "key"), "--", "sound.rs"]);
+    assert!(!server.join("sound.rs").exists());
+    std::fs::write(server.join("draw.rs"), "two\n").unwrap();
+    run(&["stash", "Half done"]);
+    assert_eq!(std::fs::read_to_string(server.join("draw.rs")).unwrap(), "one\n");
+    let stashes = run(&["stashes"]);
+    run(&["stash-apply", field(&stashes, "hash")]);
+    assert_eq!(std::fs::read_to_string(server.join("draw.rs")).unwrap(), "two\n");
+    let plan = run(&["branches"]);
+    run(&["switch", field(&plan, "key"), "sound", "new", "carry"]);
+    assert_eq!(told_by(&server, &["branch", "--show-current"]), "sound");
+    assert!(run(&["fetch"]).contains(r#""version":1"#));
+    assert!(run(&["files"]).lines().any(|name| name == "draw.rs"));
+    // None of it touched the other.
+    assert_eq!((told_by(&web, &["rev-parse", "HEAD"]), told_by(&web, &["status", "--porcelain"])), before);
+    // One that was taken out has none of them any more.
+    of(&host, &web, &["remove", &id]);
+    assert!(host.fails(&["projects", "ship", &id]).contains("no longer saved"));
+}
+
+#[test]
+fn make_it_a_git_repository_is_refused_around_others() {
+    let host = Host::new();
+    let acme = host.0.join("acme");
+    std::fs::create_dir(&acme).unwrap();
+    std::fs::write(acme.join("README"), "Acme\n").unwrap();
+    let row = add(&host, &acme);
+    repository(&host, "acme/web", "main");
+    let why = |host: &Host| host.fails(&["projects", "init", &row]).trim_end().to_owned();
+    assert_eq!(why(&host), "moonship: web in this folder is a Git repository already.");
+    repository(&host, "acme/server", "main");
+    assert_eq!(why(&host), "moonship: server and web in this folder are Git repositories already.");
+    for n in 0..3 {
+        repository(&host, &format!("acme/part-{n}"), "main");
+    }
+    assert_eq!(why(&host), "moonship: part-0, part-1 and 3 more in this folder are Git repositories already.");
+    assert!(!acme.join(".git").exists());
+    // One further down stays one of its own, out of the first commit.
+    let notes = host.0.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(notes.join("README"), "Notes\n").unwrap();
+    std::fs::write(host.0.join(".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.invalid\n").unwrap();
+    let engine = repository(&host, "notes/vendor/engine", "main");
+    let row = add(&host, &notes);
+    let said = host.ok(&["projects", "init", &row]);
+    assert_eq!(field(&said, "message"), "Made a Git repository here, with a first commit of its files. vendor/engine is a Git repository of its own and was left out.");
+    assert_eq!((told_by(&notes, &["ls-files"]), told_by(&engine, &["branch", "--show-current"])), ("README".to_owned(), "main".to_owned()));
+}
+
+/// A repository inside another is no file of that one's: what takes all of
+/// the outer one's leaves it as it is.
+#[test]
+fn stage_all_a_commit_and_a_discard_leave_an_inner_repository_alone() {
+    let host = Host::new();
+    let app = repository(&host, "app", "main");
+    let engine = repository(&host, "app/engine", "main");
+    signs(&app);
+    signs(&engine);
+    let row = add(&host, &app);
+    let inner = field(&of(&host, &app, &["add", engine.to_str().unwrap()]), "added").to_owned();
+    let write = || {
+        std::fs::write(app.join("main.rs"), "one\n").unwrap();
+        std::fs::write(engine.join("run.rs"), "one\n").unwrap();
+    };
+    write();
+    let run = |args: &[&str]| host.ok(&[&["projects", args[0], &row], &args[1..]].concat());
+    let status = || told_by(&engine, &["status", "--porcelain"]);
+    let told = run(&["ship"]);
+    assert!(told.contains(r#""files":1,"added":1"#) && !told.contains("engine"), "{told}");
+    assert_eq!(integer(&host.ok(&["projects", "ship", &inner]), "files"), 1);
+    run(&["stage-all"]);
+    assert_eq!((told_by(&app, &["diff", "--cached", "--name-only"]), status()), ("main.rs".to_owned(), "?? run.rs".to_owned()));
+    let plan = run(&["commit"]);
+    assert!(!plan.contains("engine"), "{plan}");
+    run(&["commit", field(&plan, "key"), "Main"]);
+    assert_eq!(told_by(&app, &["ls-files"]), "main.rs");
+    // All of it thrown away, and brought back.
+    std::fs::write(app.join("main.rs"), "two\n").unwrap();
+    std::fs::write(app.join("other.rs"), "two\n").unwrap();
+    let plan = run(&["discard"]);
+    assert!(!plan.contains("engine"), "{plan}");
+    let undone = run(&["discard", field(&plan, "key"), "--", "main.rs", "other.rs"]);
+    assert_eq!((std::fs::read_to_string(app.join("main.rs")).unwrap().as_str(), app.join("other.rs").exists(), status().as_str()), ("one\n", false, "?? run.rs"));
+    run(&["restore", field(&undone, "kept")]);
+    assert!(app.join("other.rs").exists() && engine.join(".git").is_dir());
+    assert_eq!((status().as_str(), told_by(&engine, &["log", "--format=%s"]).as_str()), ("?? run.rs", "Initial"));
+}
+
+/// What an agent starts beside its own repository has the variables of the
+/// project it works for, not those of the project that folder is as well.
+#[test]
+fn a_terminal_in_another_repository_of_its_workspace_has_the_projects_variables() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    for (folder, value) in [(&web, "of-web"), (&server, "of-server")] {
+        add(&host, folder);
+        host.ok(&["projects", "settings", folder.to_str().unwrap(), "variable", &format!("API_URL={value}")]);
+    }
+    of(&host, &web, &["add", server.to_str().unwrap()]);
+    let acme = host.0.join("acme");
+    let (api, _) = (repository(&host, "acme/api", "main"), repository(&host, "acme/ui", "main"));
+    add(&host, &acme);
+    host.ok(&["projects", "settings", acme.to_str().unwrap(), "variable", "API_URL=of-acme"]);
+    host.install("bin/tells", "#!/bin/sh\nprintf '%s' \"${API_URL--}\" > \"$1.p\"\nmv \"$1.p\" \"$1\"\n");
+    let out = host.0.join("tells-out");
+    let told = |from: &Path, folder: &Path| {
+        let script = format!("cd '{}' && exec \"$MOONSHIP_EXE\" open -- tells '{}'", folder.display(), out.display());
+        let opened = host.command(&["open", "--", "/bin/sh", "-c", &script]).current_dir(from).output().unwrap();
+        assert!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
+        until(|| out.exists());
+        let said = std::fs::read_to_string(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        said
+    };
+    assert_eq!((told(&web, &web), told(&web, &server), told(&server, &server)), ("of-web".to_owned(), "of-web".to_owned(), "of-server".to_owned()));
+    // So has one in a folder without Git, until it is a project itself,
+    // as a Terminal opened there from outside makes it.
+    assert_eq!((told(&acme, &acme), told(&acme, &api), told(&api, &api)), ("of-acme".to_owned(), "of-acme".to_owned(), "-".to_owned()));
 }

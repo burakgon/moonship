@@ -241,6 +241,11 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         background and add it; clones tells how far
   clones | clone-stop ID | clone-dismiss ID
   repositories                          your repositories on GitHub, through gh
+  repositories FOLDER [add PATH | remove PATH]
+                                        the Git repositories of a project, and those
+                                        found in its folder; add another one of this
+                                        computer, or take one out: nothing on the
+                                        disk changes
   new NAME FOLDER [--ignore KIND] [--github private|public]
                                         make a project: Git, README, first commit
   publish FOLDER private|public [NAME]  make its repository on GitHub and push
@@ -298,6 +303,11 @@ fn typed(args: &[&str]) -> Result<(), String> {
         watch::once();
         return Ok(());
     }
+    // The one look at every project without Git, as an update brings it.
+    if args == [repositories::LOOK] {
+        repositories::once();
+        return Ok(());
+    }
     // The process a clone runs in, started by the computer that clones.
     if let ["clone-run", id] = args {
         return cloning::run(id);
@@ -319,6 +329,18 @@ fn typed(args: &[&str]) -> Result<(), String> {
     let remote = crate::bridge::selected().is_some();
     let absolute;
     let args = match args {
+        // A project and the repository it gets or loses, each by its folder,
+        // or that one by its id.
+        ["repositories", folder, change @ ..] if !remote && (!folder.starts_with('/') || change.get(1).is_some_and(|path| !path.starts_with(['/', '~']))) => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            let from_here = |path: &str| cwd.join(path).to_str().map(|path| path.trim_end_matches("/.").to_owned()).ok_or("Choose a UTF-8 folder name.");
+            let mut owned = vec!["repositories".to_owned(), from_here(folder)?];
+            owned.extend(change.iter().map(|word| (*word).to_owned()));
+            if let Some(path) = owned.get_mut(3).filter(|path| !valid_id(path) && !path.contains(":/") && !path.starts_with('~')) {
+                *path = from_here(path)?;
+            }
+            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| println!("{text}"));
+        }
         // A folder named from here, as `add` takes it.
         // A workspace's publish names its id, not a folder (0.31).
         [word @ ("setup" | "actions" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate"), folder, rest @ ..]
@@ -395,7 +417,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -464,7 +486,10 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             granted_here(&stream, remote, "setup-access")?;
         }
         if !remote {
-            let root = setup_root(asked::real(folder).as_deref().unwrap_or(folder))?;
+            // Each repository has a setup of its own, also in a piece of
+            // work that has several.
+            let folder = asked::real(folder).unwrap_or_else(|| (*folder).to_owned());
+            let root = checkout::describe(&folder).map_or_else(|| setup_root(&folder), |(own, _)| Ok(own))?;
             return if change.is_empty() {
                 let all = setup::load();
                 Ok(setup::state(&root, all.get(&root)).map_or_else(|| "{}".to_owned(), |s| s.json()))
@@ -577,7 +602,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         }
         return transact(&mut stream, route, &words.iter().map(String::as_str).collect::<Vec<_>>());
     }
-    transact(&mut stream, route, args)
+    let answer = transact(&mut stream, route, args).map_err(|why| repositories::older_there(route, args, why))?;
+    match args {
+        ["add" | "keep", saved] if !remote => Ok(repositories::after_saving(&mut stream, saved, answer)),
+        _ => Ok(answer),
+    }
 }
 
 /// A project's actions: listed, changed and run on the computer that has
@@ -711,13 +740,18 @@ fn send_waiting(stream: &mut UnixStream, args: &[&str]) -> Result<String, String
     }
 }
 
-/// The folder of the project that a folder on this computer is of.
+/// The folder of the project that a folder on this computer names: of a
+/// piece of work the one it was made from, whose settings, variables and
+/// actions it has. A repository named by its own folder is meant itself,
+/// also where a project has it beside others.
 fn setup_root(folder: &str) -> Result<String, String> {
     let path = std::path::Path::new(folder);
     if !path.is_absolute() || !path.is_dir() {
         return Err("Choose a project folder on this computer.".into());
     }
-    Ok(repositories::root_of(folder).unwrap_or_else(|| folder.trim_end_matches('/').to_owned()))
+    let folder = folder.trim_end_matches('/');
+    let own = checkout::describe(folder).is_some_and(|(root, _)| root == folder);
+    Ok(repositories::root_of(folder).filter(|_| !own).unwrap_or_else(|| folder.to_owned()))
 }
 
 /// Asks this computer's Core who the caller is, as `setup-access` and the
@@ -807,7 +841,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship" | "files", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };

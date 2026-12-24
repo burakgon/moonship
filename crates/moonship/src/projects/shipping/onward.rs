@@ -336,7 +336,10 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             person(core, crate::who::GIT_PERSON)?;
             Ok(message(ship::steps::stash_drop(folder, hash)?))
         }
-        ("init", []) => Ok(message(ship::steps::init(folder)?)),
+        ("init", []) => {
+            super::super::repositories::none_in(folder)?;
+            Ok(message(ship::steps::init(folder)?))
+        }
         // Its question names the files that look like keys in what the
         // first push would send.
         ("publish", []) => {

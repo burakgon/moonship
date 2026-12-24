@@ -40,7 +40,13 @@ fn message(result: String) -> String {
 
 pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
     let [action, id, rest @ ..] = args else { return Err(super::UNKNOWN.into()) };
-    let folder = super::saved_folder(&mut core, id)?;
+    // A repository is made around all that a folder without Git holds; any
+    // other step is of the repository `id` names, or of the row's first.
+    let mut folder = if *action == "init" { super::saved_place(&mut core, id)? } else { super::saved_folder(&mut core, id)? };
+    // One that was cloned into a project without Git since it was added.
+    if *action == "ship" && super::checkout::describe(&folder).is_none() && super::repositories::look_in(&mut core, &folder) {
+        folder = super::saved_folder(&mut core, id)?;
+    }
     // A step refused for the repository's own programs says which settings
     // they are, and where they are allowed.
     run_in(core, action, id, rest, &folder).map_err(|reason| match reason.as_str() {

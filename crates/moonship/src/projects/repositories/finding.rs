@@ -1,0 +1,261 @@
+//! Which Git repositories stand in a project's folder, which one a project
+//! can have and what it says where it cannot, and the words of a person who
+//! adds one or takes one out. All of it is read in a worker, never in the
+//! Core's own loop; the Core looks once more at the one it is to keep.
+use super::super::checkout::{describe, submodule_of};
+use super::super::tools::expand;
+use super::super::{Route, UNKNOWN, asked, exchange, saved_place, valid_id};
+use super::{UNTICKED, named, now, path_ok};
+use crate::json::quoted;
+use crate::review::workspaces::home;
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+/// A folder without Git has the repositories in it by itself while there are
+/// this many or fewer. With more, a person says which.
+pub(super) const BY_THEMSELVES: usize = 8;
+/// How many names of a folder are looked at.
+const LOOKED: usize = 10_000;
+const NONE: &str = "There is no Git repository in this folder.";
+const HOME: &str = "Your home folder cannot be a repository of a project.";
+/// Said of a folder on another computer than the project's.
+pub(crate) const ELSEWHERE: &str = "All repositories of a project are on one computer.";
+const NO_FOLDER: &str = "Choose an existing folder on this computer.";
+pub(in crate::projects) const USAGE: &str = "Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.";
+
+/// Whether the home folder is `folder` or below it.
+fn above_home(folder: &str) -> bool {
+    home().is_some_and(|home| home.starts_with(folder))
+}
+
+/// The repositories right beneath `root`, by name: each a folder with a Git
+/// folder of its own, neither a worktree of another nor a submodule, which
+/// comes with the one it is in. Nothing is looked for in the home folder or
+/// above it: a mere look into a folder there makes macOS ask for it.
+pub(in crate::projects) fn beneath(root: &str) -> Vec<String> {
+    if above_home(root) {
+        return Vec::new();
+    }
+    let entries = std::fs::read_dir(root).into_iter().flatten().take(LOOKED).flatten();
+    let folders = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).filter_map(|entry| entry.path().to_str().map(str::to_owned));
+    let mut all: Vec<String> = folders.filter(|folder| path_ok(folder) && refused(folder).is_ok()).collect();
+    all.sort_by_cached_key(|folder| (folder.to_lowercase(), folder.clone()));
+    all
+}
+
+/// Why `folder` itself is not made a repository: others stand in it.
+pub(in crate::projects) fn none_in(folder: &str) -> Result<(), String> {
+    let all = beneath(folder);
+    let names: Vec<&str> = all.iter().map(|folder| named(folder)).collect();
+    let said = match names.as_slice() {
+        [] => return Ok(()),
+        [one] => return Err(format!("{one} in this folder is a Git repository already.")),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, three] => format!("{one}, {two} and {three}"),
+        [one, two, more @ ..] => format!("{one}, {two} and {} more", more.len()),
+    };
+    Err(format!("{said} in this folder are Git repositories already."))
+}
+
+/// Why no project can have the repository of `folder`, a whole path.
+pub(super) fn refused(folder: &str) -> Result<(), String> {
+    let (own, _) = describe(folder).ok_or(NONE)?;
+    if above_home(folder) {
+        return Err(HOME.into());
+    }
+    if own != folder {
+        return Err(format!("This is a worktree of {0}. Add {0}’s own folder.", named(&own)));
+    }
+    if let Some(above) = submodule_of(folder) {
+        return Err(format!("{} is a submodule of {1}: it comes with {1}.", named(folder), named(&above)));
+    }
+    Ok(())
+}
+
+/// Looks for repositories in a project's folder without Git, and has the
+/// Core put those in that the project did not have or that a person took
+/// out. Told are those that are there.
+fn look(core: &mut UnixStream, root: &str) -> Vec<String> {
+    let found = beneath(root);
+    if describe(root).is_some() || found.is_empty() || found.len() > BY_THEMSELVES {
+        return found;
+    }
+    // Nothing to say while the project has them all.
+    let kept = now();
+    if !found.iter().all(|folder| kept.knows(root, folder)) {
+        let folders: Vec<&str> = found.iter().map(String::as_str).collect();
+        // An earlier Core knows no such word and has none.
+        let _ = exchange(core, false, &[&["repositories-found", root], &folders[..]].concat());
+    }
+    found
+}
+
+/// The look at the row of `folder`, which has no Git, before what it holds
+/// is told: whether the project has any repository now.
+pub(in crate::projects) fn look_in(core: &mut UnixStream, folder: &str) -> bool {
+    look(core, folder);
+    !now().row("", folder).repositories.is_empty()
+}
+
+/// After a folder was saved, by its path or by the id of the temp project
+/// it was: what is in it is looked for. `list` is what the Core answered,
+/// which is told anew where there is any.
+pub(in crate::projects) fn after_saving(core: &mut UnixStream, saved: &str, list: String) -> String {
+    let folder = if valid_id(saved) { saved_place(core, saved).ok() } else { expand(saved).and_then(|path| asked::real(path.to_str()?)) };
+    let Some(folder) = folder.filter(|folder| describe(folder).is_none()) else { return list };
+    if look(core, &folder).is_empty() {
+        return list;
+    }
+    exchange(core, false, &["list"]).unwrap_or(list)
+}
+
+/// Every project without Git is looked at once in the life of a Core: one
+/// that was saved by an earlier Moonship gets its repositories so. The Core
+/// starts a process for it, since a folder on a disk that does not answer
+/// holds up whoever looks, and a failure there must not end the Core.
+pub(crate) fn start() {
+    let look = || {
+        std::thread::sleep(AFTER);
+        let mut command = std::process::Command::new(crate::beside::own().ok()?);
+        command.args(["projects", LOOK]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).env_remove("MOONSHIP_TERMINAL");
+        let mut child = command.spawn().ok()?;
+        let until = Instant::now() + LIMIT;
+        while matches!(child.try_wait(), Ok(None)) {
+            if Instant::now() > until {
+                let _ = child.kill();
+                return child.wait().ok();
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        None
+    };
+    let _ = std::thread::Builder::new().name("repositories".into()).spawn(look);
+}
+
+/// The word of that process: not for people, so not in the help.
+pub(in crate::projects) const LOOK: &str = "repositories-look";
+const AFTER: Duration = Duration::from_secs(1);
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// The look itself.
+pub(in crate::projects) fn once() {
+    let Ok(Some(mut core)) = crate::cli::connect_running() else { return };
+    let folders: std::collections::BTreeSet<String> = super::super::catalog::rows_now().into_iter().map(|(_, folder)| folder).filter(|folder| describe(folder).is_none()).collect();
+    for folder in folders {
+        look(&mut core, &folder);
+    }
+}
+
+/// `projects repositories FOLDER [add PATH | remove PATH]`, on the computer
+/// that has the project at `root`.
+pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&str]) -> Result<String, String> {
+    let mut found = look(core, root);
+    let added = match change {
+        [] => None,
+        ["add", path] => {
+            // `studio:/work/server`, as a program names a folder elsewhere.
+            if !path.starts_with('/') && path.contains(":/") {
+                return Err(ELSEWHERE.into());
+            }
+            let folder = expand(path).and_then(|path| asked::real(path.to_str()?)).ok_or(NO_FOLDER)?;
+            Some(exchange(core, false, &["repository-add", root, &folder]).map_err(older)?)
+        }
+        ["remove", which] => {
+            // By its id, as a window has it, or by its folder, which may be
+            // gone.
+            let folder = asked::real(which).unwrap_or_else(|| which.trim_end_matches('/').to_owned());
+            let all = super::of(root).repositories;
+            let one = all.iter().find(|one| if valid_id(which) { one.id == *which } else { one.folder == folder });
+            exchange(core, false, &["repository-remove", root, one.map_or(which, |one| &one.id)]).map_err(older)?;
+            None
+        }
+        _ => return Err(USAGE.into()),
+    };
+    let of = super::of(root);
+    let kept = now();
+    found.retain(|folder| of.repositories.iter().all(|one| one.folder != *folder));
+    let all: Vec<String> = of.repositories.iter().map(|one| {
+        let own = one.json();
+        format!(r#"{},"ticked":{}}}"#, own.strip_suffix('}').unwrap_or(&own), !kept.flagged(&one.id, UNTICKED))
+    }).collect();
+    let found: Vec<String> = found.iter().map(|folder| quoted(folder)).collect();
+    let added = added.map(|id| format!(r#","added":{}"#, quoted(&id))).unwrap_or_default();
+    let unread = if super::unread() { r#","unread":true"# } else { "" };
+    Ok(format!(r#"{{"version":1,"root":{},"repositories":[{}],"found":[{}]{added}{unread}}}"#, quoted(root), all.join(","), found.join(",")))
+}
+
+/// Where the Moonship of `computer` has one repository for each project.
+fn update(computer: &str) -> String {
+    format!("Update Moonship on {computer} to have several repositories in a project.")
+}
+
+/// A Core of before, while the program that asks it is newer.
+fn older(why: String) -> String {
+    if why == UNKNOWN { update("this computer") } else { why }
+}
+
+/// The same asked of another computer.
+pub(in crate::projects) fn older_there(route: Route, args: &[&str], why: String) -> String {
+    if route != Route::Remote || why != UNKNOWN || !matches!(args, ["repositories", _, ..]) {
+        return why;
+    }
+    update(crate::bridge::selected().map_or("that computer", |there| &there.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::scratch;
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn repository(at: &Path) {
+        fs::create_dir_all(at.join(".git")).unwrap();
+        fs::write(at.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
+    #[test]
+    fn repositories_are_looked_for_one_level_down_and_only_whole_ones() {
+        let dir = scratch("beneath");
+        for name in ["web", "Api", ".hidden", "deep/inner"] {
+            repository(&dir.join(name));
+        }
+        fs::create_dir(dir.join("notes")).unwrap();
+        fs::write(dir.join("README.md"), "one\n").unwrap();
+        // A link to one, a worktree of one and a submodule are not.
+        std::os::unix::fs::symlink(dir.join("web"), dir.join("link")).unwrap();
+        let worktree = dir.join("web/.git/worktrees/fix");
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(worktree.join("HEAD"), "ref: refs/heads/fix\n").unwrap();
+        fs::write(worktree.join("commondir"), "../..\n").unwrap();
+        fs::create_dir(dir.join("fix")).unwrap();
+        fs::write(worktree.join("gitdir"), format!("{}\n", dir.join("fix/.git").display())).unwrap();
+        fs::write(dir.join("fix/.git"), format!("gitdir: {}\n", worktree.display())).unwrap();
+        let module = dir.join("web/.git/modules/server");
+        fs::create_dir_all(&module).unwrap();
+        fs::write(module.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::create_dir(dir.join("server")).unwrap();
+        fs::write(dir.join("server/.git"), "gitdir: ../web/.git/modules/server\n").unwrap();
+        // One whose Git folder stands elsewhere is whole.
+        let apart = dir.join("deep/apart.git");
+        fs::create_dir(&apart).unwrap();
+        fs::write(apart.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::create_dir(dir.join("apart")).unwrap();
+        fs::write(dir.join("apart/.git"), format!("gitdir: {}\n", apart.display())).unwrap();
+        let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        assert_eq!(beneath(dir.to_str().unwrap()), [at(".hidden"), at("apart"), at("Api"), at("web")]);
+        assert_eq!(refused(&at("fix")).unwrap_err(), "This is a worktree of web. Add web’s own folder.");
+        assert_eq!(refused(&at("server")).unwrap_err(), "server is a submodule of web: it comes with web.");
+        assert_eq!(refused(&at("notes")).unwrap_err(), NONE);
+        assert_eq!(refused(&at("web")), Ok(()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_home_folder_is_never_looked_into_and_no_repository_of_a_project() {
+        let home = home().unwrap();
+        assert!(above_home(home.to_str().unwrap()) && above_home("/"));
+        assert!(!above_home(home.join("web").to_str().unwrap()));
+        assert_eq!(beneath(home.to_str().unwrap()), Vec::<String>::new());
+    }
+}

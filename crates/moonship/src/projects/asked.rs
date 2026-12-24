@@ -2,14 +2,15 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, address::Protocol, cleanup, cloning, leaving, making, settings};
+use super::{Route, address::Protocol, cleanup, cloning, leaving, making, repositories, settings};
 use std::os::unix::net::UnixStream;
 
 /// How this part's commands go, for `args` that begin with one of its
 /// words and have too few or too many after it: none for a shape it
 /// knows, which an earlier computer may not know.
 pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
-    (!ours(args) && args.first().is_some_and(|word| WORDS.contains(word))).then_some(USAGE)
+    let word = args.first().filter(|word| !ours(args) && WORDS.contains(word))?;
+    Some(if *word == "repositories" { repositories::USAGE } else { USAGE })
 }
 
 /// The words of this part, the first of a request.
@@ -27,6 +28,8 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["value", _, _]
             | ["about" | "cleanup" | "clone-stop" | "clone-dismiss" | "locate" | "remove", _]
             | ["cleanup-auto" | "clones" | "repositories"]
+            // Of a project, by its folder: those it has, and one more or less.
+            | ["repositories", _] | ["repositories", _, "add" | "remove", _]
             | ["clone" | "new", _, _, ..]
             | ["publish", _, _] | ["publish", _, _, _]
             | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
@@ -112,6 +115,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["clone-stop", id] => cloning::stop(stream, id),
         ["clone-dismiss", id] => cloning::dismiss(stream, id),
         ["repositories"] => cloning::repositories(),
+        ["repositories", folder, change @ ..] => root(folder).and_then(|root| repositories::answer(stream, &root, change)),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
         ["locate", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),

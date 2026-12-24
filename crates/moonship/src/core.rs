@@ -1271,6 +1271,7 @@ impl Core {
         crate::usage::alerts::start();
         crate::projects::watch::start();
         self.clear_sleepers();
+        crate::projects::repositories::start();
         self.files = files::Files::new(&self.exe);
         self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
         while !self.stopping {
@@ -2793,11 +2794,12 @@ impl Core {
     }
 
     /// The environment of what is started in Terminal `id`, in `cwd`: that of
-    /// the command that opened it, with what the project and `profile` add and
-    /// the Terminal's own `token`.
-    fn environment(&self, id: u32, cwd: &str, env: &[String], token: Option<&str>, profile: Option<&crate::profiles::Start>) -> Vec<(String, String)> {
+    /// the command that opened it, with what the project of `workspace` and
+    /// `profile` add and the Terminal's own `token`.
+    fn environment(&self, id: u32, cwd: &str, workspace: Option<&str>, env: &[String], token: Option<&str>, profile: Option<&crate::profiles::Start>) -> Vec<(String, String)> {
         let mut env = program_env(&self.runtime, &self.exe, id, env, token);
-        crate::projects::variables::give(&mut env, cwd, profile.map_or(&[], |start| &start.env));
+        let project = workspace.and_then(|of| self.projects.project_for(of, cwd));
+        crate::projects::variables::give(&mut env, project.as_deref().unwrap_or(cwd), profile.map_or(&[], |start| &start.env));
         // The mods a Claude Code started there loads: whoever's they are,
         // Moonship's stands beside them.
         let mods = env.iter().position(|(name, _)| name == claude::mods::NAMED).map(|at| env.remove(at).1);
@@ -2853,7 +2855,9 @@ impl Core {
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
-        let mut env = self.environment(id, cwd, env, token.as_deref(), profile.as_ref());
+        // Another repository of its workspace has the variables of its project.
+        let of = workspace.or_else(|| parent.and_then(|parent| self.layout.workspaces.get(&parent)).map(String::as_str));
+        let mut env = self.environment(id, cwd, of, env, token.as_deref(), profile.as_ref());
         let mut start = self.launch_argv(argv, profile.is_some())?;
         // Codex's own program goes through the launcher by its word too, as
         // that shell has it: it is not to run its commands with the

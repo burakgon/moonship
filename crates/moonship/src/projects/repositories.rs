@@ -21,6 +21,10 @@ use crate::wire::{Reader, Writer};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+mod finding;
+pub(crate) use finding::start;
+pub(super) use finding::{LOOK, USAGE, after_saving, answer, beneath, look_in, none_in, older_there, once};
+
 const VERSION: u8 = 1;
 /// How many a project has beside its own, and a work.
 pub(crate) const MOST: usize = 32;
@@ -28,7 +32,6 @@ pub(crate) const MOST: usize = 32;
 const MANY: usize = 1024;
 const MAX_BYTES: usize = 1 << 20;
 /// Of a repository in a project: a new branch is not made in it.
-#[allow(dead_code)]
 pub(super) const UNTICKED: u32 = 1;
 /// Of one that was found in the project's folder: a person took it out, so
 /// that it is not found again.
@@ -39,6 +42,8 @@ pub(super) const FOUND: u32 = 4;
 /// Said where the file does not read: it is left as it is, and every
 /// project goes on with one repository.
 pub(crate) const UNREAD: &str = "The list of repositories could not be read. It was left as it is.";
+/// Of an id that is none of the project's repositories.
+const GONE: &str = "This repository is not in the project any more. Refresh Projects.";
 
 /// What is kept of all projects and works that have more than one, or that
 /// Moonship laid out in a folder of their own.
@@ -194,6 +199,13 @@ impl Kept {
         self.work_at(folder).map(|work| work.row.as_str())
     }
 
+    /// The project without Git that has the repository at `root` in its
+    /// folder.
+    fn around(&self, root: &str) -> Option<&Project> {
+        let has = |project: &&Project| project.root != root && holds(&project.root, root) && project.listed.iter().any(|listed| listed.folder == root && !listed.has(TAKEN_OUT));
+        self.projects.iter().filter(has).filter(|project| describe(&project.root).is_none()).max_by_key(|project| project.root.len())
+    }
+
     /// The project of the work a folder is in: none where Moonship laid out
     /// no work there.
     pub fn work_root(&self, folder: &str) -> Option<String> {
@@ -236,6 +248,87 @@ impl Kept {
     pub fn folders(&self) -> impl Iterator<Item = &str> {
         let listed = self.projects.iter().flat_map(|project| &project.listed).filter(|listed| !listed.has(TAKEN_OUT)).map(|listed| listed.folder.as_str());
         listed.chain(self.works.iter().flat_map(|work| &work.parts).map(|part| part.folder.as_str()))
+    }
+
+    /// The entry of the project at `root`, made where it has none.
+    fn project(&mut self, root: &str) -> &mut Project {
+        let at = self.projects.iter().position(|project| project.root == root).unwrap_or_else(|| {
+            self.projects.push(Project { root: root.to_owned(), listed: Vec::new() });
+            self.projects.len() - 1
+        });
+        &mut self.projects[at]
+    }
+
+    /// Whether the repository in `folder` is in the project at `root`, or a
+    /// person took it out.
+    fn knows(&self, root: &str, folder: &str) -> bool {
+        self.projects.iter().any(|project| project.root == root && project.listed.iter().any(|listed| listed.folder == folder))
+    }
+
+    /// Whether repository `id` of a project has `flag`.
+    fn flagged(&self, id: &str, flag: u32) -> bool {
+        self.projects.iter().flat_map(|project| &project.listed).any(|listed| listed.id == id && listed.has(flag))
+    }
+
+    /// Puts the repository in `folder` into the project at `root`, as a
+    /// person asks: its id.
+    fn add(&mut self, root: &str, folder: &str) -> Result<String, String> {
+        let own = describe(root).is_some();
+        let project = self.project(root);
+        let listed = project.listed.iter().position(|listed| listed.folder == folder);
+        if own && root == folder || listed.is_some_and(|at| !project.listed[at].has(TAKEN_OUT)) {
+            return Err(format!("{} is in this project already.", named(folder)));
+        }
+        if project.listed.iter().filter(|listed| !listed.has(TAKEN_OUT)).count() + usize::from(own) >= MOST {
+            return Err(format!("A project holds up to {MOST} repositories."));
+        }
+        // One that was taken out comes back as the one it was.
+        let mut listed = match listed {
+            Some(at) => project.listed.remove(at),
+            None => Listed { id: crate::consult::receipt().map_err(|_| STORAGE)?, folder: folder.to_owned(), flags: 0 },
+        };
+        listed.flags &= !(TAKEN_OUT | FOUND);
+        if project.listed.len() >= MOST {
+            let out = project.listed.iter().position(|listed| listed.has(TAKEN_OUT));
+            out.map(|at| project.listed.remove(at));
+        }
+        let id = listed.id.clone();
+        project.listed.push(listed);
+        Ok(id)
+    }
+
+    /// Takes repository `id` out of the project at `root`. One that stands
+    /// in the project's folder, where it would be found again, is
+    /// remembered as taken out.
+    fn remove(&mut self, root: &str, id: &str) -> Result<(), String> {
+        let project = self.projects.iter_mut().find(|project| project.root == root).ok_or(GONE)?;
+        let at = project.listed.iter().position(|listed| listed.id == id && !listed.has(TAKEN_OUT)).ok_or(GONE)?;
+        let listed = &mut project.listed[at];
+        if describe(root).is_none() && Path::new(&listed.folder).parent() == Some(Path::new(root)) {
+            listed.flags |= TAKEN_OUT;
+        } else {
+            project.listed.remove(at);
+        }
+        self.projects.retain(|project| !project.listed.is_empty());
+        Ok(())
+    }
+
+    /// Puts in what was found in the folder of the project at `root`, which
+    /// has no Git: `folders` is all there is, and with more than a few none
+    /// is taken by itself. What the project knows already stays as it is,
+    /// also where a person took it out. Told is how many it has.
+    fn found(&mut self, root: &str, folders: &[&str]) -> Result<usize, String> {
+        let here = |folder: &str| Path::new(folder).parent() == Some(Path::new(root)) && path_ok(folder) && finding::refused(folder).is_ok();
+        if describe(root).is_none() && folders.len() <= finding::BY_THEMSELVES {
+            for folder in folders.iter().filter(|folder| here(folder)) {
+                if !self.knows(root, folder) {
+                    let id = crate::consult::receipt().map_err(|_| STORAGE)?;
+                    self.project(root).listed.push(Listed { id, folder: (*folder).to_owned(), flags: FOUND });
+                }
+            }
+        }
+        let project = self.projects.iter().find(|project| project.root == root);
+        Ok(project.map_or(0, |project| project.listed.iter().filter(|listed| !listed.has(TAKEN_OUT)).count()))
     }
 
     /// Follows the catalog, whose rows are `rows`, each with its folder:
@@ -283,7 +376,26 @@ impl Kept {
                 follow(&mut part.source);
             }
         }
+        // The folder it moved to may have been looked into on the way: it
+        // is one project, which has each repository once.
+        let mut all: Vec<Project> = Vec::with_capacity(self.projects.len());
+        for project in self.projects.drain(..) {
+            match all.iter_mut().find(|known| known.root == project.root) {
+                None => all.push(project),
+                Some(known) => {
+                    let new: Vec<Listed> = project.listed.into_iter().filter(|listed| known.listed.iter().all(|other| other.folder != listed.folder)).collect();
+                    known.listed.extend(new);
+                    known.listed.truncate(MOST);
+                }
+            }
+        }
+        self.projects = all;
     }
+}
+
+/// What a folder is called: its last name.
+fn named(folder: &str) -> &str {
+    Path::new(folder).file_name().and_then(|name| name.to_str()).unwrap_or("/")
 }
 
 /// Who tells a repository: the row of a project's own folder, or a work's.
@@ -343,9 +455,12 @@ impl Of {
     /// `own` is the row's id and the folder of the project's repository it
     /// is of; `others` are the ids, folders and sources of the rest.
     fn new(root: String, start: &str, place: String, own: Option<(&str, &str)>, others: Vec<(String, String, String)>) -> Self {
-        // A folder that is gone was a repository where others stand
-        // elsewhere: of one without Git, they were all inside.
-        let git = describe(start).is_some() || !Path::new(start).exists() && others.iter().any(|(_, folder, _)| !holds(start, folder));
+        // A work starts in a repository of its own unless it starts above
+        // them all, also while Git cannot tell. Another folder that is gone
+        // was one where others stand elsewhere: of one without Git, they
+        // were all inside.
+        let elsewhere = || others.iter().any(|(_, folder, _)| !holds(start, folder));
+        let git = describe(start).is_some() || if place.is_empty() { !Path::new(start).exists() && elsewhere() } else { start != place || elsewhere() };
         let own = own.filter(|_| git).map(|(id, source)| (id.to_owned(), start.to_owned(), source.to_owned()));
         let all: Vec<_> = own.into_iter().chain(others).collect();
         let names = names(&all.iter().map(|(_, _, source)| source.as_str()).collect::<Vec<_>>());
@@ -386,14 +501,21 @@ impl Of {
         [&self.root, &self.place].into_iter().chain(each).map(String::as_str).collect::<Vec<_>>().join("\n")
     }
 
-    /// The same read, of the row whose own folder is `start`.
+    /// The same read. An agent starts in the project's own repository; where
+    /// the first is another, the project's folder has no Git, and it starts
+    /// above them all.
     #[allow(dead_code)]
-    pub fn read(lines: &str, start: &str) -> Option<Self> {
+    pub fn read(lines: &str) -> Option<Self> {
         let mut lines = lines.split('\n');
         let (root, place) = (lines.next().filter(|root| path_ok(root))?, lines.next().filter(|place| place.is_empty() || path_ok(place))?);
         let rest: Vec<&str> = lines.collect();
         let (triples, []) = rest.as_chunks::<3>() else { return None };
         let whole = triples.iter().all(|[id, folder, source]| valid_id(id) && path_ok(folder) && path_ok(source));
+        let start = match triples.first() {
+            Some([_, folder, source]) if *source == root => folder,
+            _ if place.is_empty() => root,
+            _ => place,
+        };
         let names = names(&triples.iter().map(|[_, _, source]| *source).collect::<Vec<_>>());
         let one = |([id, folder, source], name): (&[&str; 3], String)| Repository { id: (*id).into(), name, at: way(start, folder), folder: (*folder).into(), source: (*source).into() };
         whole.then(|| Self { root: root.into(), start: start.into(), place: place.into(), repositories: triples.iter().zip(names).map(one).collect() })
@@ -473,6 +595,29 @@ impl Store {
         self.save(next).unwrap_or(false)
     }
 
+    /// Puts the repository in `folder` into the project at `root`, where it
+    /// can be: its id.
+    pub fn add(&mut self, root: &str, folder: &str) -> Result<String, String> {
+        finding::refused(folder)?;
+        let mut next = self.kept.clone();
+        let id = next.add(root, folder)?;
+        self.save(next).map(|_| id)
+    }
+
+    pub fn remove(&mut self, root: &str, id: &str) -> Result<(), String> {
+        let mut next = self.kept.clone();
+        next.remove(root, id)?;
+        self.save(next).map(drop)
+    }
+
+    /// How many the project at `root` has with what was found in it, and
+    /// whether any is new.
+    pub fn found(&mut self, root: &str, folders: &[&str]) -> Result<(usize, bool), String> {
+        let mut next = self.kept.clone();
+        let count = next.found(root, folders)?;
+        self.save(next).map(|new| (count, new))
+    }
+
     /// Writes `next` where it is another than what is kept, and tells
     /// whether it was.
     fn save(&mut self, next: Kept) -> Result<bool, String> {
@@ -514,27 +659,36 @@ pub(super) fn unread() -> bool {
     }
 }
 
-/// The project a workspace's folder is of: its work's, or the main checkout
-/// of its repository. None for a folder that is neither.
+/// The project a workspace's folder is of: its work's, the one without Git
+/// that has it, or the main checkout of its repository. None for a folder
+/// that is none of them.
 pub(crate) fn root_of(folder: &str) -> Option<String> {
     let kept = now();
-    match kept.work_at(folder) {
-        Some(work) => Some(work.root.clone()),
-        None => describe(folder).map(|(root, _)| root),
+    if let Some(work) = kept.work_at(folder) {
+        return Some(work.root.clone());
     }
+    let (root, _) = describe(folder)?;
+    let above = kept.around(&root).filter(|_| !super::catalog::rows_now().iter().any(|(_, at)| *at == root));
+    Some(above.map_or(root.clone(), |project| project.root.clone()))
+}
+
+/// The ways from the folder of the project at `root` to the repositories
+/// that it has in it.
+pub(super) fn inside(root: &str) -> Vec<PathBuf> {
+    let kept = now();
+    let listed = kept.projects.iter().filter(|project| project.root == root).flat_map(|project| &project.listed);
+    listed.filter(|listed| !listed.has(TAKEN_OUT)).filter_map(|listed| Path::new(&listed.folder).strip_prefix(root).ok().map(Path::to_path_buf)).collect()
 }
 
 /// What `folder`, or the nearest above it that says, is of: a work, by its
 /// place, or a project. Its repositories are told with the ids of the
 /// catalog's rows and of what is kept.
-#[allow(dead_code)]
 pub(crate) fn of(folder: &str) -> Of {
     let kept = now();
     let rows = super::catalog::rows_now();
     of_rows(&kept, &rows, folder)
 }
 
-#[allow(dead_code)]
 fn of_rows(kept: &Kept, rows: &[(String, String)], folder: &str) -> Of {
     let folder = Path::new(folder).components().as_path().to_str().unwrap_or(folder);
     // The row that tells of a folder: its own, or none.
@@ -544,14 +698,12 @@ fn of_rows(kept: &Kept, rows: &[(String, String)], folder: &str) -> Of {
         return kept.row(&work.row, start);
     }
     let own = checkout::folder(Path::new(folder)).to_str().unwrap_or(folder);
-    // A repository in the folder of a project without Git is of that one,
-    // unless it is a project itself.
-    let above = kept.projects.iter().filter(|project| holds(&project.root, folder) && project.root != own);
-    let above = above.filter(|project| match describe(own) {
-        Some((root, _)) => row(&root).is_empty() && project.listed.iter().any(|listed| listed.folder == root && !listed.has(TAKEN_OUT)),
-        None => true,
-    });
-    let start = above.max_by_key(|project| project.root.len()).map_or(own, |project| &project.root);
+    // A repository that is a project itself is of that one.
+    let above = match describe(own) {
+        Some((root, _)) => kept.around(&root).filter(|_| row(&root).is_empty()),
+        None => kept.projects.iter().filter(|project| holds(&project.root, folder)).max_by_key(|project| project.root.len()),
+    };
+    let start = above.map_or(own, |project| &project.root);
     kept.row(row(start), start)
 }
 
@@ -649,7 +801,7 @@ pub(super) mod tests {
         assert_eq!(Kept::decode(&other), None);
     }
 
-    fn scratch(name: &str) -> PathBuf {
+    pub(super) fn scratch(name: &str) -> PathBuf {
         use std::os::unix::fs::DirBuilderExt;
         let dir = std::env::temp_dir().join(format!("moonship-repositories-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -767,10 +919,10 @@ pub(super) mod tests {
         assert_eq!(of.repositories.iter().map(|one| (one.id.clone(), one.name.as_str(), one.at.as_str())).collect::<Vec<_>>(), [(id(1), "web", "."), (id(0xc1), "server", "../server")]);
         let lines = of.lines();
         assert_eq!(lines, format!("/dev/web\n/w/web/fix\n{}\n/w/web/fix/web\n/dev/web\n{}\n/w/web/fix/server\n/dev/server", id(1), id(0xc1)));
-        assert_eq!(Of::read(&lines, "/w/web/fix/web"), Some(of));
-        assert_eq!(Of::read("/dev/web\n", "/dev/web"), Some(Of { root: "/dev/web".into(), start: "/dev/web".into(), ..Of::default() }));
+        assert_eq!(Of::read(&lines), Some(of));
+        assert_eq!(Of::read("/dev/web\n"), Some(Of { root: "/dev/web".into(), start: "/dev/web".into(), ..Of::default() }));
         for wrong in ["", "/dev/web", "web\n", "/dev/web\n\nx\n/a\n/b", &lines[..lines.len() - 12]] {
-            assert_eq!(Of::read(wrong, "/dev/web"), None, "{wrong}");
+            assert_eq!(Of::read(wrong), None, "{wrong}");
         }
     }
 }

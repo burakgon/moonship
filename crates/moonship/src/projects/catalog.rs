@@ -999,6 +999,16 @@ impl Catalog {
         self.repositories.kept().project_of(&w.id, &w.folder)
     }
 
+    /// The project of workspace `id`, for what starts in `folder`: that is
+    /// where its agents start, in its place, or in one of its repositories,
+    /// also one that stands elsewhere.
+    pub fn project_for(&self, id: &str, folder: &str) -> Option<String> {
+        let w = self.data.workspaces.iter().find(|w| w.id == id)?;
+        let of = self.repositories.kept().row(id, &w.folder);
+        let within = |at: &str| !at.is_empty() && Path::new(folder).starts_with(at);
+        (within(&of.start) || within(&of.place) || of.repositories.iter().any(|one| within(&one.folder))).then_some(of.root)
+    }
+
     /// A project's folder moved: it stands where it stood, in its group,
     /// and has the repositories it had.
     pub fn moved(&mut self, from: &str, to: &str) {
@@ -1365,6 +1375,42 @@ impl Catalog {
             return Ok(workspace.id.clone());
         }
         self.add(folder, "", false)
+    }
+
+    /// Whether any saved workspace is of the project at `root`.
+    fn project(&self, root: &str) -> Result<(), String> {
+        const NONE: &str = "Add this folder as a project first.";
+        self.data.workspaces.iter().any(|w| self.project_of(w) == root).then_some(()).ok_or_else(|| NONE.into())
+    }
+
+    /// Puts the repository in `folder` into the project at `root`: its id.
+    pub fn add_repository(&mut self, root: &str, folder: &str) -> Result<String, String> {
+        self.project(root)?;
+        let id = self.repositories.add(root, folder)?;
+        self.changed();
+        Ok(id)
+    }
+
+    /// Takes one out again. Nothing on the disk changes, nor does a work
+    /// that has a worktree of it.
+    pub fn remove_repository(&mut self, root: &str, id: &str) -> Result<(), String> {
+        if self.data.workspaces.iter().any(|w| w.id == id && w.folder == root) {
+            return Err("This is the project’s own repository.".into());
+        }
+        self.repositories.remove(root, id)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Puts in what a worker found in the folder of a project without Git:
+    /// how many it has now.
+    pub fn found_repositories(&mut self, root: &str, folders: &[&str]) -> Result<usize, String> {
+        self.project(root)?;
+        let (count, new) = self.repositories.found(root, folders)?;
+        if new {
+            self.changed();
+        }
+        Ok(count)
     }
 
     /// Compare names in one project, including the branch or folder

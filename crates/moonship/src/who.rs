@@ -306,6 +306,11 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["value"], 3, Need::Person("read a project's variables")),
     line(Request::PROJECTS_TAG, &["relocate"], 3, Need::Person("move a project")),
     line(Request::PROJECTS_TAG, &["remove"], 2, Need::Person("remove a project")),
+    // Which repositories a project has: every agent started in it works in
+    // all of them.
+    line(Request::PROJECTS_TAG, &["repositories"], 3, Need::Person(REPOSITORIES)),
+    line(Request::PROJECTS_TAG, &["repository-add"], 1, Need::Person(REPOSITORIES)),
+    line(Request::PROJECTS_TAG, &["repository-remove"], 1, Need::Person(REPOSITORIES)),
     // The order of the list and its groups are the person's own.
     line(Request::PROJECTS_TAG, &["order"], 2, Need::Person("arrange the list")),
     line(Request::PROJECTS_TAG, &["groups"], 2, Need::Person("arrange the list")),
@@ -446,6 +451,9 @@ pub const GIT_PERSON: &str = "throw away or replace work in your name";
 fn push_replaces(words: &[&str]) -> bool {
     words.get(3) == Some(&"replace")
 }
+
+/// What the refusal of a change of a project's repositories says it was.
+const REPOSITORIES: &str = "change which repositories a project has";
 
 /// What the refusal of a pull request's act says it was.
 const PULL_PERSON: &str = "act on a pull request in your name";
