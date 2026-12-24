@@ -1053,7 +1053,8 @@ final class Flows: XCTestCase {
                     XCTAssertTrue(next.wait(for: \.isSelected, toEqual: true, timeout: 4))
                     selected = next
                 }
-                if tab.frame.midX > strip.frame.maxX { button("workspace-tab-5").swipeLeft() }
+                // How many tabs lie between depends on their names.
+                for _ in 0..<4 where tab.frame.midX > strip.frame.maxX { strip.swipeLeft() }
                 tab.tap()
                 XCTAssertTrue(grid.waitForExistence(timeout: 5))
                 let resume = XCTNSPredicateExpectation(predicate: restored, object: grid)
