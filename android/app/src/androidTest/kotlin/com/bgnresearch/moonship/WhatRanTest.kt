@@ -372,7 +372,7 @@ internal class WhatRanTest {
         // The computer has no more of it than this.
         ui.onNodeWithTag("ran-output").performScrollToIndex(1)
         seen("ran-cut")
-        ui.onNodeWithTag("ran-cut").assertTextEquals("The first 2.5 MB are not shown.")
+        ui.onNodeWithTag("ran-cut").assertTextEquals("The first 2.5\u00A0MB are not shown.")
     }
 
     /** Without a connection there are the rows, and of an output what the phone holds. The rest comes by itself with the next one, asked for once. */

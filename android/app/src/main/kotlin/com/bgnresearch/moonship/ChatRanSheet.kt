@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.Context
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
@@ -177,9 +178,12 @@ private fun ranRows(room: ChatRoom): (ChatRan) -> List<ChatRan.Row> {
     val language = LocalConfiguration.current.locales[0].language
     val there = deviceKind()
     return { ran ->
-        ran.rows(room.items, room.by, there, { EngineWords.of(context, language)?.say(it) ?: it }) { Formatter.formatShortFileSize(context, it) }
+        ran.rows(room.items, room.by, there, { EngineWords.of(context, language)?.say(it) ?: it }) { sized(context, it) }
     }
 }
+
+/** How much [bytes] are, which no line parts. */
+private fun sized(context: Context, bytes: Long) = Formatter.formatShortFileSize(context, bytes).replace(' ', '\u00A0')
 
 /** Under an answer, what ran in its turn: it opens What Ran, or the turn itself where that would have no row. It says it in fewer words where it is given less
  * room than all of them have in one line, and in several lines where not even those have it. */
@@ -431,7 +435,7 @@ private fun ColumnScope.RanOutput(room: ChatRoom, run: ChatRan.Run) {
                 misses && (place.refused || !room.there) -> Box(Modifier.fillMaxWidth().heightIn(min = Measure.target).clickable(role = Role.Button, onClick = place::fetch)
                     .testTag("ran-again"), contentAlignment = Alignment.CenterStart) { Text(t(R.string.card_not_fetched), color = ink.warning, style = Type.second) }
                 misses -> Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("ran-reads"), contentAlignment = Alignment.Center) { TurningRing(size = 18.dp) }
-                !goes && missing > 0 -> Quiet(t(R.string.ran_cut, Formatter.formatShortFileSize(LocalContext.current, missing)), Modifier.padding(bottom = 12.dp).testTag("ran-cut"))
+                !goes && missing > 0 -> Quiet(t(R.string.ran_cut, sized(LocalContext.current, missing)), Modifier.padding(bottom = 12.dp).testTag("ran-cut"))
                 !goes && parts.isEmpty() -> Quiet(t(R.string.ran_no_output), Modifier.testTag("ran-nothing"))
             }
         }

@@ -146,7 +146,7 @@ internal class WhatRanFlowTest : Tour() {
         tap("ran-of-t9")
         seen("ran-row-pictures")
         val clip = ui.runOnUiThread<String> { room.items.first { it.id == "t9" }.json.getJSONObject("ran").getJSONArray("clips").getJSONObject(0).getString("path") }
-        node("ran-row-clip-0").assertTextEquals("status-page.mp4 · 4.2 MB", clip)
+        node("ran-row-clip-0").assertTextEquals("status-page.mp4 · 4.2\u00A0MB", clip)
         shot("ran-pictures", 900)
         ui.onAllNodes(hasTestTag("chat-picture") and hasAnyAncestor(hasTestTag("ran-row-pictures")))[0].performClick()
         seen("look")
