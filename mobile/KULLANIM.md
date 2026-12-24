@@ -262,6 +262,42 @@ ajana verir.
 - **Çalışma Alanını Sil…** önce neyin kalıcı olarak kaybolacağını, sonra
   orada hâlâ neyin çalıştığını, sonra neyin gidip neyin kaldığını söyler.
 
+## Birden çok depo
+
+Bir projenin birden çok Git deposu olabilir. Depolar bilgisayarda, pencereden
+ya da `moonship projects repositories` ile eklenir; bilgisayarda görünür
+görünmez telefona da gelir. Tek depoda bunların hiçbiri yoktur.
+
+**Değişiklikler**’de her deponun bir başlığı vardır: adı, dosyaları ve
+satırları, gönderilmeyi bekleyenler, pull request’i. Alttaki düğme bunlardan
+biri içindir ve hangisi olduğunu söyler: “web: 3 Dosyayı Commit Et…”. Adı en
+belirgin duran odur. Başka birini seçmek için başlığına dokunun, bir kez daha
+dokununca katlanır. Bir dosyanın yanındaki işaret de deposunu seçer; dosyaya
+dokunmak farkını açar ve hiçbir şey seçmez. Bir depoda hiçbir şey bırakmayan
+commit, değişiklik olan sıradakine geçer. Yarım bıraktığınız mesaj kendi
+deposunda bekler. Değişiklik olmayan depolar üçten çoksa tek satırda durur:
+“Değişiklik olmayan 5 depo daha”.
+
+**…** seçili deponun adımlarını, en sonda da hepsi için olanları tutar: **web
+ve server: 4 Dosyayı Commit Et…** ve **web ve server: Gönder**. Yazdığınız
+mesaj hepsine gider; boş bırakırsanız her biri kendi mesajını alır. İlk
+reddeden depo işi durdurur; düğmenin üstündeki satır hangilerinin gittiğini ve
+neden durduğunu söyler.
+
+Her deponun kendi pull request’i vardır, listelerde “server #8” diye geçer;
+sayfası birlikte gittiği pull request’e götürür. Listedeki bir satır, önce
+bakılması gerekenin işaretini taşır. **Dosyalar**’ın en üstünde depolar durur,
+arama hepsinin içinde arar. Sohbette bir yanıtın altındaki düğme her birinde
+neyin değiştiğini sayar: “web ve server: 6 dosya”. Geri alınan bir mesaj,
+dosyaları ya hepsinde geri alır ya hiçbirinde.
+
+**Yeni Dal** dalı bunların birkaçında birden açar; her biri ötekilerin yanında
+kendi klasöründedir ve ajan hepsinde çalışır. **Depolar** için ona bir kez
+daha dokunun: her deponun bir işareti, sağında da başlayacağı dal vardır.
+İşaretler bir sonraki işte bıraktığınız gibi gelir. Dışarıda bıraktığınız bir
+depo sonra da katılabilir: işin satırına uzun basıp **Depo Ekle**’yi seçin.
+**Sil…** her biri için neyin kaybolacağını, neyin gidip neyin kaldığını söyler.
+
 ## Tarayıcı ve Ekranlar
 
 Tarayıcıda sayfa bütün ekranı kullanır, adres altta durur. iPhone’da her

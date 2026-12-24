@@ -99,6 +99,18 @@ A repository whose own Git hooks or settings run programs is asked about once, i
 
 A computer with Moonship before 0.17 shows the changes without the button: stage files in their diff and choose **Commit Staged Files**.
 
+## Several repositories
+
+A project can have several Git repositories. They are added on the computer, in the window or with `moonship projects repositories`, and the phone has them as soon as the computer has. With one repository nothing of this is there.
+
+**Changes** has a heading for each: its name, its files and lines, what waits to be pushed, its pull request. The button at the foot is for one of them and says which: “Commit 3 Files in web…”. That is the one with the strongest name. Tap another heading to choose that one, and once more to fold it. A mark beside a file chooses its repository too; a tap on the file opens its diff and chooses nothing. A commit that leaves nothing in one goes on to the next with changes. A message you leave half written waits in its own repository. More than three without changes stand in one row, “5 more without changes”.
+
+**…** has the steps of the chosen one and, at its end, those for all of them: **Commit 4 Files in web and server…** and **Push web and server**. One message goes to each; left empty, each gets one of its own. The first that refuses ends it, and the line over the button says which went and why it stopped.
+
+Each repository has its own pull request, “server #8” in the lists, and its page leads to the one it goes with. A row of the list has the mark of the one that needs a look first. **Files** has the repositories at its top, and its search looks through all of them. In a chat the button under an answer counts what changed in each, “6 files in web and server”, and a message taken back takes the files back in all of them or in none.
+
+**New Branch** makes the branch in several of them, each in a folder beside the others, and the agent works in all. Tap it once more for **Repositories**: a tick for each, and at its right the branch it starts from. The next work has the ticks as you left them. A repository you left out joins later: touch and hold the row of the work for **Add Repository**. **Delete…** says of each what is lost, what goes and what stays.
+
 ## Browser and screens
 
 The browser opens the computer's pages through the connection. Its empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New Tab, Tabs, Find in Page, Share, Desktop Site, Mark Up and Send, and Full Screen.
@@ -135,7 +147,7 @@ The version name comes from the workspace's `../Cargo.toml`; raise `versionCode`
 ## What was tested
 
 - Unit tests of the app, the bridge and the terminal: the list's order, where a row that is moved lands, its colours and where each press leads, names of new workspaces, branches, what waits to be started, the ship answer, chosen files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
-- UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a project's page and the start of new work, a session with its tabs, menus, Terminal and chat, a new tab and one that closes, Notifications, Tasks, Changes with commit, push, pull request, conflicts and branches, a project taken out of Moonship, the browser and Settings; on a phone, the cover and the inner screen of a foldable, and a tablet, in light and OLED, in English and Turkish.
+- UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a project's page and the start of new work, a session with its tabs, menus, Terminal and chat, a new tab and one that closes, Notifications, Tasks, Changes with commit, push, pull request, conflicts and branches, a project with several repositories from its ticks to its deletion, a project taken out of Moonship, the browser and Settings; on a phone, the cover and the inner screen of a foldable, and a tablet, in light and OLED, in English and Turkish.
 - Not tested here: a physical phone, camera scanning, approving on a real Mac and GitHub itself.
 
 Read [the transport and engine notes](DEPENDENCIES.md) before changing the Go networking library or the Rust terminal. [The cross-platform checklist](../docs/cross-platform.md) lists what every client does.

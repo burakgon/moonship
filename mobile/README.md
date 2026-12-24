@@ -248,6 +248,40 @@ diff to write a note on it; **Send 2 Notes to the Agent** hands them over.
 - **Delete Workspace…** says first what would be lost for good, then what
   still works there, then what goes and what stays.
 
+## Several repositories
+
+A project can have several Git repositories. They are added on the computer,
+in the window or with `moonship projects repositories`, and the phone has them
+as soon as the computer has. With one repository nothing of this is there.
+
+**Changes** has a heading for each: its name, its files and lines, what waits
+to be pushed, its pull request. The button at the foot is for one of them and
+says which: “Commit 3 Files in web…”. That is the one with the strongest name.
+Tap another heading to choose that one, and once more to fold it. A mark
+beside a file chooses its repository too; a tap on the file opens its diff and
+chooses nothing. A commit that leaves nothing in one goes on to the next with
+changes. A message you leave half written waits in its own repository. More
+than three without changes stand in one row, “5 more without changes”.
+
+**…** has the steps of the chosen one and, at its end, those for all of them:
+**Commit 4 Files in web and server…** and **Push web and server**. One message
+goes to each; left empty, each gets one of its own. The first that refuses
+ends it, and the line over the button says which went and why it stopped.
+
+Each repository has its own pull request, “server #8” in the lists, and its
+page leads to the one it goes with. A row of the list has the mark of the one
+that needs a look first. **Files** has the repositories at its top, and its
+search looks through all of them. In a chat the button under an answer counts
+what changed in each, “6 files in web and server”, and a message taken back
+takes the files back in all of them or in none.
+
+**New Branch** makes the branch in several of them, each in a folder beside
+the others, and the agent works in all. Tap it once more for **Repositories**:
+a tick for each, and at its right the branch it starts from. The next work has
+the ticks as you left them. A repository you left out joins later: hold the
+row of the work for **Add Repository**. **Delete…** says of each what is lost,
+what goes and what stays.
+
 ## Browser and Screens
 
 The browser gives the page the whole screen, with the address at its
