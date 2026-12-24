@@ -1236,9 +1236,19 @@ private struct StartField: View {
                     .disabled(waits || !asks)
                     .accessibilityIdentifier("new-workspace-attach")
                 TextField(
-                    text: Binding(get: { words }, set: { draft.write($0, for: id) }), axis: .vertical
+                    text: Binding(get: { words }, set: { draft.write($0, for: id) }), prompt: Text(verbatim: ""),
+                    axis: .vertical
                 ) {
                     question(now, asks: asks)
+                }
+                // Drawn here: the field's own stays where it stood in two
+                // lines once the page was narrow for a moment, as while a
+                // phone is turned: half a line too low, and cut.
+                .background(alignment: .leading) {
+                    if words.isEmpty {
+                        question(now, asks: asks).foregroundStyle(.placeholder).lineLimit(1).minimumScaleFactor(0.7)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
