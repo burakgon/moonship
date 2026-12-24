@@ -682,6 +682,11 @@ impl Follow {
             return;
         };
         let modes = screen.modes();
+        // Half drawn still: again, for as long as this step has.
+        if modes.synchronized && now < until {
+            self.out[0].at = worked(now, began) + STEP;
+            return;
+        }
         let Some(shown) = prompt::prompt(&screen).filter(|_| modes.bracketed_paste) else {
             // Brought back to the front, it draws its prompt and sets its
             // modes again: a moment for that.

@@ -656,6 +656,13 @@ impl Follow {
             self.out[0].at = self.again(self.watch.after(now), now);
             return;
         };
+        // In the middle of a frame the screen shows neither what was there
+        // nor what comes: looked at again until the frame is whole, for as
+        // long as this step has.
+        if screen.modes().synchronized && now < until {
+            self.out[0].at = worked(now, began) + STEP;
+            return;
+        }
         let draft = editor(&screen);
         match step {
             Step::Begins | Step::Given(_) => {}

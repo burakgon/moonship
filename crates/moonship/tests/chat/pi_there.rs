@@ -229,6 +229,7 @@ fn what_is_said_after_going_back_goes_on_from_there_and_a_message_of_the_chat_co
     assert!(back(&mut client, &sent).1.contains(r#""ok":true"#));
     say(&ms, &id, "typed after it", "You said: typed after it", 1);
     client.until(|l| l.contains("You said: typed after it"));
+    over(&mut client, "typed after it");
     assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"));
     let shown = ["one", "typed after it"];
     let all = ["one", "two", "two, better", "from there", "typed after it"];
@@ -842,6 +843,26 @@ fn messages_sent_while_pi_goes_back_wait_and_go_once_in_their_order() {
     assert_eq!(heard(&ms, FIRST)[2..], words);
     let page = page(&mut client);
     assert_eq!((answered(&page, &["one", "two"]), page.matches("You said: meanwhile").count()), (vec!["one"], 5));
+}
+
+/// Pi draws its screen anew at every answer, and a busy computer may stop it
+/// in the middle of that: a message whose turn comes just then waits for the
+/// rest, and is not refused for a prompt that is not drawn yet.
+#[test]
+fn a_message_waits_until_pi_has_drawn_its_screen() {
+    for extension in [true, false] {
+        let ms = lab(extension);
+        let id = pi(&ms, &["one"]);
+        let (mut client, _) = chat(&ms, &id);
+        std::fs::write(ms.dir.join("home/pi-draws"), "0.3").unwrap();
+        let words: Vec<String> = (1..=4).map(|n| format!("drawn {n}")).collect();
+        for (n, words) in words.iter().enumerate() {
+            client.say(&format!(r#"{{"key":"k-{n}","do":"send","text":"{words}"}}"#));
+        }
+        let lines = client.until(|l| l.contains("You said: drawn 4") || l.contains(r#""state":"failed""#)).join("\n");
+        assert!(!lines.contains(r#""state":"failed""#), "{lines}");
+        assert_eq!(heard(&ms, FIRST)[1..], words);
+    }
 }
 
 /// A Pi that says it did not, one that says nothing, and one whose line ends

@@ -70,6 +70,7 @@ fn forked_after_each(extension: bool) {
     turned(&ms, &id, &mut client, "from the chat");
     say(&ms, &id, "typed after it", "You said: typed after it", 1);
     client.until(|l| l.contains("You said: typed after it"));
+    over(&mut client, "typed after it");
     until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
     let (lines, chat, was, there) = (page(&mut client), field(&first, "chat").unwrap(), file(&ms, FIRST), typed(&ms));
     let all = ["one", "two", "from the chat", "typed after it"];

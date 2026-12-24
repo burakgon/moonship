@@ -104,16 +104,20 @@ sub report {
 }
 sub status { my ($state, $said) = @_; print "\e]7501;state=$state:app=pi" . (defined $said ? ':msg=' . b64($said) : '') . "\e\\" }
 
+# A frame goes out as Pi's do (pi-tui's `doRender`): in one piece, between the marks that tell a terminal when it is
+# whole (mode 2026). `pi-draws` says for how many seconds it stops in the middle of each.
 my ($editor, $last, $list) = ('', '', 0);
 sub draw {
-    print "\e[H\e[2J";
-    print " pi stand-in\r\n";
-    print " $last\r\n" if $last ne '';
-    return print " Which model?\r\n > neon\r\n   argon\r\n" if $list;
-    (my $shown = $editor) =~ s/\n/\r\n /g;
-    print '─' x 60, "\r\n";
-    print " $shown\r\n";
-    print '─' x 60, "\r\n";
+    my ($begins, $rest) = ("\e[?2026h\e[H\e[2J pi stand-in\r\n", $last ne '' ? " $last\r\n" : '');
+    if ($list) {
+        $rest .= " Which model?\r\n > neon\r\n   argon\r\n";
+    } else {
+        my $rule = '─' x 60;
+        (my $shown = $editor) =~ s/\n/\r\n /g;
+        $rest .= "$rule\r\n $shown\r\n$rule\r\n";
+    }
+    if (open my $in, '<', "$home/pi-draws") { print $begins; $begins = ''; select undef, undef, undef, <$in> }
+    print "$begins$rest\e[?2026l";
 }
 sub shown { $last = $_[0]; draw() }
 
