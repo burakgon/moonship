@@ -107,7 +107,7 @@ impl Bar {
         let Some(group) = self.list.groups.get(group) else { return String::new() };
         match &self.list.temps.sign {
             Some(folder) if group.name == self.list.active => format!("New temp project in {}", self.abbreviate(folder)),
-            _ => format!("New temp project in ~ on {}", group.title()),
+            _ => format!("New temp project in ~ on {}", group.place()),
         }
     }
 

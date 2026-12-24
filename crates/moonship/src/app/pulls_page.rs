@@ -1044,7 +1044,7 @@ impl PullsPage {
         p.text(Rect { x: tell.x + p.px(26.), y: tell.y + p.px(22.), width: inner - p.px(26.), height: p.px(18.) }, "Its number, title and address are the agent's first message.", Style::Note, Align::Start, c.tertiary);
         // Where it goes, and the two buttons.
         let wher = Rect { x, y: go.y, width: cancel.x - x - p.px(8.), height: go.height };
-        let said = start.failed.clone().unwrap_or_else(|| format!("In {}, on {}", start.row.project, self.computer));
+        let said = start.failed.clone().unwrap_or_else(|| format!("In {}, on {}", start.row.project, self.computer.replacen("This ", "this ", 1)));
         p.text(wher, &fit(&said, Style::Note, wher.width, scale), Style::Note, Align::Start, if start.failed.is_some() { theme.danger() } else { c.tertiary });
         the::button(p, cancel, "Cancel", None, the::Kind::Quiet, State::hover(lit(&Spot::StartCancel)), theme);
         the::button(p, go, if start.working { "Starting…" } else { START_GO }, None, the::Kind::Main, State::hover(lit(&Spot::StartGo)), theme);

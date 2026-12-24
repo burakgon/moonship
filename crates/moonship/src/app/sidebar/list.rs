@@ -317,6 +317,15 @@ impl Group {
         }
     }
 
+    /// Its title as a sentence has it: "this Mac", or its name.
+    pub(super) fn place(&self) -> &str {
+        match self.name.as_str() {
+            "local" if cfg!(target_os = "macos") => "this Mac",
+            "local" => "this computer",
+            name => name,
+        }
+    }
+
     pub(super) fn connected(&self) -> bool {
         matches!(self.status.as_str(), "local" | "online")
     }

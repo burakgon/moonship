@@ -1249,7 +1249,7 @@ impl ProjectsPage {
         self.choices(form, ground, &[(Spot::Mode(0), "Folder", folder), (Spot::Mode(1), "Clone", address), (Spot::Mode(2), "New", !folder && !address)]);
         form.y += form.px(CONTROL + 18.);
         if folder {
-            form.words(&format!("A folder on {} that holds a project, or will. It is added as it is: nothing in it is changed.", section.title), Ink::Secondary, Style::Message, 3);
+            form.words(&format!("A folder on {} that holds a project, or will. It is added as it is: nothing in it is changed.", section.place()), Ink::Secondary, Style::Message, 3);
             form.y += form.px(8.);
             let y = form.y;
             form.button(Spot::Act(Act::OpenFolder), "Choose Folder…", Look::Primary, form.x, y);
