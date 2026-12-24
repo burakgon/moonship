@@ -277,10 +277,15 @@ final class Repositories {
     private func isWhole(_ key: Data) -> Bool { key == chosen || isOpen(key) || writing?.contains(key) == true }
 
     private func take(_ told: [Data: RepositoryLook], since begun: Int) {
+        let before = self.told
         self.told = told
         for one in all {
             let key = one.id.key
-            guard let look = told[key] else { continue }
+            guard var look = told[key] else { continue }
+            // No server was asked. Until the computer hears something new of
+            // its pull request, what was seen of that is newer, as of one that
+            // was opened just now.
+            if let seen = looks[key], before[key]?.pull == look.pull, seen.branch == look.branch { look.pull = seen.pull }
             // What stands open says what its files say.
             let read = reads[key, default: 0] > begun || isWhole(key)
             looks[key] = look.problem.isEmpty && read ? whole(one, look) ?? look : look

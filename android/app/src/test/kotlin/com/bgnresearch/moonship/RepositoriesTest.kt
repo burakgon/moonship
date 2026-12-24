@@ -140,6 +140,38 @@ class RepositoriesTest {
         assertFalse(several.isThere(several.all.first()))
     }
 
+    /** The look at all of them asks no server. A pull request that was opened just now stays at its repository's name as another is chosen, though the
+     * computer has not noted it yet. What it notes later is taken, and nothing of a pull request goes along to another branch. */
+    @Test fun aPullRequestThatWasJustOpenedStaysAtItsName() = withRepositories("beside", 1, change = {
+        it[0].files = emptyList()
+        it[0].look.remove("pull")
+        it[1].files = listOf("db.rs" to false)
+    }) {
+        open()
+        several.press(id("web"))
+        until { chosen == "web" && several.takesPress && changes("web").ship != null }
+        assertNull(several.looks[id("web")]?.pull)
+        fun pull(checks: String) = JSONObject("""{"number":128,"title":"","url":"https://github.com/acme/web/pull/128","state":"open","checks":"$checks"}""")
+        val web = this["web"]
+        web.look.put("pull", pull("passing"))
+        changes("web").refresh(github = true)
+        until { several.looks[web.id]?.pull != null }
+        // The computer itself has not looked at GitHub since.
+        web.look.remove("pull")
+        several.press(id("server"))
+        until { chosen == "server" }
+        repeat(2) { several.looked() }
+        fun mark() = several.looks[web.id]?.pull?.let { Triple(it.number, it.state, it.checks) }
+        assertEquals(Triple(128, "open", "passing"), mark())
+        web.look.put("pull", pull("running"))
+        repeat(2) { several.looked() }
+        assertEquals(Triple(128, "open", "running"), mark())
+        web.look.remove("pull")
+        web.look.put("branch", "ms/other")
+        several.looked()
+        assertNull(mark())
+    }
+
     @Test fun aProjectOfOneRepositoryAndAnEarlierComputerNameNone() {
         for (name in listOf("one", "an earlier version")) for (row in Examples.list(Examples.repositories("lists", name)).workspaces) {
             assertFalse(row.hasSeveral)

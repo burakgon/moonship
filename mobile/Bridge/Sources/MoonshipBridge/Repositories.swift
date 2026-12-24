@@ -61,7 +61,7 @@ public struct RepositoryLook: Sendable, Equatable {
     /// empty for none.
     public let paused: String
     /// Its pull request as the computer saw it last.
-    public let pull: PullNote?
+    public var pull: PullNote?
     /// Why it cannot be read, or what stands in the way; empty where nothing
     /// is said.
     public let problem: String

@@ -155,6 +155,47 @@ import Testing
         #expect(several.all.first.map(several.isThere) == false)
     }
 
+    /// The look at all of them asks no server. A pull request that was opened
+    /// just now stays at its repository's name as another is chosen, though the
+    /// computer has not noted it yet. What it notes later is taken, and nothing
+    /// of a pull request goes along to another branch.
+    @Test func aPullRequestThatWasJustOpenedStaysAtItsName() async throws {
+        let there = try await ToldRepositories("beside", row: 1) {
+            $0[0].files = []
+            $0[0].look["pull"] = nil
+            $0[1].files = [("db.rs", false)]
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server, book) = (there.key("web"), there.key("server"), there.book("web"))
+        several.press(web)
+        try await there.computer.until { several.chosen == web && several.takesPress && book.ship != nil }
+        #expect(several.looks[web]?.pull == nil)
+        func pull(_ checks: String) -> [String: Any] {
+            [
+                "number": 128, "url": "https://github.com/acme/web/pull/128", "state": "open", "checks": checks,
+                "title": "Keep people signed in", "base": "main",
+            ]
+        }
+        there.repositories[0].look["pull"] = pull("passing")
+        book.refresh(github: true)
+        try await there.computer.until { several.looks[web]?.pull != nil }
+        // The computer itself has not looked at GitHub since.
+        there.repositories[0].look["pull"] = nil
+        several.press(server)
+        try await there.computer.until { several.chosen == server }
+        func mark() -> [String] { several.looks[web]?.pull.map { ["\($0.number)", $0.state, $0.checks] } ?? [] }
+        for _ in 0..<2 { await several.looked() }
+        #expect(mark() == ["128", "open", "passing"])
+        there.repositories[0].look["pull"] = pull("running")
+        for _ in 0..<2 { await several.looked() }
+        #expect(mark() == ["128", "open", "running"])
+        there.repositories[0].look["pull"] = nil
+        there.repositories[0].look["branch"] = "ms/other"
+        await several.looked()
+        #expect(mark().isEmpty)
+    }
+
     @Test func aProjectOfOneRepositoryAndAnEarlierComputerAskNothingOfSeveral() async throws {
         for name in ["one", "an earlier version"] {
             var list = try Told.repositories("lists", name)

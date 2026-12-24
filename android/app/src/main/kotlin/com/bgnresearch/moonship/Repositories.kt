@@ -300,9 +300,13 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     private fun isWhole(id: String): Boolean = id == chosen || isOpen(id) || writing?.contains(id) == true
 
     private fun take(answer: Map<String, RepositoryLook>, begun: Int) {
+        val before = told
         told = answer
         for (one in all) {
-            val look = answer[one.id] ?: continue
+            var look = answer[one.id] ?: continue
+            // No server was asked. Until the computer hears something new of its pull request, what was seen of that is newer, as of one that was
+            // opened just now.
+            seen[one.id]?.let { if (before[one.id]?.pull == look.pull && it.branch == look.branch) look = look.copy(pull = it.pull) }
             // What stands open says what its files say.
             val read = (reads[one.id] ?: 0) > begun || isWhole(one.id)
             seen[one.id] = (if (read && look.problem.isEmpty()) whole(one.id, look) else null) ?: look
