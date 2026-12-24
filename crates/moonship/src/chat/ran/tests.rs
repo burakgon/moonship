@@ -443,19 +443,35 @@ fn the_last_lines_of_each_tool_say_how_its_run_ended_and_how_many() {
         ("rake test", "12 runs, 24 assertions, 1 failures, 0 errors, 1 skips\n", count(Failed, 10, 1, 1)),
         ("composer test", "\n  Tests:    1 failed, 1 skipped, 40 passed (84 assertions)\n  Duration: 0.12s\n", count(Failed, 40, 1, 1)),
         ("make test", "OK (42 tests, 84 assertions)\n", count(Passed, 42, 0, 0)),
+        ("bin/rails test", "Running 12 tests in a single process\n\n............\n\nFinished in 0.312s, 32.05 runs/s, 64.10 assertions/s.\n12 runs, 24 assertions, 0 failures, 0 errors, 0 skips\n", count(Passed, 12, 0, 0)),
+        ("php artisan test", "\n   PASS  Tests\\Unit\\RetryTest\n  ✓ once\n\n  Tests:    1 passed (1 assertions)\n  Duration: 0.12s\n", count(Passed, 1, 0, 0)),
+        ("vendor/bin/pest", "\n  Tests:    1 failed, 2 passed (3 assertions)\n  Duration: 0.12s\n", count(Failed, 2, 1, 0)),
+        ("python manage.py test", "Found 12 test(s).\nCreating test database for alias 'default'...\n............\nRan 12 tests in 0.312s\n\nOK\nDestroying test database for alias 'default'...\n", count(Passed, 12, 0, 0)),
+        ("./manage.py test web --keepdb", "Ran 12 tests in 0.312s\n\nFAILED (failures=1)\nPreserving test database for alias 'default'...\n", count(Failed, 11, 1, 0)),
+        // Its programs that make it short.
+        ("xcodebuild test -scheme Orbit 2>&1 | xcbeautify", "Test Suite OrbitTests started\n    ✔ testA (0.012 seconds)\nExecuted 42 tests, with 0 failures (0 unexpected) in 3.4 (3.5) seconds\nTest Succeeded\n", just(Passed)),
+        ("xcodebuild test -scheme Orbit | xcpretty", "▸ Test Succeeded\n\n\nExecuted 0 tests, with 0 failures (0 unexpected) in 0.0 (0.1) seconds\n", just(Own::Unseen)),
+        ("xcodebuild test -scheme Orbit | xcbeautify", "    ✖ testA, XCTAssertEqual failed\n", Said::default()),
+        ("make tests", "# TOTAL: 5\n# PASS:  3\n# SKIP:  1\n# XFAIL: 1\n# FAIL:  0\n# XPASS: 0\n# ERROR: 0\n", count(Passed, 4, 0, 1)),
+        ("make tests", "# TOTAL: 5\n# PASS:  4\n# SKIP:  0\n# XFAIL: 0\n# FAIL:  0\n# XPASS: 1\n# ERROR: 0\n", count(Failed, 4, 1, 0)),
     ];
     let wrong: Vec<String> = table.iter().filter(|(line, text, told)| says(line, text) != *told).map(|(line, text, told)| format!("{line}: {text}\n  {:?}, not {told:?}", says(line, text))).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
-fn a_number_is_told_only_where_all_of_the_output_is_in_sight() {
+fn a_number_is_told_only_where_what_is_in_sight_holds_all_of_them() {
     use Own::{Failed, Passed};
     // Cut by what it went through, by its agent, or before it was shown.
     assert_eq!(says("cargo test 2>&1 | tail -5", CARGO), just(Passed));
     assert_eq!(says("cargo test 2>&1 | tee log.txt", CARGO), count(Passed, 42, 0, 1));
     assert_eq!(says("cargo test", &format!("... [120 lines truncated] ...\n{CARGO}")), Said::default());
-    assert_eq!(says("pytest", "1 failed, 41 passed in 0.12s\n\n[Showing lines 10-20 of 20. Full output: /tmp/x]"), just(Failed));
+    assert_eq!(says("cargo test", &format!("{CARGO}\n\n[Showing lines 10-20 of 20. Full output: /tmp/x]")), just(Passed));
+    // The last lines of most tools count all of them.
+    assert_eq!(says("pytest", "1 failed, 41 passed in 0.12s\n\n[Showing lines 10-20 of 20. Full output: /tmp/x]"), count(Failed, 41, 1, 0));
+    assert_eq!(says("pytest -q 2>&1 | tail -1", "41 passed in 0.12s"), count(Passed, 41, 0, 0));
+    assert_eq!(says("npx vitest run 2>&1 | tail -6", " Test Files  5 passed (5)\n      Tests  42 passed (42)\n   Duration  312ms\n"), count(Passed, 42, 0, 0));
+    assert_eq!(says("npm test 2>&1 | tail -6", " Test Files  5 passed (5)\n      Tests  42 passed (42)\n   Duration  312ms\n"), just(Passed));
     assert_eq!(says("cargo test > log.txt 2>&1; tail -5 log.txt", CARGO), just(Passed));
     assert_eq!(says("cargo test > log.txt 2>&1; cat log.txt", CARGO), count(Passed, 42, 0, 1));
     assert_eq!(says("cargo test > log.txt 2>&1", CARGO), Said::default());
@@ -465,9 +481,10 @@ fn a_number_is_told_only_where_all_of_the_output_is_in_sight() {
     assert_eq!(says("cargo test > log.txt 2>&1; cat old.txt log.txt", CARGO), Said::default());
     assert_eq!(says("cargo test 2>&1 | head -3 > log.txt; cat log.txt", CARGO), Said::default());
     // Another's words among them, or a second run of the same.
-    assert_eq!(says("cat old.log; cargo test", CARGO), Said::default());
-    assert_eq!(says("cargo test -p a; cargo test -p b", CARGO), Said::default());
-    assert_eq!(says("git add -A && cargo test", CARGO), count(Passed, 42, 0, 1));
+    assert_eq!(says("cat old.log; cargo test", CARGO), just(Passed));
+    assert_eq!(says("cargo test; cat old.log", CARGO), Said::default());
+    assert_eq!(says("cargo test -p a; cargo test -p b", CARGO), just(Passed));
+    assert_eq!(says("git add -A && cargo test; git diff --stat; git log --oneline -3; grep -n retry src/a.rs", CARGO), count(Passed, 42, 0, 1));
 }
 
 #[test]
@@ -485,6 +502,10 @@ fn a_line_that_says_all_went_well_is_taken_only_where_nothing_out_of_sight_could
     // Picked from the middle, one that fell over is not among them.
     assert_eq!(says("cargo test 2>&1 | grep 'test result'", ok), Said::default());
     assert_eq!(says("cargo test 2>&1 | grep -E '^error|test result'", ok), just(Passed));
+    assert_eq!(says("cargo test 2>&1 | grep -E '^test result|FAILED|panicked|error(\\[|:)'", ok), just(Passed));
+    assert_eq!(says("cargo test 2>&1 | grep -E 'test result:|error\\['", ok), Said::default());
+    assert_eq!(says("cargo test 2>&1 | grep -v 'Compiling' | tail -3", ok), just(Passed));
+    assert_eq!(says("cargo test 2>&1 | grep -v '^error' | tail -3", ok), Said::default());
     assert_eq!(says("cargo test 2>&1 | head -50", ok), Said::default());
     assert_eq!(says("cargo test 2>/dev/null | tail -3", ok), Said::default());
     assert_eq!(says("cargo test 2>&1 | grep 'test result'", &ok.replace("ok. 42 passed; 0", "FAILED. 41 passed; 1")), just(Failed));
@@ -505,13 +526,15 @@ fn a_line_that_says_all_went_well_is_taken_only_where_nothing_out_of_sight_could
     assert_eq!(says("npx playwright test | tail -3", "\n  3 skipped\n  41 passed (3.2s)\n"), just(Passed));
     // Of the files nothing is in sight.
     assert_eq!(says("npx jest 2>&1 | grep Tests:", "Tests:       42 passed, 42 total\n"), Said::default());
-    assert_eq!(says("npx vitest run | grep -E 'Tests|Files'", " Test Files  5 passed (5)\n      Tests  42 passed (42)\n"), Said::default());
+    let vitest = " Test Files  5 passed (5)\n      Tests  42 passed (42)\n";
+    assert_eq!(says("npx vitest run | grep -E 'Tests|Files'", vitest), Said::default());
+    assert_eq!(says("npx vitest run | grep -E 'Tests|Files|Errors'", vitest), just(Passed));
     // XCTest ran before it and may have failed.
     assert_eq!(says("swift test | tail -1", "✔ Test run with 42 tests in 3 suites passed after 0.012 seconds.\n"), Said::default());
     assert_eq!(says("npx mocha | grep passing", "  42 passing (15ms)\n"), Said::default());
     // Said once for all of it, wherever it was picked from.
     assert_eq!(says("xcodebuild test | grep -E 'SUCCEEDED|FAILED'", "** TEST SUCCEEDED **\n"), just(Passed));
-    assert_eq!(says("pytest | tail -1", "41 passed in 0.12s"), just(Passed));
+    assert_eq!(says("pytest | grep passed", "41 passed in 0.12s"), just(Passed));
     // It tells of the tests, not of what else was asked for.
     assert_eq!(says("pytest | tail -2", "FAIL Required test coverage of 90% not reached. Total coverage: 45.00%\n41 passed in 0.12s"), Said::default());
 }
@@ -837,7 +860,7 @@ fn a_run_that_began_counts_whatever_else_of_it_was_not_there() {
         (ran("make test", 2, "pytest -q\n42 passed in 0.12s\nmake: shellcheck: No such file or directory\nmake: *** [Makefile:3: test] Error 127\n"), "failed tests"),
         (ran("npm test", 1, "> web@1.0.0 test\n> vitest run && npm run types\n\n Test Files  2 passed (2)\n      Tests  5 passed (5)\n\nnpm error Missing script: \"types\"\n"), "failed tests"),
         (ran("cargo test --test shell", 101, &format!("thread 'opens' panicked at tests/shell.rs:9:5:\nsh: line 1: cd: web: No such file or directory\n{bad}")), "failed tests 1/4"),
-        (ran("cargo test --test shell 2>&1 | tail -20", 0, &format!("bash: line 1: cargo: command not found\n{bad}")), "failed tests"),
+        (ran("cargo test --test shell 2>&1 | tail -20", 0, &format!("bash: line 1: cargo: command not found\n{bad}")), "failed tests 1/4"),
         // A folder that is not there does not hold up what `;` stands before.
         (ran("cd web; cargo test", 101, &format!("bash: line 1: cd: web: No such file or directory\n{bad}")), "failed tests 1/4"),
         (ran("cd web\n./gradlew test", 1, "bash: line 1: cd: web: No such file or directory\n> Task :test FAILED\n\nBUILD FAILED in 3s\n"), "failed tests"),
@@ -899,10 +922,129 @@ fn a_tool_that_ends_well_says_itself_that_none_ran_or_that_some_failed() {
         // One of the tests ended the whole program, and that with 0.
         (ran("cargo test", "running 3 tests\ntest a ... ok\n"), "unknown tests"),
         // It is said beside another command, too.
-        (ran("cargo test foo && git diff --stat", &format!("{none} src/a.rs | 4 +++-\n")), "unknown tests"),
-        (ran("sed -n '1,20p' src/a.rs && cargo test foo", &format!("fn a() {{}}\n{none}")), "unknown tests"),
-        (ran("cargo test foo && cargo test bar", &format!("{none}{none}")), "unknown tests"),
+        (ran("cargo test foo && git diff --stat", &format!("{none} src/a.rs | 4 +++-\n")), "none tests"),
+        (ran("sed -n '1,20p' src/a.rs && cargo test foo", &format!("fn a() {{}}\n{none}")), "none tests"),
+        (ran("cargo test foo && cargo test bar", &format!("{none}{none}")), "none tests"),
         (ran("cargo test foo && cargo test bar", &format!("{none}{}", passes(5))), "passed tests"),
+    ]);
+}
+
+#[test]
+fn others_in_its_line_hide_how_a_run_ended_only_where_their_words_may_be_its_own() {
+    let ran = |line: &str, out: &str| Turn::new().edit().ran(line, 0, out);
+    let (ok, stat) = ("42 passed in 0.12s\n", " src/a.rs | 4 +++-\n 1 file changed, 3 insertions(+), 1 deletion(-)\n");
+    let bad = "FAILED tests/a.py::test_once\n1 failed, 41 passed in 0.12s\n";
+    let vitest = "\n> web@1.0.0 test\n> vitest run\n\n Test Files  2 passed (2)\n      Tests  5 passed (5)\n   Duration  312ms\n";
+    hold(vec![
+        // Those of Git, of a search that numbers its lines and of a list of
+        // files are like none of a tool's.
+        (ran("git diff --stat; cargo test 2>&1 | tail -4", &format!("{stat}{}", passes(42))), "passed tests"),
+        (ran("cargo test 2>&1 | tail -4; git log --oneline -3", &format!("{}1a2b3c4 Retry once\n", passes(42))), "passed tests"),
+        (ran("grep -rn retry src | head -5; find . -name '*.py' | head; pytest -q 2>&1 | tail -3", &format!("src/a.py:1:def retry():\n./src/a.py\n{ok}")), "passed tests 42"),
+        (ran("npm test 2>&1 | tail -9; git status --short", &format!("{vitest} M src/a.rs\n?? src/b.rs\n")), "passed tests"),
+        (ran("pytest -q 2>&1 | tail -3; git diff --stat", &format!("{bad}{stat}")), "failed tests 1/42"),
+        // What another printed before it, whatever that holds: its own words
+        // come last.
+        (ran("sed -n '1,40p' src/a.py && pytest -q 2>&1 | tail -3", &format!("def retry():\n    return 1\n{ok}")), "passed tests 42"),
+        (ran("cat src/a.py; pytest -q 2>&1 | tail -3", &format!("def retry():\n    return 1\n{bad}")), "failed tests 1/42"),
+        (ran("curl -s localhost:3000/health; npm test 2>&1 | tail -20", &format!("{{\"ok\":true}}{vitest}")), "passed tests 5"),
+        (ran("cat old.log; cargo test 2>&1 | tail -4", &format!("{}error: test failed, to rerun pass `--lib`\n", passes(42))), "failed tests"),
+        // Nothing of its own came after what the other said, or that is what
+        // failed, or runs on beside it.
+        (ran("cat old.log; pytest -q 2>&1 | tail -3", &format!("{ok}Fatal Python error: Segmentation fault\n")), "unknown tests"),
+        (ran("cat old.log; pytest -q 2>&1 | tail -3", &format!("{bad}{ok}")), "unknown tests"),
+        (ran("cat old.log; npm test 2>&1 | tail -20", ok), "unknown tests"),
+        // Too few of its lines are in sight for all of these to be its own.
+        (ran("cat old.log; python3 -m unittest 2>&1 | tail -1", "Ran 12 tests in 0.012s\n\nOK\nFAILED (failures=1)\n"), "unknown tests"),
+        (ran("cat old.log; cargo test 2>&1 | tail -1", &passes(42)), "unknown tests"),
+        (ran("cat old.log; npm test 2>&1 | tail -3", vitest), "unknown tests"),
+        (ran("cat old.log; pytest -q > new.log 2>&1; tail -1 new.log", ok), "unknown tests"),
+        // Go tells of each folder and not of all; none of these held a test.
+        (ran("cat old.log; go test ./... 2>&1 | tail -5", "ok  \tweb/a\t0.1s\n?   \tweb/b\t[no test files]\n"), "unknown tests"),
+        (ran("cat old.log; go test ./... 2>&1 | tail -5", "ok  \tweb/a\t0.1s\n?   \tweb/a\t[no test files]\nok  \tweb/b\t0.1s\n"), "passed tests"),
+        (ran("cat old.log; cargo test 2>/dev/null | tail -3", &passes(42)), "unknown tests"),
+        (ran("cat old.log; cargo test 2>&1 | grep 'test result'", &passes(42)), "unknown tests"),
+        (ran("tail -f old.log & pytest -q 2>&1 | tail -3", ok), "unknown tests"),
+        (ran("pytest a.py -q & pytest b.py -q", &format!("1 failed, 2 passed in 0.12s\n{ok}")), "unknown tests"),
+        (ran("pytest -q 2>&1 | tail -3; cat old.log", ok), "unknown tests"),
+        (ran("docker logs web; pytest -q 2>&1 | grep -i error", ok), "unknown tests"),
+    ]);
+}
+
+#[test]
+fn a_script_called_check_ran_tests_where_its_words_tell_of_them() {
+    let ran = |line: &str, exit: i64, out: &str| Turn::new().edit().ran(line, exit, out);
+    let summary = |fail: u64| format!("============\nTestsuite summary for orbit 1.0\n============\n# TOTAL: 42\n# PASS:  {}\n# SKIP:  0\n# XFAIL: 0\n# FAIL:  {fail}\n# XPASS: 0\n# ERROR: 0\n============\nmake[1]: Leaving directory '/home/ada/orbit'\n", 42 - fail);
+    hold(vec![
+        (ran("make check", 0, &summary(0)), "passed tests 42"),
+        (ran("make check 2>&1 | tail -9", 0, &summary(0)), "passed tests"),
+        (ran("make check 2>&1 | tail -9", 0, &format!("{}make: *** [Makefile:700: check] Error 1\n", summary(1))), "failed tests"),
+        (ran("npm run check", 0, "> web@1.0.0 check\n> eslint . && vitest run\n\n Test Files  5 passed (5)\n      Tests  42 passed (42)\n"), "passed tests 42"),
+        // It looks at the code alone, or that is what went wrong.
+        (ran("make check", 0, "cargo clippy --all-targets\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s\n"), "commands 1"),
+        (ran("make check", 2, "pytest -q\n42 passed in 0.12s\nruff check .\nFound 1 error.\nmake: *** [Makefile:4: check] Error 1\n"), "commands 1"),
+        (ran("cat old.log; make check", 0, "42 passed in 0.12s\n"), "commands 1"),
+        (ran("make check; pytest -q 2>&1 | tail -3", 0, "42 passed in 0.12s\n"), "passed tests 42"),
+    ]);
+}
+
+#[test]
+fn each_of_several_runs_of_one_tool_is_known_by_its_own_last_lines() {
+    let ran = |line: &str, out: &str| Turn::new().edit().ran(line, 0, out);
+    let py = |n: u64| format!("{n} passed in 0.12s\n");
+    let two = "pytest a.py -q 2>&1 | tail -3; pytest b.py -q 2>&1 | tail -3";
+    let cargo = "cargo test -p a 2>&1 | tail -4; cargo test -p b 2>&1 | tail -4";
+    let some = |n: u64| format!("test x ... ok\n\n{}\n", passes(n));
+    let both = format!("{}{}", some(4), some(3));
+    assert_eq!(ran(two, &format!("{}1 failed, 2 passed in 0.12s\n", py(4))).runs(), ["pytest b.py -q 2>&1 | tail -3: failed", "pytest a.py -q 2>&1 | tail -3: passed"]);
+    assert_eq!(ran(two, &format!("1 failed, 2 passed in 0.12s\n{}", py(4))).runs(), ["pytest a.py -q 2>&1 | tail -3: failed", "pytest b.py -q 2>&1 | tail -3: passed"]);
+    hold(vec![
+        (ran(two, &format!("{}{}", py(4), py(3))), "passed tests 7"),
+        // One of them has none: which is not known.
+        (ran(two, &format!("{}Segmentation fault\n", py(4))), "unknown tests"),
+        // Cargo says so of each that does not go well.
+        (ran(cargo, &both), "passed tests"),
+        (ran("cargo test -p a\ncargo test -p b", &both), "passed tests"),
+        (ran("cargo clippy -p a 2>&1 | tail -1; cargo clippy -p b 2>&1 | tail -1", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s\n"), "untested"),
+        (ran(cargo, &format!("\nCaused by:\n  process didn't exit successfully: `target/debug/deps/a-1` (signal: 6, SIGABRT: process abort signal)\n{}{}", some(3), some(2))), "unknown tests"),
+        (ran(cargo, &format!("running 9 tests\ntest a ... ok\nrunning 3 tests\n{}{}", some(3), some(2))), "unknown tests"),
+        (ran(cargo, &both.replace("ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered", "ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered")), "unknown tests"),
+        (ran("go test ./a | tail -2; go test ./b | tail -2", "ok  \tweb/a\t0.1s\nok  \tweb/b\t0.1s\n"), "passed tests"),
+        (ran("go test ./a | tail -2; go test ./b | tail -2", "ok  \tweb/a\t0.1s\n?   \tweb/b\t[no test files]\n"), "unknown tests"),
+    ]);
+}
+
+#[test]
+fn what_a_line_prints_itself_between_two_runs_tells_their_words_apart() {
+    let line = "echo '=== unit ==='; npm run test:unit 2>&1 | tail -4; echo '=== e2e ==='; npm run test:e2e 2>&1 | tail -4";
+    let ran = |line: &str, out: &str| Turn::new().edit().ran(line, 0, out);
+    let (unit, e2e) = (" Test Files  2 passed (2)\n      Tests  5 passed (5)\n   Duration  312ms\n", "\n  6 passed (3.2s)\n");
+    let apart = |unit: &str, e2e: &str| format!("=== unit ===\n{unit}=== e2e ===\n{e2e}");
+    assert_eq!(ran(line, &apart(unit, "\n  1 failed\n    a.spec.ts:3:1\n  6 passed (3.2s)\n")).runs(), ["npm run test:e2e 2>&1 | tail -4: failed", "npm run test:unit 2>&1 | tail -4: passed"]);
+    assert_eq!(ran(line, &apart(unit, "npm error Missing script: \"test:e2e\"\n")).runs(), ["npm run test:unit 2>&1 | tail -4: passed"]);
+    hold(vec![
+        (ran(line, &apart(unit, e2e)), "passed tests"),
+        // Said twice it parts nothing.
+        (ran(&line.replace("unit ===", "e2e ==="), &apart(unit, e2e).replace("unit ===", "e2e ===")), "unknown tests"),
+        // What each says of its errors stands elsewhere then.
+        (ran(&line.replace(" 2>&1", ""), &apart(unit, e2e)), "unknown tests"),
+        // A file that one wrote is shown under a title of its own.
+        (ran("echo '== run'; cargo test > log.txt 2>&1; echo '== log'; tail -4 log.txt", &format!("== run\n== log\n{}", passes(42))), "passed tests"),
+    ]);
+}
+
+#[test]
+fn a_time_limit_struck_nothing_where_all_of_the_line_had_ended_before_it() {
+    let ran = |line: &str, ms: u64| Turn::new().edit().step("run", line, &format!(r#""state":"done","exit":0,"ms":{ms},"out":"ok  \ta\t0.1s\n""#));
+    hold(vec![
+        (ran("timeout 60 go test ./... | tail -3", 9_000), "passed tests"),
+        (ran("timeout -k 5 2m bash -c 'go test ./...' | tail -3", 90_000), "passed tests"),
+        (ran("timeout 60 go test ./... | tail -3", 60_010), "unknown tests"),
+        // Some tell of a command a little after it began.
+        (ran("timeout 60 go test ./... | tail -3", 59_200), "unknown tests"),
+        (ran("timeout 2m bash -c 'timeout 60 go test ./...' | tail -3", 90_000), "unknown tests"),
+        (ran("timeout $T go test ./... | tail -3", 9_000), "unknown tests"),
+        (ran("go test ./... | tail -3 &", 9_000), "unknown tests"),
     ]);
 }
 
@@ -935,7 +1077,7 @@ fn what_runs_behind_its_line_may_not_have_ended() {
         (Turn::new().ran("go test ./... > log 2>&1 & sleep 60; tail log", 0, "ok  \ta\t0.1s\nFAIL\tb\t0.2s\n"), "failed tests"),
         (Turn::new().ran("make test > log 2>&1 & sleep 60; tail log", 0, "42 passed in 0.1s\n"), "unknown tests"),
         // Its last line is there, and nothing began after it.
-        (Turn::new().ran("pytest > log 2>&1 & sleep 60; tail log", 0, "42 passed in 0.1s\n"), "passed tests"),
+        (Turn::new().ran("pytest > log 2>&1 & sleep 60; tail log", 0, "42 passed in 0.1s\n"), "passed tests 42"),
         (Turn::new().ran("cargo test > log 2>&1 & sleep 60; tail log", 0, &passes(42)), "passed tests"),
         // What comes after it in the line does not run behind.
         (Turn::new().ran("sleep 90 & go test ./... | tail -3", 0, ok), "passed tests"),
@@ -987,8 +1129,10 @@ fn of_a_script_whose_end_alone_is_in_sight_no_run_is_known_to_have_passed_unless
         // Its first lines alone went through the pipe, and came last.
         (Turn::new().ran("npm test | tail -5", 0, &format!("{jest}\n> web@1.0.0 test\n> jest\n")), "passed tests"),
         (Turn::new().ran("npm test | tail -5", 0, &format!("{jest}\n> web@1.0.0 test\n> jest\n\n> web@1.0.0 types\n> tsc --noEmit\n")), "unknown tests"),
-        // What make says at its end is out of sight.
-        (Turn::new().ran("make test 2>&1 | head -20", 0, "pytest -q\n42 passed in 0.12s\n./check.sh\n"), "unknown tests"),
+        // What make says at its end is out of sight; not where there were
+        // fewer lines than are shown at most.
+        (Turn::new().ran("make test 2>&1 | head -3", 0, "pytest -q\n42 passed in 0.12s\n./check.sh\n"), "unknown tests"),
+        (Turn::new().ran("make test 2>&1 | head -20", 0, "pytest -q\n42 passed in 0.12s\n./check.sh\n"), "passed tests 42"),
         (Turn::new().ran("make test 2>&1 | grep -E 'passed|failed'", 0, "42 passed in 0.12s\n"), "unknown tests"),
         (Turn::new().ran("make test 2>/dev/null | tail -5", 0, "pytest -q\n42 passed in 0.12s\n./check.sh\n"), "unknown tests"),
     ]);
@@ -1014,7 +1158,7 @@ fn a_line_that_writes_a_file_itself_is_named_where_nobody_looked() {
         // What a run printed, kept in a file, changes nothing it was held to.
         (Turn::new().ran("cargo test > log.txt 2>&1; cat log.txt", 0, &passes(42)), "passed tests 42"),
         (Turn::new().ran("cargo test 2>&1 | grep -v x > log.txt", 0, ""), "unknown tests"),
-        (Turn::new().ran("pytest 2>&1 | tee log.txt | tail -1", 0, "42 passed in 0.1s"), "passed tests"),
+        (Turn::new().ran("pytest 2>&1 | tee log.txt | tail -1", 0, "42 passed in 0.1s"), "passed tests 42"),
         (Turn::new().ran("pytest 2>&1 | ./tools/short.sh > log.txt; tail -1 log.txt", 0, "42 passed in 0.1s"), "unknown tests"),
         // The look after it says whether it did.
         (after("echo x > src/a.rs", 0).looked(1, 1500.0), "stale tests passed"),

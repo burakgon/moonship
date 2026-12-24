@@ -201,50 +201,64 @@ pub fn fails(words: &[String]) -> Fails {
     }
 }
 
-/// The lines a tool ends with: how the first of them begins, and what else
-/// may stand under that.
+/// The lines a tool ends with: how the first of them begins, what else may
+/// stand under that, and what of its end these hold.
 struct Last {
     tool: Tool,
+    holds: Holds,
     first: &'static [&'static str],
     under: &'static [&'static str],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    /// How it ended and all of its numbers, and nothing else of either comes.
+    All,
+    /// All of its numbers; what failed may come after them.
+    Numbers,
+    /// Those of its last program or package alone, or none.
+    Some,
+}
+
 const LAST: [Last; 23] = [
     // What failed it tells once more under this, as an error.
-    Last { tool: Tool::CargoTest, first: &["test result: ok. 0 passed; "], under: &[] },
+    Last { tool: Tool::CargoTest, holds: Holds::Some, first: &["test result: ok. 0 passed; ", "error: test failed, to rerun pass ", "error: 0 target"], under: &["all doctests ran in 0", "`"] },
     // What was slow, or passed only when it was run again.
-    Last { tool: Tool::Nextest, first: &["Summary ["], under: &["SLOW [", "FLAKY ", "LEAK [", "TRY "] },
-    Last { tool: Tool::Pytest, first: &["0 …in 0.0s", "no tests ran in 0.0s"], under: &[] },
+    Last { tool: Tool::Nextest, holds: Holds::Numbers, first: &["Summary ["], under: &["SLOW [", "FLAKY ", "LEAK [", "TRY "] },
+    Last { tool: Tool::Pytest, holds: Holds::All, first: &["0 …in 0.0s", "no tests ran in 0.0s"], under: &[] },
     // Django takes its database away after them.
-    Last { tool: Tool::Unittest, first: &["Ran 0 test"], under: &["OK", "FAILED (", "NO TESTS RAN", "Destroying test database "] },
-    Last { tool: Tool::Jest, first: &["Test Suites: "], under: &["Tests: ", "Snapshots: ", "Time: ", "Ran all test suites", "Force exiting Jest"] },
-    Last { tool: Tool::Vitest, first: &["Test Files  "], under: &["Tests  ", "Snapshots  ", "Type Errors  no errors", "Seed  ", "Start at  ", "Duration  ", "Per blob  ", "Tapes  ", "Cache  ", "JUNIT report written to ", "JSON report written to ", "HTML  Report is generated"] },
+    Last { tool: Tool::Unittest, holds: Holds::All, first: &["Ran 0 test"], under: &["OK", "FAILED (", "NO TESTS RAN", "Destroying test database ", "Preserving test database "] },
+    Last { tool: Tool::Jest, holds: Holds::All, first: &["Test Suites: "], under: &["Tests: ", "Snapshots: ", "Time: ", "Ran all test suites", "Force exiting Jest"] },
+    Last { tool: Tool::Vitest, holds: Holds::All, first: &["Test Files  "], under: &["Tests  ", "Snapshots  ", "Type Errors  no errors", "Seed  ", "Start at  ", "Duration  ", "Per blob  ", "Tapes  ", "Cache  ", "JUNIT report written to ", "JSON report written to ", "HTML  Report is generated"] },
     // The reporter that writes a page says how to open it.
-    Last { tool: Tool::Playwright, first: &["0 passed ("], under: &["To open last HTML report run:", "npx playwright show-report"] },
-    Last { tool: Tool::Mocha, first: &["0 passing ("], under: &["0 pending"] },
-    Last { tool: Tool::Bun, first: &["0 pass"], under: &["0 skip", "0 todo", "0 fail", "0 error", "0 snapshots", "0 expect() calls", "Ran 0 tests across "] },
-    Last { tool: Tool::Deno, first: &["ok | 0 passed"], under: &[] },
+    Last { tool: Tool::Playwright, holds: Holds::Some, first: &["0 passed ("], under: &["To open last HTML report run:", "npx playwright show-report"] },
+    Last { tool: Tool::Mocha, holds: Holds::Numbers, first: &["0 passing ("], under: &["0 pending"] },
+    Last { tool: Tool::Bun, holds: Holds::All, first: &["0 pass"], under: &["0 skip", "0 todo", "0 fail", "0 error", "0 snapshots", "0 expect() calls", "Ran 0 tests across "] },
+    Last { tool: Tool::Deno, holds: Holds::Numbers, first: &["ok | 0 passed"], under: &[] },
     // Swift Testing's are its last, also where a package has XCTest's alone.
-    Last { tool: Tool::Swift, first: &["Executed 0 test", "…Test run with 0 test"], under: &[] },
-    Last { tool: Tool::Xcode, first: &["** TEST SUCCEEDED **"], under: &["Testing started"] },
+    Last { tool: Tool::Swift, holds: Holds::Some, first: &["Executed 0 test", "…Test run with 0 test"], under: &[] },
+    Last { tool: Tool::Xcode, holds: Holds::Some, first: &["** TEST SUCCEEDED **", "** TEST FAILED **"], under: &["Testing started"] },
     // A package without tests is told of among the others.
-    Last { tool: Tool::Go, first: &["ok  \t"], under: &["?   \t", "…\tcoverage: 0.0% of statements"] },
-    Last { tool: Tool::Rspec, first: &["0 example"], under: &["Randomized with seed 0"] },
-    Last { tool: Tool::Minitest, first: &["0 runs, "], under: &["You have skipped tests."] },
-    Last { tool: Tool::Phpunit, first: &["OK (0 test"], under: &["Generating code coverage report "] },
-    Last { tool: Tool::Pest, first: &["Tests: …assertion"], under: &["Duration: ", "Random Order Seed: ", "Parallel: "] },
-    Last { tool: Tool::Mix, first: &["0 test", "0 doctest", "0 propert", "Result: 0"], under: &["Randomized with seed 0"] },
-    Last { tool: Tool::Node, first: &["ℹ tests 0", "# tests 0"], under: &["ℹ ", "# "] },
-    Last { tool: Tool::Ctest, first: &["100% tests passed"], under: &["Total Test time (real) = "] },
-    Last { tool: Tool::Dotnet, first: &["Passed!  - ", "Test summary: ", "Test run summary: Passed!"], under: &["total: 0", "failed: 0", "succeeded: 0", "skipped: 0", "duration: ", "Build succeeded"] },
-    Last { tool: Tool::Gradle, first: &["BUILD SUCCESSFUL in "], under: &["0 actionable task", "Configuration cache entry ", "Publishing build scan", "https://"] },
-    Last { tool: Tool::Maven, first: &["[INFO] BUILD SUCCESS"], under: &["[INFO] ---", "[INFO] Total time: ", "[INFO] Finished at: "] },
+    Last { tool: Tool::Go, holds: Holds::Some, first: &["ok  \t", "FAIL"], under: &["?   \t", "…\tcoverage: 0.0% of statements"] },
+    Last { tool: Tool::Rspec, holds: Holds::Numbers, first: &["0 example"], under: &["Randomized with seed 0"] },
+    Last { tool: Tool::Minitest, holds: Holds::Numbers, first: &["0 runs, "], under: &["You have skipped tests."] },
+    Last { tool: Tool::Phpunit, holds: Holds::Numbers, first: &["OK (0 test"], under: &["Generating code coverage report "] },
+    Last { tool: Tool::Pest, holds: Holds::Numbers, first: &["Tests: …assertion"], under: &["Duration: ", "Random Order Seed: ", "Parallel: "] },
+    Last { tool: Tool::Mix, holds: Holds::Numbers, first: &["0 test", "0 doctest", "0 propert", "Result: 0"], under: &["Randomized with seed 0"] },
+    Last { tool: Tool::Node, holds: Holds::Numbers, first: &["ℹ tests 0", "# tests 0"], under: &["ℹ ", "# "] },
+    Last { tool: Tool::Ctest, holds: Holds::Numbers, first: &["100% tests passed"], under: &["Total Test time (real) = "] },
+    Last { tool: Tool::Dotnet, holds: Holds::Some, first: &["Passed!  - ", "Test summary: ", "Test run summary: Passed!"], under: &["total: 0", "failed: 0", "succeeded: 0", "skipped: 0", "duration: ", "Build succeeded"] },
+    Last { tool: Tool::Gradle, holds: Holds::Some, first: &["BUILD SUCCESSFUL in "], under: &["0 actionable task", "Configuration cache entry ", "Publishing build scan", "https://"] },
+    Last { tool: Tool::Maven, holds: Holds::Some, first: &["[INFO] BUILD SUCCESS"], under: &["[INFO] ---", "[INFO] Total time: ", "[INFO] Finished at: "] },
 ];
 
 /// What may stand under the last lines of any, and tells nothing of how a run
 /// ended: whoever ran the tool, on its way out, how long it all took, and how
-/// much of the code the tests reached.
-const UNDER: [&str; 15] = [
+/// much of the code the tests reached. So does what Git says of the files after
+/// it in its line.
+const UNDER: [&str; 20] = [
+    // git status --short, and git diff --stat
+    "M ", "A ", "?? ", "… | 0 ", "0 file… changed, 0 ",
     "make[0]: Leaving directory ", "gmake[0]: Leaving directory ", "Done in 0", "✨  Done in 0", "npm notice", "Shell cwd was reset to ", "real\t", "user\t", "sys\t", "% Coverage report from ", "…| …| …| …| ", "---", "Coverage report generated ", "Line Coverage: ", "Branch Coverage: ",
 ];
 
@@ -253,6 +267,38 @@ const UNDER: [&str; 15] = [
 fn title(lines: &[String], at: usize) -> bool {
     let next = |sign: &str| lines.get(at + 1).is_some_and(|line| line.starts_with(sign));
     fits(&lines[at], "> …@0") && next("> ") || fits(&lines[at], "yarn run v0") && next("$ ")
+}
+
+/// Where the script that `words` ask for begins to speak, if whoever runs it
+/// names it there and once: `> web@1.0.0 test`.
+pub fn titled(lines: &[String], words: &[String]) -> Option<usize> {
+    let asks = |name: &str| words.iter().skip(1).any(|w| w == name || name == "test" && matches!(w.as_str(), "t" | "tst"));
+    let mut all = (0..lines.len()).filter(|at| title(lines, *at) && lines[*at].split(' ').nth(2).is_some_and(asks));
+    all.next().filter(|_| all.next().is_none())
+}
+
+/// Whether the last lines of a tool hold all of its numbers.
+pub fn sums(tool: Tool) -> bool {
+    LAST.iter().any(|last| last.tool == tool && last.holds != Holds::Some)
+}
+
+/// Where the last lines end of each run of a tool that all of these are of, as
+/// the place after them; none where something else of one may come after them.
+pub fn ends_of(lines: &[String], tool: Tool) -> Vec<usize> {
+    let Some(last) = LAST.iter().find(|last| last.tool == tool && last.holds == Holds::All) else { return Vec::new() };
+    let is = |line: &str, all: &[&str]| all.iter().any(|says| fits(line.trim_matches(['=', ' ']), says));
+    let mut ends: Vec<usize> = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if is(line, last.first) {
+            ends.push(at + 1);
+        } else if let Some(end) = ends.last_mut()
+            && lines[*end..at].iter().all(String::is_empty)
+            && is(line, last.under)
+        {
+            *end = at + 1;
+        }
+    }
+    ends
 }
 
 /// Whose last lines a text ends with, and where they begin; none where

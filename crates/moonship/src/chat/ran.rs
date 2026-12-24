@@ -9,6 +9,7 @@
 
 mod ends;
 mod line;
+mod sieve;
 #[cfg(test)]
 mod tests;
 mod wording;
@@ -16,7 +17,7 @@ mod wording;
 use super::js::J;
 use ends::{Began, Own, Said, Tool};
 pub use line::{Hooked, Kind, Left};
-use line::{End, Part, Sight, Why};
+use line::{End, Part, Sight, Told, Why};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most of each a turn tells of.
@@ -585,7 +586,7 @@ fn look(facts: &Facts, steps: &[Step], stands: &mut String) -> Seen {
                 }
                 let began = here.clone();
                 // One of which its agent says no word is one nobody knows.
-                let parts = if line.trim().is_empty() { None } else { line::apart_by(&line, printed(item), &end, &mut here, facts.folder, &commands) };
+                let parts = if line.trim().is_empty() { None } else { line::apart_by(&line, Told { text: printed(item), ms: item.num("ms") }, &end, &mut here, facts.folder, &commands) };
                 if parts.is_none() && state != "refused" {
                     let poured = line::poured(&line, &began, facts.folder);
                     seen.writes.extend(poured.into_iter().map(|(name, away)| Write { at: (at, 0), name, ended: step.ended, away, sure: true }));
@@ -670,10 +671,20 @@ impl Seen {
         // Its agent says that the line did not end well, but not how, and
         // no other command of it can be meant.
         let doubt = state == "failed" && item.num("exit").is_none_or(|n| n == 0.0) && parts.iter().filter(|part| !part.idle && !part.follows).count() == 1;
-        // Without what the line says itself, as the title of what comes next.
+        // Without what the line says itself, as the title of what comes next;
+        // each stood before the line of this number.
         let own: Vec<String> = parts.iter().flat_map(|part| line::prints(&part.words)).filter(|line| !line.is_empty()).collect();
-        let mut lines = if parts.iter().any(|part| part.check.is_some()) { ends::plain(text) } else { Vec::new() };
-        lines.retain(|line| !own.contains(line));
+        let (mut lines, mut titles) = (Vec::new(), BTreeMap::new());
+        if parts.iter().any(|part| part.check.is_some() || part.open) {
+            for line in ends::plain(text) {
+                if own.contains(&line) {
+                    titles.insert(line, lines.len());
+                } else {
+                    lines.push(line);
+                }
+            }
+        }
+        let tests = parts.iter().any(|part| part.check.is_some_and(|(kind, _)| kind == Kind::Tests));
         let mut any = false;
         let mut broken: Vec<usize> = Vec::new();
         for (n, part) in parts.iter_mut().enumerate() {
@@ -682,8 +693,15 @@ impl Seen {
             if part.held.iter().any(|chain| broken.contains(chain)) {
                 continue;
             }
-            if part.check.is_some() {
-                let how = self.run(step, (at, n), part, &lines, ms, doubt);
+            if part.check.is_some() || part.open {
+                let place = |title: &Option<String>| title.as_ref().and_then(|title| titles.get(title)).copied();
+                let (from, to) = (place(&part.between.0).unwrap_or(0), place(&part.between.1).unwrap_or(lines.len()));
+                let lines = &lines[from..to.max(from)];
+                // What it printed tells of tests, and no other here ran any.
+                if part.open && !tests && ends::tested(part, lines) {
+                    (part.check, part.unknown) = (Some((Kind::Tests, Tool::Any)), false);
+                }
+                let how = self.run(step, (at, n), part, lines, ms, doubt);
                 any |= how.is_ok();
                 if matches!(how, Ok(How::Failed) | Err(Began::No | Began::Partly)) {
                     broken.extend(part.breaks);

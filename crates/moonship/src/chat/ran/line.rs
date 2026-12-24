@@ -7,6 +7,7 @@
 //! have run tests, and are never said to have run none.
 
 use super::ends::{self, Tool};
+use super::sieve;
 use crate::projects::actions::icon_of;
 use std::path::PathBuf;
 
@@ -68,6 +69,20 @@ pub enum Sight {
     Whole,
 }
 
+/// Whose words stand among those of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Among {
+    /// Its own alone.
+    Own,
+    /// Those of others, which had ended before it began: the last are its.
+    Last,
+    /// Those of so many runs of one tool, one after the other: it is this one
+    /// of them, counted from 0.
+    Runs(usize, usize),
+    /// Those of others, and nothing tells them apart.
+    Others,
+}
+
 /// What was done with Git that hooks of the repository's run with: in which
 /// folder, and Git's own word for it, `commit`.
 pub type Hooked = (String, String);
@@ -90,15 +105,22 @@ pub struct Part {
     pub here: String,
     pub end: End,
     pub sight: Sight,
-    /// Words of others stand among its own, and cannot be told apart.
-    pub mixed: bool,
+    /// No more of its lines than these, `tail -5`.
+    pub rows: Option<usize>,
+    pub among: Among,
+    /// What the line prints itself before and after it, as `echo "== web"`,
+    /// and nothing else does: its words stand between these.
+    pub between: (Option<String>, Option<String>),
     /// Another that compiles with cargo stands in the line.
     pub beside: bool,
     /// What it printed about errors is not in sight.
     pub quiet: bool,
-    /// It may not have come to its end: it had a time limit of its own
-    /// (`timeout 600`), or ran behind the line (`&`).
+    /// That goes where the rest does (`2>&1`), and stands in its place there.
+    pub both: bool,
+    /// It may not have come to its end: a time limit of its own was up
+    /// (`timeout 600`), or it ran behind the line (`&`).
     pub limited: bool,
+    behind: bool,
     /// What it is called if it writes files, `cargo fmt`, and whether all of
     /// these are surely outside the chat's folder.
     pub writes: Option<String>,
@@ -107,6 +129,9 @@ pub struct Part {
     pub abroad: bool,
     /// It may have run tests nobody sees.
     pub unknown: bool,
+    /// Its name says that it checks something and not what: `make check`. Its
+    /// own words may tell of tests.
+    pub open: bool,
     /// Nothing of it is worth a word: `cd`, `echo`.
     pub idle: bool,
     /// It only takes in what one before it in its pipe printed.
@@ -130,7 +155,8 @@ enum Node {
     And(Vec<Node>),
     Or(Box<(Node, Node)>),
     Then(Vec<Node>),
-    Within(Box<Node>),
+    /// A shell of its own, and whether its errors go where the rest does.
+    Within(Box<Node>, bool),
     Behind(Box<Node>),
 }
 
@@ -144,6 +170,7 @@ struct One {
     /// The last of them by its name, but for `/dev/null` and its like.
     file: Option<String>,
     quiet: bool,
+    both: bool,
     /// Where it stands in the line, and where its last word does.
     from: usize,
     to: usize,
@@ -233,6 +260,9 @@ fn tokens(line: &str) -> Option<Vec<Token>> {
                 n += 2;
             }
             '|' => {
+                if next == Some('&') {
+                    out.push(Token::Both(place(n)));
+                }
                 out.push(Token::Op("|"));
                 n += if next == Some('&') { 2 } else { 1 };
             }
@@ -393,9 +423,9 @@ impl Reader {
                 Some(Token::Into { .. } | Token::Word(..)) => None,
                 Some(Token::Both(_)) => {
                     self.at += 1;
-                    Some(Node::Within(Box::new(node)))
+                    Some(Node::Within(Box::new(node), true))
                 }
-                _ => Some(Node::Within(Box::new(node))),
+                _ => Some(Node::Within(Box::new(node), false)),
             };
         }
         let mut one = One { from: usize::MAX, ..One::default() };
@@ -419,7 +449,7 @@ impl Reader {
                     one.quiet |= *errors && !*output;
                     one.to = *to;
                 }
-                Some(Token::Both(to)) => one.to = *to,
+                Some(Token::Both(to)) => (one.to, one.both) = (one.to.max(*to), true),
                 // A function of its own.
                 Some(Token::Op("(")) => return None,
                 _ => break,
@@ -654,6 +684,7 @@ struct Is {
     writes: Option<String>,
     away: bool,
     unknown: bool,
+    open: bool,
     idle: bool,
     tame: bool,
     prints: bool,
@@ -699,7 +730,7 @@ fn by_name(name: &str, called: &str) -> Is {
             "format" | "fmt" | "prettier" if !low.contains("check") => return Is { writes: Some(called.to_owned()), ..unknown() },
             "format" | "fmt" | "prettier" => Kind::Format,
             // The tests as often as a linter, as `make check`, or all there is.
-            "check" => return unknown(),
+            "check" => return Is { open: true, ..unknown() },
             _ => Kind::Lint,
         },
         _ => return unknown(),
@@ -869,6 +900,11 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "cypress" if sub == "run" && !looks(&["-h"]) => check(Kind::Tests, Tool::Other),
         "playwright" | "cypress" => known(),
         "node" if has(&["--test"]) => check(Kind::Tests, Tool::Node),
+        "rails" if (matches!(sub, "test" | "t") || sub.starts_with("test:") && by_name(sub, sub).checks.first().is_some_and(|check| check.0 == Kind::Tests)) && !looks(&["-h"]) => check(Kind::Tests, Tool::Minitest),
+        "pest" if !looks(&["-h", "--list-tests", "--init"]) => check(Kind::Tests, Tool::Pest),
+        "php" if second_after("artisan", &rest) == Some("test") && !looks(&["-h"]) => check(Kind::Tests, Tool::Pest),
+        "manage.py" | "django-admin" if sub == "test" && !looks(&["-h"]) => check(Kind::Tests, Tool::Unittest),
+        name if python(name) && second_after("manage.py", &rest) == Some("test") && !looks(&["-h"]) => check(Kind::Tests, Tool::Unittest),
         "bun" if sub == "test" && !looks(&["-h"]) => check(Kind::Tests, Tool::Bun),
         "deno" if sub == "test" && !looks(&["-h", "--no-run"]) => check(Kind::Tests, Tool::Deno),
         "deno" => match sub {
@@ -938,6 +974,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "black" | "isort" if !looks(&["-h"]) && !has(&["--check", "--check-only", "--diff", "-c"]) => writes(program),
         // It ends with 0 whatever it finds: no check.
         "gofmt" | "goimports" | "clang-format" | "autopep8" | "yapf" if has(&["-w", "-i", "--in-place"]) => writes(program),
+        "gofmt" | "goimports" if has(&["-l"]) => known(),
         "gofmt" | "goimports" | "clang-format" | "autopep8" | "yapf" => prints(),
         "rustfmt" | "swiftformat" if looks(&["-h", "-V"]) || has(&["--lint", "--dryrun"]) => known(),
         "rustfmt" if has(&["--check"]) => check(Kind::Format, Tool::Other),
@@ -960,7 +997,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "find" | "fd" if has(&["-delete"]) => writes(program),
         "find" | "fd" => match rest.iter().position(|w| matches!(*w, "-exec" | "-execdir" | "-ok" | "-x" | "-X" | "--exec")) {
             Some(at) => through_another(&words[at + 2..], folder),
-            None => prints(),
+            None => known(),
         },
         "xargs" => {
             let at = rest.iter().position(|w| !w.starts_with('-') && !w.chars().all(|c| c.is_ascii_digit() || matches!(c, '{' | '}' | '%')));
@@ -977,12 +1014,22 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "brew" if sub == "test" => unknown(),
         "pod" if matches!(sub, "lib" | "spec" | "trunk") => unknown(),
         "awk" | "gawk" if rest.iter().any(|w| w.contains("system(")) => unknown(),
-        "docker" if matches!(sub, "ps" | "images" | "logs" | "inspect" | "version" | "info" | "stop" | "rm" | "pull") => known(),
+        "docker" if sub == "logs" => prints(),
+        "docker" if matches!(sub, "ps" | "images" | "inspect" | "version" | "info" | "stop" | "rm" | "pull") => known(),
         "node" | "python" | "ruby" | "perl" | "php" if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "-v" | "-V" | "--help")) => known(),
+        // Each line begins with its number or its file, or is that alone.
+        "grep" | "egrep" | "fgrep" | "rg" if rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(['n', 'c', 'l', 'L', 'H'])) => known(),
         "cat" | "tail" | "head" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "awk" | "gawk" | "sed" | "less" | "more" | "bat" | "jq" | "yq" | "sort" | "uniq" | "cut" | "tr" | "tac" | "nl" | "column" | "paste" | "strings" | "curl" | "wget" | "gh" | "diff" | "cmp" | "comm" | "xxd" | "od" | "hexdump" | "fold" | "fmt" | "base64" | "tee" => prints(),
         "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "brew" | "apt" | "apt-get" | "gem" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
         _ => script(words, folder),
     }
+}
+
+/// What a file of the project's, `manage.py`, is asked to do, where it is what
+/// runs: `python manage.py test`.
+fn second_after<'a>(file: &str, rest: &[&'a str]) -> Option<&'a str> {
+    let mut words = rest.iter().copied().filter(|w| !w.starts_with('-'));
+    words.next().filter(|first| name_of(first) == file).and_then(|_| words.next())
 }
 
 /// What `find -exec` or `xargs` runs: how that ended is never told.
@@ -1033,6 +1080,7 @@ fn targets(program: &str, rest: &[&str]) -> Is {
     for name in &names {
         let is = by_name(name, &format!("{program} {name}"));
         all.unknown |= is.unknown || is.checks.is_empty();
+        all.open |= is.open;
         all.writes = all.writes.or(is.writes);
         all.checks.extend(is.checks.into_iter().map(|(kind, tool, _)| (kind, tool, several.then(|| format!("{program} {name}")))));
     }
@@ -1170,7 +1218,15 @@ fn git(rest: &[&str]) -> Is {
         return unknown();
     }
     let hooks = matches!(sub, "commit" | "push" | "merge" | "pull" | "rebase" | "cherry-pick" | "revert" | "am").then(|| (at.to_owned(), sub.to_owned()));
-    Is { writes: changes.then(|| format!("git {sub}")), prints: matches!(sub, "diff" | "show" | "log" | "grep" | "blame" | "cat-file"), hooks, ..known() }
+    // Its own lines in these, `src/a.rs | 4 +++-` and `1a2b3c4 Retry once`,
+    // are like none of a tool's.
+    let shaped = match sub {
+        "diff" => has(&["--stat", "--shortstat", "--numstat", "--name-only", "--name-status"]),
+        "log" => has(&["--oneline"]) && !has(&["-p", "-u", "--patch"]),
+        "grep" => has(&["-n", "-l", "-c"]),
+        _ => false,
+    };
+    Is { writes: changes.then(|| format!("git {sub}")), prints: !shaped && matches!(sub, "diff" | "show" | "log" | "grep" | "blame" | "cat-file"), hooks, ..known() }
 }
 
 fn xcodebuild(rest: &[&str]) -> Is {
@@ -1263,25 +1319,59 @@ fn maven(rest: &[&str]) -> Is {
     }
 }
 
-/// What a program leaves in sight of what goes through it.
-fn through(words: &[String]) -> Sight {
+/// How many lines `head` or `tail` shows at most, 10 unless it is told; none
+/// where it is told anything else.
+fn most(rest: &[&str]) -> Option<usize> {
+    let mut most = 10;
+    let mut words = rest.iter().filter(|w| w.starts_with('-') || w.chars().all(|c| c.is_ascii_digit()));
+    while let Some(word) = words.next() {
+        let n = if matches!(*word, "-n" | "--lines") { words.next()? } else { word.strip_prefix("--lines=").or_else(|| word.strip_prefix("-n")).or_else(|| word.strip_prefix('-'))? };
+        most = n.parse().ok()?;
+    }
+    Some(most)
+}
+
+/// How many lines of what goes through a program are in sight at most, where
+/// it holds that to any; 0 if it is not known to how many.
+fn shown_by(words: &[String]) -> Option<usize> {
     let rest: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
+    matches!(words.first().map(|w| name_of(w)), Some("head" | "tail")).then(|| most(&rest).unwrap_or(0))
+}
+
+/// What a program leaves in sight of what goes through it, and tells how
+/// `tool` ended; `rows` lines are in sight of all, where that is known and
+/// nothing comes after it.
+fn through(words: &[String], tool: Option<Tool>, rows: Option<usize>) -> Sight {
+    let rest: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
+    // One that shows fewer lines than it may shows all there were. The empty
+    // ones at either end may be gone since: agents leave them out.
+    let all = || rows.zip(most(&rest)).is_some_and(|(rows, most)| rows + 5 < most);
     match words.first().map(|w| name_of(w)) {
         Some("tee") => Sight::Whole,
         Some("cat") if rest.iter().all(|w| !w.starts_with('-')) => Sight::Whole,
+        Some("head" | "tail") if all() => Sight::Whole,
         Some("tail") if !rest.iter().any(|w| matches!(*w, "-r" | "-f" | "-F")) => Sight::End,
-        Some("grep" | "egrep" | "rg") => {
-            let short = |c: char| rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(c));
-            if short('q') || short('c') || short('l') || short('L') || rest.iter().any(|w| matches!(*w, "--quiet" | "--count" | "--files-with-matches")) {
-                return Sight::Nothing;
-            }
-            let picks = !short('v') && !short('m') && !short('o') && !rest.iter().any(|w| w.starts_with("--"));
-            let pattern = rest.iter().find(|w| !w.starts_with('-') && !w.chars().all(|c| c.is_ascii_digit())).copied().unwrap_or_default();
-            let error = pattern.split('|').any(|one| one.trim_matches(['^', '\\', '(', ')', ':', ' ', 'b']) == "error");
-            if picks && error { Sight::Errors } else { Sight::Some }
-        }
+        // They tell in words of their own how it ended.
+        Some("xcbeautify" | "xcpretty") if tool == Some(Tool::Xcode) => Sight::End,
+        Some(search @ ("grep" | "egrep" | "fgrep" | "rg")) => sieve::leaves(search, &rest, tool),
         _ => Sight::Some,
     }
+}
+
+/// The time limit a command has of its own, in milliseconds; none of it where
+/// it cannot be read: `timeout -k 5 300 …`, `timeout 5m …`.
+fn limit(words: &[String]) -> Option<f64> {
+    let at = words.iter().position(|w| matches!(name_of(w), "timeout" | "gtimeout"))?;
+    let mut rest = words[at..].to_vec();
+    options(&mut rest, &["-k", "--kill-after", "-s", "--signal"]);
+    let word = rest.first().map(String::as_str).unwrap_or_default();
+    let unit = match word.chars().last() {
+        Some('m') => 60.0,
+        Some('h') => 3600.0,
+        Some('d') => 86400.0,
+        _ => 1.0,
+    };
+    Some(word.trim_end_matches(['s', 'm', 'h', 'd']).parse::<f64>().map_or(0.0, |n| n * unit * 1000.0))
 }
 
 /// The folder after `cd to` in `here`, as text: what is not known stays so.
@@ -1351,19 +1441,33 @@ fn status(echo: &[String], names: &[String], text: &str) -> Option<i64> {
     all.next().filter(|_| all.next().is_none())
 }
 
+/// What is known of a line besides its words and its end.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Told<'a> {
+    /// What all of it printed.
+    pub text: &'a str,
+    /// How long it took, in milliseconds, by its agent: up to `TOLD_LATE` less
+    /// than it did.
+    pub ms: Option<f64>,
+}
+
 /// The walk along a line, from its end back to each command's.
 struct Walk<'a> {
     line: &'a str,
-    /// What all of it printed, as far as that is known.
-    text: &'a str,
+    told: Told<'a>,
     folder: &'a str,
     own: &'a [(String, Kind)],
     here: String,
     ends: bool,
     pipes: bool,
-    /// What the line has set until here, and whether it has a time limit.
+    /// What the line has set until here, how long what comes now may take, and
+    /// whether that runs behind the line, has its errors with the rest of what
+    /// it prints, and goes through another before it is in sight.
     set: Vec<String>,
-    limited: bool,
+    limited: Option<f64>,
+    behind: bool,
+    both: bool,
+    piped: bool,
     /// What comes now takes in what a test or a check printed.
     follows: bool,
     /// What the line has to find to come to what comes now.
@@ -1443,17 +1547,16 @@ impl Walk<'_> {
             Node::And(all) | Node::Then(all) => all.iter().any(|node| self.leaves(node, end)),
             // `cd web || exit 1`: a `cd` that failed says so itself.
             Node::Or(both) => self.leaves(&both.0, end) || !(end.bad() && self.tame(&both.0)) && self.leaves(&both.1, end),
-            Node::Pipe(_) | Node::Within(_) | Node::Behind(_) => false,
+            Node::Pipe(_) | Node::Within(..) | Node::Behind(_) => false,
         }
     }
 
     /// Walks what runs in a shell of its own: where that goes, and what it
     /// sets, ends with it.
-    fn shell(&mut self, node: &Node, end: End, sight: Sight, limited: bool) -> Option<()> {
-        let was = (self.here.clone(), self.ends, self.pipes, self.set.clone(), self.limited);
-        self.limited = limited;
+    fn shell(&mut self, node: &Node, end: End, sight: Sight) -> Option<()> {
+        let was = (self.here.clone(), self.ends, self.pipes, self.set.clone());
         self.walk(node, end, sight, None)?;
-        (self.here, self.ends, self.pipes, self.set, self.limited) = was;
+        (self.here, self.ends, self.pipes, self.set) = was;
         Some(())
     }
 
@@ -1467,8 +1570,8 @@ impl Walk<'_> {
             _ => None,
         };
         let status = match kept {
-            Some(names) => after[1..].iter().find_map(|node| status(&words(node), &names, self.text)),
-            None => status(&next, &names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>(), self.text),
+            Some(names) => after[1..].iter().find_map(|node| status(&words(node), &names, self.told.text)),
+            None => status(&next, &names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>(), self.told.text),
         };
         Some(match status? {
             // Ended from outside, by a signal or at its time limit.
@@ -1481,8 +1584,20 @@ impl Walk<'_> {
         let hidden = || End::Hidden(Why::Joined);
         match node {
             Node::One(one) => self.one(one, end, sight, whole),
-            Node::Within(node) => self.shell(node, end, sight, self.limited),
-            Node::Behind(node) => self.shell(node, hidden(), sight, true),
+            Node::Within(node, both) => {
+                let was = self.both;
+                self.both |= *both;
+                self.shell(node, end, sight)?;
+                self.both = was;
+                Some(())
+            }
+            Node::Behind(node) => {
+                let was = self.behind;
+                self.behind = true;
+                self.shell(node, hidden(), sight)?;
+                self.behind = was;
+                Some(())
+            }
             Node::And(all) => {
                 let culprit = self.culprit(all);
                 self.chains += 1;
@@ -1541,7 +1656,7 @@ impl Walk<'_> {
                         _ if last => end.clone(),
                         // With `set -e` what comes after ran, so this ended
                         // with 0.
-                        End::With(0) if self.ends && matches!(node, Node::One(_) | Node::Pipe(_) | Node::Within(_)) => End::With(0),
+                        End::With(0) if self.ends && matches!(node, Node::One(_) | Node::Pipe(_) | Node::Within(..)) => End::With(0),
                         End::Hidden(Why::Untold) => end.clone(),
                         _ => hidden(),
                     };
@@ -1578,7 +1693,7 @@ impl Walk<'_> {
                     // What a later one of them writes to a file is seen by
                     // nobody.
                     let kept = all[n + 1..].iter().any(|node| matches!(node, Node::One(one) if !one.into.is_empty()));
-                    let left = if kept { Sight::Nothing } else { after.iter().map(|w| through(w)).min().unwrap_or(Sight::Whole).min(sight) };
+                    let left = if kept { Sight::Nothing } else { sight };
                     let only_passes = after.iter().all(|w| matches!(w.first().map(|w| name_of(w)), Some("tail" | "tee" | "cat")));
                     let its = match &end {
                         _ if n == 0 && let Some(told) = &told => told.clone(),
@@ -1589,9 +1704,19 @@ impl Walk<'_> {
                         _ => End::Hidden(Why::Piped(last.clone())),
                     };
                     let from = self.parts.len();
+                    let was = self.piped;
+                    self.piped |= !after.is_empty();
                     self.walk(node, its, left, span.filter(|_| all.len() > 1))?;
+                    self.piped = was;
                     // Each is a shell of its own: a `cd` in it ends with it.
                     self.here.clone_from(&folder);
+                    let rows = (!self.piped && !self.told.text.is_empty()).then(|| self.told.text.lines().count());
+                    for part in &mut self.parts[from..] {
+                        let tool = part.check.map(|(_, tool)| tool);
+                        let left = after.iter().enumerate().map(|(at, w)| through(w, tool, rows.filter(|_| at + 1 == after.len()))).min();
+                        part.sight = part.sight.min(left.unwrap_or(Sight::Whole));
+                        part.rows = after.iter().filter_map(|w| shown_by(w)).chain(part.rows).min();
+                    }
                     // What a pipe writes on the way.
                     let tee = |w: &&Vec<String>| !kept && w.first().is_some_and(|w| name_of(w) == "tee") && !w.iter().any(|w| matches!(w.as_str(), "-a" | "--append"));
                     let files: Vec<String> = after.iter().filter(tee).flat_map(|w| w[1..].iter().filter(|w| !w.starts_with('-')).cloned()).collect();
@@ -1614,7 +1739,10 @@ impl Walk<'_> {
         }
         let (from, to) = whole.unwrap_or((one.from, one.to));
         let text = on_one_line(self.line.get(from..to).unwrap_or_default());
-        let limited = self.limited || one.words.iter().any(|w| matches!(name_of(w), "timeout" | "gtimeout"));
+        // The shortest of those it stands in. One that was not up yet, when all
+        // of the line had ended, has struck none.
+        let limited = [self.limited, limit(&one.words)].into_iter().flatten().reduce(f64::min).filter(|limit| self.told.ms.is_none_or(|ms| ms + super::TOLD_LATE >= *limit));
+        let both = self.both || one.both;
         let Bare { run, set, folder } = bare(&one.words);
         let set = [self.set.clone(), set].concat();
         // Where it alone runs: what comes after it stands where it stood.
@@ -1626,7 +1754,7 @@ impl Walk<'_> {
                     return None;
                 }
                 let node = read(&script)?;
-                let mut inner = Walk { line: &script, text: self.text, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, follows: self.follows, gates: self.gates.clone(), first: None, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
+                let mut inner = Walk { line: &script, told: self.told, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, behind: self.behind, both, piped: self.piped, follows: self.follows, gates: self.gates.clone(), first: None, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
                 inner.walk(&node, end, sight, None)?;
                 (self.pipe, self.chains) = (inner.pipe, inner.chains);
                 self.parts.append(&mut inner.parts);
@@ -1696,14 +1824,19 @@ impl Walk<'_> {
             here: here.clone(),
             end: end.clone(),
             sight,
-            mixed: false,
+            rows: None,
+            among: Among::Own,
+            between: (None, None),
             beside: false,
             quiet: one.quiet,
-            limited,
+            both,
+            limited: limited.is_some() || self.behind,
+            behind: self.behind,
             writes: is.writes.clone(),
             away: is.away,
             abroad: abroad(&here, &words, self.folder),
             unknown: is.unknown,
+            open: is.open,
             idle: is.idle,
             follows: false,
             breaks: None,
@@ -1795,14 +1928,19 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
         here: here.to_owned(),
         end,
         sight: Sight::Whole,
-        mixed: false,
+        rows: None,
+        among: Among::Own,
+        between: (None, None),
         beside: false,
         quiet: false,
+        both: false,
         limited: false,
+        behind: false,
         writes: None,
         away: false,
         abroad: !inside(here, folder),
         unknown: kind != Kind::Tests,
+        open: false,
         idle: false,
         follows: false,
         breaks: None,
@@ -1832,12 +1970,12 @@ pub fn poured(line: &str, here: &str, folder: &str) -> Vec<(String, bool)> {
 /// the one it ended in afterwards; `folder` the chat's; `named` are the
 /// project's own commands that test or check, word for word.
 pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(String, Kind)]) -> Option<Vec<Part>> {
-    apart_by(line, "", end, here, folder, named)
+    apart_by(line, Told::default(), end, here, folder, named)
 }
 
-/// The same of one that printed `text`, in which it may tell itself how one of
-/// its commands ended.
-pub fn apart_by(line: &str, text: &str, end: &End, here: &mut String, folder: &str, named: &[(String, Kind)]) -> Option<Vec<Part>> {
+/// The same of one of which more is `told`: what it printed may say how one of
+/// its commands ended, and which words are whose.
+pub fn apart_by(line: &str, told: Told, end: &End, here: &mut String, folder: &str, named: &[(String, Kind)]) -> Option<Vec<Part>> {
     let node = read(line);
     // One of the project's own may be more than one command.
     if let Some((_, kind)) = named.iter().find(|(command, _)| plain(command) == plain(line))
@@ -1845,33 +1983,94 @@ pub fn apart_by(line: &str, text: &str, end: &End, here: &mut String, folder: &s
     {
         return Some(vec![own(line, *kind, end.clone(), here, folder)]);
     }
-    let mut walk = Walk { line, text, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: false, follows: false, gates: Vec::new(), first: None, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
+    let mut walk = Walk { line, told, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: None, behind: false, both: false, piped: false, follows: false, gates: Vec::new(), first: None, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
     walk.walk(&node?, end.clone(), Sight::Whole, None)?;
     here.clone_from(&walk.here);
     let mut parts = walk.parts;
+    let titles = titles(&parts, told.text);
+    let title = |one: Option<&(usize, String)>| one.map(|(_, title)| title.clone());
+    let shown: Vec<usize> = (0..parts.len()).map(|n| if parts[n].sight == Sight::Nothing { shows(&parts, n).next().unwrap_or(n) } else { n }).collect();
+    for (part, at) in parts.iter_mut().zip(shown) {
+        part.between = (title(titles.iter().rfind(|(title, _)| *title < at)), title(titles.iter().find(|(title, _)| *title > at)));
+    }
     let all = parts.clone();
     for (n, part) in parts.iter_mut().enumerate() {
-        let Some((kind, tool)) = part.check else { continue };
-        for (at, other) in all.iter().enumerate().filter(|(at, _)| *at != n) {
-            // One that shows the file this wrote shows this one's words,
-            // and another file's with them if it is given more than that.
-            if at > n && other.pipe != part.pipe && other.words.iter().skip(1).any(|w| part.into.contains(w)) {
-                let left = through(&other.words).min(other.sight);
-                part.sight = if part.sight == Sight::Nothing { left } else { part.sight.min(Sight::End) };
-                let searches = matches!(other.words.first().map(|w| name_of(w)), Some("grep" | "egrep" | "rg"));
-                part.mixed |= other.words.iter().skip(1).filter(|w| !w.starts_with('-') && !w.chars().all(|c| c.is_ascii_digit())).skip(usize::from(searches)).any(|w| !part.into.contains(w));
-                continue;
-            }
-            match other.check {
-                Some((_, its)) if its == Tool::GradleTask && tool == its && other.pipe == part.pipe => {}
-                Some((its_kind, its)) => {
-                    part.beside |= its.compiles();
-                    let tests = kind == Kind::Tests && its_kind == Kind::Tests;
-                    part.mixed |= its == tool && its != Tool::Any || tests && (its == Tool::Any || tool == Tool::Any);
-                }
-                None => part.mixed |= other.pipe != part.pipe && (other.prints || ends::echoes(&other.words, tool, part.sight)),
-            }
+        if let Some(check) = part.check.or(part.open.then_some((Kind::Tests, Tool::Any))) {
+            stand(part, check, n, &all);
         }
     }
     Some(parts)
+}
+
+/// Which of the commands after the `n`th show a file that this wrote.
+fn shows(parts: &[Part], n: usize) -> impl Iterator<Item = usize> {
+    let part = &parts[n];
+    (n + 1..parts.len()).filter(move |at| parts[*at].pipe != part.pipe && parts[*at].words.iter().skip(1).any(|w| part.into.contains(w)))
+}
+
+/// Where the words of a line stand that it prints itself between two of its
+/// commands, `echo "== web"`: each with the place of what prints it, if
+/// nothing else in `text` is like it. None where the errors of a test or a
+/// check go another way than the rest it prints: those stand elsewhere.
+fn titles(parts: &[Part], text: &str) -> Vec<(usize, String)> {
+    let alone = |part: &Part| part.into.is_empty() && !part.behind && parts.iter().filter(|other| other.pipe == part.pipe).count() == 1;
+    let own: Vec<(usize, String)> = parts.iter().enumerate().filter(|(_, part)| alone(part)).filter_map(|(at, part)| Some((at, prints(&part.words).into_iter().find(|line| !line.is_empty() && !line.contains('$'))?))).collect();
+    if own.is_empty() || !parts.iter().filter(|part| part.check.is_some() && part.sight > Sight::Nothing).all(|part| part.both) {
+        return Vec::new();
+    }
+    let lines = ends::plain(text);
+    let mut last = None;
+    let mut told = Vec::new();
+    for (at, title) in own {
+        let mut places = lines.iter().enumerate().filter(|(_, line)| **line == title).map(|(place, _)| place);
+        let (place, more) = (places.next(), places.next());
+        if place.is_some() && more.is_none() && place > last {
+            last = place;
+            told.push((at, title));
+        }
+    }
+    told
+}
+
+/// Works out for a test or a check, the `n`th of `all`, how much of its words
+/// is in sight, and whose stand among them.
+fn stand(part: &mut Part, (kind, tool): (Kind, Tool), n: usize, all: &[Part]) {
+    // One that runs behind the line says its words whenever it likes.
+    let (mut mixed, mut before, mut alike) = (false, !part.behind, !part.behind);
+    let (mut nth, mut runs) = (0, 1);
+    let shown: Vec<usize> = shows(all, n).collect();
+    for (at, other) in all.iter().enumerate().filter(|(at, other)| *at != n && other.between == part.between) {
+        // It shows this one's words, and another file's with them if it is
+        // given more than that.
+        let (mixes, same) = if shown.contains(&at) {
+            let left = through(&other.words, Some(tool), None).min(other.sight);
+            part.sight = if part.sight == Sight::Nothing { left } else { part.sight.min(Sight::End) };
+            part.rows = shown_by(&other.words).into_iter().chain(other.rows).chain(part.rows).min();
+            let searches = matches!(other.words.first().map(|w| name_of(w)), Some("grep" | "egrep" | "rg"));
+            (other.words.iter().skip(1).filter(|w| !w.starts_with('-') && !w.chars().all(|c| c.is_ascii_digit())).skip(usize::from(searches)).any(|w| !part.into.contains(w)), false)
+        } else {
+            match other.check {
+                Some((_, its)) if its == Tool::GradleTask && tool == its && other.pipe == part.pipe => (false, false),
+                Some((its_kind, its)) => {
+                    part.beside |= its.compiles();
+                    let tests = kind == Kind::Tests && its_kind == Kind::Tests;
+                    // Of each its end is in sight, or that it did not go well.
+                    let same = its == tool && its != Tool::Any && !other.behind && !other.limited && !other.quiet && other.sight >= Sight::Errors;
+                    (its == tool && its != Tool::Any || tests && (its == Tool::Any || tool == Tool::Any), same)
+                }
+                None => (other.pipe != part.pipe && (other.prints || ends::echoes(&other.words, tool, part.sight)), false),
+            }
+        };
+        mixed |= mixes;
+        before &= !mixes || at < n && !other.behind;
+        alike &= !mixes || same;
+        runs += usize::from(mixes && same);
+        nth += usize::from(mixes && same && at < n);
+    }
+    part.among = match (mixed, alike, before) {
+        (false, ..) => Among::Own,
+        (_, true, _) => Among::Runs(nth, runs),
+        (_, _, true) => Among::Last,
+        _ => Among::Others,
+    };
 }

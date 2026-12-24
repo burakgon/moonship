@@ -5,8 +5,8 @@
 //! went well is taken only where nothing out of sight could say otherwise: a
 //! tool may print it and still have failed before, or after.
 
-use super::line::{Kind, Part, Sight};
-use super::wording::{Fails, at_its_end, fails, gave_up, none_ran, not_there, refused, refuses_any};
+use super::line::{Among, End, Kind, Part, Sight};
+use super::wording::{Fails, at_its_end, ends_of, fails, gave_up, none_ran, not_there, refused, refuses_any, sums, titled};
 
 /// Whose last lines are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,15 +211,14 @@ pub fn began(part: &Part, lines: &[String], gone: bool) -> Began {
 pub fn said(part: &Part, lines: &[String], sure: bool) -> Said {
     let Some((kind, tool)) = part.check else { return Said::default() };
     let sight = in_sight(lines, part.sight);
-    if part.mixed && !sure || sight == Sight::Nothing || lines.iter().all(String::is_empty) {
+    if sight == Sight::Nothing || lines.iter().all(String::is_empty) {
         return Said::default();
     }
-    if part.mixed {
-        // It may be another that says so, but nobody says that any ran.
-        let mut alone = part.clone();
-        alone.mixed = false;
-        return if matches!(said(&alone, lines, true).how, Some(Own::Empty | Own::Unseen)) { only(Own::Unseen) } else { Said::default() };
+    if part.among != Among::Own {
+        return among(part, tool, lines, sight, sure);
     }
+    // The last lines of some hold the numbers of all of it.
+    let sight = if sight == Sight::End && sums(tool) { Sight::Whole } else { sight };
     let whole = sight == Sight::Whole;
     // Held to some of a name, by one of these options.
     let picked = |by: &[&str]| part.words.iter().any(|w| by.contains(&w.split([':', '=']).next().unwrap_or_default()));
@@ -270,6 +269,91 @@ pub fn said(part: &Part, lines: &[String], sure: bool) -> Said {
     }
 }
 
+/// What it says where the words of others stand among its own, `sight` of
+/// them all.
+fn among(part: &Part, tool: Tool, lines: &[String], sight: Sight, sure: bool) -> Said {
+    // As if these were its own alone.
+    let own = |lines: &[String], sight: Sight| {
+        let mut own = part.clone();
+        (own.among, own.sight) = (Among::Own, sight);
+        said(&own, lines, sure)
+    };
+    let all = own(lines, sight);
+    // It ran after all the others, and what it said is the end of this: as far
+    // as that surely is its own, where only so many of its lines are in sight.
+    // An empty one of them at the end may be gone.
+    let last = || {
+        if sight < Sight::End || part.quiet {
+            return None;
+        }
+        let its = |at: &usize| part.rows.is_none_or(|rows| lines.len() - at < rows);
+        if tool == Tool::Any {
+            return titled(lines, &part.words).filter(its).map(|at| own(&lines[at..], Sight::Whole));
+        }
+        let at = at_its_end(lines).filter(|(_, its)| *its == tool).map(|(at, _)| at).filter(its)?;
+        let end = own(&lines[at..], Sight::End);
+        // Go says a line of each folder, and has no word for all of them.
+        if tool == Tool::Go && lines.iter().rev().find(|line| !line.is_empty()).is_some_and(|line| no_tests(line)) {
+            return None;
+        }
+        match (end.how, all.how) {
+            // That of cargo goes another way than the rest it prints.
+            (Some(Own::Failed), _) if part.both || tool != Tool::CargoTest => Some(end),
+            (Some(Own::Passed), Some(Own::Passed)) => Some(end),
+            _ => None,
+        }
+    };
+    let told = match part.among {
+        // Whatever it said is among these lines, and none tells of a test.
+        Among::Last | Among::Runs(..) if all.how == Some(Own::Empty) => Some(all),
+        Among::Last => last(),
+        Among::Runs(nth, of) => {
+            let ends = ends_of(lines, tool);
+            if ends.len() == of {
+                Some(own(&lines[if nth == 0 { 0 } else { ends[nth - 1] }..ends[nth]], Sight::End))
+            } else if all_well(part, tool, lines, all.how, of) {
+                Some(only(Own::Passed))
+            } else if nth + 1 == of {
+                last()
+            } else {
+                None
+            }
+        }
+        Among::Own | Among::Others => None,
+    };
+    match told {
+        Some(said) => said,
+        // It may be another that says so, but nobody says that any ran.
+        None if sure && matches!(all.how, Some(Own::Empty | Own::Unseen)) => only(Own::Unseen),
+        None => Said::default(),
+    }
+}
+
+/// Whether `of` runs of cargo or of go in one line all went well, `how` being
+/// what their words say taken as one: each that did not says so at its end,
+/// and none does.
+fn all_well(part: &Part, tool: Tool, lines: &[String], how: Option<Own>, of: usize) -> bool {
+    let many = |is: &dyn Fn(&&String) -> bool| lines.iter().filter(is).count() >= of;
+    if part.quiet || part.limited {
+        return false;
+    }
+    match tool {
+        // One in which none had the name asked for may be all of a run.
+        Tool::CargoTest => {
+            let mut open = false;
+            let closed = lines.iter().all(|line| {
+                let was = open;
+                open = begins(line) || open && !line.starts_with("test result: ");
+                !(was && begins(line))
+            });
+            how == Some(Own::Passed) && closed && many(&|line| line.starts_with("test result: ")) && !lines.iter().any(|line| line.starts_with("test result: ok. 0 passed") && !line.contains("; 0 filtered out"))
+        }
+        Tool::Go => how == Some(Own::Passed) && many(&|line| line.starts_with("ok ") && line.contains('\t')) && !lines.iter().any(|line| no_tests(line)),
+        Tool::Cargo => compiled(lines).how == Some(Own::Passed) && many(&|line| finished(line)),
+        _ => false,
+    }
+}
+
 /// Whether a line says that the tests reached too little of the code: pytest's
 /// `FAIL Required test coverage of 90% not reached`, Jest's `coverage threshold
 /// for lines (90%) not met`, Vitest's `ERROR: Coverage for lines (45%) does not
@@ -294,10 +378,14 @@ fn error(line: &str) -> bool {
     line.starts_with("error:") || line.starts_with("error[")
 }
 
+fn finished(line: &str) -> bool {
+    line.starts_with("Finished ") && line.contains("target(s)")
+}
+
 fn compiled(lines: &[String]) -> Said {
     if lines.iter().any(|line| error(line)) {
         only(Own::Failed)
-    } else if lines.iter().any(|line| line.starts_with("Finished ") && line.contains("target(s)")) {
+    } else if lines.iter().any(|line| finished(line)) {
         only(Own::Passed)
     } else {
         Said::default()
@@ -308,6 +396,11 @@ fn compiled(lines: &[String]) -> Said {
 fn named(words: &[String]) -> bool {
     const VALUED: [&str; 17] = ["-p", "--package", "--test", "--bin", "--example", "--bench", "--features", "-F", "--target", "--profile", "--manifest-path", "--exclude", "-j", "--jobs", "--color", "--target-dir", "--test-threads"];
     words.iter().enumerate().skip(2).any(|(n, w)| !w.starts_with(['-', '+']) && !VALUED.contains(&words[n - 1].as_str()))
+}
+
+/// Where one of cargo's programs begins with its tests: `running 42 tests`.
+fn begins(line: &str) -> bool {
+    line.strip_prefix("running ").and_then(number).is_some_and(|(_, rest)| matches!(rest, "test" | "tests"))
 }
 
 /// `test result: ok. 42 passed; 0 failed; 3 ignored; 0 measured; 0 filtered
@@ -333,14 +426,15 @@ fn cargo_test(lines: &[String], part: &Part, sight: Sight, sure: bool) -> Said {
     if bad || count.failed > 0 {
         return count.said(whole);
     }
-    if lines.iter().any(|line| error(line) && (line.contains("test failed") || line.contains("target failed") || line.contains("targets failed") || !part.beside && line.contains("could not compile"))) {
+    // Which program it was that failed, or did not end by itself.
+    let failed = |line: &String| error(line) && (line.contains("test failed") || line.contains("target failed") || line.contains("targets failed") || !part.beside && line.contains("could not compile"));
+    if lines.iter().any(|line| failed(line) || !sure && line.starts_with("process didn't exit successfully: ")) {
         return only(Own::Failed);
     }
     // A program that ended without its line is told of among the errors,
     // unless those were thrown away. All of them may have been ended from
     // outside without a word: then one began after the last of these lines,
     // where that is in sight.
-    let begins = |line: &String| line.strip_prefix("running ").and_then(number).is_some_and(|(_, rest)| matches!(rest, "test" | "tests"));
     let begun = lines.iter().filter(|line| begins(line)).count();
     let open = lines.iter().rev().take_while(|line| !line.starts_with("test result: ")).any(|line| begins(line) || line.starts_with("Doc-tests ") || line.starts_with("Running ") && line.ends_with(')'));
     let least = if part.limited { Sight::End } else { Sight::Errors };
@@ -528,7 +622,7 @@ fn vitest(lines: &[String], sight: Sight) -> Said {
         [] => Said::default(),
         _ if broken => only(Own::Failed),
         // What went wrong beside the tests stands under them.
-        _ if files.len() < tests.len() || sight < Sight::End => Said::default(),
+        _ if files.len() < tests.len() || sight < Sight::Errors => Said::default(),
         _ => once(tests.into_iter(), whole),
     }
 }
@@ -634,7 +728,9 @@ fn apple(lines: &[String]) -> (Vec<Count>, Vec<Count>) {
     let second = lines
         .iter()
         .filter_map(|line| {
-            let (n, rest) = number(line.split_once("Test run with ")?.1)?;
+            // A sign of its own stands before it.
+            let (before, rest) = line.split_once("Test run with ")?;
+            let (n, rest) = number(rest).filter(|_| !before.contains(|c: char| c.is_alphanumeric()))?;
             let how = rest.strip_prefix("tests ").or_else(|| rest.strip_prefix("test "))?;
             let how = if let Some(rest) = how.strip_prefix("in ") { rest.split_once(' ')?.1.split_once(' ')?.1 } else { how };
             (how.starts_with("passed after ") || how.starts_with("failed after ")).then_some(Count { passed: n, vague: how.starts_with("failed"), ..Count::default() })
@@ -679,7 +775,13 @@ fn swift(lines: &[String], sight: Sight, picked: bool, own: bool) -> Said {
 /// lines of the tests.
 fn xcode(lines: &[String], whole: bool, tests: bool, picked: bool) -> Said {
     let own = lines.iter().rev().find(|line| line.starts_with("** ") && (line.ends_with(" SUCCEEDED **") || line.ends_with(" FAILED **")));
+    // What `xcbeautify` and `xcpretty` make of it; how many ran, and that some
+    // failed, they leave to the lines of the tests.
+    let short = |says: &str| lines.iter().any(|line| line.trim_start_matches("▸ ") == says);
+    let ran = |some: bool| lines.iter().filter_map(|line| line.strip_prefix("Executed ").or_else(|| line.strip_prefix("Test run with ")).and_then(number)).any(|(n, _)| (n > 0) == some);
     match own {
+        None if tests && short("Test Succeeded") => if ran(false) && !ran(true) { only(Own::Unseen) } else { only(Own::Passed) },
+        None if !tests && short("Build Succeeded") => only(Own::Passed),
         None => Said::default(),
         Some(line) if line.ends_with(" FAILED **") => only(Own::Failed),
         Some(line) if tests && line.contains("TEST") && !line.contains("TEST BUILD") => {
@@ -695,6 +797,11 @@ fn xcode(lines: &[String], whole: bool, tests: bool, picked: bool) -> Said {
     }
 }
 
+/// Whether go says of a package that it has no tests, or none of the name.
+fn no_tests(line: &str) -> bool {
+    line.contains("[no tests to run]") || line.contains("[no test files]")
+}
+
 /// `ok`, the package and how long it took, in a line for each package, and
 /// `FAIL` at the end where one failed. It counts packages, not tests. `own`
 /// where go was called itself, and not by a script, in which any may say so.
@@ -702,11 +809,10 @@ fn go(lines: &[String], sight: Sight, own: bool) -> Said {
     if lines.iter().any(|line| line.starts_with("FAIL\t") || own && (line == "FAIL" || line.starts_with("--- FAIL: "))) {
         return only(Own::Failed);
     }
-    let empty = |line: &String| line.contains("[no tests to run]") || line.contains("[no test files]");
-    if lines.iter().any(|line| line.starts_with("ok ") && line.contains('\t') && !empty(line)) {
+    if lines.iter().any(|line| line.starts_with("ok ") && line.contains('\t') && !no_tests(line)) {
         // Of the others some may have failed out of sight.
-        if sight < Sight::End { Said::default() } else { only(Own::Passed) }
-    } else if lines.iter().any(empty) {
+        if sight < Sight::Errors { Said::default() } else { only(Own::Passed) }
+    } else if lines.iter().any(|line| no_tests(line)) {
         none(sight == Sight::Whole)
     } else {
         Said::default()
@@ -888,6 +994,16 @@ fn ctest(lines: &[String], whole: bool) -> Said {
     once(lines.iter().filter_map(read), whole && !lines.iter().any(|line| line == "The following tests did not run:"))
 }
 
+/// Automake's `# TOTAL: 42`, `# PASS:  40`, `# XFAIL: 1`, `# ERROR: 0`, a line
+/// for each number, once for each folder.
+fn automake(lines: &[String], whole: bool) -> Said {
+    let of = |name: &str| lines.iter().filter_map(|line| line.strip_prefix(name)?.trim().parse::<u64>().ok()).reduce(|all, n| all + n);
+    let Some(_) = of("# TOTAL:") else { return Said::default() };
+    let sum = |names: &[&str]| names.iter().filter_map(|name| of(name)).sum();
+    // One that was to fail and did is as it should be; one that did not is not.
+    Count { passed: sum(&["# PASS:", "# XFAIL:"]), failed: sum(&["# FAIL:", "# XPASS:", "# ERROR:"]), skipped: sum(&["# SKIP:"]), vague: false }.said(whole)
+}
+
 /// `Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, …`,
 /// a line for each project, with nothing at the end that says whether one
 /// before it failed; its newer ways have one for all, `Test run summary:
@@ -956,6 +1072,7 @@ fn told(lines: &[String], part: &Part, sight: Sight, sure: bool) -> Vec<Said> {
         beside(node(lines, whole)),
         beside(ctest(lines, whole)),
         beside(dotnet(lines, sight, false)),
+        beside(automake(lines, whole)),
     ];
     all.into_iter().filter(|said| said.how.is_some()).collect()
 }
@@ -985,7 +1102,7 @@ pub fn echoes(words: &[String], of: Tool, sight: Sight) -> bool {
             || ["Tests:", "Tests  ", "Test Suites:", "Test Files  ", "Ran ", "Executed ", "Test run with "].iter().any(counts)
             || ["test result: ", "Summary [", "ok | ", "BUILD SUCCESS", "Build complete!", "Success: no issues", "All checks passed!"].iter().any(|own| line.starts_with(own))
             || line.starts_with("ok ") && line.contains('\t')
-            || line.starts_with("Finished ") && line.contains("target(s)")
+            || finished(line)
             || line.starts_with("** ") && line.ends_with(" SUCCEEDED **")
             // unittest's own stands under how many it ran.
             || matches!(of, Tool::Unittest | Tool::Any) && sight < Sight::Whole && (line == "OK" || line.starts_with("OK ("))
@@ -1004,6 +1121,14 @@ fn to_its_end(lines: &[String], part: &Part, sight: Sight) -> bool {
         Fails::GoesOn => sight == Sight::Whole && at_its_end(lines).is_some(),
         _ => sight >= Sight::End && at_its_end(lines).is_some(),
     }
+}
+
+/// Whether a script that is named after a check ran tests, by what it printed;
+/// not where it ended badly for another reason than these.
+pub fn tested(part: &Part, lines: &[String]) -> bool {
+    let sight = in_sight(lines, part.sight);
+    let how = if part.among == Among::Own && sight > Sight::Nothing { any(lines, part, sight, part.end == End::With(0)).how } else { None };
+    how == Some(Own::Failed) || how == Some(Own::Passed) && matches!(part.end, End::With(0) | End::Hidden(_))
 }
 
 /// A script of the project's: whichever tools it runs say how those went.
