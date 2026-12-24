@@ -75,6 +75,27 @@ import Testing
         #expect(there.terminal.files.letters[Data((fix + "/web/src/web.rs").utf8)] == "M")
     }
 
+    /// The repositories in a folder stand above what else is in it, once. One
+    /// that holds nothing else says no more, and is not told to be empty.
+    @Test func theRepositoriesOfAFolderAreNotListedTwice() async throws {
+        let there = try await ToldRepositories("inside a folder", row: 1)
+        defer { there.stop() }
+        let repositories = there.host.repositories(of: there.terminal)
+        #expect(repositories.count > 1)
+        let listing = FolderListing("fix")
+        func shows(_ rows: [FolderRow], hidden: Bool = false) -> [String]? {
+            listing.take("/home/dev/fix", rows)
+            return listing.shown(hidden: hidden, under: repositories)?.map(\.name)
+        }
+        let folders = repositories.map { FolderRow(path: $0.folder, kind: .folder) }
+        let (notes, secret) = (FolderRow(path: "/a/notes.md", kind: .file), FolderRow(path: "/a/.env", kind: .file))
+        #expect(shows(folders + [notes]) == ["notes.md"])
+        #expect(shows(folders) == nil)
+        #expect(shows(folders + [secret]) == nil && shows(folders + [secret], hidden: true) == [".env"])
+        // With none of them in it, it is as empty as any.
+        #expect(shows([])?.isEmpty == true && shows([secret])?.isEmpty == true)
+    }
+
     /// Of a repository inside another a file is the inner one's: it is read
     /// and saved there. One whose folder is gone is left out.
     @Test func aFileBelongsToTheInnerOfTwo() async throws {

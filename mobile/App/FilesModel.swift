@@ -247,6 +247,16 @@ final class FolderListing {
 
     func shown(hidden: Bool) -> [FolderRow] { hidden ? rows ?? [] : rows == nil ? [] : plain }
 
+    /// The same without the repositories that stand above them; nil where it
+    /// holds nothing else.
+    func shown(hidden: Bool, under repositories: [ProjectRepository]) -> [FolderRow]? {
+        let all = shown(hidden: hidden)
+        let rest = all.filter { row in
+            row.kind != .folder || !repositories.contains { SourceFile.same($0.folder, row.path) }
+        }
+        return rest.isEmpty && !all.isEmpty ? nil : rest
+    }
+
     /// Drafts of files in this folder that no row tells of, once it was read.
     func unlisted(_ drafts: [ProjectDraft], hidden: Bool) -> [ProjectDraft] {
         guard rows != nil || trouble != nil else { return [] }

@@ -233,10 +233,6 @@ struct FolderPage: View {
         let drafts = fleet.openPages.first == route ? waiting : listing.unlisted(shelf.drafts, hidden: files.hidden)
         let recent = !listing.searching ? [] : files.recent.filter { row in !drafts.contains { SourceFile.same($0.whole, row.path) } }
         let repositories = repositories
-        // Those that lie in this folder stand above it.
-        let rows = listing.shown(hidden: files.hidden).filter { row in
-            row.kind != .folder || !repositories.contains { SourceFile.same($0.folder, row.path) }
-        }
         if !drafts.isEmpty {
             Section {
                 heading("On this device", first: true)
@@ -255,15 +251,17 @@ struct FolderPage: View {
                 ForEach(repositories) { repositoryRow($0) }
             }
         }
-        Section {
-            if !drafts.isEmpty || !recent.isEmpty || !repositories.isEmpty { heading("In this folder") }
-            if listing.trouble != nil || rows.isEmpty, repositories.isEmpty || listing.rows?.isEmpty != false {
-                state
-            } else {
-                ForEach(rows) { file in
-                    row(file)
-                        .onAppear { listing.inSight.insert(file.id) }
-                        .onDisappear { listing.inSight.remove(file.id) }
+        if let rows = listing.shown(hidden: files.hidden, under: repositories) {
+            Section {
+                if !drafts.isEmpty || !recent.isEmpty || !repositories.isEmpty { heading("In this folder") }
+                if listing.trouble != nil || rows.isEmpty {
+                    state
+                } else {
+                    ForEach(rows) { file in
+                        row(file)
+                            .onAppear { listing.inSight.insert(file.id) }
+                            .onDisappear { listing.inSight.remove(file.id) }
+                    }
                 }
             }
         }
