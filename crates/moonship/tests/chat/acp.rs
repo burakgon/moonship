@@ -87,7 +87,8 @@ fn a_plan_that_cannot_be_read_leaves_its_question_with_the_way_to_it() {
         }
         send(&mut client, "plan it");
         let told = client.until(|l| l.contains(r#""kind":"ask""#)).join("\n");
-        assert!(!told.contains("planned-") && !told.contains(r#""plan":"#), "{told}");
+        // No plan stands there, and the card names none; the modes of a state told meanwhile have one called so.
+        assert!(!told.contains("planned-") && !told.contains(r#""plan":""#), "{told}");
         assert!(told.contains(r#""title":"Start on this plan?""#) && told.contains(&format!(r#""what":"{}""#, file.display())) && told.contains(r#""partial":"The agent does not say more.""#), "{told}");
         client.ask(&format!(r#"{{"do":"answer","ask":"ask-{}","choice":"proceed_once"}}"#, told.rsplit_once(r#"{"id":"ask-"#).unwrap().1.split('"').next().unwrap()));
         quiet(&mut client);
