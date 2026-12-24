@@ -1517,9 +1517,10 @@ impl Bar {
                 // above it: it stands apart from its folded heading, and
                 // under a line from the last of those that show.
                 let alone = block[0].grouped.is_none() && !block[0].temp;
+                let under = std::mem::replace(&mut within, block[0].grouped.is_some());
                 if std::mem::take(&mut headed) && alone {
                     y += px(7.);
-                } else if std::mem::replace(&mut within, block[0].grouped.is_some()) && alone {
+                } else if under && alone {
                     y += px(if spaced { 0. } else { 6. });
                     rules.push(Rect { x: px(18.), y, width: side - px(36.), height: px(1.) });
                     y += px(7.);

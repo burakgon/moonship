@@ -311,6 +311,19 @@ pub(super) mod tests {
         assert!(bar.list.rules.is_empty());
     }
 
+    /// Nor does one part two projects in none, where a folded group stands
+    /// over them and an open one over that.
+    #[test]
+    fn under_a_folded_group_no_line_parts_the_projects_in_none() {
+        let mut bar = grouped(&[("Work", &["orbit"]), ("Trials", &["atlas"])]);
+        see(&mut bar);
+        assert_eq!(bar.list.rules.len(), 1);
+        bar.fold_project("local", "id-Trials");
+        see(&mut bar);
+        assert!(middle(&bar, "workspace local.lumen").is_some() && middle(&bar, "workspace local.kite").is_some());
+        assert!(bar.list.rules.is_empty(), "{:?}", bar.list.rules);
+    }
+
     #[test]
     fn a_folded_group_tells_how_many_are_under_it_and_keeps_in_sight_only_who_needs_the_person() {
         let mut bar = grouped(&[("Side work", &["lumen", "orbit"])]);
