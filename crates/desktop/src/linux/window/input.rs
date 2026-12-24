@@ -42,6 +42,7 @@ struct Value {
 }
 
 library!(c"libgtk-4.so.1",
+    gdk_x11_surface_set_user_time(surface:Ptr,time:u32);
     gtk_widget_add_controller(area:Ptr,controller:Ptr);
     gtk_event_controller_key_new() -> Ptr;
     gtk_event_controller_legacy_new() -> Ptr;
@@ -198,6 +199,29 @@ pub(super) fn cursor(rect: [usize; 4]) {
     }
 }
 
+/// What GTK calls the type of the display's connection: that of Wayland or
+/// of X11.
+unsafe fn display_kind(display: Ptr) -> String {
+    // SAFETY: a live display; an instance starts with the pointer to its
+    // class, and a class with its type.
+    unsafe { text(g_type_name(**display.cast::<*const usize>())) }
+}
+
+/// A window that is about to show was not asked for by a person just now: an
+/// X11 desktop gives the keys to one that was. Whether the desktop can be
+/// told.
+pub(super) unsafe fn nobody_asked(surface: Ptr) -> bool {
+    // SAFETY: GTK is initialized, and the surface is of its display.
+    unsafe {
+        let display = gdk_display_get_default();
+        let told = !display.is_null() && !surface.is_null() && display_kind(display) == "GdkX11Display";
+        if told {
+            gdk_x11_surface_set_user_time(surface, 0);
+        }
+        told
+    }
+}
+
 const G_TYPE_BOOLEAN: usize = 20;
 const G_TYPE_STRING: usize = 64;
 const G_TYPE_INT: usize = 24;
@@ -213,16 +237,14 @@ const UNSCALED_DPI: i32 = 96 * 1024;
 /// so GTK's takes none either, in this process only. Under X11 nothing
 /// changes: there the DPI stays, as it is the scale.
 pub(super) unsafe fn unscale_type() {
-    // SAFETY: GTK is initialized; an instance starts with the pointer to
-    // its class, and a class with its type.
+    // SAFETY: GTK is initialized.
     unsafe {
         let display = gdk_display_get_default();
         let settings = gtk_settings_get_default();
         if display.is_null() || settings.is_null() || !has_setting(settings, c"gtk-xft-dpi") {
             return;
         }
-        let kind = **display.cast::<*const usize>();
-        if text(g_type_name(kind)) != "GdkWaylandDisplay" {
+        if display_kind(display) != "GdkWaylandDisplay" {
             return;
         }
         let mut v = Value { kind: 0, data: [0; 2] };

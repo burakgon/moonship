@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[path = "../../events.rs"]
 mod events;
@@ -42,6 +42,8 @@ library!(c"libgtk-4.so.1",
     gtk_window_close(win:Ptr);
     gtk_box_new(orientation:i32,spacing:i32) -> Ptr;
     gtk_widget_set_visible(widget:Ptr,visible:i32);
+    gtk_widget_realize(widget:Ptr);
+    gtk_widget_get_realized(widget:Ptr) -> i32;
     gtk_widget_set_cursor_from_name(widget:Ptr,name:*const c_char);
     gtk_widget_set_focusable(widget:Ptr,enabled:i32);
     gtk_widget_set_halign(widget:Ptr,align:i32);
@@ -220,6 +222,9 @@ struct State {
     drag_clicks: Cell<usize>,
     /// A press handed to the compositor to move the window.
     moving: Cell<bool>,
+    /// The window it was shown behind, and when, where the desktop may have
+    /// given it the keys all the same.
+    behind: Cell<Option<(View, Instant)>>,
 }
 
 /// Has a window at hand for as long as this is held, and after it the one
@@ -371,6 +376,13 @@ extern "C" fn active(win: Ptr, _: Ptr, window: Ptr) {
     let focused = unsafe { gtk_window_is_active(win) } != 0;
     input::focus(focused);
     emit(Event::Focus(focused));
+    // Later than this it was a person who gave them to it.
+    if focused
+        && let Some((front, shown)) = Here::of(window).and_then(|_here| state().behind.take())
+        && shown.elapsed() < Duration::from_secs(1)
+    {
+        front.bring_forward();
+    }
 }
 extern "C" fn fullscreen(win: Ptr, _: Ptr, window: Ptr) {
     let Some(_here) = Here::of(window) else { return };
@@ -614,6 +626,7 @@ impl Window {
                 dragging: Cell::new(null),
                 drag_clicks: Cell::new(0),
                 moving: Cell::new(false),
+                behind: Cell::default(),
             });
             OPEN.with_borrow_mut(|open| open.push((view.0, s.clone())));
             connect(native, c"close-request", close as *const ());
@@ -637,8 +650,7 @@ impl Window {
         self.0
     }
     pub fn show(&self) {
-        self.0.at(|s| unsafe { gtk_window_present(s.native) });
-        self.0.at(|s| unsafe { gtk_widget_grab_focus(s.area) });
+        self.0.show();
     }
     pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
         self.0.set_window_appearance(dark)
@@ -873,7 +885,42 @@ impl View {
         Ok(())
     }
     pub fn bring_forward(self) {
-        self.at(|s| unsafe { gtk_window_present(s.native) });
+        self.at(|s| {
+            s.behind.set(None);
+            unsafe { gtk_window_present(s.native) }
+        });
+    }
+    /// Shows the window in front, with the keys in what it draws.
+    pub fn show(self) {
+        self.bring_forward();
+        self.at(|s| unsafe { gtk_widget_grab_focus(s.area) });
+    }
+    /// Shows the window behind that of `front`, which keeps the keys: as one
+    /// comes back that nobody asked for just now. An X11 desktop goes by
+    /// when a person last did something in it, which is never. Wayland has
+    /// no word for that, and its desktops give the keys to what is new: it
+    /// gives them back.
+    pub fn show_behind(self, front: View) {
+        self.at(|s| unsafe {
+            gtk_widget_realize(s.native);
+            if !input::nobody_asked(gtk_native_get_surface(s.native)) {
+                s.behind.set(Some((front, Instant::now())));
+            }
+            gtk_widget_set_visible(s.native, 1);
+        });
+        self.at(|s| unsafe { gtk_widget_grab_focus(s.area) });
+    }
+    /// Takes the window off the screen and closes nothing: it hears that
+    /// none of it shows any more, and is there again as it was once it is
+    /// brought forward.
+    pub fn put_away(self) {
+        self.at(|s| unsafe { gtk_widget_set_visible(s.native, 0) });
+    }
+    /// Has the window hear at once what it is woken for: another one is to
+    /// know what it does about that before it goes on. In the middle of an
+    /// event of its own it hears it after that.
+    pub fn hear(self) {
+        self.at(|_| emit(Event::Wake));
     }
     pub fn move_window(self) -> bool {
         self.at(|_| input::begin_move()).unwrap_or_default()
@@ -900,9 +947,13 @@ impl View {
         });
     }
     /// Closes the window as its close button does: the App hears Close
-    /// and decides.
+    /// and decides. One that was never on the screen, as in a test, GTK
+    /// does not ask about.
     pub fn close_window(self) {
-        self.at(|s| unsafe { gtk_window_close(s.native) });
+        self.at(|s| match unsafe { gtk_widget_get_realized(s.native) } {
+            0 => emit(Event::Close),
+            _ => unsafe { gtk_window_close(s.native) },
+        });
     }
     /// Where the primary menu's button is, in pixels of the window: the
     /// menu opens under it, by a press there and by F10.

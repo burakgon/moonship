@@ -123,6 +123,10 @@ methods! {
     fn content_view() -> Id = Instance c"NSWindow" c"contentView";
     fn close_window() = Instance c"NSWindow" c"close";
     fn order_out(sender: Id) = Instance c"NSWindow" c"orderOut:";
+    fn order_back(sender: Id) = Instance c"NSWindow" c"orderBack:";
+    fn order_window(place: isize, other: isize) = Instance c"NSWindow" c"orderWindow:relativeTo:";
+    fn window_number() -> isize = Instance c"NSWindow" c"windowNumber";
+    fn toggle_full_screen(sender: Id) = Instance c"NSWindow" c"toggleFullScreen:";
     fn parent_window() -> Id = Instance c"NSWindow" c"parentWindow";
     fn child_windows() -> Id = Instance c"NSWindow" c"childWindows";
     fn remove_child_window(child: Id) = Instance c"NSWindow" c"removeChildWindow:";
@@ -760,9 +764,7 @@ impl Window {
 
     /// Shows the window in front, and makes it the key window.
     pub fn show(&self) {
-        place_lights(self.view.0);
-        // SAFETY: a live window.
-        unsafe { make_key_and_order_front(self.id(), std::ptr::null_mut()) }
+        self.view.show();
     }
 
     pub fn view(&self) -> View {
@@ -1793,6 +1795,7 @@ impl View {
     /// minimized. Never called in tests.
     pub fn bring_forward(self) {
         let Some(app) = objc::class(c"NSApplication") else { return };
+        state_of(self.0).goes.set(false);
         // SAFETY: the shared application, and the live view's live window.
         unsafe {
             let window = view_window(self.0);
@@ -1802,6 +1805,60 @@ impl View {
             activate_app(shared_application(app));
             make_key_and_order_front(window, std::ptr::null_mut());
         }
+    }
+
+    /// Shows the view's window in front of the App's others, and makes it the
+    /// key window. The App itself comes forward for `bring_forward` alone.
+    /// Never called in tests.
+    pub fn show(self) {
+        state_of(self.0).goes.set(false);
+        place_lights(self.0);
+        // SAFETY: a live view's live window.
+        unsafe { make_key_and_order_front(view_window(self.0), std::ptr::null_mut()) }
+    }
+
+    /// Shows the view's window behind that of `front`, which keeps the keys
+    /// if it has them: as one comes back that nobody asked for just now.
+    /// Never called in tests.
+    pub fn show_behind(self, front: View) {
+        // NSWindowBelow.
+        const BELOW: isize = -1;
+        place_lights(self.0);
+        // SAFETY: two live views' live windows.
+        unsafe {
+            let (window, front) = (view_window(self.0), view_window(front.0));
+            if is_visible(front) {
+                order_window(window, BELOW, window_number(front));
+            } else {
+                order_back(window, std::ptr::null_mut());
+            }
+        }
+    }
+
+    /// Takes the view's window off the screen and closes nothing: it hears
+    /// that none of it shows any more, and is there again as it was once it
+    /// is brought forward. One in full screen leaves that first: its Space
+    /// would stay behind empty.
+    pub fn put_away(self) {
+        // SAFETY: a live view's live window.
+        unsafe {
+            let window = view_window(self.0);
+            // NSWindowStyleMaskFullScreen.
+            let full = style_mask(window) & (1 << 14) != 0;
+            state_of(self.0).goes.set(full);
+            if full {
+                toggle_full_screen(window, std::ptr::null_mut());
+            } else {
+                order_out(window, std::ptr::null_mut());
+            }
+        }
+    }
+
+    /// Has the view hear at once what it is woken for: another window is to
+    /// know what it does about that before it goes on. In the middle of an
+    /// event of its own it hears it after that.
+    pub fn hear(self) {
+        deliver(self.0, Event::Wake);
     }
 
     /// Tells the view its window came on screen or left it, as AppKit would:
@@ -2117,6 +2174,8 @@ struct State {
     /// Keys held with Command the window reads as keys, by code and the
     /// modifiers held: for talking while one is held.
     held_keys: RefCell<Vec<(u16, usize)>>,
+    /// The window leaves full screen to be put away once it has.
+    goes: Cell<bool>,
 }
 
 /// Hears nothing: the handler of a view whose window closed.
@@ -2156,6 +2215,7 @@ impl State {
             option: Cell::new(OptionKey::default()),
             every_key: Cell::new(false),
             held_keys: RefCell::new(Vec::new()),
+            goes: Cell::new(false),
             layout: RefCell::new(None),
             pretended: RefCell::new(None),
             menu: RefCell::new(None),
@@ -3187,6 +3247,10 @@ extern "C" fn window_did_exit_full_screen(this: Id, _: Sel, _: Id) {
     place_lights(this);
     deliver(this, Event::FullScreen(false));
     fit(this);
+    if state_of(this).goes.replace(false) {
+        // SAFETY: a live view's live window.
+        unsafe { order_out(view_window(this), std::ptr::null_mut()) }
+    }
 }
 
 extern "C" fn window_did_fail_to_enter_full_screen(this: Id, _: Sel, _: Id) {

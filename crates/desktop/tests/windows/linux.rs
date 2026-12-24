@@ -25,6 +25,8 @@ pub const CASES: &[(&str, fn())] = &[
 
 pub const SHOWN: &[(&str, fn())] = &[
     ("each_window_shows_its_own_picture", each_window_shows_its_own_picture),
+    ("a_window_put_away_is_there_again_as_it_was", a_window_put_away_is_there_again_as_it_was),
+    ("a_window_shown_behind_another_leaves_it_the_keys", a_window_shown_behind_another_leaves_it_the_keys),
     ("a_window_goes_on_while_a_menu_of_another_is_open", a_window_goes_on_while_a_menu_of_another_is_open),
     ("a_folder_is_for_the_window_that_asked", a_folder_is_for_the_window_that_asked),
     ("a_paste_is_for_the_window_that_asked", a_paste_is_for_the_window_that_asked),
@@ -623,6 +625,48 @@ fn each_window_shows_its_own_picture() {
     assert_eq!(shows("other"), Some(BLUE));
     // One that closes is not told that it went off the screen either.
     assert_eq!(heard.of("one"), [""; 0]);
+}
+
+/// As the main window is closed while others are open: it is out of sight,
+/// goes on hearing what it is woken for, and comes back as it was.
+fn a_window_put_away_is_there_again_as_it_was() {
+    let heard = Heard::default();
+    let (one, other) = (show("one", &heard, RED), show("other", &heard, BLUE));
+    let size = one.view().size();
+    heard.0.borrow_mut().clear();
+    one.view().put_away();
+    assert!(but_the_displays(heard.once("one", "visible")).contains(&"visible(false)".to_owned()));
+    assert!(!one.view().on_screen() && other.view().on_screen() && shows("one").is_none());
+    one.view().waker().wake();
+    assert_eq!(but_the_displays(heard.once("one", "wake")), ["wake"]);
+    one.view().bring_forward();
+    assert!(but_the_displays(heard.once("one", "visible")).contains(&"visible(true)".to_owned()));
+    assert!(until(|| shows("one") == Some(RED)));
+    assert_eq!((one.view().size(), shows("other")), (size, Some(BLUE)));
+}
+
+/// As windows come back at the start: each is seen, and the keys stay.
+fn a_window_shown_behind_another_leaves_it_the_keys() {
+    let heard = Heard::default();
+    let one = show("one", &heard, RED);
+    one.view().bring_forward();
+    assert!(until(|| active("one")));
+    let other = open_to("other", &heard, |view, event| {
+        if *event == Event::Frame
+            && let Some(drawable) = view.next_drawable()
+        {
+            let frame = DEVICE.with(|device| device.frame(Target::Borrowed(drawable.texture()), BLUE, |_| {})).unwrap();
+            drawable.present(&frame);
+            frame.commit();
+        }
+    });
+    other.view().show_behind(one.view());
+    assert!(until(|| shows("other") == Some(BLUE)));
+    turn(Duration::from_millis(200));
+    assert!(active("one") && !active("other") && other.view().on_screen());
+    // Later it gets them as any other.
+    other.view().bring_forward();
+    assert!(until(|| active("other") && !active("one")));
 }
 
 /// Whether the window has a menu open.

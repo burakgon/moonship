@@ -33,6 +33,7 @@ use mac as system;
 const CASES: &[(&str, fn())] = &[
     ("two_windows_each_hear_their_own_events", two_windows_each_hear_their_own_events),
     ("a_window_is_told_of_something_in_the_middle_of_anothers_event", a_window_is_told_of_something_in_the_middle_of_anothers_event),
+    ("a_window_hears_at_once_what_another_has_it_hear", a_window_hears_at_once_what_another_has_it_hear),
     ("a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last", a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last),
     ("what_a_window_says_of_its_menus_holds_in_new_ones", what_a_window_says_of_its_menus_holds_in_new_ones),
     ("a_wake_for_a_window_that_went_does_nothing", a_wake_for_a_window_that_went_does_nothing),
@@ -189,6 +190,28 @@ fn a_window_is_told_of_something_in_the_middle_of_anothers_event() {
     assert_eq!(order, [("one", "key a".into()), ("other", "text(\"other\")".into()), ("one", "text(\"one\")".into())]);
     assert_eq!((heard.of("one").len(), heard.of("other").len()), (2, 1));
     assert_eq!([&one, &other].map(|window| window.view().text_cursor()), [[2, 4, 6, 8], [10, 12, 14, 16]]);
+}
+
+/// As one asks the others what they have before it goes on: it knows by the
+/// time they are through. One that asks itself so hears it next.
+fn a_window_hears_at_once_what_another_has_it_hear() {
+    let heard = Heard::default();
+    let (one, before) = (open("one", &heard), heard.clone());
+    let there = one.view();
+    let other = open_to("other", &heard, move |view, event| {
+        if *event == Event::Focus(true) {
+            view.hear();
+            there.hear();
+            assert_eq!(before.of("one"), ["wake"]);
+            assert_eq!(before.of("other"), ["focus(true)"]);
+        }
+    });
+    other.view().focus(true);
+    assert_eq!(heard.of("other"), ["wake"]);
+    // One that closed hears nothing.
+    drop(one);
+    there.hear();
+    assert_eq!(heard.of("one"), [""; 0]);
 }
 
 fn a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last() {
