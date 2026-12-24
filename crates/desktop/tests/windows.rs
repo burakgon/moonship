@@ -37,6 +37,7 @@ const CASES: &[(&str, fn())] = &[
     ("what_a_window_says_of_its_menus_holds_in_new_ones", what_a_window_says_of_its_menus_holds_in_new_ones),
     ("a_wake_for_a_window_that_went_does_nothing", a_wake_for_a_window_that_went_does_nothing),
     ("a_window_that_closes_hands_its_wakes_on", a_window_that_closes_hands_its_wakes_on),
+    ("what_goes_on_in_another_window_wakes_both", what_goes_on_in_another_window_wakes_both),
     ("a_window_closes_in_the_middle_of_its_own_event", a_window_closes_in_the_middle_of_its_own_event),
     ("a_window_opened_after_one_closed_starts_clean", a_window_opened_after_one_closed_starts_clean),
     ("each_window_shows_its_own_tip", each_window_shows_its_own_tip),
@@ -259,13 +260,9 @@ fn a_window_that_closes_hands_its_wakes_on() {
     let heard = Heard::default();
     let (one, two, other) = (open("one", &heard), open("two", &heard), open("other", &heard));
     let waker = one.view().waker();
-    one.view().hand_wakes(two.view());
-    // While it is open they are its own.
-    waker.wake();
-    assert_eq!(heard.once("one", "wake"), ["wake"]);
-    assert_eq!(heard.of("two"), [""; 0]);
     // Also one that was on its way as it closed, and each that comes after.
     waker.wake();
+    one.view().hand_wakes(two.view());
     drop(one);
     assert_eq!(heard.once("two", "wake"), ["wake"]);
     waker.wake_after(Duration::from_millis(1));
@@ -282,6 +279,61 @@ fn a_window_that_closes_hands_its_wakes_on() {
     Waker::default().wake();
     system::turn(Duration::from_millis(50));
     assert_eq!(heard.of("other"), [""; 0]);
+}
+
+fn what_goes_on_in_another_window_wakes_both() {
+    let heard = Heard::default();
+    let (one, two) = (open("one", &heard), open("two", &heard));
+    let [old, own] = [one.view().waker(), one.view().own_waker()];
+    one.view().hand_wakes(two.view());
+    let new = one.view().waker();
+    // What was begun by then, whoever asks beside it, and how it asks.
+    let ways: [&dyn Fn(); 4] = [
+        &|| old.wake(),
+        &|| old.wake_after(Duration::from_millis(1)),
+        &|| [&new, &own, &old].into_iter().for_each(Waker::wake),
+        &|| {
+            let elsewhere = old.clone();
+            std::thread::spawn(move || elsewhere.wake()).join().unwrap();
+        },
+    ];
+    for (at, way) in ways.into_iter().enumerate() {
+        way();
+        assert_eq!((at, heard.once("one", "wake"), heard.once("two", "wake")), (at, vec!["wake".into()], vec!["wake".into()]));
+    }
+    // What was begun later is its own, as what stays with it is.
+    for waker in [&new, &own] {
+        waker.wake();
+        waker.wake_after(Duration::from_millis(1));
+    }
+    system::turn(Duration::from_millis(50));
+    assert_eq!(heard.of("two"), [""; 0]);
+    assert!(!heard.of("one").is_empty());
+    // It comes back and goes again: each is woken, and no more once that is
+    // over.
+    let there = two.view().waker();
+    two.view().hand_wakes(one.view());
+    one.view().hand_wakes(two.view());
+    for waker in [&old, &new, &there] {
+        waker.wake();
+        assert!(!heard.once("one", "wake").is_empty() && !heard.once("two", "wake").is_empty());
+        system::turn(Duration::from_millis(50));
+        let _ = (heard.of("one"), heard.of("two"));
+        system::turn(Duration::from_millis(50));
+        assert_eq!((heard.of("one"), heard.of("two")), (vec![], vec![]));
+    }
+    // A window hands nothing to itself, where it would wake for ever.
+    one.view().hand_wakes(one.view());
+    old.wake();
+    assert!(!heard.once("one", "wake").is_empty());
+    system::turn(Duration::from_millis(50));
+    let _ = heard.of("one");
+    system::turn(Duration::from_millis(50));
+    assert_eq!(heard.of("one"), [""; 0]);
+    // The one it went to closes: what was begun wakes who is left.
+    drop(two);
+    old.wake();
+    assert!(!heard.once("one", "wake").is_empty());
 }
 
 fn a_window_closes_in_the_middle_of_its_own_event() {

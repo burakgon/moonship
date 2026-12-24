@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[path = "../../events.rs"]
@@ -118,9 +118,27 @@ pub struct Window(View);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct View(u32, std::marker::PhantomData<Rc<()>>);
 
-/// Wakes the window of the number, whichever thread it is on.
+/// Wakes the window of the number, whichever thread it is on, and those it
+/// handed its wakes to since this was made ([`View::hand_wakes`]).
 #[derive(Debug, Clone, Default)]
-pub struct Waker(u32, Arc<AtomicBool>);
+pub struct Waker {
+    window: u32,
+    /// To how many the window had handed them by then.
+    since: usize,
+    asked: Arc<Oldest>,
+}
+
+/// Which of a window's wakers asked for the wake on its way: the first made
+/// of them, by its `since`. `NOBODY` while none is.
+#[derive(Debug)]
+struct Oldest(AtomicUsize);
+const NOBODY: usize = usize::MAX;
+
+impl Default for Oldest {
+    fn default() -> Oldest {
+        Oldest(AtomicUsize::new(NOBODY))
+    }
+}
 
 thread_local! {
     /// The open windows by their numbers, in the order they opened.
@@ -130,9 +148,9 @@ thread_local! {
     static HERE: Cell<u32> = const { Cell::new(0) };
     /// The number given last.
     static GIVEN: Cell<u32> = const { Cell::new(0) };
-    /// What wakes a window that closed and what is woken in its place, where
-    /// it handed that on.
-    static HEIRS: RefCell<Vec<(Waker, Waker)>> = const { RefCell::new(Vec::new()) };
+    /// Which window handed its wakes on, and what is woken with it since, in
+    /// the order it did.
+    static HANDED: RefCell<Vec<(u32, Waker)>> = const { RefCell::new(Vec::new()) };
     /// The main loop has begun.
     static RUNNING: Cell<bool> = const { Cell::new(false) };
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
@@ -287,36 +305,50 @@ fn emit(event: Event) {
     }
 }
 
-extern "C" fn wake(window: Ptr) -> i32 {
-    if let Some(_here) = Here::of(window) {
-        state().wake.1.store(false, Ordering::Release);
-        emit(Event::Wake);
-        return 0;
-    }
-    let heir = HEIRS.with_borrow(|heirs| heirs.iter().find(|(gone, _)| gone.0 as usize == window as usize).cloned());
-    if let Some((gone, heir)) = heir {
-        gone.1.store(false, Ordering::Release);
-        heir.wake();
-    }
+extern "C" fn woken(waker: Ptr) -> i32 {
+    // SAFETY: the one `wake` gave, which comes back once.
+    let mut waker = unsafe { Box::from_raw(waker.cast::<Waker>()) };
+    waker.since = waker.asked.0.swap(NOBODY, Ordering::AcqRel);
+    waker.arrive();
+    0
+}
+extern "C" fn woken_later(waker: Ptr) -> i32 {
+    // SAFETY: the one `wake_after` gave, which comes back once.
+    let waker = unsafe { Box::from_raw(waker.cast::<Waker>()) };
+    waker.arrive();
     0
 }
 
 impl Waker {
     pub fn wake(&self) {
-        if !self.1.swap(true, Ordering::AcqRel) {
+        if self.asked.0.fetch_min(self.since, Ordering::AcqRel) == NOBODY {
             unsafe {
-                g_idle_add_full(0, wake, self.0 as usize as Ptr, ptr::null_mut());
+                g_idle_add_full(0, woken, self.sent(), ptr::null_mut());
             }
         }
     }
     pub fn wake_after(&self, delay: Duration) {
+        let delay = delay.as_millis().clamp(1, u32::MAX as u128) as u32;
         unsafe {
-            g_timeout_add(
-                delay.as_millis().clamp(1, u32::MAX as u128) as u32,
-                wake,
-                self.0 as usize as Ptr,
-            );
+            g_timeout_add(delay, woken_later, self.sent());
         }
+    }
+    /// For GLib to hand back to one of the two above.
+    fn sent(&self) -> Ptr {
+        Box::into_raw(Box::new(self.clone())).cast()
+    }
+    /// The window hears it while it is open, and those it handed its wakes
+    /// to since. One handed back wakes nobody in a circle: it goes only to
+    /// what was handed on later than it was.
+    fn arrive(&self) {
+        if let Some(_here) = Here::of(self.window as usize as Ptr) {
+            emit(Event::Wake);
+        }
+        let with: Vec<Waker> = HANDED.with_borrow(|handed| {
+            let of_it = handed.iter().filter(|(window, _)| *window == self.window);
+            of_it.skip(self.since).map(|(_, to)| to.clone()).collect()
+        });
+        with.iter().for_each(Waker::wake);
     }
 }
 
@@ -548,7 +580,7 @@ impl Window {
                 device: device.clone(),
                 title: RefCell::new(title.into()),
                 queue: RefCell::default(),
-                wake: Waker(view.0, Arc::default()),
+                wake: Waker { window: view.0, ..Waker::default() },
                 texture: RefCell::default(),
                 frame: Cell::new(false),
                 option: Cell::default(),
@@ -747,13 +779,21 @@ impl View {
         texture.clone().map(|texture| Drawable(texture, self))
     }
     pub fn waker(self) -> Waker {
-        self.at(|s| s.wake.clone()).unwrap_or_default()
+        let since = HANDED.with_borrow(|handed| handed.iter().filter(|(window, _)| *window == self.0).count());
+        self.at(|s| Waker { since, ..s.wake.clone() }).unwrap_or_default()
     }
-    /// Once this window closes, what would wake it wakes the other instead:
-    /// what was begun for it goes on there.
+    /// As [`View::waker`], for what stays with this window whatever goes on
+    /// in another.
+    pub fn own_waker(self) -> Waker {
+        Waker { since: NOBODY - 1, ..self.waker() }
+    }
+    /// What was begun for this window until now goes on in the other: from
+    /// here on it wakes that one too, and that one alone once this closed.
     pub fn hand_wakes(self, to: View) {
-        let heir = to.waker();
-        self.at(|s| HEIRS.with_borrow_mut(|heirs| heirs.push((s.wake.clone(), heir))));
+        let with = to.waker();
+        if self != to {
+            self.at(|_| HANDED.with_borrow_mut(|handed| handed.push((self.0, with))));
+        }
     }
     pub fn size(self) -> (usize, usize, f64) {
         self.at(|s| s.size.get()).unwrap_or((0, 0, 1.))
@@ -799,7 +839,7 @@ impl View {
     pub fn tool_tip(self, tip: Option<&str>) {
         self.at(|s| {
             if let Some(after) = s.tip.hold(tip) {
-                s.wake.wake_after(after);
+                self.own_waker().wake_after(after);
             }
         });
     }
@@ -1075,7 +1115,6 @@ impl View {
             return;
         }
         if s.pasting.get() == 0 {
-            use std::sync::atomic::{AtomicUsize, Ordering};
             static NEXT: AtomicUsize = AtomicUsize::new(1);
             let ticket = NEXT.fetch_add(1, Ordering::Relaxed).max(1);
             s.pasting.set(ticket);

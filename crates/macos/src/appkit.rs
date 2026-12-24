@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crate::block::{BlockPtr, HeapBlock};
@@ -1100,13 +1100,24 @@ impl View {
 
     /// Something any thread can wake the main thread with.
     pub fn waker(self) -> Waker {
-        Waker(state_of(self.0).wake.clone())
+        let wake = state_of(self.0).wake.clone();
+        let since = wake.handed().len();
+        Waker { wake, since }
     }
 
-    /// Once this window closes, what would wake it wakes the other instead:
-    /// what was begun for it goes on there.
+    /// As [`View::waker`], for what stays with this window whatever goes on
+    /// in another.
+    pub fn own_waker(self) -> Waker {
+        Waker { since: NOBODY - 1, ..self.waker() }
+    }
+
+    /// What was begun for this window until now goes on in the other: from
+    /// here on it wakes that one too, and that one alone once this closed.
     pub fn hand_wakes(self, to: View) {
-        let _ = state_of(self.0).wake.heir.set(to.waker());
+        let with = to.waker();
+        if self != to {
+            state_of(self.0).wake.handed().push(with);
+        }
     }
 
     /// Hands the view a key as AppKit would: for tests, which have no
@@ -1303,7 +1314,7 @@ impl View {
     /// have been held long enough to be shown.
     pub fn tool_tip(self, text: Option<&str>) {
         if let Some(after) = state_of(self.0).tip.hold(text) {
-            self.waker().wake_after(after);
+            self.own_waker().wake_after(after);
         }
     }
 
@@ -1922,24 +1933,45 @@ impl Drawable {
     }
 }
 
-/// Wakes the main thread from any thread: the view gets an [`Event::Wake`].
-/// Wakes not yet delivered are one. Once the window closed they do nothing,
-/// as those of one made for no window, unless it handed them on
-/// ([`View::hand_wakes`]).
+/// Wakes the main thread from any thread: the view gets an [`Event::Wake`],
+/// and so do those its window handed its wakes to since this was made
+/// ([`View::hand_wakes`]). Wakes not yet delivered are one. Once the window
+/// closed it hears none, as that of one made for no window.
 #[derive(Debug, Clone, Default)]
-pub struct Waker(Arc<Wake>);
+pub struct Waker {
+    wake: Arc<Wake>,
+    /// To how many the window had handed them by then.
+    since: usize,
+}
 
 /// How what comes later finds the window it is for.
 #[derive(Debug, Default)]
 struct Wake {
     /// The view, which only the main thread touches: null for none.
     view: usize,
-    pending: AtomicBool,
-    /// What is woken in its place once its window closed.
-    heir: OnceLock<Waker>,
+    asked: Oldest,
+    /// What is woken with its window since that handed its wakes on, in the
+    /// order it did. Only the main thread asks for it.
+    handed: Mutex<Vec<Waker>>,
+}
+
+/// Which of a window's wakers asked for the wake on its way: the first made
+/// of them, by its `since`. `NOBODY` while none is.
+#[derive(Debug)]
+struct Oldest(AtomicUsize);
+const NOBODY: usize = usize::MAX;
+
+impl Default for Oldest {
+    fn default() -> Oldest {
+        Oldest(AtomicUsize::new(NOBODY))
+    }
 }
 
 impl Wake {
+    fn handed(&self) -> MutexGuard<'_, Vec<Waker>> {
+        self.handed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The view while it has the window this is for: none once that closed,
     /// also where another opened on the same view since.
     fn view(&self) -> Option<Id> {
@@ -1953,51 +1985,53 @@ impl Wake {
             deliver(view, event);
         }
     }
-
-    /// Wakes that window, or the one that gets its wakes since it closed. On
-    /// the main thread.
-    fn arrive(&self) {
-        match (self.view(), self.heir.get()) {
-            (Some(view), _) => deliver(view, Event::Wake),
-            (None, Some(heir)) => heir.wake(),
-            (None, None) => {}
-        }
-    }
 }
 
 impl Waker {
     pub fn wake(&self) {
-        if self.0.view != 0 && !self.0.pending.swap(true, Ordering::AcqRel) {
-            let context = Arc::into_raw(self.0.clone()).cast_mut().cast();
-            // SAFETY: the main queue lives forever; the context is a
-            // reference the function takes back.
-            unsafe { crate::dispatch::main_async(context, woken) }
+        if self.wake.view != 0 && self.wake.asked.0.fetch_min(self.since, Ordering::AcqRel) == NOBODY {
+            // SAFETY: the main queue lives forever; the context is one the
+            // function takes back.
+            unsafe { crate::dispatch::main_async(self.sent(), woken) }
         }
     }
 
     /// Wakes the view `delay` from now, woken in between or not.
     pub fn wake_after(&self, delay: Duration) {
-        if self.0.view == 0 {
+        if self.wake.view == 0 {
             return;
         }
-        let context = Arc::into_raw(self.0.clone()).cast_mut().cast();
-        // SAFETY: the main queue lives forever; the context is a reference
-        // the function takes back.
-        unsafe { crate::dispatch::main_after(delay, context, woken_later) }
+        // SAFETY: the main queue lives forever; the context is one the
+        // function takes back.
+        unsafe { crate::dispatch::main_after(delay, self.sent(), woken_later) }
+    }
+
+    /// For the main queue to hand back to one of the two below.
+    fn sent(&self) -> *mut c_void {
+        Box::into_raw(Box::new(self.clone())).cast()
+    }
+
+    /// The window hears it while it is open, and those it handed its wakes
+    /// to since. One handed back wakes nobody in a circle: it goes only to
+    /// what was handed on later than it was. On the main thread.
+    fn arrive(&self) {
+        self.wake.tell(Event::Wake);
+        let with: Vec<Waker> = self.wake.handed().iter().skip(self.since).cloned().collect();
+        with.iter().for_each(Waker::wake);
     }
 }
 
 extern "C" fn woken_later(context: *mut c_void) {
-    // SAFETY: the reference `wake_after` gave.
-    let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
-    wake.arrive();
+    // SAFETY: the one `wake_after` gave, which comes back once.
+    let waker = unsafe { Box::from_raw(context.cast::<Waker>()) };
+    waker.arrive();
 }
 
 extern "C" fn woken(context: *mut c_void) {
-    // SAFETY: the reference `wake` gave.
-    let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
-    wake.pending.store(false, Ordering::Release);
-    wake.arrive();
+    // SAFETY: the one `wake` gave, which comes back once.
+    let mut waker = unsafe { Box::from_raw(context.cast::<Waker>()) };
+    waker.since = waker.wake.asked.0.swap(NOBODY, Ordering::AcqRel);
+    waker.arrive();
 }
 
 /// A menu to show, and where: none for where the pointer is.
