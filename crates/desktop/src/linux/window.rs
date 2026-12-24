@@ -752,8 +752,13 @@ extern "C" fn destroy(s: Ptr) -> i32 {
 /// the processor draws for GTK, a window's pictures are in there as well:
 /// some fifty megabytes for one of 1000 by 700 points at twice the pixels.
 extern "C" fn give_back(_: Ptr) -> i32 {
+    // The static program for other computers has no such call, and opens no
+    // window.
+    #[cfg(target_env = "gnu")]
     // SAFETY: it takes a number, and touches nothing that is in use.
-    unsafe { super::malloc_trim(0) };
+    unsafe {
+        super::malloc_trim(0);
+    }
     0
 }
 
