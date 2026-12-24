@@ -248,18 +248,22 @@ impl Acp {
         (self.told.without, self.told.again) = (true, true);
     }
 
-    /// Stopped before its process had begun again: whether that was so.
-    pub(super) fn stopped_between_two(&mut self) -> bool {
-        let between = std::mem::take(&mut self.told.again);
-        if between {
-            self.held.clear();
-            self.pending.clear();
-            if let Some((_, item, _)) = self.prompt.clone() {
-                self.events.push(Event::NotSent(item));
-            }
-            self.end("stopped");
+    /// Stopped while it was given nothing of the turn's message, as it starts
+    /// or waits for the servers: whether that was so. The message is the
+    /// person's again.
+    pub(super) fn takes_the_message_back(&mut self) -> bool {
+        let Some((id, item, _)) = self.prompt.clone() else { return false };
+        let is_it = |line: &J| line.num("id") == Some(id as f64);
+        if !self.held.iter().any(is_it) {
+            return false;
         }
-        between
+        self.held.retain(|line| !is_it(line));
+        self.pending.remove(&id);
+        (self.told.until, self.told.again) = (None, false);
+        self.events.push(Event::NotSent(item));
+        self.end("stopped");
+        self.nobody_waits();
+        true
     }
 
     /// Whether it begins again before the next message, to have the servers

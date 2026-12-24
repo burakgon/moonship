@@ -1620,7 +1620,7 @@ impl Driver for Claude {
             return Ok(());
         }
         self.stopping = true;
-        if self.stopped_between_two() {
+        if self.takes_the_message_back() {
             return Ok(());
         }
         if hard {

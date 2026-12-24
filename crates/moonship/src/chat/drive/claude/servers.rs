@@ -210,14 +210,23 @@ impl Claude {
         !self.stopping && self.told.asked.is_some()
     }
 
-    /// Stopped before its program had begun again: whether that was so.
-    pub(super) fn stopped_between_two(&mut self) -> bool {
-        let between = std::mem::take(&mut self.told.again);
-        if between {
-            let held = std::mem::take(&mut self.held);
-            self.not_sent(held, "stopped");
+    /// Stopped while its program has read nothing of the turn's message, as it
+    /// starts or waits for the servers: whether that was so. The message is
+    /// the person's again, and what else was held goes on waiting.
+    pub(super) fn takes_the_message_back(&mut self) -> bool {
+        let (messages, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|line| line.starts_with(r#"{"type":"user""#));
+        self.held = held;
+        if messages.is_empty() {
+            return false;
         }
-        between
+        if !self.panels_wait() {
+            self.told.again = false;
+            if let Some(asked) = self.told.asked.as_mut() {
+                asked.until = None;
+            }
+        }
+        self.not_sent(messages, "stopped");
+        true
     }
 
     /// Nothing begins again by itself any more.

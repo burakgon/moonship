@@ -388,6 +388,39 @@ fn one_that_did_not_answer_is_left_out_until_the_list_changes() {
     assert_eq!(given, [true, false, true], "{log}");
 }
 
+/// Stop, as a message waits for the servers: its agent never gets it.
+#[test]
+fn a_message_stopped_while_it_waits_for_servers_is_not_sent() {
+    for (agent, of) in [("claude", "claude"), ("gemini", "acp"), ("antigravity", "acp")] {
+        let ms = agents();
+        list(&ms, &[MEMORY]);
+        std::fs::write(ms.dir.join("home/servers"), "slow 60\n").unwrap();
+        let mut client = match agent {
+            "claude" => claude(&ms),
+            "gemini" => gemini(&ms),
+            // This one waits for the tools of the servers in its own list.
+            _ => {
+                write_program(&ms.dir.join("bin/agy"), include_bytes!("acp.pl"));
+                ms.ok(&["mcp", "on", "memory", "agy", "--allow"]);
+                std::fs::write(ms.dir.join("home/tells-tools"), ".gemini/antigravity-cli/mcp/memory 3\n").unwrap();
+                chat(&ms, "antigravity", "agy", include_str!("acp.pl"))
+            }
+        };
+        send(&mut client, "first");
+        std::thread::sleep(Duration::from_secs(1));
+        let mut stopped = client.ask_lines(r#"{"do":"stop"}"#);
+        // Nor does anything work then, whatever the agent still waits for.
+        for said in ["It was not sent.", r#""phase":"quiet""#] {
+            let more = client.told(&stopped, |line| line.contains(said));
+            stopped.extend(more);
+        }
+        assert!(!stopped.concat().contains("You said"), "{agent}: {stopped:?}");
+        takes(&mut client, "second");
+        let order = order(&ms, of);
+        assert!(!order.contains(&"first".to_owned()) && order.last().unwrap() == "second", "{agent}: {order:?}");
+    }
+}
+
 /// Antigravity begins a turn whether the servers of its list are there or
 /// not. What tools they have it writes down once they told them: the first
 /// message of each process waits for that, for five seconds at most, and for
