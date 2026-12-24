@@ -125,6 +125,7 @@ set -eu
 cd '{dir}'
 exec /usr/bin/env -i {sealed} SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{dir}.lab/system-bin' '{bin}' bridge serve
 "#, dir = host.0.display(), sealed = sealed::words(&host.lab(), &host.0), bin = env!("CARGO_BIN_EXE_moonship")));
+        std::fs::write(host.lab().join("reached-from"), self.0.to_str().unwrap()).unwrap();
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);
     }
@@ -196,6 +197,14 @@ exec /usr/bin/env -i {sealed} SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR
 
 impl Drop for Host {
     fn drop(&mut self) {
+        // The computer that is connected to this one lets go first: it would
+        // reach for it again as it ends, and its Core began anew and went on.
+        if let Ok(from) = std::fs::read_to_string(self.lab().join("reached-from")) {
+            let from = std::mem::ManuallyDrop::new(Self(from.into()));
+            if from.0.exists() {
+                let _ = from.run(&["bridge", "disconnect", "studio"]);
+            }
+        }
         if self.0.join("bin/ssh").exists() {
             let _ = self.run(&["bridge", "disconnect", "studio"]);
         }
