@@ -122,8 +122,10 @@ internal class ListActs(private val book: ListBook, private val scope: () -> Cor
 /** What there is to say of the last thing done to the list, with Undo where it can be undone, and what the list asks. The app's one line
  * over the foot takes the words from here and shows them. */
 internal object ListFoot {
-    /** [ofList]: it is about the list's rows, and stands over that where the list is beside something else. */
-    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false, val ofList: Boolean = true, val still: () -> Boolean = { true })
+    /** [ofList]: it is about the list's rows, and stands over that where the list is beside something else. [lasts]: it says what goes on; [next]: what a person
+     * does next. */
+    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false, val ofList: Boolean = true, val still: () -> Boolean = { true },
+        val lasts: Boolean = false, val next: Boolean = false)
 
     var note by mutableStateOf<Note?>(null)
     /** A row whose time to sleep is being chosen on a clock. */
@@ -142,6 +144,16 @@ internal object ListFoot {
     /** [still]: whether what it says is still so. */
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true, still: () -> Boolean = { true }) {
         if (words.isNotEmpty()) note = Note(words, undo, failed, ofList, still)
+    }
+
+    /** What goes on, for as long as [still] says so. */
+    fun goes(words: String, still: () -> Boolean) {
+        note = Note(words, null, still = still, lasts = true)
+    }
+
+    /** What was done, and with [next] what is left for a person to do. */
+    fun done(words: String, next: Boolean, failed: Boolean = false) {
+        note = Note(words, null, failed, next = next)
     }
 }
 

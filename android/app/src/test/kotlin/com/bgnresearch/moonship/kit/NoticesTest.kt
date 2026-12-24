@@ -70,6 +70,41 @@ class NoticesTest {
         assertEquals("“Bench” is asleep.", notices.shown?.words)
     }
 
+    @Test fun whatGoesOnIsSaidUntilItIsOver() {
+        var goes = true
+        val adding = Notice("Adding server…", still = { goes }, lasts = true)
+        notices.say(adding)
+        pass(60_000)
+        assertSame(adding, notices.shown)
+        // Whatever else there is to say has its time over it, and it is there again, also behind a sentence that waited.
+        notices.say(Notice("Link copied"))
+        assertEquals("Link copied", notices.shown?.words)
+        pass(6_000)
+        assertSame(adding, notices.shown)
+        notices.say(undo("Archived"))
+        notices.say(Notice("Path copied"))
+        pass(14_000)
+        assertSame(adding, notices.shown)
+        // It is over: what came of it takes its place, and it does not come back.
+        goes = false
+        notices.say(Notice("server was added."))
+        assertEquals("server was added.", notices.shown?.words)
+        pass(6_000)
+        assertNull(notices.shown)
+    }
+
+    @Test fun whatAPersonDoesNextStandsLonger() {
+        notices.say(Notice("server was added. Start Codex again to give it the folder.", next = true))
+        pass(9_999)
+        assertEquals(1L, notices.left())
+        pass(1)
+        assertNull(notices.shown)
+        // For somebody who has to hear it, it stands as long as all others do there.
+        notices.stay = { 20_000 }
+        notices.say(Notice("server was added. Start Codex again to give it the folder.", next = true))
+        assertEquals(20_000L, notices.left())
+    }
+
     @Test fun theUndoThatIsShownIsAlwaysTheOneOfTheLastThingDone() {
         notices.say(undo("Marked done"))
         pass(1_000)

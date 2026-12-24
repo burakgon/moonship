@@ -114,6 +114,7 @@ internal class Computer(
     val conversations = ConversationBook(this)
     val board = ListBoard(this)
     val sleeping = SleepBook(this)
+    val joins = Joins(this)
     val schedule = TaskBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)

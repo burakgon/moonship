@@ -65,4 +65,12 @@
     <string name="repository_back_one">%1$s deposundaki dosyalar da geri alınabilir.</string>
     <string name="repository_back">%1$s depolarındaki dosyalar da geri alınabilir.</string>
     <string name="repository_back_later">Şu an %1$s deposunda başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.</string>
+    <!-- One more of its project's repositories for a piece of work, and what gives its folder to an agent in a Terminal there. -->
+    <string name="repository_add">Depo Ekle</string>
+    <string name="repository_adding">%1$s ekleniyor…</string>
+    <string name="repository_was_added">%1$s eklendi.</string>
+    <string name="repository_start_again">Klasörü vermek için %1$s ajanını yeniden başlatın.</string>
+    <string name="repository_start_all_again">Klasörü vermek için ajanlarını yeniden başlatın.</string>
+    <string name="repository_tell">%1$s ajanına yerini söyleyin: %2$s.</string>
+    <string name="repository_tell_all">Ajanlarına yerini söyleyin: %1$s.</string>
 </resources>

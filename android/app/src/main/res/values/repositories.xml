@@ -65,4 +65,12 @@
     <string name="repository_back_one">The files can go back too, in %1$s.</string>
     <string name="repository_back">The files can go back too, in %1$s.</string>
     <string name="repository_back_later">Another chat works in %1$s now: the files can be taken back once it stops.</string>
+    <!-- One more of its project's repositories for a piece of work, and what gives its folder to an agent in a Terminal there. -->
+    <string name="repository_add">Add Repository</string>
+    <string name="repository_adding">Adding %1$s…</string>
+    <string name="repository_was_added">%1$s was added.</string>
+    <string name="repository_start_again">Start %1$s again to give it the folder.</string>
+    <string name="repository_start_all_again">Start its agents again to give them the folder.</string>
+    <string name="repository_tell">Tell %1$s where it is: %2$s.</string>
+    <string name="repository_tell_all">Tell its agents where it is: %1$s.</string>
 </resources>

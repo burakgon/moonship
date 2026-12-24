@@ -16,6 +16,10 @@ internal class Notice(val words: String, val action: String? = null, val failed:
     val tag: String = "notice", val actionTag: String = "$tag-action", val other: NoticeOther? = null, val ofList: Boolean = false,
     /** Whether what it says is still so: it goes as soon as that is not. */
     val still: () -> Boolean = { true },
+    /** It says what goes on: it stands until that is over, and is there again after whatever else there was to say meanwhile. */
+    val lasts: Boolean = false,
+    /** It says what a person does next, and stands long enough to do it by. */
+    val next: Boolean = false,
     val press: () -> Unit = {})
 
 /** What else can be done about a notice, besides its action. */
@@ -48,6 +52,7 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
             // It can be taken back only until then.
             notice.due != null -> show(notice, over = now)
             now.failed -> wait(notice)
+            now.lasts -> show(notice, over = now)
             now.action == null -> show(notice)
             notice.action == null || notice.failed -> wait(notice)
             else -> show(notice, over = now)
@@ -76,7 +81,7 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
     /** The time of the shown one is over: the next. One that could be taken back until a time now past says nothing true any more. */
     fun turn() {
         waiting.removeAll { it.due != null && it.due <= clock() || !it.still() }
-        val next = waiting.minByOrNull { if (it.due != null) 0 else if (it.failed) 1 else if (undoes(it)) 2 else 3 }
+        val next = waiting.minByOrNull { if (it.due != null) 0 else if (it.failed) 1 else if (undoes(it)) 2 else if (it.lasts) 4 else 3 }
         waiting.remove(next)
         if (next == null) shown = null else show(next)
     }
@@ -87,11 +92,11 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
     }
 
     private fun undoes(notice: Notice) = notice.action != null && !notice.failed
-    private fun tells(notice: Notice) = notice.action == null && !notice.failed
+    private fun tells(notice: Notice) = notice.action == null && !notice.failed && !notice.lasts
 
     private fun show(notice: Notice, over: Notice? = null) {
-        if (over != null && (over.due != null || over.failed)) waiting.add(0, over)
-        ends = notice.due ?: (clock() + stay(notice.action != null))
+        if (over != null && (over.due != null || over.failed || over.lasts)) waiting.add(0, over)
+        ends = notice.due ?: if (notice.lasts) Long.MAX_VALUE else clock() + stay(notice.action != null).let { if (notice.next) maxOf(it, NEXT) else it }
         shown = notice
     }
 
@@ -99,6 +104,8 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
         /** How long a notice stays, and one with an Undo, or with another action: as in the window. */
         const val SHOWN = 6_000L
         const val ACTION = 8_000L
+        /** How long one that says what to do next does. */
+        const val NEXT = 10_000L
         /** How long one with an action stays for somebody who has to hear it and find it first. */
         const val HEARD = 20_000L
 
