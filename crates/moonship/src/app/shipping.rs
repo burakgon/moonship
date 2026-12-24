@@ -2904,7 +2904,7 @@ impl Shipping {
                 // to turn a tick back.
                 let counts = mouse.clicks <= 1 || matches!(held.action, Action::Stage(_) | Action::Unstage(_));
                 let goes = at == Some(held) && counts;
-                if goes {
+                if goes && scene.list.contains(mouse.x, mouse.y) {
                     self.keep_place(&scene, look.area, mouse.y, true);
                 }
                 let pointed = self.hover.is_some();

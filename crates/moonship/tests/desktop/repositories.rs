@@ -291,6 +291,21 @@ fn after_a_commit_the_next_with_changes_is_chosen_and_a_push_moves_nothing() {
     assert!(!both.host.0.join("server.git/refs/heads/topic").exists());
 }
 
+/// The last commit leaves nothing changed in either: both stand in the list,
+/// in the project's order, though the pointer lies on the button still.
+#[test]
+fn after_the_last_commit_each_repository_is_in_sight() {
+    let mut both = Both::with(|_, _, server| std::fs::write(server.join("notes.txt"), "new\n").unwrap());
+    both.says("repository 1 server, chosen, 1 file, 1 added | open");
+    both.app.click("ship-box 0");
+    both.write_message("Write it down");
+    both.press("Commit 1 File in server");
+    both.says("repository 1 server, chosen, 1 commit to push");
+    both.says("repository 0 web");
+    both.says("empty No changes since the last commit.");
+    both.says("next Push Branch in server");
+}
+
 /// The folder of the chosen one goes while it is looked at: what was read of
 /// it goes too, and the rest of the window knows. As it comes back so does
 /// all of it, with the words written for it.
