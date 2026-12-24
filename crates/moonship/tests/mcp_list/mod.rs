@@ -153,18 +153,77 @@ fn no_value_and_no_address_is_on_a_command_line() {
                 "pi" => assert!(pis(&started).unwrap().contains(r#""Authorization":"!"#)),
                 "opencode" => {
                     let told = &started.environment["OPENCODE_CONFIG_CONTENT"];
-                    assert!(told.contains(r#""linear":{"type":"remote","url":"https://mcp.linear.app/mcp?key=word-two","headers":{"Authorization":"{env:MOONSHIP_HEADER_1}"}}"#), "{told}");
-                    assert!(told.contains(r#""mcp","run","memory","3""#) && !told.contains("value-"), "{told}");
-                    assert_eq!(started.environment["MOONSHIP_HEADER_1"], "Bearer value-two");
+                    let (_, header) = told.split_once(r#""linear":{"type":"remote","url":"https://mcp.linear.app/mcp?key=word-two","headers":{"Authorization":"{file:"#).unwrap_or_else(|| panic!("{told}"));
+                    let file = PathBuf::from(header.split_once(r#"}"}}"#).unwrap().0);
+                    assert!(told.contains(r#""mcp","run","memory","3""#), "{told}");
+                    // Every command that it runs has its variables.
+                    assert!(!started.environment.values().any(|value| value.contains("value-")), "{started:?}");
+                    use std::os::unix::fs::PermissionsExt;
+                    assert_eq!((std::fs::read_to_string(&file).unwrap().as_str(), std::fs::metadata(&file).unwrap().permissions().mode() & 0o777), ("Bearer value-two", 0o600));
+                    std::fs::remove_file(file).unwrap();
                 }
                 _ => {}
             }
         }
     }
-    // Nor in a file that Moonship made for a start.
+    // Nor in any other file that Moonship made for a start.
     for file in std::fs::read_dir(ms.dir.join("run")).unwrap().flatten().filter(|file| file.file_name().to_string_lossy().starts_with("moonship-")) {
         assert!(!std::fs::read_to_string(file.path()).unwrap().contains("value-"), "{:?}", file.path());
     }
+}
+
+/// An address may have a key in it: what an agent was given at its start goes
+/// with the server, as soon as nobody runs with it. Pi reads its own again.
+#[test]
+fn what_an_agent_was_given_goes_once_none_runs_with_it() {
+    let ms = lab();
+    // Of Pi, which names its process anew, the system tells no argument.
+    for (agent, waits) in [("claude", "read -r _"), ("pi", "exec cat"), ("opencode", "read -r _")] {
+        write_program(&ms.dir.join("bin").join(agent), format!("#!/bin/sh\necho \"RUNS $$\"\n{waits}\n").as_bytes());
+    }
+    let made = || std::fs::read_dir(ms.dir.join("run")).unwrap().flatten().filter(|file| ["moonship-mcp-", "moonship-pi-mcp-"].iter().any(|name| file.file_name().to_string_lossy().starts_with(name)));
+    let files = || {
+        let mut names: Vec<String> = made().map(|file| file.file_name().to_string_lossy().rsplit_once('-').unwrap().0.to_owned()).collect();
+        names.sort();
+        names
+    };
+    let old = || made().for_each(|file| std::fs::File::open(file.path()).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(60)).unwrap());
+    let open = |agent: &str| {
+        let (id, mut pid) = (ms.open(&[ms.dir.join("bin").join(agent).to_str().unwrap()]), String::new());
+        ms.wait_for_screen(&id, |rows| {
+            pid = rows.iter().find_map(|row| row.strip_prefix("RUNS ")).unwrap_or_default().to_owned();
+            !pid.is_empty()
+        });
+        (id, pid)
+    };
+    let ends = |(id, pid): (String, String)| {
+        ms.ok(&["close", &id]);
+        wait_until_collected(&pid);
+    };
+    list(&ms, &[MEMORY, LINEAR]);
+    let [claude, pi, opencode] = ["claude", "pi", "opencode"].map(open);
+    const ALL: [&str; 3] = ["moonship-mcp", "moonship-mcp-header", "moonship-pi-mcp"];
+    assert_eq!(files(), ALL);
+    old();
+    ms.ok(&["mcp", "remove", "linear"]);
+    assert_eq!(files(), ALL);
+    ends(claude);
+    ms.ok(&["mcp", "off", "memory", "claude"]);
+    assert_eq!(files(), ALL[1..]);
+    ends(opencode);
+    ms.ok(&["mcp", "off", "memory", "opencode"]);
+    assert_eq!(files(), ALL[2..]);
+    ends(pi);
+    // Or as Moonship starts.
+    ms.run(&["skill", "refresh"]);
+    assert_eq!(files(), Vec::<String>::new());
+    // One that a start has just taken stays: its agent may not run yet.
+    ms.ok(&["mcp", "on", "memory", "claude"]);
+    ends(open("claude"));
+    old();
+    ends(open("claude"));
+    ms.ok(&["mcp", "remove", "memory"]);
+    assert_eq!(files(), ALL[..1]);
 }
 
 #[test]

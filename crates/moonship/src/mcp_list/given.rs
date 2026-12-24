@@ -2,8 +2,9 @@
 //! Each takes servers in a form of its own, and in each a server stands by
 //! its name and its revision: this program becomes it, or tells its headers,
 //! as the agent asks for that (`run`). No value is in any of them, but where
-//! an agent takes headers only as they are, and then in a pipe or in its own
-//! environment, which nobody else reads.
+//! an agent takes headers only as they are: then in its pipe, or in a file
+//! that only the person can read. The files go once no agent runs with them
+//! (`sweep`).
 //!
 //! An agent that is given none starts byte for byte as it would without any
 //! list. What it has itself stays its own: a server of the same name or the
@@ -13,9 +14,11 @@ use super::own::{self, Theirs, Variables};
 use super::{List, Runs, Server, run, written};
 use crate::agents::Agent;
 use crate::chat::js::J;
+use crate::sys;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 /// Tells which file a Pi was given its servers in. Pi names its process anew,
 /// and with that the system tells its arguments no more. The file itself takes
@@ -273,8 +276,9 @@ fn pis(ours: &Ours, servers: &[Server]) -> Result<Vec<String>, String> {
 }
 
 /// Puts `server` beside what OpenCode is told of its settings already. A
-/// header stands there by the name of a variable, which has its value. One
-/// that cannot be filled in leaves its server out.
+/// header is read from a file: as a variable every command that OpenCode runs
+/// would have it, and what one of these prints goes to the model. One that
+/// cannot be filled in leaves its server out.
 fn opencodes(ours: &Ours, server: &Server, command: &mut Command) {
     const TOLD: &str = "OPENCODE_CONFIG_CONTENT";
     let entry = match &server.runs {
@@ -283,10 +287,8 @@ fn opencodes(ours: &Ours, server: &Server, command: &mut Command) {
             let Ok(values) = run::filled_values(server) else { return };
             let mut headers = J::obj();
             for (name, value) in values {
-                let count = command.get_envs().filter(|(name, _)| name.to_str().is_some_and(|name| name.starts_with("MOONSHIP_HEADER_"))).count();
-                let variable = format!("MOONSHIP_HEADER_{}", count + 1);
-                headers.set(&name, format!("{{env:{variable}}}"));
-                command.env(variable, value);
+                let Ok(file) = crate::launch::adapter("mcp-header", "txt", &value) else { return };
+                headers.set(&name, format!("{{file:{file}}}"));
             }
             let entry = J::obj().with("type", "remote").with("url", address);
             if headers == J::obj() { entry } else { entry.with("headers", headers) }
@@ -297,6 +299,27 @@ fn opencodes(ours: &Ours, server: &Server, command: &mut Command) {
     if let Ok(told) = crate::launch::insert(&told, &["mcp", "servers", &server.name], &entry.text()) {
         command.env(TOLD, told);
     }
+}
+
+/// Takes away the files that agents were given their servers in, but those of
+/// an agent that still runs: Pi reads its own again. A key may stand in one,
+/// in the address of a server that is no longer in the list.
+pub fn sweep() {
+    // A start may just have made one, and not begun yet.
+    const NEW: Duration = Duration::from_secs(10);
+    let is_ours = |name: &str| ["moonship-mcp-", "moonship-pi-mcp-"].iter().any(|start| name.starts_with(start));
+    let is_old = |path: &Path| std::fs::metadata(path).and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > NEW));
+    let all = std::fs::read_dir(crate::runtime::Runtime::locate().dir).into_iter().flatten().flatten();
+    let mut files: Vec<(String, PathBuf)> = all.filter_map(|file| Some((file.file_name().into_string().ok()?, file.path()))).filter(|(name, path)| is_ours(name) && is_old(path)).collect();
+    if files.is_empty() {
+        return;
+    }
+    // Its arguments or its environment name an agent's.
+    for pid in sys::processes() {
+        let told = sys::arguments(pid).into_iter().chain(sys::variables(pid).into_values().map(|value| value.to_string_lossy().into_owned()));
+        told.filter(|told| told.contains("moonship-")).for_each(|told| files.retain(|(name, _)| !told.contains(name.as_str())));
+    }
+    files.iter().filter(|(_, path)| is_old(path)).for_each(|(_, path)| drop(std::fs::remove_file(path)));
 }
 
 /// The servers a chat with `agent` in `folder` is given.

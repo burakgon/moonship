@@ -297,6 +297,8 @@ pub(crate) fn adapter(name: &str, ending: &str, body: &str) -> Result<String, St
         }
     };
     if dest.try_exists().map_err(|e| e.to_string())? {
+        // As if made now: one that no agent runs with goes (`given::sweep`).
+        let _ = std::fs::File::open(&dest).and_then(|file| file.set_modified(std::time::SystemTime::now()));
         return verify();
     }
     let tmp = root

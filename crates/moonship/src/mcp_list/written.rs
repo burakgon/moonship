@@ -180,8 +180,10 @@ pub fn before(agent: Agent, variables: own::Variables, program: &Path, folder: &
 }
 
 /// Brings all of them up to the person's list, as Moonship itself starts: the
-/// program they name may lie elsewhere now.
+/// program they name may lie elsewhere now. What agents of before were given
+/// goes.
 pub fn freshen() {
+    given::sweep();
     if let Some(path) = super::started_with()
         && let Some(list) = super::read_at(&path).ok().filter(|list| OWN.iter().any(|agent| list.reaches(agent.name())))
     {

@@ -54,7 +54,11 @@ pub fn asked_at(path: &Path, words: &[&str]) -> Result<String, String> {
             if words == ["list"] {
                 written::settle(path, &here.places, None, false);
             }
-            answer(path, words, &here)
+            let answer = answer(path, words, &here);
+            if matches!(words, ["set" | "remove" | "use", ..]) && super::path().as_deref() == Some(path) {
+                given::sweep();
+            }
+            answer
         }
     }
 }
