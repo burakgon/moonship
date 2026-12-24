@@ -307,6 +307,7 @@ fn shown_not_sent(lines: &[String], waiting: &str) {
     let lines = lines.join("\n");
     let shown = item(&lines, waiting).unwrap_or_else(|| panic!("{lines}"));
     assert!(shown.contains(r#""text":"kept through two chats""#) && shown.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{shown}");
+    assert!(lines.find("You said: hello") < lines.find("kept through two chats"), "before what was said: {lines}");
 }
 
 /// A message that Pi took into its own queue while it worked, and had not

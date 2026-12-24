@@ -1345,12 +1345,12 @@ impl Talk {
                     self.head.set("session", session.as_str());
                     let _ = self.journal.append(&J::obj().with("session", session.as_str()).text(), true);
                 }
-                // What was kept unsent for it, once it is known.
-                if !session.is_empty() && session != self.unsent_for {
-                    self.take_unsent();
-                    if !driver.follows() {
-                        self.let_go_unsent();
-                    }
+                // What was kept unsent for it, once it is known: in a chat
+                // that follows after what was said there, which comes next
+                // (`Host::settle`).
+                if !driver.follows() {
+                    self.take_unsent_anew();
+                    self.let_go_unsent();
                 }
             }
             Event::Chosen(id, value) => self.chosen(id, &J::Str(value)),
@@ -2125,6 +2125,14 @@ impl Talk {
             }
         }
         self.claims.extend(claims);
+    }
+
+    /// As `take_unsent`, where the conversation is another than the one that
+    /// was done for last.
+    pub fn take_unsent_anew(&mut self) {
+        if self.head.str("session").is_some_and(|session| !session.is_empty() && session != self.unsent_for) {
+            self.take_unsent();
+        }
     }
 
     /// What it took in is kept: in its journal, or anew for the next chat

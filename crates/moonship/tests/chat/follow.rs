@@ -1944,6 +1944,28 @@ fn a_message_that_claude_code_had_taken_and_not_read_as_its_terminal_closed_is_s
     assert!(shown.len() == 1 && shown[0].contains(r#""state":"failed""#) && shown[0].contains(r#""why":"Claude Code ended before it read this.""#), "{shown:?}");
 }
 
+/// What a chat could not type before its Terminal closed stands in the next
+/// one of the conversation after all that was said there: a window is given
+/// the last items first, and a person looks at the end.
+#[test]
+fn a_message_that_could_not_be_typed_stands_after_what_was_said_where_the_conversation_goes_on() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waits = send(&mut client, "once it has its answer");
+    ms.ok(&["close", &id]);
+    client.until(|l| item(l, &waits).is_some_and(|i| i.contains(r#""state":"failed""#)));
+    let again = opened_again(&ms);
+    drop(Client::reach(&ms, &again));
+    let (_, last) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":1}"#);
+    let last = last.join("\n");
+    let shown = item(&last, &waits).unwrap_or_else(|| panic!("not the last: {last}"));
+    assert!(shown.contains(r#""text":"once it has its answer""#) && shown.contains(r#""state":"failed""#), "{shown}");
+}
+
 /// A follower an older Moonship started gives way to this one's as a client
 /// comes, only while it holds nothing of its own: with a card open it stays,
 /// and the card with it (0.31.1).

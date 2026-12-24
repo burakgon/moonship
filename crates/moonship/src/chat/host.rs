@@ -354,7 +354,7 @@ impl Host {
         // What a chat that followed this conversation in a Terminal could
         // not type there, after what was said: one that gave way to this
         // one has kept it by now.
-        self.talk.take_unsent();
+        self.talk.take_unsent_anew();
         // Its journal keeps them from now on; a follower's goes with it.
         if !self.driver.follows() {
             self.talk.let_go_unsent();
@@ -706,6 +706,9 @@ impl Host {
             for event in events {
                 self.hear(event);
             }
+        }
+        if self.driver.follows() {
+            self.talk.take_unsent_anew();
         }
         self.heard();
         // The turns that began and ended in what it told go to the
