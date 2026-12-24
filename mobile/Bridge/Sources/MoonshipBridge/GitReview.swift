@@ -58,6 +58,16 @@ public struct GitReview: Sendable {
         self.folder = Self.hash(Data(folder.utf8))
     }
 
+    /// Of a workspace, or of one of its repositories, by its id: the call
+    /// names Terminal 0 and the id's own bytes in the place of the folder.
+    /// The computer finds the folder, and no Terminal has to stand in it. It
+    /// tells each file once, against the last commit, whatever is staged.
+    init(_ id: ProjectID, greeting: Greeting) throws {
+        self.greeting = greeting
+        terminal = 0
+        folder = try id.bytes
+    }
+
     func encode(into w: inout Writer) {
         w.tag(45, terminal)
         w.blob(folder)
@@ -127,7 +137,9 @@ public struct GitReview: Sendable {
             case "No Git repository in this terminal’s folder.":
                 throw BridgeFailure.remote(String(localized: "No Git repository in this Terminal’s folder."))
             case "This patch is too large to preview.": throw NoLines.tooLarge
-            case "Use Git to review this file type.": throw NoLines.notText
+            case "Use Git to review this file type.", "This file has no lines to show.": throw NoLines.notText
+            case "This workspace or its folder is gone. Refresh Changes.":
+                throw BridgeFailure.remote(String(localized: "Its folder is not there any more."))
             case "Resolve the merge conflict before staging this file.":
                 throw BridgeFailure.remote(String(localized: "Resolve the merge conflict before staging this file."))
             case "Terminal folder changed. Reopen Changes from the terminal.":
@@ -232,6 +244,18 @@ extension Bridge {
         return try await call.list(sendReview(call))
     }
 
+    /// The changes of a workspace, or of one of its repositories, by its id.
+    public func repository(of id: ProjectID) async throws -> Repository {
+        let call = try review(of: id)
+        return try await call.list(sendReview(call))
+    }
+
+    private func review(of id: ProjectID) throws -> GitReview {
+        guard let greeting else { throw BridgeFailure.disconnected }
+        guard id.connection == projectConnection else { throw WorkspaceIssue.changed }
+        return try GitReview(id, greeting: greeting)
+    }
+
     public func history(terminal: TerminalID, in folder: String) async throws -> ReviewHistory {
         guard let greeting else { throw BridgeFailure.disconnected }
         var call = try GitReview(terminal, folder: folder, greeting: greeting)
@@ -243,6 +267,13 @@ extension Bridge {
     {
         guard let greeting else { throw BridgeFailure.disconnected }
         var call = try GitReview(terminal, folder: folder, greeting: greeting)
+        call.source = .revision(revision.id)
+        return try await call.list(sendReview(call))
+    }
+
+    /// The same in a repository by its id.
+    public func compare(_ revision: ReviewRevision, of id: ProjectID) async throws -> Repository {
+        var call = try review(of: id)
         call.source = .revision(revision.id)
         return try await call.list(sendReview(call))
     }

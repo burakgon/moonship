@@ -1,0 +1,245 @@
+import Foundation
+import Testing
+
+@testable import MoonshipBridge
+
+private let hello = Data("MOONBR01".utf8) + Data(0..<28)
+
+/// What a computer tells of a project with several Git repositories, by the
+/// examples that its own tests hold it to.
+@Suite struct RepositoriesTests {
+    private func told(_ part: String, _ name: String) throws -> [String: Any] {
+        var file = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { file.deleteLastPathComponent() }
+        file.append(path: "crates/moonship/tests/repositories/told.json")
+        let all = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let answers = try #require(all[part] as? [String: Any])
+        return try #require(answers[name] as? [String: Any])
+    }
+
+    private func list(_ name: String, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> ProjectCatalog {
+        var list = try told("lists", name)
+        change(&list)
+        return try ProjectCatalog(reading: JSONSerialization.data(withJSONObject: list))
+    }
+
+    @Test func aRowNamesItsRepositoriesTheOneItsAgentsStartInFirst() throws {
+        let list = try list("beside")
+        #expect(list.holdsRepositories)
+        let (project, work) = (list.workspaces[0], list.workspaces[1])
+        #expect(project.repos.map(\.name) == ["web", "server"] && project.repos.map(\.branch) == ["main", "develop"])
+        #expect(project.repos.map(\.at) == [".", "../server"])
+        // The first is the row's own folder, by the row's own id.
+        #expect(project.repos[0].id == project.id && work.repos[0].id == work.id)
+        #expect(work.repos[1].folder == "/home/dev/Moonship Workspaces/web-0000/fix/server")
+        #expect(work.repos[1].source == "/home/dev/server" && !work.repos[1].isMissing)
+        // As the agents there name a file of each.
+        #expect(work.repos.map { $0.path("src/a.rs") } == ["src/a.rs", "../server/src/a.rs"])
+    }
+
+    @Test func aRepositoryOfARowStandsAloneForWhatIsDoneInIt() throws {
+        let work = try list("beside").workspaces[1]
+        #expect(work.alone(work.repos[0]) == work)
+        let server = work.alone(work.repos[1])
+        #expect(server.id == work.repos[1].id && server.repos.isEmpty && server.isGit)
+        #expect([server.folder, server.root, server.branch] == [work.repos[1].folder, "/home/dev/server", "ms/fix"])
+        #expect(server.terminals == work.terminals && server.canDelete == work.canDelete && server.name == work.name)
+    }
+
+    @Test func aFolderWithoutGitHasNoRepositoryByItsOwnId() throws {
+        let list = try list("inside a folder")
+        for row in list.workspaces {
+            #expect(!row.isGit && row.repos.map(\.name) == ["api", "web"] && row.repos.map(\.at) == ["api", "web"])
+            #expect(!row.repos.contains { $0.id == row.id })
+        }
+    }
+
+    @Test func aRepositoryWhoseFolderIsGoneIsStillNamed() throws {
+        let repos = try list("inside a repository").workspaces[0].repos
+        #expect(repos.map(\.name) == ["app", "engine", "site"] && repos.map(\.isMissing) == [false, false, true])
+    }
+
+    @Test func aProjectOfOneRepositoryNamesNone() throws {
+        let one = try list("one")
+        #expect(one.holdsRepositories && one.workspaces.allSatisfy(\.repos.isEmpty))
+        let earlier = try list("an earlier version")
+        #expect(!earlier.holdsRepositories && earlier.workspaces.map(\.repos.count) == [0])
+    }
+
+    /// What cannot be read takes no row out of the list: it goes on as one
+    /// of a project of one repository.
+    @Test func aRowWhoseRepositoriesCannotBeReadIsStillThere() throws {
+        func broken(_ change: (inout [[String: Any]]) -> Void) throws -> ProjectCatalog {
+            try list("beside") { list in
+                var rows = list["workspaces"] as? [[String: Any]] ?? []
+                var repos = rows[1]["repositories"] as? [[String: Any]] ?? []
+                change(&repos)
+                rows[1]["repositories"] = repos
+                list["workspaces"] = rows
+            }
+        }
+        for change: (inout [[String: Any]]) -> Void in [
+            { $0[1]["id"] = $0[0]["id"] }, { $0[1]["folder"] = "server" }, { $0[1]["source"] = "" },
+            { $0[1]["name"] = "" },
+            { $0[1]["at"] = nil }, { $0[1]["branch"] = 3 }, { $0[1]["folder"] = "/a\u{0}" },
+            { repos in
+                repos = (0..<65).map { at in
+                    repos[1].merging(["id": String(format: "%032x", at)]) { $1 }
+                }
+            },
+        ] {
+            let list = try broken(change)
+            #expect(list.workspaces.map(\.repos.count) == [2, 0])
+            #expect(list.workspaces[1].name == "ms/fix")
+        }
+    }
+
+    @Test func oneLookTellsWhatWaitsInEach() throws {
+        func looks(_ name: String, row: Int, _ list: String? = nil) throws -> [RepositoryLook] {
+            let work = try self.list(list ?? name).workspaces[row]
+            let looks = try #require(RepositoryLook.all(ChatValue(told("changes", name)), of: work.id))
+            return try work.repos.map { try #require(looks[$0.id.key]) }
+        }
+        let beside = try looks("beside", row: 1)
+        #expect(beside.map(\.files) == [3, 0] && beside.map(\.staged) == [2, 0] && beside.map(\.ahead) == [0, 1])
+        #expect(beside[0].added == 42 && beside[0].removed == 7 && beside[0].complete && beside[0].paused.isEmpty)
+        #expect(beside.map(\.pull?.number) == [12, 8] && beside.map(\.pull?.checks) == ["passing", "failing"])
+        #expect(beside[1].pull?.page?.absoluteString == "https://github.com/acme/server/pull/8")
+        let folder = try looks("inside a folder", row: 1)
+        #expect(folder.map(\.conflicts) == [2, 0] && folder.map(\.paused) == ["merge", ""] && folder[0].pull == nil)
+        let inside = try looks("inside a repository", row: 0)
+        #expect(inside.map(\.complete) == [true, false, true] && inside[1].behind == 2)
+        #expect(inside.map(\.problem) == ["", "", "Its folder is not there."] && !inside.contains(where: \.waits))
+        // The answer for another row says nothing of this one.
+        let other = try list("beside").workspaces[0]
+        #expect(RepositoryLook.all(ChatValue(try told("changes", "beside")), of: other.id) == nil)
+        // One of its own programs that waits for a yes, a word nobody knows, and a count that is none.
+        let odd = ChatValue([
+            "workspace": other.id.word,
+            "repositories": [
+                ["id": other.id.word, "branch": "main", "allow": true, "paused": "sleep", "files": -3], ["id": ""],
+            ],
+        ])
+        let look = try #require(RepositoryLook.all(odd, of: other.id)?[other.id.key])
+        #expect(look.waits && look.paused.isEmpty && look.files == 0 && !look.complete)
+    }
+
+    @Test func aRepositoryReadWholeSaysTheSameAsTheLook() throws {
+        let id = try list("beside").workspaces[1].repos[1].id
+        let seen = PullNote(ChatValue(["number": 8, "state": "open"]), of: id.word)
+        func look(_ more: String, before: String = "ms/fix") throws -> RepositoryLook {
+            let json =
+                #"{"version":1,"branch":"ms/fix","files":2,"added":4,"removed":1,"ahead":1,"behind":3"# + more + "}"
+            let ship = try JSONDecoder().decode(ShipStatus.self, from: Data(json.utf8))
+            return RepositoryLook(ship, of: id, before: RepositoryLook(branch: before, pull: seen))
+        }
+        let plain = try look(
+            #","changes":[{"path":"a","from":"","status":"M","staged":true,"unstaged":false},{"path":"b","from":"","status":"M","staged":false,"unstaged":true}]"#
+        )
+        let counts = [plain.files, plain.staged, plain.added, plain.removed, plain.ahead, plain.behind]
+        #expect(counts == [2, 1, 4, 1, 1, 3])
+        // It asked no server: the pull request that was seen before stays, but
+        // not over another branch, nor where the server knows of none.
+        #expect(plain.pull?.number == 8 && plain.conflicts == 0 && !plain.waits)
+        #expect(try look("", before: "main").pull == nil && look(#","checked":true"#).pull == nil)
+        let told = try look(
+            #","remoteless":true,"programs":{"allowed":false,"names":["pre-commit"]},"pr":{"number":9,"title":"Fix","url":"https://x.dev/9","state":"draft","checks":"running"},"paused":{"operation":"rebase","onto":"main","branch":"ms/fix","conflicts":["a","b"],"unresolved":["b"]}"#
+        )
+        #expect(told.ahead == 0 && told.waits && told.conflicts == 1 && told.paused == "rebase")
+        #expect(told.pull?.number == 9 && told.pull?.state == "draft" && told.pull?.checks == "running")
+        // A conflict that no operation waits for, as one that came back from
+        // the stash: Git has it staged, and it cannot be committed.
+        let left = try look(
+            #","changes":[{"path":"a","from":"","status":"U","staged":true,"unstaged":false},{"path":"b","from":"","status":"M","staged":true,"unstaged":false}]"#
+        )
+        #expect(left.conflicts == 1 && left.staged == 1 && left.paused.isEmpty)
+    }
+
+    @Test func twoLooksSawTheSameWhereTheyCountTheSame() {
+        let one = RepositoryLook(branch: "main", files: 2, added: 4, removed: 1, ahead: 1)
+        #expect(one.changed && one.counts(as: RepositoryLook(branch: "main", files: 2, added: 4, removed: 1, ahead: 1)))
+        // Lines that one of them did not count to the end say nothing.
+        #expect(one.counts(as: RepositoryLook(branch: "main", files: 2, added: 3, complete: false, ahead: 1)))
+        #expect(!one.counts(as: RepositoryLook(branch: "main", files: 2, added: 5, removed: 1, ahead: 1)))
+        #expect(!one.counts(as: RepositoryLook(branch: "dev", files: 2, added: 4, removed: 1, ahead: 1)))
+        #expect(!one.counts(as: RepositoryLook(branch: "main", files: 2, staged: 1, added: 4, removed: 1, ahead: 1)))
+        #expect(!RepositoryLook(branch: "main", ahead: 1).changed)
+        #expect(RepositoryLook(branch: "main", paused: "merge").changed)
+    }
+
+    @Test func theChangesAndTheFilesOfARepositoryAreAskedForByItsId() async throws {
+        let repo = try list("beside").workspaces[1].repos[1]
+        let name = Data([UInt8](repeating: 0, count: 15) + [4])
+        let greeting = try Greeting(hello)
+        var review = try GitReview(repo.id, greeting: greeting)
+        review.source = .revision(Data("abc".utf8))
+        var data = try Request.review(review).encode()
+        var r = Reader(data)
+        #expect(try r.u32() == UInt32(data.count - 4))
+        #expect(try r.u8() == 45)
+        #expect(try r.u32() == 0)
+        #expect(try r.blob() == name)
+        #expect(try r.blob() == Data([2]))
+        #expect(try r.blob() == Data("abc".utf8))
+        #expect(r.available == 0)
+
+        let files = try ProjectFileRequest(repo.id, greeting: greeting)
+        data = try Request.document(files).encode()
+        r = Reader(data)
+        #expect(try r.u32() == UInt32(data.count - 4))
+        #expect(try r.u8() == 47)
+        #expect(try r.u32() == 0)
+        #expect(try r.blob() == name)
+        #expect(try r.u32() == 0)
+        #expect(r.available == 0)
+
+        // What came of it is that repository's, and no Terminal's.
+        var listing = Writer()
+        listing.tag(1)
+        listing.string(repo.folder)
+        listing.blob(Data(repeating: 7, count: 32))
+        listing.u32(1)
+        listing.u32(0)
+        let read = try await files.list(listing.data)
+        #expect(read.matches(greeting, of: repo.id))
+        #expect(try !read.matches(greeting, of: list("beside").workspaces[1].id))
+        #expect(!read.matches(nil, of: repo.id) && !read.matches(greeting, terminal: 0, folder: repo.folder))
+    }
+
+    @Test func aRepositoryThatCannotBeReadSaysWhy() throws {
+        let call = try GitReview(list("beside").workspaces[0].id, greeting: Greeting(hello))
+        func refusal(_ words: String) -> Data {
+            var w = Writer()
+            w.tag(0)
+            w.string(words)
+            return w.data
+        }
+        #expect(throws: NoLines.notText) { try call.response(refusal("This file has no lines to show."), 2) }
+        #expect(throws: BridgeFailure.remote("Its folder is not there any more.")) {
+            try call.response(refusal("This workspace or its folder is gone. Refresh Changes."), 1)
+        }
+    }
+
+    @Test func ofSeveralPullRequestsTheOneThatNeedsALookComesFirst() throws {
+        func note(_ number: Int, _ state: String = "open", _ more: [String: Any] = [:]) throws -> PullNote {
+            try #require(PullNote(ChatValue(["number": number, "state": state].merging(more) { $1 }), of: "w"))
+        }
+        let merged = try note(1, "merged")
+        let plain = try note(2)
+        let running = try note(3, "open", ["checks": "running"])
+        let asked = try note(4, "open", ["checks": "passing", "review": "changes"])
+        let failing = try note(5, "draft", ["checks": "failing"])
+        let conflict = try note(6, "open", ["conflict": true])
+        #expect(PullNote.first(of: []) == nil)
+        #expect(PullNote.first(of: [merged, plain, running, asked, failing]) == failing)
+        #expect(PullNote.first(of: [merged, plain, running, asked]) == asked)
+        #expect(PullNote.first(of: [merged, plain, running]) == running)
+        #expect(PullNote.first(of: [merged, plain]) == plain)
+        #expect(PullNote.first(of: [merged]) == merged)
+        // Of two alike the one that comes first.
+        #expect(
+            PullNote.first(of: [conflict, failing]) == conflict && PullNote.first(of: [failing, conflict]) == failing)
+        // One that is over says nothing of its checks.
+        #expect(try PullNote.first(of: [note(7, "closed", ["checks": "failing"]), plain]) == plain)
+    }
+}

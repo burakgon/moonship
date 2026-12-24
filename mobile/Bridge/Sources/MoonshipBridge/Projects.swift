@@ -12,6 +12,18 @@ public struct ProjectID: Hashable, Sendable, Decodable {
     /// The same on every connection, so a row keeps its place in a list.
     /// It never reaches a computer.
     public var key: Data { Data(value.utf8) }
+    /// The bytes its 32 digits stand for, as the review of changes and the
+    /// files of a folder are asked for by it.
+    var bytes: Data {
+        get throws {
+            let digits = Array(value.utf8)
+            guard digits.count == 32, digits.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw BridgeFailure.malformed
+            }
+            func half(_ digit: UInt8) -> UInt8 { digit < 58 ? digit - 48 : digit - 87 }
+            return Data(stride(from: 0, to: 32, by: 2).map { half(digits[$0]) << 4 | half(digits[$0 + 1]) })
+        }
+    }
 
     public init(from decoder: any Decoder) throws {
         guard let origin = decoder.userInfo[Self.key] as? UUID else { throw BridgeFailure.malformed }
@@ -40,6 +52,13 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     private let color, mark: Loose<String>?
     private let pinned, archived: Loose<Bool>?
     private let added: Loose<Int>?
+    private let repositories: Loose<ProjectRepository.Row>?
+
+    /// Its Git repositories, where the computer tells them: there are more
+    /// than one, or its folder has no Git of its own and holds some. The one
+    /// that agents start in comes first. A project of one repository has
+    /// none here: the row alone stands for it.
+    public var repos: [ProjectRepository] { repositories?.value?.all ?? [] }
 
     /// Its project stands before the others in every list.
     public var isPinned: Bool { pinned?.value == true }
@@ -156,11 +175,15 @@ public struct ProjectCatalog: ProjectResponse {
     public private(set) var arranges = false
     /// The groups a person put its projects in, in the order of the list.
     public private(set) var groups = [ProjectGroup]()
+    /// A project can have several Git repositories there, and new work a
+    /// branch in each.
+    public private(set) var holdsRepositories = false
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
         case actions, pullRequests, ports, groups
         case arranges = "projectOrder"
+        case holdsRepositories = "projectRepositories"
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -189,6 +212,7 @@ public struct ProjectCatalog: ProjectResponse {
         pullRequests = (try? list.decodeIfPresent(Bool.self, forKey: .pullRequests)) == true
         ports = (try? list.decodeIfPresent(Bool.self, forKey: .ports)) == true
         arranges = (try? list.decodeIfPresent(Bool.self, forKey: .arranges)) == true
+        holdsRepositories = (try? list.decodeIfPresent(Bool.self, forKey: .holdsRepositories)) == true
         if arranges {
             let told = (try? list.decode(Lossy<ProjectGroup>.self, forKey: .groups))?.items ?? []
             groups = ProjectGroup.holding(told, of: workspaces)
@@ -582,6 +606,18 @@ extension Bridge {
 }
 
 extension ProjectWorkspace {
+    /// One of its repositories as a workspace of its own, for what is done
+    /// in that one alone: with its id, its folder and its branch, and with
+    /// the Terminals of the row, whose agents work in all of them. That of
+    /// the row's own folder is the row itself.
+    public func alone(_ repo: ProjectRepository) -> ProjectWorkspace {
+        guard repo.id != id else { return self }
+        return ProjectWorkspace(
+            id: repo.id, root: repo.source, project: project, name: name, folder: repo.folder, branch: repo.branch,
+            deletable: deletable, terminals: terminals, git: true, shared: shared, lastStart: nil, color: color, mark: mark,
+            pinned: pinned, archived: archived, added: added, repositories: nil)
+    }
+
     /// What names it on every connection, to keep while the app is closed.
     public var kept: Data? {
         try? JSONSerialization.data(withJSONObject: [

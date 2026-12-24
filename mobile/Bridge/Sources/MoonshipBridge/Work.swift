@@ -265,19 +265,57 @@ public struct PullNote: Equatable, Sendable {
     private let url: String
     public var page: URL? { url.hasPrefix("https://") || url.hasPrefix("http://") ? URL(string: url) : nil }
 
-    /// Each workspace's of a `pulls` answer.
+    /// That of `workspace`, or of one of a workspace's repositories.
+    init?(_ item: ChatValue, of workspace: String) {
+        guard let number = item["number"]?.int, number > 0 else { return nil }
+        self.workspace = workspace
+        self.number = number
+        state = item["state"]?.string ?? "open"
+        checks = item["checks"]?.string ?? "none"
+        conflict = item["conflict"]?.bool ?? false
+        review = item["review"]?.string ?? "none"
+        title = String((item["title"]?.string ?? "").prefix(512))
+        url = item["url"]?.string ?? ""
+    }
+
+    /// As the look at a branch names its pull request.
+    init(_ pull: ShipStatus.PullRequest, of workspace: String) {
+        self.workspace = workspace
+        number = pull.number
+        state = pull.state.rawValue
+        checks = pull.checks.rawValue
+        conflict = false
+        review = "none"
+        title = String(pull.title.prefix(512))
+        url = pull.url
+    }
+
+    /// Each workspace's of a `pulls` answer. A repository beside a row's own
+    /// has one by its own id.
     public static func list(_ answer: ChatValue) -> [String: PullNote] {
         var notes = [String: PullNote]()
         for item in (answer["pulls"]?.array ?? []).prefix(500) {
-            guard let workspace = item["workspace"]?.string, !workspace.isEmpty, let number = item["number"]?.int,
-                number > 0
-            else { continue }
-            notes[workspace] = PullNote(
-                workspace: workspace, number: number, state: item["state"]?.string ?? "open",
-                checks: item["checks"]?.string ?? "none", conflict: item["conflict"]?.bool ?? false,
-                review: item["review"]?.string ?? "none", title: String((item["title"]?.string ?? "").prefix(512)),
-                url: item["url"]?.string ?? "")
+            guard let workspace = item["workspace"]?.string, !workspace.isEmpty else { continue }
+            notes[workspace] = PullNote(item, of: workspace) ?? notes[workspace]
         }
         return notes
+    }
+
+    /// The one of several that needs a look first: what fails, then what
+    /// waits for the person, what is on its way, what is open and what is
+    /// over. Of two alike the one that comes first.
+    public static func first(of notes: [PullNote]) -> PullNote? {
+        notes.enumerated().min { ($0.element.need, $0.offset) < ($1.element.need, $1.offset) }?.element
+    }
+
+    private var need: Int {
+        switch state {
+        case "merged": 4
+        case "closed": 5
+        case _ where conflict || checks == "failing": 0
+        case _ where review == "changes": 1
+        case _ where checks == "running": 2
+        default: 3
+        }
     }
 }

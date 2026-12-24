@@ -31,6 +31,12 @@ public struct ProjectFiles: Sendable {
     public func matches(_ greeting: Greeting?, terminal: TerminalID, folder: String) -> Bool {
         call.greeting == greeting && call.terminal == terminal && call.folder == GitReview.hash(Data(folder.utf8))
     }
+
+    /// The same of what was asked for by the id of a workspace or of one of
+    /// its repositories.
+    public func matches(_ greeting: Greeting?, of id: ProjectID) -> Bool {
+        call.greeting == greeting && call.terminal == 0 && call.folder == (try? id.bytes)
+    }
 }
 
 public struct ProjectDocument: Sendable {
@@ -44,6 +50,12 @@ public struct ProjectDocument: Sendable {
 
     public func matches(_ greeting: Greeting?, terminal: TerminalID, folder: String) -> Bool {
         call.greeting == greeting && call.terminal == terminal && call.folder == GitReview.hash(Data(folder.utf8))
+    }
+
+    /// The same of what was asked for by the id of a workspace or of one of
+    /// its repositories.
+    public func matches(_ greeting: Greeting?, of id: ProjectID) -> Bool {
+        call.greeting == greeting && call.terminal == 0 && call.folder == (try? id.bytes)
     }
 
     public static let limit = 512 << 10
@@ -70,6 +82,14 @@ public struct ProjectFileRequest: Sendable {
         guard terminal > 0, folder.utf8.first == 47, !folder.utf8.contains(0) else { throw BridgeFailure.malformed }
         self.terminal = terminal
         self.folder = GitReview.hash(Data(folder.utf8))
+        self.greeting = greeting
+    }
+
+    /// The files of a workspace, or of one of its repositories, by its id:
+    /// the call names Terminal 0, and no Terminal has to stand there.
+    init(_ id: ProjectID, greeting: Greeting) throws {
+        terminal = 0
+        folder = try id.bytes
         self.greeting = greeting
     }
 
@@ -180,6 +200,14 @@ extension Bridge {
     public func projectFiles(terminal: TerminalID, in folder: String) async throws -> ProjectFiles {
         guard let greeting else { throw ProjectFileIssue.offline }
         let call = try ProjectFileRequest(terminal, folder: folder, greeting: greeting)
+        return try await call.list(sendFile(call))
+    }
+
+    /// The files of a workspace, or of one of its repositories, by its id.
+    public func projectFiles(of id: ProjectID) async throws -> ProjectFiles {
+        guard let greeting else { throw ProjectFileIssue.offline }
+        guard id.connection == projectConnection else { throw ProjectFileIssue.changed }
+        let call = try ProjectFileRequest(id, greeting: greeting)
         return try await call.list(sendFile(call))
     }
 
