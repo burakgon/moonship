@@ -1,18 +1,22 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /* The order a person gives a computer's list, and the groups there: the computer keeps both for every window and phone (`crates/moonship/src/projects/order.rs`).
  * One change names what a thing is put beside and never a whole order, so that what two people move at once both stays. */
 
-/** What a row of the list can be moved past, one step up and one step down, by what its computer knows that by. */
-internal class Steps(val up: String?, val down: String?)
+/** What a row of the list can be moved past, one step up and one step down. */
+internal class Steps(val up: Row?, val down: Row?)
 
 /** What a person moves with a row, by what its computer knows it by: a project by its folder, a group and a workspace by their ids. */
 internal val Row.thing: String?
@@ -23,37 +27,43 @@ internal val Row.thing: String?
         else -> null
     }
 
+/** Among what stands what stands by itself: the groups, and the projects of none. */
+internal val ALONE = listOf<String?>("alone")
+/** And the projects of one [group]. */
+internal fun among(group: String) = listOf<String?>("group", group)
+
 /** Tells each of the [rows] what it can be moved past: what stands beside it there. A project of a group moves among that group's, one that is pinned among the pinned
  * ones of its group or of none, any other among what stands by itself, over a whole group and never into it, and so does a group; a workspace moves among those of its
- * project. What a pinned Terminal puts in its place stays there, and so does what still stands under a folded group. */
+ * project, and an agent among those of its workspace that are pinned as it is, the tabs of a Split together. What a pinned Terminal puts in its place stays there, and so
+ * does what still stands under a folded group. */
 internal fun arranged(rows: List<Row>) {
     val folded = rows.filter { it is GroupRow && it.sum != null }.map { it.thing }
     // What stands in one row with it goes by the same words.
     fun row(of: Row): List<String?>? {
-        val entry = when (of) {
-            is GroupRow -> return listOf("alone")
-            is ProjectRow -> of.entry
-            is TaskRow -> of.entry
-            else -> return null
-        }
+        if (of is GroupRow) return ALONE
+        val entry = of.entry ?: return null
         val stand = entry.stand
         return when {
-            of.thing == null || stand.archived || stand.under?.id in folded -> null
-            of is TaskRow -> if (of.put != null || entry.pinned) null else listOf("work", entry.workspace.root)
+            stand.archived || of.put != null || stand.under?.id in folded -> null
+            of is AgentRow -> of.agent.tab?.let { listOf("tab", entry.workspace.id, entry.workspace.folder, of.agent.pinned.toString()) }
+            of.thing == null -> null
+            of is TaskRow -> if (entry.pinned) null else listOf("work", entry.workspace.root)
             stand.top == Stand.Top.Terminal -> null
             stand.top == Stand.Top.Pinned -> listOf("pinned", stand.group?.id)
-            else -> stand.group?.let { listOf("group", it.id) } ?: listOf("alone")
+            else -> stand.group?.let { among(it.id) } ?: ALONE
         }
     }
-    for ((name, beside) in rows.groupBy(::row)) if (name != null) beside.forEachIndexed { at, row ->
-        row.steps = Steps(beside.getOrNull(at - 1)?.thing, beside.getOrNull(at + 1)?.thing)
+    for (row in rows) row.among = row(row)
+    for ((name, beside) in rows.groupBy { it.among }) if (name != null) beside.forEachIndexed { at, row ->
+        fun other(one: Row) = one !is AgentRow || one.agent.tab != (row as AgentRow).agent.tab
+        row.steps = Steps(beside.subList(0, at).lastOrNull(::other), beside.subList(at + 1, beside.size).firstOrNull(::other))
     }
 }
 
 /** The words by which its computer moves [thing] past what stands above or below it in these rows; none where nothing does. */
 internal fun List<Row>.past(thing: String, up: Boolean): List<String>? {
     val steps = firstOrNull { it.thing == thing }?.steps
-    return (if (up) steps?.up else steps?.down)?.let { listOf("order", thing, if (up) "before" else "after", it) }
+    return (if (up) steps?.up else steps?.down)?.thing?.let { listOf("order", thing, if (up) "before" else "after", it) }
 }
 
 /** The words that make a group again that was taken apart, of those of its projects that are in none of the [groups] there are by then; none where all of them are. */
@@ -91,6 +101,8 @@ internal sealed class Unarranged {
     companion object {
         /** What the computer says to a name another group has. */
         const val TAKEN = "There is a group of that name."
+
+        fun of(error: Exception): Unarranged = error.remoteWords()?.let { Refused(visibleText(it)) } ?: Unanswered
     }
 }
 
@@ -115,7 +127,7 @@ internal class ListTurns(private val link: () -> Any?, private val told: () -> P
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                error.remoteWords()?.let { Unarranged.Refused(visibleText(it)) } ?: Unarranged.Unanswered
+                Unarranged.of(error)
             }
         }
     }
@@ -127,8 +139,38 @@ internal class Arranger(private val fleet: Fleet, private val host: Computer) {
     val able get() = host.projects.listing.arranges
     val groups: List<ProjectGroup> get() = host.projects.listing.groups
 
-    /** Moves a [thing] past what stands above or below it by then. */
-    fun move(thing: String, up: Boolean) = change { host.whole(fleet)?.past(thing, up) }
+    /** Moves a row past what stands above or below it by then. */
+    fun move(row: Row, up: Boolean) {
+        if (row !is AgentRow) return change { row.thing?.let { host.whole(fleet)?.past(it, up) } }
+        host.scope.launch {
+            val steps = host.whole(fleet)?.firstOrNull { it.key == row.key }?.steps ?: return@launch
+            ((if (up) steps.up else steps.down) as? AgentRow)?.let { land(row, Landing.Beside(it, after = !up)) }
+        }
+    }
+
+    /** Does what a row was let go of for, and is through once its computer's list shows that. Where it was not done, the list's foot says why. */
+    suspend fun land(row: Row, landing: Landing) {
+        val beside = (landing as? Landing.Beside)?.takeIf { row is AgentRow }
+        (if (beside == null) host.projects.arrange { landing.words(row) } else tab((row as AgentRow).agent.terminal, (beside.other as AgentRow).agent.terminal, beside.after))?.let(::say)
+    }
+
+    /** Puts the tab of an agent beside that of another one: the list shows them by the order of their tabs. */
+    private suspend fun tab(terminal: Int, other: Int, after: Boolean): Unarranged? {
+        val place = host.sidebar.place(terminal, other, after) ?: return null
+        fun there() = host.sidebar.rows.getOrNull(place - 1)?.ids?.contains(terminal) == true
+        if (!host.interactive) return Unarranged.Away
+        if (there()) return null
+        try {
+            host.request(Request.move(terminal, place))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return if (!host.interactive) Unarranged.Away else Unarranged.of(error)
+        }
+        // Its Sidebar can come before the answer or after it.
+        withTimeoutOrNull(2_000) { snapshotFlow { there() }.first { it } }
+        return null
+    }
 
     /** Puts the project in the folder [root] into a group, or into none. */
     fun put(root: String, group: String?) {
@@ -151,12 +193,15 @@ internal class Arranger(private val fleet: Fleet, private val host: Computer) {
 
     /** Says that its Moonship is too old for this. */
     fun older() = say(Unarranged.Older)
+    /** Why its list cannot be changed now by moving a row: the tabs of its agents had an order before anything else there. */
+    fun hinders(row: Row): Unarranged? = if (!host.interactive) Unarranged.Away else if (row !is AgentRow && !able) Unarranged.Older else null
 
     /** Gives a group its name, or makes the group that was asked for with it. A name that cannot be is asked for again, as it was written and with why; whatever else
      * was in the way, it stands in the field when that is next asked. */
     fun name(ask: NamingGroup, name: String) {
         host.scope.launch {
-            val why = host.projects.arrange { if (ask.group != null) listOf("groups", "rename", ask.group, name) else listOf("groups", "new", name, ask.root) } ?: return@launch
+            val why = host.projects.arrange { if (ask.group != null) listOf("groups", "rename", ask.group, name) else listOf("groups", "new", name) + listOfNotNull(ask.with, ask.root) }
+                ?: return@launch
             if (why is Unarranged.Refused && why.ofName && ListFoot.free && fleet.spot == ask.spot) ListFoot.naming = ask.again(name, why.words)
             else {
                 ask.keep(name)
@@ -169,7 +214,7 @@ internal class Arranger(private val fleet: Fleet, private val host: Computer) {
         host.scope.launch { host.projects.arrange(words)?.let(::say) }
     }
 
-    private fun say(why: Unarranged) = ListFoot.say(why.words(host), null, failed = true)
+    fun say(why: Unarranged) = ListFoot.say(why.words(host), null, failed = true)
 }
 
 /** This computer's list as it is now; none while that shows less than all there is, as what lies between two rows is not seen then. */
@@ -178,4 +223,14 @@ private fun Computer.whole(fleet: Fleet): List<Row>? {
     val filters = fleet.filters()
     if (fleet.search.isNotBlank() || filters && prefs.listFilter != "all") return null
     return putAway(rows(fleet, { it }, "", folded), board.marks, System.currentTimeMillis() / 1000, hideEmpty = filters && prefs.hideEmpty)
+}
+
+/** What the keys move while this row is lit: what that is of, as in the window. An agent moves among those of its folder, and one that is alone there with its work; so does a
+ * Helper with the agent it stands under. */
+internal fun List<Row>.ofLit(lit: Row): Row? {
+    val entry = lit.entry
+    if (lit is ProjectRow || lit is TaskRow || entry == null) return lit
+    val agent = if (lit is HelperRow) firstOrNull { it is AgentRow && it.agent.terminal == lit.helper.under } else lit
+    if (agent?.steps?.let { it.up ?: it.down } != null) return agent
+    return firstOrNull { if (entry.own) it is ProjectRow && it.entry.workspace.root == entry.workspace.root else it is TaskRow && it.entry === entry }
 }

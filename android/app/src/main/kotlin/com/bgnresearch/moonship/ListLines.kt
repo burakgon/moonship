@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -121,7 +122,35 @@ internal class ListPage(
     val at: (Long) -> String,
     /** Reaches for a computer that is away. */
     val connect: (Computer) -> Unit,
-)
+    /** What moves a row that is held; none where the list shows less than all there is, or is none that a person arranges: there a long press has the menu alone. */
+    val carry: ListCarry? = null,
+    /** It is for the row in the hand. */
+    val lifted: Boolean = false,
+) {
+    /** For a row that lies in the hand: it is only seen. */
+    fun inHand() = ListPage(fleet, beside, now, open, searching, at, connect, lifted = true)
+}
+
+/** A line in the space over a project that ends the group before it. It is there too while that project is held and this is the room for it: so one sees whether it is of the group. */
+@Composable
+internal fun Modifier.endsGroup(row: Row): Modifier {
+    if ((row as? ProjectRow)?.endsGroup != true) return this
+    val hairline = ink.hairline
+    return drawBehind {
+        val side = (ListSize.outside + ListSize.inside).toPx()
+        val y = (ListSize.between / 2).toPx()
+        drawLine(hairline, Offset(side, y), Offset(size.width - side, y), 1.dp.toPx())
+    }
+}
+
+/** The space over a [row], by which a heading stands apart from what is above it. */
+internal fun space(row: Row, first: Boolean): Dp = when {
+    row is AwayRow -> if (row.kind == ARCHIVED) ListSize.between / 2 else 0.dp
+    first -> 0.dp
+    row is ProjectRow -> ListSize.between
+    row is GroupRow -> ListSize.between / 2
+    else -> 0.dp
+}
 
 /** One row of [host]'s list. [gone] is whether that computer is away: its rows then say what was, and a press reaches for it as well. */
 @Composable
@@ -140,11 +169,11 @@ internal fun ListLine(page: ListPage, host: Computer, row: Row, first: Boolean, 
 
 /** What stands in a row's frame, in this list and in the Inbox: a [mark] in the column of those, then its [words]. A press, a long press with the
  * row's [menu], a [swipe] and TalkBack all find the same things to do. [asks] is the part of the menu that a swipe goes to by itself: until when it
- * is snoozed. One that lies on a [plane] of its own has it as wide as the others' faces. */
+ * is snoozed. Who holds a row and goes on with the finger moves it, for which TalkBack has [steps]. One that lies on a [plane] of its own has it as wide as the others' faces. */
 @Composable
 internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, high: Dp = ListSize.low, depth: Int = 0, lit: Boolean = false, faded: Float = 1f,
     title: Boolean = false, state: String? = null, rule: Boolean = false, plane: Color? = null, gap: Dp = ListSize.gap, press: (() -> Unit)?, menu: (MenuRows.() -> Unit)? = null,
-    asks: (MenuRows.() -> Unit)? = null, swipe: ((ask: () -> Unit) -> RowSwipe)? = null, end: (@Composable () -> Unit)? = null,
+    asks: (MenuRows.() -> Unit)? = null, steps: (MenuRows.() -> Unit)? = null, swipe: ((ask: () -> Unit) -> RowSwipe)? = null, end: (@Composable () -> Unit)? = null,
     mark: @Composable () -> Unit, words: @Composable () -> Unit) {
     var shown by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
@@ -155,7 +184,7 @@ internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, hi
     val resources = LocalResources.current
     val step = ListSize.step(page.beside)
     val hairline = ink.hairline
-    Swipeable(key, swipe?.invoke { raise(true) }, page.open) {
+    Swipeable(key, if (page.lifted) null else swipe?.invoke { raise(true) }, page.open) {
         Box(Modifier.padding(horizontal = ListSize.outside)) {
             Row(Modifier.fillMaxWidth().then(if (plane == null) Modifier else Modifier.background(plane, RoundedCornerShape(ListSize.corner)))
                 .face(lit || shown, ListSize.corner, card = plane != null).alpha(faded), verticalAlignment = Alignment.CenterVertically) {
@@ -165,7 +194,11 @@ internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, hi
                         val x = (ListSize.inside + step * (depth - 1) + ListSize.marks / 2).toPx()
                         drawLine(hairline, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
                     })
-                    .combinedClickable(enabled = press != null || menu != null, role = Role.Button, onLongClick = if (menu == null) null else ({ raise(false) }),
+                    // Held, it has the look of that: how a finger came down on it is not to be seen any more where it lands.
+                    .combinedClickable(null, if (shown) null else LocalIndication.current, enabled = press != null || menu != null, role = Role.Button, onLongClick = if (menu == null) null else ({
+                        raise(false)
+                        if (page.open.key == null) page.carry?.lift(key) { shown = false }
+                    }),
                         // What was swiped aside goes back first, wherever the finger comes down.
                         onClick = { if (page.open.key != null) page.open.close() else press?.invoke() })
                     .clearAndSetSemantics {
@@ -174,7 +207,7 @@ internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, hi
                         if (state != null) stateDescription = state
                         if (press != null || menu != null) role = Role.Button
                         if (lit) selected = true
-                        if (menu != null) customActions = MenuRows { words, values -> resources.getString(words, *values) }.apply(menu).groups.flatMap { it.rows }
+                        if (menu != null) customActions = MenuRows { words, values -> resources.getString(words, *values) }.apply(menu).apply { steps?.invoke(this) }.groups.flatMap { it.rows }
                             .flatMap { it.actions }.filter { it.enabled }.map { row -> CustomAccessibilityAction(row.words) { if (row.opens != null) raise(true) else row.run(); true } }
                     }
                     .padding(start = ListSize.inside + step * depth, end = if (end == null) ListSize.inside else 0.dp),
@@ -327,16 +360,11 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
     }
     val sign = sum?.takeIf { it.signal != Signal.None }
     val wants = sign?.wants?.takeIf { host.interactive }
-    val hairline = ink.hairline
-    Box(Modifier.then(if (!row.endsGroup) Modifier else Modifier.drawBehind {
-        val side = (ListSize.outside + ListSize.inside).toPx()
-        val y = (ListSize.between / 2).toPx()
-        drawLine(hairline, Offset(side, y), Offset(size.width - side, y), 1.dp.toPx())
-    }).padding(top = if (first) 0.dp else ListSize.between)) {
+    Box(Modifier.padding(top = space(row, first))) {
         RowFrame(page, host.id + "/" + row.key, if (entry.own) "workspace-" + ws.id.ifBlank { ws.folder } else "project-" + ws.project, told,
             lit = lit(page, host, row), faded = faded(row, gone), title = true,
             state = if (folds) t(if (sum != null) R.string.home_folded else R.string.home_unfolded) else null,
-            press = press, menu = headingRows(page, host, row, if (folds) fold else null),
+            press = press, menu = headingRows(page, host, row, if (folds) fold else null), steps = stepRows(page, host, row),
             end = if (!folds) null else ({
                 if (sign != null && wants != null) SignTo(page, host, sign, wants, "sign-" + ws.project)
                 Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
@@ -400,7 +428,7 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
     RowFrame(page, host.id + "/" + row.key, "workspace-" + ws.id.ifBlank { ws.folder },
         told(name, one?.made, pull, muted, signal, until ?: said?.words(page.now).orEmpty(), since.takeIf { until == null }, page.now),
         high = if (one != null || entry.says) ListSize.tall else ListSize.low, lit = lit(page, host, row), faded = faded(row, gone), press = press,
-        menu = taskRows(page, host, row), asks = snoozes(page, host, mark), swipe = swipe(page, host, row), end = restore(host, row, page.searching),
+        menu = taskRows(page, host, row), asks = snoozes(page, host, mark), steps = stepRows(page, host, row), swipe = swipe(page, host, row), end = restore(host, row, page.searching),
         mark = { if (one != null) MakerMark(one.maker, ListSize.mark, ink.muted) else Glyph(G.GitBranch, tint = ink.muted, size = ListSize.mark) }) {
         NameAndNews(page, name, copy = row.copy, muted = muted, pull = pull, signal = signal, said = said, since = since, until = until)
     }
@@ -417,7 +445,8 @@ private fun AgentLine(page: ListPage, host: Computer, row: AgentRow, gone: Boole
     RowFrame(page, host.id + "/" + row.key, "agent-row-${agent.terminal}",
         told(agent.name, agent.made, null, muted, agent.signal, until ?: agent.line.words(page.now), agent.since.takeIf { until == null }, page.now),
         high = ListSize.tall, depth = row.depth, lit = lit(page, host, row), faded = faded(row, gone), press = { page.show(host, agent.terminal) },
-        menu = tabRows(page, host, agent.terminal, mark, row.put), asks = snoozes(page, host, mark), swipe = if (mark == null) null else swipe(page, host, row),
+        menu = tabRows(page, host, agent.terminal, mark, row.put), asks = snoozes(page, host, mark), steps = stepRows(page, host, row),
+        swipe = if (mark == null) null else swipe(page, host, row),
         mark = { MakerMark(agent.maker, ListSize.mark, ink.muted) }) {
         NameAndNews(page, agent.name, agent.shared, muted = muted, signal = agent.signal, said = agent.line, since = agent.since, until = until)
     }
@@ -503,7 +532,7 @@ private fun AwayLine(page: ListPage, host: Computer, row: AwayRow) {
     }
     val words = t(name)
     // That of the whole computer stands apart from its last project.
-    Box(Modifier.padding(top = if (row.kind == ARCHIVED) ListSize.between / 2 else 0.dp)) {
+    Box(Modifier.padding(top = space(row, first = false))) {
         RowFrame(page, host.id + "/" + row.key, "away-${row.kind}", "$words, ${row.count}", state = t(if (row.open) R.string.home_unfolded else R.string.home_folded),
             press = { host.board.open[row.key] = !row.open }, mark = { Glyph(sign, tint = ink.muted, size = 17.dp) }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -180,7 +180,7 @@ class ArrangedListTest {
     /** What each thing is moved past: what stands beside it, as the list shows it. */
     @Test fun aThingMovesAmongWhatStandsBesideIt() {
         val two = groups(Triple("Work", "blue", listOf("orbit", "atlas")), Triple("Side", "", listOf("kite")))
-        fun List<Row>.steps(thing: String) = firstOrNull { it.thing == thing }?.steps?.let { it.up to it.down } ?: (null to null)
+        fun List<Row>.steps(thing: String) = firstOrNull { it.thing == thing }?.steps?.let { it.up?.thing to it.down?.thing } ?: (null to null)
         val more = four + listOf(row("web", null, listOf(7)), row("web", "One", listOf(8)), row("web", "Two", listOf(9)), row("web", "Three", listOf(10)))
         val told = Told(more, two)
         val list = told.shows()
@@ -218,7 +218,7 @@ class ArrangedListTest {
         rows[1] = row("orbit", "Flaky test", listOf(2), "\"pinned\":true")
         val list = Told(rows, groups(Triple("Work", "blue", listOf("orbit", "atlas"))), pins = setOf(14)).shows()
         assertEquals("kite a14 orbit a1 w:Flaky_test atlas a12 lumen a13 web a7", list.stand())
-        fun steps(project: String) = list.first { it.thing == "/code/$project" }.steps?.let { it.up to it.down } ?: (null to null)
+        fun steps(project: String) = list.first { it.thing == "/code/$project" }.steps?.let { it.up?.thing to it.down?.thing } ?: (null to null)
         // Of the same group, or of none.
         assertEquals(null to "/code/atlas", steps("orbit"))
         assertEquals("/code/orbit" to null, steps("atlas"))
@@ -228,7 +228,43 @@ class ArrangedListTest {
         assertEquals(null to null, steps("web"))
     }
 
+    /** An agent moves among those of its folder, past a Split as one, and one that is pinned among the pinned. */
+    @Test fun anAgentMovesAmongThoseOfItsFolder() {
+        val rows = listOf(row("orbit", null, listOf(1, 2, 3, 4, 5)), row("orbit", "Two", listOf(6, 7)), row("atlas", null, listOf(8)))
+        val told = Told(rows, pins = setOf(1, 2))
+        val sidebar = Sidebar(listOf(Pane.Terminal(1), Pane.Terminal(2), Pane.Split(false, listOf(Pane.Terminal(3), Pane.Terminal(4)), listOf(1, 1)), Pane.Terminal(5), Pane.Terminal(6),
+            Pane.Terminal(8), Pane.Terminal(7)), pins = setOf(1, 2))
+        val list = putAway(listRows(told.listing.workspaces, sidebar, told.tabs), null, 0)
+        assertEquals("orbit a1 a2 a3 a4 a5 w:Two a6 a7 atlas a8", list.stand())
+        fun steps(id: Int) = list.first { it is AgentRow && it.agent.terminal == id }.steps?.let { steps -> listOf(steps.up, steps.down).map { (it as AgentRow?)?.agent?.terminal } }
+        assertEquals(listOf(null, 2), steps(1))
+        assertEquals(listOf(1, null), steps(2))
+        assertEquals(listOf(null, 5), steps(3))
+        assertEquals(listOf(null, 5), steps(4))
+        assertEquals(listOf(4, null), steps(5))
+        assertEquals(listOf(null, 7), steps(6))
+        assertEquals(listOf(null, null), steps(8))
+        // Counted without its own tab, the one it goes before or after having its place in all of them.
+        assertEquals(3, sidebar.place(5, 4, after = false))
+        assertEquals(6, sidebar.place(6, 7, after = true)?.minus(1))
+        assertEquals(null, sidebar.place(9, 7, after = true))
+        assertEquals(null, sidebar.place(3, 4, after = true))
+    }
+
     /** What is put away under its project waits there and moves with nothing; it counts for its group's sign as before. */
+    /** The keys move what the lit row is of. */
+    @Test fun theKeysMoveWhatTheLitRowIsOf() {
+        val told = Told(listOf(row("orbit", null, listOf(1, 2)), row("orbit", "Fix", listOf(4)), row("orbit", "Two", listOf(5, 6)), row("atlas", null, listOf(7, 3))),
+            groups(Triple("Work", "blue", listOf("atlas"))), mapOf(3 to "working"))
+        val sidebar = Sidebar((1..7).filter { it != 3 }.map { Pane.Terminal(it) }, parents = mapOf(3 to 7))
+        val list = putAway(listRows(told.listing.workspaces, sidebar, told.tabs, groups = told.listing.groups), null, 0)
+        assertEquals("orbit a1 a2 w:Fix w:Two a5 a6 [Work] atlas a7 ?", list.stand())
+        fun of(lit: Int) = listOfNotNull(list.ofLit(list[lit])).stand()
+        // One among others in its folder; one that is alone there stands for its work, and a Helper for the agent over it.
+        assertEquals(listOf("orbit", "a1", "a2", "w:Fix", "w:Two", "a5", "a6"), (0..6).map(::of))
+        assertEquals(listOf("[Work]", "atlas", "atlas", "atlas"), (7..10).map(::of))
+    }
+
     @Test fun whatIsPutAwayKeepsItsPlace() {
         val rows = four + listOf(row("orbit", "One", listOf(8)), row("orbit", "Two", listOf(9)))
         val marks = ListMarks(marks = mapOf(ListRow(workspace = "id-One") to ListMark(ListMark.Put.Done, 0, 0, ListMark.Why.Person)))

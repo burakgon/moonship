@@ -1,0 +1,348 @@
+# Where a row of the list lands that a person moves with the finger, as cases
+# (ADR-0057). The tests of the iPhone (mobile) and of Android read this one
+# file. The window's own rules, for a pointer and a line between the rows, are
+# in crates/moonship/src/app/sidebar/list/dragging.rs: what may go where is the
+# same. Fields are divided by a tab, and - is none.
+#
+# case       what it is about
+# workspace  id, project, name, its Terminals with commas between. It is the
+#            project's own folder where its name is the project's. Each
+#            Terminal holds an agent at rest.
+# shells     Terminals that are none, and have no row
+# helper     id, the Terminal that opened it
+# split      Terminals that share a Split
+# strip      the order of all tabs, where it is not that of the workspaces
+# group      its name, which is its id here, and its projects
+# pinned     projects; pins: Terminals
+# waits      agents that ask something
+# done       agents that are put away; the line that tells of them is not shown
+# archived   projects; folded: projects and groups
+# seen       what of the list is in sight: from which row to which
+#
+# Every row is of one height, and nothing stands between two.
+#
+# then what is done, one thing after the other:
+# hold       what is taken: agent, work, project or group; which one; and
+#            whether it moves or stays
+# rows       what the list shows, by their words from the top down: what stands
+#            under a row that is held went into it
+# over       the middle of what is held is brought over a row: which one, how
+#            far down it as it stands by then (0 is its top, 1 its foot), and
+#            what its computer is told if it is let go of there. Or it is "on"
+#            another heading: then the room stays where it was. "end" is the
+#            foot of the list, and how many rows further down.
+# rest       it is held there for half a second, and let go of
+# go         it is let go of at once
+# inside     the group in which it would stand
+#
+# A project is told by its name here, not by its folder. "home" is where it
+# was: nothing is told. "groups new" asks for the name first.
+#
+# The rules. What counts is the middle of the held row, against the rows as they
+# stand then, with the room that is open for it.
+#
+# - An agent goes among those of its folder, a piece of work among those of its
+#   project, a pinned project among those pinned like it, a group among what
+#   stands by itself. Each of them, with all that stands under it, makes way once
+#   the near edge of the held row has passed its middle; one that is not seen
+#   whole, once the middle of the held row has passed that of what is seen.
+# - A project that is not pinned goes before another heading over the first 28
+#   hundredths of it, and after it over the last 28 where nothing is seen under
+#   it. Between, it is on it: held there for half a second, the two become a
+#   group. On the heading of a group it goes into that one, and over the last 28
+#   it stands first in it, or after it where it is folded. Among the projects of a
+#   group it goes as an agent does among agents.
+# - Over the heading that stands where it was taken from by now it is at home
+#   again: it is on no other project there.
+# - More than one row's height beyond those it goes among it may not be, where
+#   other rows stand: it is let go home. The line of what is archived is none.
+
+case	an agent goes past those of its folder and stays in it
+workspace	w1	orbit	orbit	1,2,3
+workspace	w2	atlas	atlas	4
+hold	agent	3	moves
+rows	orbit 1 2 3 atlas 4
+over	agent	2	0.9	move 3 2
+rows	orbit 1 3 2 atlas 4
+over	agent	3	0.1	move 3 2
+over	agent	2	0.1	home
+over	agent	1	0.5	move 3 1
+rows	orbit 3 1 2 atlas 4
+over	project	orbit	0.5	move 3 1
+over	project	atlas	0.5	home
+hold	agent	1	moves
+over	agent	2	0.1	move 1 2
+rows	orbit 2 1 3 atlas 4
+over	project	atlas	0.5	move 1 3
+rows	orbit 2 3 1 atlas 4
+over	agent	4	0.5	home
+rows	orbit 1 2 3 atlas 4
+
+case	an agent that is alone in its folder stays, and so does one that is done
+workspace	w1	orbit	orbit	1
+workspace	w2	orbit	fix	2
+workspace	w3	atlas	atlas	3,4,5
+done	5
+hold	agent	1	stays
+hold	agent	3	moves
+rows	orbit 1 w2 atlas 3 4
+over	end	-	2	move 3 4
+
+case	a tab stands right after the one it is let go under, whatever else is open between them
+workspace	w1	orbit	orbit	1,2,3,4
+workspace	w2	atlas	atlas	5
+shells	2
+strip	1,5,2,3,4
+hold	agent	4	moves
+rows	orbit 1 3 4 atlas 5
+over	agent	3	0.5	move 4 2
+over	agent	1	0.5	move 4 1
+hold	agent	1	moves
+over	agent	3	0.5	move 1 4
+over	project	atlas	0.5	move 1 5
+
+case	its Helpers go along, and so do the tabs it shares a Split with
+workspace	w1	orbit	orbit	1,2,3,4
+helper	9	1
+split	2,3
+hold	agent	1	moves
+rows	orbit 1 2 3 4
+over	agent	2	0.4	home
+over	agent	2	0.6	move 1 2
+rows	orbit 2 3 1 4
+hold	agent	4	moves
+rows	orbit 1 9 2 3 4
+over	agent	3	0.6	home
+over	agent	3	0.4	move 4 2
+rows	orbit 1 9 4 2 3
+over	helper	9	0.6	move 4 2
+over	helper	9	0.4	move 4 1
+hold	agent	3	moves
+rows	orbit 1 9 3 4
+over	agent	4	0.1	move 3 3
+rows	orbit 1 9 4 3
+
+case	what is pinned stays among what is pinned
+workspace	w1	orbit	orbit	1,2,3,4
+pins	3,4
+hold	agent	1	moves
+rows	orbit 3 4 1 2
+over	agent	4	0.3	home
+over	agent	3	0.5	home
+over	agent	2	0.5	move 1 4
+hold	agent	4	moves
+over	agent	3	0.5	move 4 1
+over	agent	1	0.5	home
+hold	agent	3	moves
+over	agent	4	0.5	move 3 2
+
+case	a piece of work goes past those of its project with all its agents, and its agents among each other
+workspace	w1	orbit	orbit	1
+workspace	w2	orbit	first	2
+workspace	w3	orbit	second	3,4
+workspace	w4	orbit	third	5
+workspace	w5	atlas	atlas	6
+hold	work	w4	moves
+rows	orbit 1 w2 w3 3 4 w4 atlas 6
+over	agent	4	0.4	home
+over	agent	3	0.9	order w4 after w2
+rows	orbit 1 w2 w4 w3 3 4 atlas 6
+over	work	w2	0.5	order w4 before w2
+over	agent	1	0.5	order w4 before w2
+over	project	orbit	0.5	home
+hold	work	w3	moves
+rows	orbit 1 w2 w3 w4 atlas 6
+over	work	w4	0.5	order w3 after w4
+over	project	atlas	0.5	order w3 after w4
+over	agent	6	0.5	home
+hold	agent	4	moves
+rows	orbit 1 w2 w3 3 4 w4 atlas 6
+over	agent	3	0.5	move 4 3
+over	work	w4	0.5	home
+over	work	w2	0.5	home
+
+case	a project goes between others, and on the middle of one the two become a group
+workspace	w1	orbit	orbit	1
+workspace	w2	orbit	fix	2
+workspace	w3	atlas	atlas	3
+workspace	w4	lumen	lumen	4,5
+workspace	w5	kite	kite	6
+folded	kite
+hold	project	kite	moves
+rows	orbit 1 w2 atlas 3 lumen 4 5 kite
+over	project	atlas	0.1	order kite after orbit
+rows	orbit 1 w2 kite atlas 3 lumen 4 5
+over	project	atlas	0.5	on atlas
+go	order kite after orbit
+over	project	atlas	0.9	on atlas
+rest	groups new atlas kite
+over	project	kite	0.5	order kite after orbit
+over	agent	3	0.8	order kite after atlas
+rows	orbit 1 w2 atlas 3 kite lumen 4 5
+over	project	orbit	0.1	order kite before orbit
+over	end	-	3	home
+hold	project	orbit	moves
+rows	orbit atlas 3 lumen 4 5 kite
+over	project	atlas	0.1	home
+over	project	atlas	0.6	on atlas
+rest	groups new atlas orbit
+over	agent	3	0.6	order orbit after atlas
+over	project	kite	0.2	order orbit after lumen
+over	project	kite	0.6	on kite
+over	project	kite	0.8	order orbit after kite
+over	project	kite	0.6	on kite
+go	order orbit after kite
+over	project	kite	0.2	order orbit after lumen
+
+case	a project that is brought back to where it was is at home, whatever stands there by then
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2
+workspace	w3	lumen	lumen	3
+workspace	w4	kite	kite	4
+folded	lumen,kite
+hold	project	kite	moves
+rows	orbit 1 atlas 2 lumen kite
+over	project	lumen	0.1	order kite after atlas
+rows	orbit 1 atlas 2 kite lumen
+over	project	lumen	0.2	order kite after atlas
+over	project	lumen	0.5	home
+rows	orbit 1 atlas 2 lumen kite
+over	project	lumen	0.5	on lumen
+hold	project	orbit	moves
+rows	orbit atlas 2 lumen kite
+over	agent	2	0.6	order orbit after atlas
+rows	atlas 2 orbit lumen kite
+over	project	atlas	0.5	home
+rows	orbit atlas 2 lumen kite
+
+case	a project goes into a group and out of it by where it is let go
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2
+workspace	w3	lumen	lumen	3
+workspace	w4	kite	kite	4
+group	Work	atlas,lumen
+hold	project	kite	moves
+rows	orbit 1 Work atlas 2 lumen 3 kite
+over	group	Work	0.1	order kite after orbit
+over	group	Work	0.5	on Work
+go	order kite after orbit
+rest	groups put kite Work
+over	group	Work	0.9	order kite before atlas
+inside	Work
+rows	orbit 1 Work kite atlas 2 lumen 3
+over	agent	2	0.8	order kite after atlas
+inside	Work
+over	agent	3	0.8	order kite after lumen
+inside	Work
+over	end	-	0.3	home
+hold	project	lumen	moves
+rows	orbit 1 Work atlas 2 lumen kite 4
+over	project	atlas	0.6	order lumen before atlas
+over	group	Work	0.5	order lumen before atlas
+over	group	Work	0.1	order lumen after orbit
+inside	none
+over	project	orbit	0.5	on orbit
+rest	groups new orbit lumen
+over	project	kite	0.1	order lumen after Work
+inside	none
+rows	orbit 1 Work atlas 2 lumen kite 4
+over	agent	2	0.9	home
+inside	Work
+
+case	under the last project of a group that is last it is out of it, and a folded group takes one in or lets it pass
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2
+workspace	w3	lumen	lumen	3
+workspace	w4	kite	kite	4
+group	Work	atlas,lumen
+group	Trials	kite
+folded	Trials
+hold	project	orbit	moves
+rows	orbit Work atlas 2 lumen 3 Trials
+over	group	Trials	0.1	order orbit after Work
+over	group	Trials	0.6	on Trials
+rest	groups put orbit Trials
+over	group	Trials	0.8	order orbit after Trials
+hold	project	lumen	moves
+over	end	-	0.5	order lumen after Trials
+inside	none
+
+case	what a folded group shows of itself stays there, and the group is gone past as one
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2,3
+workspace	w3	kite	kite	4
+group	Work	atlas
+folded	Work
+waits	3
+hold	project	atlas	stays
+hold	agent	3	stays
+hold	project	kite	moves
+rows	orbit 1 Work atlas 3 kite
+over	agent	3	0.5	home
+over	project	atlas	0.4	order kite after orbit
+rows	orbit 1 kite Work atlas 3
+over	group	Work	0.5	on Work
+rest	groups put kite Work
+over	group	Work	0.9	home
+hold	project	orbit	moves
+rows	orbit Work atlas 3 kite 4
+over	group	Work	0.9	order orbit after Work
+over	project	atlas	0.4	home
+over	agent	3	0.5	order orbit after Work
+over	group	Work	0.1	home
+
+case	a group goes past what stands by itself with all that is in it, and into nothing
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2
+workspace	w3	lumen	lumen	3
+workspace	w4	kite	kite	4
+group	Work	atlas,lumen
+hold	group	Work	moves
+rows	orbit 1 Work kite 4
+over	agent	1	0.6	home
+over	agent	1	0.4	order Work before orbit
+rows	Work orbit 1 kite 4
+over	project	kite	0.1	home
+over	project	kite	0.6	order Work after kite
+over	end	-	4	order Work after kite
+
+case	what is pinned stays over the rest, and one that stands by a pinned Terminal where it is
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2
+workspace	w3	lumen	lumen	3
+workspace	w4	kite	kite	4
+workspace	w5	nova	nova	5
+pinned	orbit,kite
+pins	5
+hold	project	nova	stays
+hold	project	lumen	moves
+rows	orbit 1 kite 4 nova 5 atlas 2 lumen
+over	project	atlas	0.1	order lumen before atlas
+over	agent	5	0.5	order lumen before atlas
+over	project	nova	0.5	home
+hold	project	orbit	moves
+over	project	kite	0.4	home
+over	project	kite	0.6	order orbit after kite
+over	project	nova	0.8	order orbit after kite
+over	agent	5	0.5	home
+
+case	the line of what is archived is no end of the list
+workspace	w1	orbit	orbit	1
+workspace	w2	atlas	atlas	2
+workspace	w3	old	old	3
+archived	old
+hold	project	orbit	moves
+rows	orbit atlas 2 line
+over	end	-	3	order orbit after atlas
+
+case	one that is not seen whole makes way by the middle of what is seen of it
+workspace	w1	orbit	orbit	1,2,3,4,5,6
+workspace	w2	atlas	atlas	7
+workspace	w3	kite	kite	8
+seen	2	8
+hold	project	kite	moves
+rows	orbit 1 2 3 4 5 6 atlas 7 kite
+over	project	atlas	0.1	order kite after orbit
+over	agent	5	0.2	order kite after orbit
+over	agent	3	0.8	order kite before orbit
+over	agent	3	0.8	order kite before orbit

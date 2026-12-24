@@ -11,11 +11,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.MenuGroup
 import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.NameAlert
@@ -39,9 +41,12 @@ internal fun GroupLine(page: ListPage, host: Computer, row: GroupRow, first: Boo
     val wants = sign?.wants?.takeIf { host.interactive }
     val state = listOfNotNull(t(if (sum != null) R.string.home_folded else R.string.home_unfolded),
         sum?.agents?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.list_agents, it, it) }, sign?.let { t(it.signal.label) }).joinToString(", ")
-    Box(Modifier.padding(top = if (first) 0.dp else ListSize.between / 2)) {
+    // What is held over the list would go into it.
+    val enters = page.carry?.enters == host.id + "/" + row.key
+    val plane = if (enters) Brand.blue.copy(alpha = .22f).compositeOver(Plane.raised) else Plane.raised
+    Box(Modifier.padding(top = space(row, first))) {
         RowFrame(page, host.id + "/" + row.key, "group-" + group.name, t(R.string.group_called, name), lit = lit(page, host, row), faded = faded(row, gone), title = true,
-            state = state, plane = Plane.raised.copy(alpha = if (page.beside) .6f else 1f), gap = 2.dp, press = fold, menu = groupRows(page, host, row, fold),
+            state = state, plane = plane.copy(alpha = if (page.beside && !enters) .6f else 1f), gap = 2.dp, press = fold, menu = groupRows(page, host, row, fold), steps = stepRows(page, host, row),
             end = if (sign == null || wants == null) null else ({ Box(Modifier.padding(end = 6.dp)) { SignTo(page, host, sign, wants, "sign-" + group.name) } }),
             mark = { Glyph(if (sum != null) G.ChevronRight else G.ChevronDown, tint = ink.quiet, size = 18.dp.grown()) }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ListSize.gap)) {
@@ -69,7 +74,6 @@ private fun groupRows(page: ListPage, host: Computer, row: GroupRow, fold: () ->
     val group = row.group
     group { item(t(if (row.sum != null) R.string.group_show else R.string.group_fold), if (row.sum != null) G.ChevronDown else G.ChevronRight, "group-fold", onClick = fold) }
     if (host.interactive) {
-        group { stepRows(this, arranger, row) }
         group {
             item(t(R.string.group_rename_ask), G.Pencil, "group-rename") { ListFoot.naming = NamingGroup(page.fleet.spot, host, group.id) }
             val colours = COLOURS.withIndex().map { (at, name) -> at to t(name) }
@@ -89,11 +93,17 @@ private fun groupRows(page: ListPage, host: Computer, row: GroupRow, fold: () ->
     }
 }
 
-/** "Move Up" and "Move Down", where there is something to move past. */
-internal fun MenuRows.stepRows(group: MenuGroup, arranger: Arranger, row: Row) {
-    val thing = row.thing?.takeIf { arranger.able } ?: return
-    if (row.steps?.up != null) group.item(t(R.string.list_up), G.ArrowUp, "row-up") { arranger.move(thing, up = true) }
-    if (row.steps?.down != null) group.item(t(R.string.list_down), G.ArrowDown, "row-down") { arranger.move(thing, up = false) }
+/** "Move Up" and "Move Down" for TalkBack, where there is something to move past: a finger holds the row and takes it there. */
+internal fun stepRows(page: ListPage, host: Computer, row: Row): (MenuRows.() -> Unit)? {
+    val steps = row.steps ?: return null
+    val arranger = Arranger(page.fleet, host)
+    if (arranger.hinders(row) != null) return null
+    return {
+        group {
+            if (steps.up != null) item(t(R.string.list_up), G.ArrowUp, "row-up") { arranger.move(row, up = true) }
+            if (steps.down != null) item(t(R.string.list_down), G.ArrowDown, "row-down") { arranger.move(row, up = false) }
+        }
+    }
 }
 
 /** "Move to Group" in a project's menu: the groups of its computer, the one it is in ticked, none of them, and a new one. */

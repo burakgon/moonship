@@ -131,7 +131,6 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     return {
         markRows(page, host, mark, row.put)
         keepRows(page, host, ws, mark)
-        group { stepRows(this, Arranger(page.fleet, host), row) }
         startRows(page, host, ws)
         leaveRows(page, host, ws)
     }
@@ -146,7 +145,6 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
         val arranger = Arranger(page.fleet, host)
         if (row.saved && !row.archived) group {
             placeRows(this, page, host, arranger, row)
-            stepRows(this, arranger, row)
         }
         if (row.entry.own) startRows(page, host, ws)
         else group {

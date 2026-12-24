@@ -164,6 +164,10 @@ internal class Agent(
     val signal: Signal,
     /** Its maker's name, or the title of the profile it was started through where that is not its agent's own (0.25). */
     val made: String? = maker?.label,
+    /** Which of its computer's tabs it is in, by their order: those of a Split are in one. None where the computer told of no such tab. */
+    val tab: Int? = null,
+    /** That tab is pinned, and stands before those that are not. */
+    val pinned: Boolean = false,
 ) {
     val says get() = !line.isEmpty || since != null
 }
@@ -268,7 +272,9 @@ internal class Sum(val agents: Int, val signal: Signal, val wants: Leads?, val n
 internal sealed class Row(val key: String, val depth: Int) {
     /** Where it was put away, as the list shows it now ([putAway] says it). */
     var put: ListMark.Put? = null
-    /** What a person can move it past there; none where it stays in its place. */
+    /** By the same words go all it is moved among there; none where it stays in its place ([arranged] says it). */
+    var among: List<String?>? = null
+    /** What of that a person can move it past. */
     var steps: Steps? = null
 }
 
@@ -282,6 +288,14 @@ internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val
     val leads: Leads get() = Leads.Page(entry.workspace)
     /** It is in no group and comes right after a group's rows: a line over it ends the group, or it would stand there as one of it ([putAway] says it). */
     var endsGroup = false
+
+    /** The same heading, with that line or without. */
+    fun ending(ends: Boolean) = if (ends == endsGroup) this else ProjectRow(key, entry, folds, sum, under, saved).also {
+        it.put = put
+        it.among = among
+        it.steps = steps
+        it.endsGroup = ends
+    }
 }
 
 /** The heading over the projects of a group that stand under it, by their [roots]; [sum] while that is folded. */
@@ -339,6 +353,8 @@ internal fun listRows(
     /** The first of a workspace's pinned Terminals, by its place in the Sidebar. */
     fun pin(ws: WorkspaceInfo) = ws.terminals.filter { it in sidebar.pins }.minOfOrNull { order[it] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
     val stands = stands(workspaces, groups, ::pin)
+    val places = HashMap<Int, Pair<Int, Boolean>>()
+    sidebar.rows.forEachIndexed { at, tab -> tab.ids.let { ids -> for (id in ids) places[id] = at to ids.any { it in sidebar.pins } } }
     // A Helper stands under its opener, wherever the computer counts it.
     val inTabs = open.values.flatten().toSet()
     fun opened(id: Int) = generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.any { it in inTabs }
@@ -349,7 +365,7 @@ internal fun listRows(
         if (ws.id.isEmpty() && mine.isEmpty()) continue
         // One folder stands for its project: any other is a row under it.
         val own = own(ws) && entries.lastOrNull()?.workspace?.root != ws.root
-        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id], titles, stands.getValue(ws.root))
+        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id], titles, stands.getValue(ws.root), places)
     }
     val rows = mutableListOf<Row>()
     val blocks = entries.groupBy { it.workspace.root }.map { (root, all) -> Block(all, starts.filter { it.order.source.root == root }) }
@@ -398,7 +414,7 @@ internal val WorkspaceInfo.apart get() = folder != root
 private fun own(ws: WorkspaceInfo) = ws.folder == ws.root || ws.name == ws.project
 
 private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, tabs: Map<Int, Tab>, sidebar: Sidebar, front: Int?, used: Int?,
-    titles: Map<Int, String>, stand: Stand): Entry {
+    titles: Map<Int, String>, stand: Stand, places: Map<Int, Pair<Int, Boolean>>): Entry {
     // Where its maker's name would be, a Terminal started through another profile says that profile's title.
     fun made(tab: Tab) = tab.maker?.let { titles[tab.id] ?: it.label }
     fun name(tab: Tab) = if (tab.name == tab.maker?.label) made(tab) ?: tab.name else tab.name
@@ -421,7 +437,8 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
         if (tab.ended) line = Said(word = R.string.space_ended)
         // One that said nothing is told of by its maker's name, if the row does not say that already.
         if (line.bare && (line.isEmpty || line.text == tab.name || line.text == name)) line = Said(made(tab)?.takeIf { it != name }.orEmpty())
-        Agent(tab.id, tab.maker, name, 0, line, sidebar.since[tab.id], tab.signal, made(tab))
+        val (place, pinned) = places[tab.id] ?: (null to false)
+        Agent(tab.id, tab.maker, name, 0, line, sidebar.since[tab.id], tab.signal, made(tab), place, pinned)
     }
     val rows = agents.map { it.terminal }.toSet()
     val helpers = open.flatMap { sidebar.helpers(it) }.distinct().mapNotNull(tabs::get).filter { it.shows(front) }.map { tab ->
@@ -448,7 +465,7 @@ private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<R
     val block = entries.map { entry ->
         val agents = entry.agents.map { agent ->
             val shared = all.filter { it !== agent }.maxOfOrNull { alike(agent.name, it.name) } ?: 0
-            Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal, agent.made)
+            Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal, agent.made, agent.tab, agent.pinned)
         }
         Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since, entry.stand, entry.pinned)
     }

@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,8 +14,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -43,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -50,6 +56,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -60,6 +68,7 @@ import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.FOOT_FADE
+import com.bgnresearch.moonship.kit.Hand
 import com.bgnresearch.moonship.kit.LocalEnd
 import com.bgnresearch.moonship.kit.MainAction
 import com.bgnresearch.moonship.kit.Measure
@@ -70,6 +79,8 @@ import com.bgnresearch.moonship.kit.PlaceState
 import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.SectionTitle
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.rememberHand
+import com.bgnresearch.moonship.kit.roomIn
 import com.bgnresearch.moonship.kit.toEnd
 import java.util.Calendar
 import kotlinx.coroutines.coroutineScope
@@ -98,8 +109,9 @@ internal fun Home(fleet: Fleet, beside: Boolean = false) {
 }
 
 /** One computer in the list: whether it is away or has not told yet what it keeps, its rows, and the conversations a search found there. */
-private class Listed(val host: Computer, val away: Boolean, val waits: Boolean, val rows: List<Row>, val talks: List<Conversation>) {
+internal class Listed(val host: Computer, val away: Boolean, val waits: Boolean, val rows: List<Row>, val talks: List<Conversation>) {
     val none get() = rows.isEmpty() && talks.isEmpty()
+    fun with(rows: List<Row>) = Listed(host, away, waits, rows, talks)
 }
 
 @Composable
@@ -115,9 +127,13 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
     val zone = planClock(clock / 1000)
     val open = remember { OpenRow() }
     BackHandler(open.key != null) { open.close() }
-    val page = ListPage(fleet, beside, clock, open, query.isNotEmpty(), { ResetWords.at(it, clock, zone.zone, zone.locale, ending = false) }, back)
     val filters = fleet.filters()
     val filter = if (filters) prefs.listFilter else "all"
+    val state = rememberLazyListState()
+    val carry = rememberCarry(fleet, rememberHand(state))
+    // What lies between two rows is not seen where some are left out: nothing is moved there.
+    val page = ListPage(fleet, beside, clock, open, query.isNotEmpty(), { ResetWords.at(it, clock, zone.zone, zone.locale, ending = false) }, back,
+        carry.takeIf { query.isEmpty() && filter == "all" })
     val say = engineSays()
     val now = System.currentTimeMillis() / 1000
     val lists = hosts.map { host ->
@@ -137,7 +153,17 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
     // Under a filter or a search a computer has a part of the list only where something of it is shown; one that is away says so all the same.
     val shown = lists.filter { !it.none || query.isEmpty() && (filter == "all" || it.away) }
     val lone = lists.singleOrNull()
-    val state = rememberLazyListState()
+    SideEffect {
+        carry.page = page
+        carry.told = shown
+        carry.folding = { host, thing -> putAway(host.rows(fleet, say, "", host.folded + thing), host.board.marks, now, "all", filters && prefs.hideDone, filters && prefs.hideEmpty) }
+    }
+    // A row is lit only beside the work.
+    if (beside) DisposableEffect(fleet, carry) {
+        val step = carry::step
+        fleet.stepInFront = step
+        onDispose { if (fleet.stepInFront === step) fleet.stepInFront = null }
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(state) {
         state.interactionSource.interactions.collect {
@@ -151,16 +177,27 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
     Stays(state, query, of = filter + "/" + fleet.listOnly.orEmpty(), first)
     val foot = lone?.takeIf { it.away && !it.none && query.isEmpty() }
     Column(modifier.fillMaxWidth()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(carry.hand.touch)) {
             val end = if (foot != null) FOOT_FADE else 12.dp + LocalEnd.current
-            LazyColumn(Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list"), state,
-                contentPadding = PaddingValues(bottom = end)) {
-                for (list in shown) part(page, list, alone = lone != null, still = query.isNotEmpty() || prefs.reduceMotion, refusals)
+            Rows(carry, shown, state, end, Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list")) { list ->
+                part(page, list, alone = lone != null, still = query.isNotEmpty() || prefs.reduceMotion, refusals, carry.hand)
             }
             if (lone != null && lone.none) NoRow(page, lone, query, filter)
             else if (shown.isEmpty()) PlaceState(PlaceState.Empty, "", tag = "list-place", failed = "", empty = nothing(query, filter))
+            InHand(page, carry)
         }
         if (foot != null) WayBackFoot(foot.host, back)
+    }
+}
+
+/** The rows of the list, with the one that is moved where it is for now: a step of that composes no more than this. */
+@Composable
+private fun Rows(carry: ListCarry, told: List<Listed>, state: LazyListState, end: Dp, modifier: Modifier, part: LazyListScope.(Listed) -> Unit) {
+    val lists = carry.shown(told)
+    SideEffect { carry.composed(lists) }
+    LazyColumn(modifier, state, contentPadding = PaddingValues(bottom = end)) {
+        for (list in lists) part(list)
+        if (carry.spare > 0) item(ListCarry.SPARE, "spare") { Spacer(Modifier.height(with(LocalDensity.current) { carry.spare.toDp() })) }
     }
 }
 
@@ -230,9 +267,15 @@ internal fun Stays(state: LazyListState, query: String, of: String, first: Strin
 }
 
 /** One computer's part of the list. [alone] where it is the only one: its name is in the head then. [still] where the rows go to their places at once. */
-private fun LazyListScope.part(page: ListPage, list: Listed, alone: Boolean, still: Boolean, refusals: MutableMap<String, ResumeNote>) {
+private fun LazyListScope.part(page: ListPage, list: Listed, alone: Boolean, still: Boolean, refusals: MutableMap<String, ResumeNote>, hand: Hand) {
     val host = list.host
-    fun LazyItemScope.moves(): Modifier = if (still) Modifier else Modifier.animateItem()
+    // Around what is held they make room at once; the room itself is in its new place already.
+    fun LazyItemScope.moves(key: Any? = null): Modifier = when {
+        still -> Modifier
+        hand.load == null -> Modifier.animateItem()
+        hand.load?.key == key -> Modifier.animateItem(null, null, null)
+        else -> Modifier.animateItem(placementSpec = spring(stiffness = 700f, visibilityThreshold = IntOffset.VisibilityThreshold))
+    }
     if (!alone) item("computer/" + host.id, "computer") { Box(moves()) { ComputerLine(page, list) } }
     if (host.interactive && host.projects.failure != null && !(alone && list.none)) item("problem/" + host.id, "words") { Problem(host) }
     if (alone && !host.profile.isBridge && list.rows.isNotEmpty()) item("shells/" + host.id, "title") { SectionTitle(t(R.string.home_shells)) }
@@ -240,7 +283,8 @@ private fun LazyListScope.part(page: ListPage, list: Listed, alone: Boolean, sti
     list.rows.forEachIndexed { at, row ->
         // A project stands right under the heading of its group.
         val first = at == 0 || list.rows[at - 1] is GroupRow
-        item(host.id + "/" + row.key, row::class) { Box(moves()) { ListLine(page, host, row, first, gone = list.away) } }
+        val key = host.id + "/" + row.key
+        item(key, row::class) { Box(moves(key).endsGroup(row).roomIn(hand, key)) { ListLine(page, host, row, first, gone = list.away) } }
     }
     if (list.talks.isEmpty()) return
     item("talks/" + host.id, "title") { SectionTitle(t(R.string.resume_found)) }

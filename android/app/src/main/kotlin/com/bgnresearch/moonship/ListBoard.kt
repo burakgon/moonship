@@ -160,16 +160,17 @@ internal class Snoozing(spot: Fleet.Spot, host: Computer, val row: ListRow) : Ro
 /** A workspace or a tab that is given another name. */
 internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null) : RowQuestion(spot, host)
 
-/** The name of a [group], or of a new one for the project in the folder [root]. A name that was [refused] stands in the field, with [why]. */
-internal class NamingGroup(spot: Fleet.Spot, host: Computer, val group: String?, val root: String = "", val refused: String? = null, val why: String? = null) :
+/** The name of a [group], or of a new one for the project in the folder [root], where that was let go of on another one, [with] that. A name that was [refused] stands in the
+ * field, with [why]. */
+internal class NamingGroup(spot: Fleet.Spot, host: Computer, val group: String?, val root: String = "", val refused: String? = null, val why: String? = null, val with: String? = null) :
     RowQuestion(spot, host) {
     private val key = group ?: root
     /** What was written for it before and did not become its name, now or as it was asked last. */
     val written: String? = refused ?: host.board.names.remove(key)
     fun keep(name: String) { host.board.names[key] = name }
     /** What it is asked for is not in the list any more. A computer that is reached anew first tells what it has. */
-    val gone get() = host.projects.known && host.projects.listing.let { if (group != null) it.groups.none { one -> one.id == group } else root !in it.projects }
-    fun again(refused: String, why: String) = NamingGroup(spot, host, group, root, refused, why)
+    val gone get() = host.projects.known && host.projects.listing.let { if (group != null) it.groups.none { one -> one.id == group } else root !in it.projects || with != null && with !in it.projects }
+    fun again(refused: String, why: String) = NamingGroup(spot, host, group, root, refused, why, with)
 }
 
 /** A tab that is to be closed. */
@@ -192,7 +193,7 @@ private val Row.signal: Signal?
         else -> null
     }
 
-private val Row.entry: Entry?
+internal val Row.entry: Entry?
     get() = when (this) {
         is ProjectRow -> entry
         is TaskRow -> entry

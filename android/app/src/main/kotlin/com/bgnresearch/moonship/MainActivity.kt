@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -79,6 +81,16 @@ class MainActivity : ComponentActivity() {
         auth?.cancel()
         auth = null
         super.onStop()
+    }
+
+    /** Ctrl, Alt and Meta with an arrow move what the lit row of the list is of, as in the window. No Terminal hears of that. */
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val up = event.keyCode == KeyEvent.KEYCODE_DPAD_UP
+        val moves = (up || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) && event.isCtrlPressed && event.isAltPressed && event.isMetaPressed && !event.isShiftPressed
+        val step = fleet.stepInFront?.takeIf { moves && !fleet.locked } ?: return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) step(up)
+        return true
     }
 
     @Suppress("DEPRECATION")

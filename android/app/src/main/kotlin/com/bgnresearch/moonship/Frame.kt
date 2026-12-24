@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -286,8 +287,12 @@ internal fun Modifier.face(lit: Boolean, radius: Dp, card: Boolean = false): Mod
     val shape = RoundedCornerShape(radius)
     val raised = lit && !ink.dark && !card
     return then(if (raised) Modifier.shadow(2.dp, shape) else Modifier).clip(shape)
-        .background(if (!lit) Color.Transparent else if (raised) Color.White else ink.text.copy(alpha = if (ink.dark) .12f else .07f))
+        .background(if (!lit) Color.Transparent else if (raised) Color.White else ink.text.copy(alpha = if (ink.dark) LIT else .07f))
 }
+private const val LIT = .12f
+
+/** The colour of a lit row in a list, for what covers the ground it lies on. */
+internal val litPlane: Color @Composable get() = if (ink.dark) ink.text.copy(alpha = LIT).compositeOver(Plane.ground) else Color.White
 
 /** The same for a row that opens a page: lit while that page, or one gone to from it, stands beside the list. [subject] is the page's
  * own name of what it shows. */

@@ -131,6 +131,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
      * column at the other side ([panelOpen]), which nobody sees before it was opened once, and what that shows ([panelOf]). */
     var listAway by mutableStateOf(settings.file.getBoolean("listAway", false))
         private set
+    /** Moves what the lit row of the list is of one step up (true) or down, while there is a list beside the work. */
+    var stepInFront: ((Boolean) -> Unit)? = null
     /** The list is away now: with no session in front it is there, whatever was left. */
     val alone get() = listAway && selected != null && tab.holdsWork
     private var column by mutableStateOf(settings.file.getBoolean("panelOpen", false))
