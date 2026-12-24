@@ -1388,6 +1388,11 @@ impl Talk {
     pub fn apply(&mut self, event: Event, driver: &mut dyn Driver) {
         match event {
             Event::Set(mut item) => {
+                // Another conversation begins: an undo would go on in the
+                // one before, under the note that says it does not.
+                if begins(&item) {
+                    self.settle_back();
+                }
                 // A scheduled task's mark is the chat's own: a driver's
                 // copy of the message keeps it.
                 if item.get("task").is_none()

@@ -120,6 +120,25 @@ fn a_message_after_going_back_makes_it_final_and_the_note_loses_its_undo() {
 }
 
 #[test]
+fn a_new_conversation_after_going_back_makes_it_final_too() {
+    let (mut talk, dir) = lab("anew");
+    let mut driver = Back::default();
+    let back = talk.back_to("u3", &driver).unwrap();
+    talk.go_back(back, None, &mut driver).unwrap();
+    let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
+    // A note of anything else leaves it.
+    let said = |id: &str, text: String| Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+    talk.apply(said("n1", "The agent started again.".into()), &mut driver);
+    assert!(talk.rewound().is_some());
+    talk.apply(said("n2", anew("Claude Code")), &mut driver);
+    assert!(talk.rewound().is_none() && talk.item(&note).unwrap().get("action").is_none());
+    // Nothing goes back into the conversation before it.
+    assert!(talk.undo_back(&mut driver, None).is_err());
+    assert_eq!(driver.undone, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_turns_checkpoint_stays_on_its_item_when_its_agent_tells_it_again() {
     let (mut talk, dir) = lab("carry");
     talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","ms":40}"#).unwrap());
