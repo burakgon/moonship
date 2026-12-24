@@ -684,8 +684,8 @@ moonship projects remove FOLDER [--look | KEY]
   beside them, whatever its folder is called, but for what only tools fill, as
   `node_modules` and `.venv`; those too are in `lost`. Once it is deleted,
   `repositories` says of each what was kept: its `stash` and its `branch`. The
-  workspace of a scheduled run goes by itself only where nothing at all was made
-  or changed beside them.
+  workspace of a scheduled run, and one that `cleanup-auto` would delete, goes
+  by itself only where nothing at all was made or changed beside them.
 - `setup` says the setup of the project that the folder is in:
   `{"command","on","from"}`, where `from` is the file it was proposed from and
   empty for your own command, or `{}`. `--on` ticks what is shown, and with a

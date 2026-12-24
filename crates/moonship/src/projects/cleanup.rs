@@ -394,8 +394,10 @@ pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
         if !yes("safe") || open || !quiet || text("merged").is_empty() || !store.rule_of(text("root")).2 || !store.rule_of(text("root")).0 {
             continue;
         }
-        let stream = core.try_clone().map_err(|_| super::UPDATE)?;
-        if deletion::delete(stream, text("id"), Some(text("key"))).is_ok() {
+        // Nor one of several repositories where anything was written beside
+        // them: nobody looks at what would be lost.
+        let stream = || core.try_clone().map_err(|_| super::UPDATE);
+        if deletion::untouched(stream()?, text("id")) && deletion::delete(stream()?, text("id"), Some(text("key"))).is_ok() {
             deleted.push(quoted(text("name")));
         }
     }

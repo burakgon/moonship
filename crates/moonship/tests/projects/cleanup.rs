@@ -181,3 +181,39 @@ fn a_workspace_of_several_repositories_is_safe_once_every_one_is_merged() {
     assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":["Fix login"]"#));
     assert!(!place.exists());
 }
+
+/// Nobody looks at what goes by itself. A scheduled run asks for that
+/// whether anything at all was written beside the worktrees, whatever its
+/// name; this is the other way in.
+#[test]
+fn what_was_written_beside_the_worktrees_does_not_go_by_itself_whatever_its_name() {
+    let two = super::together::Two::new();
+    let (host, project) = (&two.host, two.web.to_str().unwrap());
+    git(&two.server, &["branch", "main"]);
+    two.create("Fix login", &[]);
+    let place = two.place("fix-login");
+    let (web, server) = (place.join("web"), place.join("server"));
+    for folder in [&web, &server] {
+        done_days_ago(folder);
+    }
+    git(&two.web, &["merge", "--quiet", "--ff-only", "ms/fix-login"]);
+    git(&two.server, &["branch", "--force", "main", "ms/fix-login"]);
+    host.ok(&["projects", "settings", project, "cleanup-auto", "on"]);
+    host.ok(&["close", "1"]);
+    until(|| terminals(item(&host.ok(&["projects", "list"]), "Fix login")).is_empty());
+    age(&web);
+    age(&server);
+    let (at, _) = days_ago();
+    let old = |path: &std::path::Path| std::fs::File::open(path).unwrap().set_modified(at).unwrap();
+    for name in [".output/report.md", ".cache/notes.md", "venv/mine.py"] {
+        let file = place.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "Ask about the limits\n").unwrap();
+        old(&file);
+        old(file.parent().unwrap());
+    }
+    old(&place);
+    let row = item(&host.ok(&["projects", "cleanup", project]), "Fix login").to_owned();
+    let said = host.ok(&["projects", "cleanup-auto"]);
+    assert!(said.contains(r#""deleted":[]"#) && place.join(".output/report.md").is_file(), "{said}\n{row}");
+}
