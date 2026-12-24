@@ -170,6 +170,36 @@ fn a_fork_goes_on_from_the_conversation_its_answer_is_in_and_with_the_reader_gon
     assert_eq!(field(&again.join("\n"), "chat").unwrap(), chat);
 }
 
+/// Gone back to before the third message, and New Conversation before another
+/// went: the record of the one before has the third still, which a fork of the
+/// second answer took along, and the chat showed nothing of it.
+#[test]
+fn a_fork_from_above_a_new_conversation_knows_nothing_of_what_was_gone_back_from() {
+    let (ms, id, mut client) = super::claude::claude_chat();
+    let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let chat = field(&first.join("\n"), "chat").unwrap();
+    let mut turns = Vec::new();
+    let mut third = String::new();
+    for words in ["one", "two", "three"] {
+        third = send(&mut client, words);
+        turns.push(super::claude::turn_of(&super::claude::quiet(&mut client)));
+    }
+    let session = log(&ms).split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    let record = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let said: Vec<String> = std::fs::read_to_string(&record).unwrap().lines().filter_map(|line| field(line, "uuid")).collect();
+    let [one, two, three] = &said[..] else { panic!("{said:?}") };
+    let answer = |uuid: &str, parent: &str| format!(r#"{{"type":"assistant","uuid":"{uuid}","parentUuid":"{parent}","message":{{"id":"m-{uuid}","role":"assistant","content":[]}}}}"#);
+    let lines = [user(one, "one", "00:00"), answer("a-1", one), after("a-1", user(two, "two", "00:01")), answer("a-2", two), after("a-2", user(three, "three", "00:02")), answer("a-3", three)];
+    std::fs::write(&record, lines.join("\n") + "\n").unwrap();
+    let (_, went) = back(&mut client, &third);
+    assert!(went.contains(r#""ok":true"#), "{went}");
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+    let (_copy, first) = goes_on(&ms, "chat:claude", &chat, &turns[1], &[]);
+    assert!(first.contains("two") && !first.contains("three"), "{first}");
+    let argv = copy(&ms, 0);
+    assert!(argv.contains("--resume-session-at a-2"), "{argv}");
+}
+
 /// Claude Code run as another account keeps its conversations elsewhere:
 /// whether a copy can begin is looked up there. The stand-in's variables say
 /// where, and macOS tells nobody those of its own perl.

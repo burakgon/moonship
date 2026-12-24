@@ -338,6 +338,36 @@ mod tests {
         assert_eq!(claude_fork(&copied, find(&[])), Err(back::NO_ANSWER.to_owned()));
     }
 
+    /// Gone back in, and then another conversation begun before a message
+    /// went, as New Conversation does and `/clear` in the Terminal: the record
+    /// of the one before has the third turn still, and the chat shows none.
+    #[test]
+    fn a_fork_from_above_a_new_conversation_has_nothing_of_what_was_gone_back_from() {
+        let another = "0b7f2c1e-54a8-4e0a-9f59-6d1c5a0f7b11";
+        let ours = String::from_utf8(went_back()).unwrap() + &format!(
+            r#"
+{{"session":"{another}"}}
+{{"begun":"no"}}
+{{"fork":null}}
+{{"id":"note-1-abc","kind":"note","at":11,"tone":"plain","text":"{}"}}"#,
+            talk::anew("Claude Code")
+        );
+        let typed = |line: String| line.replace("\"i5\"", &format!("\"u-{TYPED}\"")).replace("\"i6\"", &format!("\"t-{TYPED}\"")).replace(r#""key":"w1-29","#, "");
+        let theirs = typed(ours.split(r#"{"rewound""#).next().unwrap().to_owned()) + &format!(
+            r#"{{"id":"note-{another}","kind":"note","at":11,"tone":"plain","text":"{}"}}
+{{"session":"{another}"}}"#,
+            talk::BEGAN
+        );
+        for (journal, third) in [(ours, uuid_of("w1-29")), (theirs, TYPED.to_owned())] {
+            let before = transcript(BEFORE, &[(&uuid_of("w1-27"), "a2"), (&uuid_of("w1-28"), "a4"), (&third, "a6")]);
+            let transcripts = [(BEFORE, before)];
+            for (at, end) in [("msg_1.0", "a2"), ("msg_2.0", "a4")] {
+                let copied = talk::copied(journal.as_bytes(), at).unwrap();
+                assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some(end.into()) }), "{at} of {journal}");
+            }
+        }
+    }
+
     /// New Conversation began another one after the second answer, and a
     /// message went in it: each answer is forked from the one it is in.
     #[test]

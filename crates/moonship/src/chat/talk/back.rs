@@ -590,8 +590,8 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
         }
     }
     let mut head = head.ok_or("That conversation has no head.")?;
-    items.retain(|i| !gone.contains(i.str("id").unwrap_or_default()));
     items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+    let (gone, items): (Vec<J>, Vec<J>) = items.into_iter().partition(|i| gone.contains(i.str("id").unwrap_or_default()));
     let item = items.iter().find(|i| i.str("id") == Some(at)).ok_or("There is no such answer in that conversation.")?;
     let turn = if item.str("kind") == Some("turn") { at.to_owned() } else { item.str("turn").ok_or("Fork from an answer of the agent.")?.to_owned() };
     let turn_item = items.iter().find(|i| i.str("id") == Some(turn.as_str())).ok_or("That turn is not kept.")?;
@@ -603,7 +603,9 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     // where no other conversation began before it: then this answer is the
     // last of the one that ended there.
     let is_turn = |i: &&J| i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str());
-    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || is_turn(i) || begins(i));
+    let is_message = |i: &&J| i.str("kind") == Some("user") && i.get("turn").is_none();
+    let sent = |i: &&J| !matches!(i.str("state"), Some("waiting" | "failed" | "sending"));
+    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| is_message(i) || is_turn(i) || begins(i));
     let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
     let other = after.filter(|i| begins(i));
     let ended = other.and_then(|note| if is_anew(note) { within.get(&turn) } else { ended.get(note.str("id")?) });
@@ -611,12 +613,20 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
         head.set("session", was.as_str());
         head.set("fork", J::Null);
     }
-    let after = after.filter(|_| other.is_none());
+    let (after, begun) = if other.is_none() {
+        (after, items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).find(is_turn))
+    } else {
+        // What was gone back from is in the agent's record of that one still
+        // where nothing was sent before the other began: it comes next there.
+        let past = gone.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at && a < next));
+        let begun = past.clone().find(is_turn);
+        (begun.map(|turn| past.take_while(|i| i.num("at") < turn.num("at")).filter(is_message).filter(sent).last().unwrap_or(turn)), begun)
+    };
     let next_key = after.filter(|i| i.str("kind") == Some("user")).and_then(|i| i.str("key")).map(str::to_owned);
     // A message sent from a chat is in the agent's record under the turn it
     // began alone.
     let of_chat = |i: &&J| i.str("kind") == Some("user") && i.str("id").is_some_and(|id| !id.starts_with("u-"));
-    let begun = after.filter(of_chat).and_then(|_| items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).find(is_turn));
+    let begun = begun.filter(|_| after.as_ref().is_some_and(of_chat));
     let after_id = begun.or(after).and_then(|i| i.str("id")).map(str::to_owned);
     let until = begun.or(after).and_then(|i| i.num("began"));
     let earlier: std::collections::HashSet<String> = items.iter().filter(|i| i.str("kind") == Some("turn") && i.num("at").is_some_and(|a| a <= turn_at)).filter_map(|i| i.str("id").map(str::to_owned)).collect();
@@ -626,7 +636,7 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
             Some(turn) => earlier.contains(turn),
             None => i.num("at").is_some_and(|a| a < next),
         })
-        .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
+        .filter(|i| i.str("kind") != Some("user") || sent(&i))
         // What can still be undone there cannot be here.
         .filter(|i| !(i.get("action").is_some() && i.str("id").is_some_and(|id| id.starts_with("back-"))))
         .collect();
