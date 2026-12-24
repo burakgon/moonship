@@ -332,7 +332,7 @@ private fun PlaceCard(fleet: Fleet, form: TaskForm) {
     val project = projects.firstOrNull { it.root == chosen.project }
     val task = form.id?.let(host.schedule::task)
     // One that is not in Git has no branches, and no copy of its own to work in.
-    val plain = if (project != null) !project.git else task != null && task.optBoolean("notInGit") && task.optJSONObject("place")?.text("folder", 4096) == chosen.project
+    val plain = if (project != null) !project.hasGit else task != null && task.optBoolean("notInGit") && task.optJSONObject("place")?.text("folder", 4096) == chosen.project
     val workspace = t(if (plain) R.string.task_folder_itself else R.string.task_new_workspace)
     val talk = t(R.string.task_one_conversation)
     val mays = TaskFields.MAYS.map { it to t(mayWords(it).first) }

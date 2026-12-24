@@ -127,7 +127,7 @@ internal class WorkShelf(private val store: ChatStore, private val now: () -> Lo
         val name = "$computer.${workspace.id}"
         // The folder of a project's own work stays where the project is taken off the list. Once it is added again it has another id there,
         // and its words are found by that folder.
-        val stays = workspace.folder.takeIf { workspace.git && !workspace.deletable }
+        val stays = workspace.folder.takeIf { workspace.hasGit && !workspace.deletable }
         val known = places.firstOrNull { it.name == name }
         val left = if (known != null || stays == null) null else {
             val there = all.mapTo(HashSet()) { "$computer.${it.id}" }

@@ -99,6 +99,29 @@ class WorkShelfTest {
         assertEquals("", open().words("office", other, listOf(other)).message.text)
     }
 
+    /** What is written for all repositories of a folder without Git is found as the words of each of them are. */
+    @Test fun aFolderThatHoldsRepositoriesFindsItsWordsToo() {
+        val row = Examples.list(Examples.repositories("lists", "inside a folder")).workspaces[0]
+        val parts = listOf(row, row.alone(row.repositories[0]), row.alone(row.repositories[1]))
+        open().let { shelf ->
+            for (part in parts) shelf.words("office", part, parts).let {
+                it.together.type("Draw less in " + part.folder)
+                shelf.keep(it)
+            }
+        }
+        val again = parts.mapIndexed { at, part -> part.copy(id = "again$at") }
+        assertEquals(listOf("", "/api", "/web").map { "Draw less in /home/dev/acme$it" }, open().let { shelf -> again.map { shelf.words("office", it, again).together.text } })
+        // Without any it is a folder nobody commits in.
+        val notes = row.copy(id = "notes", folder = "/home/dev/notes", repositories = emptyList())
+        open().let { shelf ->
+            shelf.words("office", notes, listOf(notes)).let {
+                it.message.type("Draw less")
+                shelf.keep(it)
+            }
+        }
+        assertEquals("", open().words("office", notes.copy(id = "other"), emptyList()).message.text)
+    }
+
     @Test fun wordsGoWithAWorkspaceThatIsDeletedHereAndWithItsComputer() {
         val shelf = open()
         for (id in listOf("one", "two")) shelf.write(id, "Draw less")
