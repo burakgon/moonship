@@ -190,9 +190,10 @@ internal fun RowFrame(page: ListPage, key: String, tag: String, told: String, hi
 }
 
 /** The words of a row in their columns: the [name] with how it goes at the end of its line ([end]), and under it what was said with since
- * when ([age]). Right after the name stands what marks it ([after]), which keeps its room; [beside] is there only where the name leaves
- * room for all of it. A row that [holds] it always shows it: the name gives way to it there, down to a bit more than half of the line.
- * [style] is the name's. */
+ * when ([age]). Where nothing is said the name stands in the middle, beside the row's mark; a [line] without words keeps its room there, so
+ * that the row does not grow with the first ones. Right after the name stands what marks it ([after]), which keeps its room; [beside] is
+ * there only where the name leaves room for all of it. A row that [holds] it always shows it: the name gives way to it there, down to a bit
+ * more than half of the line. [style] is the name's. */
 @Composable
 internal fun RowWords(style: TextStyle, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit, after: @Composable () -> Unit = {},
     beside: @Composable () -> Unit = {}, holds: Boolean = false, end: @Composable () -> Unit = {}, line: @Composable () -> Unit = {}, age: @Composable () -> Unit = {}) {
@@ -225,17 +226,21 @@ internal fun RowWords(style: TextStyle, name: @Composable (laid: (TextLayoutResu
         val said = parts[4].map { it.measure(Constraints(maxWidth = (space.maxWidth - column - apart).coerceAtLeast(0))) }
         val free = if (large) 6.dp.roundToPx() else 0
         val high = called.height + maxOf(said.maxOfOrNull { it.height } ?: 0, since.maxOfOrNull { it.height } ?: 0)
+        val says = said.any { it.width > 0 }
+        val top = if (says) free else free + (high - called.height) / 2
+        // Its sign stands over since when, or beside the name.
+        val over = if (says || since.isNotEmpty()) free else top
         layout(space.maxWidth, high + free * 2) {
-            called.placeRelative(0, free)
+            called.placeRelative(0, top)
             var x = minOf(called.width, seen[0])
             for (mark in marks) {
                 x += between
-                mark.placeRelative(x, free + seen[1] - mark.height / 2)
+                mark.placeRelative(x, top + seen[1] - mark.height / 2)
                 x += mark.width
             }
-            aside?.placeRelative(x + before, free + called[FirstBaseline] - aside[FirstBaseline])
+            aside?.placeRelative(x + before, top + called[FirstBaseline] - aside[FirstBaseline])
             val first = style.lineHeight.roundToPx()
-            for (one in ends) one.placeRelative(space.maxWidth - one.width, free + (first - one.height) / 2)
+            for (one in ends) one.placeRelative(space.maxWidth - one.width, over + (first - one.height) / 2)
             for (one in said) one.placeRelative(0, free + called.height)
             for (one in since) {
                 val base = said.firstOrNull()?.get(FirstBaseline)?.takeIf { it != AlignmentLine.Unspecified } ?: one[FirstBaseline]
