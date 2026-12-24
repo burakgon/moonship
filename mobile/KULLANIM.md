@@ -7,7 +7,7 @@ ve İngilizce kullanılabilir.
 [English guide](README.md)
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="İki bilgisayarın çalışma alanları, bir ajan bekliyor"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="Liste: bir proje, çalışma alanları ve ajanları, ikisi bekliyor"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="Sekmeleri, Terminal’i ve tuş çubuğuyla bir çalışma alanı"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Sıradaki adımı söyleyen düğmeyle Değişiklikler"></picture>
 </p>

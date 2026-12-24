@@ -6,7 +6,7 @@ changed, ship it and start the next thing. English and Turkish are included.
 [Türkçe kullanım rehberi](KULLANIM.md)
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="Workspaces of two computers, one agent waiting"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="The list: a project with its workspaces and agents, two of them waiting"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="A workspace with its tabs, Terminal and key bar"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Changes with the button that names the next step"></picture>
 </p>
