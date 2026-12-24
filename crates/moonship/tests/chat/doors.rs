@@ -540,11 +540,11 @@ fn a_message_sent_while_it_goes_back_waits_and_goes_to_the_copy() {
 #[test]
 fn a_codex_that_does_not_come_to_show_the_copy_is_given_up_and_undo_is_there_should_it_still() {
     let ms = lab();
-    told(&ms, "codex-swap", "11");
+    told(&ms, "codex-swap", "13");
     let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
     let asked = Instant::now();
     let (lines, refused) = back(&mut client, &message(&first, "two"));
-    assert!(refused.contains(r#""error":"Codex did not go back. Nothing was changed.""#) && asked.elapsed() < Duration::from_millis(10_500), "{refused} {:?}", asked.elapsed());
+    assert!(refused.contains(r#""error":"Codex did not go back. Nothing was changed.""#) && asked.elapsed() < Duration::from_millis(12_500), "{refused} {:?}", asked.elapsed());
     assert!(!lines.join("\n").contains(r#""gone""#), "{lines:?}");
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Thread forked from")));
     assert!(client.ends());
