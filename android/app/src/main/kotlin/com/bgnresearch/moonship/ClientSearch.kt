@@ -34,7 +34,7 @@ internal class ClientSearch(text: String) {
         val id = facts.id.toString()
         if (ids.any { it != id }) return null
         val status = when {
-            !online -> "offline disconnected çevrimdışı bağlantı kesildi"
+            !online -> "not connected bağlı değil offline disconnected çevrimdışı bağlantı kesildi"
             facts.exitStatus != null -> "exited stopped sonlandı durdu"
             facts.openAsyncQuestions > 0 || facts.status == "blocked" -> {
                 val reason = when (facts.kind) {

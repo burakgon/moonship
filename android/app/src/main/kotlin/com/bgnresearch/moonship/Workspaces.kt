@@ -260,7 +260,7 @@ private fun ComputerLine(page: ListPage, list: Listed) {
     val host = list.host
     var open by remember { mutableStateOf(false) }
     val name = visibleText(host.profile.name)
-    val state = t(if (!list.away) R.string.online else if (host.connecting) R.string.home_connecting else R.string.offline)
+    val state = t(if (!list.away) R.string.online else if (host.connecting) R.string.home_connecting else R.string.not_connected)
     Column(Modifier.padding(top = 8.dp)) {
         Box {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

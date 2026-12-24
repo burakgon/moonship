@@ -73,7 +73,7 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
     val make = first?.let { host -> { fleet.newTask(host) } }
     Column(Modifier.fillMaxSize().testTag("tasks-page")) {
         val gone = lone?.takeIf { it.id in away }
-        PageHead(t(R.string.tasks_title), subtitle = gone?.let { t(if (it.connecting) R.string.home_connecting else R.string.offline) },
+        PageHead(t(R.string.tasks_title), subtitle = gone?.let { t(if (it.connecting) R.string.home_connecting else R.string.not_connected) },
             back = if (LocalAsTab.current) null else ({ fleet.back() })) {
             HeadControl(G.Plus, t(R.string.task_new), tag = "tasks-new", enabled = make != null) { make?.invoke() }
         }

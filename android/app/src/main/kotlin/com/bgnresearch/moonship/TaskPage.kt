@@ -113,7 +113,7 @@ internal fun TaskScreen(fleet: Fleet, page: TaskPage) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().testTag("task-page")) {
         PageHead(if (task != null) visibleText(task.text("name", 200)) else t(R.string.tab_tasks),
-            subtitle = if (away) t(if (host.connecting) R.string.home_connecting else R.string.offline) else null, back = { fleet.back() }) {
+            subtitle = if (away) t(if (host.connecting) R.string.home_connecting else R.string.not_connected) else null, back = { fleet.back() }) {
             if (task != null) TaskMenu(fleet, page, task, ways.asks, away) { deleting = true }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {

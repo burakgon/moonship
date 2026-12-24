@@ -13,13 +13,12 @@
     <string name="verifying">Doğrulanıyor…</string>
     <string name="connected">Bağlı</string>
     <string name="disconnect">Bağlantıyı Kes</string>
-    <string name="disconnected">Bağlı değil</string>
+    <string name="not_connected">Bağlı değil</string>
     <string name="retry">Tekrar Dene</string>
     <string name="reconnecting">Yeniden bağlanıyor…</string>
     <string name="wait_network">Ağ bekleniyor</string>
     <string name="review_keeper">Yeni terminalleri incele</string>
     <string name="ended">Program sonlandı</string>
-    <string name="offline">Çevrimdışı</string>
     <string name="search">Ara</string>
     <string name="clear">Temizle</string>
     <string name="refresh">Yenile</string>

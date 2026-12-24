@@ -113,9 +113,9 @@ class NoticesTest {
     }
 
     @Test fun theSameWordsAgainAreTheSameNewsFromNowOn() {
-        notices.say(Notice("Studio is offline", failed = true))
+        notices.say(Notice("Studio is not connected", failed = true))
         pass(4_000)
-        notices.say(Notice("Studio is offline", failed = true))
+        notices.say(Notice("Studio is not connected", failed = true))
         assertEquals(6_000L, notices.left())
         pass(6_000)
         assertNull(notices.shown)

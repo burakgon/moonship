@@ -44,7 +44,7 @@ internal fun ListHead(fleet: Fleet, lone: Computer?, gone: Boolean, connect: (Co
     val filters = fleet.filters()
     val state = when {
         lone == null -> null
-        gone -> t(if (lone.connecting) R.string.home_connecting else R.string.offline)
+        gone -> t(if (lone.connecting) R.string.home_connecting else R.string.not_connected)
         lone.profile.isBridge -> null
         else -> lone.profile.mode.label
     }
@@ -68,7 +68,7 @@ private fun MenuRows.headRows(fleet: Fleet, lone: Computer?, connect: (Computer)
     if (fleet.saved.size > 1) group {
         item(t(R.string.list_all_computers), tag = "list-computer-all", chosen = lone == null) { fleet.listOnly = null }
         for (host in fleet.saved) item(visibleText(host.profile.name), tag = "list-computer-${host.id}", chosen = host === lone,
-            note = if (host.interactive) null else t(if (host.connecting) R.string.home_connecting else R.string.offline)) { fleet.listOnly = host.id }
+            note = if (host.interactive) null else t(if (host.connecting) R.string.home_connecting else R.string.not_connected)) { fleet.listOnly = host.id }
     }
     if (lone != null) computerRows(fleet, lone, connect)
     group { item(t(R.string.add_computer_menu), G.Plus, "list-add-computer") { fleet.open(Panel.Add) } }

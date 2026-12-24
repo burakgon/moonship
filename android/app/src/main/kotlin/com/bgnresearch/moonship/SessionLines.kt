@@ -127,7 +127,7 @@ internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = M
         listOf(t(R.string.keeper_warning)))
 }
 
-/** The computer did not answer, or no longer: that it is offline says it all. */
+/** The computer did not answer, or no longer: that it is not connected says it all. */
 private val UNREACHED = setOf(Failure.Offline, Failure.Ended, Failure.Timeout, Failure.Channel)
 
 /** That it is [so], and has been for a moment: most of what is in the way passes before anyone could read of it. [already] where it is

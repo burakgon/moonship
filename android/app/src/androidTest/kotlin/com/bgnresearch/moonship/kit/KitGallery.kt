@@ -251,7 +251,7 @@ internal object KitGallery {
         }
         Part("NetLine") {
             Edged {
-                NetLine(Net.Offline, say("Studio is offline", "Studio çevrimdışı"), action = say("Connect", "Bağlan"))
+                NetLine(Net.Offline, say("Studio is not connected", "Studio bağlı değil"), action = say("Connect", "Bağlan"))
                 NetLine(Net.Dialing, say("Connecting to Studio", "Studio ile bağlantı kuruluyor"))
                 NetLine(Net.NeedsYou, say("Sign-in needed", "Giriş gerekli"), action = say("Sign In", "Giriş Yap"))
                 NetLine(Net.Failed, say("Input was not sent", "Girdi gönderilmedi"), action = say("Keep Typing", "Yazmayı Sürdür"))

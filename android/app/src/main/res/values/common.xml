@@ -13,13 +13,12 @@
     <string name="verifying">Verifying…</string>
     <string name="connected">Connected</string>
     <string name="disconnect">Disconnect</string>
-    <string name="disconnected">Disconnected</string>
+    <string name="not_connected">Not connected</string>
     <string name="retry">Try Again</string>
     <string name="reconnecting">Reconnecting…</string>
     <string name="wait_network">Waiting for a network</string>
     <string name="review_keeper">Review new terminals</string>
     <string name="ended">Program ended</string>
-    <string name="offline">Offline</string>
     <string name="search">Search</string>
     <string name="clear">Clear</string>
     <string name="refresh">Refresh</string>

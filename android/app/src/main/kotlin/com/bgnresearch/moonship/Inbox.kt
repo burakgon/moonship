@@ -111,7 +111,7 @@ internal fun InboxPage(fleet: Fleet) {
 @Composable
 private fun Head(hosts: List<Computer>, shown: List<Computer>, chosen: Computer?, gone: Computer?, choose: (String?) -> Unit) {
     val name = chosen?.takeIf { hosts.size > 1 }?.let { visibleText(it.profile.name) }
-    val state = gone?.let { t(if (it.connecting) R.string.home_connecting else R.string.offline) }
+    val state = gone?.let { t(if (it.connecting) R.string.home_connecting else R.string.not_connected) }
     PageHead(t(R.string.tab_inbox), subtitle = if (name != null && state != null) t(R.string.home_filtered, name, state) else name ?: state, tag = "inbox") {
         PageMenu("inbox-more") {
             group {
@@ -122,7 +122,7 @@ private fun Head(hosts: List<Computer>, shown: List<Computer>, chosen: Computer?
             if (hosts.size > 1) group {
                 item(t(R.string.list_all_computers), tag = "inbox-computer-all", chosen = chosen == null) { choose(null) }
                 for (host in hosts) item(visibleText(host.profile.name), tag = "inbox-computer-${host.id}", chosen = host === chosen,
-                    note = if (host.interactive) null else t(if (host.connecting) R.string.home_connecting else R.string.offline)) { choose(host.id) }
+                    note = if (host.interactive) null else t(if (host.connecting) R.string.home_connecting else R.string.not_connected)) { choose(host.id) }
             }
         }
     }

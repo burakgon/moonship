@@ -18,13 +18,13 @@ import kotlin.math.roundToLong
 
 @Composable
 internal fun Computer.status(): String = t(when (phase) {
-    Phase.Idle -> R.string.disconnected
+    Phase.Idle -> R.string.not_connected
     Phase.Connecting -> R.string.connecting
     Phase.Verifying -> R.string.verifying
     Phase.Online -> R.string.connected
     Phase.Recovering -> R.string.reconnecting
     Phase.Waiting -> R.string.wait_network
-    Phase.Stopped -> if (failure == Failure.Keeper) R.string.review_keeper else R.string.offline
+    Phase.Stopped -> if (failure == Failure.Keeper) R.string.review_keeper else R.string.not_connected
 })
 
 @Composable

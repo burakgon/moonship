@@ -6,7 +6,7 @@
     <string name="kit_failed">Failed</string>
     <string name="kit_reading">Reading</string>
     <string name="kit_try_again">Try Again</string>
-    <string name="kit_offline">%1$s is offline</string>
+    <string name="kit_offline">%1$s is not connected</string>
     <string name="kit_dialing">Connecting to %1$s</string>
     <string name="kit_tab_menu">Show the tab’s menu</string>
     <string name="kit_unfold">Open</string>

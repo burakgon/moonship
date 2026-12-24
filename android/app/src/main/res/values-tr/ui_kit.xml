@@ -6,7 +6,7 @@
     <string name="kit_failed">Başarısız</string>
     <string name="kit_reading">Okunuyor</string>
     <string name="kit_try_again">Tekrar Dene</string>
-    <string name="kit_offline">%1$s çevrimdışı</string>
+    <string name="kit_offline">%1$s bağlı değil</string>
     <string name="kit_dialing">%1$s ile bağlantı kuruluyor</string>
     <string name="kit_tab_menu">Sekmenin menüsünü göster</string>
     <string name="kit_unfold">Aç</string>

@@ -229,7 +229,7 @@ private fun NextRuns(form: TaskForm, told: TaskTold) {
     val next = t(R.string.task_label_next)
     when {
         dayless -> Line(t(R.string.task_lacks_day), ink.muted, tag)
-        preview == null -> Fact(next, t(if (form.host.interactive) R.string.task_reading else R.string.offline), tag)
+        preview == null -> Fact(next, t(if (form.host.interactive) R.string.task_reading else R.string.not_connected), tag)
         preview.wrong != null -> Line(saidSentences(preview.wrong), ink.danger, tag)
         times.isEmpty() -> Line(t(R.string.task_runs_no_more), ink.warning, tag)
         else -> WordsAndEnd(Type.body, tag.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = Measure.inset, vertical = 12.dp), gap = 16.dp, end = {
@@ -424,7 +424,7 @@ private fun TalkRow(form: TaskForm, free: Boolean) {
     val value = when {
         chosen.conversation.isNotEmpty() -> listOf(visibleText(chosen.title).ifEmpty { t(R.string.task_untitled) }, agent).filter { it.isNotEmpty() }.joinToString(" · ")
         some -> t(R.string.task_choose_conversation)
-        !host.interactive -> t(R.string.offline)
+        !host.interactive -> t(R.string.not_connected)
         host.conversations.rows == null -> t(R.string.task_reading)
         else -> t(R.string.task_no_conversations)
     }
@@ -501,7 +501,7 @@ internal fun TalkCard(form: TaskForm) {
     val talks = talksOf(host)
     val now = minutes()
     if (talks.isEmpty()) return FirstNote(t(when {
-        !host.interactive -> R.string.offline
+        !host.interactive -> R.string.not_connected
         host.conversations.rows == null -> R.string.task_reading
         else -> R.string.task_no_conversations
     }), ink.muted, "task-talks-none")

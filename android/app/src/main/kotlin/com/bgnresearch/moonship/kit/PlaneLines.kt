@@ -132,7 +132,7 @@ internal enum class Net {
     Terminal,
 }
 
-/** The connection's state and its one way on, on a plane over the field or the keys: "Studio is offline" with Connect, "Connecting
+/** The connection's state and its one way on, on a plane over the field or the keys: "Studio is not connected" with Connect, "Connecting
  * to Studio", "Sign-in needed" with Sign In, "Input was not sent" with Keep Typing. The way on is words at the line's end; it goes
  * under what is said where both have no room. TalkBack hears a new state, but of the tries at reaching the computer only the first
  * and the one that was asked for here; it says [spoken] where the words are too short to be understood without the page. */

@@ -30,8 +30,12 @@ class ClientSearchTest {
         assertFalse(found("working", request.copy(exitStatus = 0)))
     }
 
-    @Test fun aTerminalOfAComputerThatIsAwayIsOfflineAndNothingElse() {
-        assertTrue(ClientSearch("cevrimdisi").score(request, "Lab", layout, false) != null)
+    /** By the words that its row says, and by those that a person may know from before. */
+    @Test fun aTerminalOfAComputerThatIsAwayIsNotConnectedAndNothingElse() {
+        for (words in listOf("not connected", "bağlı değil", "offline", "cevrimdisi")) {
+            assertTrue(words, ClientSearch(words).score(request, "Lab", layout, false) != null)
+            assertNull(words, ClientSearch(words).score(request, "Lab", layout, true))
+        }
         assertNull(ClientSearch("waiting").score(request, "Lab", layout, false))
     }
 

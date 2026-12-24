@@ -924,7 +924,7 @@ internal class KitTest {
     }
 
     @Test fun aLinesActionGoesUnderItsWordsWhereBothHaveNoRoom() {
-        var words by mutableStateOf("Studio is offline")
+        var words by mutableStateOf("Studio is not connected")
         draw(width = 320.dp) { NetLine(Net.Offline, words, tag = "net", action = "Connect") { said += "connect" } }
         assertEquals(48 * density, bounds("net").height, 1f)
         assertTrue(bounds("net-action").right >= bounds("net").right - 8 * density)
@@ -938,16 +938,16 @@ internal class KitTest {
 
     @Test fun aNewStateOfTheNetIsToldAndOfTheTriesOnlyTheFirstAndTheOneAskedFor() {
         var state by mutableStateOf(Net.Dialing)
-        draw { NetLine(state, if (state == Net.Offline) "Studio is offline" else "Connecting to Studio", tag = "net", action = if (state == Net.Offline) "Connect" else null) {} }
+        draw { NetLine(state, if (state == Net.Offline) "Studio is not connected" else "Connecting to Studio", tag = "net", action = if (state == Net.Offline) "Connect" else null) {} }
         fun turn(to: Net) = told {
             state = to
             settle()
         }
-        assertEquals(listOf("Studio is offline"), turn(Net.Offline))
+        assertEquals(listOf("Studio is not connected"), turn(Net.Offline))
         // The phone tries again by itself, as often as it likes.
         assertEquals(emptyList<String>(), turn(Net.Dialing) + turn(Net.Offline) + turn(Net.Dialing) + turn(Net.Offline))
         ui.onNodeWithTag("net-action").performClick()
-        assertEquals(listOf("Connecting to Studio", "Studio is offline"), turn(Net.Dialing) + turn(Net.Offline))
+        assertEquals(listOf("Connecting to Studio", "Studio is not connected"), turn(Net.Dialing) + turn(Net.Offline))
     }
 
     /** Android would have it read again, whole, each time its place is laid out anew. */
