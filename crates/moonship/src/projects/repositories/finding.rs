@@ -7,7 +7,7 @@
 use super::super::checkout::{self, describe, linked, same_repository, submodule_of, worktrees};
 use super::super::tools::{expand, git_said};
 use super::super::{Route, UNKNOWN, asked, catalog, exchange, leaving, making, saved_folder, saved_place, settings, setup_root, valid_id};
-use super::{FOUND, KeptRow, Of, TAKEN_OUT, named, now, path_ok};
+use super::{KeptRow, Of, named, now, path_ok};
 use crate::json::quoted;
 use crate::review::workspaces::home;
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,18 +198,16 @@ pub(in crate::projects) fn once() {
     tell(&mut core, &["rows-seen"], &seen);
     // The repositories they have beside their own. What is not where it was
     // found goes, but not while the project's own folder is away, as on a
-    // drive that is.
+    // drive that is, or has nothing in it, as the place a drive will be at.
     let kept = now();
-    let mut folders: BTreeSet<String> = kept.folders().map(str::to_owned).collect();
-    for project in &kept.projects {
-        folders.insert(project.root.clone());
-        folders.extend(project.listed.iter().map(|listed| listed.folder.clone()));
-    }
-    let folders: Vec<String> = folders.into_iter().collect();
+    let folders: Vec<String> = kept.folders().map(str::to_owned).collect::<BTreeSet<_>>().into_iter().collect();
     let there: BTreeMap<String, bool> = each(&folders, |folder| Path::new(folder).exists()).into_iter().collect();
     let is = |folder: &str, so: bool| there.get(folder) == Some(&so);
-    for project in kept.projects.iter().filter(|project| is(&project.root, true)) {
-        let gone = project.listed.iter().filter(|listed| listed.has(FOUND | TAKEN_OUT) && is(&listed.folder, false));
+    let roots: Vec<String> = kept.projects.iter().map(|project| project.root.clone()).collect();
+    let filled = each(&roots, |root| std::fs::read_dir(root).is_ok_and(|mut names| names.next().is_some()));
+    let filled: BTreeSet<String> = filled.into_iter().filter_map(|(root, is)| is.then_some(root)).collect();
+    for project in kept.projects.iter().filter(|project| filled.contains(&project.root)) {
+        let gone = project.listed.iter().filter(|listed| listed.goes() && is(&listed.folder, false));
         tell(&mut core, &["repositories-gone", &project.root], &gone.map(|listed| vec![listed.folder.clone()]).collect::<Vec<_>>());
     }
     // And what is new in a folder without Git.

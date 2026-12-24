@@ -1524,3 +1524,45 @@ fn a_look_at_another_branchs_pull_request_leaves_the_workspaces_own_watched() {
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(pulls.contains(r#""number":12"#) && pulls.contains(r#""state":"merged""#), "{pulls}");
 }
+
+/// The drive of one that a person took out is away as Moonship starts.
+#[test]
+fn one_taken_out_whose_drive_is_away_at_a_start_comes_back_as_the_one_it_was() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    add(&host, &web);
+    let id = field(&of(&host, &web, &["add", server.to_str().unwrap()]), "added").to_owned();
+    of(&host, &web, &["remove", &id]);
+    let away = host.0.join("away");
+    std::fs::rename(&server, &away).unwrap();
+    host.ok(&["shutdown"]);
+    host.ok(&["projects", "list"]);
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    std::fs::rename(&away, &server).unwrap();
+    assert_eq!(field(&of(&host, &web, &["add", server.to_str().unwrap()]), "added"), id);
+}
+
+/// `acme` is the place a drive is at, as `~/dev` of one in the network: it is
+/// an empty folder while that is away, as when the computer has just started.
+/// A person had taken web out, and wants no new work in api.
+#[test]
+fn what_a_person_said_of_those_in_a_folder_that_is_empty_at_a_start_holds() {
+    let host = Host::new();
+    let all = ["api", "docs", "web"].map(|name| repository(&host, &format!("acme/{name}"), "main"));
+    let acme = host.0.join("acme");
+    let id = add(&host, &acme);
+    of(&host, &acme, &["remove", all[2].to_str().unwrap()]);
+    let docs = of(&host, &acme, &[]).split(r#"{"id":""#).nth(2).unwrap()[..32].to_owned();
+    host.ok(&["projects", "create", &id, "Only docs", "--repositories", &docs]);
+    let before = of(&host, &acme, &[]);
+    assert_eq!((names(&before), before.matches(r#""ticked":false"#).count()), ((vec!["api", "docs"], vec![all[2].to_str().unwrap()]), 1), "{before}");
+    let away = host.0.join("away");
+    std::fs::rename(&acme, &away).unwrap();
+    std::fs::create_dir(&acme).unwrap();
+    host.ok(&["shutdown"]);
+    host.ok(&["projects", "list"]);
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    std::fs::remove_dir(&acme).unwrap();
+    std::fs::rename(&away, &acme).unwrap();
+    assert_eq!(of(&host, &acme, &[]), before);
+}

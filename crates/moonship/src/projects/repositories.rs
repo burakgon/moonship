@@ -77,6 +77,11 @@ impl Listed {
     fn has(&self, flag: u32) -> bool {
         self.flags & flag != 0
     }
+
+    /// Whether it goes with its folder: it was found, and nobody took it out.
+    fn goes(&self) -> bool {
+        self.has(FOUND) && !self.has(TAKEN_OUT)
+    }
 }
 
 /// A piece of work by the id of its row, in a folder of its own that
@@ -446,10 +451,11 @@ impl Kept {
 
     /// The repositories of the project at `root` in these folders are not
     /// there any more: one that was found goes, and one a person added
-    /// stays, to be told as gone.
+    /// stays, to be told as gone. So does one that a person took out, as its
+    /// folder may only be away, on a drive.
     fn gone(&mut self, root: &str, folders: &[&str]) {
         for project in self.projects.iter_mut().filter(|project| project.root == root) {
-            project.listed.retain(|listed| !listed.has(FOUND | TAKEN_OUT) || !folders.contains(&listed.folder.as_str()));
+            project.listed.retain(|listed| !listed.goes() || !folders.contains(&listed.folder.as_str()));
         }
         self.projects.retain(|project| !project.listed.is_empty());
     }
@@ -1217,7 +1223,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn what_was_found_goes_once_it_is_not_there_and_what_a_person_added_stays() {
+    fn what_was_found_goes_once_it_is_not_there_and_what_a_person_added_or_took_out_stays() {
         let mut kept = full();
         let folders = |kept: &Kept| kept.projects.iter().flat_map(|project| &project.listed).map(|listed| listed.folder.clone()).collect::<Vec<_>>();
         let before = folders(&kept);
@@ -1226,7 +1232,7 @@ pub(super) mod tests {
         assert_eq!(folders(&kept), before);
         kept.gone("/dev/web", &all);
         kept.gone("/dev/acme", &all);
-        let added: Vec<String> = full().projects.iter().flat_map(|project| &project.listed).filter(|listed| !listed.has(FOUND | TAKEN_OUT)).map(|listed| listed.folder.clone()).collect();
+        let added: Vec<String> = full().projects.iter().flat_map(|project| &project.listed).filter(|listed| !listed.has(FOUND) || listed.has(TAKEN_OUT)).map(|listed| listed.folder.clone()).collect();
         assert_eq!(folders(&kept), added);
         assert!(added.len() < before.len() && kept.projects.iter().all(|project| !project.listed.is_empty()));
     }
