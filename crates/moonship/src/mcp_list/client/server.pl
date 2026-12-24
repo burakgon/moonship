@@ -18,6 +18,9 @@ if ($how eq 'dies') {
 }
 if ($how eq 'floods') { say_('{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"' . 'x' x 4000 . '"}}') while 1 }
 if ($how eq 'one line') { print 'x' x 65536 while 1 }
+# It reads nothing of what it is told.
+if ($how eq 'asks') { say_('{"jsonrpc":"2.0","id":1,"method":"ping"}') while 1 }
+if ($how eq 'asks at length') { say_('{"jsonrpc":"2.0","id":"' . 'x' x 200000 . '","method":"ping"}'); sleep 1 while 1 }
 if ($how eq 'hangs') {
     $SIG{TERM} = $SIG{HUP} = 'IGNORE';
     if (!fork) { note("pid $$"); sleep 1 while 1 }

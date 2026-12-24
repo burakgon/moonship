@@ -196,8 +196,8 @@ impl Way for Address<'_> {
         Err(No::Status(status))
     }
 
-    fn tell(&mut self, method: &str) {
-        let _ = self.post(method, &J::obj().with("jsonrpc", "2.0").with("method", method), Instant::now() + Duration::from_secs(5));
+    fn tell(&mut self, method: &str, until: Instant) {
+        let _ = self.post(method, &J::obj().with("jsonrpc", "2.0").with("method", method), until.min(Instant::now() + Duration::from_secs(5)));
     }
 
     fn speaks(&mut self, version: &str) {

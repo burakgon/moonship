@@ -178,8 +178,8 @@ enum No {
 trait Way {
     /// Asks `method` and waits for its result, until `until`.
     fn ask(&mut self, method: &str, params: J, until: Instant) -> Result<J, No>;
-    /// Tells it `method`, which is not answered.
-    fn tell(&mut self, method: &str);
+    /// Tells it `method`, which is not answered, until `until`.
+    fn tell(&mut self, method: &str, until: Instant);
     /// The version of the protocol spoken from now on.
     fn speaks(&mut self, version: &str);
     /// Begins it anew, where that makes a difference: whether it did.
@@ -235,7 +235,7 @@ fn talk(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Found, N
     }
     let hello = hello?;
     way.speaks(hello.str("protocolVersion").unwrap_or(OLD));
-    way.tell("notifications/initialized");
+    way.tell("notifications/initialized", until);
     let version = hello.get("serverInfo").and_then(|server| server.str("version"));
     found(way, &hello, version, until, |params| params)
 }

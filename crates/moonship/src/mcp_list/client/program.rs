@@ -7,7 +7,8 @@
 use super::{MOST_READ, No, Over, SILENT, TOO_MUCH, WITH_AN_ERROR, Way, Within, answers, error_of};
 use crate::chat::js::J;
 use crate::sys;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,7 +29,10 @@ pub struct Program<'a> {
 
 struct Running {
     child: Child,
+    /// Never waited at longer than there is time: it may read nothing.
     input: Option<ChildStdin>,
+    /// What it has not taken yet of what it is told.
+    left: Vec<u8>,
     heard: Receiver<Heard>,
     /// What it wrote for people, the last of it.
     said: Arc<Mutex<Vec<u8>>>,
@@ -48,21 +52,19 @@ impl<'a> Program<'a> {
     pub fn new(starts: &'a dyn Fn() -> Command, within: Within) -> Result<Program<'a>, Over> {
         Ok(Program { starts, within, running: Running::begin(starts())?, asked: 0 })
     }
-
-    fn send(&mut self, message: J) {
-        // One that is gone is found out as its answer is waited for.
-        if let Some(input) = &mut self.running.input {
-            let _ = input.write_all((message.with("jsonrpc", "2.0").text() + "\n").as_bytes()).and_then(|()| input.flush());
-        }
-    }
 }
 
 impl Way for Program<'_> {
     fn ask(&mut self, method: &str, params: J, until: Instant) -> Result<J, No> {
         self.asked += 1;
-        self.send(J::obj().with("id", self.asked).with("method", method).with("params", params));
+        self.running.say(J::obj().with("id", self.asked).with("method", method).with("params", params), until)?;
         loop {
-            let message = match self.running.heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            // It may say one thing after another and never the answer.
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(No::Late);
+            }
+            let message = match self.running.heard.recv_timeout(left) {
                 Ok(Heard::Message(message)) => message,
                 Ok(Heard::TooMuch) => return Err(No::Over(Over::failed(TOO_MUCH))),
                 Err(RecvTimeoutError::Timeout) => return Err(No::Late),
@@ -73,7 +75,8 @@ impl Way for Program<'_> {
                 // there, and that it can do nothing for it.
                 if let Some(id) = message.get("id") {
                     let answer = J::obj().with("id", id.clone());
-                    self.send(if message.str("method") == Some("ping") { answer.with("result", J::obj()) } else { answer.with("error", J::obj().with("code", -32601.0).with("message", "Method not found")) });
+                    let answer = if message.str("method") == Some("ping") { answer.with("result", J::obj()) } else { answer.with("error", J::obj().with("code", -32601.0).with("message", "Method not found")) };
+                    self.running.say(answer, until)?;
                 }
             } else if answers(&message, self.asked) {
                 return match error_of(&message) {
@@ -84,8 +87,8 @@ impl Way for Program<'_> {
         }
     }
 
-    fn tell(&mut self, method: &str) {
-        self.send(J::obj().with("method", method));
+    fn tell(&mut self, method: &str, until: Instant) {
+        let _ = self.running.say(J::obj().with("method", method), until);
     }
 
     fn speaks(&mut self, _: &str) {}
@@ -121,7 +124,8 @@ pub fn headers(tells: Command, within: Within) -> Result<Vec<(String, String)>, 
 impl Running {
     fn begin(mut command: Command) -> Result<Running, Over> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = crate::cli::detached(&mut command).map_err(|error| Over::with("It could not be started.", &error.to_string()))?;
+        let could_not = |error: std::io::Error| Over::with("It could not be started.", &error.to_string());
+        let mut child = crate::cli::detached(&mut command).map_err(could_not)?;
         let (tell, heard) = sync_channel(64);
         if let Some(output) = child.stdout.take() {
             std::thread::spawn(move || {
@@ -159,7 +163,33 @@ impl Running {
                 }
             });
         }
-        Ok(Running { input: child.stdin.take(), child, heard, said, began: Instant::now(), lived: None })
+        let running = Running { input: child.stdin.take(), left: Vec::new(), child, heard, said, began: Instant::now(), lived: None };
+        if let Some(input) = &running.input {
+            sys::set_nonblocking(input.as_raw_fd()).map_err(could_not)?;
+        }
+        Ok(running)
+    }
+
+    /// Tells it `message`, until `until`: a server that does not read has no
+    /// longer.
+    fn say(&mut self, message: J, until: Instant) -> Result<(), No> {
+        self.left.extend_from_slice((message.with("jsonrpc", "2.0").text() + "\n").as_bytes());
+        while let Some(input) = self.input.as_mut().filter(|_| !self.left.is_empty()) {
+            match input.write(&self.left) {
+                Ok(taken @ 1..) => drop(self.left.drain(..taken)),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    let more = until.saturating_duration_since(Instant::now());
+                    if more.is_zero() {
+                        return Err(No::Late);
+                    }
+                    let _ = sys::poll(&mut [sys::PollFd { fd: input.as_raw_fd(), events: sys::POLLOUT, revents: 0 }], more);
+                }
+                // One that is gone is found out as its answer is waited for.
+                Ok(0) | Err(_) => break,
+            }
+        }
+        Ok(())
     }
 
     /// What it means, once it has ended, that it gave no result.
@@ -202,13 +232,14 @@ impl Running {
     /// Whether its output ends within `time`, and so all that wrote there.
     fn silent(&self, time: Duration) -> bool {
         let until = Instant::now() + time;
-        loop {
+        while Instant::now() < until {
             match self.heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(Heard::Message(_)) => {}
                 Ok(Heard::TooMuch) | Err(RecvTimeoutError::Disconnected) => return true,
                 Err(RecvTimeoutError::Timeout) => return false,
             }
         }
+        false
     }
 }
 

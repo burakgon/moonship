@@ -288,6 +288,19 @@ fn a_silent_server_leaves_no_process() {
     assert_eq!(at.said(), ["POST server/discover", "POST initialize"]);
 }
 
+/// It asks one thing after another and reads none of the answers, or needs
+/// one that no pipe holds.
+#[test]
+fn a_server_that_reads_nothing_is_given_up_in_time() {
+    for how in ["asks", "asks at length"] {
+        let (tell, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || drop(tell.send(program(how, Within { all: Duration::from_secs(2), ..SHORT }))));
+        let (tried, _, pids) = heard.recv_timeout(Duration::from_secs(30)).expect(how);
+        assert_eq!((tried.answered, tried.why.as_str()), (Answered::Failed, SILENT), "{how}");
+        assert!(!pids.is_empty() && !pids.into_iter().any(lives), "{how}");
+    }
+}
+
 #[test]
 fn a_program_that_fails_says_why_and_no_key() {
     let (tried, _, _) = program("dies", SHORT);
