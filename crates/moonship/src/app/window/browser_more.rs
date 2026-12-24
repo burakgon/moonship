@@ -7,6 +7,7 @@
 use super::*;
 use super::confirm::Matter;
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use crate::app::browser_elements::{self, Destination, ElementsCard};
 use crate::app::browser_page::{self, BrowserPage, Facts, Step};
@@ -47,12 +48,20 @@ struct Delivery {
     since: Instant,
 }
 
+thread_local! {
+    /// What the browser was told of the profiles last, by whichever window:
+    /// one that hears of a Terminal later than another tells it nothing old.
+    static TOLD: RefCell<String> = RefCell::default();
+}
+
 #[derive(Default)]
 pub(super) struct BrowserMore {
     profiles: Option<Profiles>,
+    /// How often they had been kept as it took them from another window.
+    kept: usize,
     /// What the browser says it can do, asked once.
     features: Option<String>,
-    /// What it was told of the profiles last.
+    /// What this window had it told of the profiles last.
     sent: String,
     page: Option<BrowserPage>,
     jobs: Option<mpsc::Receiver<Job>>,
@@ -110,6 +119,9 @@ impl Viewer {
     }
 
     fn browser_profiles(&mut self) -> &mut Profiles {
+        if let Some(kept) = Profiles::kept_since(&mut self.browser_more.kept) {
+            self.browser_more.profiles = Some(kept);
+        }
         self.browser_more.profiles.get_or_insert_with(|| {
             // A test keeps its own, as it keeps its own restore file.
             if self.control && std::env::var_os("MOONSHIP_RESTORE").is_none() {
@@ -127,7 +139,9 @@ impl Viewer {
     }
 
     /// Tells the browser the profiles and each Terminal's project's, when
-    /// that changed: before a page opens, and as the projects change.
+    /// that changed: before a page opens, and as the projects change. There
+    /// is one browser for all windows: one without this computer's list
+    /// leaves that to those that have it.
     pub(super) fn sync_browser_profiles(&mut self, view: View) {
         if !self.browser_can(view, "profiles") {
             return;
@@ -135,7 +149,9 @@ impl Viewer {
         let here = self.here();
         let mut terminals = Vec::new();
         let _ = self.browser_profiles();
-        if let (false, Some(bar)) = (self.connection.remote(), &self.bar) {
+        let bar = self.local_bar().map(|(_, bar)| bar);
+        let listed = bar.is_some();
+        if let Some(bar) = bar {
             let profiles = self.browser_more.profiles.as_ref();
             for id in bar.ids() {
                 if let Some(ws) = bar.workspace_of(id)
@@ -154,12 +170,19 @@ impl Viewer {
             bar.browsers.profiles = names;
             view.request_frame();
         }
-        if words == self.browser_more.sent {
+        if !listed || words == self.browser_more.sent {
             return;
         }
-        let Ok(left) = self.browser(view, &format!("profiles {words}")) else { return };
+        if TOLD.with_borrow(|told| *told != words) {
+            let Ok(left) = self.browser(view, &format!("profiles {words}")) else { return };
+            TOLD.set(words.clone());
+            self.forget_removed(&left);
+        }
         self.browser_more.sent = words;
-        // Folders removed from disk are no longer to remove.
+    }
+
+    /// Folders removed from disk are no longer to remove.
+    fn forget_removed(&mut self, left: &str) {
         let left: Vec<&str> = left.lines().collect();
         let profiles = self.browser_profiles();
         let before = profiles.gone.len();

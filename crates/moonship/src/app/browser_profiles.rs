@@ -5,6 +5,7 @@
 //! opens in the profile its workspace's project names, else in the one new
 //! pages open in. Kept by this App in a file beside its restore file: the
 //! browser is this computer's, whichever computer a project is on.
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 pub const DEFAULT: &str = "default";
@@ -34,7 +35,13 @@ pub struct Profile {
     pub folder: String,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+thread_local! {
+    /// They as a window kept them last, and how often one did: there is one
+    /// list of them, and each window has it.
+    static KEPT: RefCell<(usize, Option<Profiles>)> = const { RefCell::new((0, None)) };
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profiles {
     /// The person's own, in the order they were made.
     pub list: Vec<Profile>,
@@ -109,8 +116,14 @@ impl Profiles {
         text
     }
 
+    /// What a window kept since this was asked last.
+    pub fn kept_since(times: &mut usize) -> Option<Profiles> {
+        KEPT.with_borrow(|(now, kept)| if std::mem::replace(times, *now) == *now { None } else { kept.clone() })
+    }
+
     /// Keeps them; what could not be written is said where it was asked.
     pub fn save(&self) -> Result<(), String> {
+        KEPT.with_borrow_mut(|(times, kept)| (*times, *kept) = (*times + 1, Some(self.clone())));
         let Some(path) = &self.path else { return Ok(()) };
         crate::restore::write(path, self.text().as_bytes()).map_err(|error| format!("The profiles could not be kept: {error}."))
     }
@@ -335,6 +348,21 @@ mod tests {
         profiles.remove(&work);
         assert_eq!((profiles.new_pages.as_str(), profiles.projects.len()), (DEFAULT, 0));
         assert!(profiles.words(&[(7, DEFAULT.into())]).contains("\"7\":\"default\""));
+    }
+
+    /// Each window has the profiles as another left them last, and takes
+    /// them up once.
+    #[test]
+    fn what_one_window_keeps_of_the_profiles_the_others_have() {
+        let (mut one, mut two) = (0, 0);
+        assert!(Profiles::kept_since(&mut one).is_none());
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        profiles.save().unwrap();
+        for times in [&mut one, &mut two] {
+            assert!(Profiles::kept_since(times).is_some_and(|kept| kept.known(&work)));
+            assert!(Profiles::kept_since(times).is_none());
+        }
     }
 
     #[test]
