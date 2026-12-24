@@ -98,9 +98,9 @@ moonship projects pr REPOSITORY
   has others right in it.
 - **Each has its own pull request.** Its text ends with “Goes with
   acme/server#8.” where another repository of the workspace has one open from a
-  branch of the same name. Take the line out if you don’t want it. What the
-  computer [tells of a pull request](#follow-a-pull-request) begins with the
-  repository’s name: “server: Checks failed”.
+  branch of the same name. Take the line out if you don’t want it. A
+  notification [of a pull request](#follow-a-pull-request) names the repository
+  under its title: “Merged”, and then “server: Merged into main.”
 - **The work is done once every one is.** Until then `next` is `view` and not
   `delete`, and `why` says which is still open.
 

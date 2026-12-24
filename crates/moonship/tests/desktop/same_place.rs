@@ -161,6 +161,52 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification(
     in_its_tab(&mut app);
 }
 
+/// What the watcher saw of the pull request of one repository of several,
+/// and that no agent was told of it: the bell's list and the system's
+/// notification name the repository before the words, under the title that
+/// every repository has.
+#[test]
+fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_notification() {
+    let host = Client::new();
+    install_in(&host, "gh", GH);
+    at_github(&host);
+    // The stand-in comes first, also on a computer that has a gh.
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let web = host.0.join("web");
+    std::fs::create_dir(&web).unwrap();
+    for args in [["init", "--quiet"].as_slice(), &["commit", "--quiet", "--allow-empty", "-m", "Start"]] {
+        assert!(Command::new("/usr/bin/git").current_dir(&web).env("HOME", &host.0).args(args).status().unwrap().success());
+    }
+    let opened = host.command(&["open", "--", "cat"]).current_dir(&web).env("PATH", &path).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
+    host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", host.0.join("Orbit").to_str().unwrap()]);
+    let mut app = App::notified(&host, &["app", "--control"]);
+    app.ask("resize 1600 900");
+    until(|| app.row("local.web").is_some());
+    app.ask("notify-auth granted");
+    app.ask("focus out");
+    // Its checks passed as it was looked at first, and failed the next time.
+    let page = host.0.join("page");
+    let failed = std::fs::read_to_string(&page).unwrap();
+    for now in [failed.replace("FAILURE", "SUCCESS"), failed] {
+        std::fs::write(&page, now).unwrap();
+        let looked = host.command(&["projects", "pull-watch", "--once"]).env("PATH", &path).output().unwrap();
+        assert!(looked.status.success(), "{looked:?}");
+    }
+    until(|| app.ask("notifications").contains("not told"));
+    let posted = app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n");
+    let said: Vec<Vec<&str>> = posted.lines().map(|line| line.split('\t').skip(3).collect()).collect();
+    let untold = "Orbit: The agent was not told";
+    assert!(matches!(said[..], [ref failed, ref told] if failed[..] == ["Checks failed", "Orbit: CI / test failed."] && told[0] == "Checks failed, and the agent was not told" && told[1].starts_with(untold)), "{posted}");
+    app.ask("focus in");
+    app.click("button bell");
+    see(&mut app, "\nbell-row 1 ");
+    let scene = app.scene();
+    let row = |at: usize| scene.lines().find(|line| line.starts_with(&format!("bell-row {at} "))).unwrap();
+    assert!(row(1).contains(" | Checks failed | ") && row(1).ends_with(" · Orbit: CI / test failed."), "{scene}");
+    assert!(row(0).contains(" | Checks failed, and the agent was not told | ") && row(0).contains(&format!(" · {untold}")), "{scene}");
+}
+
 /// What is open, a file alone in front or beside the chat or a diff, gives
 /// way to the page from everywhere and is found in its tab again.
 #[test]

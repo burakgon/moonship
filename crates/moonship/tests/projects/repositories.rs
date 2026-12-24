@@ -1102,60 +1102,105 @@ fn an_agent_reads_any_repository_of_its_project_by_name() {
 }
 
 /// GitHub CLI that answers for the pull request of `team/server`: a check
-/// failed. How often it was asked for the page is written down.
+/// failed, and it is open or as the file `stands` says. How often it was
+/// asked for the page is written down.
 const FAILING: &str = r#"#!/bin/sh
 [ "$1 $2" = "auth status" ] && exit 0
+stands=$(cat "$HOME/stands" 2> /dev/null || echo OPEN)
 case "$*" in
-    *graphql*) cat > /dev/null; echo page >> "$HOME/calls"; printf '%s' '{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/server","pullRequest":{"id":"PR_1","number":8,"title":"Session","url":"https://github.com/team/server/pull/8","state":"OPEN","isDraft":false,"headRefName":"topic","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"0123456789abcdef0123456789abcdef01234567","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}]}}}}]}}}}}' ;;
+    *graphql*) cat > /dev/null; echo page >> "$HOME/calls"; sed "s/\"OPEN\"/\"$stands\"/" << 'PAGE' ;;
+{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/server","pullRequest":{"id":"PR_1","number":8,"title":"Session","url":"https://github.com/team/server/pull/8","state":"OPEN","isDraft":false,"headRefName":"topic","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"0123456789abcdef0123456789abcdef01234567","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}]}}}}]}}}}}
+PAGE
     *jobs/4711/logs*) echo 'error: the test failed' ;;
     *) echo '{}' ;;
 esac
 "#;
 
-/// The pull request of a second repository rings once, by its name and with
-/// its workspace's row, and is noted by its own id, also where that
-/// repository is a project itself.
-#[test]
-fn a_pull_request_of_a_second_repository_rings_by_its_name_and_once() {
-    let host = Host::new();
-    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+/// A project of two repositories, web and server, the second on a branch
+/// whose pull request [`FAILING`] tells of: its folder, that of the second,
+/// and the ids of its row and of the second. A test looks by itself: the
+/// Core's clock does not.
+fn with_a_pull_request_in_the_second(host: &Host) -> (PathBuf, PathBuf, String, String) {
+    let (web, server) = (repository(host, "web", "main"), repository(host, "server", "main"));
     git(&server, &["remote", "add", "origin", "git@github.com:team/server.git"]);
     git(&server, &["switch", "--quiet", "-c", "topic"]);
     host.install("bin/gh", FAILING);
-    // The test looks by itself: the Core's clock does not.
     let added = host.command(&["projects", "add", web.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "off").output().unwrap();
     assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     let row = id_of(std::str::from_utf8(&added.stdout).unwrap(), &web);
-    let id = field(&of(&host, &web, &["add", server.to_str().unwrap()]), "added").to_owned();
-    let before = "0123456789abcdef0123456789abcdef01234567";
-    let passing = |id: &str| {
-        seen(&host, id, "team/server", "topic", 8, "open", before);
-        let note = host.0.join(format!("state/restore.projects.{id}.pull"));
-        write(&note, std::fs::read_to_string(&note).unwrap().replace("running", "passing").as_bytes());
-    };
-    passing(&id);
-    let look = || assert!(host.run(&["projects", "pull-watch", "--once"]).status.success());
-    look();
+    let id = field(&of(host, &web, &["add", server.to_str().unwrap()]), "added").to_owned();
+    (web, server, row, id)
+}
+
+/// Notes for the repository of this id that the checks of server's pull
+/// request passed as it was looked at last.
+fn passed_before(host: &Host, id: &str) {
+    seen(host, id, "team/server", "topic", 8, "open", "0123456789abcdef0123456789abcdef01234567");
+    let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+    write(&note, std::fs::read_to_string(&note).unwrap().replace("running", "passing").as_bytes());
+}
+
+/// Looks once, as the Core's clock has it done.
+#[track_caller]
+fn look(host: &Host) {
+    assert!(host.run(&["projects", "pull-watch", "--once"]).status.success());
+}
+
+/// The titles and the words in the bell's list, the newest first.
+fn rung(bell: &str) -> Vec<(&str, &str)> {
+    bell.split(r#"{"number":"#).skip(1).map(|one| (field(one, "title"), field(one, "body"))).collect()
+}
+
+/// The pull request of a second repository rings once, with its name before
+/// the words and with its workspace's row, and is noted by its own id, also
+/// where that repository is a project itself.
+#[test]
+fn a_pull_request_of_a_second_repository_rings_by_its_name_and_once() {
+    let host = Host::new();
+    let (web, server, row, id) = with_a_pull_request_in_the_second(&host);
+    passed_before(&host, &id);
+    look(&host);
     let bell = host.ok(&["notifications", "--json"]);
-    assert_eq!((bell.matches("server: Checks failed").count(), bell.contains(&row)), (1, true), "{bell}");
+    assert_eq!((rung(&bell), field(&bell, "workspace")), (vec![("Checks failed", "server: test failed.")], row.as_str()), "{bell}");
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(pulls.contains(&format!(r#""workspace":"{id}","number":8"#)) && pulls.contains(r#""checks":"failing""#), "{pulls}");
     let light = light(&host, &row);
     assert!(light["server"].contains(r#""pull":{"number":8,"state":"open","checks":"failing","url":"https://github.com/team/server/pull/8"}"#), "{light:?}");
     // It is a project too: GitHub is asked once for both, one of them rings.
     let own = add(&host, &server);
-    passing(&id);
-    passing(&own);
+    passed_before(&host, &id);
+    passed_before(&host, &own);
     let calls = || std::fs::read_to_string(host.0.join("calls")).unwrap_or_default().matches("page").count();
     let asked = calls();
-    look();
+    look(&host);
     assert_eq!(calls(), asked + 1);
-    // The newer takes the place of the one before: it is the second there was.
+    // The newer takes the place of the one before: it is the second there
+    // was, of a project with one repository, which goes without its name.
     let bell = host.ok(&["notifications", "--json"]);
-    assert_eq!((bell.matches("Checks failed").count(), integer(&bell, "number"), field(&bell, "workspace")), (1, 2, own.as_str()), "{bell}");
+    assert_eq!((rung(&bell), integer(&bell, "number"), field(&bell, "workspace")), (vec![("Checks failed", "test failed.")], 2, own.as_str()), "{bell}");
     // A repository that left the project takes the note along.
     of(&host, &web, &["remove", &id]);
-    look();
+    look(&host);
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(!pulls.contains(&id) && pulls.contains(&own), "{pulls}");
+}
+
+/// So it is said of the second one as well that it was merged, and that the
+/// agent was not told: by the titles every repository has.
+#[test]
+fn a_merge_of_a_second_repository_and_what_its_agent_was_not_told_name_it_too() {
+    let host = Host::new();
+    let (_, _, row, id) = with_a_pull_request_in_the_second(&host);
+    // A Terminal with no agent in it.
+    host.ok(&["projects", "open", &row]);
+    passed_before(&host, &id);
+    look(&host);
+    let bell = host.ok(&["notifications", "--json"]);
+    let [(untold, why), failed] = rung(&bell)[..] else { panic!("{bell}") };
+    assert_eq!((untold, failed), ("Checks failed, and the agent was not told", ("Checks failed", "server: test failed.")), "{bell}");
+    assert!(why.starts_with("server: The agent was not told"), "{bell}");
+    std::fs::write(host.0.join("stands"), "MERGED").unwrap();
+    look(&host);
+    let bell = host.ok(&["notifications", "--json"]);
+    assert_eq!(rung(&bell)[0], ("Merged", "server: Merged into main."), "{bell}");
 }

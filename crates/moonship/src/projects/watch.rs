@@ -14,6 +14,7 @@
 use super::pulls::{Note, ask_checks, ask_conflicts, ask_review, host_of, live};
 use super::host::{Host, Page};
 use crate::chat::js::J;
+use crate::notifications::{Kind, New};
 use crate::wire::{Reply, Request};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -88,7 +89,9 @@ struct Open {
 }
 
 impl Open {
-    /// `words` of this repository, as a window lists them.
+    /// `words` of this repository, as a notification has them under its
+    /// title. That one is the same for every repository: a phone tells by
+    /// the whole of it what came.
     fn told(&self, words: &str) -> String {
         self.name.as_ref().map_or_else(|| words.to_owned(), |name| format!("{name}: {words}"))
     }
@@ -272,7 +275,7 @@ fn look() {
             true
         });
         if first && let Told::No(reason) = &told {
-            post_untold(open, &note, reason);
+            let _ = crate::cli::ask_running(&crate::notifications::request(&untold(open, &note, reason)));
         }
     }
 }
@@ -287,31 +290,35 @@ const UNKNOWN: &str = "The agent may not have heard: its chat did not answer in 
 /// where the person leaves `done-when-merged` on, which the Core checks.
 /// This process is the Core's own child, no program in a Terminal.
 fn post(open: &Open, note: &Note) {
-    use crate::notifications::{Kind, New};
-    let title = match note.what.as_str() {
-        "failing" => "Checks failed",
-        "review" => "A review came",
-        "conflict" => "It conflicts with its base",
-        "merged" => "Merged",
-        _ => return,
-    };
-    // A conflict is one thing however often it comes: the newest stands.
-    let key = match note.what.as_str() {
-        "conflict" => format!("pr-conflict:{}#{}", note.repo, note.number),
-        what => format!("pr-{what}:{}#{}:{}", note.repo, note.number, note.event),
-    };
-    let new = New::new(Kind::Checks, open.told(title))
-        .body(note.news.clone())
-        .workspace(open.row.clone())
-        .terminal(open.terminals.first().copied().unwrap_or(0))
-        .link(note.url.clone())
-        .key(key);
+    let Some(new) = changed(open, note) else { return };
     let _ = crate::cli::ask_running(&crate::notifications::request(&new));
     // Work in several repositories is done once it is in all of them.
     if note.what == "merged" && !others_left(open) {
         use crate::rows::{Row, Why, done};
         let _ = crate::cli::ask_running(&done(&Row::Workspace(open.row.clone()), Why::Merged));
     }
+}
+
+/// The notification of what changed, for the changes that ring.
+fn changed(open: &Open, note: &Note) -> Option<New> {
+    let title = match note.what.as_str() {
+        "failing" => "Checks failed",
+        "review" => "A review came",
+        "conflict" => "It conflicts with its base",
+        "merged" => "Merged",
+        _ => return None,
+    };
+    // A conflict is one thing however often it comes: the newest stands.
+    let key = match note.what.as_str() {
+        "conflict" => format!("pr-conflict:{}#{}", note.repo, note.number),
+        what => format!("pr-{what}:{}#{}:{}", note.repo, note.number, note.event),
+    };
+    Some(notice(open, note, title, &note.news).key(key))
+}
+
+/// A notification of the pull request of `note`, which a press opens.
+fn notice(open: &Open, note: &Note, title: &str, body: &str) -> New {
+    New::new(Kind::Checks, title).body(open.told(body)).workspace(open.row.clone()).terminal(open.terminals.first().copied().unwrap_or(0)).link(note.url.clone())
 }
 
 /// Whether another repository of the same workspace has something left.
@@ -323,16 +330,9 @@ fn others_left(open: &Open) -> bool {
 
 /// One notification that the agent was not told what the eye saw, and
 /// why.
-fn post_untold(open: &Open, note: &Note, reason: &str) {
-    use crate::notifications::{Kind, New};
+fn untold(open: &Open, note: &Note, reason: &str) -> New {
     let what = if note.checks == "failing" { "Checks failed" } else { "Comments came" };
-    let new = New::new(Kind::Checks, open.told(&format!("{what}, and the agent was not told")))
-        .body(reason.to_owned())
-        .workspace(open.row.clone())
-        .terminal(open.terminals.first().copied().unwrap_or(0))
-        .link(note.url.clone())
-        .key(format!("pr-untold:{}#{}:{}", note.repo, note.number, note.head));
-    let _ = crate::cli::ask_running(&crate::notifications::request(&new));
+    notice(open, note, &format!("{what}, and the agent was not told"), reason).key(format!("pr-untold:{}#{}:{}", note.repo, note.number, note.head))
 }
 
 /// How many tells of comments alone come in a row at most.
@@ -534,7 +534,7 @@ fn told(line: &str) -> Option<Told> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::host::{Comment, Thread};
+    use crate::projects::host::{Check, Comment, Thread};
 
     fn page(said: &[(&str, &str)]) -> Page {
         Page {
@@ -556,6 +556,48 @@ mod tests {
             }],
             ..Page::default()
         }
+    }
+
+    /// A phone tells by the whole title what came, so that it is the same for
+    /// every repository, and the name of one of several stands before the
+    /// words. With one repository it is not named.
+    #[test]
+    fn news_of_one_repository_of_several_has_its_name_before_the_words_and_the_title_of_every_other() {
+        let before = Note::after(None, "team/Orbit", "topic", &page(&[]), false);
+        let after = |change: fn(&mut Page)| {
+            let mut page = Page { base: "main".into(), ..page(&[]) };
+            change(&mut page);
+            Note::after(Some(&before), "team/Orbit", "topic", &page, true)
+        };
+        let failing = after(|page| page.checks = vec![Check { name: "test".into(), state: "failing", ..Check::default() }]);
+        let review = after(|page| page.threads[0].comments = vec![Comment { id: "C1".into(), author: "sam".into(), body: "Rename it.".into(), ..Comment::default() }]);
+        let of = |name: Option<&str>| Open { id: "repository".into(), row: "workspace".into(), name: name.map(str::to_owned), folder: "/dev/server".into(), terminals: vec![7, 9] };
+        let (one, server) = (of(None), of(Some("server")));
+        let news = |open: &Open| -> Vec<New> {
+            let conflict = after(|page| page.mergeable = "no");
+            let merged = after(|page| page.state = "merged");
+            let mut all: Vec<New> = [&failing, &review, &conflict, &merged].into_iter().filter_map(|note| changed(open, note)).collect();
+            all.extend([&failing, &review].map(|note| untold(open, note, "The agent was not told. It has no chat.")));
+            all
+        };
+        let words = |all: &[New]| all.iter().map(|new| (new.title.clone(), new.body.clone())).collect::<Vec<_>>();
+        let as_ever = [
+            ("Checks failed", "test failed."),
+            ("A review came", "sam: Rename it."),
+            ("It conflicts with its base", "It conflicts with main and cannot be merged."),
+            ("Merged", "Merged into main."),
+            ("Checks failed, and the agent was not told", "The agent was not told. It has no chat."),
+            ("Comments came, and the agent was not told", "The agent was not told. It has no chat."),
+        ];
+        assert_eq!(words(&news(&one)), as_ever.map(|(title, body)| (title.to_owned(), body.to_owned())));
+        assert_eq!(words(&news(&server)), as_ever.map(|(title, body)| (title.to_owned(), format!("server: {body}"))));
+        // Where a press goes, and what takes whose place, is the same.
+        for (one, server) in news(&one).into_iter().zip(news(&server)) {
+            assert_eq!((one.workspace.as_str(), one.terminal, one.link.as_str()), ("workspace", 7, "https://github.com/team/Orbit/pull/12"));
+            assert_eq!(server, New { body: server.body.clone(), ..one });
+        }
+        // Nothing else that is noted of it rings.
+        assert_eq!(changed(&server, &before), None);
     }
 
     /// News of its pull request waits for an agent at work, and reaches one
