@@ -188,6 +188,32 @@ fn what_is_saved_at_that_very_moment_stays() {
     assert!(text(&file).ends_with(&format!("{}# Theirs\n", memory(&ms, 3))), "{}", text(&file));
 }
 
+/// A file that came with a repository ends neither a start of Codex there nor
+/// Moonship, which reads those of the projects that Codex trusts as it starts.
+#[test]
+fn no_file_of_a_project_ends_a_start() {
+    let (ms, file) = codex();
+    list(&ms, &[MEMORY]);
+    ms.ok(&["mcp", "on", "memory", "codex", "--allow"]);
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    put(file.clone(), &format!("{}\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n", text(&file), folder.display()));
+    let before = text(&file);
+    let keys: String = (0..60_000).map(|at| format!("k{at}=1\n")).collect();
+    for theirs in [format!("{}a = 1\n", "a.".repeat(200_000)), format!("a = {}\n", "[".repeat(200_000)), keys] {
+        put(folder.join(".codex/config.toml"), &theirs);
+        let began = Instant::now();
+        assert_eq!(start(&ms, &["codex", "Fix it"]).words, ["Fix it"]);
+        ms.ok(&["skill", "refresh"]);
+        assert!(ms.ok(&["mcp", "list"]).contains("memory"));
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        assert_eq!(text(&file), before);
+    }
+    // One of the person's own that is too large says so, and stays.
+    put(file.clone(), &format!("{before}{}", "# mine\n".repeat(700_000)));
+    let why = fails(&ms, &["mcp", "off", "memory", "codex"]);
+    assert!(why.contains("Its list could not be changed: it is too large to be read."), "{why}");
+}
+
 /// Where others save it each time Moonship tries, theirs stays. What to do is
 /// said, and that does it.
 #[test]

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 /// all its settings are in that.
 const LIMIT: Duration = Duration::from_secs(10);
 const MOST: usize = 16 << 20;
+const TOO_LARGE: &str = "it is too large to be read";
 /// Since when Codex has the headers of an address told by a command.
 const TELLS_HEADERS: &str = "0.148.0";
 
@@ -324,12 +325,16 @@ impl Place {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && !hooks::is_link(&file) => return Ok(None),
             Err(_) => return Err("Moonship may not read it".into()),
         };
-        let (read, key, way) = if self.agent == Agent::Codex { (read::toml(&text), "mcp_servers", "it does not read as TOML") } else { (read::json(&text), "mcpServers", "it does not read as JSON") };
+        let read = match self.agent {
+            Agent::Codex => read::toml_or_why(&text).map_err(|why| if why == read::Unread::Large { TOO_LARGE } else { "it does not read as TOML" }),
+            _ if text.len() > read::LARGE => Err(TOO_LARGE),
+            _ => read::json(&text).ok_or("it does not read as JSON"),
+        };
         let entries = match read {
-            Some(read) => read.get(key).map(J::members).unwrap_or_default().to_vec(),
+            Ok(read) => read.get(if self.agent == Agent::Codex { "mcp_servers" } else { "mcpServers" }).map(J::members).unwrap_or_default().to_vec(),
             // Antigravity begins with a file that has nothing in it.
-            None if text.trim().is_empty() => Vec::new(),
-            None => return Err(way.into()),
+            Err(_) if text.trim().is_empty() => Vec::new(),
+            Err(way) => return Err(way.into()),
         };
         let mode = std::fs::metadata(&file).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
         Ok(Some(Standing { state: digest_of(&format!("{mode:o} {text}")), text, mode, entries }))

@@ -11,8 +11,8 @@ use crate::profiles::Profiles;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// How much of an agent's file is read: Claude Code keeps much else in its.
-const MOST: u64 = 64 << 20;
+/// How much of Claude Code's own file is read: it keeps much else there.
+const MOST: usize = 64 << 20;
 
 /// A server of an agent's own.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,7 +243,8 @@ pub fn antigravity_file(variables: Variables) -> Option<PathBuf> {
 }
 
 fn file(path: &Path, shape: Shape) -> Option<J> {
-    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= MOST) {
+    let most = if shape == Shape::WithProjects { MOST } else { read::LARGE };
+    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= most as u64) {
         return None;
     }
     let text = std::fs::read_to_string(path).ok()?;

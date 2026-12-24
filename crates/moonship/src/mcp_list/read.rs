@@ -4,10 +4,24 @@
 //! a file goes through the agent itself, or touches no byte but its own.
 
 use crate::chat::js::J;
+use std::collections::HashMap;
 use std::ops::Range;
 
-/// How deep the values of a file may lie in each other.
+/// How deep the tables, names and values of TOML may lie in each other: what
+/// goes over them goes as deep, in a file that came with a project as well.
 const DEPTH: usize = 32;
+/// How much of a file is read, in bytes and, of TOML, in names and values: one
+/// that came with a project keeps no start of an agent waiting.
+pub const LARGE: usize = 4 << 20;
+const MANY: usize = 100_000;
+
+/// Why a file was not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// It is no TOML.
+    Not,
+    Large,
+}
 
 /// JSON with `//` and `/* */`, a comma after the last, and the mark some
 /// editors begin a file with.
@@ -54,6 +68,11 @@ pub fn json(text: &str) -> Option<J> {
 /// TOML, whole or not at all. Dates, and numbers that are none in JSON, are
 /// their text.
 pub fn toml(text: &str) -> Option<J> {
+    toml_or_why(text).ok()
+}
+
+/// The same, or why it is not read.
+pub fn toml_or_why(text: &str) -> Result<J, Unread> {
     walked(text, |_, _, _| ())
 }
 
@@ -65,7 +84,8 @@ pub fn toml_beside(text: &str, names: &[&str]) -> Option<Vec<String>> {
         if matches!(path, [servers, name, ..] if servers == "mcp_servers" && names.contains(&name.as_str())) {
             theirs.push((at, comments.join("\n")));
         }
-    })?;
+    })
+    .ok()?;
     let mut rest = text.to_owned();
     for (at, comments) in theirs.into_iter().rev() {
         rest.replace_range(at, &comments);
@@ -76,82 +96,120 @@ pub fn toml_beside(text: &str, names: &[&str]) -> Option<Vec<String>> {
 /// Whether TOML has all of `mcp_servers` in one pair of braces.
 pub fn toml_in_braces(text: &str) -> bool {
     let mut braces = false;
-    walked(text, |path, at, _| braces |= path == ["mcp_servers"] && !text[at].starts_with('['));
+    let _ = walked(text, |path, at, _| braces |= path == ["mcp_servers"] && !text[at].starts_with('['));
     braces
 }
 
 /// Reads TOML, and tells of each header and each key with its value the whole
 /// name, where it stands, and the comments within it.
-fn walked(text: &str, mut each: impl FnMut(&[String], Range<usize>, &[&str])) -> Option<J> {
-    let mut reader = Toml { rest: text.trim_start_matches('\u{feff}'), comments: Vec::new() };
-    let mut root = J::obj();
-    let mut table: Vec<String> = Vec::new();
-    loop {
-        reader.blank();
-        if reader.rest.is_empty() {
-            return Some(root);
-        }
-        let start = text.len() - reader.rest.len();
-        reader.comments.clear();
-        if reader.eat("[") {
-            let one_of_many = reader.eat("[");
-            table = reader.key()?;
-            reader.eat(if one_of_many { "]]" } else { "]" }).then_some(())?;
-            let place = down(&mut root, &table)?;
-            if one_of_many {
-                if *place == J::obj() {
-                    *place = J::Arr(Vec::new());
-                }
-                let J::Arr(all) = place else { return None };
-                all.push(J::obj());
+fn walked(text: &str, each: impl FnMut(&[String], Range<usize>, &[&str])) -> Result<J, Unread> {
+    if text.len() > LARGE {
+        return Err(Unread::Large);
+    }
+    let mut reader = Toml { rest: text.trim_start_matches('\u{feff}'), comments: Vec::new(), left: MANY };
+    reader.all(text, each).ok_or(if reader.left == 0 { Unread::Large } else { Unread::Not })
+}
+
+/// Where the names of each table stand, by the places that lead to it: a file
+/// of thousands is read in the time its length takes.
+#[derive(Default)]
+struct Names(HashMap<Vec<usize>, HashMap<String, usize>>);
+
+impl Names {
+    /// Those of the table at `way`, which has `members`.
+    fn of(&mut self, way: &[usize], members: &[(String, J)]) -> &mut HashMap<String, usize> {
+        self.0.entry(way.to_vec()).or_insert_with(|| members.iter().enumerate().map(|(at, (name, _))| (name.clone(), at)).collect())
+    }
+
+    /// The value that `path` leads to from `at`, made on the way where it is
+    /// not there: in a list of tables the last of them. `way` leads to `at`,
+    /// and then to that value.
+    fn down<'a>(&mut self, mut at: &'a mut J, way: &mut Vec<usize>, path: &[String]) -> Option<&'a mut J> {
+        for name in path {
+            let J::Obj(members) = newest(at, way)? else { return None };
+            let names = self.of(way, members);
+            let place = *names.entry(name.clone()).or_insert(members.len());
+            if place == members.len() {
+                members.push((name.clone(), J::obj()));
             }
-            each(&table, start..text.len() - reader.rest.len(), &reader.comments);
-        } else {
-            let key = reader.key()?;
-            reader.eat("=").then_some(())?;
-            let value = reader.value(0)?;
-            put(down(&mut root, &table)?, &key, value)?;
-            each(&[table.as_slice(), &key].concat(), start..text.len() - reader.rest.len(), &reader.comments);
+            way.push(place);
+            at = &mut members[place].1;
         }
-        reader.line_ends()?;
+        Some(at)
+    }
+
+    /// Puts `value` under `key` into the table at `way`, unless it has one of
+    /// that name.
+    fn put(&mut self, table: &mut J, way: &mut Vec<usize>, key: &[String], value: J) -> Option<()> {
+        let table = newest(table, way)?;
+        let (last, path) = key.split_last()?;
+        let J::Obj(members) = self.down(table, way, path)? else { return None };
+        if self.of(way, members).insert(last.clone(), members.len()).is_some() {
+            return None;
+        }
+        members.push((last.clone(), value));
+        Some(())
     }
 }
 
-/// The value that `path` leads to from `at`, made on the way where it is not
-/// there: in a list of tables the last of them.
-fn down<'a>(mut at: &'a mut J, path: &[String]) -> Option<&'a mut J> {
-    for name in path {
-        if let J::Arr(all) = at {
-            at = all.last_mut()?;
-        }
-        let J::Obj(members) = at else { return None };
-        let place = members.iter().position(|(known, _)| known == name).unwrap_or_else(|| {
-            members.push((name.clone(), J::obj()));
-            members.len() - 1
-        });
-        at = &mut members[place].1;
-    }
-    Some(at)
-}
-
-fn put(table: &mut J, key: &[String], value: J) -> Option<()> {
-    let table = if let J::Arr(all) = table { all.last_mut()? } else { table };
-    let (last, path) = key.split_last()?;
-    let J::Obj(members) = down(table, path)? else { return None };
-    if members.iter().any(|(known, _)| known == last) {
-        return None;
-    }
-    members.push((last.clone(), value));
-    Some(())
+/// `at` itself, or of a list of tables the last.
+fn newest<'a>(at: &'a mut J, way: &mut Vec<usize>) -> Option<&'a mut J> {
+    let J::Arr(all) = at else { return Some(at) };
+    way.push(all.len());
+    all.last_mut()
 }
 
 struct Toml<'a> {
     rest: &'a str,
     /// Those it went over since this was emptied.
     comments: Vec<&'a str>,
+    /// How many more names and values it reads.
+    left: usize,
 }
 
 impl Toml<'_> {
+    fn all(&mut self, text: &str, mut each: impl FnMut(&[String], Range<usize>, &[&str])) -> Option<J> {
+        let (mut root, mut names) = (J::obj(), Names::default());
+        let mut table: Vec<String> = Vec::new();
+        loop {
+            self.blank();
+            if self.rest.is_empty() {
+                return Some(root);
+            }
+            let start = text.len() - self.rest.len();
+            self.comments.clear();
+            let mut way = Vec::new();
+            if self.eat("[") {
+                let one_of_many = self.eat("[");
+                table = self.key()?;
+                self.eat(if one_of_many { "]]" } else { "]" }).then_some(())?;
+                let place = names.down(&mut root, &mut way, &table)?;
+                if one_of_many {
+                    if *place == J::obj() {
+                        *place = J::Arr(Vec::new());
+                    }
+                    let J::Arr(all) = place else { return None };
+                    all.push(J::obj());
+                }
+                each(&table, start..text.len() - self.rest.len(), &self.comments);
+            } else {
+                let key = self.key()?;
+                self.eat("=").then_some(())?;
+                let value = self.value(table.len() + key.len())?;
+                let place = names.down(&mut root, &mut way, &table)?;
+                names.put(place, &mut way, &key, value)?;
+                each(&[table.as_slice(), &key].concat(), start..text.len() - self.rest.len(), &self.comments);
+            }
+            self.line_ends()?;
+        }
+    }
+
+    /// One more name or value; none where that is one too many.
+    fn counts(&mut self) -> Option<()> {
+        self.left = self.left.saturating_sub(1);
+        (self.left > 0).then_some(())
+    }
+
     fn eat(&mut self, word: &str) -> bool {
         let there = self.rest.strip_prefix(word);
         self.rest = there.unwrap_or(self.rest);
@@ -184,6 +242,10 @@ impl Toml<'_> {
     fn key(&mut self) -> Option<Vec<String>> {
         let mut names = Vec::new();
         loop {
+            self.counts()?;
+            if names.len() == DEPTH {
+                return None;
+            }
             self.spaces();
             names.push(if self.rest.starts_with(['"', '\'']) {
                 self.string()?
@@ -201,6 +263,7 @@ impl Toml<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Option<J> {
+        self.counts()?;
         if depth > DEPTH {
             return None;
         }
@@ -223,7 +286,7 @@ impl Toml<'_> {
             }
         }
         if self.eat("{") {
-            let mut table = J::obj();
+            let (mut table, mut names) = (J::obj(), Names::default());
             loop {
                 self.blank();
                 if self.eat("}") {
@@ -231,8 +294,8 @@ impl Toml<'_> {
                 }
                 let key = self.key()?;
                 self.eat("=").then_some(())?;
-                let value = self.value(depth + 1)?;
-                put(&mut table, &key, value)?;
+                let value = self.value(depth + key.len())?;
+                names.put(&mut table, &mut Vec::new(), &key, value)?;
                 self.blank();
                 if !self.eat(",") {
                     return self.eat("}").then_some(table);
@@ -345,10 +408,50 @@ mod tests {
         }
         // What is none is none, and never half of it.
         for text in ["a = ", "a = \"x", "[a", "a = 1\na = 2", "a = [1, 2", "a = \"x\" b = 1", "= 1", "a = { b = 1", "a = \"\\q\"", "a.b = 1\na = 2"] {
-            assert_eq!(toml(text), None, "{text}");
+            assert_eq!(toml_or_why(text), Err(Unread::Not), "{text}");
         }
         assert_eq!(toml("a = \"\"\"x\"\"\"\"\"").unwrap().text(), r#"{"a":"x\"\""}"#);
-        assert!(toml(&format!("a = {}", "[".repeat(5000))).is_none());
+        }
+    }
+
+    /// A file that comes with a project may be anything: it ends no program
+    /// that reads it, and keeps it for no time worth a word.
+    #[test]
+    fn a_file_of_any_depth_and_length_is_read_or_refused_at_once() {
+        for (text, reads) in [
+            (format!("a = {}{}", "[".repeat(DEPTH), "]".repeat(DEPTH)), true),
+            (format!("{}a = 1", "a.".repeat(DEPTH - 1)), true),
+            (format!("a = {}{}", "[".repeat(DEPTH + 1), "]".repeat(DEPTH + 1)), false),
+            (format!("{}a = 1", "a.".repeat(DEPTH)), false),
+            (format!("[{0}a]\n{0}a = {1}1{2}", "a.".repeat(12), "[".repeat(12), "]".repeat(12)), false),
+            (format!("a = {}", "[".repeat(200_000)), false),
+            (format!("a = {}", "{a=".repeat(200_000)), false),
+            (format!("{}a = 1", "a.".repeat(200_000)), false),
+            (format!("[{}a]", "a.".repeat(200_000)), false),
+        ] {
+            assert_eq!(toml_or_why(&text).map(|_| ()), if reads { Ok(()) } else { Err(Unread::Not) }, "{}", &text[..40]);
+        }
+        let took = |text: &str| {
+            let began = std::time::Instant::now();
+            let read = toml_or_why(text).map(|read| read.members().len());
+            (read, began.elapsed())
+        };
+        let projects = |many: usize| (0..many).map(|at| format!("[projects.\"/work/of/mine/{at}\"]\ntrust_level = \"trusted\"\n")).collect::<String>();
+        let (read, took_long) = took(&projects(20_000));
+        assert_eq!(read, Ok(1));
+        assert!(took_long < std::time::Duration::from_secs(3), "{took_long:?}");
+        for text in [projects(40_000), format!("a = [{}]", "1,".repeat(200_000)), " ".repeat(LARGE + 1)] {
+            let (read, took_long) = took(&text);
+            assert_eq!(read, Err(Unread::Large));
+            assert!(took_long < std::time::Duration::from_secs(3), "{took_long:?}");
+        }
+        // Each name of a table is there once, also of one with thousands.
+        let keys: String = (0..10_000).map(|at| format!("k{at} = 1\n")).collect();
+        assert_eq!(toml(&keys).unwrap().members().len(), 10_000);
+        assert_eq!(toml_or_why(&format!("{keys}k77 = 2")), Err(Unread::Not));
+        for text in ["a = { b = 1 }\n[a]\nb = 2", "a = { b = 1, b = 2 }", "[[a]]\nb = 1\nb = 2", "[[a]]\nb = 1\n[[a]]\nb = 1\nc.d = 1\nc.d = 2"] {
+            assert_eq!(toml_or_why(text), Err(Unread::Not), "{text}");
+        }
     }
 
     #[test]
