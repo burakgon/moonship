@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 
 /** What is written in chats, kept for as long as a test goes on: what the phone has of it while the app is not there. */
 internal class KeptWords : ChatStore {
@@ -70,8 +71,13 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
 internal class ChatCase(val scope: CoroutineScope, val program: ChatProgram, private val files: File) {
     fun phone(store: KeptWords = KeptWords(), follows: Boolean = false) = ChatPhone(scope, files, store, follows).also { program.connect(it.line) }
     /** Everything under way has come through, and no pause is still running. */
-    suspend fun settled() = delay(ChatPhone.PAUSE * 3)
-    suspend fun soon() = delay(ChatPhone.PAUSE / 6)
+    suspend fun settled() = after(ChatPhone.PAUSE * 3)
+    suspend fun soon() = after(ChatPhone.PAUSE / 6)
+    /** On a busy computer the time can be over before what was asked has had its turn: so all that waits for one has it first. */
+    private suspend fun after(time: Long) {
+        delay(time)
+        repeat(20) { yield() }
+    }
 }
 
 /** Plays a chat whose program [can] do these. Nothing that was begun in it goes on afterwards. */
