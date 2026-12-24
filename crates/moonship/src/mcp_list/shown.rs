@@ -41,20 +41,41 @@ pub fn after_options(words: &[String]) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// The keys in a word of a command: what is called like one, by the option
-/// before it or in one word with its name, or begins as one, and those of an
+/// before it or by a name within the word, or begins as one, and those of an
 /// address.
 pub fn keys_in<'a>(option: &str, word: &'a str) -> Vec<&'a str> {
-    let named = word.split_once(['=', ':']).filter(|(name, value)| !name.contains("//") && !value.starts_with("//"));
-    let (name, value) = named.unwrap_or((option, word));
-    let is_header = ["authorization", "proxy-authorization", "cookie"].contains(&name.to_ascii_lowercase().as_str());
-    match () {
-        () if is_header || looks_secret(&name.trim_start_matches('-').replace('-', "_")) => vec![value.trim()],
-        // A name within, as in `--env=API_KEY=…`.
-        () if named.is_some() => keys_in("", value),
-        () if value.contains("://") => keys_at(value),
-        () if hidden("", value) => vec![value.trim()],
-        () => Vec::new(),
+    let mut keys = Vec::new();
+    let (mut name, mut rest) = (option, word);
+    loop {
+        if let Some((inside, after)) = rest.trim_start().strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+            // In a block of settings a value ends with its quotes, and more
+            // may come after it.
+            keys.extend(keys_in(name, inside));
+            let Some(next) = after.split_once(':') else { return keys };
+            (name, rest) = next;
+        } else if names_a_key(name) {
+            keys.push(rest.trim());
+            return keys;
+        } else if let Some(within) = rest.split_once(['=', ':']).filter(|(name, value)| !name.contains("//") && !value.starts_with("//")) {
+            // A name within, as in `--env=API_KEY=…`.
+            (name, rest) = within;
+        } else {
+            if rest.contains("://") {
+                keys.extend(keys_at(rest));
+            } else if hidden("", rest) {
+                keys.push(rest.trim());
+            }
+            return keys;
+        }
     }
+}
+
+/// Whether what follows `name` is a key: an option, a variable or a header,
+/// in a block of settings as well (`{"Authorization"`).
+fn names_a_key(name: &str) -> bool {
+    let is_of_a_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let name = name.trim_end_matches(['"', ' ']).rsplit(|c| !is_of_a_name(c)).next().unwrap_or_default().trim_start_matches('-').to_ascii_lowercase();
+    ["authorization", "proxy-authorization", "cookie"].contains(&name.as_str()) || name.contains("bearer") || looks_secret(&name.replace('-', "_"))
 }
 
 /// The keys in an address: the password of who asks, or who asks where that
@@ -83,9 +104,18 @@ mod tests {
         for (words, dotted) in [(&["npx", "-y", "@upstash/context7-mcp", "--api-key", "made-up"][..], "npx -y @upstash/context7-mcp --api-key ••••••••"), (&["serve", "--token=made-up", "--port", "80"], "serve --token=•••••••• --port 80"), (&["docker", "run", "-e", "API_KEY=made-up", "--env=GH_PAT=made-up", "image"], "docker run -e API_KEY=•••••••• --env=GH_PAT=•••••••• image"), (&["npx", "mcp-remote", "https://a.example/mcp?key=made-up&x=1", "--header", "Authorization: Bearer made-up"], "npx mcp-remote https://a.example/mcp?key=••••••••&x=1 --header Authorization: ••••••••"), (&["serve", "sk-made-up"], "serve ••••••••"), (&["npx", "server-postgres", "postgresql://reader:made/up@db.example.com/orbit"], "npx server-postgres postgresql://reader:••••••••@db.example.com/orbit")] {
             assert_eq!(shown(words).as_deref(), Some(dotted));
         }
+        // One that has a `=` or a `:` itself, one within a block of settings
+        // with what comes after it, and one that only a bearer is.
+        for (option, word, dotted) in [("--api-key", "bWFkZTp1cA==", "••••••••"), ("--password", "made:up", "••••••••"), ("--headers", r#"{"Authorization": "Bearer made-up", "X-Region": "eu", "X-Api-Key":"made:up"}"#, r#"{"Authorization": "••••••••", "X-Region": "eu", "X-Api-Key":"••••••••"}"#), ("--config", r#"{"at":"https://me:made-up@a.example/mcp","all":true,"apiKey":1234}"#, r#"{"at":"https://me:••••••••@a.example/mcp","all":true,"apiKey":••••••••"#), ("--oauth2Bearer", "made-up", "••••••••")] {
+            assert_eq!(shown(&["serve", option, word]).as_deref(), Some(&*format!("serve {option} {dotted}")));
+        }
         // What only says where a key stands, and what is none.
-        for words in [&["npx", "-y", "@playwright/mcp@latest"][..], &["serve", "--api-key", "$SERVICE_KEY", "--token=${TOKEN}"], &["mcp-remote", "https://a.example/mcp", "--header", "Authorization:${HEADER}"], &["docker", "run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"], &["uvx", "--from", "git+ssh://git@github.com/made/up", "serve", "--url=http://localhost:3000/mcp"], &["serve", "--api-key"]] {
+        for words in [&["npx", "-y", "@playwright/mcp@latest"][..], &["serve", "--api-key", "$SERVICE_KEY", "--token=${TOKEN}"], &["mcp-remote", "https://a.example/mcp", "--header", "Authorization:${HEADER}"], &["docker", "run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"], &["uvx", "--from", "git+ssh://git@github.com/made/up", "serve", "--url=http://localhost:3000/mcp"], &["serve", "--api-key"], &["docker", "run", "-v", "/run/secrets/data:/data", "image"], &["serve", "--headers", r#"{"Authorization":"Bearer ${TOKEN}","X-Region":"eu"}"#]] {
             assert_eq!(shown(words), None, "{words:?}");
+        }
+        // However long a word is.
+        for long in ["=", "a:", "\"\":"].map(|part| part.repeat(100_000)) {
+            assert_eq!(shown(&["serve", &long]), None);
         }
         for (address, dotted) in [("https://a.example/mcp?api_key=made-up&x=1#top", Some("https://a.example/mcp?api_key=••••••••&x=1#top")), ("https://me:made-up@a.example/mcp", Some("https://me:••••••••@a.example/mcp")), ("https://0123456789abcdef0123@a.example/mcp", Some("https://••••••••@a.example/mcp")), ("https://me@a.example/mcp", None), ("https://a.example/v1/0123456789abcdef0123/mcp", Some("https://a.example/v1/••••••••/mcp")), ("https://a.example/@scope/mcp?read_only=true", None), ("http://localhost:3845/mcp", None)] {
             assert_eq!(address_with_dots(address).as_deref(), dotted, "{address}");

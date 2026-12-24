@@ -195,6 +195,8 @@ mod tests {
         assert_eq!(of(postgres, "no answer from postgresql://reader:made-up@db.example.com/orbit, not even to made-up"), "no answer from postgresql://reader:••••••••@db.example.com/orbit, not even to ••••••••");
         assert_eq!(of(command(&["mcp-remote", "https://a.example/mcp?api_key=abcd9876"], &[]), "Connecting to https://a.example/mcp?api_key=abcd9876"), "Connecting to https://a.example/mcp?api_key=••••••••");
         assert_eq!(of(command(&["docker", "run", "--env=API_KEY=abcd9876", "x"], &[]), "bad API_KEY=abcd9876"), "bad API_KEY=••••••••");
+        assert_eq!(of(command(&["serve", "--api-key", "bWFkZTp1cA=="], &[]), "no such key: bWFkZTp1cA=="), "no such key: ••••••••");
+        assert_eq!(of(command(&["serve", "--headers", r#"{"X-Region":"eu","Authorization":"made-up-9876"}"#], &[]), "eu refused made-up-9876"), "eu refused ••••••••");
         // The longer one whole, where one is the beginning of the other.
         assert_eq!(of(command(&["serve"], &[("A_KEY", "abcd1234"), ("B_KEY", "abcd1234efgh")]), "abcd1234efgh abcd1234"), "•••••••• ••••••••");
     }
