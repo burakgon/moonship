@@ -293,6 +293,13 @@ fn tokens(line: &str) -> Option<Vec<Token>> {
 /// Words that begin what is not taken apart.
 const SCRIPT: [&str; 16] = ["if", "for", "while", "until", "case", "select", "function", "then", "else", "elif", "do", "{", "}", "!", "[[", "coproc"];
 
+/// A line of more than this, with more commands, or with more signs that hold
+/// others within them, is not taken apart: no person and no agent writes one,
+/// and whoever reads it goes one step down for each of these signs.
+const LONGEST: usize = 16 * 1024;
+const COMMANDS: usize = 200;
+const DEEPEST: usize = 64;
+
 struct Reader {
     tokens: Vec<Token>,
     at: usize,
@@ -633,8 +640,15 @@ fn abroad(here: &str, words: &[String], folder: &str) -> bool {
 /// Words that have a test or a check end well whatever comes of it.
 const ENDS_WELL: [&str; 8] = ["--if-present", "--exit-zero", "--issues-exit-code=0", "--ignore-errors", "--fail-never", "-fn", "-Dmaven.test.failure.ignore", "-Dmaven.test.failure.ignore=true"];
 
+/// How many programs that run others may stand in one command: it is read
+/// anew for each of them.
+const NESTED: usize = 16;
+
 /// What the words of a command say that it is.
 fn what(words: &[String], folder: &str) -> Is {
+    if words.iter().filter(|w| matches!(name_of(w), "xargs" | "find" | "fd" | "npm" | "pnpm" | "yarn" | "bun")).count() > NESTED {
+        return unknown();
+    }
     let is = by_words(words, folder);
     if !is.checks.is_empty() && words.iter().any(|w| ENDS_WELL.contains(&w.as_str())) {
         return unknown();
@@ -1324,7 +1338,14 @@ impl Walk<'_> {
 }
 
 fn read(line: &str) -> Option<Node> {
+    if line.len() > LONGEST {
+        return None;
+    }
     let mut reader = Reader { tokens: tokens(line)?, at: 0 };
+    let signs = |some: &[&str]| reader.tokens.iter().filter(|token| matches!(token, Token::Op(op) if some.contains(op))).count();
+    if signs(&["(", "||"]) > DEEPEST || signs(&["&&", "|", ";", "&"]) > COMMANDS {
+        return None;
+    }
     let node = reader.lines(false)?;
     (reader.at == reader.tokens.len()).then_some(node)
 }

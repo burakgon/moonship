@@ -207,6 +207,21 @@ fn whose_the_exit_status_of_a_line_is() {
     }
 }
 
+#[test]
+fn a_line_too_long_or_too_deep_is_one_nobody_knows() {
+    let deep = |n: usize| format!("{}cargo test{}", "(".repeat(n), ")".repeat(n));
+    let many = |n: usize| format!("{}cargo test", "export A=1;".repeat(n));
+    // As far as it is read, any stack is enough for it.
+    for line in [deep(64), format!("cargo test{}", " || true".repeat(64)), format!("cargo test{}", " && true || true".repeat(64)), many(200)] {
+        assert_eq!(made(&line), "tests", "{} of {}", &line[..20], line.len());
+    }
+    for line in [deep(5_000), format!("cargo test{}", " || true".repeat(1_900)), many(1_000), deep(200_000), "ls;".repeat(100_000)] {
+        assert_eq!(made(&line), "whole", "{} of {}", &line[..20], line.len());
+    }
+    assert_eq!(made(&format!("{}cargo test", "xargs ".repeat(2_600))), "unknown");
+    assert_eq!(made(&format!("{}test", "pnpm ".repeat(3_000))), "unknown");
+}
+
 /// What the last lines of the one test or check of `line` say, whose exit
 /// status is not known.
 fn says(line: &str, text: &str) -> Said {

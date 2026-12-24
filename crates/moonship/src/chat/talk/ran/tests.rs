@@ -384,3 +384,23 @@ fn a_run_that_was_told_as_stopped_has_its_end_once_that_is_told() {
     t.tell(&over);
     assert!(!t.ran_owed());
 }
+
+#[test]
+fn a_conversation_that_holds_a_line_too_deep_to_be_read_opens() {
+    let dir = lab("deep", "pi");
+    let deep = format!("{}cargo test{}", "(".repeat(5_000), ")".repeat(5_000));
+    let path = dir.1.join("deep.jsonl");
+    let step = |id: &str, at: usize, what: &str| J::obj().with("id", id).with("kind", "step").with("at", at).with("turn", "t1").with("verb", "run").with("what", what).with("state", "done").with("exit", 0.0).with("out", OK).text();
+    let lines = [head(&dir.1, "pi").text(), r#"{"id":"t1","kind":"turn","at":1,"began":1000}"#.to_owned(), step("s1", 2, &deep), step("s2", 3, "cargo test")];
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let (journal, _, seen) = Journal::open(&path).unwrap();
+    let mut t = Talk::with("0123456789abcdef0123456789abcdef", head(&dir.1, "pi"), journal, seen);
+    t.settle_after_open();
+    t.none_looks();
+    t.records(None);
+    let ran = t.item("t1").unwrap().get(RAN).cloned().unwrap();
+    assert_eq!((ran.str("line"), ran.num("others")), (Some("passed"), Some(1.0)));
+    // Nor does one that comes now end it.
+    t.put(J::parse(r#"{"id":"t2","kind":"turn","began":2000}"#).unwrap());
+    t.put(J::parse(&step("s3", 9, &deep)).unwrap());
+}
