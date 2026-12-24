@@ -2,11 +2,15 @@ package com.bgnresearch.moonship
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
 
 /** The computer's words where it refused, else this phone's for what went wrong. */
 internal fun Computer.wordsOf(error: Exception): String =
@@ -31,37 +35,77 @@ internal fun handsTo(agents: List<AgentProgram?>): Int = when (agents.singleOrNu
     null -> R.string.hand_agent
 }
 
-/** Those that words can go to: what comes to one that asks something could be taken for the answer. */
-internal fun List<Facts>.free() = filter { it.status != "blocked" && it.openAsyncQuestions == 0 }
+/** What becomes of words for one of a workspace's agents. */
+internal sealed interface Handing {
+    /** No agent is there. */
+    data object Copied : Handing
+    /** Each of them asks something: what comes to one that does could be taken for the answer. */
+    data object AnswerFirst : Handing
+    /** One of these gets them, and the person says which where there are several: the one in front first, then the one the workspace opens with. */
+    data class To(val agents: List<Int>) : Handing
+
+    companion object {
+        fun of(agents: List<Facts>, front: Int?, opens: Int?): Handing {
+            val free = agents.filter { it.status != "blocked" && it.openAsyncQuestions == 0 }.map { it.id }
+            return when {
+                agents.isEmpty() -> Copied
+                free.isEmpty() -> AnswerFirst
+                else -> To(free.sortedBy { if (it == front) 0 else if (it == opens) 1 else 2 })
+            }
+        }
+    }
+}
+
+/** Words for an agent of [ws], until the person has said which. */
+internal class WordsForAgent(val host: Computer, val ws: WorkspaceInfo, val text: String) {
+    /** As its agents stand now: one can begin to ask, or close, while the question is open. */
+    fun handing(): Handing {
+        val agents = ws.terminals.mapNotNull(host.sessions::get).filter { !it.closing && !it.ended }.map { it.facts }
+            .filter { it.id in host.sidebar.chats || it.id in host.sidebar.talks || AgentProgram.told(it.app, it.program) != null }
+        return Handing.of(agents, host.selected, host.projects.destination(ws)?.id)
+    }
+}
 
 /** What a press hands an agent goes into the field of the workspace's agent, to be read before it is sent: a chat's field
  * (after what is written there), or its prompt in a Terminal without Return. Where that takes nothing now, or would run each line
- * as it comes, it waits in the field over its keys. Where each agent there asks something, that is answered first. Where no agent is, it is copied. */
+ * as it comes, it waits in the field over its keys. Of several agents the person says which. Where each of them asks something, that is answered first.
+ * Where no agent is, it is copied. */
 internal fun handToAgent(fleet: Fleet, host: Computer, ws: WorkspaceInfo, text: String) {
     if (text.isBlank()) return
-    val agents = ws.terminals.mapNotNull(host.sessions::get).filter { !it.closing && !it.ended }.map { it.facts }
-        .filter { it.id in host.sidebar.chats || it.id in host.sidebar.talks || AgentProgram.told(it.app, it.program) != null }
-    val ids = agents.free().map { it.id }
-    if (ids.isEmpty() && agents.isNotEmpty()) {
-        fleet.notice = R.string.hand_answer_first
-        return
-    }
-    val chat = ids.firstOrNull { it in host.sidebar.chats }?.let { id -> host.chat(id)?.let { id to it } }
-    val talk = ids.firstOrNull { it in host.sidebar.talks }
-    val agent = talk ?: ids.firstOrNull { id -> host.sessions[id]?.facts?.let { AgentProgram.told(it.app, it.program) } != null }
-    fun into(room: ChatRoom) = room.write(if (room.draft.isBlank()) text else room.draft.trimEnd() + "\n\n" + text)
-    when {
-        chat != null -> { into(chat.second); fleet.show(host, chat.first) }
-        agent != null -> {
-            val session = host.sessions[agent] ?: return
-            fleet.show(host, agent)
-            // Whether a conversation is seen as a chat is settled only as its tab comes to the front.
-            val room = if (session.talk.chat) host.talk(agent) else null
-            if (room != null) into(room) else session.put(text)
-        }
-        else -> {
+    val words = WordsForAgent(host, ws, text)
+    when (val handing = words.handing()) {
+        Handing.Copied -> {
             host.app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Moonship", text))
             fleet.notice = R.string.hand_copied
         }
+        Handing.AnswerFirst -> fleet.notice = R.string.hand_answer_first
+        is Handing.To -> handing.agents.singleOrNull()?.let { words.give(fleet, it) } ?: run { fleet.handed = words }
     }
+}
+
+private fun WordsForAgent.give(fleet: Fleet, id: Int) {
+    val session = host.sessions[id] ?: return
+    fun into(room: ChatRoom) = room.write(if (room.draft.isBlank()) text else room.draft.trimEnd() + "\n\n" + text)
+    val chat = if (id in host.sidebar.chats) host.chat(id) else null
+    chat?.let(::into)
+    fleet.show(host, id)
+    if (chat != null) return
+    // Whether a conversation is seen as a chat is settled only as its tab comes to the front.
+    val room = if (session.talk.chat) host.talk(id) else null
+    if (room != null) into(room) else session.put(text)
+}
+
+/** Which of the agents gets the words. Whoever closes it gives them to nobody, and is where they were. */
+@Composable
+internal fun HandingQuestion(fleet: Fleet, words: WordsForAgent) {
+    val agents = (words.handing() as? Handing.To)?.agents.orEmpty()
+    LaunchedEffect(words, agents.isEmpty()) {
+        if (agents.isNotEmpty() || fleet.handed !== words) return@LaunchedEffect
+        // Meanwhile each of them asks something, or is gone: that is said as if the words came now.
+        fleet.handed = null
+        handToAgent(fleet, words.host, words.ws, words.text)
+    }
+    AskBeside(t(R.string.hand_which), agents.mapNotNull(words.host.sessions::get).map { agent ->
+        Answer(visibleText(agent.tabTitle), "send-to-${agent.id}", danger = false) { words.give(fleet, agent.id) }
+    }, { if (fleet.handed === words) fleet.handed = null }, "send-to")
 }

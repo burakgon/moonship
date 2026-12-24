@@ -2,6 +2,7 @@
 <resources>
     <string name="hand_copied">No agent is open in this workspace: the text is copied, to paste where you want it.</string>
     <string name="hand_answer_first">Answer the agent first, then send this again.</string>
+    <string name="hand_which">Send to</string>
     <string name="hand_agent">Hand to an Agent</string>
     <string name="hand_claude">Hand to Claude Code</string>
     <string name="hand_codex">Hand to Codex</string>

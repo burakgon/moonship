@@ -2,7 +2,9 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.test.onAllNodesWithText
 import com.bgnresearch.moonship.bridge.Shell
+import com.bgnresearch.moonship.bridge.Sleep
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -75,6 +77,66 @@ internal class HandedToTerminalTest : ShellTour() {
         }
         told("working")
         hears(owner, "Saywhy.")
+    }
+
+    /** Of several agents the person says which gets them, also after the device was folded meanwhile. Closed, the question gives them to nobody. */
+    @Test fun ofSeveralAgentsThePersonSaysWhichGetsTheWords() {
+        val one = ears()
+        val other = ears()
+        fun offer() = main {
+            host.facts[one.id] = one.facts.copy(app = "claude", name = "Skip idle frames")
+            host.facts[other.id] = other.facts.copy(app = "codex", name = "Release notes and the screenshots for them")
+            handToAgent(fleet, host, host.projects.listing.workspaces.first().copy(terminals = listOf(one.id, other.id)), "Say why.")
+        }
+        fun top(id: Int) = node("send-to-$id").fetchSemanticsNode().boundsInRoot.top
+        fun nobody() {
+            Thread.sleep(400)
+            assertEquals("", heard(one) + heard(other) + ui.runOnUiThread { one.draft + other.draft })
+        }
+        offer()
+        wait("send-to-${one.id}")
+        assertTrue("the one in front stands first", top(other.id) < top(one.id))
+        shot("hand-which", 500)
+        unfold(951, 669)
+        wait("send-to-${one.id}")
+        folded()
+        wait("send-to-${one.id}")
+        nobody()
+        tap("send-to-cancel")
+        gone("send-to")
+        nobody()
+        offer()
+        wait("send-to-${one.id}")
+        ui.waitForIdle()
+        Thread.sleep(400)
+        tap("send-to-${one.id}")
+        gone("send-to")
+        // Its screen is only on its way as they come: they are in its line, or wait in the field over its keys.
+        waitFor("its tab in front, with them") {
+            fleet.selected === host && host.selected == one.id && one.acceptsInput && (one.draft == "Say why." || one.screen?.text?.contains("Say why.") == true)
+        }
+        assertEquals("", heard(other) + ui.runOnUiThread { other.draft })
+        // Begins one of two to ask while the question is open, the other alone is left; and where that asks as well, it is said.
+        offer()
+        wait("send-to-${other.id}")
+        main { host.facts[one.id] = one.facts.copy(status = "blocked") }
+        gone("send-to-${one.id}")
+        assertTrue(exists("send-to-${other.id}"))
+        main { host.facts[other.id] = other.facts.copy(status = "blocked") }
+        gone("send-to")
+        ui.waitUntil(12_000) { ui.onAllNodesWithText(words(R.string.hand_answer_first)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** They wait in the field over its keys, and it sleeps on until the person sends them. */
+    @Test fun wordsForASleeperDoNotWakeIt() {
+        val owner = ears()
+        main { host.facts[owner.id] = owner.facts.copy(app = "claude", status = "done", sleep = Sleep.Asleep) }
+        handed(owner.id, "Say why.")
+        wait("draft")
+        assertEquals("Say why.", ui.runOnUiThread { owner.draft })
+        Thread.sleep(600)
+        assertEquals("", heard(owner))
+        assertEquals(Sleep.Asleep, ui.runOnUiThread { owner.facts.sleep })
     }
 
     @Test fun severalLinesGoIntoThePromptOfAProgramThatTakesThemAsOneText() {

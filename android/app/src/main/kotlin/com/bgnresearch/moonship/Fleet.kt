@@ -142,6 +142,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     var loaded by mutableStateOf(false)
         private set
     var notice by mutableStateOf<Int?>(null)
+    /** Words for an agent, while the person is asked which one gets them. */
+    var handed by mutableStateOf<WordsForAgent?>(null)
     var locked by mutableStateOf(settings.locked)
         private set
     private var visible = false

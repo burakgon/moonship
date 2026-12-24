@@ -109,6 +109,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
             }
         }
         FrameNews(fleet)
+        if (!fleet.locked) fleet.handed?.let { HandingQuestion(fleet, it) }
         val full = fleet.selected?.let { it.fullScreen && fleet.tab.holdsWork } == true
         val ofList = fleet.notices.shown?.ofList == true && plan.panes && !full
         NoticeSlot(fleet.notices, Modifier.overFoot(if (ofList || work.pane.isEmpty) list else work, spare = if (full) Measure.target else 0.dp))
