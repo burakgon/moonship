@@ -11,6 +11,7 @@ mod line_editor;
 mod projects;
 mod list;
 mod held;
+mod sleep;
 mod who;
 use crate::agents::Agent;
 use crate::antigravity;
@@ -3132,7 +3133,7 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     }
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id), sleep: 0, sleep_says: String::new() }
 }
 
 /// Whether what a Terminal's records tell is over for the user too: the

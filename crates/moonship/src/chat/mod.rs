@@ -991,6 +991,15 @@ pub fn unsent_there(terminal: u32, agent: Option<crate::agents::Agent>) -> bool 
     }
 }
 
+/// Keeps the whole conversation of the agent in Terminal `terminal` in a
+/// file at `path`, for its chat to show while it sleeps and after it woke:
+/// 64 MiB at most, the oldest left out with a line that says so, and within
+/// ten seconds. An error is why not; it goes to sleep all the same.
+#[allow(dead_code)]
+pub fn keep_whole(terminal: u32, path: &std::path::Path) -> Result<(), String> {
+    Err(format!("The conversation of Terminal {terminal} is not kept at {} yet.", path.display()))
+}
+
 /// The chat of Terminal `terminal` where one runs now: none is started
 /// for it.
 pub fn reach_running(terminal: u32) -> Option<UnixStream> {

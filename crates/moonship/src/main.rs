@@ -16,6 +16,7 @@ mod again;
 mod agents;
 mod antigravity;
 mod app;
+mod asleep;
 mod attach;
 mod awake;
 mod beside;

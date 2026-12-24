@@ -89,6 +89,10 @@ impl Core {
             },
             // Whether this Core runs the scheduled tasks, and why not.
             ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
+            ["sleep-look", id] | ["sleep-look", id, "knowing", _] => self.sleep_look(id).map(|text| Reply::Text { text }),
+            ["sleep-now", id, reports, typed] => self.sleep_now(id, reports, typed).map(|text| Reply::Text { text }),
+            ["wake-now", id] => self.wake_now(id).map(|text| Reply::Text { text }),
+            ["woke", id] => self.woke(id).map(|text| Reply::Text { text }),
             ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),
             // The first of the ten ports a workspace has; none is nothing.
             ["ports-of", id] => self.projects.folder(id).map(|_| Reply::Text { text: self.projects.ports_of(id).map(|first| first.to_string()).unwrap_or_default() }),

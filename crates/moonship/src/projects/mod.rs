@@ -394,7 +394,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -481,6 +481,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         if !remote {
             return awake_request(change);
         }
+    }
+    // An agent is put to sleep and woken on its own computer, by who asks
+    // there.
+    if matches!(args, ["sleep" | "wake", ..]) && !remote {
+        return crate::asleep::serve(&mut stream, args);
     }
     if let ["actions", folder, change @ ..] = args {
         return actions_request(stream, route, folder, change);

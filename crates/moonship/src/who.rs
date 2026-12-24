@@ -310,6 +310,9 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["groups"], 2, Need::Person("arrange the list")),
     line(Request::PROJECTS_TAG, &["setup"], 3, Need::Person("change a project's setup")),
     line(Request::PROJECTS_TAG, &["awake"], 2, Need::Person("change when a computer is kept awake")),
+    // What an agent asleep would lose is a person's to give up.
+    line(Request::PROJECTS_TAG, &["sleep", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),
+    line(Request::PROJECTS_TAG, &["sleep-look", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
     // actions. What runs by itself, and a key a repository brings: a person's.
@@ -818,6 +821,13 @@ mod tests {
         assert_eq!(need(&Request::Profiles { words: words(&["set", "claude", "name", "Work"]) }), Need::Person("change a profile"));
         assert_eq!(need(&Request::Profiles { words: words(&["always", "/p"]) }), Need::Anyone);
         assert_eq!(need(&projects(&["settings", "/p"])), Need::Anyone);
+        // Anyone puts an agent to sleep that loses nothing by it, and wakes one.
+        for open in [&["sleep", "7,9"][..], &["wake", "7,9"], &["sleep-look", "7"], &["wake-now", "7"]] {
+            assert_eq!(need(&projects(open)), Need::Anyone, "{open:?}");
+        }
+        for word in ["sleep", "sleep-look"] {
+            assert_eq!(need(&projects(&[word, "7", "knowing", "typed,runs"])), Need::Person("put an agent to sleep that would lose something"));
+        }
         assert_eq!(need(&projects(&["settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
         // The word a list is asked with stands before the request and is
         // none of it: what follows is judged as it is without the word.

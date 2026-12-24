@@ -965,6 +965,7 @@ impl Layout {
             notices: (0, 0),
             plans: Vec::new(),
             helper_chats: Vec::new(),
+            asleep: Vec::new(),
         }
     }
 
@@ -1696,6 +1697,9 @@ pub struct Sidebar {
     /// reader stops, and only where there is any; the flag then ends the
     /// answer once more.
     pub helper_chats: Vec<(u32, String)>,
+    /// Each Terminal whose agent is asleep, since which second. After the
+    /// Helpers and the flag, only where there is any, and the flag again.
+    pub asleep: Vec<(u32, u64)>,
 }
 
 impl Sidebar {
@@ -1735,7 +1739,7 @@ impl Sidebar {
     /// Tells by the clock that says `now` since when everything is as it
     /// is, and not by that of the computer this came from.
     pub fn by_clock(mut self, now: u64) -> Self {
-        for (_, since) in &mut self.since {
+        for (_, since) in self.since.iter_mut().chain(&mut self.asleep) {
             *since = now.saturating_sub(self.clock.saturating_sub(*since));
         }
         self.list = std::mem::take(&mut self.list).by_clock(self.clock, now);
@@ -1772,7 +1776,8 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty() || !self.helper_chats.is_empty();
+        let asleep = !self.asleep.is_empty();
+        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty() || !self.helper_chats.is_empty() || asleep;
         let flag = self.awake_flag();
         if !self.profiles.is_empty() || flag != 0 || tail {
             w.u32(self.profiles.len() as u32);
@@ -1808,10 +1813,18 @@ impl Sidebar {
             // The Helpers the chat shows, where there is any, and the flag
             // again: one reader takes the one after the plans, another the
             // answer's last four bytes.
-            if !self.helper_chats.is_empty() {
+            if !self.helper_chats.is_empty() || asleep {
                 w.u32(self.helper_chats.len() as u32);
                 for (id, session) in &self.helper_chats {
                     w.u32(*id).str(session);
+                }
+                w.u32(flag);
+            }
+            // The agents asleep in the same way.
+            if asleep {
+                w.u32(self.asleep.len() as u32);
+                for &(id, since) in &self.asleep {
+                    w.u32(id).u64(since);
                 }
                 w.u32(flag);
             }
@@ -1891,15 +1904,21 @@ impl Sidebar {
         }
         // What does not read leaves the Helpers to their own consoles.
         let helper_chats = match r.u32() {
-            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>().unwrap_or_default(),
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        // Behind them and the flag, the agents asleep.
+        let asleep = match helper_chats.is_some().then(|| r.u32().and(r.u32())).flatten() {
+            Some(n) if n as usize <= r.0.len() / 12 => (0..n).map(|_| Some((r.u32()?, r.u64()?))).collect::<Option<Vec<_>>>().unwrap_or_default(),
             _ => Vec::new(),
         };
+        let helper_chats = helper_chats.unwrap_or_default();
         let (awake, awake_as) = (flag == 1, match flag {
             2 => 2,
             3 => 1,
             _ => 0,
         });
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep })
     }
 }
 
@@ -1944,6 +1963,9 @@ impl fmt::Display for Sidebar {
         }
         if !self.helper_chats.is_empty() {
             writeln!(f, "helper-chats {}", list(&self.helper_chats.iter().map(|(id, _)| *id).collect::<Vec<_>>()))?;
+        }
+        if !self.asleep.is_empty() {
+            writeln!(f, "asleep {}", list(&self.asleep.iter().map(|(id, _)| *id).collect::<Vec<_>>()))?;
         }
         Ok(())
     }
@@ -2293,6 +2315,36 @@ mod tests {
         assert!(alone.to_string().ends_with("helper-chats 4\n"), "{alone}");
         // They are none of the conversations another reader follows.
         assert!(alone.talks.is_empty());
+    }
+
+    #[test]
+    fn the_agents_asleep_come_after_what_a_reader_of_before_reads_and_go_by_the_same_clock() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let placed = Sidebar { workspaces: vec![(3, "w1".to_owned())], helper_chats: vec![(4, "ab".repeat(16))], ..plain.clone() };
+        for before in [plain, placed] {
+            for (awake, flag) in [(true, 1u32), (false, 0)] {
+                let before = Sidebar { awake, ..before.clone() };
+                let told = Sidebar { asleep: vec![(3, 5010), (4, 5020)], ..before.clone() };
+                let with = bytes(&told);
+                assert_eq!(Sidebar::read(&mut Reader(&with[5..])).as_ref(), Some(&told));
+                assert_eq!(with[with.len() - 4..], flag.to_le_bytes());
+                // Cut short, as a reader of before stops, all else reads.
+                let theirs = with.len() - (4 + 2 * (4 + 8) + 4);
+                for end in theirs..with.len() - 4 {
+                    assert_eq!(Sidebar::read(&mut Reader(&with[5..end])).as_ref(), Some(&before), "{end}");
+                }
+                // A computer whose clock is an hour ahead.
+                let ahead = Sidebar { clock: 5060 + 3600, asleep: vec![(3, 5010 + 3600)], ..told };
+                assert_eq!(ahead.by_clock(5060).asleep, [(3, 5010)]);
+            }
+        }
+        let alone = Sidebar { rows: vec![Node::Terminal(4)], asleep: vec![(4, 9)], ..Sidebar::default() };
+        assert!(alone.to_string().ends_with("asleep 4\n"), "{alone}");
     }
 
     #[test]

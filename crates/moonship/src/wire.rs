@@ -402,7 +402,9 @@ pub enum Reply {
     /// A Terminal's Claude Code conversation: its session, folder and
     /// process, and the Terminal's Status, its kind and message.
     /// `reports`: how many Status reports the Terminal has made, so that
-    /// one ask is told from the next.
+    /// one ask is told from the next. Of an agent asleep the process is 0,
+    /// the Status one of `asleep::TALK_ASLEEP` and its like, `kind` the file
+    /// its whole conversation is kept in, and `message` why it did not wake.
     Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String, reports: u64, agent: String },
 }
 
@@ -439,6 +441,12 @@ pub struct Facts {
     /// Outstanding non-blocking prompts. Distinct from the OSC 7501 state.
     pub questions: u32,
     pub question_revision: u64,
+    /// How its agent stands with sleep: 0 where there is no such thing, or
+    /// one of `asleep::CAN` and those after it.
+    pub sleep: u32,
+    /// What is said with that: what a sleeper said last, or why one did not
+    /// wake or is not to be put to sleep now.
+    pub sleep_says: String,
 }
 
 impl Facts {
@@ -468,10 +476,17 @@ impl Facts {
         if self.app.is_empty() { &self.program } else { self.app() }
     }
 
+    /// A phone of before refuses a `questions` of none, and the connection
+    /// with it, so nothing can stand behind it. How its agent stands with
+    /// sleep is told where every reader of before passes by: as the exit
+    /// status of a program that has not exited, and its words as the `kind`,
+    /// which is read of a Blocked Agent alone. That one is awake because it
+    /// asks, and needs no words.
     fn write(&self, w: &mut Writer) {
         w.u32(self.id).str(&self.title).str(&self.program);
-        w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);
-        w.str(&self.status).str(&self.kind).str(&self.app).str(&self.message).u64(self.marks);
+        w.u32(u32::from(self.exited.is_some())).u32(self.exited.map_or(self.sleep, |status| status as u32));
+        let kind = if self.sleep > 0 && self.status != "blocked" { &self.sleep_says } else { &self.kind };
+        w.str(&self.status).str(kind).str(&self.app).str(&self.message).u64(self.marks);
         w.u32(u32::from(self.inferred));
         w.str(&self.folder);
         w.str(&self.name);
@@ -482,14 +497,21 @@ impl Facts {
     /// Reads the fields this version knows, and leaves the rest unread.
     fn read(r: &mut Reader) -> Option<Facts> {
         let (id, title, program) = (r.u32()?, r.str()?, r.str()?);
-        let (exited, status) = (r.u32()? != 0, r.u32()? as i32);
+        let (exited, code) = (r.u32()? != 0, r.u32()?);
+        let (status, mut kind) = (r.str()?, r.str()?);
+        let sleep = if exited { 0 } else { code };
+        let sleep_says = match sleep {
+            0 => String::new(),
+            _ if status == "blocked" => crate::asleep::ASKS.to_owned(),
+            _ => std::mem::take(&mut kind),
+        };
         Some(Facts {
             id,
             title,
             program,
-            exited: exited.then_some(status),
-            status: r.str()?,
-            kind: r.str()?,
+            exited: exited.then_some(code as i32),
+            status,
+            kind,
             app: r.str()?,
             message: r.str()?,
             marks: r.u64()?,
@@ -501,6 +523,8 @@ impl Facts {
             conversation: r.u32() == Some(1),
             questions: r.u32().unwrap_or_default(),
             question_revision: r.u64().unwrap_or_default(),
+            sleep,
+            sleep_says,
         })
     }
 
@@ -1360,6 +1384,8 @@ mod tests {
             conversation: false,
             questions: 0,
             question_revision: 0,
+            sleep: 0,
+            sleep_says: String::new(),
         };
         let encoded = Reply::Facts(facts.clone()).encode();
         assert_eq!(Reply::decode(&encoded[4..]), Some(Reply::Facts(facts.clone())));
@@ -1375,6 +1401,56 @@ mod tests {
         assert_eq!(Reply::decode(&older), Some(Reply::Facts(Facts { name: String::new(), ..facts.clone() })));
         older.truncate(older.len() - 4 - facts.folder.len());
         assert_eq!(Reply::decode(&older), Some(Reply::Facts(Facts { folder: String::new(), name: String::new(), ..facts })));
+    }
+
+    /// The Status, kind and message in a frame of `Facts` as the phones of
+    /// before read it (`Protocol.swift`, `Reply.kt`). None where they refuse
+    /// it, and the whole connection with it: a flag that is neither yes nor
+    /// no, or questions that are told of and are none.
+    fn as_a_phone_of_before(frame: &[u8]) -> Option<(String, String, String)> {
+        let mut r = Reader(&frame[5..]);
+        let flag = |r: &mut Reader| r.u32().filter(|flag| *flag < 2);
+        let (_id, _title, _program) = (r.u32()?, r.str()?, r.str()?);
+        let (exited, _code) = (flag(&mut r)?, r.u32()?);
+        assert_eq!(exited, 0);
+        let (status, kind, _app, message, _marks) = (r.str()?, r.str()?, r.str()?, r.str()?, r.u64()?);
+        let (_inferred, _folder, _name) = (flag(&mut r)?, r.str()?, r.str()?);
+        if !r.0.is_empty() {
+            flag(&mut r)?;
+        }
+        if !r.0.is_empty() && (!(1..=128).contains(&r.u32()?) || r.u64()? == 0) {
+            return None;
+        }
+        Some((status, kind, message))
+    }
+
+    #[test]
+    fn how_an_agent_stands_with_sleep_is_read_as_told_and_passed_by_by_every_reader_of_before() {
+        use crate::asleep::{ASKS, ASLEEP, CAN, FOLDER_GONE, NOT_NOW, NOT_WOKEN, PRESS_RETURN, WAKING, WORKING};
+        let idle = Facts { id: 7, program: "claude".into(), app: "claude".into(), status: "idle".into(), message: "Fixed the login test".into(), folder: "/code/orbit".into(), ..Facts::default() };
+        let told = |status: &str, message: &str, sleep, says: &str| Facts { status: status.into(), message: message.into(), sleep, sleep_says: says.into(), ..idle.clone() };
+        for facts in [
+            told("idle", "Fixed the login test", CAN, ""),
+            told("idle", PRESS_RETURN, ASLEEP, "Fixed the login test"),
+            told("done", PRESS_RETURN, ASLEEP, "Fixed the login test"),
+            told("idle", PRESS_RETURN, WAKING, ""),
+            told("error", FOLDER_GONE, NOT_WOKEN, FOLDER_GONE),
+            told("working", "Reading", NOT_NOW, WORKING),
+            Facts { kind: "permission".into(), ..told("blocked", "approve Bash: ls", NOT_NOW, ASKS) },
+            Facts { questions: 2, question_revision: 9, ..told("idle", "Reading", NOT_NOW, ASKS) },
+            Facts { conversation: true, ..told("idle", "Reading", CAN, "") },
+        ] {
+            let frame = Reply::Facts(facts.clone()).encode();
+            assert_eq!(Reply::decode(&frame[4..]), Some(Reply::Facts(facts.clone())));
+            let (status, kind, message) = as_a_phone_of_before(&frame).unwrap_or_else(|| panic!("refused: {facts:?}"));
+            assert_eq!((status.as_str(), message), (facts.status.as_str(), facts.message.clone()));
+            // Nothing that tells what an agent waits for, but of one that asks.
+            assert_eq!(matches!(kind.as_str(), "permission" | "question" | "auth"), facts.status == "blocked");
+        }
+        // An exit status stays one, and a program that ended does not sleep.
+        let ended = Facts { exited: Some(256), ..told("", "", ASLEEP, "Fixed the login test") };
+        let read = Reply::decode(&Reply::Facts(ended).encode()[4..]);
+        assert!(matches!(read, Some(Reply::Facts(Facts { exited: Some(256), sleep: 0, .. }))), "{read:?}");
     }
 
     #[test]
