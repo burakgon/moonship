@@ -85,6 +85,12 @@ impl Shows {
     }
 }
 
+/// The hints that stand under an empty prompt of Codex's, and are gone with
+/// the first letter. Where a row has no room for all it is to tell, as in
+/// Plan mode in a narrow Terminal, Codex leaves out the second, and only
+/// then the first.
+const HINTS: [&str; 2] = ["← for agents", "? for shortcuts"];
+
 /// What the prompt of Codex's own program holds, as Codex 0.179 draws it: a
 /// row that begins with `›`, the cursor two columns on; dim words while
 /// nothing is written there, and then a hint under it that is gone with the
@@ -100,7 +106,7 @@ pub(super) fn stands(screen: &Screen) -> Stands {
     }
     let Some(first) = begins(screen) else { return Stands::Other };
     let blank = |at: usize| prompt::row(screen, at, 2).1.trim().is_empty();
-    let hint = near.clone().any(|at| prompt::row(screen, at, 0).0.contains("? for shortcuts"));
+    let hint = near.clone().map(|at| prompt::row(screen, at, 0).0).any(|row| HINTS.iter().any(|hint| row.contains(hint)));
     if first == cursor.row && cursor.col == 2 && blank(first) && (hint || (first..rows).all(blank)) { Stands::Empty } else { Stands::Words }
 }
 

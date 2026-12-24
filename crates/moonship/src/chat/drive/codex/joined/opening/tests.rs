@@ -21,6 +21,10 @@ fn what_stands_in_codexs_prompt_is_read_off_its_screen() {
     let mut said = Screen::new(60, 12);
     said.feed("• Press esc to interrupt it.\r\n\r\n\r\n\r\n\r\n\r\n› \x1b7\x1b[2mAsk Codex to do anything\x1b[22m\r\n\r\n\x1b[2m  ? for shortcuts\x1b[22m\x1b8".as_bytes());
     assert_eq!(stands(&said), Stands::Empty);
+    // In Plan mode a narrow Terminal has room for one hint alone (0.180).
+    let mut narrow = Screen::new(44, 12);
+    narrow.feed("• two\r\n\r\n› \x1b7\x1b[2mAsk Codex to do anything\x1b[22m\r\n\r\n  GPT-6.2 Sol default · ~/orbit · say: one\r\n  ← \x1b[2mfor agents\x1b[22m                    \x1b[35mPlan mode\x1b[39m\x1b8".as_bytes());
+    assert_eq!(stands(&narrow), Stands::Empty);
     // The cursor back at the beginning of words, and a list, which has none.
     let mut home = screen(60, "", "fix the tests");
     home.feed(b"\x1b[5;3H");
