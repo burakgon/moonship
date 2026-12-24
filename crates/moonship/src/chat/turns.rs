@@ -4,7 +4,7 @@
 //! repository of the project. Taking files back runs there too, one thing at
 //! a time, in order: in every repository it is asked for, or in none.
 
-use super::checkpoint::{Going, Repo, TOO_MANY, Taken};
+use super::checkpoint::{Repo, Restored, TOO_MANY, Taken};
 use super::js::J;
 use super::ran::Look;
 use super::several::{self, Backs, Place, each};
@@ -38,7 +38,7 @@ pub const TYPED: &str = "it was typed in the Terminal, where its files are not k
 const SLOW: &str = "Git took longer than 8 seconds to list this repository’s settings, so Moonship ran no Git there as the turn began. The next turn tries again.";
 
 /// Why one of several repositories has none where its folder is still there.
-const NO_GIT: &str = "Git finds no repository there.";
+pub const NO_GIT: &str = "Git finds no repository there.";
 
 /// Why no checkpoint was made where `why` is what the repository's settings
 /// could not be read for.
@@ -429,15 +429,6 @@ impl One {
         }
         Some(Ok(End { told: end, counts, unkept, look: repo.look(&after, None) }))
     }
-
-    /// Everything of a going back but the writing.
-    fn ready(&self, conversation: &str, way: &Way, what: &str) -> Result<Going, String> {
-        let repo = self.repo.as_ref().ok_or(NOT_YET)?;
-        match &way.from {
-            None => repo.restoring(conversation, &way.to, what),
-            Some(from) => repo.undoing(conversation, &way.to, from, what),
-        }
-    }
 }
 
 /// A repository of a turn: where it is among all, and what was told of it.
@@ -644,10 +635,6 @@ impl Keeper {
             })
             .collect();
         self.find();
-        let refused = |way: &Way, why: String| match &way.place {
-            Some(place) => format!("{} could not be {}: {} Nothing was changed.", place.name, if way.from.is_some() { "put back" } else { "taken back" }, place.why(&sentence(&why))),
-            None => why,
-        };
         for (way, &at) in ways.iter().zip(&at) {
             let one = &self.all[at];
             if one.repo.is_none() {
@@ -660,35 +647,11 @@ impl Keeper {
         }
         check.map_or(Ok(()), |check| (check.0)())?;
         let conversation = &self.conversation;
-        let work: Vec<(&mut One, &Way)> = pick(&mut self.all, &at).into_iter().zip(&ways).collect();
-        let ready = each(work, |(one, way)| one.ready(conversation, way, what));
-        let ready: Vec<Going> = ready.into_iter().zip(&ways).map(|(ready, way)| ready.map_err(|why| refused(way, why))).collect::<Result<_, _>>()?;
-        let work: Vec<((&mut One, Going), &Way)> = pick(&mut self.all, &at).into_iter().zip(ready).zip(&ways).collect();
-        let went = each(work, |((one, going), way)| {
-            let mut went = one.repo.as_ref().map(|repo| repo.go(going)).unwrap_or_default();
-            went.to.get_or_insert_with(|| way.to.clone());
-            went
-        });
-        let mut result = Ok(());
-        // Not one of its files could be written, as on a disk that is full or
-        // read only: the others are put back as they were.
-        if ways.len() > 1
-            && let Some(n) = went.iter().position(|one| one.changed == 0 && !one.failed.is_empty())
-        {
-            let mut stays = Vec::new();
-            for ((way, &at), went) in ways.iter().zip(&at).zip(&went).filter(|(_, went)| went.changed > 0) {
-                let from = went.to.as_deref().unwrap_or(&way.to);
-                let again = self.all[at].repo.as_ref().map(|repo| repo.undo(conversation, &went.before.tree, from, "files put back as another repository could not follow"));
-                if !matches!(again, Some(Ok(again)) if again.failed.is_empty()) {
-                    stays.extend(way.place.as_ref().map(|place| place.name.as_str()));
-                }
-            }
-            let why = refused(&ways[n], "none of its files could be written.".into());
-            result = Err(if stays.is_empty() { why } else { why.replace("Nothing was changed.", &format!("What went in {} could not all be put back.", several::named(stays))) });
-        }
+        let repos: Vec<&mut Repo> = pick(&mut self.all, &at).into_iter().filter_map(|one| one.repo.as_mut()).collect();
+        let went = go_all(conversation, &ways, repos, what);
         // Kept again before that is told, while nothing else is sent.
         each(pick(&mut self.all, &at), |one| one.quietly(conversation, "after taking files back"));
-        result.map(|()| Backs(ways.into_iter().map(|way| way.place).zip(went).collect()))
+        went
     }
 
     /// Tells why no checkpoints are kept in a repository, once found.
@@ -724,7 +687,62 @@ fn pick<'a>(all: &'a mut [One], at: &[usize]) -> Vec<&'a mut One> {
     at.iter().filter_map(|at| all.get_mut(*at)?.take()).collect()
 }
 
-fn merge(told: &mut J, more: &J) {
+/// Takes the files of each of `repos` its way of the `ways`, or none.
+pub(super) fn go_all(conversation: &str, ways: &[Way], repos: Vec<&mut Repo>, what: &str) -> Result<Backs, String> {
+    let ready = |repo: &Repo, way: &Way| match &way.from {
+        None => repo.restoring(conversation, &way.to, what),
+        Some(from) => repo.undoing(conversation, &way.to, from, what),
+    };
+    in_all(conversation, ways, repos, |repo, n| ready(repo, &ways[n]), |_| Ok(()), Repo::go)
+}
+
+/// Takes files back in all of `repos`, one for each of the `ways`, or in
+/// none: what can fail as a whole is done everywhere first (`ready`, told
+/// which of them it is), then `kept` is told of all and may refuse, and only
+/// then the first file changes (`go`). Where not one file of a repository
+/// could be written, as on a disk that is full or read only, the others are
+/// put back as they were.
+pub(super) fn in_all<G: Send>(
+    conversation: &str,
+    ways: &[Way],
+    mut repos: Vec<&mut Repo>,
+    ready: impl Fn(&Repo, usize) -> Result<G, String> + Sync,
+    kept: impl FnOnce(&[G]) -> Result<(), String>,
+    go: impl Fn(&Repo, G) -> Restored + Sync,
+) -> Result<Backs, String> {
+    let all = each(repos.iter_mut().enumerate().collect(), |(n, repo): (usize, &mut &mut Repo)| ready(repo, n));
+    let all: Vec<G> = all.into_iter().zip(ways).map(|(ready, way)| ready.map_err(|why| refused(way, why))).collect::<Result<_, _>>()?;
+    kept(&all)?;
+    let mut went = each(repos.iter_mut().zip(all).collect(), |(repo, ready): (&mut &mut Repo, G)| go(repo, ready));
+    for (went, way) in went.iter_mut().zip(ways) {
+        went.to.get_or_insert_with(|| way.to.clone());
+    }
+    if ways.len() > 1
+        && let Some(n) = went.iter().position(|one| one.changed == 0 && !one.failed.is_empty())
+    {
+        let mut stays = Vec::new();
+        for ((way, repo), went) in ways.iter().zip(&repos).zip(&went).filter(|(_, went)| went.changed > 0) {
+            let again = repo.undo(conversation, &went.before.tree, went.to.as_deref().unwrap_or(&way.to), "files put back as another repository could not follow");
+            if !matches!(again, Ok(again) if again.failed.is_empty()) {
+                stays.extend(way.place.as_ref().map(|place| place.name.as_str()));
+            }
+        }
+        let why = refused(&ways[n], "none of its files could be written.".into());
+        return Err(if stays.is_empty() { why } else { why.replace("Nothing was changed.", &format!("What went in {} could not all be put back.", several::named(stays))) });
+    }
+    Ok(Backs(ways.iter().map(|way| way.place.clone()).zip(went).collect()))
+}
+
+/// `why` no files go this way: of several repositories, with the name of the
+/// one that cannot.
+pub(super) fn refused(way: &Way, why: String) -> String {
+    match &way.place {
+        Some(place) => format!("{} could not be {}: {} Nothing was changed.", place.name, if way.from.is_some() { "put back" } else { "taken back" }, place.why(&sentence(&why))),
+        None => why,
+    }
+}
+
+pub(super) fn merge(told: &mut J, more: &J) {
     for (key, value) in more.members() {
         told.set(key, value.clone());
     }

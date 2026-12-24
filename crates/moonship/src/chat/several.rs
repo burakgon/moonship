@@ -6,6 +6,7 @@
 
 use super::checkpoint::Restored;
 use super::js::J;
+use super::turns::Way;
 use crate::projects::repositories::Of;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -41,6 +42,11 @@ impl Place {
     /// `path` of it as the conversation says it, beside those of the others.
     pub fn path(&self, path: &str) -> String {
         format!("{}/{path}", self.name)
+    }
+
+    /// Whether `folder` is in it, and in no repository inside it.
+    pub fn holds(&self, folder: &Path) -> bool {
+        folder.starts_with(&self.folder) && !folder.ancestors().take_while(|at| *at != self.folder).any(|at| at.join(".git").symlink_metadata().is_ok())
     }
 
     /// `why`, said of the folder it is about, with its name.
@@ -198,6 +204,11 @@ impl Backs {
             all.gone.extend(paths(&one.gone));
         }
         all
+    }
+
+    /// How each goes back to what it was just before.
+    pub fn again(&self) -> Vec<Way> {
+        self.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: one.to.clone() }).collect()
     }
 
     /// The names of those `which` holds for; none where there are none to

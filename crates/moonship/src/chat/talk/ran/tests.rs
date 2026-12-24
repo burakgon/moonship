@@ -126,7 +126,7 @@ fn what_ran_in_a_terminal_comes_once_with_the_files_of_after_the_turn() {
         let checkpoint = J::obj().with("before", "aa").with("head", "hh");
         let look = Look { latest: js::now_ms(), whole: true };
         let checkpoint = if after { checkpoint.with("after", "bb") } else { checkpoint };
-        Some(crate::chat::kept::Files { checkpoint, counts: after.then_some((1, 1, 0)), look: after.then_some(look), all: None })
+        Some(crate::chat::kept::Files { checkpoint, counts: after.then_some((1, 1, 0)), look: after.then_some(look), all: Vec::new() })
     };
     let mut t = lab("late-files", "claude");
     t.ran.there = true;

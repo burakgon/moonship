@@ -3,7 +3,7 @@
 //! nobody did since. What the person changed after a turn, or between two
 //! of them, stays as it is, and is named where a turn had changed it too.
 
-use super::{Record, Repo, Restored, Taken};
+use super::{Going, Record, Repo, Restored, Taken};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 
@@ -59,18 +59,31 @@ impl<'a> Changes<'a> {
     }
 }
 
+/// What turns changed, about to go back ([`Repo::take_back`]): nothing did yet.
+#[derive(Debug)]
+pub struct TakingBack {
+    /// The files as they are now, and as they will be, two checkpoints.
+    pub before: String,
+    pub to: String,
+    going: Going,
+    /// When the first of the turns began, and what was left out of its files.
+    began: f64,
+    then: HashSet<String>,
+    /// Those that stay as the person has them.
+    stayed: BTreeSet<String>,
+}
+
 impl Repo {
-    /// Takes back what `works` changed, the turns that go in the order they
-    /// ran. Each file goes to what it was before the first of them that
-    /// changed it, and only where nobody else changed it after that: one
-    /// changed since, between two of them, or in a turn whose files are not
-    /// known, stays as the person has it and is named
+    /// Finds what `works` changed, the turns that go in the order they ran,
+    /// for [`Repo::take_back`]. Each file goes to what it was before the
+    /// first of them that changed it, and only where nobody else changed it
+    /// after that: one changed since, between two of them, or in a turn whose
+    /// files are not known, stays as the person has it and is named
     /// (`kept_as_they_are`). The files as they are now are kept first, and
     /// nothing is taken back if they cannot be. What the going back leaves
-    /// is kept too (`to`): with both an undo brings back what went. `kept`
-    /// is told the two before a file is written, and none is where it
-    /// refuses.
-    pub fn back_over(&self, conversation: &str, works: &[Work], what: &str, kept: impl FnOnce(&str, &str) -> Result<(), String>) -> Result<Restored, String> {
+    /// is kept too (`to`): with both an undo brings back what went, also
+    /// where this is cut short once a file is written.
+    pub fn taking_back(&self, conversation: &str, works: &[Work], what: &str) -> Result<TakingBack, String> {
         let trees: HashSet<&str> = works.iter().flat_map(|work| [&work.before, &work.base, &work.after]).flatten().map(String::as_str).collect();
         let records = self.records(conversation, &trees)?;
         let known = |tree: &'_ Option<String>| tree.as_deref().and_then(|tree| records.get_key_value(tree)).map(|(tree, _)| tree.as_str());
@@ -127,7 +140,6 @@ impl Repo {
         if to != now.tree {
             self.keep(conversation, &Taken { tree: to.clone(), head: now.head.clone(), ..Taken::default() }, "files as they were taken back")?;
         }
-        kept(&now.tree, &to).map_err(|why| format!("The way back could not be kept, so nothing was taken back ({why})."))?;
         let (began, then): (f64, HashSet<String>) = works.first().map_or_else(Default::default, |work| (work.began, known(&work.before).map(|tree| records[tree].left.iter().cloned().collect()).unwrap_or_default()));
         // What any of them left out stays, whichever a file goes back to.
         let mut record = Record::default();
@@ -136,7 +148,14 @@ impl Repo {
             record.unsure |= one.unsure;
             record.unnamed |= one.unnamed;
         }
-        let mut restored = self.lay(&to, &record, now, Some(&only), true)?;
+        let before = now.tree.clone();
+        Ok(TakingBack { going: self.ready(&to, &record, now, Some(&only), true)?, before, to, began, then, stayed })
+    }
+
+    /// Changes the files, each on its own. Nothing fails as a whole any more.
+    pub fn take_back(&self, taking: TakingBack) -> Restored {
+        let TakingBack { to, going, began, then, mut stayed, .. } = taking;
+        let mut restored = self.go(going);
         restored.to = Some(to);
         // No checkpoint holds these. One that changed since the first of the
         // turns began, or went, is named; and so is a repository of its own
@@ -150,7 +169,7 @@ impl Repo {
         stayed.retain(|path| !restored.left_out.contains(path));
         stayed.extend(restored.kept_as_they_are);
         restored.kept_as_they_are = stayed.into_iter().collect();
-        Ok(restored)
+        restored
     }
 
     /// What the chain of `conversation` says of each checkpoint of `trees`

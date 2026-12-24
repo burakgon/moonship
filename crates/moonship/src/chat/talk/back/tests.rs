@@ -1,5 +1,10 @@
 use super::super::*;
 
+/// The files of a project's one repository, gone back from tree `ee` to `cc`.
+fn went_back() -> Files {
+    Files::kept(&[crate::chat::went::Trees { place: None, before: "ee".into(), back: "cc".into() }], "/").unwrap()
+}
+
 /// A driver that goes back as asked, and says what it was asked.
 #[derive(Default)]
 struct Back {
@@ -77,7 +82,7 @@ fn going_back_takes_the_rest_away_until_an_undo_brings_each_item_back_as_it_was_
     // gone back to.
     assert!(talk.back_to("r2", &driver).is_err());
     let back = talk.back_to("u2", &driver).unwrap();
-    assert_eq!(back.before.as_deref(), Some("bb"));
+    assert_eq!(back.ways, [(None, Ok("bb".to_owned()))]);
     let answer = talk.go_back(back, None, &mut driver).unwrap();
     assert_eq!(answer.str("text"), Some("Two"));
     assert_eq!(answer.arr("files").len(), 1);
@@ -167,7 +172,7 @@ fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
     let mut driver = Back::default();
     let back = talk.back_to("u3", &driver).unwrap();
     let left_out: Vec<String> = (0..502).map(|n| format!("big/f{n}.bin")).collect();
-    let mut files = Files::kept("ee", "cc");
+    let mut files = went_back();
     (files.backs.0[0].1.left_out, files.backs.0[0].1.unnamed) = (left_out, vec!["by-the-turn.txt".into()]);
     talk.go_back(back, Some(files), &mut driver).unwrap();
     let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
@@ -240,7 +245,7 @@ fn a_going_back_in_several_repositories_says_in_which_and_its_undo_is_of_those()
     assert_eq!(ways, ["web bb now0"]);
     // One a program of before went back in, in the project's one repository.
     let back = talk.back_to("u3", &driver).unwrap();
-    talk.go_back(back, Some(Files::kept("ee", "cc")), &mut driver).unwrap();
+    talk.go_back(back, Some(went_back()), &mut driver).unwrap();
     assert_eq!(talk.rewound().unwrap().members().iter().map(|(key, _)| key.as_str()).filter(|key| !matches!(*key, "message" | "note" | "items" | "was")).collect::<Vec<_>>(), ["files", "to"]);
     assert_eq!(talk.ways_again().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);

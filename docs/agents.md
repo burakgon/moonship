@@ -146,6 +146,8 @@ In a [project with several repositories](projects.md#several-repositories-in-one
 
 A chat asks once for all the folders you have not trusted yet, and names them. One that you add to the project while an agent has its conversation is there for it once its program starts again, for Codex with your next message.
 
+Under each turn stands what it changed in all of them, and those files go back together: in every repository, or in none where one of them cannot. This holds for a conversation in a terminal too.
+
 | Agent | In the other repositories |
 |---|---|
 | Claude Code, Codex, Antigravity, Qwen Code | They read and change files there as in the one they start in |

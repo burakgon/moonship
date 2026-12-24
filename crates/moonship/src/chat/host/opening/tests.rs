@@ -566,6 +566,18 @@ fn with_files(lab: &Lab, session: &str) -> Read {
     read(session, lab.dir.to_str().unwrap(), &SAID)
 }
 
+/// The same in a project with a second repository, `server`, that joined it
+/// after the first turn: the two turns since changed a file there.
+fn with_two(web: &Lab, server: &Lab, session: &str) -> Read {
+    use crate::chat::several::tests::{place, tell};
+    let there = |lab: &Lab| std::fs::canonicalize(&lab.dir).unwrap();
+    tell(&[place("a1", "web", &there(web)), place("b2", "server", &there(server))]);
+    let own = [(1.0, "fn a() {}\n"), (2.0, "fn a() { by the turn }\n"), (3.0, "fn a() { by the third }\n")].map(|(at, text)| worked(web, session, (at, at), &[("src/a.rs", text)]));
+    let others = [(2.0, "listen 80\n"), (3.0, "listen 81\n")].map(|(at, text)| Stretch { other: true, ..worked(server, session, (at, at), &[("conf", text)]) });
+    kept::put("codex", session, own.into_iter().chain(others).collect());
+    read(session, web.dir.to_str().unwrap(), &SAID)
+}
+
 /// What the turn's card says it changed.
 fn card(read: &Read, turn: &str) -> Option<f64> {
     read.host.talk.item(turn)?.num("files").filter(|files| *files > 0.0)
@@ -809,7 +821,7 @@ fn the_files_go_back_first_and_are_put_back_where_the_conversation_does_not_foll
     assert_eq!((read.going().as_deref(), read.there.0.borrow().asked.len()), (Some("back"), 0));
     read.files_done();
     assert_eq!((lab.read("src/a.rs").as_deref(), read.there.0.borrow().asked.len()), (Some("fn a() {}\n"), 1), "the files first, then the conversation");
-    assert!(matches!(went::found("codex", &old, None), Some(Found::Cut(went)) if went.files.is_some()), "kept before a file changed");
+    assert!(matches!(went::found("codex", &old, None), Some(Found::Cut(went)) if went.files.len() == 1), "kept before a file changed");
     // Saved by the person in those seconds: it stays.
     lab.write("src/person.rs", "mine\n");
     read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
@@ -833,6 +845,109 @@ fn the_files_go_back_first_and_are_put_back_where_the_conversation_does_not_foll
     read.files_done();
     read.shows(&old);
     assert_eq!((read.answer(&key).unwrap().str("session"), lab.read("src/a.rs").as_deref()), (Some(old.as_str()), Some(turned)));
+}
+
+/// In every repository of the project where that is asked, each to where it
+/// was as the first of those turns began that it had; and as in the first
+/// alone, all of it is put back where the conversation does not follow, and
+/// comes again with Undo, also in the next program that reads it.
+#[test]
+fn the_files_of_every_repository_go_back_and_come_again_together() {
+    let (web, server) = (Lab::new("there-two-web"), Lab::new("there-two-server"));
+    let (old, new) = (name("two-old"), name("two-new"));
+    let mut read = with_two(&web, &server, &old);
+    let checkpoint = |read: &Read, turn: &str| read.host.talk.item(turn).unwrap().get("checkpoint").cloned().unwrap();
+    assert!(checkpoint(&read, "t-1").get("others").is_none(), "it joined the project later");
+    let second = checkpoint(&read, "t-2");
+    assert_eq!((second.str("name"), second.arr("others")[0].str("name"), second.arr("others")[0].num("files")), (Some("web"), Some("server"), Some(1.0)));
+    let files = || (web.read("src/a.rs").unwrap(), server.read("conf"));
+    let turned = ("fn a() { by the third }\n".to_owned(), Some("listen 81\n".to_owned()));
+    let gone = ("fn a() {}\n".to_owned(), None);
+    assert_eq!(files(), turned);
+
+    let all = rewind("u-2").with("files", true).with("all", true);
+    let key = read.ask(all.clone());
+    read.files_done();
+    assert_eq!(files(), gone);
+    assert!(matches!(went::found("codex", &old, None), Some(Found::Cut(went)) if went.files.len() == 2), "kept of both before a file changed");
+    read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
+    read.files_done();
+    assert_eq!((read.answer(&key).unwrap().str("error"), files()), (Some("Codex did not go back. Nothing was changed."), turned.clone()));
+
+    // Stopped with the files gone back: the next reader puts both back.
+    read.ask(all.clone());
+    read.files_done();
+    assert_eq!(files(), gone);
+    drop(read);
+    let mut read = self::read(&old, web.dir.to_str().unwrap(), &SAID);
+    read.files_done();
+    assert_eq!(files(), turned);
+
+    let key = read.ask(all);
+    read.files_done();
+    read.shows(&new);
+    assert_eq!((read.answer(&key).unwrap().str("session"), files()), (Some(new.as_str()), gone.clone()));
+    let note = "Went back to before “fix the tests”. The files were taken back too, in web and server.";
+    assert_eq!(read.last().str("text"), Some(note));
+    drop(read);
+    let mut next = self::read(&new, web.dir.to_str().unwrap(), &SAID[..3]);
+    assert_eq!(next.last().str("text"), Some(note));
+    // Undo that the program does not follow leaves both gone back.
+    next.ask(undo());
+    next.files_done();
+    assert_eq!(files(), turned);
+    next.tells(vec![Event::Opened(Err(open::not_undone("Codex")))]);
+    next.files_done();
+    assert_eq!(files(), gone);
+    next.ask(undo());
+    next.files_done();
+    next.shows(&old);
+    assert_eq!(files(), turned);
+}
+
+/// A window or phone that shows the first repository alone takes back that
+/// one's files and no other's; and where one cannot go back, none does.
+#[test]
+fn the_files_go_back_in_the_first_alone_as_asked_or_in_all_or_none() {
+    let (web, server) = (Lab::new("there-first-web"), Lab::new("there-first-server"));
+    let (old, new) = (name("first-old"), name("first-new"));
+    let mut read = with_two(&web, &server, &old);
+    let files = || (web.read("src/a.rs").unwrap(), server.read("conf"));
+    let turned = files();
+    read.ask(rewind("u-2").with("files", true));
+    read.files_done();
+    assert_eq!(files(), ("fn a() {}\n".to_owned(), turned.1.clone()));
+    read.shows(&new);
+    assert_eq!(read.last().str("text"), Some("Went back to before “fix the tests”. The files were taken back too, in web. Those in server stay as they are."));
+    read.ask(undo());
+    read.files_done();
+    read.shows(&old);
+    assert_eq!(files(), turned);
+    read.files_done();
+    // The checkpoints of the second are gone.
+    let mut read = self::read(&old, web.dir.to_str().unwrap(), &SAID);
+    Repo::of(&server.dir).unwrap().forget(&kept::name("codex", &old).unwrap()).unwrap();
+    let key = read.ask(rewind("u-2").with("files", true).with("all", true));
+    read.files_done();
+    let answer = read.answer(&key).unwrap();
+    let error = answer.str("error").unwrap();
+    assert!(error.starts_with("server could not be taken back: ") && error.ends_with(" Nothing was changed."), "{error}");
+    assert_eq!((files(), read.there.0.borrow().asked.len(), read.going(), went::found("codex", &old, None)), (turned, 0, None, None));
+}
+
+/// An agent that works above its repositories has no files of its own.
+#[test]
+fn an_agent_above_its_repositories_has_the_files_of_each() {
+    let (web, server) = (Lab::new("there-above-web"), Lab::new("there-above-server"));
+    let old = name("above");
+    drop(with_two(&web, &server, &old));
+    let above = web.dir.parent().unwrap();
+    assert!(!above.join(".git").exists());
+    let mut read = self::read(&old, above.to_str().unwrap(), &SAID);
+    assert_eq!((card(&read, "t-2"), read.host.talk.outside_git), (Some(1.0), false));
+    let key = read.ask(rewind("u-2").with("files", true).with("all", true));
+    read.files_done();
+    assert_eq!((read.answer(&key), web.read("src/a.rs").as_deref(), server.read("conf")), (None, Some("fn a() {}\n"), None));
 }
 
 /// Another conversation is opened in the Terminal by hand while files are

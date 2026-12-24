@@ -28,7 +28,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod back;
-pub use back::Work;
+pub use back::{TakingBack, Work};
 
 /// An untracked file larger than this is not kept.
 pub const FILE_MOST: u64 = 10 << 20;

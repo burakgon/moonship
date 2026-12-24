@@ -19,6 +19,24 @@ fn told(turns: &[(f64, f64)]) -> Told {
     Told { turns, ..Told::default() }
 }
 
+/// The one repository there is, the folder a conversation is in.
+fn alone(folder: &str) -> Vec<Part> {
+    vec![Part { place: None, folder: folder.to_owned() }]
+}
+
+fn of(stretches: &[Stretch]) -> Record {
+    let (others, stretches) = stretches.iter().cloned().partition(|stretch| stretch.other);
+    Record { stretches, others, ..Record::default() }
+}
+
+fn files_of(told: &Told, stretches: &[Stretch], folder: &str) -> Vec<Option<Files>> {
+    super::files_of(told, &of(stretches), &alone(folder))
+}
+
+fn works(told: &Told, stretches: &[Stretch], folder: &str, first: usize) -> Result<Vec<Work>, String> {
+    super::works(told, &of(stretches), &alone(folder)[0], first)
+}
+
 /// What each turn is told: its `before` or, with a `!`, why it has none, its
 /// `base` and `after` by their letters, and how many files it changed.
 fn said(told: &Told, stretches: &[Stretch]) -> Vec<String> {
@@ -138,6 +156,121 @@ fn a_turn_whose_changes_may_be_somebody_elses_says_whose_and_shows_them_all_the_
     assert_eq!(said(&one, &[none]), ["!the disk is full. - b 2"]);
 }
 
+const THERE: &str = "/work/server";
+
+/// A project of two repositories, as a conversation in the first has them.
+fn two() -> Vec<Part> {
+    let part = |id: &str, name: &str, folder: &str| Part { place: Some(several::tests::place(id, name, Path::new(folder))), folder: folder.to_owned() };
+    vec![part("a1", "orbit", HERE), part("b2", "server", THERE)]
+}
+
+/// The same work in the second, its files kept as tree `a` before and `b`
+/// after it.
+fn beside(of: &Stretch, a: char, b: char) -> Stretch {
+    Stretch { folder: THERE.into(), before: Some(tree(a)), after: Some(tree(b)), counts: Some((1, 48, 8)), other: true, ..of.clone() }
+}
+
+/// The second joined the project after the first turn, and another agent
+/// worked there in the third.
+#[test]
+fn a_turn_is_told_what_it_changed_in_every_repository_the_project_had() {
+    let all = told(&[(10.0, 20.0), (30.0, 40.0), (50.0, 60.0)]);
+    let look = |latest: f64| Some(Look { latest, whole: true });
+    let own = [stretch(10.0, 20.0, 'a', 'b'), Stretch { look: look(39_000.0), ..stretch(30.0, 40.0, 'b', 'c') }, Stretch { look: look(59_000.0), ..stretch(50.0, 60.0, 'c', 'd') }];
+    let others = [beside(&own[1], '1', '2'), Stretch { shared: true, look: None, ..beside(&own[2], '2', '3') }];
+    let kept = of(&[&own[..], &others[..]].concat());
+    let files: Vec<Files> = super::files_of(&all, &kept, &two()).into_iter().map(Option::unwrap).collect();
+    // As in a project with one repository.
+    assert_eq!(files[0], files_of(&all, &own, HERE)[0].clone().unwrap());
+    let trees = |a, b| format!(r#""before":"{}","head":"{f}","after":"{}","then":"{f}""#, tree(a), tree(b), f = tree('f'));
+    let server = r#""id":"b2","name":"server","folder":"/work/server""#;
+    assert_eq!(files[1].checkpoint.text(), format!(r#"{{"id":"a1","name":"orbit","folder":"/work/orbit",{},"others":[{{{server},{},"files":1,"add":48,"del":8}}]}}"#, trees('b', 'c'), trees('1', '2')));
+    // The counts of the turn itself are the first's, as ever.
+    assert_eq!((files[1].counts, files[1].look), (Some((2, 5, 1)), look(39_000.0)));
+    let third = files[2].checkpoint.arr("others")[0].clone();
+    assert_eq!((third.str("why"), third.str("before"), third.str("base"), third.num("files")), (Some("another agent worked in this folder at the same time."), None, Some(tree('2').as_str()), Some(1.0)));
+    assert_eq!((files[2].checkpoint.str("why"), files[2].look), (None, Some(Look { latest: 59_000.0, whole: false })), "nobody looked at the second then");
+    // Told of a project that has it no more, or of another first one.
+    assert_eq!(super::files_of(&all, &kept, &two()[..1])[1].as_ref().unwrap().checkpoint, files_of(&all, &own, HERE)[1].as_ref().unwrap().checkpoint);
+    let turned: Vec<Part> = two().into_iter().rev().collect();
+    let first = super::files_of(&all, &kept, &turned)[1].clone().unwrap();
+    assert_eq!((first.checkpoint.str("name"), first.counts, first.checkpoint.arr("others")[0].num("files")), (Some("server"), Some((1, 48, 8)), Some(2.0)));
+}
+
+/// What a turn that rested in its middle changed is counted in each.
+#[test]
+fn a_turn_that_rested_is_counted_in_every_repository() {
+    let one = told(&[(10.0, 30.0)]);
+    let own = [stretch(10.0, 15.0, 'a', 'b'), stretch(20.0, 30.2, 'c', 'd')];
+    let kept = of(&[&own[..], &[beside(&own[0], '1', '2'), beside(&own[1], '3', '4')]].concat());
+    let mut files = super::files_of(&one, &kept, &two()).pop().unwrap().unwrap();
+    let all = std::mem::take(&mut files.all);
+    assert_eq!(all.iter().map(|(n, all)| (*n, all.folder.as_str(), &all.before[..1], &all.after[..1])).collect::<Vec<_>>(), [(0, HERE, "a", "d"), (1, THERE, "1", "4")]);
+    files.counted(0, &all[0].1, &tree('a'), (3, 9, 0));
+    files.counted(1, &all[1].1, &tree('9'), (2, 7, 1));
+    let server = &files.checkpoint.arr("others")[0];
+    assert_eq!((files.counts, files.checkpoint.get("base"), server.str("base"), server.num("add")), (Some((3, 9, 0)), None, Some(tree('9').as_str()), Some(7.0)));
+}
+
+#[test]
+fn what_goes_back_in_another_repository_begins_where_it_joined_the_project() {
+    let all = told(&[(10.0, 20.0), (30.0, 40.0), (50.0, 60.0)]);
+    let own = [stretch(10.0, 20.0, 'a', 'b'), stretch(30.0, 40.0, 'b', 'c'), stretch(50.0, 60.0, 'c', 'd')];
+    let kept = of(&[&own[..], &[beside(&own[1], '1', '2'), beside(&own[2], '2', '3')]].concat());
+    let trees = |part: &Part| super::works(&all, &kept, part, 0).unwrap().iter().map(|work| [&work.before, &work.after].map(|tree| tree.as_ref().map_or("-", |tree| &tree[..1]).to_owned()).concat()).collect::<Vec<_>>();
+    let [orbit, server] = <[Part; 2]>::try_from(two()).unwrap();
+    assert_eq!((trees(&orbit), trees(&server)), (vec!["ab".to_owned(), "bc".into(), "cd".into()], vec!["12".to_owned(), "23".into()]));
+    // Why it cannot, for whoever says of which that is.
+    let shared = of(&[&own[..], &[Stretch { shared: true, ..beside(&own[1], '1', '2') }]].concat());
+    assert_eq!(super::works(&all, &shared, &server, 0).unwrap_err(), "another agent worked in this folder at the same time.");
+}
+
+/// Nothing goes back, and no record of what ran is made, before the files of
+/// the last turn are kept in each.
+#[test]
+fn the_last_turn_is_whole_once_it_is_kept_in_every_repository() {
+    let began = now_ms() - 5_000.0;
+    let own = Stretch { from: began, to: Some(began + 4_000.0), ..stretch(0.0, 0.0, 'a', 'b') };
+    let told = Told { turns: vec![Turn { id: "t-1".into(), began, ended: own.to, ran: false }], ..Told::default() };
+    let of = |others: &[Stretch]| Record { stretches: vec![own.clone()], others: others.to_vec(), ..Record::default() };
+    let server = beside(&own, '1', '2');
+    let known = |record: &Record, parts: &[Part]| (whole(&told, record, parts), late(&told, record, parts));
+    let waits = (false, Some("t-1".to_owned()));
+    // Its end is on its way there, or nobody looked at it yet at all.
+    assert_eq!(known(&of(&[Stretch { to: None, ..server.clone() }]), &two()), waits);
+    assert_eq!(known(&of(&[]), &two()), waits);
+    assert_eq!(known(&of(&[server]), &two()), (true, None));
+    assert_eq!(known(&of(&[]), &alone(HERE)), (true, None));
+    // One that is not there a while later was not when the turn ran.
+    let earlier = |at: f64| at - LATE;
+    let own = Stretch { from: earlier(began), to: own.to.map(earlier), ..own };
+    let told = Told { turns: vec![Turn { began: earlier(began), ended: own.to, ..told.turns[0].clone() }], ..Told::default() };
+    assert!(whole(&told, &Record { stretches: vec![own], ..Record::default() }, &two()));
+}
+
+/// The conversation's own folder comes first, and of the others all that is
+/// theirs; by the names the disk has.
+#[test]
+fn the_folders_that_are_kept_are_those_of_the_projects_repositories() {
+    use crate::chat::checkpoint::tests::Lab;
+    let (web, server) = (Lab::new("kept-parts-web"), Lab::new("kept-parts-server"));
+    let named = |folder: &Path| real(folder).unwrap();
+    let folders = |folder: &Path| parts(folder.to_str().unwrap()).into_iter().map(|part| (part.place.map(|place| place.name), part.folder)).collect::<Vec<_>>();
+    let sub = web.dir.join("src");
+    assert_eq!(folders(&sub), [(None, named(&sub))]);
+    several::tests::tell(&[several::tests::place("a1", "web", Path::new(&named(&web.dir))), several::tests::place("b2", "server", Path::new(&named(&server.dir)))]);
+    let (web_is, server_is) = (Some("web".to_owned()), Some("server".to_owned()));
+    assert_eq!(folders(&sub), [(web_is.clone(), named(&sub)), (server_is.clone(), named(&server.dir))]);
+    assert_eq!(folders(&server.dir), [(server_is.clone(), named(&server.dir)), (web_is.clone(), named(&web.dir))]);
+    // By another name than the disk has for it.
+    let link = web.dir.with_extension("link");
+    std::os::unix::fs::symlink(&web.dir, &link).unwrap();
+    assert_eq!(folders(&link)[0], (web_is.clone(), named(&web.dir)));
+    std::fs::remove_file(&link).unwrap();
+    // Above them all.
+    assert_eq!(folders(web.dir.parent().unwrap()), [(web_is, named(&web.dir)), (server_is, named(&server.dir))]);
+}
+
 #[test]
 fn what_goes_back_is_every_stretch_of_the_turns_that_go_in_their_order() {
     let all = told(&[(10.0, 20.0), (30.0, 40.0), (50.0, 60.0), (70.0, 80.0)]);
@@ -163,13 +296,13 @@ fn a_later_turn_seen_late_or_elsewhere_or_without_an_end_is_known_to_have_change
     let all = told(&[(10.0, 20.0), (30.0, 60.0), (70.0, 80.0)]);
     let mut kept = vec![stretch(10.0, 20.0, 'a', 'b'), stretch(45.0, 60.0, 'b', 'c'), stretch(70.0, 80.0, 'c', 'd')];
     kept[1].still = 44_000.0;
-    let of = |kept: &[Stretch]| works(&all, kept, HERE, 0).unwrap()[1..].iter().map(|work| (work.before.is_some(), work.after.is_some())).collect::<Vec<_>>();
-    assert_eq!(of(&kept), [(false, true), (true, true)]);
+    let known = |kept: &[Stretch]| works(&all, kept, HERE, 0).unwrap()[1..].iter().map(|work| (work.before.is_some(), work.after.is_some())).collect::<Vec<_>>();
+    assert_eq!(known(&kept), [(false, true), (true, true)]);
     kept[2].folder = "/work/other".into();
-    assert_eq!(of(&kept), [(false, true), (false, false)]);
+    assert_eq!(known(&kept), [(false, true), (false, false)]);
     // The Core ended as it worked, and no other came: over by the next.
     kept[2] = Stretch { to: None, after: None, ..stretch(70.0, 80.0, 'c', 'd') };
-    assert_eq!(of(&kept), [(false, true), (true, false)]);
+    assert_eq!(known(&kept), [(false, true), (true, false)]);
 }
 
 #[test]
@@ -179,7 +312,7 @@ fn what_is_kept_is_read_again_as_it_was_and_is_no_more_than_two_hundred_stretche
     let whole = Stretch { still: 9_000.0, base: Some(tree('9')), why: Some("“why”".into()), unsure: vec!["a b".into(), "c\"d\n".into()], shared: true, look: Some(Look { latest: 19_000.5, whole: true }), ..stretch(10.0, 20.0, 'a', 'b') };
     let open = Stretch { to: None, after: None, then: None, counts: None, last: 0.0, ..stretch(30.0, 40.0, 'b', 'c') };
     let held = Held { folder: "/repo".into(), tree: tree('d'), head: Some(tree('e')), from: 1.0, to: 2.0 };
-    let record = Record { stretches: vec![whole.clone(), open.clone()], held: Some(held), rest: 5.0, off: Some("too many".into()) };
+    let record = Record { stretches: vec![whole.clone(), open.clone()], held: vec![held], rest: 5.0, off: Some("too many".into()), ..Record::default() };
     change("codex", &session, |kept| *kept = record.clone()).unwrap();
     assert_eq!(read("codex", &session), record);
     change("codex", &session, |kept| kept.stretches.extend((0..250).map(|n| stretch(100.0 + f64::from(n), 100.5, 'a', 'b')))).unwrap();
@@ -194,6 +327,27 @@ fn what_is_kept_is_read_again_as_it_was_and_is_no_more_than_two_hundred_stretche
     std::fs::write(&path, "{\"stretches\":[{\"terminal\":3").unwrap();
     assert_eq!(read("codex", &session), Record::default());
     std::fs::remove_file(path).unwrap();
+}
+
+/// A reader of an earlier version finds the first repository where it was
+/// ever told, and with one there is not a word more in the file.
+#[test]
+fn what_is_kept_of_the_other_repositories_stands_beside_the_first_and_goes_with_it() {
+    let own = [stretch(10.0, 20.0, 'a', 'b'), stretch(30.0, 40.0, 'b', 'c')];
+    let held = |folder: &str| Held { folder: folder.into(), tree: tree('d'), head: None, from: 1.0, to: 2.0 };
+    let one = Record { held: vec![held(HERE)], ..of(&own) };
+    let members = |record: &Record| J::parse(&record.text()).unwrap().members().iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
+    assert_eq!((members(&one), one.text().contains("other")), (vec!["stretches".to_owned(), "held".into()], false));
+    let both = Record { others: vec![beside(&own[1], '1', '2')], held: vec![held(HERE), held(THERE)], ..one.clone() };
+    let text = both.text();
+    assert_eq!((members(&both), Record::parse(&text)), (vec!["stretches".to_owned(), "others".into(), "held".into()], both.clone()));
+    let told = J::parse(&text).unwrap();
+    assert_eq!((told.get("stretches"), told.get("held").unwrap().str("folder")), (J::parse(&one.text()).unwrap().get("stretches"), Some(HERE)));
+    // Of the oldest stretches none is left of either.
+    let many: Vec<Stretch> = (0..250).map(|n| stretch(100.0 + f64::from(n), 100.5 + f64::from(n), 'a', 'b')).collect();
+    let others = many.iter().map(|own| beside(own, '1', '2')).collect();
+    let kept = Record::parse(&Record { stretches: many, others, ..Record::default() }.text());
+    assert_eq!((kept.stretches.len(), kept.others.len(), kept.others[0].at() == kept.stretches[0].at()), (MOST, MOST, true));
 }
 
 #[test]
@@ -266,6 +420,16 @@ fn a_copy_goes_on_with_what_the_turns_that_stay_changed() {
     assert_eq!((copied.len(), &copied[0]), (2, &kept[0]));
     assert_eq!((copied[1].to, copied[1].before.is_some(), copied[1].after.is_some(), copied[1].counts), (Some(20_000.0), true, false, None));
     assert_eq!(said(&stay, &copied), ["a - b 2", "c - - 0"]);
+    // And in the other repositories of the project, by the same turns.
+    let (two, there) = (two(), format!("{new}-two"));
+    let all: Vec<Stretch> = kept.iter().map(|own| beside(own, '1', '2')).chain(kept.clone()).collect();
+    put("codex", &old, all);
+    hand_on("codex", &old, &there, &stay).unwrap();
+    let copied = read("codex", &there);
+    assert_eq!((copied.stretches, copied.others.iter().map(Stretch::at).collect::<Vec<_>>()), (read("codex", &new).stretches, vec![(3, 1_000.0), (3, 10_000.0)]));
+    let server = super::files_of(&stay, &read("codex", &there), &two).pop().unwrap().unwrap().checkpoint.arr("others")[0].clone();
+    assert_eq!((server.str("before"), server.str("after"), server.num("files")), (Some(tree('1').as_str()), None, None));
+    std::fs::remove_file(path("codex", &there).unwrap()).unwrap();
     // Said again it is the same, and what the copy keeps of its own stays.
     change("codex", &new, |record| record.stretches.push(stretch(70.0, 80.0, 'e', 'f'))).unwrap();
     hand_on("codex", &old, &new, &stay).unwrap();

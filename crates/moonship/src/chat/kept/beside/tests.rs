@@ -23,7 +23,7 @@ impl At {
 
     fn begins(&mut self, terminal: u32, at: f64) {
         let told = self.told(terminal, at);
-        self.folder.settle(vec![Ask::Begins { told, shared: false, open: None }]);
+        self.folder.settle(vec![begins(&told)]);
     }
 
     fn rests(&mut self, terminal: u32, at: f64) {
@@ -52,6 +52,11 @@ impl Drop for At {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(path("codex", &self.session).unwrap());
     }
+}
+
+/// An agent began to work in the one repository of its project.
+fn begins(told: &Told) -> Ask {
+    Ask::Begins { told: told.clone(), which: Which::Alone, shared: false, open: None }
 }
 
 /// The time now, with room on both sides for clocks that tick.
@@ -204,8 +209,7 @@ fn work_begun_and_over_before_a_look_is_settled_by_the_next_one() {
     let first = rested();
     let (began, rests) = (at.told(3, first), at.rest(3, first + 10.0));
     let other = Told { session: format!("{}-b", at.session), ..at.told(4, first + 20.0) };
-    let ask = |told: &Told| Ask::Begins { told: told.clone(), shared: false, open: None };
-    at.folder.settle(vec![ask(&began), rests, ask(&other), Ask::Shared { terminal: 4 }]);
+    at.folder.settle(vec![begins(&began), rests, begins(&other), Ask::Shared { terminal: 4 }]);
     let one = at.last();
     assert_eq!((one.before == one.after, one.counts, one.to), (true, Some((0, 0, 0)), Some(first + 10.0)));
     let two = read("codex", &other.session).stretches.pop().unwrap();
@@ -218,7 +222,7 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     let mut at = At::new("kept-named");
     // Codex tells of a new conversation with its first message alone.
     let told = Told { session: String::new(), ..at.told(3, rested()) };
-    at.folder.settle(vec![Ask::Begins { told, shared: false, open: None }]);
+    at.folder.settle(vec![begins(&told)]);
     assert_eq!(at.record(), Record::default());
     at.lab.write("src/a.rs", "by the agent\n");
     let named = |session: &str| Ask::Named { terminal: 3, agent: "codex".into(), session: session.into() };
@@ -236,7 +240,7 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     assert_eq!(read("codex", &other).stretches.pop().unwrap().counts, Some((1, 1, 1)));
     std::fs::remove_file(path("codex", &other).unwrap()).unwrap();
     let told = Told { session: String::new(), ..at.told(3, rested()) };
-    at.folder.settle(vec![Ask::Begins { told, shared: false, open: None }]);
+    at.folder.settle(vec![begins(&told)]);
     at.lab.write("src/a.rs", "again\n");
     at.rests(3, moment());
     assert_eq!((at.last().counts, at.last().before.is_some()), (Some((1, 1, 1)), true));
@@ -344,6 +348,125 @@ fn agents_that_work_in_one_folder_at_once_are_told_apart_but_not_from_one_they_o
     }
 }
 
+/// Says that the project has the repositories of these labs from here on.
+fn project(labs: &[&Lab]) {
+    use crate::chat::several::tests::{place, tell};
+    let of = |(n, lab): (usize, &&Lab)| place(&format!("r{n}"), &format!("repository {n}"), Path::new(&real(&lab.dir).unwrap()));
+    tell(&labs.iter().enumerate().map(of).collect::<Vec<_>>());
+}
+
+/// From the first look to the counts, also where the conversation is known
+/// only in the middle of it.
+#[test]
+fn the_work_of_an_agent_is_kept_in_every_repository_of_its_project() {
+    let (at, server) = (At::new("kept-two"), Lab::new("kept-two-server"));
+    project(&[&at.lab, &server]);
+    let mut beside = Beside::new(None);
+    let told = Told { session: String::new(), ..at.told(3, rested()) };
+    beside.told(told.clone());
+    looked();
+    at.lab.write("src/a.rs", "by the agent\n");
+    server.write("src/a.rs", "by the agent, there\n");
+    server.write("src/new.rs", "new\n");
+    let named = Told { session: at.session.clone(), ..told };
+    beside.told(named.clone());
+    let to = moment();
+    beside.told(Told { works: false, at: to, ..named.clone() });
+    beside.end();
+    let record = at.record();
+    let [(own, None), (there, None)] = [&record.stretches, &record.others].map(|all| (all[0].clone(), all.get(1))) else { panic!("{record:?}") };
+    assert_eq!((own.at(), &own.folder, own.counts, own.to), (there.at(), &at.folder.folder, Some((1, 1, 1)), Some(to)));
+    assert_eq!((Some(there.folder.clone()), there.counts, there.to), (real(&server.dir), Some((2, 2, 1)), Some(to)));
+    // Each under the conversation's name in its own repository.
+    assert_eq!(server.git(&["show", &format!("{}:src/a.rs", there.before.as_ref().unwrap())]), "fn a() {}");
+    assert!(Repo::of(&server.dir).unwrap().record(&name("codex", &at.session).unwrap(), &there.before.unwrap()).is_some());
+
+    // An agent in the second alone is another one to it there, and only
+    // there; a chat in the project is one in both.
+    let mut beside = Beside::new(None);
+    beside.told(Told { at: moment(), ..named.clone() });
+    project(&[]);
+    let alone = Told { session: format!("{}-alone", at.session), folder: server.dir.to_str().unwrap().into(), ..at.told(4, moment()) };
+    beside.told(alone.clone());
+    beside.told(Told { works: false, at: moment(), ..alone.clone() });
+    beside.told(Told { works: false, at: moment(), ..named.clone() });
+    project(&[&at.lab, &server]);
+    beside.told(Told { at: moment(), ..named.clone() });
+    beside.told(Told { agent: String::new(), session: String::new(), ..at.told(5, moment()) });
+    beside.told(Told { works: false, at: moment(), ..named.clone() });
+    beside.end();
+    let (record, other) = (at.record(), read("codex", &alone.session));
+    let shared = |all: &[Stretch]| all.iter().map(|one| one.shared).collect::<Vec<_>>();
+    assert_eq!([shared(&record.stretches), shared(&record.others), shared(&other.stretches), shared(&other.others)], [vec![false, false, true], vec![false, true, true], vec![true], vec![]]);
+    std::fs::remove_file(path("codex", &alone.session).unwrap()).unwrap();
+
+    // Another conversation that it turned into has all of it.
+    let next = format!("{}-next", at.session);
+    let mut beside = Beside::new(None);
+    beside.told(Told { at: moment(), ..named.clone() });
+    beside.told(Told { session: next.clone(), ..named.clone() });
+    beside.told(Told { works: false, at: moment(), session: next.clone(), ..named });
+    beside.end();
+    let (left, has) = (at.record(), read("codex", &next));
+    assert_eq!([left.stretches.len(), left.others.len(), has.stretches.len(), has.others.len()], [3, 3, 1, 1]);
+    std::fs::remove_file(path("codex", &next).unwrap()).unwrap();
+}
+
+/// The next program goes on with it where it was: also where a repository
+/// joined the project meanwhile, whose files are kept from the next on.
+#[test]
+fn work_in_several_repositories_is_gone_on_with_in_each_and_one_that_joined_has_it_later() {
+    let (at, server, docs) = (At::new("kept-joins"), Lab::new("kept-joins-server"), Lab::new("kept-joins-docs"));
+    project(&[&at.lab, &server]);
+    let told = at.told(3, rested());
+    let mut beside = Beside::new(None);
+    beside.told(told.clone());
+    beside.end();
+    server.write("src/a.rs", "by the agent\n");
+    project(&[&at.lab, &server, &docs]);
+    let mut beside = Beside::new(None);
+    let goes_on = Told { fresh: false, at: (told.at / 1000.0).floor() * 1000.0, ..told.clone() };
+    beside.told(goes_on.clone());
+    beside.told(Told { works: false, fresh: true, at: moment(), ..told.clone() });
+    beside.told(Told { at: moment(), ..told.clone() });
+    beside.end();
+    let record = at.record();
+    let of = |lab: &Lab| record.others.iter().filter(|one| Some(&one.folder) == real(&lab.dir).as_ref()).map(|one| (one.from == told.at, one.to.is_some(), one.counts)).collect::<Vec<_>>();
+    assert_eq!((record.stretches.len(), record.stretches[0].counts), (2, Some((0, 0, 0))));
+    assert_eq!([of(&server), of(&docs)], [vec![(true, true, Some((1, 1, 1))), (false, false, None)], vec![(false, false, None)]]);
+    // At rest by the time the next looks: over in each.
+    let mut beside = Beside::new(None);
+    beside.told(Told { works: false, at: moment(), ..goes_on });
+    beside.end();
+    assert!(at.record().others.iter().all(|one| one.to.is_some()));
+}
+
+/// The files its agent waits for are kept in each, and each has its own as
+/// those before the work; one that has no Git any more says so.
+#[test]
+fn a_message_has_the_files_of_every_repository_kept_before_it() {
+    let (at, server, gone) = (At::new("kept-ahead-two"), Lab::new("kept-ahead-two-server"), Lab::new("kept-ahead-two-gone"));
+    project(&[&at.lab, &server, &gone]);
+    std::fs::rename(gone.dir.join(".git"), gone.dir.join("git")).unwrap();
+    rested();
+    crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
+    let held = at.record().held;
+    let folders: Vec<&str> = held.iter().map(|held| held.folder.as_str()).collect();
+    assert_eq!(folders, [at.folder.folder.clone(), real(&server.dir).unwrap()]);
+    let from = rested();
+    server.write("src/a.rs", "by the agent\n");
+    std::thread::sleep(Duration::from_millis(SOON as u64 + 100));
+    let mut beside = Beside::new(None);
+    beside.told(at.told(3, from));
+    beside.told(Told { works: false, at: moment(), ..at.told(3, 0.0) });
+    beside.end();
+    let record = at.record();
+    assert_eq!((record.stretches[0].before.as_ref(), record.held.len()), (Some(&held[0].tree), 0));
+    let of = |folder: &Path| record.others.iter().find(|one| Some(&one.folder) == real(folder).as_ref()).unwrap().clone();
+    assert_eq!((of(&server.dir).before.as_ref(), of(&server.dir).counts), (Some(&held[1].tree), Some((1, 1, 1))));
+    assert_eq!((of(&gone.dir).why.as_deref(), of(&gone.dir).to.is_some()), (Some(NO_GIT), true));
+}
+
 #[test]
 fn a_folder_with_no_repository_is_left_alone_and_one_too_large_says_so() {
     let at = At::new("kept-none");
@@ -368,7 +491,7 @@ fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_
     let mut at = At::new("kept-held");
     rested();
     crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
-    let held = at.record().held.unwrap();
+    let held = at.record().held.pop().unwrap();
     assert_eq!((held.folder.as_str(), held.tree.as_str()), (at.folder.folder.as_str(), at.lab.git(&["rev-parse", "HEAD^{tree}"]).as_str()));
     // Saved by the person just before the message went, and then the first
     // change of the agent, long before anyone looks again.
@@ -379,7 +502,7 @@ fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_
     std::thread::sleep(Duration::from_millis(SOON as u64 + 100));
     at.begins(3, from);
     let began = at.last();
-    assert_eq!((began.before.as_ref(), &began.unsure[..], at.record().held), (Some(&held.tree), &["README".to_owned()][..], None));
+    assert_eq!((began.before.as_ref(), &began.unsure[..], at.record().held), (Some(&held.tree), &["README".to_owned()][..], Vec::new()));
     at.rests(3, moment());
     assert_eq!(at.last().counts, Some((2, 2, 2)));
 }
@@ -391,12 +514,12 @@ fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_
 fn files_kept_for_another_message_are_not_taken_for_those_before_this_one() {
     let mut at = At::new("kept-held-else");
     crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
-    let held = at.record().held.unwrap();
+    let held = at.record().held.pop().unwrap();
     at.lab.write("src/a.rs", "as it is now\n");
     let from = rested();
     let not = |at: &mut At, held: Held, begins: f64| {
         let tree = held.tree.clone();
-        change("codex", &at.session, |record| record.held = Some(held)).unwrap();
+        change("codex", &at.session, |record| record.held = vec![held]).unwrap();
         at.begins(3, begins);
         assert_ne!(at.last().before, Some(tree));
         at.folder.open.clear();
@@ -417,7 +540,7 @@ fn files_kept_for_another_message_are_not_taken_for_those_before_this_one() {
 fn a_message_waits_for_its_files_only_where_they_are_kept_and_never_long() {
     use crate::chat::kept::{HOLD_REST, hold, hold_within};
     let at = At::new("kept-hold");
-    let held = |at: &At| at.record().held.is_some();
+    let held = |at: &At| !at.record().held.is_empty();
     hold("codex", &at.session, at.lab.dir.parent().unwrap());
     hold("codex", "../no name", &at.lab.dir);
     assert_eq!(at.record(), Record::default());
@@ -432,7 +555,7 @@ fn a_message_waits_for_its_files_only_where_they_are_kept_and_never_long() {
     let rest = at.record().rest;
     assert!(rest >= before + HOLD_REST && rest <= now_ms() + HOLD_REST, "{rest}");
     std::thread::sleep(Duration::from_millis(500));
-    change("codex", &at.session, |record| record.held = None).unwrap();
+    change("codex", &at.session, |record| record.held = Vec::new()).unwrap();
     hold("codex", &at.session, &at.lab.dir);
     assert!(!held(&at) && at.record().rest == rest);
     // And again once that is over.

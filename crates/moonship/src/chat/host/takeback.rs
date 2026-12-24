@@ -8,7 +8,7 @@ use super::opening::What;
 use super::*;
 use crate::chat::checkpoint::Restored;
 use crate::chat::drive::open::{self, Refusal};
-use crate::chat::several::{self, Backs, Place};
+use crate::chat::several::{self, Backs};
 use crate::chat::talk::{Back, Files, Mark, Stay};
 use crate::chat::went::Went;
 use crate::chat::turns::{Check, Done, Start, Turns, Way};
@@ -80,6 +80,8 @@ impl Taking {
         // As the checkpoints' thread tells a folder in Git, without Git.
         let at = Path::new(&folder);
         talk.outside_git = !folder.is_empty() && !at.ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
+        // It may have repositories in it, all the same.
+        talk.outside_git = talk.outside_git && several::of(at).is_empty();
         if driver.follows() {
             talk.reads_there();
             // A Helper's are of the turn it is asked in.
@@ -89,8 +91,6 @@ impl Taking {
             }
             return Taking { there, ..Taking::default() };
         }
-        // It may have repositories in it, all the same.
-        talk.outside_git = talk.outside_git && several::of(at).is_empty();
         // The files as they are first, to tell whether they changed before
         // a turn whose files are kept only once it began.
         let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, &folder));
@@ -257,7 +257,7 @@ impl Host {
             return error(crate::chat::drive::ELSEWHERE);
         }
         let result = match (what, there) {
-            ("rewind", true) => self.back_there(fd, &key, value.str("id").unwrap_or_default(), value.flag("files")).map(|()| None),
+            ("rewind", true) => self.back_there(fd, &key, value.str("id").unwrap_or_default(), value.flag("files"), value.flag("all")).map(|()| None),
             ("clear", _) => self.new_there(fd, &key).map(|()| None),
             (_, true) => self.undo_there(fd, &key).map(|()| None),
             ("rewind", false) => self.rewind(fd, &key, value),
@@ -567,9 +567,7 @@ const UNSURE: &str = "Moonship could not tell whether another agent works in thi
 /// own, and each other repository's by its name.
 fn folders(folder: &str, ways: &[Way]) -> Vec<(PathBuf, Option<String>)> {
     let own = PathBuf::from(folder);
-    // It is in the innermost of those around it.
-    let holds = |place: &&Place| own.starts_with(&place.folder) && !own.ancestors().take_while(|at| *at != place.folder).any(|at| at.join(".git").symlink_metadata().is_ok());
-    let others = ways.iter().filter_map(|way| way.place.as_ref()).filter(|place| !holds(place));
+    let others = ways.iter().filter_map(|way| way.place.as_ref()).filter(|place| !place.holds(&own));
     let others: Vec<_> = others.map(|place| (place.folder.clone(), Some(place.name.clone()))).collect();
     // Above them all it is in none, nor does one of its own go back.
     let here = (ways.is_empty() || others.len() < ways.len()).then_some((own, None));
@@ -597,10 +595,11 @@ pub(crate) fn other_agent_check(folders: Vec<(PathBuf, Option<String>)>, own: Op
 }
 
 /// The agents at work in one of `folders`, or in a folder in it or around
-/// it, in Terminals of this computer's Moonship other than `own`, as the
-/// Sidebar names them, each with which of the folders that is, told by the
-/// Core at `stream`. Not known (an error) where there is no Core, or it does
-/// not tell what each of its Terminals does within two seconds.
+/// it, or whose project has it, in Terminals of this computer's Moonship
+/// other than `own`, as the Sidebar names them, each with which of the
+/// folders that is, told by the Core at `stream`. Not known (an error) where
+/// there is no Core, or it does not tell what each of its Terminals does
+/// within two seconds.
 fn others_working(stream: Option<std::os::unix::net::UnixStream>, folders: &[&Path], own: Option<u32>) -> Result<Vec<(String, usize)>, ()> {
     use crate::wire::{Reply, Request};
     let mut stream = stream.ok_or(())?;
@@ -637,18 +636,18 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folders: &[&Pa
     // Each folder as given and as the disk names it (`/tmp` is
     // `/private/tmp` on a Mac): the Core tells the latter.
     let heres: Vec<(usize, PathBuf)> = folders.iter().enumerate().flat_map(|(at, folder)| [Some(folder.to_path_buf()), std::fs::canonicalize(folder).ok()].into_iter().flatten().map(move |here| (at, here))).collect();
-    let within = |a: &str| {
-        let a = Path::new(a);
+    let within = |a: &Path| {
         let one = heres.iter().filter(|(_, here)| here.parent().is_some()).find(|(_, here)| a.starts_with(here) || here.starts_with(a));
         one.filter(|_| a.parent().is_some()).map(|(at, _)| *at)
     };
+    let works_in = |folder: &Path| within(folder).or_else(|| several::of(folder).iter().find_map(|place| within(&place.folder)));
     let mut ids: Vec<&u32> = facts.keys().collect();
     ids.sort();
     Ok(ids
         .into_iter()
         .filter_map(|id| facts.get(id))
         .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && !(f.status == "working" && crate::claude::left_running(&f.message)))
-        .filter_map(|f| Some((f, within(&f.folder)?)))
+        .filter_map(|f| Some((f, works_in(Path::new(&f.folder))?)))
         .map(|(f, at)| {
             let agent = match f.app() {
                 "claude" => "Claude Code",
@@ -675,7 +674,7 @@ mod tests {
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
     use crate::chat::drive::{Event, Message};
-    use crate::chat::several::tests::{place, tell};
+    use crate::chat::several::{Place, tests::{place, tell}};
     use crate::chat::talk::STAYED;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -967,7 +966,16 @@ mod tests {
         let (folder, socket) = (lab.dir.to_str().unwrap().to_owned(), lab.dir.with_extension("sock"));
         core(&socket, vec![1, 2], vec![facts(1, "idle", "claude", "/dev/web", ""), facts(2, "working", "codex", &format!("{folder}/src"), "")]);
         let check = other_agent_check(vec![("/dev/web".into(), None), (lab.dir.clone(), Some("server".into()))], Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
-        assert_eq!((check.0)().err().as_deref(), Some("Codex in Terminal 2 works in server now: the files can be taken back once it stops."));
+        let works = "Codex in Terminal 2 works in server now: the files can be taken back once it stops.";
+        assert_eq!((check.0)().err().as_deref(), Some(works));
+        // And one elsewhere whose project has it, which may change files there.
+        for (others, refused) in [(vec![place("a1", "web", Path::new("/dev/web")), place("b2", "server", &lab.dir)], Some(works)), (Vec::new(), None)] {
+            let socket = lab.dir.with_extension(format!("sock{}", others.len()));
+            core(&socket, vec![1, 2], vec![facts(1, "idle", "claude", "/dev/docs", ""), facts(2, "working", "codex", "/dev/web", "")]);
+            tell(&others);
+            let check = other_agent_check(vec![(lab.dir.clone(), Some("server".into()))], Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
+            assert_eq!((check.0)().err().as_deref(), refused);
+        }
     }
 
     /// Resume; Send Now on the message sent with `key`, and its removal.

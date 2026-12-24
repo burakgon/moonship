@@ -2,7 +2,8 @@
 //! Terminals (`moonship chat keep`). The Core tells it, a line of JSON each,
 //! when the agent of a Terminal begins to work and when it rests again, and
 //! it keeps the files then, each folder on a thread of its own and behind
-//! whatever else the computer does. No agent waits for it: where the files
+//! whatever else the computer does: of a project with several repositories
+//! that is one for each. No agent waits for it: where the files
 //! were kept only once the work had begun, the times the system keeps of
 //! every file, which no program sets, tell which of them changed by then.
 //!
@@ -11,10 +12,10 @@
 //! also as its Core ends or becomes a newer version: the next one waits for
 //! that and goes on with what is kept.
 
-use super::{Held, Stretch, change, name, read};
+use super::{Held, Stretch, change, name, parts, read, real};
 use crate::chat::checkpoint::{Repo, TOO_MANY, Taken};
 use crate::chat::js::{J, now_ms};
-use crate::chat::turns::{CHANGED, NOT_YET, unread};
+use crate::chat::turns::{CHANGED, NO_GIT, NOT_YET, unread};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -82,12 +83,22 @@ impl Told {
         let of = told.arr("of").iter().filter_map(J::as_num).map(|id| id as u32).collect();
         Some(Told { terminal: told.num("terminal")? as u32, at: told.num("at")?, works: told.flag("works"), fresh: told.flag("fresh"), agent: text("agent"), session: text("session"), folder: text("folder"), of })
     }
+}
 
-    /// Whether `other`, at work in the same folder at the same time, is
-    /// another agent to it: not one it opened itself, for its own work.
-    fn beside(&self, other: &Told) -> bool {
+/// An agent at work, with the folders whose files it may change: its own, and
+/// those of the other repositories of its project.
+struct Work {
+    told: Told,
+    folders: Vec<String>,
+}
+
+impl Work {
+    /// Whether `other`, at work at the same time, is another agent to it in
+    /// `folder` of its own: not one it opened itself, for its own work.
+    fn beside(&self, folder: &str, other: &Work) -> bool {
         let inside = |a: &str, b: &str| a == b || a.strip_prefix(b.trim_end_matches('/')).is_some_and(|rest| rest.starts_with('/'));
-        self.terminal != other.terminal && !other.of.contains(&self.terminal) && (inside(&self.folder, &other.folder) || inside(&other.folder, &self.folder))
+        let mut at = std::iter::once(&other.told.folder).chain(&other.folders);
+        self.told.terminal != other.told.terminal && !other.told.of.contains(&self.told.terminal) && at.any(|at| inside(folder, at) || inside(at, folder))
     }
 }
 
@@ -139,10 +150,10 @@ pub(super) fn in_git(folder: &Path) -> bool {
 struct Beside {
     home: Option<PathBuf>,
     /// Those at work, each in the folder it began in, as the disk names it.
-    works: BTreeMap<u32, Told>,
-    /// The folder of the last work in each Terminal whose conversation was
+    works: BTreeMap<u32, Work>,
+    /// The folders of the last work in each Terminal whose conversation was
     /// not known by its end.
-    unnamed: HashMap<u32, String>,
+    unnamed: HashMap<u32, Vec<String>>,
     folders: HashMap<String, (Sender<Ask>, std::thread::JoinHandle<()>)>,
 }
 
@@ -155,24 +166,28 @@ impl Beside {
         match (self.works.remove(&told.terminal), told.works) {
             (None, true) => self.begins(told),
             (Some(was), true) => self.goes_on(was, told),
-            (Some(was), false) => {
+            // Of one whose files are not kept here nothing began.
+            (Some(was), false) if was.told.agent.is_empty() => {}
+            (Some(Work { told: was, folders }), false) => {
                 // Another conversation told in the same breath is the next.
                 let (agent, session) = if was.session.is_empty() { (told.agent, told.session) } else { (was.agent, was.session) };
-                if session.is_empty() {
-                    self.unnamed.insert(was.terminal, was.folder.clone());
+                for folder in &folders {
+                    self.ask(folder, Ask::Rests { terminal: was.terminal, at: told.at, agent: agent.clone(), session: session.clone(), open: None });
                 }
-                self.ask(&was.folder, Ask::Rests { terminal: was.terminal, at: told.at, agent, session, open: None });
+                if session.is_empty() {
+                    self.unnamed.insert(was.terminal, folders);
+                }
             }
             // At rest by the time it was looked at: work of it may have
             // begun before, and nobody heard its end.
             (None, false) if !told.fresh => {
-                if let Some(open) = left_open(&told) {
-                    self.ask(&open.folder.clone(), Ask::Rests { terminal: told.terminal, at: told.at, agent: told.agent, session: told.session, open: Some(open) });
+                for open in left_open(&told) {
+                    self.ask(&open.folder.clone(), Ask::Rests { terminal: told.terminal, at: told.at, agent: told.agent.clone(), session: told.session.clone(), open: Some(open) });
                 }
             }
             (None, false) => {
-                if let Some(folder) = self.unnamed.remove(&told.terminal) {
-                    self.ask(&folder, Ask::Named { terminal: told.terminal, agent: told.agent, session: told.session });
+                for folder in self.unnamed.remove(&told.terminal).unwrap_or_default() {
+                    self.ask(&folder, Ask::Named { terminal: told.terminal, agent: told.agent.clone(), session: told.session.clone() });
                 }
             }
         }
@@ -180,39 +195,54 @@ impl Beside {
 
     fn begins(&mut self, mut told: Told) {
         self.unnamed.remove(&told.terminal);
-        if let Some(folder) = std::fs::canonicalize(&told.folder).ok().and_then(|folder| folder.into_os_string().into_string().ok()) {
+        let parts = parts(&told.folder);
+        if let Some(folder) = real(Path::new(&told.folder)) {
             told.folder = folder;
         }
-        let shared = self.works.values().any(|other| told.beside(other));
-        let others: Vec<(String, u32)> = self.works.values().filter(|other| other.beside(&told)).map(|other| (other.folder.clone(), other.terminal)).collect();
-        for (folder, terminal) in others {
+        let work = Work { folders: parts.iter().map(|part| part.folder.clone()).collect(), told };
+        let theirs = |other: &Work| other.folders.iter().filter(|folder| other.beside(folder, &work)).map(|folder| (folder.clone(), other.told.terminal)).collect::<Vec<_>>();
+        for (folder, terminal) in self.works.values().flat_map(theirs).collect::<Vec<_>>() {
             self.ask(&folder, Ask::Shared { terminal });
         }
-        if !told.agent.is_empty() && Path::new(&told.folder).is_absolute() && in_git(Path::new(&told.folder)) {
-            let open = if told.fresh { None } else { left_open(&told).filter(|open| open.folder == told.folder) };
-            self.ask(&told.folder.clone(), Ask::Begins { told: told.clone(), shared, open });
+        if !work.told.agent.is_empty() {
+            let open = if work.told.fresh { Vec::new() } else { left_open(&work.told) };
+            let goes_on = open.iter().any(|open| open.folder == parts[0].folder);
+            for (n, part) in parts.into_iter().enumerate() {
+                let which = if part.place.is_none() { Which::Alone } else if n == 0 { Which::Own } else { Which::Other };
+                let open = open.iter().find(|open| goes_on && open.folder == part.folder).cloned();
+                // One that joined in the middle of the work is kept from the
+                // next on: nobody knows how its files were as this one began.
+                if goes_on && open.is_none() || which == Which::Alone && !in_git(Path::new(&part.folder)) {
+                    continue;
+                }
+                let shared = self.works.values().any(|other| work.beside(&part.folder, other));
+                self.ask(&part.folder, Ask::Begins { told: work.told.clone(), which, shared, open });
+            }
         }
-        self.works.insert(told.terminal, told);
+        self.works.insert(work.told.terminal, work);
     }
 
     /// It works still: which agent's it is, or which conversation, may be
     /// told only now, or be another.
-    fn goes_on(&mut self, was: Told, told: Told) {
+    fn goes_on(&mut self, was: Work, told: Told) {
+        let Work { told: was, folders } = was;
         if was.agent.is_empty() && !told.agent.is_empty() {
             return self.begins(Told { at: was.at, ..told });
         }
         let named = !told.session.is_empty() && (&told.agent, &told.session) != (&was.agent, &was.session);
         if named {
-            self.ask(&was.folder, Ask::Named { terminal: was.terminal, agent: told.agent.clone(), session: told.session.clone() });
+            for folder in &folders {
+                self.ask(folder, Ask::Named { terminal: was.terminal, agent: told.agent.clone(), session: told.session.clone() });
+            }
         }
         let (agent, session) = if named { (told.agent, told.session) } else { (was.agent, was.session) };
-        self.works.insert(was.terminal, Told { agent, session, folder: was.folder, of: told.of, ..was });
+        self.works.insert(was.terminal, Work { told: Told { agent, session, folder: was.folder, of: told.of, ..was }, folders });
     }
 
     fn ask(&mut self, folder: &str, ask: Ask) {
         let known = self.folders.contains_key(folder);
         // Only what begins there, or was left open there, is kept there.
-        if !known && matches!(ask, Ask::Named { .. } | Ask::Shared { .. }) {
+        if !known && matches!(ask, Ask::Named { .. } | Ask::Shared { .. } | Ask::Rests { open: None, .. }) {
             return;
         }
         if !known {
@@ -235,17 +265,26 @@ impl Beside {
     }
 }
 
-/// The stretch of the conversation told of that nobody saw the end of.
-pub fn left_open(told: &Told) -> Option<Stretch> {
-    name(&told.agent, &told.session)?;
-    read(&told.agent, &told.session).open(told.terminal).cloned()
+/// The stretch of the conversation told of that nobody saw the end of, in
+/// each repository it had.
+pub fn left_open(told: &Told) -> Vec<Stretch> {
+    if name(&told.agent, &told.session).is_none() { Vec::new() } else { read(&told.agent, &told.session).open(told.terminal) }
+}
+
+/// Which of its project's repositories a folder is to an agent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Which {
+    /// The one there is.
+    Alone,
+    Own,
+    Other,
 }
 
 /// What the thread of a folder is told.
 #[derive(Debug)]
 enum Ask {
     /// An agent began to work, or goes on with the stretch `open`.
-    Begins { told: Told, shared: bool, open: Option<Stretch> },
+    Begins { told: Told, which: Which, shared: bool, open: Option<Stretch> },
     /// It rests, or has since before it was looked at (`open`).
     Rests { terminal: u32, at: f64, agent: String, session: String, open: Option<Stretch> },
     /// The conversation it works in is known now, or is another one.
@@ -330,12 +369,15 @@ impl Open {
         let Some((agent, session)) = &self.of else { return };
         let stretch = &self.stretch;
         let _ = change(agent, session, |record| {
-            record.off = off.cloned();
+            if !stretch.other {
+                record.off = off.cloned();
+            }
             // Kept for this message, not for one that waits.
-            record.held.take_if(|held| held.from <= stretch.from);
-            match record.stretches.iter_mut().rev().find(|kept| (kept.terminal, kept.from) == (stretch.terminal, stretch.from)) {
+            record.held.retain(|held| held.folder != stretch.folder || held.from > stretch.from);
+            let all = record.list(stretch.other);
+            match all.iter_mut().rev().find(|kept| kept.is(stretch)) {
                 Some(kept) => *kept = stretch.clone(),
-                None => record.stretches.push(stretch.clone()),
+                None => all.push(stretch.clone()),
             }
         });
     }
@@ -390,7 +432,7 @@ impl Folder {
         let look = if asks.iter().any(Ask::looks) { self.look() } else { Look::None };
         for ask in asks {
             match ask {
-                Ask::Begins { told, shared, open } => self.begins(told, shared, open, &look),
+                Ask::Begins { told, which, shared, open } => self.begins(told, which, shared, open, &look),
                 Ask::Rests { terminal, at, agent, session, open } => self.rests(terminal, at, (agent, session), open, &look),
                 Ask::Named { terminal, agent, session } => self.named(terminal, agent, session),
                 Ask::Shared { terminal } => self.shared(terminal),
@@ -456,7 +498,7 @@ impl Folder {
         Since { files, blind, still: told.still.0 as f64 * 1000.0 + told.still.1 as f64 / 1e6 }
     }
 
-    fn begins(&mut self, told: Told, shared: bool, open: Option<Stretch>, look: &Look) {
+    fn begins(&mut self, told: Told, which: Which, shared: bool, open: Option<Stretch>, look: &Look) {
         let of = (!told.session.is_empty()).then(|| (told.agent.clone(), told.session.clone()));
         if let Some(stretch) = open {
             self.open.insert(told.terminal, Open { of, stretch, before: None, kept: true, after: None });
@@ -465,10 +507,11 @@ impl Folder {
             }
             return;
         }
-        let mut stretch = Stretch { terminal: told.terminal, folder: self.folder.clone(), from: told.at, shared, ..Stretch::default() };
+        let mut stretch = Stretch { terminal: told.terminal, folder: self.folder.clone(), from: told.at, shared, other: which == Which::Other, ..Stretch::default() };
         let mut before = None;
         match look {
-            Look::None => return,
+            Look::None if which == Which::Alone => return,
+            Look::None => stretch.why = Some(NO_GIT.to_owned()),
             Look::Not(why) => stretch.why = Some(why.clone()),
             Look::Taken(taken, from) => {
                 if !self.held(&told, taken, &mut stretch) {
@@ -495,9 +538,11 @@ impl Folder {
             return false;
         }
         let record = read(&told.agent, &told.session);
-        let rested = record.stretches.last().map_or(0.0, |last| last.to.unwrap_or(last.from));
+        // This one may be kept already, by the thread of another folder.
+        let last = record.stretches.iter().rev().find(|last| (last.terminal, last.from) != (told.terminal, told.at));
+        let rested = last.map_or(0.0, |last| last.to.unwrap_or(last.from));
         let ahead = |held: &Held| held.folder == self.folder && held.from >= rested && (told.at - HELD_BEFORE..=told.at).contains(&held.from);
-        let Some(held) = record.held.filter(ahead) else { return false };
+        let Some(held) = record.held.into_iter().find(ahead) else { return false };
         let since = self.since(taken, held.from);
         let later: HashSet<String> = self.since(taken, held.to.max(told.at - EARLY)).files.into_iter().collect();
         let unsure: Vec<String> = since.files.into_iter().filter(|path| !later.contains(path)).collect();
@@ -557,8 +602,7 @@ impl Folder {
         let before = open.name();
         let was = open.of.replace((agent, session));
         if let Some((agent, session)) = was {
-            let from = open.stretch.from;
-            let _ = change(&agent, &session, |record| record.stretches.retain(|kept| (kept.terminal, kept.from) != (terminal, from)));
+            let _ = change(&agent, &session, |record| record.list(open.stretch.other).retain(|kept| !kept.is(&open.stretch)));
             // Its files are kept under the new name as well: those this
             // program looked at again, else all the one before kept.
             open.kept = open.before.is_none();

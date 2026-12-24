@@ -2,7 +2,11 @@
 //! change is kept, shown and taken back in each of them.
 use super::claude::{STAND_IN, log, send};
 use super::copies::{answered, copy, goes_on};
+use super::doors::{draws, message, told};
+use super::files::terminal;
 use super::folders::trusts;
+use super::follow::say;
+use super::joined::{anew, talks};
 use super::*;
 
 /// A Moonship where `program` stands in for `agent`, and a project of `web`
@@ -48,6 +52,19 @@ const TOLD: &str = include_str!("several.json");
 pub(super) fn example(name: &str) -> &'static str {
     let (_, from) = TOLD.split_once(&format!("\n  \"{name}\": ")).unwrap_or_else(|| panic!("no {name}"));
     from.lines().next().unwrap().trim_end_matches(',')
+}
+
+/// What the checkpoint of a turn has for its own repository and the first of
+/// the others, by name.
+fn shape(turn: &str) -> Vec<String> {
+    let mut others = 0;
+    let mut second = |name: &str| {
+        others += usize::from(name == "3 id");
+        others == 1
+    };
+    let mut all: Vec<String> = members(checkpoint(turn)).into_iter().filter(|name| second(name) || name.starts_with("1 ")).collect();
+    all.sort();
+    all
 }
 
 /// The names of the members of the object at the start of `text`, down to its
@@ -114,17 +131,7 @@ fn a_turn_over_two_repositories_goes_back_in_both_or_in_neither() {
     assert!(own.contains(&format!(r#""name":"web","folder":"{web}","before":""#)) && first.contains(r#""files":1,"add":1,"del":1"#), "{first}");
     assert!(others.contains(&format!(r#""name":"server","folder":"{server}","before":""#)) && others.contains(r#""files":2,"add":2,"del":1"#), "{first}");
     // As the examples have it, but for a third.
-    let two = |text: &str| {
-        let mut others = 0;
-        let mut second = |name: &str| {
-            others += usize::from(name == "3 id");
-            others == 1
-        };
-        let mut all: Vec<String> = members(checkpoint(text)).into_iter().filter(|name| second(name) || name.starts_with("1 ")).collect();
-        all.sort();
-        all
-    };
-    assert_eq!(two(&first), two(example("turn")), "{first}");
+    assert_eq!(shape(&first), shape(example("turn")), "{first}");
     let turns = ms.ok(&["chat", "turns", &id]);
     let lines: Vec<Vec<&str>> = turns.lines().map(|line| line.split('\t').collect()).collect();
     assert_eq!(lines.iter().map(|line| (line[0], line[2..5].join(" "), line[7])).collect::<Vec<_>>(), [("1", "1 +1 -1".into(), "web"), ("1", "2 +2 -1".into(), "server")], "{turns}");
@@ -163,6 +170,74 @@ fn an_older_viewers_undo_takes_back_what_it_shows() {
     let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     assert_eq!(files(&all), ["one", "mine", "notes.txt one.txt"]);
+}
+
+/// The last turn in the Terminal `id`, with what it changed in two
+/// repositories, and a client of its chat with all it was told by then.
+fn changed(ms: &Moonship, id: &str) -> (Client, String, String) {
+    talks(ms, id);
+    let (mut client, first) = Client::reach(ms, id);
+    let last = |line: &str| line.rsplit_once(r#"","kind":"turn""#).map_or_else(String::new, |(_, turn)| turn.to_owned());
+    let whole = |line: &str| last(line).matches(r#""after":""#).count() == 2;
+    let told = first.iter().find(|line| whole(line)).cloned().unwrap_or_else(|| client.until(whole).pop().unwrap());
+    (client, first.join("\n"), last(&told))
+}
+
+/// As Codex's own program works in a Terminal, whether or not its chat is
+/// open: what is kept beside the Core is told and goes back as that of a
+/// chat with a program of its own.
+#[test]
+fn a_turn_in_a_terminal_goes_back_in_both_repositories_and_comes_again() {
+    let (ms, all) = two("codex", include_str!("shared.pl"));
+    draws(&ms);
+    told(&ms, "repositories", "2");
+    // Whose change right before an agent begins is nobody can tell.
+    std::thread::sleep(Duration::from_millis(400));
+    let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec codex", all[0].display())]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
+    say(&ms, &id, "hello", "• You said: hello", 1);
+    let words = "writes ../server/notes.txt one, ../server/one.txt made, notes.txt one";
+    say(&ms, &id, words, "• wrote one", 1);
+    let (mut client, first, turn) = changed(&ms, &id);
+    assert_eq!(shape(&turn), shape(example("turn")), "{turn}");
+    let (own, others) = turn.split_once(r#""others":["#).unwrap();
+    assert!(own.contains(r#""name":"web""#) && turn.contains(r#""files":1,"add":1,"del":1"#), "{turn}");
+    assert!(others.contains(r#""name":"server""#) && others.contains(r#""files":2,"add":2,"del":1"#), "{turn}");
+    let (as_committed, one) = (["as committed", "as committed", "notes.txt"], ["one", "one", "notes.txt one.txt"]);
+    assert_eq!(files(&all), one);
+    let back = |all: &str| format!(r#"{{"do":"rewind","id":"{}","files":true{all}}}"#, message(&first, words));
+    let (lines, answer) = asks(&mut client, &back(r#","all":true"#));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains(after_the_message(example("back"))), "{lines}\n{answer}");
+    assert_eq!(files(&all), as_committed);
+    // Undone in the program that reads it next, too.
+    let (mut client, _) = anew(&ms, &id, client);
+    let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    assert_eq!(files(&all), one);
+    let (lines, answer) = asks(&mut client, &back(""));
+    let said = after_the_message(example("backFirst")).replace("server and docs", "server");
+    assert!(answer.contains(r#""ok":true"#) && lines.contains(&said), "{lines}\n{answer}");
+    assert_eq!(files(&all), ["as committed", "one", "notes.txt one.txt"]);
+}
+
+/// Above its repositories, in a folder without Git, an agent works in none of
+/// its own: its turns there have the files of each all the same.
+#[test]
+fn a_turn_of_an_agent_above_its_repositories_has_the_files_of_each() {
+    let ms = agents();
+    let folder = ms.dir.join("folder");
+    let all = ["api", "web"].map(|name| repository(&folder.join(name)));
+    project(&ms, &folder, &[]);
+    told(&ms, "repositories", "2");
+    let id = terminal(&ms, "claude");
+    let words = "writes api/notes.txt one, web/notes.txt one";
+    say(&ms, &id, words, "wrote one", 1);
+    let (mut client, first, turn) = changed(&ms, &id);
+    let (own, others) = turn.split_once(r#""others":["#).unwrap();
+    assert!(own.contains(r#""name":"api""#) && others.contains(r#""name":"web""#) && turn.matches(r#""files":1,"add":1,"del":0"#).count() == 2, "{turn}");
+    let (lines, answer) = asks(&mut client, &format!(r#"{{"do":"rewind","id":"{}","files":true,"all":true}}"#, message(&first, words)));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too, in api and web."), "{lines}\n{answer}");
+    assert!(all.iter().all(|at| !at.join("notes.txt").exists()));
 }
 
 /// The id of the turn that a line tells of.

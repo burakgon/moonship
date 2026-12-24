@@ -100,13 +100,15 @@ sub ms { int(Time::HiRes::time() * 1000) }
 # Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
 # keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
 # wait for before it changes a file; a stand-in waits for this, however busy the computer is, for 8 seconds at most.
+# Of a project with several repositories, for those of each: `repositories` in its home says how many it has.
 sub files_kept {
     my ($top, $id, $since) = @_;
     1 while !-e "$top/.git" && $top =~ s{/[^/]*$}{};
-    return 1 if !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
+    my $several = told('repositories', 0);
+    return 1 if !$several && !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
     my ($said) = glob('"' . ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . "/moonship/chats/files\"/*-$id.json");
     open my $file, '<', $said // '' or return 0;
-    return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
+    return ($several || 1) <= grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
 }
 # A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
 # home holds, and while `changes` is there a file of its folder changes after it.
@@ -338,14 +340,16 @@ sub acts {
         return $does->();
     }
     if ($word eq 'writes') {
-        # Writes a file of its folder; while `holds` is in its home the turn goes on.
-        my ($path, $words) = split / /, $rest, 2;
+        # Writes files of its folder, a comma between two; while `holds` is in its home the turn goes on.
+        my @files = map { [split / /, $_, 2] } split /, /, $rest;
+        my ($path, $words) = @{ $files[-1] };
         my ($turn, $since, $ends, $does) = ($t->{turn}, Time::HiRes::time());
-        my $at = ($t->{cwd} // $ENV{PWD}) . "/$path";
-        my $writes = sub { open my $to, '>', $at or die "$path: $!"; print $to "$words\n"; close $to; after(0.1, $ends) };
+        my $folder = $t->{cwd} // $ENV{PWD};
+        my $at = "$folder/$path";
+        my $writes = sub { for (@files) { open my $to, '>', "$folder/$_->[0]" or die "$_->[0]: $!"; print $to "$_->[1]\n"; close $to } after(0.1, $ends) };
         $ends = sub { return if ($t->{turn} // 0) != $turn; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; says($t, "wrote $words"); ended($t, 'completed') };
         $does = sub {
-            return after(0.05, $does) if Time::HiRes::time() < $since + 0.4 || !files_kept($t->{cwd} // $ENV{PWD}, $t->{id}, $turn->{began});
+            return after(0.05, $does) if Time::HiRes::time() < $since + 0.4 || !files_kept($folder, $t->{id}, $turn->{began});
             return $writes->() if !-e "$ENV{HOME}/codex-folders" || may_write($t, $at);
             my $item = started($t, { type => 'fileChange', status => 'inProgress', changes => [{ path => $at, kind => { type => 'update' }, diff => "$words\n" }] });
             asks($t, 'item/fileChange/requestApproval', 'Would you like to make the following edits?', { itemId => $item->{id}, reason => undef }, $writes);

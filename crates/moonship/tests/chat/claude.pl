@@ -29,13 +29,16 @@ my $file = "$place/$session.jsonl";
 # Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
 # keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
 # wait for before it changes a file; a stand-in waits for this, however busy the computer is, for 8 seconds at most.
+# Of a project with several repositories, for those of each: `repositories` in its home says how many it has.
 sub files_kept {
     my ($top, $id, $since) = @_;
     1 while !-e "$top/.git" && $top =~ s{/[^/]*$}{};
-    return 1 if !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
+    my ($several, $many) = 0;
+    $several = <$many> if open $many, '<', "$ENV{HOME}/repositories";
+    return 1 if !$several && !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
     my ($said) = glob('"' . ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . "/moonship/chats/files\"/*-$id.json");
     open my $file, '<', $said // '' or return 0;
-    return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
+    return ($several || 1) <= grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
 }
 # A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
 # home holds, and while `changes` is there a file of its folder changes after it.
@@ -912,12 +915,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $last = $1 while $all =~ /"uuid":"([^"]+)"/g;
             $say->('appended'); next
         }
-        # A turn that writes a file of its folder, at the times it does; while
-        # `holds` is in its home it goes on. One that `leaves` a command in
-        # the background says at its end that it works still, with this alone
-        # to tell it by, until its next turn.
-        if ($line =~ /^(writes|leaves) (\S+) (.+)$/) {
-            my ($left, $path, $words, $since) = ($1 eq 'leaves', $2, $3, int(Time::HiRes::time() * 1000));
+        # A turn that writes files of its folder, a comma between two, at the
+        # times it does; while `holds` is in its home it goes on. One that
+        # `leaves` a command in the background says at its end that it works
+        # still, with this alone to tell it by, until its next turn.
+        if ($line =~ /^(writes|leaves) (\S+ .+)$/) {
+            my ($left, $since, @files) = ($1 eq 'leaves', int(Time::HiRes::time() * 1000), map { [split / /, $_, 2] } split /, /, $2);
+            my ($path, $words) = @{ $files[-1] };
             my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
             $n++;
             my ($last, $asked, $answered) = ($ends->(), $uuid->(), $uuid->());
@@ -925,7 +929,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->($json->encode({ type => 'user', uuid => $asked, parentUuid => $last, timestamp => $now->(), message => { role => 'user', content => $line } }) . "\n");
             select undef, undef, undef, 0.4;
             select undef, undef, undef, 0.05 until files_kept(Cwd::getcwd(), $session, $since);
-            { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
+            for (@files) { open my $to, '>', $_->[0] or die "$_->[0]: $!"; print $to "$_->[1]\n" }
             select undef, undef, undef, 0.1;
             select undef, undef, undef, 0.05 while -e "$ENV{HOME}/holds";
             $write->($json->encode({ type => 'assistant', uuid => $answered, parentUuid => $asked, timestamp => $now->(), message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Wrote $path: $words" }] } }) . "\n");

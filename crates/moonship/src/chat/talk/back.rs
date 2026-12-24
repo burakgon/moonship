@@ -6,10 +6,11 @@
 //! makes the going back final, and the files as they were are a checkpoint.
 
 use super::*;
-use crate::chat::checkpoint::Restored;
+use crate::chat::checkpoint::{Restored, Taken};
 use crate::chat::drive::open::{self, Refusal};
-use crate::chat::several::{Backs, Place, named};
+use crate::chat::several::{self, Backs, Place, named};
 use crate::chat::turns::{Way, sentence};
+use crate::chat::went::Trees;
 
 /// What a turn's checkpoints are told by in its item, and what a driver's
 /// own `set` of the item must not take away.
@@ -51,17 +52,18 @@ pub struct Files {
 }
 
 impl Files {
-    /// What the project's one repository had taken back, or the first.
-    pub fn trees(&self) -> Option<(String, String)> {
-        let (_, one) = self.backs.0.first()?;
-        Some((one.before.tree.clone(), one.to.clone().unwrap_or_default()))
+    /// What was taken back, as another program finds it.
+    pub fn trees(&self) -> Vec<Trees> {
+        self.backs.0.iter().map(|(place, one)| Trees { place: place.clone(), before: one.before.tree.clone(), back: one.to.clone().unwrap_or_default() }).collect()
     }
 
-    /// As another program kept it that went back in the project's one
-    /// repository, from checkpoint `before` to `to`.
-    pub fn kept(before: &str, to: &str) -> Files {
-        let taken = crate::chat::checkpoint::Taken { tree: before.to_owned(), ..Default::default() };
-        Files { backs: Backs(vec![(None, Restored { before: taken, to: Some(to.to_owned()), ..Restored::default() })]), stay: Vec::new(), first: true }
+    /// As another program left it that went back in a conversation of
+    /// `folder`: none where it left the files as they were.
+    pub fn kept(trees: &[Trees], folder: &str) -> Option<Files> {
+        let first = trees.first()?.place.as_ref().is_none_or(|first| several::of(std::path::Path::new(folder)).first().is_none_or(|own| own.folder == first.folder));
+        // How many files changed nobody kept, only in which any did.
+        let restored = |one: &Trees| Restored { before: Taken { tree: one.before.clone(), ..Taken::default() }, to: Some(one.back.clone()), changed: usize::from(one.before != one.back), ..Restored::default() };
+        Some(Files { backs: Backs(trees.iter().map(|one| (one.place.clone(), restored(one))).collect()), stay: Vec::new(), first })
     }
 }
 
@@ -75,9 +77,6 @@ pub struct Back {
     pub message: J,
     /// The turn it began, if it began one.
     pub turn: Option<String>,
-    /// The checkpoint of that turn: what the files of the first repository go
-    /// back to.
-    pub before: Option<String>,
     /// What the files of each repository go back to, the first first: as the
     /// first of the turns that go began, among those it is told in; or why
     /// that is not known.
@@ -198,10 +197,9 @@ impl Talk {
         let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !stays(e)).map(|e| e.id.clone()).collect();
         // The turn it began: the first after it.
         let turn = self.entries.iter().find(|e| e.at > at && e.kind == "turn").map(|e| e.id.clone());
-        let before = turn.as_deref().and_then(|turn| self.item(turn)).and_then(|turn| turn.get(CHECKPOINT)?.str("before").map(str::to_owned));
         let previous = self.entries.iter().rev().find(|e| e.at < at && e.at >= self.since && e.kind == "turn").map(|e| e.id.clone());
         let ways = self.ways_back(&gone);
-        Ok(Back { message, turn, before, ways, previous, gone })
+        Ok(Back { message, turn, ways, previous, gone })
     }
 
     /// What the files of each repository go back to as the turns among `gone`

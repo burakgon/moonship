@@ -274,10 +274,9 @@ impl Talk {
         };
         let told = kept::Told { turns: self.entries.iter().filter(|entry| came.contains(&entry.id)).filter_map(ran).collect(), ..kept::Told::default() };
         let head = |key: &str| self.head.str(key).unwrap_or_default();
-        let folder = std::fs::canonicalize(head("folder")).map(|folder| folder.display().to_string()).unwrap_or_default();
-        let stretches = kept::read(head("agent"), head("session")).stretches;
-        let late = kept::late(&told, &stretches).filter(|_| !stretches.is_empty());
-        let files = kept::files_of(&told, &stretches, &folder);
+        let (record, parts) = (kept::read(head("agent"), head("session")), kept::parts(head("folder")));
+        let late = kept::late(&told, &record, &parts).filter(|_| !record.stretches.is_empty());
+        let files = kept::files_of(&told, &record, &parts);
         let looks = told.turns.into_iter().zip(files).filter_map(|(turn, files)| Some((turn.id, files?.look?)));
         self.ran.looks.extend(looks);
         if late.is_some() {

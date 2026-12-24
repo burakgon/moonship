@@ -837,6 +837,12 @@ the folder, `from` and `to` in milliseconds, and `before`, `head`, `after`, `the
 turn's `checkpoint` and counts have them. It goes 30 days after the last change, or with the workspace. Whoever reads the
 conversation finds the stretches of a turn by the times the agent's own record gives it.
 
+In a project with several repositories the files are looked at in each of them, all at once, as the work begins and as it
+ends. `stretches` are those of the conversation's own (above them all, the project's first), and `"others":[…]` beside
+them has the same ones of the rest, by Terminal, `from` and `folder`. A turn's `checkpoint` tells them in its `others` as
+a chat's does, and `rewind` with `all` takes them back in each or in none. A repository that joins the project while an
+agent works is looked at from the next stretch on, and goes back as far as that; one taken out of it is told no more.
+
 - `before` is the folder as it was looked at right after the work began. What changed by then or during that look, or
   right after its end before that was looked at, is named in `unsure`: whose change it was nobody can tell, so it stays
   where files go back.
@@ -850,7 +856,8 @@ conversation finds the stretches of a turn by the times the agent's own record g
   began, and some had changed since they last were.", "another agent worked in this folder at the same time.", "you ran a
   command while it worked.", "it worked in another folder.", "its files were not kept when it ended.", or why none are
   kept in that folder at all. What it changed is shown all the same. A turn nothing is known of, as one of an earlier
-  version, has no `checkpoint`.
+  version, has no `checkpoint`. Two agents whose projects have a repository in common both work there, wherever each
+  began, and no files go back in it while another one does.
 - Going back takes only what the turns that go had changed. A file that changed after one of them ended, before the next
   began or since the last, stays as it is and is named, and so does one that is `unsure`. So does one no checkpoint
   holds, as it is too large or not a regular file, where it changed since the first of those turns began, and each

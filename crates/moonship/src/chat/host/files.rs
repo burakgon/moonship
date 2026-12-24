@@ -2,13 +2,16 @@
 //! beside the Core (`chat::kept`), whether or not anybody reads the
 //! conversation. Its reader finds there what each turn changed, by the times
 //! the agent's own record gives them, and tells it in their items as a chat
-//! does of its own. What goes back does on a thread, one thing at a time.
+//! does of its own, in every repository of its project. What goes back does
+//! on a thread, one thing at a time.
 
 use super::*;
-use crate::chat::checkpoint::{Repo, Restored};
-use crate::chat::kept::{self, All, Record, Told};
-use crate::chat::several::Backs;
-use crate::chat::turns::{AHEAD_MOST, Check, none, unread};
+use crate::chat::checkpoint::{Repo, TakingBack};
+use crate::chat::kept::{self, All, Part, Record, Told};
+use crate::chat::several::{Backs, each};
+use crate::chat::turns::{self, AHEAD_MOST, Check, NO_GIT, Way, none, unread};
+use crate::chat::went::Trees;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::SystemTime;
 
@@ -17,30 +20,33 @@ use std::time::SystemTime;
 const LAST_MOST: Duration = Duration::from_secs(10);
 const LAST: &str = "What the last turn changed is still being kept, so nothing was taken back. Try again in a moment.";
 
-/// Told the files as they are and as they will be, two checkpoints, before
-/// any of them is written: none is where it refuses.
+/// Told how the files of each repository go back, before any of them is
+/// written: none is where it refuses.
 pub(super) struct Kept(pub(super) Box<Tell>);
-type Tell = dyn FnOnce(&str, &str) -> Result<(), String> + Send;
+type Tell = dyn FnOnce(Vec<Trees>) -> Result<(), String> + Send;
 
 /// What the turns from number `first` of `told` on changed in conversation
-/// `session` goes back, once `check` holds, for the request `key`.
+/// `session` goes back in the repositories of `ways`, once `check` holds,
+/// for the request `key`.
 pub(super) struct Over {
     pub(super) key: String,
     pub(super) session: String,
     pub(super) told: Told,
     pub(super) first: usize,
+    pub(super) ways: Vec<Way>,
     pub(super) what: String,
     pub(super) check: Option<Check>,
     pub(super) kept: Kept,
 }
 
 enum Job {
-    /// The files as they are, before a message goes to conversation `session`.
-    Ahead { session: String },
+    /// The files as they are in `folders`, before a message goes to
+    /// conversation `session`.
+    Ahead { session: String, folders: Vec<String> },
     Over(Over),
-    /// A going back from checkpoint `back` to `to` undone, for the request
-    /// `key`: only what it changed, where it is still as that left it.
-    Undo { key: String, session: String, back: String, to: String, what: String, check: Option<Check> },
+    /// A going back undone by these `ways`, for the request `key`: only what
+    /// it changed, where it is still as that left it.
+    Undo { key: String, session: String, ways: Vec<Way>, what: String, check: Option<Check> },
     /// Conversation `to` goes on as a copy of `from` with the turns of `stay`.
     GoesOn { from: String, to: String, stay: Told },
     /// What a turn of conversation `session` changed in all.
@@ -77,6 +83,8 @@ pub(super) struct There {
     /// of that it is, and how often the times of its turns had changed.
     session: String,
     record: Record,
+    /// The repositories it was told in.
+    parts: Vec<Part>,
     written: Option<(u64, SystemTime, u64)>,
     times: Option<u64>,
     /// What turns that rested in their middle changed in all: nothing yet of
@@ -86,14 +94,14 @@ pub(super) struct There {
 
 impl There {
     /// Of a conversation of `agent` whose files are in `folder`, which is in
-    /// a repository.
+    /// a repository or has some.
     pub(super) fn new(agent: &str, folder: &str) -> Option<There> {
         let folder = std::fs::canonicalize(folder).ok()?.into_os_string().into_string().ok()?;
         let (jobs, asked) = channel();
         let (tell, done) = channel();
-        let files = Files { agent: agent.to_owned(), folder: folder.clone(), repo: None };
+        let files = Files { agent: agent.to_owned(), folder: folder.clone(), repos: HashMap::new() };
         std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || files.serve(&asked, &tell)).ok()?;
-        Some(There { agent: agent.to_owned(), folder, jobs, done, owed: 0, going_on: 0, session: String::new(), record: Record::default(), written: None, times: None, counted: HashMap::new() })
+        Some(There { agent: agent.to_owned(), folder, jobs, done, owed: 0, going_on: 0, session: String::new(), record: Record::default(), parts: Vec::new(), written: None, times: None, counted: HashMap::new() })
     }
 
     fn ask(&mut self, job: Job) {
@@ -107,15 +115,16 @@ impl There {
     }
 
     pub(super) fn ahead(&mut self, session: &str) {
-        self.ask(Job::Ahead { session: session.to_owned() });
+        let folders = kept::parts(&self.folder).into_iter().map(|part| part.folder).collect();
+        self.ask(Job::Ahead { session: session.to_owned(), folders });
     }
 
     pub(super) fn over(&mut self, over: Over) {
         self.ask(Job::Over(over));
     }
 
-    pub(super) fn undo(&mut self, key: &str, session: &str, (back, to): (&str, &str), what: &str, check: Option<Check>) {
-        self.ask(Job::Undo { key: key.to_owned(), session: session.to_owned(), back: back.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
+    pub(super) fn undo(&mut self, key: &str, session: &str, ways: Vec<Way>, what: &str, check: Option<Check>) {
+        self.ask(Job::Undo { key: key.to_owned(), session: session.to_owned(), ways, what: what.to_owned(), check });
     }
 
     fn goes_on(&mut self, from: &str, to: &str, stay: Told) {
@@ -126,7 +135,7 @@ impl There {
     /// The last turn of `talk`, where it ended a moment ago and its files may
     /// still be on their way to be kept.
     pub(super) fn waits(&self, talk: &Talk) -> Option<String> {
-        talk.ran_owed().then(|| kept::late(&talk.times_there(), &self.record.stretches)).flatten()
+        talk.ran_owed().then(|| kept::late(&talk.times_there(), &self.record, &self.parts)).flatten()
     }
 
     /// What was done since the last look.
@@ -171,27 +180,23 @@ impl There {
             self.record = kept::read(&self.agent, session);
         }
         (self.written, self.times) = (written, times);
+        self.parts = kept::parts(&self.folder);
         let told = talk.times_there();
-        let files = kept::files_of(&told, &self.record.stretches, &self.folder);
-        let late = kept::late(&told, &self.record.stretches);
+        let files = kept::files_of(&told, &self.record, &self.parts);
+        let late = kept::late(&told, &self.record, &self.parts);
         talk.files_there(told.turns.iter().zip(files).map(|(turn, files)| (turn.id.clone(), files.map(|files| self.counted(files)))).collect(), late.as_deref());
     }
 
     /// `files` with what its turn changed in all, once that is counted.
     fn counted(&mut self, mut files: kept::Files) -> kept::Files {
-        let Some(all) = files.all.take() else { return files };
-        match self.counted.get(&all) {
-            Some(changed) => {
-                if let Some((from, counts)) = changed {
-                    if *from != all.before {
-                        files.checkpoint.set("base", from.as_str());
-                    }
-                    files.counts = Some(*counts);
+        for (n, all) in std::mem::take(&mut files.all) {
+            match self.counted.get(&all) {
+                Some(Some((from, counts))) => files.counted(n, &all, from, *counts),
+                Some(None) => {}
+                None => {
+                    self.counted.insert(all.clone(), None);
+                    self.ask(Job::Count { session: self.session.clone(), all });
                 }
-            }
-            None => {
-                self.counted.insert(all.clone(), None);
-                self.ask(Job::Count { session: self.session.clone(), all });
             }
         }
         files
@@ -202,41 +207,43 @@ impl There {
 struct Files {
     agent: String,
     folder: String,
-    repo: Option<Repo>,
+    /// Those found so far, by the folders whose files are kept.
+    repos: HashMap<String, Repo>,
 }
 
 impl Files {
     fn serve(mut self, asked: &Receiver<Job>, tell: &Sender<Did>) {
         for job in asked {
             let did = match job {
-                Job::Ahead { session } => {
+                Job::Ahead { session, folders } => {
                     let began = Instant::now();
                     // Where they cannot be kept its message goes all the
                     // same: they are looked at as its turn begins, too.
-                    let (agent, folder) = (self.agent.clone(), self.folder.clone());
-                    if let Ok(repo) = self.repo() {
-                        let _ = kept::keep_ahead(repo, &agent, &session, &folder);
-                    }
+                    let agent = self.agent.clone();
+                    let repos = self.found(&folders).into_iter().zip(&folders).filter_map(|(repo, folder)| Some((folder.clone(), repo.ok()?)));
+                    kept::keep_ahead(repos.collect(), &agent, &session);
                     Did::Ahead { slow: began.elapsed() > AHEAD_MOST }
                 }
-                Job::Over(over) => Did::Restored { key: over.key.clone(), result: self.over(over).map(|one| Backs(vec![(None, one)])) },
-                Job::Undo { key, session, back, to, what, check } => {
-                    let name = self.name(&session);
-                    let result = check.map_or(Ok(()), |check| (check.0)()).and_then(|()| self.repo()?.undo(&name?, &back, &to, &what));
-                    Did::Restored { key, result: result.map(|one| Backs(vec![(None, one)])) }
-                }
+                Job::Over(over) => Did::Restored { key: over.key.clone(), result: self.over(over) },
+                Job::Undo { key, session, ways, what, check } => Did::Restored { key, result: self.undo(&session, &ways, &what, check) },
                 Job::GoesOn { from, to, stay } => {
-                    let names = self.name(&from).and_then(|from| Ok((from, self.name(&to)?)));
-                    if let Ok((old, new)) = names
-                        && self.repo().is_ok_and(|repo| repo.share(&old, &new).is_ok())
-                    {
-                        let _ = kept::hand_on(&self.agent, &from, &to, &stay);
+                    if let (Ok(old), Ok(new)) = (self.name(&from), self.name(&to)) {
+                        // In one that joined since, or could not be kept,
+                        // there is nothing to go on with.
+                        let folders: Vec<String> = kept::read(&self.agent, &from).folders().into_iter().collect();
+                        let goes_on = self.found(&folders).into_iter().flatten().filter(|repo| repo.share(&old, &new).is_ok()).count();
+                        if goes_on > 0 {
+                            let _ = kept::hand_on(&self.agent, &from, &to, &stay);
+                        }
                     }
                     Did::GoesOn
                 }
                 Job::Count { session, all } => {
-                    let turn = self.name(&session).and_then(|name| self.repo()?.turn(&name, &all.before, all.head.as_deref(), &all.after, all.then.as_deref(), all.began));
-                    Did::Counted { all, changed: turn.ok().map(|turn| (turn.from, (turn.files, turn.add, turn.del))) }
+                    let changed = self.name(&session).ok().and_then(|name| {
+                        let turn = self.found(std::slice::from_ref(&all.folder)).pop()?.ok()?.turn(&name, &all.before, all.head.as_deref(), &all.after, all.then.as_deref(), all.began).ok()?;
+                        Some((turn.from, (turn.files, turn.add, turn.del)))
+                    });
+                    Did::Counted { all, changed }
                 }
             };
             if tell.send(did).is_err() {
@@ -249,29 +256,64 @@ impl Files {
         kept::name(&self.agent, session).ok_or_else(|| "This conversation keeps no checkpoints.".to_owned())
     }
 
-    fn repo(&mut self) -> Result<&Repo, String> {
-        if self.repo.is_none() {
-            self.repo = Repo::found(std::path::Path::new(&self.folder)).map_err(|why| none(None, Some(&unread(why))))?;
+    /// The repositories of `folders`, in their order: where one is none, why
+    /// it could not be read, if that is so.
+    fn found(&mut self, folders: &[String]) -> Vec<Result<&mut Repo, Option<String>>> {
+        let new: Vec<&String> = folders.iter().filter(|folder| !self.repos.contains_key(*folder)).collect();
+        let mut not = HashMap::new();
+        for (folder, found) in new.iter().zip(each(new.clone(), |folder| Repo::found(Path::new(folder)))) {
+            match found {
+                Ok(Some(repo)) => drop(self.repos.insert((*folder).clone(), repo)),
+                Ok(None) => {}
+                Err(why) => drop(not.insert(*folder, unread(why))),
+            }
         }
-        self.repo.as_ref().ok_or_else(|| none(None, None))
+        let mut repos: HashMap<&String, &mut Repo> = self.repos.iter_mut().collect();
+        folders.iter().map(|folder| repos.remove(folder).ok_or_else(|| not.remove(folder))).collect()
     }
 
-    fn over(&mut self, over: Over) -> Result<Restored, String> {
-        let name = self.name(&over.session)?;
+    /// The repositories whose files go the `ways`, each kept as its `parts`
+    /// says; else why they cannot.
+    fn all(&mut self, ways: &[Way], parts: &[Part]) -> Result<Vec<&mut Repo>, String> {
+        let folders: Vec<String> = parts.iter().map(|part| part.folder.clone()).collect();
+        let not = |way: &Way, why: Option<String>| match &way.place {
+            None => none(None, why.as_deref()),
+            Some(_) => turns::refused(way, why.unwrap_or_else(|| NO_GIT.to_owned())),
+        };
+        self.found(&folders).into_iter().zip(ways).map(|(repo, way)| repo.map_err(|why| not(way, why))).collect()
+    }
+
+    fn parts(&self, ways: &[Way]) -> Vec<Part> {
+        ways.iter().map(|way| Part::of(&self.folder, way.place.clone())).collect()
+    }
+
+    fn undo(&mut self, session: &str, ways: &[Way], what: &str, check: Option<Check>) -> Result<Backs, String> {
+        check.map_or(Ok(()), |check| (check.0)())?;
+        let (name, parts) = (self.name(session)?, self.parts(ways));
+        turns::go_all(&name, ways, self.all(ways, &parts)?, what)
+    }
+
+    fn over(&mut self, over: Over) -> Result<Backs, String> {
+        let Over { session, told, first, ways, what, check, kept, .. } = over;
+        let (name, parts) = (self.name(&session)?, self.parts(&ways));
         let until = Instant::now() + LAST_MOST;
-        let stretches = loop {
-            let stretches = kept::read(&self.agent, &over.session).stretches;
-            if kept::whole(&over.told, &stretches) {
-                break stretches;
+        let record = loop {
+            let record = kept::read(&self.agent, &session);
+            if kept::whole(&told, &record, &parts) {
+                break record;
             }
             if Instant::now() > until {
                 return Err(LAST.to_owned());
             }
             std::thread::sleep(Duration::from_millis(50));
         };
-        over.check.map_or(Ok(()), |check| (check.0)())?;
-        let works = kept::works(&over.told, &stretches, &self.folder, over.first)?;
-        self.repo()?.back_over(&name, &works, &over.what, over.kept.0)
+        check.map_or(Ok(()), |check| (check.0)())?;
+        let ready = |repo: &Repo, n: usize| repo.taking_back(&name, &kept::works(&told, &record, &parts[n], first)?, &what);
+        let tells = |all: &[TakingBack]| {
+            let trees = ways.iter().zip(all).map(|(way, one)| Trees { place: way.place.clone(), before: one.before.clone(), back: one.to.clone() }).collect();
+            (kept.0)(trees).map_err(|why| format!("The way back could not be kept, so nothing was taken back ({why})."))
+        };
+        turns::in_all(&name, &ways, self.all(&ways, &parts)?, ready, tells, Repo::take_back)
     }
 }
 

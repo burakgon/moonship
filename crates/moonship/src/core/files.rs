@@ -136,7 +136,7 @@ fn serve<W: Write>(heard: &Receiver<AtWork>, start: impl Fn() -> Option<W>) {
         let id = told.terminal;
         // At rest since before anyone looked: there may be work nobody saw
         // the end of, and most often there is none.
-        if !told.works && !told.fresh && crate::chat::left_open(&told).is_none() {
+        if !told.works && !told.fresh && crate::chat::left_open(&told).is_empty() {
             continue;
         }
         let mut line = told.clone();

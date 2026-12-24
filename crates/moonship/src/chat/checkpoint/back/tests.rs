@@ -51,7 +51,7 @@ impl Told {
     }
 
     fn over(&self, works: &[Work]) -> Result<Restored, String> {
-        self.repo.back_over(NAME, works, "back", |_, _| Ok(()))
+        self.repo.taking_back(NAME, works, "back").map(|taking| self.repo.take_back(taking))
     }
 
     fn undo(&self, back: &Restored) -> Restored {
@@ -288,22 +288,17 @@ fn what_a_pull_brought_in_while_a_turn_ran_stays() {
 }
 
 #[test]
-fn nothing_is_written_before_the_way_back_is_kept_nor_where_it_cannot_be() {
+fn nothing_is_written_until_both_ends_are_known_with_which_an_undo_works() {
     let mut told = Told::new("way-back");
     told.turn(|lab| lab.write("src/a.rs", "by the turn\n"));
     let was = told.all();
-    let refused = told.repo.back_over(NAME, &told.works, "back", |_, _| Err("the disk is full".into()));
-    assert_eq!(refused.unwrap_err(), "The way back could not be kept, so nothing was taken back (the disk is full).");
+    drop(told.repo.taking_back(NAME, &told.works, "back").unwrap());
     assert_eq!(told.all(), was);
-    // Told both ends, with which an undo works though this one never ended.
-    let ends = std::cell::RefCell::new((String::new(), String::new()));
-    let back = told.repo.back_over(NAME, &told.works, "back", |before, to| {
-        assert_eq!(told.read("src/a.rs"), "by the turn\n");
-        *ends.borrow_mut() = (before.to_owned(), to.to_owned());
-        Ok(())
-    });
-    let back = back.unwrap();
-    assert_eq!((told.read("src/a.rs"), ends.into_inner()), ("fn a() {}\n".into(), (back.before.tree.clone(), back.to.clone().unwrap())));
+    let taking = told.repo.taking_back(NAME, &told.works, "back").unwrap();
+    assert_eq!(told.read("src/a.rs"), "by the turn\n");
+    let ends = (taking.before.clone(), taking.to.clone());
+    let back = told.repo.take_back(taking);
+    assert_eq!((told.read("src/a.rs"), &ends), ("fn a() {}\n".into(), &(back.before.tree.clone(), back.to.clone().unwrap())));
 }
 
 thread_local! {
