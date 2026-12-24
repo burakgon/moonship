@@ -1442,6 +1442,7 @@ fn what_is_begun_in_each_repository_goes_along_to_a_window_of_its_own_and_back()
     press(&mut both.app, 1, along::PRIMARY, ["s", "s", "S"]);
     until(|| std::fs::read_to_string(both.server.join("notes.txt")).unwrap() == "renew\n");
     both.app.click("button changes");
+    see(&mut both.app, "\nship-file 1.1 ");
     both.app.click("ship-file 1.1");
     // The diff goes on from one to the other there.
     both.app.click("change source");
