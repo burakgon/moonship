@@ -2061,8 +2061,9 @@ impl Bar {
         }
         let name = if entry.own { &entry.name } else { &entry.project };
         let from = self.name_marks(name, entry.shared, Rect { x, width: end - x, ..r }, Style::Name, if closed { c.secondary } else { c.label }, p) + p.px(6.);
-        // Its branch, and what runs there where no agent does.
-        let runs = entry.own && entry.agents.is_empty() && entry.line != entry.folder;
+        // Its branch, and what runs there where no agent does: a shell that
+        // is named after its folder says nothing with it.
+        let runs = entry.own && entry.agents.is_empty() && entry.line != entry.folder && entry.line.to_lowercase() != entry.name.to_lowercase();
         let beside = [entry.aside.as_str(), if runs { &entry.line } else { "" }];
         let beside = beside.into_iter().filter(|text| entry.own && !text.is_empty()).collect::<Vec<_>>().join(" · ");
         if !beside.is_empty() && end - from >= p.px(26.) {
@@ -3056,6 +3057,23 @@ mod tests {
         bar.projects.workspaces.reverse();
         bar.projects.index();
         assert_eq!((bar.entries()[0].name.as_str(), hues(&bar)), ("fjord", before));
+    }
+
+    /// “Orbit Orbit”, for a shell that calls itself after its folder.
+    #[test]
+    fn a_projects_line_does_not_say_its_name_twice() {
+        let mut bar = listing(&[("Orbit", "", "Orbit", "", &[1])]);
+        let mut beside = |title: &str| {
+            bar.facts.insert(1, Facts { title: title.into(), program: "zsh".into(), folder: "/code/Orbit".into(), ..Facts::default() });
+            bar.lay_out((1280, 800), 1.);
+            let marks = bar.marks(&Theme::named("dark").unwrap());
+            let row = marks.iter().find_map(|mark| if let Mark::Label { text, style: Style::Name, y, .. } = mark { (text == "Orbit").then_some(*y) } else { None }).unwrap();
+            let words = marks.iter().filter_map(|mark| if let Mark::Label { text, style: Style::Note, y, .. } = mark { ((*y - row).abs() < 12).then(|| text.to_string()) } else { None });
+            words.collect::<Vec<_>>()
+        };
+        assert_eq!(beside("cargo watch"), ["cargo watch"]);
+        assert_eq!(beside("orbit"), [] as [&str; 0]);
+        assert_eq!(beside("zsh"), [] as [&str; 0]);
     }
 
     #[test]
