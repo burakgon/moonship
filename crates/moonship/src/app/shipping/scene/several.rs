@@ -521,8 +521,11 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
     let full = visible(&head.one.of.name);
     d.of = Some(head.at as u8);
     let links: Vec<(&str, Action)> = head.stage.into_iter().chain(changed.then_some(("Open Diff", Action::OpenAll))).collect();
-    let over = there && (d.over(Action::Choose) || links.iter().any(|&(_, action)| d.over(action)));
-    if over {
+    let of_name = || std::iter::once(Action::Choose).chain(links.iter().map(|&(_, action)| action));
+    // Its links come under a pointer that moves there, never under a press:
+    // that is for what was there before it.
+    let pointed = there && of_name().any(|action| d.pointed(action));
+    if there && of_name().any(|action| d.over(action)) {
         let lit = if changed { Rect { y: text.y - d.px(4.), height: d.px(26.), ..row } } else { row };
         d.p.fill(Rect { x: row.x + d.px(4.), width: row.width - d.px(8.), ..lit }, 6., c.hover);
     }
@@ -557,7 +560,7 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
         d.p.sized(Rect { x: end, width: side, ..text }, Icon::Spinner(step), 12., c.secondary);
         end -= d.px(8.);
         said.push(doing.to_owned());
-    } else if over && changed && d.away.is_none() {
+    } else if pointed && changed && d.away.is_none() {
         for &(label, action) in links.iter().rev() {
             let width = d.wide(Style::Message, label) + d.px(10.);
             let rect = Rect { x: end - width, y: text.y - d.px(1.), width, height: d.px(20.) };

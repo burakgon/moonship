@@ -236,6 +236,19 @@ fn a_choice_moves_nothing_in_the_list_and_the_button_waits_a_moment() {
     assert!(panel.takes_press());
 }
 
+/// What can be done with all of one comes up under a pointer that moves to
+/// its name, and never under a press on it.
+#[test]
+fn a_press_on_a_name_brings_up_nothing_under_it() {
+    let mut panel = panel("beside", &web(&three()));
+    let links = |panel: &Shipping| words(panel, 360).lines().filter(|line| ["ship-stage-all 0 ", "ship-open-diff 0 "].iter().any(|link| line.starts_with(link))).count();
+    let name = Some(On { action: Action::Choose, of: Some(0) });
+    panel.held = name;
+    assert_eq!(links(&panel), 0);
+    panel.hover = name;
+    assert_eq!(links(&panel), 2);
+}
+
 /// A commit that goes while its person is in another repository says so
 /// there, and moves the choice neither then nor once it is chosen again.
 #[test]

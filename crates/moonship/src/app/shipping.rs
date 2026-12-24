@@ -2904,8 +2904,11 @@ impl Shipping {
                 if goes {
                     self.keep_place(&scene, look.area, mouse.y, true);
                 }
+                let pointed = self.hover.is_some();
                 let outcome = if goes { self.press(view, held, &scene) } else { Outcome::Stay };
-                if goes && self.several().is_some() {
+                // The rows moved round the pointer. A press before it moved
+                // brings up nothing that the next one would land on.
+                if goes && pointed && self.several().is_some() {
                     self.hover = self.scene(look, theme).at(mouse.x, mouse.y);
                 }
                 // What opened in the middle has the keys.

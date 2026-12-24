@@ -266,6 +266,37 @@ fn after_a_commit_the_next_with_changes_is_chosen_and_a_push_moves_nothing() {
     assert!(!both.host.0.join("server.git/refs/heads/topic").exists());
 }
 
+/// What can be done with all of a repository comes up beside its name under
+/// a pointer that moves there. A press where none moved is on the name, and
+/// so is the next one at the same place.
+#[test]
+fn a_name_has_its_links_for_a_pointer_and_not_for_a_press() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        git_in(server, &host.0, &["add", "-A"]);
+    });
+    let links = |app: &mut App| panel_of(app).iter().filter(|line| ["stage-all ", "unstage-all ", "open-diff "].iter().any(|link| line.starts_with(link))).cloned().collect::<Vec<_>>();
+    both.says("box 1.1 on");
+    both.app.click("ship-repository 1");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    both.app.click("ship-repository 1");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | folded");
+    assert_eq!(links(&mut both.app), [""; 0]);
+    let (x, y) = both.app.center_of("ship-repository 0");
+    both.app.ask(&format!("mouse move 0 {x} {y}"));
+    both.says("stage-all 0 Stage All");
+    assert_eq!(links(&mut both.app), ["open-diff 0 Open Diff", "stage-all 0 Stage All"]);
+    both.app.click("ship-stage-all 0");
+    both.says("repository 0 web, chosen, 1 file, 1 added, 1 removed | open");
+    both.says("box 0 on");
+    // The diff of all that is not committed there.
+    let (x, y) = both.app.center_of("ship-repository 1");
+    both.app.ask(&format!("mouse move 0 {x} {y}"));
+    both.app.click("ship-open-diff 1");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("changes ") && line.ends_with(" server · Uncommitted")));
+    both.says("repository 0 web, chosen, 1 file, 1 added, 1 removed | open");
+}
+
 #[test]
 fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     let mut both = Both::with(|host, web, server| {

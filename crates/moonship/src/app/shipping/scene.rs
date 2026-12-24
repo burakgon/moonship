@@ -297,8 +297,12 @@ impl Draft<'_> {
     }
 
     fn over(&self, action: Action) -> bool {
-        let on = Some(On { action, of: self.of });
-        self.hover == on || self.held == on
+        self.pointed(action) || self.held == Some(On { action, of: self.of })
+    }
+
+    /// The pointer came to lie on it, whatever is pressed.
+    fn pointed(&self, action: Action) -> bool {
+        self.hover == Some(On { action, of: self.of })
     }
 
     /// Added and removed lines at the end of a row: where they start.

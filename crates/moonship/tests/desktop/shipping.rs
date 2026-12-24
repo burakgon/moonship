@@ -191,7 +191,7 @@ pub(super) fn panel_of(app: &mut App) -> Vec<String> {
         let words: Vec<_> = line.split(' ').collect();
         let at = words.windows(4).position(|four| four.iter().all(|word| word.parse::<i32>().is_ok())).unwrap();
         // A row's number is a number too.
-        let at = if words.len() > at + 4 && words[at + 4].parse::<i32>().is_ok() && matches!(words[0], "file" | "commit" | "box" | "repository" | "reason" | "settings" | "unread") { at + 1 } else { at };
+        let at = if words.len() > at + 4 && words[at + 4].parse::<i32>().is_ok() && matches!(words[0], "file" | "commit" | "box" | "repository" | "reason" | "settings" | "unread" | "stage-all" | "unstage-all" | "open-diff") { at + 1 } else { at };
         [&words[..at], &words[at + 4..]].concat().join(" ").trim_end().to_owned()
     }).collect()
 }
