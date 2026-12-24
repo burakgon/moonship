@@ -166,4 +166,27 @@ class TerminalScreenTest {
         instrumentation.waitForIdleSync()
         assertFalse(cancelled)
     }
+
+    /** Several can come in one piece, and all but the last were gone from the grid before anybody looked. */
+    @Test fun everyFrameOfAProgramIsToldWhileTheGridHasIt() = onMain {
+        TerminalScreen(24, 3, history = TerminalHistory.FULL).use { screen ->
+            var changes = 0
+            val observer = ScreenObserver { _, _ -> changes++ }
+            screen.observe(observer, enabled = true)
+            val seen = mutableListOf<String>()
+            screen.onFrame = { seen += screen.text.lines().first() }
+            fun frame(text: String) = "\u001b[?2026h\u001b[H$text\u001b[K\u001b[5n\u001b[?2026l"
+            val output = screen.feed((frame("one") + frame("two") + frame("three").dropLast(3)).encodeToByteArray())
+            assertEquals(listOf("one", "two"), seen)
+            assertEquals("\u001b[0n".repeat(3), output.replies.decodeToString())
+            assertEquals("told once of the whole piece", 1, changes)
+            screen.feed("26l".encodeToByteArray())
+            assertEquals(listOf("one", "two", "three"), seen)
+            screen.onFrame = null
+            screen.feed(frame("four").encodeToByteArray())
+            assertEquals(3, seen.size)
+            assertEquals("four", screen.text.lines().first())
+            screen.observe(observer, enabled = false)
+        }
+    }
 }

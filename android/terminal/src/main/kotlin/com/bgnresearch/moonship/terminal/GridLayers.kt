@@ -7,48 +7,29 @@ import android.graphics.RenderNode
 import android.os.Build
 import androidx.annotation.RequiresApi
 
-/** Reuse immutable history pages and unchanged rows of styled live grids. */
+/** Reuse unchanged rows of styled live grids. */
 internal class GridLayers {
-    private var nodes: Nodes? = null
     private var live: LiveRows? = null
 
     fun draw(
-        canvas: Canvas, painter: GridPainter, screen: TerminalScreen, frame: TerminalFrame,
-        blink: Boolean, snapshot: Boolean, preview: Boolean, scale: Float,
+        canvas: Canvas, painter: GridPainter, screen: TerminalScreen, frame: TerminalFrame, blink: Boolean, preview: Boolean, scale: Float,
     ) {
-        if (!snapshot && live != null && frame.runCount < 128) {
-            live?.clear()
-            live = null
-        }
-        if (canvas.isHardwareAccelerated &&
-            frame.imageCount == 0 && !frame.hasBlink && frame.columns * frame.rows <= 65536
+        if (live != null && frame.runCount < 128) clear()
+        // Drawing cost follows styled runs and fallback glyphs. A wide terminal can have an expensive left column and empty space.
+        if (canvas.isHardwareAccelerated && !preview && frame.imageCount == 0 && !frame.hasBlink &&
+            frame.columns * frame.rows <= 65536 && frame.rows <= 128 && frame.runCount >= maxOf(256, frame.rows * 8)
         ) {
-            if (snapshot && Build.VERSION.SDK_INT >= 29) {
-                val batch = painter.canBatch(scale)
-                val cache = nodes?.takeIf { it.batch == batch } ?: Nodes(batch).also {
-                    nodes?.clear()
-                    nodes = it
-                }
-                cache.draw(canvas, painter, screen, frame)
-                return
-            }
-            // Drawing cost follows styled runs and fallback glyphs. A wide
-            // terminal can have an expensive left column and empty space.
-            if (!preview && !snapshot && frame.runCount >= maxOf(256, frame.rows * 8) && frame.rows <= 128) {
-                if (painter.canBatch(scale) && painter.drawIndexed(canvas, frame)) return
-                val rows = live ?: LiveRows(frame, painter).also { live = it }
-                rows.draw(canvas, painter, frame)
-                return
-            }
+            if (painter.canBatch(scale) && painter.drawIndexed(canvas, frame)) return
+            val rows = live ?: LiveRows(frame, painter).also { live = it }
+            rows.draw(canvas, painter, frame)
+            return
         }
         painter.drawGrid(canvas, screen, frame, blink)
     }
 
     fun clear() {
-        if (Build.VERSION.SDK_INT >= 29) nodes?.clear()
         live?.clear()
         live = null
-        nodes = null
     }
 
     private class LiveRows(frame: TerminalFrame, painter: GridPainter) {
@@ -180,32 +161,6 @@ internal class GridLayers {
                 canvas.drawRenderNode(node)
             }
             fun clear() = node.discardDisplayList()
-        }
-    }
-
-    @RequiresApi(29)
-    private class Nodes(val batch: Boolean) {
-        private val cache = LinkedHashMap<Any, RenderNode>(4, 0.75f, true)
-        fun draw(canvas: Canvas, painter: GridPainter, screen: TerminalScreen, frame: TerminalFrame) {
-            val node = cache.getOrPut(frame.identity) {
-                if (cache.size >= 3) cache.remove(cache.keys.first())?.discardDisplayList()
-                RenderNode("Moonship scrollback").apply {
-                    setPosition(0, 0, frame.columns * painter.cellWidth, frame.rows * painter.cellHeight)
-                }
-            }
-            if (!node.hasDisplayList()) {
-                val recording = node.beginRecording()
-                try {
-                    painter.drawGrid(recording, screen, frame, true, batch)
-                } finally {
-                    node.endRecording()
-                }
-            }
-            canvas.drawRenderNode(node)
-        }
-        fun clear() {
-            cache.values.forEach { it.discardDisplayList() }
-            cache.clear()
         }
     }
 }

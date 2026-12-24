@@ -5,15 +5,17 @@ package com.bgnresearch.moonship.terminal
  * supplies each fallback grapheme as one positioned run. Offsets here are
  * UTF-16 indices suitable for Canvas.drawText(char[], ...), never byte offsets.
  */
-internal class TerminalFrame {
+internal class TerminalFrame(
     // Identifies the viewer without retaining its reusable render buffers.
-    val identity = Any()
-    private val meta = LongArray(14)
-    var runs = IntArray(0)
+    val identity: Any = Any(),
+    private val meta: LongArray = LongArray(14),
+    runs: IntArray = IntArray(0), chars: CharArray = CharArray(0), images: LongArray = LongArray(0),
+) {
+    var runs = runs
         private set
-    var chars = CharArray(0)
+    var chars = chars
         private set
-    var images = LongArray(0)
+    var images = images
         private set
     val first get() = meta[0]
     val columns get() = meta[1].toInt()
@@ -48,6 +50,11 @@ internal class TerminalFrame {
             }
         }
     }
+
+    /** This grid as it is now, for who draws its rows later: the program can have gone on by then. */
+    fun keep() = TerminalFrame(
+        identity, meta.copyOf(), runs.copyOf(runCount * RUN), chars.copyOf(meta[12].toInt()), images.copyOf(imageCount * IMAGE),
+    ).also { it.imageSample = imageSample }
 
     fun asciiRun(base: Int): Boolean {
         val n = runs[base + LENGTH]

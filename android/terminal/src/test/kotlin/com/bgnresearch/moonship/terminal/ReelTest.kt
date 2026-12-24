@@ -1,0 +1,596 @@
+package com.bgnresearch.moonship.terminal
+
+import kotlin.math.abs
+import org.junit.Assert.*
+import org.junit.Test
+
+/** The text that a finger moves over a program that scrolls by itself: what is known of it, where it is shown, and what the wheel does for it. */
+class ReelTest {
+    /** Rows with these [words], some on a [ground] of their own. */
+    private fun rows(words: List<String>, ground: Map<Int, Long> = emptyMap()) = words.mapIndexed { index, text ->
+        ReelText.Row(ReelRow(mark(text), mark(text), ground[index] ?: 0), text)
+    }
+
+    /** The same number for the same words, 0 for none. */
+    private fun mark(words: String) = words.encodeToByteArray().fold(if (words.isEmpty()) 0L else 7L) { hash, byte ->
+        (hash xor byte.toLong()) * 1099511628211
+    }
+
+    private fun marks(vararg words: String) = LongArray(words.size) { mark(words[it]) }
+
+    // Which rows moved
+
+    @Test fun scrollingAProgramLeavesThePromptAndStatusRowsInPlace() {
+        val a = marks("Title", "First", "", "Second", "", "Third", "", "Fourth", "Status", "Input")
+        val b = marks("Title", "", "First", "", "Second", "", "Third", "", "Status", "Input")
+        assertEquals(RowTranslation(1..7, 1, 1..7), RowTranslation.measure(a, b, 1))
+        assertEquals(RowTranslation(1..7, -1, 1..7), RowTranslation.measure(b, a, -1))
+        // The answer to a notch from before the finger turned round.
+        assertEquals(-1, RowTranslation.measure(b, a, 1)?.distance)
+        assertNotEquals("where none can have come", -1, RowTranslation.measure(b, a, 1, both = false)?.distance)
+        assertNull(RowTranslation.measure(a, a, -1))
+        assertNull(RowTranslation.measure(marks("Title", "First", "", "selected", "", "updated", "", "Fourth", "Status", "Input"), a, -1))
+        assertNull(RowTranslation.measure(a, a.copyOf(9), -1))
+    }
+
+    @Test fun aFewRowsThatAreKnownToScrollAreToldByWhatTheyHave() {
+        val table = marks("a", "──", "b", "──", "c", "──", "d", "──", "e")
+        fun measure(from: Int, to: Int, known: IntRange? = 0..3) = RowTranslation.measure(
+            table.copyOfRange(from, from + 4), table.copyOfRange(to, to + 4), if (from > to) 1 else -1, known)?.distance
+        assertEquals(1, measure(3, 2))
+        assertEquals(-1, measure(2, 3))
+        assertEquals(1, measure(3, 2, known = null))
+        // Of four rows one alone is left to tell it.
+        assertEquals(3, RowTranslation.measure(marks("5", "6", "7", "8"), marks("2", "3", "4", "5"), 1, 0..3)?.distance)
+        val words = listOf(marks("x", "", "y", ""), marks("", "x", "", "y"), marks("", "", "x", ""))
+        assertEquals(1, RowTranslation.measure(words[0], words[1], 1, 0..3)?.distance)
+        assertEquals(1, RowTranslation.measure(words[1], words[2], 1, 0..3)?.distance)
+        assertNull(RowTranslation.measure(words[1], words[2], 1))
+        // Its one word is another: nothing says that it moved.
+        assertNull(RowTranslation.measure(words[1], marks("", "", "z", ""), 1, 0..3))
+    }
+
+    @Test fun aLineOfATableAtTheEdgeOfTheTextBelongsToIt() {
+        // The last row says the same before and after: another line of the same table came there.
+        val table = marks("a", "──", "b", "──", "c", "──", "$").toList()
+        val before = table.subList(1, 6) + table[6]
+        val after = listOf(mark("z"), mark("a")) + table.subList(1, 4) + table[6]
+        val found = RowTranslation.measure(before.toLongArray(), after.toLongArray(), 1)
+        assertEquals(2, found?.distance)
+        assertEquals(0..4, found?.rows)
+    }
+
+    /** The rows of a conversation from [top], with what Claude Code lays over the first and the last of them, over a prompt. */
+    private fun page(top: Int, changed: Set<Int> = emptySet(), pill: Boolean = false, message: Boolean = false): List<ReelText.Row<String>> {
+        val words = (0 until 10).map { "row ${top + it}" }.toMutableList()
+        val ground = (0 until 10).filter { top + it in changed }.associateWith { 5L }.toMutableMap()
+        if (pill) { words[9] = "Jump to bottom"; ground[9] = 9 }
+        if (message) { words[0] = "❯ my message"; ground[0] = 7 }
+        return rows(words + "" + "prompt", ground)
+    }
+
+    /** Lines of a change have a ground of their own, as what a program lays over its text has. That one stays while the text goes. */
+    @Test fun aLineOfAChangeAtTheEdgeGoesWithTheTextAndWhatLiesOverItStays() {
+        val changed = setOf(20, 28)
+        val text = ReelText(page(21, changed))
+        assertEquals(ReelText.Change.Moved(1), text.take(page(20, changed), 1))
+        assertEquals(0..9, text.area)
+        assertEquals(0..9, text.band)
+        assertEquals(ReelText.Change.Moved(1), text.take(page(19, changed), 1))
+        assertEquals(0..9, text.band)
+        assertEquals(2, text.place)
+        // It comes over a text that stands, and stays as that goes on.
+        assertEquals(ReelText.Change.None, text.take(page(19, changed, pill = true), 1))
+        assertEquals(0..8, text.band)
+        assertEquals(ReelText.Change.Moved(2), text.take(page(17, changed, pill = true), 1))
+        assertEquals(0..8, text.band)
+        assertTrue(text.overLast)
+        // At the end it is gone, in the same frame as the text moves.
+        assertEquals(ReelText.Change.Moved(-4), text.take(page(21, changed), -1))
+        assertEquals(0..9, text.band)
+        assertEquals(0, text.place)
+        assertFalse(text.overLast)
+        // Every row that was seen is known, and none of what lay over it.
+        for (row in -4..9) assertEquals("row ${21 + row}", text[row]?.ink)
+        assertEquals(0..4, text.reach)
+    }
+
+    @Test fun whatLaysItselfOverTheTextOnceTheDragIsOverIsNoneOfItsRowsAtTheNext() {
+        val first = ReelText(page(21))
+        first.take(page(20), 1)
+        first.take(page(19), 1)
+        // The words of Claude Code come some moments after its first frame, and the finger was gone by then.
+        val text = first.again(page(19, pill = true, message = true))
+        assertEquals(1..8, text.band)
+        assertEquals(2, text.place)
+        assertFalse(first.marked)
+        assertTrue(text.marked && text.overLast)
+        assertEquals("row 28", text[7]?.ink)
+        // The rows that the first drag saw are there at once: the three newer ones, and the one under the message.
+        assertEquals(-1..3, text.reach)
+        assertEquals("row 30", text[9]?.ink)
+        assertEquals("row 19", text[-2]?.ink)
+        // What has a ground stays where it is as the text goes on.
+        assertEquals(ReelText.Change.Moved(3), text.take(page(16, pill = true, message = true), 1))
+        assertEquals(1..8, text.band)
+        assertEquals("row 17", text[-4]?.ink)
+    }
+
+    /** A line of a change has a ground, too: at the foot of the text it is no word that Claude Code lays there. */
+    @Test fun aLineOfAChangeAtTheFootOfTheTextIsNotTakenForAWordOverIt() {
+        val changed = (28..33).toSet()
+        for (way in listOf(1, -1)) {
+            val text = ReelText(page(20, changed))
+            for (step in 1..6) {
+                assertEquals(ReelText.Change.Moved(way), text.take(page(20 - way * step, changed), way))
+                assertFalse("$step rows, $way", text.marked)
+                assertEquals("$step rows, $way", 0..9, text.band)
+            }
+        }
+    }
+
+    /**
+     * A message in the text has the very ground of the words that Claude Code lays over it. What is known of the row tells the one from the
+     * other.
+     */
+    @Test fun theWordOverTheTextIsToldFromAMessageUnderIt() {
+        val messages = setOf(20, 21, 40, 41)
+        fun row(number: Int) = if (number in messages) "message $number" else "row $number"
+        fun grid(top: Int, laid: Boolean = true): List<ReelText.Row<String>> {
+            val words = (0 until 10).map { row(top + it) }.toMutableList()
+            val ground = (0 until 10).filter { top + it in messages }.associateWith { 5L }.toMutableMap()
+            if (laid) {
+                listOf(40, 20).firstOrNull { it < top }?.let { words[0] = row(it); ground[0] = 5 }
+                words[9] = words[9].take(2) + " Jump to bottom"
+                ground.putIfAbsent(9, 9)
+            }
+            return rows(words + "" + "prompt", ground)
+        }
+        val text = ReelText(grid(50, laid = false))
+        assertEquals(ReelText.Change.Moved(1), text.take(grid(49, laid = false), 1))
+        assertFalse(text.marked)
+        assertEquals(0..9, text.band)
+        assertEquals(ReelText.Change.None, text.take(grid(49), 1))
+        for ((top, way) in (48 downTo 5).map { it to 1 } + (6 until 50).map { it to -1 }) {
+            assertEquals(ReelText.Change.Moved(way), text.take(grid(top), way))
+            assertTrue("$top", text.marked && text.overLast && !text.unsure)
+            assertEquals("$top", 8, text.band?.last)
+        }
+        // At the end it is gone.
+        assertEquals(ReelText.Change.Moved(-1), text.take(grid(50, laid = false), -1))
+        assertEquals(0..9, text.band)
+        assertFalse(text.overLast || text.unsure)
+        for (n in -45 until 10) assertEquals(row(50 + n), text[n]?.ink)
+
+        // Rows that were never seen come from below: of a message it cannot be told whether the word still lies over it.
+        val below = ReelText(grid(25))
+        for (top in 26 until 40) {
+            assertEquals(ReelText.Change.Moved(-1), below.take(grid(top), -1))
+            assertTrue("$top", below.overLast && below.marked)
+            assertEquals("$top", top in 31..32, below.unsure)
+        }
+    }
+
+    @Test fun whatLiesOverTheTextBeforeItFirstMovesIsNoneOfItsRows() {
+        val up = ReelText(page(15, pill = true, message = true))
+        assertEquals(ReelText.Change.Moved(2), up.take(page(13, pill = true, message = true), 1))
+        assertEquals(1..8, up.band)
+        for (row in -1..8) assertEquals("row ${15 + row}", up[row]?.ink)
+        assertNull(up[9])
+        // It goes with the first move, as the text comes to its end: that row is one of the text all the same.
+        val down = ReelText(page(15, pill = true, message = true))
+        assertEquals(ReelText.Change.Moved(-2), down.take(page(17), -1))
+        assertEquals(0..9, down.area)
+        assertEquals("row 26", down[11]?.ink)
+    }
+
+    @Test fun anotherPageKeepsWhereTheTextIsAndTakesNoRowOnAGroundForOneOfIt() {
+        val text = ReelText(rows((0 until 12).map { "row ${it + 20}" } + "" + "prompt"))
+        assertEquals(ReelText.Change.Moved(2), text.take(rows((0 until 12).map { "row ${it + 18}" } + "" + "prompt"), 1))
+        assertEquals(ReelText.Change.Torn, text.take(rows((0 until 12).map { "other $it" } + "" + "prompt"), 1))
+        assertEquals(0..11, text.band)
+        val other = text.again(rows(listOf("❯ my message") + (1 until 12).map { "else $it" } + "" + "prompt", mapOf(0 to 7L)))
+        assertEquals(0..11, other.area)
+        assertEquals(1..11, other.band)
+        assertEquals(0..0, other.reach)
+        assertNull(text.again(rows((0 until 12).map { "else $it" } + "question" + "yes")).area)
+    }
+
+    @Test fun rowsFromBeforeAJumpAreNotShownAtTheNextDrag() {
+        val text = ReelText(page(50))
+        text.take(page(48), 1)
+        assertEquals(ReelText.Change.Torn, text.take(page(20), 1))
+        // They glide out of sight, but nobody knows how far they are from what is seen now.
+        assertNotNull(text[9])
+        val next = text.again(page(20))
+        assertEquals(next.place..next.place, next.reach)
+        assertEquals(ReelText.Change.Moved(3), next.take(page(17), 1))
+        assertEquals(3, next.reach.last - next.reach.first)
+        for (row in next.band!!) assertEquals("row ${17 + row}", next[row - next.place]?.ink)
+    }
+
+    // Where it is shown
+
+    private val known = ReelMotion.Ends(older = 90.0, newer = -90.0, view = 30.0)
+    private val friction = ReelTrial.FRICTION
+
+    @Test fun theTextIsWhereTheFingerHasItAndComesToRestOnARow() {
+        for (rate in listOf(60.0, 120.0)) {
+            val motion = ReelMotion(30.0, friction = friction)
+            motion.step(1 / rate, known)
+            for (step in 1..40) {
+                motion.drag(0.3)
+                motion.step(1 / rate, known)
+                assertEquals(0.3 * step, motion.place, 0.0001)
+            }
+            motion.drag(-0.4)
+            motion.step(1 / rate, known)
+            assertEquals(11.6, motion.place, 0.0001)
+            motion.release(0.0, now = 1.0, least = 3.0)
+            assertEquals(12.0, motion.goal, 0.0)
+            var ticks = 0
+            while (!motion.rests(0.005) && ticks < 100) {
+                val before = motion.place
+                motion.step(1 / rate, known)
+                assertTrue(motion.place >= before)
+                ticks++
+            }
+            assertTrue("$ticks frames", ticks / rate < 0.4)
+        }
+    }
+
+    /** The numbers are those of `android.widget.OverScroller` on a display of 480 dots an inch. */
+    @Test fun aFlickGoesAsFarAndAsLongAsInEveryOtherList() {
+        val held = 0.015 * 9.80665 * 39.37 * 480 * 0.84
+        for ((speed, way, time) in listOf(Triple(300.0, 10.7, 0.102), Triple(3000.0, 582.9, 0.555), Triple(8000.0, 3200.5, 1.143))) {
+            assertEquals(way, Glide.rows(speed, held), 0.1)
+            assertEquals(-way, Glide.rows(-speed, held), 0.1)
+            assertEquals(time, Glide.seconds(way, speed), 0.001)
+            assertEquals(speed, Glide.speed(Glide.rows(speed, held), held), 0.01)
+        }
+        assertEquals(0.0, Glide.rows(0.0, held), 0.0)
+        // It sets out as fast as the finger went, and stands still at its end.
+        assertEquals(1 / 0.35, (1 - Glide.left(0.001)) / 0.001, 0.05)
+        assertEquals(0.0, Glide.left(0.999), 0.0001)
+        assertEquals(1.0, Glide.left(0.0), 0.0)
+        assertEquals(0.0, Glide.left(1.0), 0.0)
+    }
+
+    @Test fun aFlickRunsAsFarAtEitherRefreshRateAndASecondOneAddsUp() {
+        fun flick(speed: Double, view: Double = 30.0, rate: Double = 60.0, then: Double? = null): Pair<Double, Double> {
+            val motion = ReelMotion(view, friction = friction)
+            val ends = ReelMotion.Ends(9000.0, -9000.0, view)
+            var time = 1.0
+            motion.release(speed, time, least = 3.0)
+            if (then != null) {
+                repeat((0.2 * rate).toInt()) { motion.step(1 / rate, ends) }
+                time += 0.2
+                motion.hold(time)
+                motion.release(then, time + 0.05, least = 3.0)
+            }
+            while (!motion.rests(0.005) && time < 20) {
+                motion.step(1 / rate, ends)
+                time += 1 / rate
+            }
+            return motion.place to time - 1
+        }
+        val (slow, fast) = listOf(60.0, 120.0).map { flick(100.0, rate = it) }
+        assertEquals(nearest(Glide.rows(100.0, friction)), slow.first, 0.01)
+        assertEquals(slow.first, fast.first, 0.01)
+        assertEquals(slow.second, fast.second, 0.02)
+        assertTrue("${fast.second} s", fast.second < 1)
+        assertEquals(-slow.first, flick(-100.0).first, 0.01)
+        assertTrue(flick(100.0, then = 100.0).first > slow.first * 2)
+        assertTrue(flick(100.0, then = -100.0).first < 0)
+        // One too weak for another row, or for a list, is none.
+        assertEquals(0.0, flick(4.0).first, 0.001)
+        assertEquals(0.0, flick(2.0).first, 0.001)
+        assertEquals(0.0, flick(Double.POSITIVE_INFINITY).first, 0.0)
+        // A question left five rows of the text: a short flick does not run to its top, also where that is known only after it.
+        assertEquals(25.0, flick(500.0, view = 5.0).first, 0.01)
+        val motion = ReelMotion(40.0, friction = friction)
+        motion.release(500.0, 1.0, least = 3.0)
+        assertEquals(200.0, motion.goal, 0.0)
+        motion.step(1 / 60.0, ReelMotion.Ends(9000.0, -9000.0, 5.0))
+        assertEquals(25.0, motion.goal, 0.0)
+    }
+
+    @Test fun rowsThatComeLateAreMadeGoodWithoutALeap() {
+        for (sign in listOf(1, -1)) for (rate in listOf(60.0, 120.0)) {
+            val motion = ReelMotion(30.0, friction = friction)
+            var place = 0.0
+            var speed = 0.0
+            for (tick in 0 until rate.toInt()) {
+                val time = tick / rate
+                // The finger goes on; 12 rows come after a third of a second.
+                if (time < 0.5) motion.drag(sign * 20 / rate)
+                val far = if (time < 0.33) 0.0 else 12.0
+                motion.step(1 / rate, ReelMotion.Ends(if (sign > 0) far else 0.0, if (sign > 0) 0.0 else -far, 30.0))
+                val now = (motion.place - place) * rate
+                // It runs a little past the rows, never back, and no frame leaps ahead of the one before.
+                assertTrue(now * sign >= -0.001)
+                assertTrue(abs(now - speed) / rate < 1)
+                assertTrue(motion.place * sign <= far + ReelMotion.GRACE)
+                place = motion.place
+                speed = now
+            }
+            assertEquals(10.0, place * sign, 0.05)
+        }
+    }
+
+    @Test fun theTextStandsAtItsEndAndTellsHowFarItIsPulled() {
+        val motion = ReelMotion(30.0, friction = friction)
+        val ends = ReelMotion.Ends(older = 4.0, newer = 0.0, view = 30.0, first = true)
+        motion.step(0.0, ends)
+        repeat(60) {
+            motion.drag(0.5)
+            motion.step(1 / 60.0, ends)
+        }
+        assertEquals(4.0, motion.place, 0.0)
+        assertEquals(26.0, motion.past, 0.001)
+        // Pulled back, it is where it was before it goes.
+        motion.drag(-20.0)
+        motion.step(1 / 60.0, ends)
+        assertEquals(4.0, motion.place, 0.0)
+        assertEquals(6.0, motion.past, 0.001)
+        motion.drag(-7.0)
+        motion.step(1 / 60.0, ends)
+        assertEquals(3.0, motion.place, 0.001)
+        assertEquals(0.0, motion.past, 0.0)
+        motion.drag(5.0)
+        motion.step(1 / 60.0, ends)
+        motion.release(40.0, now = 1.0, least = 3.0)
+        motion.step(1 / 60.0, ends)
+        assertTrue(motion.rests(0.001))
+        assertEquals(4.0, motion.place, 0.0)
+        assertEquals("a finger that lets go at the end", 0.0, motion.struck(), 0.0)
+    }
+
+    @Test fun aGlideThatRunsIntoAnEndStandsThereAndTellsHowFastItCame() {
+        val motion = ReelMotion(30.0, friction = friction)
+        val ends = ReelMotion.Ends(older = 12.0, newer = 0.0, view = 30.0, first = true)
+        motion.step(0.0, ends)
+        motion.release(120.0, now = 1.0, least = 3.0)
+        var struck = 0.0
+        repeat(90) {
+            val before = motion.place
+            motion.step(1 / 60.0, ends)
+            assertTrue(motion.place >= before && motion.place <= 12)
+            if (struck == 0.0) struck = motion.struck()
+        }
+        assertTrue("$struck rows a second", struck > 20)
+        assertEquals("told once", 0.0, motion.struck(), 0.0)
+        assertEquals(12.0, motion.place, 0.0)
+        assertTrue(motion.rests(0.0))
+    }
+
+    @Test fun anEndThatIsKnownOnlyWhileTheFingerIsPastItDoesNotTakeTheTextBack() {
+        val motion = ReelMotion(30.0, friction = friction)
+        val open = ReelMotion.Ends(older = 0.0, newer = 0.0, view = 30.0)
+        motion.step(0.0, open)
+        repeat(20) {
+            motion.drag(0.5)
+            motion.step(1 / 60.0, open)
+        }
+        // No row came, and it ran a little past those that are there.
+        val stood = motion.place
+        assertTrue(stood > 1 && stood < ReelMotion.GRACE)
+        val end = open.copy(first = true)
+        motion.step(1 / 60.0, end)
+        assertEquals(stood, motion.place, 0.001)
+        assertEquals("what the finger was ahead by then pulls at nothing", 0.0, motion.past, 0.001)
+        motion.drag(2.0)
+        motion.step(1 / 60.0, end)
+        assertEquals(stood, motion.place, 0.001)
+        assertEquals(2.0, motion.past, 0.001)
+        motion.release(0.0, now = 1.0, least = 3.0)
+        repeat(60) { motion.step(1 / 60.0, end) }
+        assertEquals(0.0, motion.place, 0.005)
+    }
+
+    // The wheel
+
+    @Test fun claudeCodeGetsItsNotchesApartAndOneMoreAfterATurn() {
+        val wheel = ReelWheel(claude = true)
+        assertEquals(2, wheel.notches(0.6, 30.0, now = 1.0, exactly = false))
+        assertEquals(1.0, wheel.ahead, 0.0)
+        assertEquals("two packets within 40 ms", 0, wheel.notches(3.0, 30.0, now = 1.03, exactly = false))
+        assertEquals(1, wheel.notches(1.0, 30.0, now = 1.05, exactly = true))
+        assertTrue(wheel.went(1, now = 1.06, known = true))
+        assertTrue(wheel.went(1, now = 1.07, known = true))
+        assertFalse(wheel.waits)
+        // Closer notches go further: 1, 1, 1, 1, 2 and 2 rows.
+        assertEquals(6, wheel.notches(8.0, 30.0, now = 1.2, exactly = true))
+        assertEquals(8.0, wheel.ahead, 0.0)
+        assertTrue(wheel.went(8, now = 1.21, known = true))
+        assertEquals(-2, wheel.notches(-1.0, 30.0, now = 1.3, exactly = true))
+        // Without an answer it has no more rows that way, but it has on the other.
+        wheel.expire(now = 2.0, many = 1)
+        assertEquals(-1, wheel.ended)
+        assertFalse(wheel.waits)
+        assertEquals(0, wheel.notches(-1.0, 30.0, now = 2.1, exactly = true))
+        assertEquals(2, wheel.notches(1.0, 30.0, now = 2.2, exactly = true))
+    }
+
+    /** Where it is known which rows move. */
+    private fun answered(claude: Boolean = true) = ReelWheel(claude).also {
+        it.notches(1.0, 30.0, now = 0.1, exactly = true)
+        assertTrue(it.went(1, now = 0.12, known = true))
+        it.expire(now = 0.9, many = 1)
+    }
+
+    /**
+     * The way to the computer can hold notches up and bring them together: Claude Code then goes further for each, and its rows have to tell
+     * how far.
+     */
+    @Test fun noMoreNotchesAreOnTheirWayThanTheRowsInSightCanTell() {
+        val wheel = answered()
+        val sent = (0 until 40).sumOf { wheel.notches(90.0, 31.0, now = 1 + it * 0.05, exactly = false) }
+        assertTrue("$sent notches", sent in 8..39)
+        // They count as well once they had their time, for they can come yet.
+        val late = answered()
+        var first = 0
+        for (tick in 0 until 8) first += late.notches(90.0, 31.0, now = 1 + tick * 0.05, exactly = false)
+        late.forget()
+        assertFalse(late.waits)
+        assertEquals("$first notches", 0, late.notches(90.0, 31.0, now = 1.4, exactly = false))
+        // A question leaves four rows of the text: they go one by one.
+        val few = answered()
+        assertEquals(1, few.notches(9.0, 4.0, now = 1.0, exactly = false))
+        assertEquals(0, few.notches(8.0, 4.0, now = 1.05, exactly = false))
+        assertTrue(few.went(1, now = 1.06, known = true))
+        // That one was held up: what is sent now would come close after it.
+        assertEquals(0, few.notches(8.0, 4.0, now = 1.07, exactly = false))
+        assertEquals(1, few.notches(8.0, 4.0, now = 1.11, exactly = false))
+        // Before it is known which rows move, there are a few only.
+        assertTrue(answered().again(known = false).notches(90.0, 31.0, now = 1.0, exactly = false) <= 2)
+        assertTrue(answered().again(known = true).notches(90.0, 31.0, now = 1.0, exactly = false) > 4)
+    }
+
+    @Test fun theWheelLearnsHowFarANotchGoes() {
+        // Claude Code set to three times its own speed.
+        val claude = ReelWheel(claude = true)
+        assertEquals(3, claude.notches(9.0, 30.0, now = 1.0, exactly = false))
+        assertTrue(claude.went(6, now = 1.02, known = true))
+        assertEquals(3.0, claude.stride, 0.0)
+        claude.expire(now = 2.0, many = 1)
+        assertEquals(2, claude.notches(6.0, 30.0, now = 2.1, exactly = true))
+        assertEquals(6.0, claude.ahead, 0.0)
+        // Any other: three rows for each.
+        val other = ReelWheel(claude = false)
+        assertEquals(1, other.notches(1.0, 30.0, now = 1.0, exactly = false))
+        assertTrue(other.went(3, now = 1.02, known = true))
+        assertEquals(3.0, other.stride, 0.0)
+        assertEquals(2, other.notches(7.0, 30.0, now = 1.1, exactly = true))
+        // Another was on its way by the time that the first was answered.
+        val slow = ReelWheel(claude = false)
+        slow.allow(0.2)
+        assertEquals(1, slow.notches(1.0, 30.0, now = 1.0, exactly = false))
+        assertEquals(1, slow.notches(1.0, 30.0, now = 1.05, exactly = false))
+        assertTrue(slow.went(3, now = 1.2, known = true))
+        assertEquals(3.0, slow.stride, 0.0)
+        assertEquals(3.0, slow.ahead, 0.0)
+    }
+
+    /** What the way to the computer held up is an answer all the same. Text that goes on long after the last notches is new output. */
+    @Test fun aLateAnswerIsOneAndNewOutputIsNone() {
+        val wheel = ReelWheel(claude = false)
+        assertTrue(wheel.notches(-3.0, 30.0, now = 1.0, exactly = true) < 0)
+        wheel.expire(now = 1.3, many = null)
+        assertFalse(wheel.waits)
+        assertFalse(wheel.settled(1.3))
+        assertEquals(0, wheel.ended)
+        assertTrue(wheel.went(-3, now = 1.35, known = false))
+        assertTrue(wheel.settled(1.35))
+        assertFalse(wheel.went(-1, now = 3.0, known = false))
+        // Claude Code shows that it has more: then nothing else can move it.
+        assertTrue(wheel.went(-1, now = 3.0, known = true))
+    }
+
+    @Test fun lessThanItWentBeforeCanBeTheEndOfItsText() {
+        val wheel = ReelWheel(claude = false)
+        fun flick(at: Double, rows: Int) {
+            assertEquals(4, wheel.notches(12.0, 30.0, at, exactly = false))
+            assertTrue(wheel.went(rows, at + 0.02, known = true))
+            for (frame in 2..20) wheel.expire(at + frame / 60.0, many = 2)
+        }
+        assertEquals(1, wheel.notches(1.0, 30.0, now = 1.0, exactly = false))
+        assertTrue(wheel.went(3, now = 1.02, known = true))
+        wheel.expire(now = 1.8, many = 1)
+        assertEquals(3.0, wheel.stride, 0.0)
+        // Of twelve rows it had five.
+        flick(2.0, 5)
+        assertEquals("seen once", 3.0, wheel.stride, 0.0)
+        flick(3.0, 12)
+        flick(4.0, 5)
+        assertEquals("not twice in a row", 3.0, wheel.stride, 0.0)
+        flick(5.0, 5)
+        assertEquals(1.0, wheel.stride, 0.0)
+    }
+
+    /** Whether a program goes as far for each of many notches is learned, too. */
+    @Test fun theWheelLearnsWhetherManyNotchesGoFurther() {
+        val pager = ReelWheel(claude = false)
+        fun flick(at: Double) {
+            for (packet in 0 until 4) {
+                val now = at + packet * 0.05
+                val sent = pager.notches(12.0, 30.0, now, exactly = false)
+                pager.went(sent, now + 0.02, known = false)
+            }
+            pager.expire(at + 1.2, many = null)
+        }
+        flick(1.0)
+        assertEquals("a few could go as far", ReelWheel.Gain.UNKNOWN, pager.gain)
+        flick(4.0)
+        assertEquals(ReelWheel.Gain.EVEN, pager.gain)
+        assertEquals(1.0, pager.stride, 0.0)
+        // Closer notches that go further and further, as Claude Code's do.
+        val other = ReelWheel(claude = false)
+        assertEquals(1, other.notches(1.0, 30.0, now = 1.0, exactly = false))
+        assertTrue(other.went(1, now = 1.02, known = false))
+        val sent = (1..4).sumOf { other.notches(12.0, 30.0, now = 1 + it * 0.05, exactly = false) }
+        assertTrue("$sent notches", sent > 4)
+        assertTrue(other.went(sent * 3, now = 1.3, known = false))
+        assertEquals(ReelWheel.Gain.GROWS, other.gain)
+    }
+
+    @Test fun rowsThatCameTogetherAreNoAnswerToNotchesThatHaveOnlyJustLeft() {
+        val wheel = answered()
+        wheel.allow(0.18)
+        assertTrue(wheel.notches(4.0, 31.0, now = 1.0, exactly = false) > 0)
+        assertTrue(wheel.notches(4.0, 31.0, now = 1.05, exactly = false) > 0)
+        val last = wheel.ahead
+        assertTrue(wheel.notches(6.0, 31.0, now = 1.18, exactly = false) > 0)
+        val sent = wheel.ahead - last
+        // On their way the first two came close to each other: Claude Code went twice as far for them.
+        assertTrue(wheel.went(20, now = 1.2, known = true))
+        assertEquals(sent, wheel.ahead, 0.0)
+    }
+
+    /** What a shell wrote before glides on as every list on the phone, at any rate of the display and over a missed frame. */
+    @Test fun aShellsHistoryGlidesAsEveryList() {
+        val friction = ReelTrial.FRICTION
+        fun way(speed: Double, rate: Int): Double {
+            val coast = Coast()
+            coast.release(speed, friction, least = 3.0, now = 1.0)
+            var rows = 0.0
+            var frames = 0
+            while (coast.goes) {
+                val step = coast.travel(1.0 / rate)
+                assertTrue("back", step * speed >= 0)
+                rows += step
+                assertTrue("without an end", frames++ < 10 * rate)
+            }
+            assertEquals(0.0, coast.speed, 0.0)
+            return rows
+        }
+        for (speed in listOf(20.0, 60.0, 250.0, -120.0)) for (rate in listOf(30, 60, 90, 120, 144, 240))
+            assertEquals("$speed rows/s at $rate Hz", Glide.rows(speed, friction), way(speed, rate), 1e-9)
+        val coast = Coast()
+        coast.release(2.9, friction, least = 3.0, now = 1.0)
+        assertFalse("lifted slowly", coast.goes)
+        coast.release(Double.NaN, friction, least = 3.0, now = 1.0)
+        assertFalse(coast.goes)
+        assertEquals(0.0, coast.travel(0.1), 0.0)
+    }
+
+    @Test fun oneFlickAfterAnotherAddsUpInTheHistoryToo() {
+        val coast = Coast()
+        fun flick(speed: Double, at: Double): Double {
+            coast.release(speed, ReelTrial.FRICTION, least = 3.0, now = at)
+            return coast.speed
+        }
+        assertEquals(60.0, flick(60.0, at = 1.0), 0.0)
+        repeat(6) { coast.travel(1.0 / 120) }
+        val caught = coast.speed
+        assertTrue(caught in 30.0..60.0)
+        coast.hold(now = 1.1)
+        assertFalse(coast.goes)
+        assertEquals(60 + caught * 0.8, flick(60.0, at = 1.3), 1e-9)
+        // Another way, or after a rest, it is a flick of its own.
+        coast.hold(now = 1.4)
+        assertEquals(-60.0, flick(-60.0, at = 1.5), 0.0)
+        coast.hold(now = 2.0)
+        assertEquals(-60.0, flick(-60.0, at = 2.5), 0.0)
+    }
+}

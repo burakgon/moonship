@@ -142,6 +142,10 @@ interface TerminalCallbacks {
     fun onHistory(position: TerminalHistoryPosition?) {}
     /** Complete once, on the main thread. A null result ends the pending movement. */
     fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) { complete(null) }
+    /** Whether the program on the screen is Claude Code, whose text goes the further the closer notches of the wheel follow each other. */
+    fun showsClaudeCode(): Boolean = false
+    /** How long the way to the computer and back takes, in seconds, if that is known. */
+    fun latency(): Double? = null
     /** A primary-screen prompt can accept mouse clicks while the transcript stays in scrollback. */
     fun preferHistoryForFingerPan(): Boolean = false
     fun canSwipe(direction: TerminalDirection): Boolean = false

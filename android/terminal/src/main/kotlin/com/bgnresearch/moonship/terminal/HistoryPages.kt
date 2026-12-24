@@ -3,7 +3,9 @@ package com.bgnresearch.moonship.terminal
 import java.lang.ref.WeakReference
 import java.util.TreeMap
 import kotlin.math.abs
+import kotlin.math.expm1
 import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.roundToLong
 
 /**
@@ -41,8 +43,9 @@ internal class HistoryPages(private val view: TerminalView) {
         val top = position?.top ?: return live
         return pages[top]
     }
-    val firstDrawn: TerminalScreen? get() = if (moving || parked)
-        pages.floorEntry(origin + floor(offset).toLong())?.value else visible
+    /** The row at the top of what is seen. */
+    val firstRow get() = origin + floor(offset).toLong()
+    val firstDrawn: TerminalScreen? get() = if (moving || parked) pages.floorEntry(firstRow)?.value else visible
     val settled get() = !moving && wanted == null && (!parked || visible != null)
     val onRow get() = abs(offset - offset.roundToLong()) < 0.0001
     val currentTop get() = wanted ?: position?.top ?: live?.first ?: 0
@@ -50,7 +53,6 @@ internal class HistoryPages(private val view: TerminalView) {
         if (it.history == TerminalHistory.RECENT) maxOf(knownStart, it.historyFloor) else it.start
     } ?: 0
     val canScroll get() = live?.let { it.history != TerminalHistory.NONE && !it.alternate && it.first > start } == true
-    val atEdge get() = offset == difference(start) || offset == difference(newest)
     val recovering get() = moving && blocked && available() != offset
 
     private fun difference(row: Long) = (row - origin).toDouble()
@@ -321,14 +323,15 @@ internal class HistoryPages(private val view: TerminalView) {
         return target.coerceIn(difference(bounds.first), difference(bounds.last))
     }
 
-    fun move(delta: Double, elapsed: Double = 0.0) {
-        val screen = live ?: return
-        if (!moving || !delta.isFinite()) return
+    /** So many rows further, less than none for older ones. How many of them lie beyond an end of the history. */
+    fun move(delta: Double, elapsed: Double = 0.0): Double {
+        val screen = live ?: return 0.0
+        if (!moving || !delta.isFinite()) return 0.0
         val reversing = (target - offset) * delta < 0
         val reach = screen.rows * 1.5
-        target = ((if (reversing) offset else target) + delta)
-            .coerceIn(difference(minOf(start, newest)), difference(newest))
-            .coerceIn(offset - reach, offset + reach)
+        val wish = (if (reversing) offset else target) + delta
+        val within = wish.coerceIn(difference(minOf(start, newest)), difference(newest))
+        target = within.coerceIn(offset - reach, offset + reach)
         val range = range()
         if (target < offset && range.first > start && target - difference(range.first) < screen.rows * 1.4) {
             load(maxOf(start, range.first - screen.rows))
@@ -336,10 +339,11 @@ internal class HistoryPages(private val view: TerminalView) {
             load(minOf(newest, range.last + screen.rows))
         }
         val available = available()
-        offset = if (blocked && !reversing) offset + ScrollVelocity.recover(available - offset, screen.rows, elapsed)
+        offset = if (blocked && !reversing) offset + recover(available - offset, screen.rows, elapsed)
             else available
         blocked = offset != target
         view.invalidate()
+        return wish - within
     }
 
     /** Let a late page catch up at display rate before settling on an exact viewport. */
@@ -379,6 +383,9 @@ internal class HistoryPages(private val view: TerminalView) {
         }
         return lines.joinToString("\n").take(65536).dropLastWhile { it.isHighSurrogate() }
     }
+
+    /** The page that has this row, if one does. */
+    fun with(row: Long): TerminalScreen? = pages.floorEntry(row)?.value?.takeIf { row < it.first + it.rows }
 
     fun draw(drawPage: (TerminalScreen, Float) -> Unit) {
         if (moving || parked) {
@@ -497,5 +504,16 @@ internal class HistoryPages(private val view: TerminalView) {
             return null // The host is allowed to complete synchronously.
         }
         return window.result
+    }
+
+    companion object {
+        /** How much of a [distance] is made good in so many [seconds] once a page that was missing is here: never all of it in one leap. */
+        fun recover(distance: Double, rows: Int, seconds: Double): Double {
+            if (seconds <= 0 || !seconds.isFinite() || !distance.isFinite()) return 0.0
+            if (abs(distance) < 0.02) return distance
+            val dt = min(seconds, 0.05)
+            val limit = rows * dt * 6
+            return (-distance * expm1(-dt * 30)).coerceIn(-limit, limit)
+        }
     }
 }

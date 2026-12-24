@@ -10,35 +10,48 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalGesturesTest {
-    @Test fun tinyDragOnACompressedQuestionSendsAtMostOneNotchAndNoKeyboardFallback() = onMain {
+    @Test fun tinyDragOnACompressedQuestionSendsAtMostOneNotchAndNoKeyboardFallback() {
         for (tracking in listOf(true, false)) {
-            TerminalScreen(160, 52).use { screen ->
+            val events = Events()
+            lateinit var screen: TerminalScreen
+            lateinit var view: TerminalView
+            var y = 0f
+            var at = 0f
+            fun finger(action: Int, further: Float) {
+                onMain { view.event(action, 160f, y + further) }
+                awaitFrames()
+            }
+            onMain {
+                screen = TerminalScreen(160, 52)
                 val modes = "\u001b[?1049h" + if (tracking) "\u001b[?1002h\u001b[?1006h" else ""
                 screen.feed((modes + "Question\r\n  Continue?\r\n> yes\r\n  no\r\nEnter to confirm").encodeToByteArray())
-                val events = Events()
-                val view = terminalView(screen, events)
+                view = terminalView(screen, events)
                 view.fit(430, 380)
                 val grid = requireNotNull(view.projection)
-                val at = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + view.density * 2f
+                at = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + view.density * 2f
                 assertTrue(at > grid.rowHeight * 2)
-                val t = SystemClock.uptimeMillis()
-                val y = grid.rowHeight * 3.5f
-                view.event(MotionEvent.ACTION_DOWN, 160f, y, t)
-                view.event(MotionEvent.ACTION_MOVE, 160f, y + at, t + 16)
-                view.event(MotionEvent.ACTION_MOVE, 160f, y + at - 1, t + 22)
-                view.event(MotionEvent.ACTION_UP, 160f, y + at, t + 140)
-                val input = events.writes.joinToString("")
-                assertEquals("a correction at the recognition threshold must leave the prompt alone", "", input)
+                y = grid.rowHeight * 3.5f
+            }
+            try {
+                finger(MotionEvent.ACTION_DOWN, 0f)
+                finger(MotionEvent.ACTION_MOVE, at)
+                finger(MotionEvent.ACTION_MOVE, at - 1)
+                finger(MotionEvent.ACTION_UP, at)
+                assertEquals("a correction at the recognition threshold must leave the prompt alone", "", events.writes.joinToString(""))
                 assertEquals(0, events.activated)
-                view.cancelInput()
+                onMain { view.cancelInput() }
                 val deliberate = at + 13f * view.density
-                view.event(MotionEvent.ACTION_DOWN, 160f, y, t + 200)
-                view.event(MotionEvent.ACTION_MOVE, 160f, y + deliberate, t + 250)
-                view.event(MotionEvent.ACTION_UP, 160f, y + deliberate, t + 350)
+                finger(MotionEvent.ACTION_DOWN, 0f)
+                finger(MotionEvent.ACTION_MOVE, deliberate)
+                finger(MotionEvent.ACTION_UP, deliberate)
                 assertEquals(1, events.writes.joinToString("").count { it == '\u001b' })
                 assertTrue(events.wheels.all { it })
                 if (!tracking) assertEquals(listOf("\u001b[A"), events.writes)
-                view.cancelInput()
+            } finally {
+                onMain {
+                    view.release()
+                    screen.close()
+                }
             }
         }
     }
@@ -282,10 +295,13 @@ class TerminalGesturesTest {
         }
     }
 
-    @Test fun scaledMouseTapAndWheelRespectInputAndStopAtBoundedWindow() = onMain {
-        TerminalScreen(100, 40).use { screen ->
-            val events = Events()
-            val view = terminalView(screen, events)
+    @Test fun scaledMouseTapAndWheelRespectInputAndWaitForTheProgramsAnswer() {
+        val events = Events()
+        lateinit var screen: TerminalScreen
+        lateinit var view: TerminalView
+        onMain {
+            screen = TerminalScreen(100, 40)
+            view = terminalView(screen, events)
             screen.feed("\u001b[?1002h\u001b[?1006h".encodeToByteArray())
             view.fit(600, 430)
             val grid = requireNotNull(view.projection)
@@ -293,27 +309,36 @@ class TerminalGesturesTest {
             view.tapAt(grid.colWidth * 7.5f, grid.rowHeight * 6.5f)
             assertEquals("\u001b[<0;8;7M\u001b[<0;8;7m", events.writes.single())
             assertFalse(events.wheels.single())
-            val start = SystemClock.uptimeMillis()
-            view.event(MotionEvent.ACTION_DOWN, 200f, 50f, start)
+            view.event(MotionEvent.ACTION_DOWN, 200f, 50f)
+        }
+        try {
             repeat(10) {
-                view.event(MotionEvent.ACTION_MOVE, 200f, 90f + it * 35, start + it * 10 + 10)
-                // Notches go together, with a rest after them.
-                SystemClock.sleep(10)
+                onMain { view.event(MotionEvent.ACTION_MOVE, 200f, 90f + it * 35) }
+                awaitFrames(1)
             }
-            view.event(MotionEvent.ACTION_UP, 200f, 415f, start + 140)
-            val bytes = events.writes.drop(1).joinToString("")
-            assertEquals(8, bytes.count { it == '\u001b' })
-            assertTrue(events.wheels.drop(1).all { it })
-            assertTrue(bytes.contains("[<64;"))
-            view.cancelInput()
-            val count = events.writes.size
-            view.inputEnabled = false
-            assertFalse(view.sendWheel(7, GridHit(0, 0, 2, 3)))
-            assertEquals(count, events.writes.size)
-            view.inputEnabled = true
-            view.programScrollEnabled = false
-            assertFalse(view.sendWheel(7, GridHit(0, 0, 2, 3)))
-            assertEquals(count, events.writes.size)
+            onMain { view.event(MotionEvent.ACTION_UP, 200f, 415f) }
+            awaitFrames()
+            onMain {
+                // Whether it scrolls for the wheel at all its first answer has to tell: until then it gets one notch after another.
+                val bytes = events.writes.drop(1).joinToString("")
+                assertTrue(bytes, bytes.count { it == '\u001b' } in 1..3)
+                assertTrue(events.wheels.drop(1).all { it })
+                assertTrue(bytes.contains("[<64;"))
+                view.cancelInput()
+                val count = events.writes.size
+                view.inputEnabled = false
+                assertFalse(view.sendWheel(7, GridHit(0, 0, 2, 3)))
+                assertEquals(count, events.writes.size)
+                view.inputEnabled = true
+                view.programScrollEnabled = false
+                assertFalse(view.sendWheel(7, GridHit(0, 0, 2, 3)))
+                assertEquals(count, events.writes.size)
+            }
+        } finally {
+            onMain {
+                view.release()
+                screen.close()
+            }
         }
     }
 

@@ -125,6 +125,9 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     override fun onHistory(position: TerminalHistoryPosition?) = session.historyChanged(position)
     override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) = session.historyPage(top, complete)
 
+    override fun showsClaudeCode() = session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude
+    override fun latency() = host.health.latency?.let { it / 1000 }
+
     override fun preferHistoryForFingerPan(): Boolean {
         val facts = session.facts
         val agent = facts.app.ifEmpty { facts.program.substringAfterLast('/') }

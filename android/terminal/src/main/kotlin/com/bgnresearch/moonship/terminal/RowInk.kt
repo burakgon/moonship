@@ -1,0 +1,125 @@
+package com.bgnresearch.moonship.terminal
+
+import kotlin.math.ceil
+import kotlin.math.floor
+
+/** A grid as it was, kept: its rows are drawn once they are needed, when the program may have gone on. */
+internal class GridInk(val source: TerminalScreen?, val frame: TerminalFrame) {
+    /** The first run of each row, and the end of the last. */
+    val starts = IntArray(frame.rows + 1)
+    /** Over which rows an image lies. */
+    var pictured: BooleanArray? = null
+}
+
+/** What a row is drawn with. */
+internal class RowInk(val grid: GridInk, val row: Int) {
+    val pictured get() = grid.pictured?.get(row) == true
+}
+
+internal typealias DrawnRow = ReelText.Row<RowInk>
+
+/**
+ * The rows of this grid, each with what it says and how it looks: rows that look the same are drawn as one picture, and by what they say it is
+ * told how far they went. The size of a cell says how many rows an image covers.
+ */
+internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHeight: Int): List<DrawnRow> {
+    val kept = keep()
+    val grid = GridInk(source, kept)
+    val r = kept.runs
+    val chars = kept.chars
+    val look = LongArray(rows)
+    val words = LongArray(rows)
+    val ground = LongArray(rows)
+    var run = 0
+    for (row in 0 until rows) {
+        grid.starts[row] = run
+        var seen = if (reverse) mix(0, 1) else 0L
+        var said = 0L
+        var stands = 0L
+        // Neighbors of one color are one piece of ground, however their text divides them.
+        var color = 0
+        var first = 0
+        var end = 0
+        fun lay() {
+            if (color != 0) stands = mix(stands, first.toLong() or (end.toLong() shl 16) or (1L shl 40))
+        }
+        while (run < runCount && r[run * TerminalFrame.RUN + TerminalFrame.ROW] == row) {
+            val i = run * TerminalFrame.RUN
+            run++
+            val col = r[i + TerminalFrame.COL]
+            val width = r[i + TerminalFrame.WIDTH]
+            val length = r[i + TerminalFrame.LENGTH]
+            val flags = r[i + TerminalFrame.FLAGS]
+            seen = mix(seen, r[i + TerminalFrame.FG].toLong() and 0xffffffffL or (r[i + TerminalFrame.BG].toLong() shl 32))
+            seen = mix(seen, r[i + TerminalFrame.UL_COLOR].toLong() and 0xffffffffL or (flags.toLong() shl 32))
+            seen = mix(seen, col.toLong() or (width.toLong() shl 16) or (length.toLong() shl 32))
+            val start = r[i + TerminalFrame.OFFSET]
+            val single = length == width
+            for (n in 0 until length) {
+                val char = chars[start + n].code.toLong()
+                seen = mix(seen, char)
+                // The same words are the same however they are colored, and wherever that divides them.
+                if (char != 0x20L && flags and TerminalFrame.HIDDEN == 0) said = mix(said, char or ((col + (if (single) n else 0) + 1L) shl 16))
+            }
+            val own = if (flags and TerminalFrame.INVERSE != 0) r[i + TerminalFrame.FG].inv() else r[i + TerminalFrame.BG]
+            if (own == color && end == col) end = col + width else {
+                lay()
+                color = own
+                first = col
+                end = col + width
+            }
+        }
+        lay()
+        look[row] = seen
+        words[row] = said
+        ground[row] = stands
+    }
+    grid.starts[rows] = run
+    for (index in 0 until imageCount) {
+        val at = index * TerminalFrame.IMAGE
+        val covers = kept.imageRows(at, cellWidth, cellHeight)
+        for (row in maxOf(0, covers.first)..minOf(rows - 1, covers.last)) {
+            val pictured = grid.pictured ?: BooleanArray(rows).also { grid.pictured = it }
+            pictured[row] = true
+            // Which image it is, and which part of it stands here.
+            look[row] = mix(mix(look[row], kept.images[at]), row - kept.images[at + 4])
+            for (field in 5 until TerminalFrame.IMAGE - 1) look[row] = mix(look[row], kept.images[at + field])
+        }
+    }
+    return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it]), RowInk(grid, it)) }
+}
+
+/** Over which rows the image that is told of [at] this place lies. */
+private fun TerminalFrame.imageRows(at: Int, cellWidth: Int, cellHeight: Int): IntRange {
+    val (width, height) = images[at + 1] to images[at + 2]
+    if (width <= 0 || height <= 0) return IntRange.EMPTY
+    val w = images[at + 11].coerceIn(0, width - images[at + 9].coerceIn(0, width))
+    val h = images[at + 12].coerceIn(0, height - images[at + 10].coerceIn(0, height))
+    if (w == 0L || h == 0L) return IntRange.EMPTY
+    val top = images[at + 4] * cellHeight.toDouble() + images[at + 14]
+    val bottom = top + imageHeight(images, at, w.toFloat(), h.toFloat(), cellWidth, cellHeight)
+    return floor(top / cellHeight).toInt()..ceil(bottom / cellHeight).toInt() - 1
+}
+
+/** The rows of the history's pages, for as long as those are in sight. */
+internal class HistoryRows {
+    private val pages = LinkedHashMap<Any, List<DrawnRow>>(8, 0.75f, true)
+    private var painter: GridPainter? = null
+
+    fun of(painter: GridPainter, page: TerminalScreen): List<DrawnRow>? {
+        if (this.painter !== painter) clear()
+        this.painter = painter
+        val frame = page.displayFrame ?: return null
+        pages[frame.identity]?.let { return it }
+        // Two are in sight at most, and one comes next on either side.
+        if (pages.size >= 4) pages.remove(pages.keys.first())
+        return painter.rows(page, frame).also { pages[frame.identity] = it }
+    }
+
+    fun clear() = pages.clear()
+}
+
+private fun mix(hash: Long, value: Long): Long {
+    val mixed = (hash xor value) * -0x61c8864680b583ebL
+    return mixed xor (mixed ushr 32)
+}

@@ -79,7 +79,7 @@ class TerminalThroughputTest {
     private fun measureWindow(dense: Boolean, mode: Mode = Mode.EDIT) {
         val limit = if (metrics) 150 else 12
         val rolling = mode == Mode.ROLL
-        val repaint = mode == Mode.REPAINT || mode == Mode.PROGRAM
+        val repaint = mode == Mode.REPAINT
         val label = when (mode) {
             Mode.PROGRAM -> "program dense"
             Mode.REPAINT -> "repaint dense"
@@ -87,8 +87,12 @@ class TerminalThroughputTest {
             Mode.EDIT -> if (dense) "window dense" else "window mixed"
         }
         val updates = if (repaint) arrayOf(payload(32, true, 25), payload(32, true)) else Array(limit) {
-            if (rolling) line(it, dense) else "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray()
+            if (rolling) line(it, dense)
+            else if (mode == Mode.PROGRAM) page(FIRST - 1 - it)
+            else "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray()
         }
+        var finger = 0f to 0f
+        var step = 0f
         val done = CountDownLatch(1)
         val draws = mutableListOf<Long>()
         val commands = mutableListOf<Long>()
@@ -128,12 +132,12 @@ class TerminalThroughputTest {
                 screen.feed(payload(32, dense))
                 if (mode == Mode.PROGRAM) {
                     screen.feed("\u001b[?1002h\u001b[?1006h".encodeToByteArray())
+                    screen.feed(page(FIRST))
                     val grid = checkNotNull(view.projection)
-                    val x = grid.colWidth * 24
-                    val y = grid.rowHeight * 8
-                    val slop = ViewConfiguration.get(view.context).scaledTouchSlop
-                    view.event(MotionEvent.ACTION_DOWN, x, y)
-                    view.event(MotionEvent.ACTION_MOVE, x, y + slop + maxOf(grid.rowHeight, 14f * view.density))
+                    step = grid.rowHeight
+                    finger = grid.colWidth * 24 to step * 8
+                    view.event(MotionEvent.ACTION_DOWN, finger.first, finger.second)
+                    finger = finger.first to finger.second + ViewConfiguration.get(view.context).scaledTouchSlop
                 }
                 activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
                 view.postOnAnimation(object : Runnable {
@@ -143,6 +147,8 @@ class TerminalThroughputTest {
                             return
                         }
                         screen.feed(updates[completed++ % updates.size])
+                        // The finger goes on by a row in each frame, and the program keeps up with it.
+                        if (mode == Mode.PROGRAM) view.event(MotionEvent.ACTION_MOVE, finger.first, finger.second + completed * step)
                         view.postOnAnimation(this)
                     }
                 })
@@ -152,9 +158,9 @@ class TerminalThroughputTest {
                 it.window.removeOnFrameMetricsAvailableListener(listener)
                 if (mode == Mode.PROGRAM) {
                     it.top.event(MotionEvent.ACTION_CANCEL, 0f, 0f)
-                    assertEquals(listOf(true), it.topEvents.wheels)
-                }
-                if (repaint) {
+                    assertTrue(it.topEvents.wheels.isNotEmpty() && it.topEvents.wheels.all { wheel -> wheel })
+                    assertTrue(it.top.visibleText.startsWith("row ${FIRST - limit} "))
+                } else if (repaint) {
                     val frame = requireNotNull(it.top.screen).frame
                     assertEquals(3072, frame.runCount)
                     assertEquals(16, frame.runs[TerminalFrame.FG] and 255)
@@ -192,6 +198,10 @@ class TerminalThroughputTest {
             append("\u001b[36m────────────────────\u001b[0m")
         }
     }.encodeToByteArray()
+
+    /** What a program shows in one frame, from this row of its text on. */
+    private fun page(top: Int) = ("\u001b[?2026h\u001b[H" + (top until top + 32).joinToString("") { line(it, true).decodeToString() }
+        .removePrefix("\r\n") + "\u001b[?2026l").encodeToByteArray()
 
     private fun payload(rows: Int, dense: Boolean, phase: Int = 0) = buildString {
         append("\u001b[H\u001b[2J")
@@ -248,6 +258,7 @@ class TerminalThroughputTest {
         private val node = RenderNode("Terminal CPU recording sample").apply {
             setPosition(0, 0, view.width, view.height)
         }
+        private val pictures = RowPictures()
 
         fun draw(program: ProgramScroll? = null) {
             val canvas = node.beginRecording()
@@ -255,9 +266,8 @@ class TerminalThroughputTest {
                 if (program == null) view.draw(canvas)
                 else {
                     val scale = checkNotNull(view.projection).scale
-                    val screen = checkNotNull(view.screen)
                     canvas.scale(scale, scale)
-                    assertTrue(program.draw(canvas, screen, screen.frame))
+                    program.draw(canvas, pictures)
                 }
             } finally { node.endRecording() }
         }
@@ -272,17 +282,24 @@ class TerminalThroughputTest {
             view.fit(view.painter.cellWidth * 72, view.painter.cellHeight * 24)
             val grid = checkNotNull(view.projection)
             val dense = payload(screen.rows, true)
-            val changed = payload(screen.rows, true, 25)
             screen.feed("\u001b[?1002h\u001b[?1006h".encodeToByteArray())
-            screen.feed(dense)
-            val program = ProgramScroll(view, screen, GridHit(4, 5, 10, 10), grid.rowHeight)
-            assertTrue(program.move(0.6f * grid.rowHeight))
+            screen.feed(page(FIRST))
+            val program = ProgramScroll(view, screen, GridHit(4, 5, 10, 10))
             Recording(view).use { recorder ->
-                sample("feed+program snapshot+RenderNode 3072 color runs", 60) {
-                    screen.feed(if (it % 2 == 0) dense else changed)
+                var top = FIRST
+                fun go(rows: Float) {
+                    program.move(rows * grid.rowHeight)
                     program.output()
+                    assertTrue(program.frame(1.0 / 120))
                     recorder.draw(program)
                 }
+                sample("program's answer, a row further, 2700 color runs+RenderNode", 60) {
+                    screen.feed(page(--top))
+                    go(1f)
+                }
+                assertTrue(program.shows)
+                sample("program's text gliding+RenderNode", 180) { go(if (it % 40 < 20) -0.3f else 0.3f) }
+                program.end()
                 screen.feed("\u001b[?1002l".encodeToByteArray())
                 val rows = dense.decodeToString().removePrefix("\u001b[H\u001b[2J").encodeToByteArray()
                 repeat(11) {
@@ -373,5 +390,10 @@ class TerminalThroughputTest {
             }
         }
         report("after $n close cycles native_delta=${(Debug.getNativeHeapAllocatedSize() - before) / 1024} KiB")
+    }
+
+    private companion object {
+        /** The row of a program's text that it shows first: all that come have as many digits. */
+        const val FIRST = 2000
     }
 }

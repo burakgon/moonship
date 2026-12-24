@@ -1,0 +1,616 @@
+package com.bgnresearch.moonship.terminal
+
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.min
+
+/**
+ * One finger after another over a program that scrolls a long text by itself, on a way to the computer that takes its time. Every frame of
+ * the display is judged as a person sees it, line of pixels by line of pixels: whether a row is cut or stands in the wrong order, whether a
+ * word that the program laid over its text glides with it, how far the text is from the finger, and whether the program's own screen shows
+ * the same as it takes the place of the rows that moved. Only what is seen from finger [from] on counts.
+ */
+internal class ReelTrial(
+    private val latency: Double,
+    private val fingers: List<Finger>,
+    private val seed: Long,
+    private val claude: Boolean,
+    private val from: Int = 0,
+    /** How often a packet is held up on its way. */
+    private val stalls: Double = 0.0,
+    private val hertz: Double = 120.0,
+    private val friction: Double = FRICTION,
+    private val least: Double = 50 / ROW,
+    /** For how many rows of the finger's a menu gets a notch. */
+    private val notch: Double = 1.0,
+    /** How many seconds after the finger the text has to be at rest. */
+    private val limit: Double = 6.0,
+    /**
+     * A row with a ground of its own that stands beside the text while that goes is no fault, as long as the row of the text there was not
+     * seen: it could be one that the program lays over it.
+     */
+    private val lenient: Boolean = false,
+    /** Is told every frame, every packet and every grid. */
+    private val log: ((String) -> Unit)? = null,
+    make: (Long) -> Program,
+) {
+    /** The same numbers every time. */
+    class Dice(private var state: Long) {
+        fun next(): Double {
+            state = state * 6364136223846793005 + 1442695040888963407
+            return (state ushr 33).toDouble() / (1L shl 31)
+        }
+        fun next(count: Double) = (next() * count).toInt()
+    }
+
+    enum class Kind { TEXT, HEADER, PILL, FIXED }
+
+    /** One row of a program: the [number]th of its text, or one that lies over it or stands beside it. */
+    data class Line(val kind: Kind, val number: Int, val text: String, val ground: Long = 0) {
+        val pinned get() = kind != Kind.TEXT
+        val blank = text.all { it == ' ' }
+        val row = text.trimEnd(' ').let { words ->
+            val mark = words.encodeToByteArray().fold(if (words.isEmpty()) 0L else -3750763034362895579) { hash, byte ->
+                (hash xor (byte.toLong() and 0xff)) * 1099511628211
+            }
+            ReelRow(mark, mark * 31 + ground, ground)
+        }
+    }
+
+    interface Program {
+        /** How many rows its text has. */
+        val many: Int
+        /** Its first row on the screen, and how many are seen of it. */
+        val top: Int
+        val view: Int
+        /** When it draws again. */
+        val due: Double
+        /** It tells when a frame is whole. */
+        val says: Boolean
+        fun wheel(notches: Int, at: Double)
+        fun draw(): List<Line>?
+        fun grid(): List<Line>
+    }
+
+    /**
+     * Claude Code in full screen, as measured (2.1.357): how far a notch goes, in how many frames, and what it lays over its text. Its user
+     * can have it go [pace] times as far. Of the [text] it has [begun] so many rows, and one more [every] so many seconds: who reads at its
+     * end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a turn.
+     */
+    class Claude(
+        private val text: List<String>, override val view: Int, from: Int? = null, private val pace: Double = 1.0,
+        private val skips: Boolean = true, private val every: Double? = null, begun: Int = text.size,
+    ) : Program {
+        override var many = begun
+            private set
+        /** It is at its end, and that goes on. */
+        val follows get() = every != null && top == many - view
+        override val says = true
+        override var top = from ?: (begun - view)
+            private set
+        private var target = top
+        /** When its words come over the text again: 0 where they are not needed, less while they stand there. */
+        private var laid = if (from != null) -1.0 else 0.0
+        private var reach = 1.0
+        private var last = -9.0
+        private var turned = -1
+        private var direction = 0
+        private var next = 0.0
+        /** When it has the next row, and for how long it works. */
+        private var line = every?.let { 100 + it } ?: Double.POSITIVE_INFINITY
+        private var works = 0
+
+        override fun wheel(notches: Int, at: Double) {
+            val sign = if (notches > 0) -1 else 1
+            if (sign != direction) {
+                reach = 1.0
+                target = top
+            }
+            repeat(abs(notches)) {
+                // The first notch after a turn does nothing.
+                if (sign != turned) {
+                    turned = sign
+                    if (skips) {
+                        last = at
+                        return@repeat
+                    }
+                }
+                reach = if (at - last < 0.040 && sign == direction) min(6.0, reach + 0.3) else 1.0
+                last = at
+                direction = sign
+                target = (target + sign * (reach * pace + 1e-9).toInt()).coerceIn(0, many - view)
+            }
+            if (next < at) next = at + 0.004
+        }
+
+        override fun draw(): List<Line>? {
+            if (every != null && line <= glides) {
+                line += every
+                works++
+                val follows = top == many - view && target == top
+                if (many < text.size) many++
+                if (follows) {
+                    top = many - view
+                    target = top
+                }
+                return grid()
+            }
+            if (laid > 0 && (top == target || laid <= next)) {
+                val at = laid
+                laid = -1.0
+                if (top == target) next = at
+                return grid()
+            }
+            if (top == target) return null
+            if (laid == 0.0) laid = next + 0.015
+            // It glides: three quarters of the way with every frame.
+            val left = abs(target - top)
+            top += (if (target > top) 1 else -1) * min(left, maxOf(4, left * 3 shr 2))
+            next += 0.0045
+            return grid()
+        }
+
+        override val due get() = min(line, glides)
+        private val glides get() = when {
+            top != target -> if (laid > 0) min(laid, next) else next
+            laid > 0 -> laid
+            else -> Double.POSITIVE_INFINITY
+        }
+
+        override fun grid(): List<Line> {
+            val rows = rows(text, top, view, ::ground)
+            if (top == many - view) laid = 0.0 else if (laid < 0) {
+                // The message that its text belongs to, where that is not in the first row itself.
+                val asked = (top downTo 0).firstOrNull { text[it].startsWith("❯") }
+                if (asked != null && asked != top) rows[0] = Line(Kind.HEADER, asked, text[asked], MESSAGE)
+                // Its word has the very ground of a message: over one it cannot be told by that.
+                val under = text[top + view - 1].padEnd(46).take(46)
+                val own = ground(under)
+                rows[view - 1] = Line(Kind.PILL, top + view - 1, under.take(8) + " Jump to bottom (ctrl+end) ↓ " + under.drop(37),
+                    if (own == MESSAGE) MESSAGE else own * 10 + 9)
+            }
+            return rows + if (every == null) FOOT else listOf(Line(Kind.FIXED, 0, "✻ Working… ($works s)")) + FOOT.drop(1)
+        }
+    }
+
+    /** So many rows for each notch, drawn at once. */
+    class Pager(private val text: List<String>, override val view: Int, private val stride: Int, override val says: Boolean) : Program {
+        override val many = text.size
+        override var top = text.size - view
+            private set
+        private var drawn = top
+        private var next = 0.0
+        override fun wheel(notches: Int, at: Double) {
+            top = (top - notches * stride).coerceIn(0, text.size - view)
+            if (next < at) next = at + 0.006
+        }
+        override val due get() = if (top != drawn) next else Double.POSITIVE_INFINITY
+        override fun draw(): List<Line>? {
+            if (top == drawn) return null
+            drawn = top
+            next += 0.003
+            return grid()
+        }
+        override fun grid() = rows(text, top, view) { 0 } + FOOT
+    }
+
+    /** Each notch moves its mark by a row, and the text stays. */
+    class Menu(private val text: List<String>, override val view: Int) : Program {
+        override val many = text.size
+        override val top = 0
+        override val says = false
+        var asked = 0
+            private set
+        private var mark = view / 2
+        /** How many rows its mark has gone up. */
+        val gone get() = view / 2 - mark
+        private var drawn = mark
+        private var next = 0.0
+        override fun wheel(notches: Int, at: Double) {
+            asked += abs(notches)
+            mark = (mark - notches).coerceIn(0, view - 1)
+            if (next < at) next = at + 0.004
+        }
+        override val due get() = if (mark != drawn) next else Double.POSITIVE_INFINITY
+        override fun draw(): List<Line>? {
+            if (mark == drawn) return null
+            drawn = mark
+            next += 0.003
+            return grid()
+        }
+        override fun grid() = List(view) {
+            Line(Kind.TEXT, it, (if (it == mark) "▌" else " ") + text[it], if (it == mark) 5 else 0)
+        } + FOOT
+    }
+
+    /**
+     * Rows a second (less than 0 toward newer ones), for how long, whether it flings the text as it is lifted, and when it turns round.
+     * [soon] is how long after the one before it comes down on the text that glides still; else that has come to rest. It [rests] for so
+     * long before it is lifted.
+     */
+    data class Finger(
+        val name: String, val speed: Double, val seconds: Double, val flings: Boolean = false, val turns: Double? = null,
+        val soon: Double = Double.POSITIVE_INFINITY, val rests: Double = 0.0,
+    )
+
+    /** What was seen of a drag, or of several. */
+    class Seen {
+        var frames = 0
+        /** Frames with a row that is cut, or a word of the program's own that glides, and frames with rows in a wrong order. */
+        var cut = 0
+        var disordered = 0
+        /** Frames in which rows were missing, and how many at most. */
+        var gaps = 0
+        var hole = 0.0
+        /** Frames in which the text stood though the finger went, of those in which it did, and in which it went back. */
+        var still = 0
+        var moving = 0
+        var back = 0
+        var uneven = 0
+        /** The most that the text was from the finger, on average, and that it went in one frame, in rows. */
+        var astray = 0.0
+        var lag = 0.0
+        var step = 0.0
+        /** How long it went on after the finger, how far, and when it first moved. */
+        var over = 0.0
+        var coast = 0.0
+        /** How far the text was behind the finger as that let it go. */
+        var behind = 0.0
+        var wait = 0.0
+        var notches = 0
+        /** Those for older rows alone. */
+        var older = 0
+        /** Those of the last 0.2 seconds of a finger that rests, and how far the text went once that was lifted. */
+        var restless = 0
+        var strays = 0.0
+        /** The most rows that the finger pulled at an end of the text, and how fast a glide ran into one. */
+        var pulled = 0.0
+        var struck = 0.0
+        /** The program's own screen came back and showed something else, or it never did. */
+        var other = 0
+        /** It came back at an end that goes on, where that takes the text along: by how many rows at most. */
+        var jump = 0.0
+        var unended = 0
+        var why = ""
+
+        fun add(more: Seen) {
+            frames += more.frames; cut += more.cut; disordered += more.disordered; gaps += more.gaps; hole = maxOf(hole, more.hole)
+            still += more.still; moving += more.moving; back += more.back; uneven += more.uneven; astray = maxOf(astray, more.astray)
+            lag += more.lag; step = maxOf(step, more.step); over = maxOf(over, more.over); coast += more.coast; behind += more.behind; wait = maxOf(wait, more.wait)
+            pulled = maxOf(pulled, more.pulled); struck = maxOf(struck, more.struck); notches += more.notches; older += more.older
+            restless += more.restless; strays = maxOf(strays, more.strays); other += more.other; jump = maxOf(jump, more.jump); unended += more.unended
+            if (why.isEmpty()) why = more.why
+        }
+    }
+
+    /** One frame: for every line of pixels the row that is seen there, and which line of it. */
+    private inner class Sight(private val drag: ReelDrag<Line>, height: Int) {
+        val rows = arrayOfNulls<Line>(height * PIXELS)
+        val lines = IntArray(height * PIXELS)
+        /** The first line of the display as a place in the text. */
+        var first: Double? = null
+        var cuts = 0
+        var disorder = 0
+        var gaps = 0
+        var why = ""
+
+        init {
+            val grid = drag.text.grid
+            val band = drag.text.band
+            val shift = if (band == null) 0 else nearest(drag.place * PIXELS).toInt()
+            for (y in rows.indices) {
+                val at = if (band != null && y / PIXELS in band) y - shift else null
+                if (at == null) {
+                    rows[y] = grid[y / PIXELS].ink
+                    lines[y] = y % PIXELS
+                } else {
+                    val n = Math.floorDiv(at, PIXELS)
+                    rows[y] = drag.text[n]?.ink
+                    lines[y] = at - n * PIXELS
+                }
+            }
+        }
+
+        private fun fault(what: String) { if (why.isEmpty()) why = what }
+
+        /** Whether this row of the grid stands beside the text, and could lie over it. */
+        private fun mayLie(row: Int): Boolean {
+            val band = drag.text.band ?: return false
+            return row !in band && drag.text.grid[row].row.ground != 0L && drag.text[row - drag.text.place] == null
+        }
+
+        fun judge(): Sight {
+            for (y in 3 * PIXELS until rows.size) {
+                val row = rows[y] ?: continue
+                if (row.pinned) continue
+                first = row.number + (lines[y] - y) / PIXELS.toDouble()
+                break
+            }
+            for (y in rows.indices) {
+                val row = rows[y]
+                val line = lines[y]
+                if (row == null) {
+                    val at = (first ?: 0.0) + y / PIXELS.toDouble()
+                    if (at >= 0 && at < program.many) gaps++
+                    continue
+                }
+                if (row.pinned && line != y % PIXELS) {
+                    cuts++
+                    fault("${row.kind} ${row.number} glides at row ${y / PIXELS}")
+                }
+                val next = rows.getOrNull(y + 1) ?: continue
+                val then = lines[y + 1]
+                if (then == line + 1 && next == row || row.pinned || next.pinned) continue
+                // A message in the first row is what Claude Code would lay there itself.
+                if (y == PIXELS - 1 && line == y && row.text.startsWith("❯") && drag.text.band?.first != 0) continue
+                if (lenient && (mayLie(y / PIXELS) || mayLie((y + 1) / PIXELS))) continue
+                val whole = line == PIXELS - 1 && then == 0
+                if (whole && next.number != row.number + 1 && next.text != "" && row.text != "") {
+                    disorder++
+                    fault("${row.number} then ${next.number} at row ${y / PIXELS}")
+                }
+                if (!whole && !row.blank && !next.blank) {
+                    cuts++
+                    fault("${row.number} cut at $line, ${next.number} at $then, row ${y / PIXELS}")
+                }
+            }
+            return this
+        }
+    }
+
+    private val program = make(seed)
+    /** The row under the finger. */
+    private val touched = min(6, program.view / 2)
+    private val dice = Dice(seed + 7)
+    private var now = 100.0
+    private val up = ArrayDeque<Pair<Double, Int>>()
+    private val down = ArrayDeque<Pair<Double, List<Line>>>()
+    private var lastUp = 0.0
+    private var lastDown = 0.0
+    private var screen = program.grid()
+    private val seen = Seen()
+    /** From when on nothing may be asked for, as the finger rests. */
+    private var resting = Double.POSITIVE_INFINITY
+    /** What the drag before this one leaves to the next. */
+    private var memory: ReelDrag.Memory<Line>? = null
+
+    /** The way there and the way back: half of the time each, and a little more by chance. */
+    private fun trip(chance: Double) = latency / 2 + dice.next() * latency * 0.3 + if (dice.next() < chance) dice.next() * 0.2 else 0.0
+
+    private val port = object : ReelProgram<Line> {
+        override var fed = 0L
+        override val draws = false
+        override val listens = true
+        override fun rows() = screen.map { ReelText.Row(it.row, it) }
+        override fun turn(notches: Int): Boolean {
+            log?.invoke("    %.3f sends %d".format(Locale.ROOT, now - 100, notches))
+            lastUp = maxOf(lastUp, now + trip(stalls))
+            up += lastUp to notches
+            seen.notches += abs(notches)
+            seen.older += maxOf(0, notches)
+            if (now > resting) seen.restless += abs(notches)
+            return true
+        }
+    }
+
+    private fun network(drag: ReelDrag<Line>?) {
+        while (true) {
+            val notch = up.firstOrNull()?.first ?: Double.POSITIVE_INFINITY
+            val due = program.due
+            if (min(notch, due) > now) break
+            if (notch <= due) program.wheel(up.removeFirst().second, notch)
+            else program.draw()?.let {
+                lastDown = maxOf(lastDown, due + trip(stalls / 2))
+                down += lastDown to it
+            }
+        }
+        while (true) {
+            val (_, grid) = down.firstOrNull()?.takeIf { it.first <= now } ?: break
+            down.removeFirst()
+            screen = grid
+            port.fed++
+            val was = drag?.text?.place
+            if (program.says) drag?.frameEnded(now)
+            drag?.outputChanged(now)
+            if (drag != null) log?.invoke("    %.3f grid from %s, text %d -> %d, shown %.2f, band %s".format(
+                Locale.ROOT, now - 100, grid[4].takeIf { !it.pinned }?.let { it.number - 4 }, was, drag.text.place, drag.place, drag.text.band))
+        }
+    }
+
+    fun run(): Seen {
+        var next = 0
+        while (next < fingers.size) next = drag(next)
+        return seen
+    }
+
+    /** From the finger at [index] until the program's own screen is back. Which one comes next. */
+    private fun drag(index: Int): Int {
+        val drag = ReelDrag(port, touched, claude, friction, latency, memory, notch)
+        var number = index
+        var finger = fingers[number]
+        var start = now
+        var travelled = 0.0
+        var released = false
+        var lifted: Double? = null
+        var place: Double? = null
+        var first = Sight(drag, screen.size).judge().first
+        var step = 0.0
+        var moved: Double? = null
+        var done = false
+        if (finger.rests > 0) resting = start + finger.seconds + finger.rests - 0.2
+        while (now < start + finger.seconds + finger.rests + limit) {
+            now += 1 / hertz
+            network(drag)
+            val next = fingers.getOrNull(number + 1)
+            if (released && next != null && now - start >= finger.seconds + finger.rests + next.soon) {
+                drag.hold(now)
+                drag.resume(touched, now)
+                number++
+                finger = next
+                start = now
+                travelled = 0.0
+                released = false
+                first = place
+            }
+            val time = now - start
+            val heading = if (finger.speed < 0) -1 else 1
+            val sign = if (finger.turns != null && time > finger.turns) -1.0 else 1.0
+            if (time < finger.seconds) {
+                val way = finger.speed * sign / hertz * min(1.0, time / 0.06)
+                travelled += way
+                drag.move(way)
+            } else if (!released && time >= finger.seconds + finger.rests) {
+                released = true
+                resting = Double.POSITIVE_INFINITY
+                if (finger.rests > 0) lifted = place
+                if (number >= from) seen.behind += travelled - ((first ?: 0.0) - (place ?: 0.0))
+                drag.release(if (finger.flings) finger.speed * sign else 0.0, least, now)
+            }
+            val goesOn = drag.frame(1 / hertz, now)
+            seen.pulled = maxOf(seen.pulled, abs(drag.past))
+            seen.struck = maxOf(seen.struck, abs(drag.struck()))
+            val sight = Sight(drag, screen.size)
+            if (!goesOn) {
+                done = true
+                seen.over = maxOf(seen.over, time - finger.seconds)
+                memory = drag.memory
+                // The program's own screen comes in its place: is it the same?
+                val at = sight.rows.indices.firstOrNull { sight.rows[it] != screen[it / PIXELS] || sight.lines[it] != it % PIXELS }
+                if (at != null && (program as? Claude)?.follows == true) seen.jump = maxOf(seen.jump, abs(drag.place - drag.text.place))
+                else if (at != null) {
+                    seen.other++
+                    val what = "row ${at / PIXELS} is another as the program's own comes: ${sight.rows[at]} for ${screen[at / PIXELS]}"
+                    if (seen.why.isEmpty()) seen.why = what
+                    log?.invoke("    wrong: $what")
+                }
+                break
+            }
+            if (number < from) continue
+            sight.judge()
+            seen.frames++
+            if (sight.cuts > 0) seen.cut++
+            if (sight.disorder > 0) seen.disordered++
+            if (sight.gaps > 0) {
+                seen.gaps++
+                seen.hole = maxOf(seen.hole, sight.gaps / PIXELS.toDouble())
+            }
+            if (sight.why.isNotEmpty() && seen.why.isEmpty()) seen.why = "%.3f %s".format(Locale.ROOT, time, sight.why)
+            if (sight.why.isNotEmpty()) log?.invoke("    wrong: ${sight.why}")
+            val at = sight.first ?: continue
+            val begin = first ?: at.also { first = it }
+            if (moved == null && abs(begin - at) > 0.01) moved = time
+            place?.let {
+                val gone = it - at
+                if (time < finger.seconds && time > 0.1 && finger.turns == null) {
+                    seen.moving++
+                    if (gone * heading < 0.2 * abs(finger.speed) / hertz) seen.still++
+                }
+                if (finger.turns == null && gone * heading < -0.03 && !released) seen.back++
+                // How even it is: a step against the one before, seen as a share of it.
+                if (abs(gone - step) > maxOf(0.12, 0.35 * abs(step)) && time > 0.1) seen.uneven++
+                log?.invoke("  %.3f place %7.2f step %5.2f  finger %6.2f  program %4d  gap %.1f rows  pulls %.1f".format(
+                    Locale.ROOT, time, begin - at, gone, travelled, floor(begin).toInt() - program.top, sight.gaps / PIXELS.toDouble(), drag.past))
+                seen.step = maxOf(seen.step, abs(gone))
+                step = gone
+            }
+            place = at
+            if (time < finger.seconds) {
+                val off = abs(begin - at - travelled)
+                seen.astray = maxOf(seen.astray, off)
+                seen.lag += off / floor(finger.seconds * hertz)
+            }
+        }
+        if (!done) {
+            seen.unended++
+            if (seen.why.isEmpty()) seen.why = "never ended"
+        }
+        seen.strays = maxOf(seen.strays, abs((lifted ?: 0.0) - (if (lifted == null) 0.0 else place ?: 0.0)))
+        seen.wait = maxOf(seen.wait, moved ?: 9.0)
+        if (number >= from) seen.coast += (first ?: 0.0) - (place ?: 0.0) - travelled
+        now += 0.4
+        network(null)
+        return number + 1
+    }
+
+    companion object {
+        /** How many pixels high a row is, and how many of the density's units. */
+        private const val PIXELS = 51
+        const val ROW = 17.0
+        /** What holds the text of such rows back once it glides, as for every list. */
+        const val FRICTION = 0.015 * 9.80665 * 39.37 * 160 * 0.84 / ROW
+
+        private val FOOT = listOf("", "─".repeat(46), "❯", "─".repeat(46), "  ⏸ manual mode on")
+            .mapIndexed { index, text -> Line(Kind.FIXED, index, text) }
+
+        private const val MESSAGE = 7L
+        /** The lines of a change stand on a ground of their own, and so do a person's messages. */
+        private fun ground(row: String): Long = when {
+            row.startsWith("  +") -> 3
+            row.startsWith("  −") -> 4
+            row.startsWith("❯") || row.startsWith("▏") -> MESSAGE
+            else -> 0
+        }
+
+        private fun rows(text: List<String>, top: Int, view: Int, ground: (String) -> Long): MutableList<Line> =
+            MutableList(view) { Line(Kind.TEXT, top + it, text[top + it], ground(text[top + it])) }
+
+        val WORDS = ("closing reason record window service connection limit measure after before first step hour written phone screen part " +
+            "copy version trial open quick small whole").split(' ')
+
+        /** Messages, paragraphs, lists, changes and tables: many rows are empty or like their neighbors. */
+        fun document(count: Int, seed: Long, words: List<String> = WORDS): List<String> {
+            val dice = Dice(seed)
+            val rows = mutableListOf<String>()
+            fun line(start: String, count: Int) = start + (0 until count).joinToString(" ") { words[dice.next(words.size.toDouble())] }
+            fun some(least: Int, more: Double) = (least + dice.next() * more).toInt()
+            while (rows.size < count) {
+                val kind = dice.next(7.0)
+                when {
+                    kind == 6 -> repeat(some(1, 4.0)) { rows += line(if (it == 0) "❯ " else "▏ ", 5) }
+                    kind < 3 -> repeat(some(2, 4.0)) { rows += line("  ", 5) }
+                    kind == 3 -> repeat(some(2, 4.0)) {
+                        rows += line("  - ", 4)
+                        if (dice.next() < 0.5) rows += line("    ", 3)
+                    }
+                    // A change: lines on a ground of their own.
+                    kind == 4 && seed % 2 == 0L -> repeat(some(4, 30.0)) {
+                        rows += line(if (dice.next() < 0.6) "  + " else if (dice.next() < 0.7) "  − " else "    ", 4)
+                    }
+                    kind == 4 -> repeat(some(3, 5.0)) { rows += line("  ", 2) }
+                    else -> {
+                        rows += "  ┌────────┬────────┐"
+                        repeat(some(2, 3.0)) {
+                            if (it > 0) rows += "  ├────────┼────────┤"
+                            rows += "  │ " + words[dice.next(24.0)].padEnd(6).take(6) + " │ ${dice.next(900.0)} MB │"
+                        }
+                        rows += "  └────────┴────────┘"
+                    }
+                }
+                rows += ""
+            }
+            return rows.take(count)
+        }
+
+        val FINGERS = listOf(
+            Finger("slow drag 8 rows/s", 8.0, 1.5), Finger("drag 25 rows/s", 25.0, 1.0), Finger("quick drag 60 rows/s", 60.0, 0.6),
+            Finger("flick 60 rows/s", 60.0, 0.12, flings = true), Finger("fling 120 rows/s", 120.0, 0.14, flings = true),
+            Finger("hard fling 250 rows/s", 250.0, 0.12, flings = true), Finger("turns round 25 rows/s", 25.0, 1.2, turns = 0.6),
+            Finger("tiny 6 rows/s, 0.1 s", 6.0, 0.1),
+        )
+
+        /** Two to six as nobody would think of them: there and back, slow and quick, one while the text of the last glides still. */
+        fun anyFingers(dice: Dice): List<Finger> {
+            fun pick(low: Double, high: Double) = low + dice.next() * (high - low)
+            return List(2 + dice.next(5.0)) { n ->
+                val quick = if (dice.next() < 0.5) pick(2.0, 20.0) else if (dice.next() < 0.6) pick(20.0, 70.0) else pick(70.0, 260.0)
+                val speed = if (dice.next() < 0.6) quick else -quick
+                // None goes further than the display is high.
+                val seconds = min(pick(0.05, 1.4), 45 / quick)
+                val soon = if (n > 0 && dice.next() < 0.45) pick(0.02, 0.6) else Double.POSITIVE_INFINITY
+                val flings = dice.next() < 0.5
+                Finger("", speed, seconds, flings, turns = if (dice.next() < 0.35) seconds * pick(0.2, 0.9) else null, soon)
+            }
+        }
+    }
+}

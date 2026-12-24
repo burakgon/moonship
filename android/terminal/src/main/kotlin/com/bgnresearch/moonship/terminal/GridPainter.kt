@@ -81,14 +81,32 @@ internal class GridPainter(
     // pixels. Keep the original paint order there, including on replay.
     fun canBatch(scale: Float) = Build.VERSION.SDK_INT >= 31 && scale >= 0.5f
 
-    fun drawGrid(canvas: Canvas, screen: TerminalScreen, frame: TerminalFrame, blink: Boolean, batch: Boolean = false) {
+    fun drawGrid(canvas: Canvas, screen: TerminalScreen, frame: TerminalFrame, blink: Boolean) {
         val base = base(frame)
         paperFill.color = base
         canvas.drawRect(0f, 0f, (frame.columns * cellWidth).toFloat(), (frame.rows * cellHeight).toFloat(), paperFill)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = true)
-        if (!batch || !drawIndexed(canvas, frame))
-            drawRuns(canvas, frame, 0, frame.runCount, blink, cacheAscii = batch)
+        drawRuns(canvas, frame, 0, frame.runCount, blink)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = false)
+    }
+
+    fun rows(source: TerminalScreen?, frame: TerminalFrame) = frame.drawn(source, cellWidth, cellHeight)
+
+    /** One row of a kept grid, where it stands in that one, without the ground that the whole grid stands on. */
+    fun drawRow(canvas: Canvas, ink: RowInk) {
+        val frame = ink.grid.frame
+        val runs = ink.grid.starts[ink.row] until ink.grid.starts[ink.row + 1]
+        val source = ink.grid.source
+        if (source == null || !ink.pictured) {
+            drawRuns(canvas, frame, runs.first, runs.last + 1, blink = true, cacheAscii = true)
+            return
+        }
+        val saved = canvas.save()
+        canvas.clipRect(0f, (ink.row * cellHeight).toFloat(), (frame.columns * cellWidth).toFloat(), ((ink.row + 1) * cellHeight).toFloat())
+        images.draw(canvas, source, frame, cellWidth, cellHeight, behind = true)
+        drawRuns(canvas, frame, runs.first, runs.last + 1, blink = true, cacheAscii = true)
+        images.draw(canvas, source, frame, cellWidth, cellHeight, behind = false)
+        canvas.restoreToCount(saved)
     }
 
     fun drawRuns(
@@ -226,9 +244,10 @@ internal class GridPainter(
         return mask
     }
 
-    fun highlight(canvas: Canvas, frame: TerminalFrame, range: TerminalSelection, search: Boolean) {
+    /** The rows of [range], of the first [count] rows of the grid. */
+    fun highlight(canvas: Canvas, frame: TerminalFrame, range: TerminalSelection, search: Boolean, count: Int = frame.rows) {
         val first = frame.first
-        val rows = frame.rows
+        val rows = minOf(count, frame.rows)
         fill.color = if (search) 0x78ff9500 else alpha(cursor, 94)
         val start = (minOf(range.first.row, range.last.row) - first).coerceIn(0L, rows.toLong()).toInt()
         val end = (maxOf(range.first.row, range.last.row) - first).coerceIn(-1L, rows.toLong() - 1).toInt()

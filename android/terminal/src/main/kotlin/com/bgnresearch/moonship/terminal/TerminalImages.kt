@@ -12,6 +12,13 @@ import android.util.LruCache
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 
+/** How high the image told of at [i] is drawn, of which [w] by [h] pixels are shown. */
+internal fun imageHeight(p: LongArray, i: Int, w: Float, h: Float, cw: Int, ch: Int): Float {
+    val fitX = p[i + 15].toFloat() * cw
+    val fitY = p[i + 16].toFloat() * ch
+    return if (fitY > 0) fitY else if (fitX > 0) fitX * h / w else h
+}
+
 /** Decode immutable copies away from the viewer. Never pass a native handle to the worker. */
 internal class TerminalImages(private val redraw: () -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
@@ -66,7 +73,7 @@ internal class TerminalImages(private val redraw: () -> Unit) {
             val fitX = p[i + 15].toFloat() * cw
             val fitY = p[i + 16].toFloat() * ch
             val drawWidth = if (fitX > 0) fitX else if (fitY > 0) fitY * w / h else w.toFloat()
-            val drawHeight = if (fitY > 0) fitY else if (fitX > 0) fitX * h / w else h.toFloat()
+            val drawHeight = imageHeight(p, i, w.toFloat(), h.toFloat(), cw, ch)
             dst.set(left, top, left + drawWidth, top + drawHeight)
             canvas.drawBitmap(bitmap, src, dst, paint)
         }
@@ -75,7 +82,8 @@ internal class TerminalImages(private val redraw: () -> Unit) {
     private fun load(
         screen: TerminalScreen, key: Key, width: Int, height: Int, format: Int, size: Long, immediate: Boolean,
     ): Bitmap? {
-        if (key in failed || size !in 1L..MAX_PAYLOAD) return null
+        // Rows can be drawn a moment longer than their page of the history is kept.
+        if (key in failed || size !in 1L..MAX_PAYLOAD || screen.isClosed) return null
         if (immediate && format != 2 && width * height <= 4096 && key.sample == 1) {
             val data = screen.image(key.serial) ?: return null
             val bitmap = decode(data, width, height, format)

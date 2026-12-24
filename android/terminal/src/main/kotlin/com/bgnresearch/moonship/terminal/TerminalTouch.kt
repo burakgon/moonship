@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship.terminal
 
-import android.graphics.Canvas
 import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
@@ -13,12 +12,13 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.withSign
 
 /** One owner per gesture. A pan never turns into a pane switch at a boundary. */
 internal class TerminalTouch(private val view: TerminalView) : Choreographer.FrameCallback {
     private enum class Mode { IDLE, TAP, SELECT, PAN, PROGRAM, ALT, ROWS, SWIPE, TWO, PINCH, MOUSE, IGNORE }
     private val config = ViewConfiguration.get(view.context)
-    private val velocity = ScrollVelocity()
+    private val coast = Coast()
     private val pages get() = view.pages
     private var mode = Mode.IDLE
     private var tracker: VelocityTracker? = null
@@ -32,7 +32,6 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var lastMotionX = 0f
     private var lastMotionY = 0f
     private var lastTime = 0L
-    private var downTime = 0L
     private var pointer = -1
     private var stoppedByTouch = false
     private var direction = TerminalDirection.LEFT
@@ -45,7 +44,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var scale = 1f
     private var anchor: TerminalPosition? = null
     private var program: ProgramScroll? = null
-    private var settledBand: ProgramScroll.Band? = null
+    /** What the last drag over a program saw of its text. */
+    private var memory: ProgramScroll.Memory? = null
+    /** How far the finger pulls the history past an end of it, in rows: more than 0 above its first one. */
+    private var past = 0.0
+    /** Which way the history goes: less than 0 while older rows come. */
+    private var way = -1
+    /** The rows in sight, while a finger is down that may drag them, until all of them have pictures. */
+    private var bare: List<DrawnRow>? = null
     private var contact: GridHit? = null
     private var contactRow = 0f
     private var remainder = 0f
@@ -83,7 +89,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     fun onTouch(e: MotionEvent): Boolean {
         if (Build.VERSION.SDK_INT >= 33 && e.flags and MotionEvent.FLAG_CANCELED != 0 &&
             (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP)) {
-            cancel()
+            interrupt()?.letGo()
             if (e.pointerCount > 1) mode = Mode.IGNORE
             return true
         }
@@ -93,14 +99,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                 // Interception ends an accepted physical drag on its original
                 // pane. Lifecycle cancellation, in contrast, must never write.
                 if (mode == Mode.MOUSE) mouse(e, TerminalMouse.RELEASE, contact)
-                cancel()
+                interrupt()?.letGo()
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (mode != Mode.IDLE && mode != Mode.IGNORE && e.pointerCount == 2 && !view.previewOnly)
                     beginTwo(e)
                 else {
-                    cancel()
+                    interrupt()?.letGo()
                     mode = Mode.IGNORE
                 }
                 return true
@@ -113,11 +119,11 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (mode == Mode.IDLE) return false
         if (mode == Mode.TWO || mode == Mode.PINCH) {
             if (e.pointerCount == 2 && e.actionMasked == MotionEvent.ACTION_MOVE) updateTwo(e)
-            else cancel()
+            else interrupt()?.letGo()
             return true
         }
         val id = e.findPointerIndex(pointer)
-        if (id < 0) { cancel(); return true }
+        if (id < 0) { interrupt()?.letGo(); return true }
         // Host animations translate the view during the swipe. Keep the
         // original local origin and measure travel in display pixels.
         val hitTest = mode == Mode.SELECT || mode == Mode.MOUSE
@@ -140,21 +146,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     private fun down(e: MotionEvent): Boolean {
         if (view.width <= 0 || view.height <= 0) return false
-        // A resampled point can run beyond the actual lift and undo a
-        // partial swipe or send a wheel notch the finger never crossed.
-        // Drawing remains coalesced on Choreographer.
-        if (view.isAttachedToWindow && !view.previewOnly && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))
-            view.requestUnbufferedDispatch(e)
         pages.cancelLink()
-        stoppedByTouch = pages.moving || program?.isReleased == true
-        val prior = program?.takeIf { mode == Mode.IDLE && it.stopSending() }
-        val hint = settledBand
-        cancel()
-        settledBand = hint
-        if (prior != null) {
-            program = prior
-            wake()
-        }
+        stoppedByTouch = pages.moving || program != null
+        coast.hold(e.eventTime / 1000.0)
+        interrupt()?.hold()
         startX = e.x
         startY = e.y
         rawStartX = e.rawX
@@ -165,7 +160,6 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         lastMotionX = e.x
         lastMotionY = e.y
         lastTime = e.eventTime
-        downTime = lastTime
         pointer = e.getPointerId(0)
         // IME insets can resize the grid between down and a long press.
         // Preserve the touched cell until the finger actually starts moving.
@@ -175,6 +169,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         tracker = VelocityTracker.obtain().also { it.addMovement(e) }
         mode = Mode.TAP
         if (view.previewOnly || stoppedByTouch || view.awaitingScreen) return true
+        warm()
         anchor = view.selectionHandle(startX, startY)
         if (anchor != null) {
             mode = Mode.SELECT
@@ -214,6 +209,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             if (mode == Mode.PROGRAM || mode == Mode.ALT || mode == Mode.PAN || mode == Mode.ROWS) {
                 // Recognition slop belongs to the gesture, not the program.
                 lastY = startY + dy.coerceIn(-config.scaledTouchSlop.toFloat(), config.scaledTouchSlop.toFloat())
+            } else if (mode == Mode.SWIPE) {
+                // A point between two samples can run beyond the actual lift and undo a partial swipe. Text goes better by those: one comes
+                // with each frame, as far from the one before as the finger went meanwhile.
+                view.requestUnbufferedDispatch(e)
             }
         }
         val delta = y - lastY
@@ -223,10 +222,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                 peak = max(peak, fraction)
                 view.callbacks.onSwipe(direction, fraction, TerminalGesture.UPDATE)
             }
-            Mode.PAN -> pages.move(-delta.toDouble() / rowHeight)
-            Mode.PROGRAM -> {
-                if (program?.move(delta) != true) stop() else wake()
+            Mode.PAN -> {
+                drag(delta.toDouble() / rowHeight)
+                wake()
             }
+            Mode.PROGRAM -> program?.takeIf { it.valid }?.let {
+                it.move(delta)
+                wake()
+            } ?: stop()
             Mode.ALT, Mode.ROWS -> {
                 remainder += delta / if (mode == Mode.ALT) wheelHeight else rowHeight
                 val steps = remainder.toInt().coerceIn(-6, 6)
@@ -243,6 +246,22 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (mode != Mode.TAP) lastY = y
     }
 
+    /** The history goes with the finger, more than 0 for older rows. Past an end of it, that is pulled. */
+    private fun drag(rows: Double) {
+        if (rows == 0.0) return
+        way = if (rows > 0) -1 else 1
+        var left = rows
+        if (past * left < 0) {
+            // On its way back the finger lets go of that first.
+            val back = min(abs(past), abs(left)).withSign(left)
+            past += back
+            left -= back
+        }
+        if (left != 0.0) past -= pages.move(-left)
+        view.edge.pull(past, view.rows)
+        view.invalidate()
+    }
+
     private fun lockAxis(dx: Float, dy: Float, finger: Boolean) {
         val screen = view.screen
         val ownsWheel = screen != null && view.programScrollEnabled && !view.readingHistory && view.acceptsPointer &&
@@ -252,7 +271,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val canSwipe = side != null && view.callbacks.canSwipe(side)
         if (mode != Mode.TAP || screen !== view.screen) return
         if (canSwipe) {
-            stop()
+            program?.letGo()
+            halt()
             direction = side
             mode = Mode.SWIPE
             fraction = 0f
@@ -270,17 +290,16 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         when {
             ownsWheel && screen.tracksMouse && hit != null && screen.columns * screen.rows <= 65536 -> {
                 mode = Mode.PROGRAM
-                if (program?.continueDrag(hit) != true) {
-                    program = ProgramScroll(view, screen, hit, wheelHeight).also { it.use(settledBand) }
-                }
-                settledBand = null
+                program?.resume(hit) ?: run { program = ProgramScroll(view, screen, hit, memory) }
+                memory = null
             }
             ownsWheel && hit != null -> { mode = Mode.ALT; remainder = 0f }
-            pages.begin() -> mode = Mode.PAN
+            pages.begin() -> { mode = Mode.PAN; past = 0.0 }
             pages.canScroll -> { mode = Mode.ROWS; remainder = 0f }
             else -> mode = Mode.IGNORE
         }
         if (mode != Mode.IGNORE) view.parent?.requestDisallowInterceptTouchEvent(true)
+        if (mode == Mode.PROGRAM || mode == Mode.PAN) view.hurry(true)
     }
 
     private fun up(e: MotionEvent, x: Float, y: Float) {
@@ -294,6 +313,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val finished = mode
         mode = Mode.IDLE
         releaseTracker()
+        // It only held the text.
+        if (finished != Mode.PROGRAM) program?.letGo()
         when (finished) {
             Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop)
                 view.tap(contact, contactRow)
@@ -308,23 +329,36 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             Mode.SELECT -> view.finishSelection()
             Mode.MOUSE -> mouse(e, TerminalMouse.RELEASE)
             Mode.PAN -> {
-                velocity.release(vy, y - startY, rowHeight, view.density)
-                if (isGliding() || pages.recovering) wake() else if (!pages.waiting) pages.finish()
+                if (past == 0.0) coast.release(
+                    vy / rowHeight.toDouble(), view.friction / rowHeight.toDouble(), view.slowest / rowHeight.toDouble(), e.eventTime / 1000.0)
+                past = 0.0
+                view.edge.release()
+                if (coast.goes) way = if (coast.speed > 0) -1 else 1
+                if (coast.goes || pages.recovering) goOn(e) else if (!pages.waiting) pages.finish()
             }
-            Mode.PROGRAM -> { program?.release(vy); wake() }
+            Mode.PROGRAM -> {
+                program?.release(vy)
+                view.edge.release()
+                goOn(e)
+            }
             else -> Unit
         }
+        if (!scheduled) view.hurry(false)
+    }
+
+    /** The text glides on from where the finger was as it was lifted. What a frame shows of a finger is a little older than the frame. */
+    private fun goOn(e: MotionEvent) {
+        val lifted = if (Build.VERSION.SDK_INT >= 34) e.eventTimeNanos else e.eventTime * 1_000_000
+        previousFrame = lifted + BEHIND
+        wake()
     }
 
     private fun beginTwo(e: MotionEvent) {
         val owner = view.callbacks
         val generation = view.inputGeneration
-        val tap = mode == Mode.TAP && !stoppedByTouch &&
-            e.eventTime - downTime < ViewConfiguration.getLongPressTimeout()
-        cancel()
+        interrupt()?.letGo()
         if (owner !== view.callbacks || generation != view.inputGeneration) return
         mode = Mode.TWO
-        downTime = e.eventTime
         initialSpan = max(1f, span(e))
         startX = (e.getX(0) + e.getX(1)) / 2
         startY = (e.getY(0) + e.getY(1)) / 2
@@ -417,12 +451,11 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             (if (metaState and android.view.KeyEvent.META_CTRL_ON != 0) 4 else 0)
 
     fun output() {
-        settledBand = null
         program?.let { it.output(); wake() }
     }
 
-    fun drawProgram(canvas: Canvas, page: TerminalScreen, frame: TerminalFrame) =
-        program?.draw(canvas, page, frame) == true
+    /** What is to be drawn in place of the program's own screen, as long as its text is dragged or glides. */
+    val shown get() = program?.takeIf { it.shows && it.valid }
 
     private fun releaseTracker() {
         tracker?.recycle()
@@ -431,34 +464,65 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     }
 
     fun cancel() {
+        drop()
+        interrupt()
+    }
+
+    /** Ends what the finger did, and leaves the text of a program where it is shown: the next finger holds it, or it comes to rest. */
+    private fun interrupt(): ProgramScroll? {
+        if (program?.valid == false) drop()
         view.removeCallbacks(longPress)
         val cancelled = mode
         mode = Mode.IDLE
         releaseTracker()
-        stop()
+        halt()
         anchor = null
         genericRemainder = 0f
         if (cancelled == Mode.SWIPE) view.callbacks.onSwipe(direction, fraction, TerminalGesture.CANCEL)
         if (cancelled == Mode.PINCH) view.callbacks.onPinch(focusX, focusY, scale, TerminalGesture.CANCEL)
+        return program
     }
 
     fun stop() {
-        settledBand = null
+        drop()
+        halt()
+    }
+
+    /** The program's own screen is shown again. */
+    private fun drop() {
+        program?.end()
+        if (program != null) view.invalidate()
+        program = null
+    }
+
+    private fun halt() {
         precisionPan = false
         view.removeCallbacks(endPrecisionPan)
         if (scheduled) Choreographer.getInstance().removeFrameCallback(this)
         scheduled = false
         previousFrame = 0L
-        velocity.stop()
-        if (program != null) {
-            program = null
-            view.invalidate()
-        }
+        coast.stop()
+        past = 0.0
+        view.edge.release()
+        bare = null
         if (mode == Mode.PROGRAM || mode == Mode.PAN || mode == Mode.ALT) mode = Mode.IGNORE
         if (pages.moving) pages.finish()
+        if (program != null) wake() else view.hurry(false)
     }
 
-    private fun isGliding() = abs(velocity.speed) > 35 * view.density
+    /** The screen is another one: nothing that was seen of its text counts any more. */
+    fun forget() {
+        memory = null
+        view.edge.stop()
+    }
+
+    /** The rows in sight get their pictures while a finger is down that may drag them, so that its first step has none to draw. */
+    private fun warm() {
+        val screen = view.screen ?: return
+        if (view.readingHistory || !screen.tracksMouse && !pages.canScroll || screen.columns * screen.rows > 65536) return
+        bare = view.painter.rows(screen, screen.displayFrame ?: return)
+        wake()
+    }
 
     fun wake() {
         if (scheduled) return
@@ -470,22 +534,48 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         scheduled = false
         val dt = if (previousFrame == 0L) 1.0 / 120 else min(0.05, max(0.0, (frameTimeNanos - previousFrame) / 1e9))
         previousFrame = frameTimeNanos
+        frame(dt)
+        if (scheduled) return
+        previousFrame = 0L
+        if (mode != Mode.PROGRAM && mode != Mode.PAN) view.hurry(false)
+    }
+
+    private fun frame(dt: Double) {
+        val deadline = System.nanoTime() + AHEAD
         val program = program
         if (program != null) {
-            val active = program.tick(dt)
+            val goesOn = program.valid && program.frame(dt)
             if (this.program !== program) return
-            if (!active) {
+            view.edge.pull(program.past, program.band)
+            view.edge.absorb(program.struck(), program.band)
+            if (goesOn) {
+                program.warm(view.pictures, deadline)
+                wake()
+            } else {
+                memory = program.memory
                 stop()
-                settledBand = program.settledBand
-            } else if (program.needsFrame) wake()
+            }
         } else if (pages.moving) {
             val dragging = mode == Mode.PAN || precisionPan
-            val delta = if (!dragging && isGliding()) -velocity.travel(dt) / rowHeight else 0.0
-            pages.move(delta, dt)
-            if (pages.atEdge && !pages.waiting) velocity.stop()
-            if (isGliding() || pages.recovering) wake()
+            val goes = !dragging && coast.goes
+            val beyond = pages.move(-coast.travel(if (goes) dt else 0.0), dt)
+            if (goes && beyond != 0.0) {
+                view.edge.absorb(coast.speed * rowHeight, view.rows)
+                coast.stop()
+            }
+            view.warmHistory(way, deadline)
+            if (coast.goes || pages.recovering) wake()
             else if (!dragging && !pages.waiting) pages.finish()
         }
-        if (!scheduled) previousFrame = 0L
+        bare?.let { rows ->
+            if (view.pictures.warm(view.painter, rows.indices, deadline) { rows[it] }) bare = null else wake()
+        }
+    }
+
+    private companion object {
+        /** How long before each frame the platform takes the finger's place, in nanoseconds. */
+        const val BEHIND = 5_000_000L
+        /** So much of each frame goes into pictures of rows that come next. */
+        const val AHEAD = 2_500_000L
     }
 }

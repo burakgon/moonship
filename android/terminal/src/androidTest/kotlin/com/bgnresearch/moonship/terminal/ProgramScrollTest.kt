@@ -2,287 +2,341 @@ package com.bgnresearch.moonship.terminal
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.bgnresearch.moonship.terminal.Pager.Companion.COLUMNS
+import com.bgnresearch.moonship.terminal.Pager.Companion.LINES
+import com.bgnresearch.moonship.terminal.Pager.Companion.MODES
+import com.bgnresearch.moonship.terminal.Pager.Companion.ROWS
+import com.bgnresearch.moonship.terminal.Pager.Companion.VIEW
+import kotlin.math.abs
+import kotlin.math.ceil
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/**
+ * Shows a part of a long text between a row above it and one below, and goes one row for each notch of the wheel. It can lay a [word]
+ * over the last row of the text wherever that goes on.
+ */
+internal open class Pager(val screen: TerminalScreen) : Events() {
+    var word = false
+    var top = 0
+        private set
+    private var asked = 0
+
+    override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+        val text = bytes.decodeToString()
+        asked += text.split("\u001b[<65;").size - text.split("\u001b[<64;").size
+        return super.onWrite(bytes, wheel)
+    }
+
+    fun show(row: Int) {
+        top = row
+        // As many colors as rows are seen of one drag.
+        val text = MutableList(VIEW) {
+            val n = row + it
+            line("row $n", 16 + 36 * (2 + n % 4) + 6 * (2 + n / 4 % 4) + 2 + n / 16 % 4)
+        }
+        if (word && row < LINES - VIEW) text[VIEW - 1] = "\u001b[0;41m Jump to bottom".padEnd(COLUMNS - 1) + "\u001b[0m\u001b[K"
+        screen.feed(("\u001b[?2026h\u001b[H" + (listOf(line("title", 46)) + text + line("> ", 51)).joinToString("\r\n") +
+            "\u001b[?2026l").encodeToByteArray())
+    }
+
+    /** What it was asked for since, in one frame. */
+    fun answer(): Boolean {
+        if (asked == 0) return false
+        show((top + asked).coerceIn(0, LINES - VIEW))
+        asked = 0
+        return true
+    }
+
+    private fun line(words: String, color: Int) = "\u001b[0;38;5;${color}m${words.padEnd(8)}██████████\u001b[0m\u001b[K"
+
+    companion object {
+        const val COLUMNS = 20
+        const val ROWS = 18
+        const val VIEW = ROWS - 2
+        const val LINES = 200
+        val MODES = "\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray()
+    }
+}
+
+/** A drag over a program that scrolls its text by itself, with a real screen and painter: which rows are seen, and where. */
 @RunWith(AndroidJUnit4::class)
 class ProgramScrollTest {
-    @Test fun aSecondDragBrakesTheSenderWithoutResettingTheVisibleRowsOrBudget() = onMain {
-        val before = "\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nD\r\nE\r\nF"
-        TerminalScreen(30, 6, initial = before.encodeToByteArray()).use { screen ->
-            val events = Events()
-            val view = terminalView(screen, events)
-            var time = 1000L
-            val program = ProgramScroll(view, screen, GridHit(1, 2, 20, 18), 18f) { time }
-            assertTrue(program.move(100f))
-            program.release(0f)
-            time += 300
-            screen.feed("\u001b[H@\r\n0\r\nA\r\nB\r\nC\r\nD".encodeToByteArray())
-            program.output()
-            assertTrue(program.tick(1.0 / 60))
-            assertTrue(program.stopSending())
-            val shown = program.displayedOffset
-            assertTrue(shown < -1f)
-            assertTrue(program.continueDrag(GridHit(3, 5, 90, 65)))
-            assertTrue(program.tick(1.0 / 60))
-            assertEquals(shown, program.displayedOffset, 0.0001f)
-            assertTrue(program.move(4.5f))
-            assertTrue(program.tick(1.0 / 60))
-            assertEquals(shown + 0.25f, program.displayedOffset, 0.0001f)
-            assertTrue(program.move(900f))
-            repeat(8) {
-                time += 16
-                assertTrue(program.tick(0.016))
+    /** One drag after another over a [pager] that is at the row [from], by a clock of its own. */
+    private class Stage(val pager: Pager, from: Int = 60, private val scale: Float = 1f) {
+        val view = terminalView(pager.screen, pager)
+        private val pictures = RowPictures()
+        private var time = 1.0
+        private val names = HashMap<Int, Int>()
+        val grid: GridProjection
+        lateinit var scroll: ProgramScroll
+
+        init {
+            view.fit((COLUMNS * view.painter.cellWidth * scale).toInt(), (ROWS * view.painter.cellHeight * scale).toInt())
+            grid = checkNotNull(view.projection)
+            // Which color is which row.
+            for (top in listOf(from - 2 * VIEW, from - VIEW, from)) {
+                pager.show(top)
+                val image = image()
+                for (row in 0 until ROWS) names[image.getPixel(x, ((row + 0.5f) * grid.rowHeight).toInt())] =
+                    if (row == 0) TITLE else if (row == ROWS - 1) FOOT else top + row - 1
             }
-            // Eight notches may be on their way, and two rows came.
-            assertEquals(10, events.writes.sumOf { write -> write.count { it == 'M' } })
-            assertTrue(events.writes.first().startsWith("\u001b[<64;3;2M"))
-            assertTrue(events.writes.last().startsWith("\u001b[<64;6;4M"))
-            val sent = events.writes.size
-            program.release(9000f)
-            assertTrue(program.stopSending())
-            var ticks = 0
-            do {
-                time += 16
-                ticks++
-            } while (program.tick(0.016) && ticks < 120)
-            assertTrue(ticks in 1..119)
-            assertEquals(sent, events.writes.size)
+            names[view.painter.background] = NOTHING
+            assertEquals(3 * VIEW + 3, names.size)
+        }
+
+        private val x get() = (13.5f * grid.colWidth).toInt()
+
+        fun drag(memory: ProgramScroll.Memory? = null) {
+            scroll = ProgramScroll(view, pager.screen, GridHit(6, 5, 50, 80), memory) { time }
+        }
+
+        /** The next frame of the display, with the program's [answers] or before them. */
+        fun frame(answers: Boolean = true): Boolean {
+            if (answers && pager.answer()) scroll.output()
+            time += FRAME
+            return scroll.frame(FRAME)
+        }
+
+        /** What is seen of the drag, or else the program's own screen. */
+        fun image(drag: Boolean = false): Bitmap {
+            val image = Bitmap.createBitmap(ceil(COLUMNS * grid.colWidth).toInt(), ceil(ROWS * grid.rowHeight).toInt(), Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(image)
+            canvas.drawColor(view.painter.background)
+            canvas.scale(grid.scale, grid.scale)
+            if (drag) scroll.draw(canvas, pictures) else view.painter.drawGrid(canvas, pager.screen, pager.screen.frame, true)
+            return image
+        }
+
+        /** Which row is seen at this line of pixels. */
+        fun row(image: Bitmap, y: Int) = names[image.getPixel(x, y)]
+
+        /** Whether the lines of one from [from] on look as those of the other from [other] on. Smaller letters are never quite the same. */
+        fun alike(one: Bitmap, from: Int, two: Bitmap, other: Int, count: Int): Boolean {
+            val a = IntArray(one.width * count).also { one.getPixels(it, 0, one.width, 0, from, one.width, count) }
+            val b = IntArray(two.width * count).also { two.getPixels(it, 0, two.width, 0, other, two.width, count) }
+            if (scale == 1f) return a.contentEquals(b)
+            return a.indices.all { at -> (0..24 step 8).all { abs((a[at] ushr it and 255) - (b[at] ushr it and 255)) <= 4 } }
+        }
+
+        /** Which rows are seen from above, each with its first line of pixels and its last. */
+        fun rows(image: Bitmap): List<Pair<Int, IntRange>> {
+            val rows = ArrayList<Pair<Int, IntRange>>()
+            for (y in 0 until image.height) {
+                val color = image.getPixel(x, y)
+                // The word is the only one whose color no row has.
+                val name = names[color] ?: JUMP
+                val last = rows.lastOrNull()
+                if (last?.first == name) rows[rows.lastIndex] = name to last.second.first..y else rows += name to y..y
+            }
+            return rows
         }
     }
 
-    @Test fun verifiedRowsCanFollowTheNextFingerUntilOutputExpiryOrRebinding() = onMain {
-        val before = "\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nQuestion\r\nAnswer\r\nEnter"
-        TerminalScreen(30, 6, initial = before.encodeToByteArray()).use { screen ->
-            val events = Events()
-            val view = terminalView(screen, events)
-            var time = 1000L
-            fun start(row: Int) = ProgramScroll(view, screen, GridHit(row, 2, 20, 18), 18f) { time }
-            val first = start(1)
-            assertTrue(first.move(18f))
-            screen.feed("\u001b[H@\r\nA\r\nB\r\nQuestion\r\nAnswer\r\nEnter".encodeToByteArray())
-            first.output()
-            first.release(0f)
-            repeat(70) { if (first.settledBand == null) first.tick(1.0 / 60) }
-            val band = checkNotNull(first.settledBand)
-            fun offset(row: Int): Float {
-                val next = start(row)
-                next.use(band)
-                assertTrue(next.move(3f))
-                assertTrue(next.tick(1.0 / 60))
-                return next.displayedOffset
+    @Test fun theNextDragHasTheTextUnderTheFingerByThePixel() = onMain {
+        for (scale in listOf(1f, 0.63f)) TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->
+            val pager = Pager(screen)
+            val stage = Stage(pager, scale = scale)
+            assertEquals(scale, stage.grid.scale, 0.02f)
+            val height = stage.grid.rowHeight
+            stage.drag()
+            repeat(32) {
+                stage.scroll.move(height / 4)
+                assertTrue(stage.frame())
             }
-            assertEquals(1f / 6, offset(1), 0.0001f)
-            assertEquals(0f, offset(4), 0f)
-            time += 1600
-            assertEquals(0f, offset(1), 0f)
-            time -= 1600
-            screen.feed("\u001b[H!".encodeToByteArray())
-            assertEquals(0f, offset(1), 0f)
-            view.cancelInput()
-            assertEquals(0f, offset(1), 0f)
-            assertEquals(1, events.writes.size)
-        }
-    }
-
-    @Test fun lateBurstsKeepEveryPixelCoveredAndChromeFixedBetweenDraws() = onMain {
-        TerminalScreen(18, 24, initial = "\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray()).use { screen ->
-            val view = terminalView(screen, Events())
-            val h = view.painter.cellHeight
-            val w = view.painter.cellWidth * screen.columns
-            val bitmap = Bitmap.createBitmap(w, h * 24, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            fun feed(top: Int) {
-                val lines = List(22) { index ->
-                    val n = top + index
-                    "\u001b[48;5;" + (30 + n) + "m" + " row $n".padEnd(18) + "\u001b[0m"
-                }
-                screen.feed(("\u001b[H\u001b[43m" + "HEADER".padEnd(18) + "\u001b[0m\r\n" +
-                    lines.joinToString("\r\n") + "\r\n\u001b[41m" + "FOOTER".padEnd(18) + "\u001b[0m").encodeToByteArray())
-            }
-            feed(0)
-            var time = 1000L
-            val program = ProgramScroll(view, screen, GridHit(2, 2, 40, 40), 18f) { time }
-            assertTrue(program.draw(canvas, screen, screen.frame))
-            val header = bitmap.getPixel(w - 5, h / 2)
-            val footer = bitmap.getPixel(w - 5, 23 * h + h / 2)
-            val bg = view.painter.base(screen.frame)
-            assertTrue(program.move(-108f))
-            assertTrue(program.move(-36f))
-            program.release(0f)
-            // The first answer takes 300 ms.
-            repeat(36) {
-                time += 8
-                assertTrue(program.tick(1.0 / 120))
-            }
-            time = 1300
-            var shown = 0f
-            for (n in 1..4) {
-                feed(n * 2)
-                program.output()
-                assertTrue(program.tick(1.0 / 120))
-                val next = 2 * n - program.displayedOffset
-                assertTrue("moved from $shown to $next", next - shown in 0f..0.24f)
-                shown = next
-                time += 8
-            }
-            repeat(12) {
-                bitmap.eraseColor(0)
-                assertTrue(program.draw(canvas, screen, screen.frame))
-                assertEquals(header, bitmap.getPixel(w - 5, h / 2))
-                assertEquals(footer, bitmap.getPixel(w - 5, 23 * h + h / 2))
-                for (y in h until 23 * h) {
-                    val c = bitmap.getPixel(w - 5, y)
-                    assertTrue("uncovered or leaked chrome at $y", c != 0 && c != bg && c != header && c != footer)
-                }
-                time += 8
-                assertTrue(program.tick(1.0 / 120))
-            }
-        }
-    }
-
-    @Test fun aWordThatAProgramLaysOverItsTextStaysAtItsPlaceOnTheDisplay() = onMain {
-        TerminalScreen(18, 12, initial = "\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray()).use { screen ->
-            val view = terminalView(screen, Events())
-            val h = view.painter.cellHeight
-            val bitmap = Bitmap.createBitmap(view.painter.cellWidth * screen.columns, h * 12, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            fun feed(top: Int, laid: Boolean) {
-                val rows = List(10) { index -> "\u001b[48;5;${30 + top + index}m" + " row ${top + index}".padEnd(18) + "\u001b[0m" }
-                val word = "\u001b[41m Jump to bottom   \u001b[0m"
-                screen.feed(("\u001b[H" + (if (laid) rows.dropLast(1) + word else rows).joinToString("\r\n") + "\r\n\u001b[K\r\n> ").encodeToByteArray())
-            }
-            fun color(y: Int) = bitmap.getPixel(bitmap.width - 3, y)
-            feed(40, laid = true)
-            view.painter.drawGrid(canvas, screen, screen.frame, true)
-            val word = color(9 * h + h / 2)
-            feed(40, laid = false)
-            var time = 1000L
-            val program = ProgramScroll(view, screen, GridHit(4, 5, 50, 80), h.toFloat()) { time }
-            // The text moves down by a row, a word comes over its last one, and it moves on under that.
-            for ((top, laid) in listOf(39 to false, 39 to true, 38 to true, 37 to true)) {
-                assertTrue(program.move(0.7f * h))
-                time += 12
-                feed(top, laid)
-                program.output()
-                repeat(5) { frame ->
-                    assertTrue(program.tick(1.0 / 120))
-                    bitmap.eraseColor(0)
-                    assertTrue(program.draw(canvas, screen, screen.frame))
-                    val seen = (0 until 12 * h).filter { color(it) == word }
-                    assertTrue("top=$top laid=$laid frame=$frame: ${seen.firstOrNull()}..${seen.lastOrNull()}, row 9 is ${9 * h}..${10 * h - 1}",
-                        seen.isEmpty() || seen == (9 * h until 10 * h).toList())
-                    if (top < 39) assertFalse("the word is gone at $top", seen.isEmpty())
-                    time += 8
-                }
-                time += 30
-            }
-        }
-    }
-
-    @Test fun aSmallCorrectionCannotTurnIntoAnotherWheelWhenAQuestionRepaints() = onMain {
-        for (speed in listOf(420f, 2400f, 8800f)) {
-            val before = "\u001b[?1049h\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nQuestion\r\nAnswer\r\nEnter"
-            TerminalScreen(32, 6, initial = before.encodeToByteArray()).use { screen ->
-                val events = Events()
-                val view = terminalView(screen, events)
-                val program = ProgramScroll(view, screen, GridHit(1, 2, 40, 26), 18f * view.density)
-                for (step in listOf(8f, 5f, 4f)) assertTrue(program.move(step * view.density))
-                program.release(speed * view.density)
-                screen.feed("\u001b[H@\r\nA\r\nB\r\nQuestion\r\nAnswer\r\nEnter".encodeToByteArray())
-                program.output()
-                var frames = 0
-                while (frames < 90 && program.tick(1.0 / 60)) frames++
-                assertTrue(frames in 1..89)
-                assertEquals(listOf("\u001b[<64;3;2M"), events.writes)
-            }
-        }
-    }
-
-    @Test fun responseBeforeFirstDrawInterpolatesOnlyTheMovingRowsAndSettlesWithoutExtraInput() = onMain {
-        TerminalScreen(30, 10).use { screen ->
-            screen.feed("\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray())
-            fun feed(top: Int) {
-                val lines = List(8) { index ->
-                    val n = top + index
-                    "\u001b[48;5;" + (24 + n * 6) + "m item $n           \u001b[0m"
-                }
-                screen.feed(("\u001b[H\u001b[43m toolbar \u001b[0m\r\n" + lines.joinToString("\r\n") +
-                    "\r\n\u001b[41m status \u001b[0m").encodeToByteArray())
-            }
-            feed(10)
-            val events = Events()
-            val view = terminalView(screen, events)
-            val h = view.painter.cellHeight
-            val width = screen.columns * view.painter.cellWidth
-            fun image(program: ProgramScroll? = null): Bitmap {
-                val bitmap = Bitmap.createBitmap(width, h * screen.rows, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bitmap)
-                if (program == null) view.painter.drawGrid(canvas, screen, screen.frame, true)
-                else assertTrue(program.draw(canvas, screen, screen.frame))
-                return bitmap
-            }
-            val before = image()
-            var time = 1000L
-            val program = ProgramScroll(view, screen, GridHit(4, 5, 50, 80), h.toFloat()) { time }
-            fun tick(): Boolean {
-                time += 8
-                return program.tick(1.0 / 120)
-            }
-            assertTrue(program.move(-0.6f * h))
-            assertEquals(listOf("\u001b[<65;6;5M"), events.writes)
-            assertEquals(listOf(true), events.wheels)
-            // The finger rests by the time the answer comes.
-            repeat(12) { assertTrue(tick()) }
-            feed(11)
-            program.output()
-            val after = image()
-            assertFalse(before.sameAs(after))
-            assertTrue(tick())
-            val intermediate = image(program)
-            assertFalse("must interpolate before the first display tick", after.sameAs(intermediate))
-            assertFalse("the animated rows must move", before.sameAs(intermediate))
-            for (edge in listOf(0, 9)) {
-                fun row(b: Bitmap) = Bitmap.createBitmap(b, 0, h * edge, width, h)
-                assertTrue(row(before).sameAs(row(intermediate)))
-                assertTrue(row(after).sameAs(row(intermediate)))
-            }
-            // A finger can pause while the program replies. Finish the
-            // interpolation without spinning the display link indefinitely.
+            stage.scroll.release(0f)
             var frames = 0
-            while (program.needsFrame && frames < 120) {
-                assertTrue(tick())
-                frames++
+            while (stage.frame()) assertTrue("it never came to rest", frames++ < 400)
+            // Smaller rows are not whole pixels high, and stand up to one of them higher or lower.
+            val own = stage.image()
+            val seen = stage.image(drag = true)
+            if (scale == 1f) assertTrue("the program's own screen is another", seen.sameAs(own))
+            for (row in 0 until ROWS) ((row + 0.5f) * height).toInt().let { assertEquals("row $row", stage.row(own, it), stage.row(seen, it)) }
+            assertEquals(1..VIEW, stage.scroll.band)
+            val top = pager.top
+            assertTrue("the program is at $top", top in 51..53)
+            val memory = checkNotNull(stage.scroll.memory)
+            stage.scroll.end()
+
+            // Of this one the program hears nothing: there are the rows that were seen before.
+            stage.drag(memory)
+            val still = stage.image(drag = true)
+            if (scale == 1f) assertTrue(still.sameAs(stage.image()))
+            val first = ceil(height).toInt() + 1
+            val last = ((ROWS - 1) * height).toInt() - 2
+            for (gone in 3..(6 * height).toInt() step 3) {
+                stage.scroll.move(-3f)
+                assertTrue(stage.frame(answers = false))
+                val image = stage.image(drag = true)
+                assertTrue("$gone pixels", stage.alike(still, first + gone, image, first, last - gone - first))
+                // What came in below belongs there, and what is beside the text stands.
+                for (row in top..top + VIEW + 6) {
+                    val y = ((row - top + 1.5f) * height).toInt() - gone
+                    if (y in first..last) assertEquals("$gone pixels", row, stage.row(image, y))
+                }
+                assertTrue(stage.alike(still, 0, image, 0, first - 2))
+                assertTrue(stage.alike(still, last + 4, image, last + 4, still.height - last - 4))
             }
-            assertTrue("interpolation ticks=$frames", frames in 1..119)
-            assertFalse(program.needsFrame)
-            assertFalse(intermediate.sameAs(image(program)))
-            program.release(0f)
-            var ticks = 0
-            while (ticks < 120 && tick()) ticks++
-            assertTrue("the final frame should settle, ticks=$ticks", ticks in 1..119)
-            assertTrue(after.sameAs(image(program)))
-            assertEquals(1, events.writes.size)
+            assertEquals(top, pager.top)
+            stage.scroll.end()
         }
     }
 
-    @Test fun interruptedGestureCannotBeContinuedAfterRebindingTheSameScreen() = onMain {
-        TerminalScreen(36, 16, initial = "\u001b[?1002h\u001b[?1006h".encodeToByteArray()).use { screen ->
-            val events = Events()
-            val view = terminalView(screen, events)
-            val program = ProgramScroll(view, screen, GridHit(3, 2, 4, 5), 18f)
-            assertTrue(program.move(18f))
-            view.inputEnabled = false
-            view.inputEnabled = true
-            assertFalse(program.move(18f))
-            assertFalse(program.tick(1.0 / 60))
-            assertEquals(1, events.writes.size)
-            val next = ProgramScroll(view, screen, GridHit(3, 2, 4, 5), 18f)
-            view.fit(180, 100)
-            assertFalse(next.move(18f))
-            assertEquals(1, events.writes.size)
+    /** No row is cut, none stands where another belongs, and only rows that are still on their way are missing. */
+    @Test fun answersThatComeLateAndTogetherLeaveNoRowCut() = onMain {
+        TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->
+            val stage = Stage(Pager(screen))
+            val height = stage.grid.cellHeight
+            stage.drag()
+            for (frame in 1..160) {
+                if (frame < 60) stage.scroll.move(0.31f * height) else if (frame == 60) stage.scroll.release(0f)
+                if (!stage.frame(answers = frame % 14 == 0)) break
+                if (!stage.scroll.shows) continue
+                val rows = stage.rows(stage.image(drag = true))
+                assertEquals(TITLE to 0..height - 1, rows.first())
+                assertEquals(FOOT to (ROWS - 1) * height..ROWS * height - 1, rows.last())
+                val text = rows.drop(1).dropLast(1)
+                val missing = text.first().takeIf { it.first == NOTHING }
+                if (missing != null) assertTrue("frame $frame: ${missing.second}", missing.second.count <= VIEW * height / 8 + 1)
+                val seen = if (missing == null) text else text.drop(1)
+                for ((above, below) in seen.zipWithNext()) assertEquals("frame $frame: $rows", above.first + 1, below.first)
+                for (whole in seen.drop(1).dropLast(1)) assertEquals("frame $frame: $whole", height, whole.second.count)
+            }
         }
+    }
+
+    @Test fun aWordThatTheProgramLaysOverItsTextStaysWhereItIs() = onMain {
+        TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->
+            val pager = Pager(screen)
+            val stage = Stage(pager, from = LINES - VIEW)
+            val height = stage.grid.cellHeight
+            pager.word = true
+            stage.drag()
+            val place = VIEW * height until (VIEW + 1) * height
+            var came = false
+            for (frame in 1..200) {
+                if (frame < 90) stage.scroll.move(0.13f * height) else if (frame == 90) stage.scroll.release(0f)
+                if (!stage.frame(answers = frame % 5 == 0)) break
+                if (!stage.scroll.shows) continue
+                val rows = stage.rows(stage.image(drag = true))
+                val words = rows.filter { it.first == JUMP }.map { it.second }
+                assertTrue("frame $frame: $words", words.isEmpty() && !came || words == listOf(place))
+                came = came || words.isNotEmpty()
+                val text = rows.filter { it.first < TITLE }.map { it.first }
+                assertEquals("frame $frame", (text.first()..text.last()).toList(), text)
+            }
+            assertTrue(came)
+            assertTrue(stage.image(drag = true).sameAs(stage.image()))
+        }
+    }
+
+    /** Its mark goes where the finger does, a row for a row, and a flick is not for it. */
+    @Test fun aQuestionGetsOneNotchForEachRowOfTheFinger() = onMain {
+        TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->
+            var mark = 9
+            var asked = 0
+            val question = object : Events() {
+                override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                    asked += bytes.decodeToString().split("\u001b[<64;").size - 1
+                    return super.onWrite(bytes, wheel)
+                }
+            }
+            fun show() = screen.feed(("\u001b[?2026h\u001b[H" + List(ROWS) { (if (it == mark) "> " else "  ") + "answer $it" }
+                .joinToString("\r\n") + "\u001b[?2026l").encodeToByteArray())
+            show()
+            val view = terminalView(screen, question)
+            view.fit(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight)
+            val height = checkNotNull(view.projection).rowHeight
+            var time = 1.0
+            val scroll = ProgramScroll(view, screen, GridHit(9, 5, 50, 80)) { time }
+            val pictures = RowPictures()
+            fun frame(): Boolean {
+                if (asked > 0) {
+                    mark -= asked
+                    asked = 0
+                    show()
+                    scroll.output()
+                }
+                time += FRAME
+                return scroll.frame(FRAME)
+            }
+            fun drawn(block: (Canvas) -> Unit) = Bitmap.createBitmap(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight,
+                Bitmap.Config.ARGB_8888).also { block(Canvas(it).apply { drawColor(view.painter.background) }) }
+            repeat(100) {
+                scroll.move(3.4f * height / 100)
+                assertTrue(frame())
+                if (scroll.shows) assertTrue(drawn { scroll.draw(it, pictures) }.sameAs(
+                    drawn { view.painter.drawGrid(it, screen, screen.frame, true) }))
+            }
+            assertEquals(6, mark)
+            scroll.release(9000f)
+            var frames = 0
+            while (frame()) assertTrue("it never came to rest", frames++ < 400)
+            assertEquals(3, question.writes.sumOf { write -> write.count { it == '\u001b' } })
+            assertTrue(question.wheels.all { it })
+        }
+    }
+
+    @Test fun aDragEndsWithTheInputAndTheGridItBeganOn() {
+        val events = Events()
+        lateinit var screen: TerminalScreen
+        lateinit var view: TerminalView
+        var y = 200f
+        /** Whether the view goes on with it. */
+        fun finger(further: Float): Boolean {
+            y += further
+            var takes = false
+            onMain {
+                val time = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(time - 100, time, MotionEvent.ACTION_MOVE, 200f, y, 0)
+                takes = view.onTouchEvent(event)
+                event.recycle()
+            }
+            awaitFrames()
+            return takes
+        }
+        try {
+            onMain {
+                screen = TerminalScreen(36, 16, initial = MODES)
+                view = terminalView(screen, events)
+                y += ViewConfiguration.get(view.context).scaledTouchSlop
+                view.event(MotionEvent.ACTION_DOWN, 200f, 200f)
+            }
+            assertTrue(finger(60f))
+            assertEquals(1, events.writes.size)
+            onMain {
+                view.inputEnabled = false
+                view.inputEnabled = true
+            }
+            repeat(3) { assertFalse(finger(120f)) }
+            assertEquals(1, events.writes.size)
+            onMain {
+                view.event(MotionEvent.ACTION_CANCEL, 200f, y)
+                val scroll = ProgramScroll(view, screen, GridHit(3, 2, 4, 5))
+                assertTrue(scroll.valid)
+                view.fit(180, 100)
+                assertFalse(scroll.valid)
+                scroll.end()
+            }
+        } finally {
+            onMain {
+                view.release()
+                screen.close()
+            }
+        }
+    }
+
+    private companion object {
+        const val FRAME = 1.0 / 120
+        /** What stands beside the text, and what is seen where no row is: more than any row of it. */
+        const val TITLE = 1000
+        const val FOOT = 1001
+        const val JUMP = 1002
+        const val NOTHING = 1003
     }
 }

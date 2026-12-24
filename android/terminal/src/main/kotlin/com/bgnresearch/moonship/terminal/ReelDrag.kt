@@ -1,0 +1,407 @@
+package com.bgnresearch.moonship.terminal
+
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.expm1
+import kotlin.math.floor
+import kotlin.math.min
+
+/** What a drag reads of a program that scrolls its text by itself, and how it turns the wheel for it. */
+internal interface ReelProgram<Ink> {
+    /** Goes up with every piece of its output. */
+    val fed: Long
+    /** It is in the middle of a frame (mode 2026): the grid has new rows above old ones. */
+    val draws: Boolean
+    /** It takes the wheel. */
+    val listens: Boolean
+    fun rows(): List<ReelText.Row<Ink>>
+    /** So many [notches], more than none for older rows. False where it does not get them any more. */
+    fun turn(notches: Int): Boolean
+}
+
+/**
+ * A drag over a program that scrolls its text by itself. The finger moves rows that the phone has seen, at once and by the pixel; notches of
+ * the wheel keep the program ahead of it. Once the text has come to rest, the program is brought to the same place, unseen, and its own
+ * screen is shown again. Times are in seconds, distances in rows: more for older ones.
+ *
+ * [touched] is the row under the finger. [claude] tells that the program is Claude Code, whose wheel is known. [friction] is that of every
+ * list, as in [Glide], and [latency] how long the way to the computer and back takes. A menu gets a [notch] for so many rows of the finger's.
+ */
+internal class ReelDrag<Ink>(
+    private val program: ReelProgram<Ink>, touched: Int, private val claude: Boolean, friction: Double, latency: Double? = null,
+    memory: Memory<Ink>? = null, private val notch: Double = 1.0,
+) {
+    /**
+     * What a drag has seen, kept for the next one on the same screen: that one does not wait to learn which rows move, nor for those that it
+     * has.
+     */
+    class Memory<Ink>(val text: ReelText<Ink>, val wheel: ReelWheel, val claude: Boolean)
+
+    val text: ReelText<Ink>
+    private val motion: ReelMotion
+    private val wheel: ReelWheel
+    /** The program scrolls for the wheel: it was seen to, or is known for it. Any other gets single notches first. */
+    private var trusted: Boolean
+    /** It answers in another way, as a menu that moves its mark: it gets a notch for each row the finger has gone, and none ahead. */
+    private var isMenu = false
+    private val origin: Double
+    /** How many rows the finger has gone, and for how many of them a program of which that is not known has got its notches. */
+    private var hauled = 0.0
+    private var given = 0.0
+    private var first = true
+    private var answered = false
+    /** Which way the text goes: less than 0 while older rows come. */
+    var way = -1
+        private set
+    /** Whether the finger has pulled, or only holds the text. */
+    private var pulls = false
+    private var isDirty = false
+    /** The grid as it was last read. */
+    private var taken = program.fed
+    private var changed = false
+    private var unfinished: Double? = null
+    /** It says when a frame is whole, so that none is missed. */
+    private var says = false
+    /** How fast the finger goes, in rows a second, over some frames. */
+    private var pull = 0.0
+    private var travelled = 0.0
+    /** The finger's last step. */
+    private var hauling = 0.0
+    /** Which way it went last: there the program is ahead of it. */
+    private var heading = 0.0
+    private var landings = 0
+    /** The program went on by itself, as with new output at the end of its text: how many rows since the finger pulled last. */
+    private var ownMoves = 0
+    /** The program was at its end as the finger came down, as far as can be told. */
+    private var begins: Boolean
+    /** When the text last went to older rows. */
+    private var rose: Double? = null
+    /** The program got notches in this drag. */
+    private var asks = false
+    /** The finger had the text go to its end, where new output comes, and has not pulled it back since. */
+    private var stays = false
+    /** Nothing showed yet that it was the end: only no answer came. */
+    private var guessed = false
+    /** Since when the text goes after an end that goes on. */
+    private var follows: Double? = null
+    /** When the finger let go. */
+    private var released: Double? = null
+
+    /** How many rows the text is shown down from where it was at first. */
+    val place get() = motion.place
+    /** Whether anything is to be seen that the program's own screen, as it was drawn before, does not show. */
+    val shows get() = changed || text.band != null && motion.place != origin
+    private val isHeld get() = motion.phase == ReelMotion.Phase.HELD
+    private val isGliding get() = motion.phase == ReelMotion.Phase.GLIDING
+    /** As in [ReelMotion]: how far the finger pulls at an end of the text, and how fast a glide ran into one. */
+    val past get() = motion.past
+    fun struck() = motion.struck()
+
+    init {
+        val rows = program.rows()
+        var text = memory?.text?.again(rows) ?: ReelText(rows)
+        if (text.area?.contains(touched) == false) text = ReelText(rows)
+        this.text = text
+        motion = ReelMotion((text.area?.count ?: rows.size).toDouble(), text.place.toDouble(), friction)
+        wheel = memory?.takeIf { it.claude == claude && (claude || text.area != null) }?.wheel?.again(known = text.area != null) ?: ReelWheel(claude)
+        begins = claude && (!text.marked || text.unsure || !text.overLast)
+        trusted = claude || text.area != null
+        origin = motion.place
+        if (latency != null) wheel.allow(latency)
+        motion.step(0.0, reach)
+    }
+
+    /** For the next drag. What this one was given is still good if it asked for nothing, or pulled at the end of what Claude Code shows. */
+    val memory: Memory<Ink>? get() = if (text.area != null && (answered || claude || !asks)) Memory(text, wheel, claude) else null
+
+    // The finger
+
+    fun move(rows: Double) {
+        if (!rows.isFinite() || !isHeld || rows == 0.0) return
+        motion.drag(rows)
+        if (!trusted && !isMenu && rows * hauling < 0) {
+            // Nothing has come of its notches yet: the other way it begins anew.
+            given = hauled
+            first = true
+        }
+        hauling = rows
+        hauled += rows
+        travelled += rows
+        pulls = true
+        ownMoves = 0
+    }
+
+    /** Below the speed of [least], a finger that was lifted slowly would push the text on. */
+    fun release(speed: Double, least: Double, now: Double) {
+        // The finger pulled at the end of the text, and at nothing else.
+        if (begins && rose == null && goesOn != true && motion.wanted <= origin - LEAST) {
+            stays = true
+            guessed = goesOn == null
+        }
+        motion.release(speed, now, least) { row ->
+            val there = text.place + wheel.ahead
+            there + nearest((row - there) / wheel.stride) * wheel.stride
+        }
+        travelled = 0.0
+        pull = 0.0
+        released = now
+    }
+
+    /** A finger comes down while the text glides: it holds it. */
+    fun hold(now: Double) {
+        motion.hold(now)
+        wheel.anew()
+        hauled = 0.0
+        given = 0.0
+        landings = 0
+        pulls = false
+        guessed = false
+        follows = null
+        released = null
+    }
+
+    /** The finger at this [row] drags it on. Whether the wheel can be turned there: it stays on the text where that one is not. */
+    fun resume(row: Int, now: Double): Boolean {
+        if (!isHeld) hold(now)
+        return text.area?.contains(row) != false
+    }
+
+    /** It was only a touch. */
+    fun letGo(now: Double) {
+        if (!isHeld) return
+        motion.release(0.0, now, 1.0)
+        released = now
+    }
+
+    // The program
+
+    /** The program wrote something. */
+    fun outputChanged(now: Double) {
+        if (program.fed == taken) return
+        isDirty = true
+        if (program.draws) says = true else if (says) take(now)
+    }
+
+    /** A frame of the program is whole, and another can follow in the same output. */
+    fun frameEnded(now: Double) {
+        says = true
+        if (!program.draws) take(now)
+    }
+
+    /**
+     * While the program draws a frame, the grid is not read. It is once the frame is whole, or a program that never ends it has had its time.
+     */
+    private fun isWhole(now: Double): Boolean {
+        if (!program.draws) {
+            unfinished = null
+            return true
+        }
+        val since = unfinished ?: now.also { unfinished = it }
+        return now - since >= 0.15
+    }
+
+    /**
+     * Whether the text has more rows below: Claude Code lays its “Jump to bottom” over the last one wherever it has. Null where that does not
+     * show.
+     */
+    private val goesOn get() = if (claude && text.marked && !text.unsure) text.overLast else null
+
+    /** It comes there a moment after the text has left its end. */
+    private fun atBottom(now: Double) = goesOn == false && now - (rose ?: Double.NEGATIVE_INFINITY) > 0.1
+
+    private fun take(now: Double) {
+        isDirty = false
+        taken = program.fed
+        val rows = program.rows()
+        val grid = text.grid
+        val differs = !(changed && trusted) && (0 until min(rows.size, grid.size)).any { rows[it].row.look != grid[it].row.look }
+        changed = changed || differs
+        val way = if ((if (wheel.ahead != 0.0) wheel.ahead else wheel.turned.toDouble()) < 0) -1 else 1
+        val atBottom = atBottom(now)
+        // New output has text go to newer rows where it ends: not where Claude Code shows that there are more.
+        val both = goesOn != true || wheel.since(-way, now) < 0.8
+        when (val change = text.take(rows, way, both)) {
+            // Its mark went on, and the text did not.
+            ReelText.Change.None -> if (differs && asks && !trusted && !answered) isMenu = true
+            is ReelText.Change.Moved -> {
+                if (change.rows > 0) rose = now
+                // New output where the text ends is no answer.
+                val shows = goesOn != null
+                val grows = wheel.ended < 0 && (motion.ran < 0 || change.rows >= -2 && wheel.since(-1, now) > 0.3)
+                if (change.rows < 0 && (if (shows) atBottom else grows)) ownMoves += change.rows
+                else {
+                    if (!answered) wheel.asked?.let { wheel.allow(now - it) }
+                    val answers = wheel.went(change.rows, now, known = shows)
+                    ownMoves = if (answers) 0 else ownMoves + change.rows
+                    // It shows that the text had not ended there. Claude Code says so itself, but as long as it never did, new output looks
+                    // the same.
+                    if (answers && (!claude || text.marked)) {
+                        if (change.rows < 0) begins = false
+                        if (guessed) {
+                            stays = false
+                            guessed = false
+                        }
+                    }
+                }
+                answered = true
+                trusted = true
+            }
+            ReelText.Change.Torn -> {
+                wheel.forget()
+                answered = true
+                val first = text.band?.let { it.first - motion.place } ?: 0.0
+                text.keep(floor(first).toInt(), ceil(first).toInt() + rows.size)
+            }
+        }
+    }
+
+    /** The next frame of the display, [dt] after the last. False once the program's own screen can be shown in place of it. */
+    fun frame(dt: Double, now: Double): Boolean {
+        if (isDirty && isWhole(now)) take(now)
+        if (!program.listens) return false
+        // A glide is not cut short by a program that is late once. Text that stands where all of its rows are known can wait for it.
+        val known = text.reach
+        val stands = motion.phase == ReelMotion.Phase.LANDING && known.first <= motion.goal && motion.goal <= known.last
+        wheel.expire(now, if (isHeld) 1 else if (stands) null else 2)
+        val more = goesOn
+        if (more != null && (more || atBottom(now))) wheel.arrive(-1, !more)
+        val before = motion.place
+        val ran = motion.ran
+        motion.step(dt, reach)
+        if (motion.place != before) way = if (motion.place > before) -1 else 1
+        // Not every frame has a touch of its own.
+        pull += ((if (dt > 0) travelled / dt else 0.0) - pull) * -expm1(-dt * 30)
+        travelled = 0.0
+        if (guessed && more == true) {
+            stays = false
+            guessed = false
+        }
+        val isSeen = atBottom(now)
+        val isThere = ends(-1) || isSeen
+        if (isThere && (motion.wanted < text.place - 0.3 || motion.ran < 0 && ran == 0)) {
+            guessed = !isSeen && (guessed || !stays)
+            stays = true
+        } else if (isHeld && pull > 0.5 && (!isThere || motion.wanted > text.place + 0.3)) stays = false
+        if (!drive(now)) return false
+        val band = text.band
+        if (motion.rests(0.005) && (motion.goal == text.place.toDouble() || band == null) && wheel.settled(now)) return false
+        if (band != null) {
+            // Two screens of rows on either side are enough to come back over.
+            val top = band.first - motion.place
+            val around = band.count * 3.0
+            text.keep(floor(top - around).toInt(), ceil(top + band.count + around).toInt())
+        }
+        return true
+    }
+
+    /** Between which places its rows are known now. */
+    private val reach: ReelMotion.Ends
+        get() {
+            val known = text.reach
+            val band = text.band
+            return ReelMotion.Ends(
+                known.last.toDouble(), known.first.toDouble(), (band?.count ?: text.grid.size).toDouble(), ends(1), ends(-1), fast = band == null)
+        }
+
+    /** Whether the text has no more rows that way. A program that did not scroll at all has none on either side. */
+    private fun ends(way: Int) = wheel.ended == way || wheel.ended != 0 && !answered
+
+    private fun drive(now: Double): Boolean {
+        val there = text.place + wheel.ahead
+        var need: Double
+        var exactly = false
+        if (isHeld && pulls) {
+            if (isMenu && !trusted) {
+                // It gets a notch for each row of the finger's.
+                val notches = ((hauled - given) / notch).toInt().coerceIn(-ReelWheel.MOST, ReelWheel.MOST)
+                if (notches == 0) return true
+                wheel.turn(notches, now)
+                return send(notches)
+            } else if (!trusted) {
+                // The first answer to a single notch tells how the program goes.
+                need = (hauled - given) / notch
+                if (abs(need) < (if (first) 0.22 else 1.0) || wheel.waits) return true
+                need = if (need < 0) -1.0 else 1.0
+                wheel.anew()
+            } else {
+                val gone = motion.wanted - origin
+                if (abs(gone) < LEAST && !asks) return true
+                // Where the finger rests, the program stays ahead that way.
+                if (abs(pull) > 0.5) heading = pull else if (heading == 0.0) heading = gone
+                val sign = if (heading < 0) -1 else 1
+                val lead = min((text.band?.count ?: 12) * 0.8, abs(pull) * (wheel.latency + 0.08) + 2)
+                need = motion.wanted + sign * lead - there
+                // It is not called back for a finger that only rests.
+                if (need * sign <= 0) return true
+            }
+        } else if (isHeld) {
+            // A finger that only holds the text finds the program where it is shown, once it selects a word there.
+            if (!answered) return true
+            need = nearest(motion.place) - there
+            exactly = true
+            if (need == 0.0 || !wheel.settled(now)) return true
+        } else if (!answered && !trusted) {
+            // Whether it scrolls at all is not known, or it does not.
+            if (!wheel.waits) motion.land(origin)
+            return true
+        } else {
+            // Where the program stood before it went on by itself.
+            val short = (motion.goal - (text.place - ownMoves)) * if (ownMoves < 0) 1 else -1
+            val tooLate = now - (released ?: now) > 4
+            if (tooLate && goesOn == true) stays = false
+            if (stays || ownMoves != 0 && short <= 3 && !wheel.waits) {
+                // The text goes on with it, as with new output at its end. Where that is one row more, the program's own screen shows it at
+                // once, and so it does if there is always another.
+                val end = text.place.toDouble()
+                motion.follow(end)
+                if (isGliding) return true
+                if (!stays || goesOn != true) {
+                    // It can be called back yet by what the finger did before. An end that does not go on is come back to as any other.
+                    if (ownMoves == 0 || wheel.since(1, now) < 0.6) return true
+                    val since = follows ?: now.also { follows = it }
+                    return abs(motion.place - end) > 1.05 && now - since < 0.4
+                }
+                // It was called back, or its end went on faster than it came there.
+                need = -text.grid.size.toDouble()
+            } else {
+                // The way to the computer is too slow for all of it, or the program does not come there, whatever it was asked.
+                if (tooLate) motion.land(there)
+                need = motion.goal - there
+            }
+            exactly = true
+            // The last of the way goes one answer at a time.
+            if (need == 0.0 || wheel.waits(need) || abs(need) < 10 && !wheel.settled(now)) return true
+        }
+        val lands = exactly && !isHeld
+        // What Claude Code lays over the first and the last row of its text can come at any moment, and takes them away.
+        val seen = text.area?.let { it.count - if (claude) 2 else 0 } ?: text.grid.size
+        val notches = wheel.notches(need, seen.toDouble(), now, exactly)
+        if (notches == 0) {
+            // A glide runs into the end of the text by itself.
+            val runs = isGliding && wheel.ended != 0
+            if (lands && !runs && wheel.settled(now) && !wheel.rests(now)) motion.land(text.place.toDouble())
+            return true
+        }
+        if (exactly && !lands) {
+            landings++
+            if (landings > 6) return true
+        }
+        return send(notches)
+    }
+
+    private fun send(notches: Int): Boolean {
+        if (!program.turn(notches)) return false
+        if (!trusted) {
+            given += notches * notch
+            first = false
+        }
+        ownMoves = 0
+        asks = true
+        return true
+    }
+
+    private companion object {
+        /** A finger that went less than this, in rows, only holds the text. */
+        const val LEAST = 0.15
+    }
+}

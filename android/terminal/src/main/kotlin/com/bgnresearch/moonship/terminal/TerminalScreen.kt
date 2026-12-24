@@ -9,6 +9,29 @@ internal fun interface ScreenObserver {
     fun onScreenChange(source: TerminalScreen, change: ScreenChange)
 }
 
+/** Finds where a program ends its frames (mode 2026) in its output, also where that is cut between two pieces of it. */
+internal class FrameEnds {
+    private var seen = 0
+
+    /** The places in [data] just behind them. */
+    fun find(data: ByteArray): List<Int> {
+        var ends: MutableList<Int>? = null
+        for (index in data.indices) {
+            val byte = data[index]
+            // Its first byte does not come again within it.
+            seen = if (byte == MARK[seen]) seen + 1 else if (byte == MARK[0]) 1 else 0
+            if (seen < MARK.size) continue
+            seen = 0
+            ends = (ends ?: mutableListOf()).also { it += index + 1 }
+        }
+        return ends.orEmpty()
+    }
+
+    private companion object {
+        val MARK = "\u001b[?2026l".encodeToByteArray()
+    }
+}
+
 internal fun checkTerminalThread() {
     check(Looper.myLooper() === Looper.getMainLooper()) { "Terminal screens belong to the Android main thread" }
 }
@@ -46,6 +69,19 @@ class TerminalScreen(
         }
     }
     private var dirty = true
+    /** Goes up with every piece of output: whether it can be another by now. */
+    internal var fed = 0L
+        private set
+    /**
+     * Is told of each frame that a program finishes, while a finger scrolls it: one piece of output can hold several, and by the last alone
+     * the text would seem to leap.
+     */
+    internal var onFrame: (() -> Unit)? = null
+        set(value) {
+            field = value
+            frameEnds = FrameEnds()
+        }
+    private var frameEnds = FrameEnds()
     private var lastOutput = NO_OUTPUT
     // The local ring can evict old rows without removing them from the remote
     // stream. An explicit clear is the one boundary that all views must honor.
@@ -151,15 +187,33 @@ class TerminalScreen(
     /** Replies and OSC 52 clipboard offers are per-feed and never sent or installed automatically. */
     fun feed(data: ByteArray): TerminalOutput {
         val viewer = handle
-        NativeTerminal.feed(viewer, data)
-        val response = NativeTerminal.replies(viewer)
-        val offer = NativeTerminal.clipboard(viewer)
-        val output = if (response == null && offer == null) NO_OUTPUT
-            else TerminalOutput(response ?: EMPTY, offer?.decodeToString())
+        var output = NO_OUTPUT
+        var from = 0
+        onFrame?.let { told ->
+            for (end in frameEnds.find(data)) {
+                output = output.and(take(viewer, data.copyOfRange(from, end)))
+                from = end
+                told()
+            }
+        }
+        if (from < data.size) output = output.and(take(viewer, if (from == 0) data else data.copyOfRange(from, data.size)))
         lastOutput = output
         changed(ScreenChange.OUTPUT)
         return output
     }
+
+    private fun take(viewer: Long, data: ByteArray): TerminalOutput {
+        NativeTerminal.feed(viewer, data)
+        fed++
+        dirty = true
+        val response = NativeTerminal.replies(viewer)
+        val offer = NativeTerminal.clipboard(viewer)
+        return if (response == null && offer == null) NO_OUTPUT else TerminalOutput(response ?: EMPTY, offer?.decodeToString())
+    }
+
+    /** What two pieces of one output ask for together: every reply, and the last offer to the clipboard. */
+    private fun TerminalOutput.and(next: TerminalOutput) =
+        if (this === NO_OUTPUT) next else if (next === NO_OUTPUT) this else TerminalOutput(replies + next.replies, next.clipboard ?: clipboard)
 
     /** Apply the stream's history base before feeding a numbered attachment. */
     fun number(first: Long) {

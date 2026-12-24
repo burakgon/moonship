@@ -17,6 +17,7 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.AnimationUtils
@@ -99,6 +100,16 @@ class TerminalView @JvmOverloads constructor(
     internal var painter = newPainter()
         private set
     private val layers = GridLayers()
+    /** The rows of text that is dragged or glides, and those of the history, also at rest. */
+    internal val pictures = RowPictures()
+    private val historyRows = HistoryRows()
+    internal val edge = TextEdge(this)
+    /** What holds gliding text back, and how fast a finger has to be for it to glide at all: as in every list, in pixels and seconds. */
+    internal val friction get() = ViewConfiguration.getScrollFriction() * 9.80665f * 39.37f * density * 160 * 0.84f
+    internal val slowest get() = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+    internal val rows get() = 0 until (screen?.rows ?: 0)
+    private val dropPictures = Runnable(pictures::clear)
+    private var hurries = false
     var terminalSize: TerminalSize? = null
         private set
     internal var projection: GridProjection? = null
@@ -306,7 +317,7 @@ class TerminalView @JvmOverloads constructor(
 
     private fun rebuildPainter() {
         touch.stop()
-        layers.clear()
+        forgetRows()
         painter.clear()
         painter = newPainter()
         stand.forget()
@@ -314,6 +325,24 @@ class TerminalView @JvmOverloads constructor(
         reportSize()
         requestLayout()
         invalidate()
+    }
+
+    private fun forgetRows() {
+        touch.forget()
+        historyRows.clear()
+        pictures.clear()
+        layers.clear()
+    }
+
+    /** While text is dragged or glides, the display is asked for as many frames as it has. */
+    internal fun hurry(goes: Boolean) {
+        if (goes == hurries) return
+        hurries = goes
+        if (Build.VERSION.SDK_INT >= 35)
+            requestedFrameRate = if (goes) REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+        // The next drag begins with the rows of this one, if it comes soon.
+        removeCallbacks(dropPictures)
+        if (!goes) postDelayed(dropPictures, 20_000)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -440,14 +469,14 @@ class TerminalView @JvmOverloads constructor(
                 if (source !== screen) return
                 tellOfTaps()
                 if (moves) updateProjection()
-                if (source.synchronizedDrawing || readingHistory) return
                 touch.output()
+                if (source.synchronizedDrawing || readingHistory) return
             }
             ScreenChange.RESET, ScreenChange.HISTORY, ScreenChange.RESIZE -> {
                 val top = if (change == ScreenChange.RESIZE && readingHistory) pages.currentTop else null
                 touch.stop()
                 pages.reset(notify = false)
-                layers.clear()
+                forgetRows()
                 painter.clear()
                 // Of the same width it has the same rows, and what was found stands where it stood. A program draws a screen of its own anew.
                 if (change != ScreenChange.RESIZE || source.columns != projection?.columns || source.alternate) match = null
@@ -523,21 +552,18 @@ class TerminalView @JvmOverloads constructor(
         canvas.scale(grid.scale, grid.scale)
         val noMotion = style.reduceMotion || previewOnly
         var hasBlink = false
-        var drewProgram = false
-        pages.draw { page, offset ->
-            val f = page.displayFrame ?: return@draw
-            hasBlink = hasBlink || f.hasBlink
-            val save = canvas.save()
-            canvas.translate(0f, offset * painter.cellHeight)
-            if (touch.drawProgram(canvas, page, f)) drewProgram = true
-            else {
-                layers.draw(canvas, painter, page, f, blink || noMotion, page !== live, previewOnly, grid.scale)
-            }
-            searchRange?.let { painter.highlight(canvas, f, it, search = true) }
-            selection?.let { painter.highlight(canvas, f, it, search = false) }
-            canvas.restoreToCount(save)
+        val program = touch.shown
+        val stretches = edge.rows
+        edge.draw(canvas, (grid.columns * grid.cellWidth).toFloat(), stretches.first * grid.cellHeight.toFloat(),
+            (stretches.last + 1) * grid.cellHeight.toFloat()) {
+            hasBlink = if (program != null) {
+                program.draw(it, pictures)
+                false
+            } else if (visible === live) drawLive(it, live, blink || noMotion, grid.scale)
+            else drawHistory(it, grid, blink || noMotion)
         }
-        val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null && !drewProgram
+        val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null &&
+            (program == null || frame.cursorRow !in program.band)
         val blinkCaret = showCaret && style.blinkCursor && frame.cursor != 0 && hasFocus()
         if (showCaret && (noMotion || !blinkCaret || blink || input.composing.isNotEmpty())) {
             painter.caret(canvas, frame, input.composing, caretBounds, input.cursor)
@@ -550,14 +576,76 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
+    /** Whether something on it blinks. */
+    private fun drawLive(canvas: Canvas, live: TerminalScreen, blink: Boolean, scale: Float): Boolean {
+        val frame = live.displayFrame ?: return false
+        layers.draw(canvas, painter, live, frame, blink, previewOnly, scale)
+        highlight(canvas, frame, frame.rows)
+        return frame.hasBlink
+    }
+
+    private fun highlight(canvas: Canvas, frame: TerminalFrame, count: Int) {
+        searchRange?.let { painter.highlight(canvas, frame, it, search = true, count) }
+        selection?.let { painter.highlight(canvas, frame, it, search = false, count) }
+    }
+
+    /**
+     * The one or two pages of the history that are in sight, each of their rows once. They go by whole pixels of the display, as a program's
+     * text does. Whether something blinks there, which it does at rest.
+     */
+    private fun drawHistory(canvas: Canvas, grid: GridProjection, blink: Boolean): Boolean {
+        val parts = ArrayList<Pair<TerminalScreen, Float>>(2)
+        pages.draw { page, offset -> parts += page to offset }
+        val upper = parts.firstOrNull() ?: return false
+        val still = upper.first.displayFrame?.takeIf { it.hasBlink && upper.second == 0f && !pages.moving }
+        if (still != null) {
+            painter.drawGrid(canvas, upper.first, still, blink)
+            highlight(canvas, still, still.rows)
+            return true
+        }
+        pictures.begin(painter)
+        val height = painter.cellHeight
+        // Rows of less than whole pixels have their place among them from the text's beginning on, not from this page's.
+        val before = (upper.first.first % 4096).toDouble()
+        val shift = (RowPictures.pixels((upper.second - before) * height, grid.scale) + before * height).toFloat()
+        for ((index, part) in parts.withIndex()) {
+            val (page, offset) = part
+            val rows = historyRows.of(painter, page) ?: continue
+            val frame = page.displayFrame ?: continue
+            // The pages lie whole rows apart, and what the next one has, too, is drawn from that.
+            val top = shift + (offset - upper.second).roundToInt() * height
+            val count = parts.getOrNull(index + 1)?.let { (it.second - offset).roundToInt() } ?: rows.size
+            for (row in 0 until minOf(count, rows.size)) {
+                val y = top + row * height
+                if (y > -height && y < grid.rows * height) pictures.draw(canvas, rows[row], y)
+            }
+            val saved = canvas.save()
+            canvas.translate(0f, top)
+            highlight(canvas, frame, count)
+            canvas.restoreToCount(saved)
+        }
+        return false
+    }
+
+    /** The rows of the history that come next get their pictures in what is left of a frame. They come from below where the [way] is more than 0. */
+    internal fun warmHistory(way: Int, deadline: Long) {
+        val first = pages.firstRow
+        val count = rows.count
+        val next = if (way < 0) -1 downTo -count else count until 2 * count
+        pictures.warm(painter, next, deadline) { row ->
+            pages.with(first + row)?.let { page -> historyRows.of(painter, page)?.getOrNull((first + row - page.first).toInt()) }
+        }
+    }
+
     /** The rows that the computer is about to bring back from the history stand over the screen already, as far as they are here. */
     private fun drawOlder(canvas: Canvas, grid: GridProjection, live: TerminalScreen) {
         val page = pages.above() ?: return
-        val frame = page.displayFrame ?: return
+        val rows = historyRows.of(painter, page) ?: return
         val saved = canvas.save()
         canvas.clipRect(grid.left.toFloat(), grid.ceiling.toFloat(), grid.end, grid.top.toFloat())
         canvas.translate(grid.left.toFloat(), grid.top - (live.first - page.first) * grid.rowHeight)
-        layers.draw(canvas, painter, page, frame, blink = true, snapshot = true, preview = previewOnly, scale = grid.scale)
+        pictures.begin(painter)
+        for (row in rows.indices) pictures.draw(canvas, rows[row], (row * painter.cellHeight).toFloat())
         canvas.restoreToCount(saved)
     }
 
@@ -573,7 +661,7 @@ class TerminalView @JvmOverloads constructor(
         touch.cancel()
         clearSelection()
         match = null
-        layers.clear()
+        forgetRows()
         painter.clear()
         access.detach()
         removeCallbacks(blinkTick)
@@ -601,6 +689,7 @@ class TerminalView @JvmOverloads constructor(
         discardState()
         removeCallbacks(step)
         removeCallbacks(giveUp)
+        removeCallbacks(dropPictures)
         moving = false
         waiting = false
         stand.forget()
@@ -844,7 +933,7 @@ class TerminalView @JvmOverloads constructor(
         val position = pages.position
         if (moves) updateProjection()
         if (!readingHistory) {
-            layers.clear()
+            historyRows.clear()
             pages.warm()
         }
         // While the page it is read on at is on its way, after a change of size, it is read still.

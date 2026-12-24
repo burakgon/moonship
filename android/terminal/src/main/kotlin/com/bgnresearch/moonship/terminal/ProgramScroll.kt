@@ -1,27 +1,16 @@
 package com.bgnresearch.moonship.terminal
 
 import android.graphics.Canvas
-import android.graphics.RectF
 import android.os.SystemClock
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.floor
 
-/**
- * Wheel gestures move a real application. Only continue after observing row
- * translation in its output. A stationary menu gets no speculative inertia.
- */
+/** A drag over the program on the screen that scrolls its text by itself: what a [ReelDrag] reads of that screen, and how it is shown. */
 internal class ProgramScroll(
-    private val view: TerminalView,
-    private val screen: TerminalScreen,
-    private var point: GridHit,
-    private val rowHeight: Float,
-    private val clock: () -> Long = SystemClock::uptimeMillis,
-) {
-    /** Retain just coordinates between drags, never a terminal or a picture. */
-    class Band(
-        val frame: Any, val revision: Long, val generation: Long,
-        val rows: RowTranslation, val expires: Long,
-    )
+    private val view: TerminalView, private val screen: TerminalScreen, private var point: GridHit,
+    memory: Memory? = null, private val clock: () -> Double = { SystemClock.uptimeMillis() / 1000.0 },
+) : ReelProgram<RowInk> {
+    /** What a drag has seen, kept for the next one over the same screen. */
+    class Memory(val screen: TerminalScreen, val columns: Int, val rows: Int, val drag: ReelDrag.Memory<RowInk>)
 
     private val alternate = screen.alternate
     private val columns = screen.columns
@@ -29,103 +18,83 @@ internal class ProgramScroll(
     private val generation = view.inputGeneration
     private val painter = view.painter
     private val projection = view.projection
-    private val scale = projection?.scale ?: 1f
-    private val animate = !view.style.reduceMotion && !view.hasComposingText
-    private val width = columns * painter.cellWidth
-    private val drag = WheelDrag(
-        if (screen.synchronizedDrawing) emptyList() else screen.text.split('\n'), rowHeight, view.density, animate, ::record,
-        send = { view.sendWheel(it, point) },
+    private val rowHeight = projection?.rowHeight?.takeIf { it > 0 } ?: painter.cellHeight.toFloat()
+    /** Whether the first grid was read. */
+    private var begun = false
+    private val drag = ReelDrag(
+        this, point.row, alternate && view.callbacks.showsClaudeCode(), view.friction / rowHeight.toDouble(), view.callbacks.latency(),
+        memory?.takeIf { it.screen === screen && it.columns == columns && it.rows == rows }?.drag,
+        // A remote grid can be scaled to a fraction of its natural size. The finger still needs room to choose one menu item at a time.
+        maxOf(1.0, 14.0 * view.density / rowHeight),
     )
-    private var dirty = false
-    var settledBand: Band? = null
-        private set
-    val displayedOffset get() = drag.displayedOffset
-    val isReleased get() = drag.isReleased
-    val needsFrame get() = drag.needsFrame
+    /** What was shown last. */
+    private var shown = drag.text.grid
+    private var stood = drag.place
 
-    private val valid get() = view.screen === screen && view.inputGeneration == generation && view.painter === painter &&
+    init {
+        begun = true
+        screen.onFrame = { drag.frameEnded(clock()) }
+    }
+
+    fun end() { screen.onFrame = null }
+
+    override val fed get() = screen.fed
+    override val draws get() = screen.synchronizedOutput
+    override val listens get() = screen.tracksMouse
+    /** At first as the screen is seen: the program can be in the middle of its next frame. */
+    override fun rows() = painter.rows(screen, if (begun) screen.frame else screen.displayFrame ?: screen.frame)
+    override fun turn(notches: Int) = view.sendWheel(notches, point)
+
+    val memory get() = drag.memory?.let { Memory(screen, columns, rows, it) }
+    /** Whether it is to be drawn in place of the screen. */
+    val shows get() = drag.shows
+    /** The rows of the screen that show the text; the others stand. */
+    val band: IntRange get() = drag.text.band ?: IntRange.EMPTY
+    /** How far the finger pulls at an end of the text, in rows: more than 0 above the first one. */
+    val past get() = drag.past
+    /** How fast the text ran into an end, in pixels a second: told once. */
+    fun struck() = drag.struck() * rowHeight
+
+    val valid get() = view.screen === screen && view.inputGeneration == generation && view.painter === painter &&
         view.acceptsPointer && view.programScrollEnabled && view.projection == projection &&
         !view.readingHistory && view.selection == null && screen.alternate == alternate &&
         screen.tracksMouse && screen.columns == columns && screen.rows == rows
 
-    fun use(hint: Band?) {
-        if (hint == null || !animate || !valid || dirty || hint.generation != generation ||
-            clock() >= hint.expires || point.row !in hint.rows.rows) return
-        val frame = screen.displayFrame ?: return
-        if (frame.identity === hint.frame && frame.revision == hint.revision) drag.start(hint.rows)
+    fun move(pixels: Float) = drag.move(pixels.toDouble() / rowHeight)
+    fun release(speed: Float) = drag.release(speed.toDouble() / rowHeight, view.slowest / rowHeight.toDouble(), clock())
+    fun hold() = drag.hold(clock())
+    fun letGo() = drag.letGo(clock())
+    fun output() = drag.outputChanged(clock())
+
+    fun resume(at: GridHit) {
+        if (drag.resume(at.row, clock())) point = at
     }
 
-    fun move(pixels: Float) = valid && pixels.isFinite() && drag.move(pixels, clock())
-
-    fun output() { dirty = true }
-
-    fun release(speed: Float) = drag.release(speed, clock())
-
-    /** A tap brakes the sender immediately. Rows already in flight can land. */
-    fun stopSending() = isReleased && valid && animate && (drag.stopSending() || dirty)
-
-    fun continueDrag(at: GridHit): Boolean {
-        if (!valid || !drag.resume(at.row)) return false
-        point = at
-        return true
-    }
-
-    private fun receive(now: Long) {
-        // While the program draws, there are new rows above old ones.
-        if (screen.synchronizedDrawing) return
-        dirty = false
-        drag.receive(screen.text.split('\n'), now)
-    }
-
-    fun tick(seconds: Double): Boolean {
-        if (!valid) return false
-        val now = clock()
-        if (dirty) receive(now)
-        val before = displayedOffset
-        val goesOn = drag.tick(seconds, now, (projection?.height ?: view.height).toFloat(), projection?.rowHeight ?: rowHeight)
-        if (!valid) return false
-        if (!goesOn || before != displayedOffset) view.invalidate()
-        val rest = drag.settled
-        if (!goesOn && rest != null && !dirty) screen.displayFrame?.let {
-            settledBand = Band(it.identity, it.revision, generation, rest, now + 1500)
-        }
+    /** The next frame of the display. False once the screen itself can be shown again. */
+    fun frame(seconds: Double): Boolean {
+        val goesOn = drag.frame(seconds, clock())
+        if (drag.shows && (drag.text.grid !== shown || drag.place != stood)) view.invalidate()
+        shown = drag.text.grid
+        stood = drag.place
         return goesOn
     }
 
-    private fun record(): ScrollGrid? {
-        val frame = screen.displayFrame ?: return null
-        if (frame.imageCount != 0) return null
-        return ScrollGrid.capture(width, rows * painter.cellHeight, scale, view.isHardwareAccelerated) {
-            painter.drawGrid(it, screen, frame, true, batch = painter.canBatch(scale))
-            painter.caret(it, frame, "", RectF())
-        }
+    fun draw(canvas: Canvas, pictures: RowPictures) {
+        val text = drag.text
+        pictures.begin(painter)
+        pictures.show(canvas, text.grid, band, drag.place, projection?.scale ?: 1f) { text[it] }
     }
 
-    fun draw(canvas: Canvas, page: TerminalScreen, f: TerminalFrame): Boolean {
-        if (page !== screen || !valid || !animate || f.imageCount != 0 || view.hasComposingText) return false
-        if (dirty) receive(clock())
-        val parts = drag.parts(rows)
-        val newest = parts.lastOrNull() ?: return false
-        val h = painter.cellHeight.toFloat()
-        // On whole pixels, so that no line of a row beside them shows.
-        fun pixels(rows: Float) = (rows * h * scale).roundToInt() / scale
-        fun top(part: WheelDrag.Part<*>) = part.rows.first * h
-        fun bottom(part: WheelDrag.Part<*>) = (part.rows.last + 1) * h
-        for (part in parts) {
-            val checkpoint = canvas.save()
-            canvas.clipRect(0f, top(part), width.toFloat(), bottom(part))
-            if (part !== newest) {
-                // What the newest rows cover needs no drawing under them.
-                val by = pixels(newest.shift)
-                canvas.clipOutRect(0f, maxOf(top(newest), top(newest) + by), width.toFloat(), minOf(bottom(newest), bottom(newest) + by))
-            }
-            canvas.translate(0f, pixels(part.shift))
-            canvas.clipRect(0f, top(part), width.toFloat(), bottom(part))
-            val picture = part.picture
-            if (picture == null) canvas.drawColor(painter.base(f)) else picture.draw(canvas)
-            canvas.restoreToCount(checkpoint)
-        }
-        return true
+    /** The rows that come next get their pictures in what is left of the frame, until [deadline]. */
+    fun warm(pictures: RowPictures, deadline: Long) {
+        val text = drag.text
+        if (!shows && !pictures.warm(painter, text.grid.indices, deadline) { text.grid[it] }) return
+        val band = text.band ?: return
+        val top = floor(band.first - drag.place).toInt()
+        val older = top downTo top - band.count
+        val newer = top + band.count..top + 2 * band.count
+        val ways = if (drag.way < 0) listOf(older, newer) else listOf(newer, older)
+        for (rows in ways) if (!pictures.warm(painter, rows, deadline) { text[it] }) return
     }
 }
 
@@ -135,7 +104,7 @@ internal fun TerminalView.sendWheel(steps: Int, point: GridHit, mods: Int = 0): 
     val event = if (steps > 0) TerminalMouse.WHEEL_UP else TerminalMouse.WHEEL_DOWN
     val bytes = live.mouse(event, point.col, point.row, point.x, point.y, mods)
     if (bytes.isEmpty()) return false
-    val count = abs(steps.coerceIn(-16, 16))
+    val count = kotlin.math.abs(steps.coerceIn(-16, 16))
     if (count == 1) return write(bytes, wheel = true)
     val packet = ByteArray(bytes.size * count)
     repeat(count) { bytes.copyInto(packet, it * bytes.size) }

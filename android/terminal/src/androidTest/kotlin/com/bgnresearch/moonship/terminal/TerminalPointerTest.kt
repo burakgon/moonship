@@ -42,6 +42,8 @@ class TerminalPointerTest {
                 check(it.hasWindowFocus() && it.top.isShown && it.top.isAttachedToWindow)
                 if (action == MotionEvent.ACTION_DOWN) it.top.getLocationOnScreen(origin)
             }
+            // From two points within 20 ms the platform reckons where the finger is by now. These are to come as they are sent.
+            if (action == MotionEvent.ACTION_MOVE) SystemClock.sleep(24)
             val now = SystemClock.uptimeMillis()
             if (action == MotionEvent.ACTION_DOWN) time = now
             val ids = Array(points.size) { i ->
@@ -184,6 +186,8 @@ class TerminalPointerTest {
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT, (initialHeight * 10).toInt())
             }
             assertTrue(resized.await(4, TimeUnit.SECONDS))
+            // Text goes on after a finger that is lifted on its way, as in every list. This one rests first.
+            SystemClock.sleep(120)
             touches.send(MotionEvent.ACTION_UP, moved)
             scenario.onActivity { activity ->
                 val pane = activity.top
@@ -263,7 +267,7 @@ class TerminalPointerTest {
         }
     }
 
-    @Test fun onePixelBeyondRecognitionSlopScrollsExactlyOnePixelWithoutFlinging() {
+    @Test fun onePixelBeyondRecognitionSlopScrollsExactlyOnePixel() {
         launch().use { scenario ->
             val touches = Touches(scenario)
             var start = 0f to 0f
@@ -280,6 +284,7 @@ class TerminalPointerTest {
             }
             touches.send(MotionEvent.ACTION_DOWN, start)
             touches.send(MotionEvent.ACTION_MOVE, moved)
+            SystemClock.sleep(120)
             touches.send(MotionEvent.ACTION_UP, moved)
             scenario.onActivity {
                 val view = it.top
@@ -295,6 +300,51 @@ class TerminalPointerTest {
                 assertFalse(view.pages.moving)
                 assertTrue(it.bottom.hasFocus())
                 assertTrue(it.topEvents.writes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun aFingerThatIsLiftedOnItsWayLetsTheHistoryGlideAndTheNextOneHoldsIt() {
+        launch().use { scenario ->
+            val touches = Touches(scenario)
+            var start = 0f to 0f
+            var row = 0f
+            fun top(): Double {
+                var top = 0.0
+                scenario.onActivity { activity ->
+                    var first = true
+                    activity.top.pages.draw { page, dy ->
+                        if (first) top = page.first - dy.toDouble()
+                        first = false
+                    }
+                }
+                return top
+            }
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                checkNotNull(pane.screen).feed("line\r\n".repeat(400).encodeToByteArray())
+                row = checkNotNull(pane.projection).rowHeight
+                start = pane.width * 0.50f to pane.height * 0.20f
+            }
+            touches.send(MotionEvent.ACTION_DOWN, start)
+            for (step in 1..6) touches.send(MotionEvent.ACTION_MOVE, start.first to start.second + step * row)
+            touches.send(MotionEvent.ACTION_UP, start.first to start.second + 6 * row)
+            val lifted = top()
+            awaitFrames(8)
+            val gliding = top()
+            assertTrue("from $lifted to $gliding", gliding < lifted - 0.5)
+            touches.send(MotionEvent.ACTION_DOWN, start)
+            val held = top()
+            awaitFrames(8)
+            assertEquals("the text goes on under the finger", held, top(), 0.0)
+            touches.send(MotionEvent.ACTION_UP, start)
+            awaitFrames(20)
+            // It only held the text, which stands where that came to be.
+            assertEquals(held, top(), 0.0)
+            scenario.onActivity {
+                assertFalse(it.top.pages.moving)
+                assertTrue(it.top.readingHistory)
+                assertEquals(0, it.topEvents.activated)
             }
         }
     }

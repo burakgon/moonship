@@ -98,6 +98,9 @@ fun TerminalPane(
   view never retries rejected writes. Route the key strip through `sendKey`
   and `paste` to use the same gate and mode handling as the keyboard.
   `TerminalScreen.key`, `paste` and `mouse` only encode bytes.
+* `showsClaudeCode` and `latency` tell how far the program on the screen goes
+  for a notch of the wheel and how long its answers take. The view learns
+  both from the answers where they are not known.
 * `onCopy` reports a user-initiated Android clipboard copy. Validate the
   scheme and show the destination of an `onLink` callback before opening it.
 * Use `FULL` for local history, `RECENT` for remote scrollback and `NONE` for
@@ -135,16 +138,30 @@ first edits whole graphemes in local composition, then reaches the shell.
 
 History can rest between rows. Two adjacent pages supply the visible pixels
 while the exact numbered viewport is loading. A failed fetch keeps the
-available slices visible. On live mouse-tracking grids, the view subtracts
-Android's touch slop before sending wheel steps. It starts coasting only
-after seeing a band of rows translate. Fixed headers and prompts stay put.
-So does what a program lays over a row of its text, as Claude Code its
-"Jump to bottom": it stays from the older picture until the text has
-arrived. Steps go out together, with a rest of 45 ms after them. A program
-can move up to six rows for each step that follows within 40 ms. Rows beyond
-the steps count against the finger's own travel. A response that no movement
-of the rows explains appears at once, by itself. `WheelDrag` holds these
-rules without a view, and `WheelDragTest` reads every frame line by line.
+available slices visible.
+
+A program that takes the wheel scrolls its text by itself, and each of its
+answers has the whole way to the computer and back behind it. The text does
+not wait for them. `ReelText` keeps the rows that were seen and lays every
+new grid where it belongs among them. `ReelMotion` has the text go with the
+finger and glide on after it. `ReelWheel` sends notches ahead of what is
+shown, so that rows are there before they are needed. Once the text rests,
+the program is brought to the same place, unseen, and its own screen is
+shown again. Headers and prompts stand meanwhile, and so does what a program
+lays over a row of its text, as Claude Code its "Jump to bottom".
+
+What a program does with the wheel, its answer to one notch tells. A menu
+gets a notch for each row the finger goes, and none for a flick. The view
+subtracts Android's touch slop first.
+
+`ReelDrag` holds these rules together without a view, and the iPhone's app
+has the same ones. `ReelTrial` judges each frame line by line, over programs
+that answer as the real ones do and on ways of 4 to 180 ms.
+
+`RowPictures` draws each row once and moves it by whole pixels, those of the
+history, too. Text glides as Android's own lists do. `Glide` has the numbers
+of `OverScroller`, which `GlideTest` compares, and `TextEdge` shows the
+platform's effect where a finger pulls at an end.
 
 Swipe direction names the destination pane. Commit the selection on
 `END` and restore on `CANCEL`. The host owns the animation. For a pinch,

@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship.terminal
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -21,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -388,60 +390,172 @@ class TerminalWindowTest {
         }
     }
 
-    @Test fun programAndHistorySnapshotsPreserveThePixelsOfADenseLiveGrid() {
+    /** The rows of a text that is dragged, and of the history, are pictures of their own: they look as the grid itself does. */
+    @Test fun rowsOfAProgramAndOfTheHistoryLookAsOnADenseLiveGrid() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = android.content.Intent(context, TerminalTestActivity::class.java).putExtra("stableWindow", true)
         ActivityScenario.launch<TerminalTestActivity>(intent).use { scenario ->
             scenario.awaitWindow()
             for ((width, height) in listOf(48 to 16, 96 to 32, 156 to 36)) {
-                val content = buildString {
-                    append("\u001b[?1002h\u001b[?1006h\u001b[?25l")
+                fun page(top: Int) = buildString {
+                    append("\u001b[?2026h\u001b[H")
                     repeat(height) { row ->
                         if (row != 0) append("\r\n")
                         repeat(width) { col ->
-                            append("\u001b[38;5;").append((row * 7 + col) % 216 + 16).append('m')
-                            append(('a'.code + col % 26).toChar())
+                            append("\u001b[38;5;").append(((top + row) * 7 + col) % 216 + 16).append('m')
+                            append(('a'.code + ((top + row) * 5 + col) % 26).toChar())
                         }
                     }
-                    append("\u001b[0m")
+                    append("\u001b[0m\u001b[?2026l")
                 }.encodeToByteArray()
+                var top = 100
                 val (direct, grid) = scenario.captureTop { view ->
                     view.previewOnly = true
                     val screen = checkNotNull(view.screen)
                     screen.reset()
                     screen.resize(width, height)
-                    screen.feed(content)
+                    screen.feed("\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray())
+                    screen.feed(page(top))
                 }
-                val (program, _) = scenario.captureTop { view ->
+                val x = grid.colWidth * width / 2
+                val y = grid.rowHeight * 3
+                scenario.onActivity { activity ->
+                    val view = activity.top
                     view.previewOnly = false
-                    val x = grid.colWidth * width / 2
-                    val y = grid.rowHeight * 3
-                    val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+                    view.callbacks = object : Events() {
+                        override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                            val text = bytes.decodeToString()
+                            top += text.split("\u001b[<65;").size - text.split("\u001b[<64;").size
+                            view.post { if (view.screen?.isClosed == false && view.screen?.tracksMouse == true) view.screen?.feed(page(top)) }
+                            return true
+                        }
+                    }
                     view.event(MotionEvent.ACTION_DOWN, x, y)
-                    view.event(MotionEvent.ACTION_MOVE, x, y + slop + maxOf(grid.rowHeight, 14f * view.density))
-                    view.invalidate()
+                    view.event(MotionEvent.ACTION_MOVE, x, y + ViewConfiguration.get(activity).scaledTouchSlop + 1.6f * grid.rowHeight)
                 }
-                // Before API 28 Android must resample a bounded bitmap.
-                if (Build.VERSION.SDK_INT >= 28) {
-                    assertTrue("program $width at " + grid.scale, direct.sameAs(program))
-                } else {
+                awaitFrames(20)
+                // Back where it was the text has gone two rows, and the program is somewhere else.
+                scenario.onActivity { it.top.event(MotionEvent.ACTION_MOVE, x, y + ViewConfiguration.get(it).scaledTouchSlop) }
+                awaitFrames(60)
+                val (program, _) = scenario.captureTop { it.invalidate() }
+                assertNotEquals("the program did not go on", 100, top)
+                fun look(what: String, image: Bitmap) {
+                    if (Build.VERSION.SDK_INT >= 29) return assertTrue("$what $width at ${grid.scale}", direct.sameAs(image))
+                    // There rows are kept as bitmaps: a shade off, and resampled where they are smaller.
                     var ink = 0
-                    for (y in 0 until grid.bottom.toInt() step 3) for (x in 0 until grid.right.toInt() step 3)
-                        if (program.getPixel(x, y) and 0xffffff != TerminalTheme.Dark.background) ink++
-                    assertTrue("program $width at " + grid.scale, ink > width)
+                    for (line in 0 until grid.bottom.toInt() step 3) for (at in 0 until grid.right.toInt() step 3)
+                        if (image.getPixel(at, line) and 0xffffff != TerminalTheme.Dark.background) ink++
+                    assertTrue("$what $width at ${grid.scale}", ink > width)
                 }
+                look("program", program)
                 val (history, _) = scenario.captureTop { view ->
                     view.event(MotionEvent.ACTION_CANCEL, 0f, 0f)
-                    checkNotNull(view.screen).feed(("\u001b[?1002l" + "\r\n".repeat(height)).encodeToByteArray())
+                    checkNotNull(view.screen).feed(("\u001b[?1002l").encodeToByteArray() + page(100) + "\r\n".repeat(height).encodeToByteArray())
                     view.scrollToTop()
                     assertEquals(0L, view.historyPosition?.top)
                 }
-                assertTrue("history $width at " + grid.scale, direct.sameAs(history))
+                look("history", history)
                 direct.recycle()
                 program.recycle()
                 history.recycle()
             }
-            scenario.onActivity { assertEquals(listOf(true, true, true), it.topEvents.wheels) }
+        }
+    }
+
+    /** What was recorded of a row is gone once it is out of sight for a frame. */
+    @Test fun rowsOfTheHistoryAreThereAgainAfterTheyWereOutOfSight() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.awaitWindow()
+            var x = 0f
+            var y = 0f
+            var row = 0f
+            scenario.onActivity { activity ->
+                val view = activity.top
+                checkNotNull(view.screen).feed((0..200).joinToString("\r\n") { "\u001b[3${1 + it % 7}mrow $it ███ ${it * it}" }.encodeToByteArray())
+                row = checkNotNull(view.projection).rowHeight
+                x = view.width * 0.5f
+                y = view.height * 0.2f
+                view.event(MotionEvent.ACTION_DOWN, x, y)
+                y += ViewConfiguration.get(view.context).scaledTouchSlop
+            }
+            fun drag(rows: Float) = scenario.captureTop { it.event(MotionEvent.ACTION_MOVE, x, y + (rows * row).toInt()) }.first
+            val before = drag(2.5f)
+            val others = listOf(20f, 38f, 56f, 38f, 20f).map(::drag)
+            val again = drag(2.5f)
+            assertTrue(others.none(before::sameAs))
+            assertTrue("the same rows are drawn otherwise", before.sameAs(again))
+            scenario.onActivity { it.top.event(MotionEvent.ACTION_CANCEL, 0f, 0f) }
+        }
+    }
+
+    /** As every list: the text gives way under a finger that pulls at its end, and comes back. What a program holds beside it stands. */
+    @Test fun theTextGivesWayAtItsEndsAndComesBack() {
+        assumeTrue("the effects are switched off here", ValueAnimator.areAnimatorsEnabled())
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.awaitWindow()
+            var x = 0f
+            var y = 0f
+            var row = 0f
+            var slop = 0
+            fun finger(action: Int, rows: Float = 0f) {
+                scenario.onActivity { it.top.event(action, x, y + if (rows == 0f) 0f else slop + rows * row) }
+                awaitFrames()
+            }
+            fun back(rest: Bitmap, what: String) {
+                val until = SystemClock.uptimeMillis() + 5000
+                while (!rest.sameAs(scenario.captureTop { it.invalidate() }.first)) assertTrue(what, SystemClock.uptimeMillis() < until)
+            }
+            scenario.onActivity { activity ->
+                val view = activity.top
+                checkNotNull(view.screen).feed((0..60).joinToString("\r\n") { "row $it ███████" }.encodeToByteArray())
+                slop = ViewConfiguration.get(activity).scaledTouchSlop
+                x = view.width * 0.5f
+                y = view.height * 0.2f
+            }
+            val (first, grid) = scenario.captureTop { it.scrollToTop() }
+            row = grid.rowHeight
+            finger(MotionEvent.ACTION_DOWN)
+            finger(MotionEvent.ACTION_MOVE, 5f)
+            assertFalse("nothing is seen of the pull", first.sameAs(scenario.captureTop { it.invalidate() }.first))
+            finger(MotionEvent.ACTION_UP, 5f)
+            back(first, "the history did not come back")
+            scenario.onActivity { assertEquals(0L, it.top.historyPosition?.top) }
+
+            // A program at the first row of its text: only its answers tell that there is no more.
+            lateinit var pager: Pager
+            scenario.onActivity { activity ->
+                val view = activity.top
+                view.scrollToBottom()
+                val screen = checkNotNull(view.screen)
+                pager = object : Pager(screen) {
+                    override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                        view.post { if (!screen.isClosed) answer() }
+                        return super.onWrite(bytes, wheel)
+                    }
+                }
+                screen.reset()
+                screen.resize(Pager.COLUMNS, Pager.ROWS)
+                screen.feed(Pager.MODES)
+                view.callbacks = pager
+                pager.show(2)
+            }
+            val still = scenario.captureTop { view -> row = checkNotNull(view.projection).rowHeight }.first
+            finger(MotionEvent.ACTION_DOWN)
+            for (step in 1..12) finger(MotionEvent.ACTION_MOVE, step * 0.5f)
+            awaitFrames(30)
+            val pulled = scenario.captureTop { it.invalidate() }.first
+            assertEquals(0, pager.top)
+            finger(MotionEvent.ACTION_UP, 6f)
+            awaitFrames(60)
+            val rest = scenario.captureTop { it.invalidate() }.first
+            fun part(of: Bitmap, from: Float, rows: Float) = Bitmap.createBitmap(of, 0, (from * row).toInt(), of.width, (rows * row).toInt())
+            assertFalse("nothing is seen of the pull", part(pulled, 1f, 6f).sameAs(part(rest, 1f, 6f)))
+            for ((name, from) in listOf("above" to 0f, "below" to Pager.ROWS - 0.9f)) {
+                assertTrue("$name the text", part(pulled, from, 0.9f).sameAs(part(rest, from, 0.9f)))
+                assertTrue("$name the text", part(still, from, 0.9f).sameAs(part(rest, from, 0.9f)))
+            }
+            back(scenario.captureTop { pager.show(0) }.first, "the program's text did not come back")
+            assertTrue(rest.sameAs(scenario.captureTop { it.invalidate() }.first))
         }
     }
 
