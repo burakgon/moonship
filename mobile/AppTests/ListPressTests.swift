@@ -101,4 +101,23 @@ import XCTest
         XCTAssertEqual(opened, "notes")
         XCTAssertNotEqual(stage.host.state, .idle)
     }
+
+    /// The row of an agent leads to that agent, not to the tab that was in
+    /// front there last; one of work that has no tab, to the page at its folder.
+    func testARowOfAComputerThatIsAwayLeadsWhereItAlwaysDoesAndTheComputerIsReached() async throws {
+        let stage = try await stage()
+        defer { stage.close() }
+        XCTAssertEqual(stage.host.selected, 1)
+        stage.host.disconnect()
+        try await stage.press("agent-row-2")
+        XCTAssertEqual(stage.host.selected, 2)
+        XCTAssertEqual(stage.fleet.compactColumn, .detail)
+        XCTAssertNotEqual(stage.host.state, .idle)
+
+        stage.host.disconnect()
+        stage.fleet.panel = nil
+        let opened = try await opens("workspace-row-Draw the ring", on: stage)
+        XCTAssertEqual(opened, "ring")
+        XCTAssertNotEqual(stage.host.state, .idle)
+    }
 }

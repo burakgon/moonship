@@ -1076,12 +1076,10 @@ struct WorkspaceList: View {
                 // Its page, whatever of it is open and whatever is under it.
                 if let item = host.projects.group(of: entry.root)?.primary ?? entry.start?.order.source {
                     fleet.openPage(of: item, on: host)
-                } else if !host.online {
-                    fleet.connect(host)
-                } else if entry.row.terminals.isEmpty {
-                    fleet.show(host)
                 } else {
-                    fleet.open(entry.row, on: host)
+                    go(on: host) {
+                        if entry.row.terminals.isEmpty { fleet.show(host) } else { fleet.open(entry.row, on: host) }
+                    }
                 }
             } label: {
                 HStack(spacing: 0) {
@@ -1259,6 +1257,13 @@ struct WorkspaceList: View {
             .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
+    /// Where a row leads it leads on a computer that is away too, which is
+    /// reached meanwhile.
+    private func go(on host: Computer, _ lead: () -> Void) {
+        lead()
+        if !host.online { fleet.reconnect(host) }
+    }
+
     /// A workspace made for a task: by its name, with what its one agent
     /// says, or its name over the rows of its agents.
     private func task(_ entry: ListEntry, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
@@ -1270,13 +1275,7 @@ struct WorkspaceList: View {
         let line = until ?? (says ? entry.line : "")
         let age = until == nil && says ? entry.ago : nil
         return Button {
-            if let start = entry.start {
-                fleet.open(start)
-            } else if !host.online {
-                fleet.connect(host)
-            } else {
-                fleet.open(entry, on: host)
-            }
+            if let start = entry.start { fleet.open(start) } else { go(on: host) { fleet.open(entry, on: host) } }
         } label: {
             lines(
                 mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
@@ -1328,7 +1327,7 @@ struct WorkspaceList: View {
         let mark = marked(page.entries[row.entry], agent: agent.id)
         let until = row.away == .snoozed ? until(host, mark) : nil
         return Button {
-            if host.online { fleet.select(host, agent.id) } else { fleet.connect(host) }
+            go(on: host) { fleet.select(host, agent.id) }
         } label: {
             lines(
                 mark: ListMark(program: agent.mark, size: size.mark), name: agent.name, shared: agent.shared,
@@ -1380,7 +1379,7 @@ struct WorkspaceList: View {
         let deep = CGFloat(row.deep)
         let large = type.isAccessibilitySize
         return Button {
-            if host.online { fleet.select(host, helper.id) } else { fleet.connect(host) }
+            go(on: host) { fleet.select(host, helper.id) }
         } label: {
             let mark = ListMark(program: helper.mark, size: size.helperMark).foregroundStyle(Ink.secondary)
             let layout =
@@ -1444,7 +1443,7 @@ struct WorkspaceList: View {
         let state = host.state(of: id)
         let lit = beside && fleet.expanded && host === fleet.current && host.selected == id
         return Button {
-            if host.online { fleet.select(host, id) } else { fleet.connect(host) }
+            go(on: host) { fleet.select(host, id) }
         } label: {
             HStack(spacing: 0) {
                 Image(systemName: "apple.terminal").font(.system(size: size.mark * 0.85)).foregroundStyle(Ink.secondary)
