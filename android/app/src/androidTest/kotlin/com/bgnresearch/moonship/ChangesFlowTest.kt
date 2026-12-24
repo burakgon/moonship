@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -183,6 +184,38 @@ internal class ChangesFlowTest : Tour() {
         waitFor("the merge is made", 40_000) { book.ship?.paused == null && book.ship?.head != before && book.step == null }
         assertNull(ui.runOnUiThread { book.issue })
         assertFalse(exists("settle-undo-$torn"))
+    }
+
+    /** Of two agents there the person says which gets the conflict. The question stands over the page, and closed it leaves that as it was. */
+    @Test fun aConflictGoesToTheAgentThatIsChosen() {
+        begin()
+        open("Resolve the conflicts")
+        val before = ui.runOnUiThread { host.sessions.keys.toSet() }
+        main { host.newTerminal(checkNotNull(host.projects.active).folder) }
+        waitFor("a second tab there", 20_000) { host.selected !in before && host.projects.active?.terminals.orEmpty().size > 1 }
+        val other = ui.runOnUiThread { checkNotNull(host.selectedSession) }
+        val book = changesOf("Resolve the conflicts")
+        val (torn, one) = ui.runOnUiThread { checkNotNull(book.ship?.paused).unresolved.single() to host.sessions.getValue(checkNotNull(book.item).terminals.first { it != other.id }) }
+        val says = ui.runOnUiThread { Conflict.words(checkNotNull(book.ship?.paused), checkNotNull(book.ship).branch) }.take(16)
+        fun has(agent: Session) = ui.runOnUiThread { listOf(agent.draft, agent.screen?.text.orEmpty(), host.chat(agent.id)?.draft.orEmpty()).any { says in it } }
+        fun ask() {
+            main { for (agent in listOf(one, other)) host.facts[agent.id] = agent.facts.copy(app = "claude", status = "done", name = "Agent ${agent.id}") }
+            tap("next-step")
+            wait("send-to-${other.id}")
+        }
+        wait("conflict-open-$torn")
+        ask()
+        shot("conflict-hand-which", 500)
+        tap("send-to-cancel")
+        gone("send-to")
+        node("conflict-open-$torn").assertIsDisplayed()
+        assertTrue("nobody has them", !has(one) && !has(other))
+        ask()
+        ui.waitForIdle()
+        Thread.sleep(400)
+        tap("send-to-${one.id}")
+        waitFor("they are with the one that was chosen") { host.selected == one.id && fleet.panel == null && has(one) }
+        assertTrue(!has(other))
     }
 
     /** A press on a file in conflict opens it as it is, with Git's markers. With these taken out and saved its row says so, it opens still, and Undo is there. */
