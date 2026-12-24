@@ -497,7 +497,8 @@ opening a pull request with `pr WORKSPACE KEY …`, `pull-watch` and
 say, `failures`, `everything` or `off`. Every two minutes the computer looks
 at its pull request, and tells the workspace's first agent of failed checks,
 a conflict and new comments, once per change and only while the agent is
-free. After five tells of comments alone in a row it stops by itself.
+free. One that is [asleep](agents.md#put-to-sleep) is woken by them. After
+five tells of comments alone in a row it stops by itself.
 
 What it tells by itself goes only through `moonship chat give`, under
 the name "Pull requests", to a Terminal that holds a chat, or an agent

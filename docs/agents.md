@@ -166,7 +166,7 @@ The bar asks only while the window is in front, and nothing that the picker and 
 
 ### Put to Sleep
 
-An agent that has nothing to do holds its memory for as long as its tab is open, often several hundred megabytes. **Put to Sleep** ends its program and keeps the rest: the tab with its name, its place and its split, its last screen, in grey, and its conversation. **Return** in its terminal, **Wake**, or a message from its chat brings it back where it was, in about a second. Nothing else wakes it: not a look, a click, another key, a notification or a scheduled task.
+An agent that has nothing to do holds its memory for as long as its tab is open, often several hundred megabytes. **Put to Sleep** ends its program and keeps the rest: the tab with its name, its place and its split, its last screen, in grey, and its conversation. **Return** in its terminal, **Wake**, or a message from its chat brings it back where it was, in about a second. So does the news of its pull request where you turned on **Tell the Agent**. Nothing else wakes it: not a look, a click, another key, a notification or a scheduled task.
 
 | To | Do this |
 |---|---|

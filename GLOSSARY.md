@@ -410,7 +410,7 @@ An Agent in a Terminal whose program was ended by Put to Sleep to free its memor
 _Avoid_: hibernated, suspended, paused, stopped, resting, snoozed
 
 **Wake**:
-To start an Agent that is **Asleep** again, in the same conversation, folder and **Profile**: with Return in its Terminal, with Wake, or by a message to it. A look, a click, another key, a **Notification** and a **Scheduled task** wake nobody.
+To start an Agent that is **Asleep** again, in the same conversation, folder and **Profile**: with Return in its Terminal, with Wake, or by a message to it, as the news of its pull request is where the **Eye** is on. A look, a click, another key, a **Notification** and a **Scheduled task** wake nobody.
 _Avoid_: resume (that is what a **Restore** does), reopen, unsnooze
 
 **Archived**:
