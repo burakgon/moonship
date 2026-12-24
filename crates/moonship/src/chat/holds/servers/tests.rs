@@ -108,7 +108,14 @@ fn a_change_of_the_list_says_when_the_chat_has_it() {
     // Codex has in its own list what Moonship wrote there, and why not.
     let codex = shown(Some(J::obj().with("servers", J::Arr(vec![]))), &of(Agent::Codex), &Has::default(), &told);
     assert!(row(&codex, "memory").str("why").unwrap().starts_with("Its list could not be changed"));
-    assert!(!names(codex.arr("soon")).contains(&"figma") && names(codex.arr("soon")).contains(&"postgres"));
+    // Nor is one that it cannot be given left out without a word.
+    assert_eq!((row(&codex, "figma").str("why"), row(&codex, "figma").str("from")), (Some("Update Codex to give it this server"), None));
+    assert!(names(codex.arr("soon")).contains(&"postgres"));
+    // It reads that again by itself, in its Terminal too.
+    let mut there = of(Agent::Codex);
+    there.follows = true;
+    let codex = shown(Some(J::obj().with("servers", J::Arr(vec![]))), &there, &Has::default(), &told);
+    assert_eq!(row(&codex, "postgres").str("from"), Some("message"));
 }
 
 #[test]

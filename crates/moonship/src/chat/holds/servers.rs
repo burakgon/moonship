@@ -196,10 +196,13 @@ fn shown(answer: Option<J>, of: &Of, has: &Has, told: &Told) -> J {
     // Whether its program has the server of that name, and then whether that
     // is as the list has it.
     let has_it = |name: &str| has.listed.as_ref()?.iter().find(|(known, _)| known == name).map(|(_, as_now)| *as_now);
-    // Switched on for it, and no other in its place.
-    let wanted = |of_list: &Listed| of_list.used.on && of_list.used.theirs.is_empty() && none.is_empty() && (!own || of_list.used.written || !of_list.used.why.is_empty());
+    // Switched on for it, and no other in its place. One that it cannot be
+    // given has no switch, and a reason.
+    let wanted = |of_list: &Listed| (of_list.used.on || of_list.used.fixed) && of_list.used.theirs.is_empty() && none.is_empty() && (!own || of_list.used.written || !of_list.used.why.is_empty());
     let taken = |of_list: &Listed| !(of.given.commands && of_list.server.address);
-    let when = match of.follows {
+    // An agent with a list of its own reads that again by itself, in its
+    // Terminal too.
+    let when = match of.follows && !own {
         true => "start",
         false if of.given.keeps => "chat",
         false => "message",
