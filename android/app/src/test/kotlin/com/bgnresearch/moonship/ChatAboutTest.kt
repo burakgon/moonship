@@ -39,13 +39,15 @@ class ChatAboutTest {
         fun told(used: Int) = context("""{"used":$used,"of":100000,"kinds":[{"name":"Instructions","tokens":5000},{"name":"Tools","tokens":4000,"later":true}]}""")!!
         assertEquals(listOf("Instructions 5000", "Messages 15000", "Tools 4000 later"), told(20_000).told())
         assertEquals("next to nothing is no kind of its own", listOf("Instructions 5000", "Tools 4000 later"), told(5_400).told())
-        assertEquals(listOf("Messages 20000"), context("""{"used":20000,"of":100000}""")!!.told())
+        assertEquals(listOf("Messages 20000"), context("""{"used":20000,"of":100000,"kinds":[]}""")!!.told())
+        // One that tells its total alone says nothing of what fills it, and nothing is made up for it.
+        assertNull(context("""{"used":20000,"of":100000}"""))
     }
 
     @Test fun nothingFillsAConversationWhoseSizeIsNotKnown() {
         assertNull(context("""{"used":1200}"""))
         assertNull(context("""{"used":1200,"of":0}"""))
-        val over = context("""{"used":120000,"of":100000}""")!!
+        val over = context("""{"used":120000,"of":100000,"kinds":[]}""")!!
         assertEquals(0L, over.free)
         assertEquals(1.0, over.share(over.used), 0.0)
         assertNull("it does not say when it sums up by itself", over.compacts)
@@ -95,7 +97,9 @@ class ChatAboutTest {
         assertEquals("opened again it begins at its top", AboutPart.Top, place.take())
         place.at(AboutPart.Agent)
         assertEquals(AboutInside.Agent, place.inside)
-        assertEquals(2, place.calls)
+        place.at(AboutPart.Agents)
+        assertEquals(AboutInside.Agents, place.inside)
+        assertEquals(3, place.calls)
     }
 
     // What the agent is asked

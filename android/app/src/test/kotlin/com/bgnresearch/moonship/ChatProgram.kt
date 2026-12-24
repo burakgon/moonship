@@ -20,6 +20,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     val refuses = HashMap<String, String>()
     /** What helps where it refuses, by what is asked. */
     val offers = HashMap<String, String>()
+    /** What it answers beside its yes, by what is asked. */
+    val knows = HashMap<String, JSONObject>()
     /** The conversation its Terminal shows once it was had to show another. */
     var session: String? = null
     var phase = "working"
@@ -187,6 +189,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
         items[request.getString("id")]?.takeIf { it.optString("state") == "waiting" } ?: throw Refused("It is not waiting any more.")
 
     private fun act(request: JSONObject, answer: JSONObject) {
+        knows[request.getString("do")]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
         when (request.getString("do")) {
             "draft" -> drafted(request.optString("text"), "Ada's phone", request.optJSONArray("quotes").list(), request.optJSONArray("files").list())
             "file" -> answer.put("file", "u${++last}")

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="context_fills">Konuşmayı neyin doldurduğu ve ne kadar dolu olduğu</string>
+    <string name="context_total_only">%1$s ne kadar dolu olduğunu söylüyor, neyin doldurduğunu söylemiyor.</string>
+    <string name="context_without_mod">Moonship’in modu olmadan Claude Code burada ne kadar dolu olduğunu söylüyor, neyin doldurduğunu söylemiyor.</string>
+    <string name="context_whole">Konuşmanın tamamı</string>
+    <string name="context_tokens">Harcanan token</string>
+    <string name="context_cost">Maliyet, ajanın hesabıyla</string>
+    <string name="slash_no_context">%1$s bu sohbette Bağlam’ı gösteremiyor.</string>
+    <string name="slash_no_agents">%1$s bu sohbette Alt Ajanlar’ı gösteremiyor.</string>
+    <string name="slash_agents">Alt ajanlar: çalışan yardımcılar ve başlatabileceği türler</string>
+
+    <string name="helpers_title">Alt Ajanlar</string>
+    <plurals name="helpers_working">
+        <item quantity="one">%d alt ajan çalışıyor</item>
+        <item quantity="other">%d alt ajan çalışıyor</item>
+    </plurals>
+    <string name="helpers_now">Şu an çalışanlar</string>
+    <string name="helpers_untold">%1$s şu anda hangi yardımcıların çalıştığını söylemiyor.</string>
+    <string name="helpers_types">Türler</string>
+    <string name="helpers_asking">%1$s yanıtı bekleniyor</string>
+    <string name="helpers_project">Bu proje</string>
+    <string name="helpers_yours">Sizin</string>
+    <string name="helpers_own">Yerleşik</string>
+    <string name="helpers_none">Bu klasör için henüz alt ajan türü kurulmadı.</string>
+    <string name="helpers_model">Model: %1$s</string>
+    <string name="helpers_tools">Araçlar: %1$s</string>
+    <string name="helpers_link">Şuraya giden bir bağlantı: %1$s</string>
+    <string name="helpers_link_nowhere">Hiçbir yere gitmeyen bir bağlantı</string>
+    <string name="helpers_use">Kullan</string>
+    <string name="helpers_use_words">%1$s alt ajanını kullanarak</string>
+    <string name="helpers_new_line">Yenisi şu klasörde bir dosyadır: %1$s. Adı, ne zaman kullanılacağı, araçları, sonra da ne olduğu yazılır.</string>
+    <string name="helpers_new">Yeni Alt Ajan</string>
+    <string name="helpers_made">%1$s oluşturuldu: ne yapacağını yazmak için yanındaki Aç’a basın.</string>
+</resources>

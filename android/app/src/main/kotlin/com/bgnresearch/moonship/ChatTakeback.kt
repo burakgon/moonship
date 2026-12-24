@@ -383,4 +383,4 @@ internal fun ProfileDot(profile: AgentProfile?, modifier: Modifier = Modifier) {
     Box(modifier.size(7.dp).clip(CircleShape).background(color))
 }
 
-internal fun ChatRoom.app(id: Int) = host.app.getString(id)
+internal fun ChatRoom.app(id: Int, vararg with: Any): String = if (with.isEmpty()) host.app.getString(id) else host.app.getString(id, *with)

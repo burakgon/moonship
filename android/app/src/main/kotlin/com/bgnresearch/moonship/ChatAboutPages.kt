@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -164,7 +165,7 @@ private fun ConversationRow(session: String) = RuledRow {
 
 /** A row that does something at once, in words that can be pressed. [inside] a thing it stands under that one's words, and while it is [busy] a ring says so. */
 @Composable
-private fun WordRow(words: String, tag: String, enabled: Boolean, inside: Boolean = false, busy: Boolean = false, onClick: () -> Unit) =
+internal fun WordRow(words: String, tag: String, enabled: Boolean, inside: Boolean = false, busy: Boolean = false, onClick: () -> Unit) =
     RuledRow(Modifier.clickable(enabled && !busy, role = Role.Button, onClick = onClick).tagged(tag), sign = if (inside) ({}) else null) {
         NameText(words, Modifier.weight(1f), color = if (enabled) Brand.word else ink.muted.copy(alpha = .7f), style = Type.body)
         if (busy) TurningRing(size = 18.dp.grown(), tint = ink.muted)
@@ -172,25 +173,62 @@ private fun WordRow(words: String, tag: String, enabled: Boolean, inside: Boolea
 
 /** A word at a line's end that can be pressed. */
 @Composable
-private fun WordAction(words: String, tag: String, onClick: () -> Unit) =
-    Box(Modifier.height(Measure.target).clickable(role = Role.Button, onClick = onClick).tagged(tag).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-        Text(words, color = Brand.word, style = Type.heading)
+internal fun WordAction(words: String, tag: String, enabled: Boolean = true, /** What of, for who hears it. */ of: String? = null, onClick: () -> Unit) =
+    Box(Modifier.height(Measure.target).clickable(enabled, role = Role.Button, onClick = onClick).tagged(tag)
+        .semantics { if (of != null) contentDescription = "$words, $of" }.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+        Text(words, if (of == null) Modifier else Modifier.clearAndSetSemantics {}, color = if (enabled) Brand.word else ink.muted.copy(alpha = .7f), style = Type.heading)
     }
 
-/** What fills the conversation, by kind; which files with instructions are in it; and the way to free its room. */
+/** How full the conversation is, and the way to free its room. An agent that tells what fills it is asked for that each time somebody looks: its kinds, and
+ * which files with instructions are in it. One that tells its total alone is asked nothing: that stands in what its chat says all the time. */
 @Composable
 internal fun AboutContext(fleet: Fleet, room: ChatRoom, column: Boolean, back: () -> Unit) {
+    val asks = tellsKinds(room.state?.can.orEmpty())
     val told = room.tells.context
     val compacting = room.compacting
-    // Summed up, it holds something else.
-    LaunchedEffect(room, compacting) { if (!compacting) told.read() }
-    val last = told.last
+    // Summed up, it holds something else. The word for it may come once the chat is open, and go again.
+    LaunchedEffect(room, compacting, asks) { if (asks && !compacting) told.read() }
+    val last = told.last.takeIf { asks }
     val context = remember(last) { last?.let { ContextTold.of(it) } }
+    // Where what fills it is asked for and does not come, how full it is stands there all the same.
+    val total = if (context != null || asks && last == null && !told.failed) null else roomOf(room.state, last)
+    val asked = told.takeIf { asks }
     Column(Modifier.fillMaxSize().tagged("panel-context")) {
         PageHead(t(R.string.panel_context), back = back, tag = "about-inside")
-        if (context != null) AboutBody(fleet, room, contextRows(room, context), "about-context-rows", column, told)
-        else AboutPlaceState(fleet, room, "about-context-place", read = last != null, failed = told.failed, empty = last != null, words = unanswered(room, told),
-            nothing = PlaceWords(t(R.string.panel_context_none, room.agentName())), retry = told::read)
+        if (context != null) AboutBody(fleet, room, contextRows(room, context), "about-context-rows", column, asked)
+        else if (total != null) AboutBody(fleet, room, totalRows(room, total.first, total.second, alone = !asks), "about-context-rows", column, asked, known = true)
+        else {
+            val read = if (asks) last != null else room.state != null
+            AboutPlaceState(fleet, room, "about-context-place", read = read, failed = asked?.failed == true, empty = read, words = unanswered(room, asked),
+                nothing = PlaceWords(t(R.string.panel_context_none, room.agentName())), retry = told::read)
+        }
+    }
+}
+
+/** The total, with what the whole conversation used: no row makes up what is in it. [alone]: the agent tells no more than that, which is said. */
+@Composable
+private fun totalRows(room: ChatRoom, used: Long, of: Long, alone: Boolean): List<AboutRow> {
+    val colour = kindInks().first()
+    val none = ink.text.copy(alpha = .16f)
+    val usage = room.state?.usage
+    val tokens = usage?.let { usedWords(it) }.orEmpty()
+    val cost = usage?.cost
+    // What would have it tell more is said where there is such a thing.
+    val without = room.hello?.agent == "claude" && room.follows
+    val compacts = "compact" in room.state?.can.orEmpty()
+    return buildList {
+        fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
+        row("fullness") { Fullness(used, of, "about-fullness", if (room.compacting) t(R.string.compacting) else null, listOf(shareOf(used, of) to colour)) }
+        row("used") { KindRow(t(R.string.panel_used), used, of, colour, null) }
+        row("free") { KindRow(t(R.string.panel_free), (of - used).coerceAtLeast(0), of, none, null) }
+        if (alone) row("unsaid") {
+            NameText(if (without) t(R.string.context_without_mod) else t(R.string.context_total_only, room.agentName()),
+                Modifier.padding(horizontal = Measure.margin, vertical = 10.dp).tagged("about-context-unsaid"), color = ink.muted, style = Type.second)
+        }
+        if (tokens.isNotEmpty() || cost != null) row("whole") { AboutTitle(t(R.string.context_whole)) }
+        if (tokens.isNotEmpty()) row("tokens") { FactRow(t(R.string.context_tokens), tokens, "about-context-tokens") }
+        if (cost != null) row("cost") { FactRow(t(R.string.context_cost), dollars(cost), "about-context-cost") }
+        if (compacts) row("compact") { CompactNow(room) }
     }
 }
 
@@ -215,22 +253,22 @@ private fun contextRows(room: ChatRoom, context: ContextTold): List<AboutRow> {
         context.kinds.forEachIndexed { at, kind ->
             // What comes in later has no part of the bar.
             val colour = if (kind.later) quiet else inks[taking++ % inks.size]
-            row("kind-$at") { KindRow(said(visibleText(kind.name)), kind.tokens, context, colour, if (kind.later) t(R.string.panel_later) else null) }
+            row("kind-$at") { KindRow(said(visibleText(kind.name)), kind.tokens, context.of, colour, if (kind.later) t(R.string.panel_later) else null) }
         }
-        row("free") { KindRow(t(R.string.panel_free), context.free, context, none, null) }
+        row("free") { KindRow(t(R.string.panel_free), context.free, context.of, none, null) }
         if (context.files.isNotEmpty()) row("files") { AboutTitle(t(R.string.panel_memory_files)) }
         context.files.forEachIndexed { at, (path, tokens) -> row("file-$at") { FactRow(visibleText(path), shortCount(tokens, locale), style = Type.code) } }
         if (compacts) row("compact") { CompactNow(room) }
     }
 }
 
-/** What takes so much of the conversation, with the colour of its part of the bar. */
+/** What takes so much of the conversation, which can hold so many tokens ([of]), with the colour of its part of the bar. */
 @Composable
-private fun KindRow(name: String, tokens: Long, context: ContextTold, colour: Color, note: String?) {
+private fun KindRow(name: String, tokens: Long, of: Long, colour: Color, note: String?) {
     val locale = LocalConfiguration.current.locales[0]
     RuledRow(Modifier.semantics(mergeDescendants = true) {}, sign = { Dot(colour) }) {
         WordsAndEnd(Type.body, Modifier.weight(1f), gap = Measure.margin, end = {
-            Text(shortCount(tokens, locale) + " · " + percent(context.share(tokens), locale), color = ink.muted, style = Type.body.copy(fontFeatureSettings = "tnum"))
+            Text(shortCount(tokens, locale) + " · " + percent(shareOf(tokens, of), locale), color = ink.muted, style = Type.body.copy(fontFeatureSettings = "tnum"))
         }) {
             Column {
                 NameText(name, style = Type.body)

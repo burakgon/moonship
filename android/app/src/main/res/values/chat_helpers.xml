@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- How full a conversation is, for an agent that tells no more than that. %1$s is the agent: "Codex". -->
+    <string name="context_fills">What fills the conversation, and how full it is</string>
+    <string name="context_total_only">%1$s says how full it is, not what fills it.</string>
+    <string name="context_without_mod">Without Moonship’s mod Claude Code says how full it is here, not what fills it.</string>
+    <string name="context_whole">The whole conversation</string>
+    <string name="context_tokens">Tokens used</string>
+    <string name="context_cost">Cost, as the agent counts it</string>
+    <!-- Typed to an agent that has none of it. -->
+    <string name="slash_no_context">%1$s cannot show Context in this chat.</string>
+    <string name="slash_no_agents">%1$s cannot show Sub-agents in this chat.</string>
+    <string name="slash_agents">Sub-agents: the helpers at work, and the types it may start</string>
+
+    <!-- The sub-agents of a conversation: those at work, and the types the agent may hand work to. -->
+    <string name="helpers_title">Sub-agents</string>
+    <plurals name="helpers_working">
+        <item quantity="one">%d sub-agent working</item>
+        <item quantity="other">%d sub-agents working</item>
+    </plurals>
+    <string name="helpers_now">Working now</string>
+    <string name="helpers_untold">%1$s does not say which helpers work now.</string>
+    <string name="helpers_types">Types</string>
+    <string name="helpers_asking">Asking %1$s</string>
+    <string name="helpers_project">This project</string>
+    <string name="helpers_yours">Yours</string>
+    <string name="helpers_own">Built in</string>
+    <string name="helpers_none">No sub-agent types are set up for this folder yet.</string>
+    <string name="helpers_model">Model: %1$s</string>
+    <string name="helpers_tools">Tools: %1$s</string>
+    <!-- %1$s is where it leads: "/etc/reviewer.toml". -->
+    <string name="helpers_link">A link to %1$s</string>
+    <string name="helpers_link_nowhere">A link that leads nowhere</string>
+    <string name="helpers_use">Use</string>
+    <!-- Written into the field, before what stands there: what it is to do follows. %1$s is the type: "reviewer". -->
+    <string name="helpers_use_words">Use the %1$s sub-agent to</string>
+    <!-- %1$s is a folder: ".codex/agents". -->
+    <string name="helpers_new_line">A new one is a file in %1$s: its name, when to use it, its tools, then what it is.</string>
+    <string name="helpers_new">New Sub-agent</string>
+    <string name="helpers_made">Made %1$s: press Open beside it to say what it does.</string>
+</resources>

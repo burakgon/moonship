@@ -74,7 +74,7 @@
     <string name="slash_side">Ask on the side, without adding to this conversation</string>
     <string name="slash_side_hint">question</string>
     <string name="slash_status">Version, account, model, folder and what is left</string>
-    <string name="slash_context">What fills the conversation\'s room, by kind</string>
+    <string name="slash_context">How full the conversation is, and what fills it where the agent says</string>
     <string name="slash_mcp">MCP servers and their tools</string>
     <string name="slash_todos">The to-do list of this conversation</string>
     <string name="slash_diff">The changes in this workspace</string>

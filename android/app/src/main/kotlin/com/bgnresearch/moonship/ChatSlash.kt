@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /** Moonship's own commands in a chat's field (0.29, talk/slash.rs and talk/panels): typed after "/", listed before the
  * agent's own, each only where the chat can do it. A panel's opens About where it says that; the rest are asked of the chat. What
- * the window has and the phone not (/drafts, /resume, /memory, /permissions, /agents, /review, /stop) is not listed: typed,
+ * the window has and the phone not (/drafts, /resume, /memory, /permissions, /review, /stop) is not listed: typed,
  * it goes to the agent as words, as any command it does not know. */
 internal class Slash(
     val name: String,
@@ -17,10 +17,13 @@ internal class Slash(
     val agents: Set<String> = emptySet(),
     val offered: (ChatState) -> Boolean,
     val run: Run,
+    /** Whether the agent's own command of this name goes before it: that one says more. */
+    val yields: (ChatState) -> Boolean = { false },
 ) {
-    enum class Run { Clear, Compact, Plan, Model, Fork, Side, Status, Usage, Context, Mcp, Todos, Changes }
+    enum class Run { Clear, Compact, Plan, Model, Fork, Side, Status, Usage, Context, Agents, Mcp, Todos, Changes }
 
-    fun here(agent: String, state: ChatState) = (agents.isEmpty() || agent in agents) && offered(state)
+    fun here(agent: String, state: ChatState, agentCommands: List<JSONObject>) = (agents.isEmpty() || agent in agents) && offered(state) &&
+        !(yields(state) && agentCommands.any { nameOf(it) == name })
 
     companion object {
         /** The choice of the mode option that plans first, where the agent has one. */
@@ -35,7 +38,8 @@ internal class Slash(
             Slash("/btw", R.string.slash_side, R.string.slash_side_hint, offered = { "side" in it.can }, run = Run.Side),
             Slash("/side", R.string.slash_side, R.string.slash_side_hint, offered = { "side" in it.can }, run = Run.Side),
             Slash("/status", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
-            Slash("/context", R.string.slash_context, offered = { "context" in it.can }, run = Run.Context),
+            Slash("/context", R.string.slash_context, offered = { tellsRoom(it.can) }, run = Run.Context, yields = { !tellsKinds(it.can) }),
+            Slash("/agents", R.string.slash_agents, offered = { "agents" in it.can }, run = Run.Agents),
             Slash("/mcp", R.string.slash_mcp, offered = { "mcp" in it.can }, run = Run.Mcp),
             Slash("/todos", R.string.slash_todos, agents = setOf("claude", "codex"), offered = { true }, run = Run.Todos),
             Slash("/cost", R.string.about_slash_cost, offered = { "status" in it.can }, run = Run.Context),
@@ -44,20 +48,31 @@ internal class Slash(
         )
 
         /** The agent's own the phone leaves out this round: the window has them as panels of its own. */
-        val ELSEWHERE = setOf("/memory", "/permissions", "/agents", "/review")
+        val ELSEWHERE = setOf("/memory", "/permissions", "/review")
 
         /** What the window has and the phone not yet, listed dimmed with "On your computer" (0.31). */
-        val ON_COMPUTER = listOf("/drafts", "/memory", "/permissions", "/agents", "/review")
+        val ON_COMPUTER = listOf("/drafts", "/memory", "/permissions", "/review")
 
         /** The line of one of [ON_COMPUTER] in what [offered] gives: the list draws it dimmed and pressing it does nothing. */
         const val COMPUTER_ONLY = "\u0000computer"
 
         /** The command of Moonship's that [text] runs, with the words after it. */
-        fun typed(text: String, agent: String, state: ChatState?): Pair<Slash, String>? {
+        fun typed(text: String, agent: String, state: ChatState?, agentCommands: List<JSONObject> = emptyList()): Pair<Slash, String>? {
             state ?: return null
             val name = named(text) ?: return null
-            val slash = ALL.firstOrNull { it.name == name && it.here(agent, state) } ?: return null
+            val slash = ALL.firstOrNull { it.name == name && it.here(agent, state, agentCommands) } ?: return null
             return slash to text.trim().substring(name.length).trim()
+        }
+
+        /** Why [text], one of the panels by its name alone, is nothing to say to an agent that has none of it: its commands are known, and none is called so. */
+        @StringRes
+        fun none(text: String, agent: String, state: ChatState?, agentCommands: List<JSONObject>?): Int? {
+            if (state == null || agentCommands == null || agents(text, agentCommands) || typed(text, agent, state, agentCommands) != null) return null
+            return when (text.trim()) {
+                "/context" -> R.string.slash_no_context
+                "/agents" -> R.string.slash_no_agents
+                else -> null
+            }
         }
 
         /** Whether [text] is one of the agent's own commands, with what may follow it: one that it lists. */
@@ -75,7 +90,7 @@ internal class Slash(
          * its name, its line, and the Moonship command where it is one. */
         fun offered(agentCommands: List<JSONObject>, agent: String, state: ChatState?, typed: String, words: (Int) -> String): List<Triple<String, String, Slash?>> {
             val sought = typed.trimStart('/').fileFold()
-            val ours = ALL.filter { state != null && it.here(agent, state) }.distinctBy { it.name }.map { Triple(it.name, words(it.about), it) }
+            val ours = ALL.filter { state != null && it.here(agent, state, agentCommands) }.distinctBy { it.name }.map { Triple(it.name, words(it.about), it) }
             val theirs = agentCommands.mapNotNull { command ->
                 val name = nameOf(command)
                 if (name.length < 2 || name in ELSEWHERE || ours.any { it.first == name }) null

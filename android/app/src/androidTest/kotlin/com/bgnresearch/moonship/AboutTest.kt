@@ -242,23 +242,26 @@ internal class AboutTest {
         ui.waitUntil(5_000) { !there("about-old") }
     }
 
-    /** The place of a page that has nothing yet says why and how to go on. */
+    /** How full it is stands there meanwhile, as the chat says it all the time; the place of a page that has nothing yet says why. */
     @Test fun whatFillsTheConversationIsAskedAgainWhereNothingCame() {
         about(*ALL) {
             full()
             refuses["look"] = "Claude Code is busy."
         }
         tap("about-context")
-        seen("about-context-place")
+        seen("about-old")
         saysSo("Claude Code is busy.")
-        main { chat.refuses.clear() }
-        tap("about-context-place-action")
-        seen("about-fullness")
         says("about-fullness", "19%")
+        assertFalse("that it tells no more would not be true of it", there("about-context-unsaid"))
+        main { chat.refuses.clear() }
+        tap("about-old-action")
         saysSo(ui.activity.getString(R.string.panel_compacts_at, "167K"))
+        says("about-fullness", "19%")
+        assertFalse(there("about-old"))
         // Told that it holds nothing yet, it says that, and not that it is empty.
         main {
             chat.looks["context"] = JSONObject().put("used", 0)
+            chat.tells(more = now().apply { remove("context") })
             chat.room.tells.context.read()
         }
         saysSo(ui.activity.getString(R.string.panel_context_none, "Claude Code"))

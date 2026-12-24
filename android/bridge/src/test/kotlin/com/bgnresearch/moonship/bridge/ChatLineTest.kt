@@ -274,7 +274,7 @@ class ChatGrowthTest {
         assertNull(line.state!!.going)
         assertNull(line.state!!.back)
         var why: ChatRefusal? = null
-        val asked = launch(start = CoroutineStart.UNDISPATCHED) { try { line.setUp() } catch (refused: ChatRefusal) { why = refused } }
+        val asked = launch(start = CoroutineStart.UNDISPATCHED) { try { line.control("set-up") } catch (refused: ChatRefusal) { why = refused } }
         val request = loop.said.last { it.has("do") }
         assertEquals("set-up", request.getString("do"))
         say("""{"re":"${request.getString("key")}","error":"There is unsent text in the Terminal's own prompt.","offer":"terminal"}""")

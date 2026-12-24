@@ -146,7 +146,7 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
         if (gone) item(t(R.string.plan_used), tag = "who-plan", mark = { AccessDot("edits") }) { opens(FootPage.Starts) }
         if (full != null) {
             val (held, most, part) = fullness(chat.used ?: 0, chat.of ?: 1, locale)
-            item(t(R.string.who_little_left), tag = "who-context", note = t(R.string.chat_fullness, held, most, part), enabled = "context" in chat.can,
+            item(t(R.string.who_little_left), tag = "who-context", note = t(R.string.chat_fullness, held, most, part), enabled = tellsRoom(chat.can),
                 mark = { AccessDot("edits") }) { opens(FootPage.Context) }
         }
     }

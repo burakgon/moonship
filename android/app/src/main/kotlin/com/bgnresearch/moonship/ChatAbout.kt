@@ -90,12 +90,14 @@ internal enum class AboutPart {
     /** What goes on in it by itself. */
     Running,
     Todos,
+    /** Its sub-agents. They lie over the first page. */
+    Agents,
     /** The MCP servers it works with. */
     Servers,
 }
 
 /** What lies over About's first page: what has more to tell than a row of that. */
-internal enum class AboutInside { Agent, Context, Servers }
+internal enum class AboutInside { Agent, Context, Agents, Servers }
 
 /** Where the About of a conversation stands. It is the chat's own: the same beside the chat and over it, and still there after the device was folded or
  * turned. */
@@ -109,7 +111,11 @@ internal class AboutPlace {
 
     fun at(part: AboutPart) {
         this.part = part
-        inside = AboutInside.Agent.takeIf { part == AboutPart.Agent }
+        inside = when (part) {
+            AboutPart.Agent -> AboutInside.Agent
+            AboutPart.Agents -> AboutInside.Agents
+            else -> null
+        }
         calls++
     }
 
@@ -190,6 +196,7 @@ internal fun About(fleet: Fleet, session: Session, room: ChatRoom, leave: (() ->
     when (place.inside) {
         AboutInside.Agent -> InsidePage { AboutAgent(fleet, room, leave, back) }
         AboutInside.Context -> InsidePage { AboutContext(fleet, room, leave == null, back) }
+        AboutInside.Agents -> InsidePage { AboutAgents(fleet, session, room, going.helpers(), leave, back) }
         AboutInside.Servers -> InsidePage { AboutServers(fleet, room, leave == null, back) }
         null -> Column(Modifier.fillMaxSize()) {
             if (leave != null) PageHead(t(R.string.panel_about), subtitle = visibleText(session.tabTitle), back = leave, tag = "about") { AboutMenu(room, going.filter(::stops)) }
@@ -218,6 +225,12 @@ private fun AboutMenu(room: ChatRoom, stoppable: List<ChatItem>) {
 internal val ChatRoom.there get() = host.online && ready
 internal val ChatRoom.compacting get() = state?.phase == "compacting"
 private fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(item, "stop") }
+/** The conversation goes to the step that [item] is, open. */
+internal fun ChatRoom.show(item: ChatItem) {
+    opened[stripKey(item.id)] = true
+    opened[item.id] = true
+    goTo = "s" + item.id
+}
 
 /** What the agent is called: "Claude Code". One that has no name begins a sentence as any word does. */
 @Composable
@@ -257,10 +270,13 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
         if (mode != null) row("mode") { FactRow(t(R.string.panel_mode), mode, "about-mode") }
         if (folder.isNotEmpty()) row("folder") { FactRow(t(R.string.about_folder), visibleText(abbreviate(folder)), "about-folder") }
 
-        if (of != null || used.isNotEmpty() || cost != null) row(AboutPart.Context.name) { AboutTitle(t(R.string.panel_context)) }
+        val tells = tellsRoom(can)
+        if (of != null || used.isNotEmpty() || cost != null || tells) row(AboutPart.Context.name) { AboutTitle(t(R.string.panel_context)) }
         if (of != null) row("fullness") {
-            Fullness(chat.used ?: 0, of, "about-context", if (room.compacting) t(R.string.compacting) else null,
-                open = if ("context" in can) ({ place.inside = AboutInside.Context }) else null)
+            Fullness(chat.used ?: 0, of, "about-context", if (room.compacting) t(R.string.compacting) else null, open = if (tells) ({ place.inside = AboutInside.Context }) else null)
+        } else if (tells) row("fullness") {
+            // No total was told yet: one that tells what fills the conversation is asked for it on its page.
+            FactRow(if (tellsKinds(can)) t(R.string.context_fills) else t(R.string.panel_context_none, room.agentName()), "", "about-context") { place.inside = AboutInside.Context }
         }
         if (used.isNotEmpty()) row("used") { FactRow(t(R.string.about_used), used, "about-used") }
         if (cost != null) row("cost") { FactRow(t(R.string.about_cost), dollars(cost), "about-cost") }
@@ -274,9 +290,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             for (item in going) row("going-${item.id}") {
                 GoingRow(room, item, item.id in waiting) {
                     leave?.invoke()
-                    room.opened[stripKey(item.id)] = true
-                    room.opened[item.id] = true
-                    room.goTo = "s" + item.id
+                    room.show(item)
                 }
             }
         }
@@ -293,6 +307,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
         }
 
         row("apart") { AboutApart() }
+        if ("agents" in can) row(AboutPart.Agents.name) { FactRow(t(R.string.helpers_title), "", "about-agents") { place.inside = AboutInside.Agents } }
         if ("mcp" in can) row(AboutPart.Servers.name) {
             FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
         }
@@ -345,8 +360,10 @@ internal fun percent(share: Double, locale: Locale): String = NumberFormat.getPe
 
 /** The rows of one of About's pages, and at its end what keeps it from telling how things stand now. */
 @Composable
-internal fun AboutBody(fleet: Fleet, room: ChatRoom, rows: List<AboutRow>, tag: String, column: Boolean, told: Told? = null, state: LazyListState = rememberLazyListState()) {
-    val trouble = aboutTrouble(room, told, column)
+internal fun AboutBody(fleet: Fleet, room: ChatRoom, rows: List<AboutRow>, tag: String, column: Boolean, told: Told? = null, state: LazyListState = rememberLazyListState(),
+    /** Something that [told] is about stands there from before, whoever said it. */
+    known: Boolean = told?.last != null) {
+    val trouble = aboutTrouble(room, told?.takeIf { known }, column)
     val last = trouble == null
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().then(if (last) Modifier.toEnd() else Modifier).tagged(tag), state,
@@ -369,7 +386,7 @@ private enum class AboutTrouble {
     Undone,
 }
 
-/** Beside the chat, in the [column], its own foot says most of it. */
+/** Beside the chat, in the [column], its own foot says most of it. [told]: what is asked for the rows that stand there. */
 @Composable
 private fun aboutTrouble(room: ChatRoom, told: Told?, column: Boolean): AboutTrouble? {
     val away = lasting(!room.host.online, room.host)
@@ -377,7 +394,7 @@ private fun aboutTrouble(room: ChatRoom, told: Told?, column: Boolean): AboutTro
         !column && !room.host.online -> AboutTrouble.Away.takeIf { away }
         // One that went on in its Terminal has ended there.
         !column && room.refused != null && !room.follows -> AboutTrouble.Refused
-        told?.failed == true && told.last != null -> AboutTrouble.Old
+        told?.failed == true -> AboutTrouble.Old
         !column && room.problem != null -> AboutTrouble.Undone
         else -> null
     }
@@ -492,16 +509,17 @@ internal fun Fullness(used: Long, of: Long, tag: String, note: String?, parts: L
 
 /** Something that goes on by itself: what it is, what kind of thing and for how long, and its stop. A press shows it in the conversation. */
 @Composable
-private fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, show: () -> Unit) {
+internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, show: () -> Unit) {
     val command = item.json.text("verb") != "agent"
     val title = said(item.title.ifEmpty { item.json.text("verb") })
-    val what = item.json.text(if (command) "short" else "what").ifBlank { item.json.text(if (command) "what" else "short") }.ifBlank { title }
+    val does = item.json.text(if (command) "short" else "what").ifBlank { item.json.text(if (command) "what" else "short") }
+    val what = does.ifBlank { title }
     RuledRow(Modifier.clickable(role = Role.Button, onClick = show).tagged("going-${item.id}"),
         sign = { StatusGlyph(if (asks) Status.Question else Status.Working, size = 18.dp.grown()) }) {
         Column(Modifier.weight(1f)) {
             Text(what, color = ink.text, style = if (command) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (asks) Text(t(R.string.strip_asks), color = ink.warning, style = Type.second) else GoingTime(room, item, if (command) t(R.string.about_command) else title)
-            room.actProblem[item.id]?.let { NameText(said(it), Modifier.padding(top = 2.dp), color = ink.danger, style = Type.second) }
+            if (asks) Text(t(R.string.strip_asks), color = ink.warning, style = Type.second) else GoingTime(room, item, if (command) t(R.string.about_command) else title.takeIf { does.isNotBlank() })
+            room.actProblem[item.id]?.let { NameText(saidSentences(it), Modifier.padding(top = 2.dp), color = ink.danger, style = Type.second) }
         }
         // The round of it ends where the lines do.
         if (stops(item)) StepStop(room, item, what, Modifier.offset(x = 8.dp))
@@ -509,7 +527,7 @@ private fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, show: () -> 
 }
 
 @Composable
-private fun GoingTime(room: ChatRoom, item: ChatItem, kind: String) {
+private fun GoingTime(room: ChatRoom, item: ChatItem, kind: String?) {
     val time = since(room, item)?.takeIf { it >= 1_000 }?.let { duration(it) }
     Text(listOfNotNull(kind, time).joinToString(" · "), color = ink.muted, style = Type.second.copy(fontFeatureSettings = "tnum"))
 }

@@ -69,7 +69,7 @@
     <string name="slash_side">Bu konuşmaya eklemeden yanda sor</string>
     <string name="slash_side_hint">soru</string>
     <string name="slash_status">Sürüm, hesap, model, klasör ve kalan kullanım</string>
-    <string name="slash_context">Konuşmanın alanını dolduranlar, türüne göre</string>
+    <string name="slash_context">Konuşmanın ne kadar dolu olduğu ve ajan söylüyorsa neyin doldurduğu</string>
     <string name="slash_mcp">MCP sunucuları ve araçları</string>
     <string name="slash_todos">Bu konuşmanın yapılacaklar listesi</string>
     <string name="slash_diff">Bu çalışma alanındaki değişiklikler</string>

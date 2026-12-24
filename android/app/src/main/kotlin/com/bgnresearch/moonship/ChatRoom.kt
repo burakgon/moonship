@@ -228,7 +228,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The agent's commands for "/". */
     val commands get() = offered.value
     /** The command of Moonship's that [words] are, with what follows it: it runs at once, whatever the agent does. */
-    fun ours(words: String) = Slash.typed(words, hello?.agent.orEmpty(), state)
+    fun ours(words: String) = Slash.typed(words, hello?.agent.orEmpty(), state, commands.orEmpty())
     /** Whether [words] are one of the agent's own commands: that is a turn of its own, and waits for it. */
     fun agents(words: String) = Slash.agents(words, commands.orEmpty())
 
@@ -422,7 +422,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** The file that the agent in the Terminal gets before it can go back there, while that is asked about. */
     var settingUp by mutableStateOf<String?>(null)
-    fun setUp() = request { line.setUp() }
+    fun setUp() = request { line.control("set-up") }
 
     /** What the agent tells of itself and of the conversation once it is asked. */
     val tells = ChatTells(line, host.scope)

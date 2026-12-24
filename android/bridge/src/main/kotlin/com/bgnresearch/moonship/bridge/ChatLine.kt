@@ -321,8 +321,6 @@ class ChatLine(
         if (key != null) put("key", key)
     })
     suspend fun undo() = ask(JSONObject().put("do", "undo"))
-    /** Has Moonship put what its agent needs to go back in its Terminal into [Unable.file]. */
-    suspend fun setUp() = ask(JSONObject().put("do", "set-up"))
     /** One of the agent's panels as it is now (0.29): status, context, mcp. */
     suspend fun look(at: String) = ask(JSONObject().put("do", "look").put("at", at))
     suspend fun mcp(server: String, act: String) = ask(JSONObject().put("do", "mcp").put("server", server).put("act", act))

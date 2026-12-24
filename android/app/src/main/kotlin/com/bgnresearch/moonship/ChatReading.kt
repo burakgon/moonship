@@ -41,10 +41,15 @@ import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.delay
 
 /** What goes on by itself in a chat (0.29): sub-agents, and commands that run in the background, not yet ended. */
-internal fun ChatRoom.background(): List<ChatItem> = items.filter { item ->
+internal fun ChatRoom.background(): List<ChatItem> = items.goingOn()
+
+internal fun List<ChatItem>.goingOn(): List<ChatItem> = filter { item ->
     item.kind == "step" && item.state == "doing" && item.within == null &&
         (item.json.optBoolean("background") || item.json.optString("verb") == "agent")
 }
+
+/** Those of what goes on by itself that are sub-agents at work. */
+internal fun List<ChatItem>.helpers(): List<ChatItem> = filter { it.json.optString("verb") == "agent" }
 
 /** The plan of the last turn: while it runs, and after it with "All done". */
 internal fun ChatRoom.plan(): ChatItem? {

@@ -118,7 +118,13 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     fun send(now: Boolean) {
         if (writing.empty || writing.waits || !room.writes || room.ended) return
         val command = if (writing.alone) room.ours(writing.draft) else null
-        if (command == null) room.send(now) else run(command.first, command.second, command.first.name)
+        // The words stay: they may be meant as they are, with more to them.
+        val none = if (writing.alone) Slash.none(writing.draft, room.hello?.agent.orEmpty(), room.state, room.commands) else null
+        when {
+            none != null -> room.problem = room.app(none, room.hello?.name?.ifEmpty { null } ?: room.app(R.string.chat_agent))
+            command == null -> room.send(now)
+            else -> run(command.first, command.second, command.first.name)
+        }
     }
 
     /** [one] of what is offered takes the place of the word at the caret. One of Moonship's own that takes no words runs at once, where nothing
@@ -156,6 +162,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             Slash.Run.Status -> opens(FootPage.About)
             Slash.Run.Usage -> opens(FootPage.Agent)
             Slash.Run.Context -> opens(FootPage.Context)
+            Slash.Run.Agents -> opens(FootPage.Agents)
             Slash.Run.Mcp -> opens(FootPage.Servers)
             Slash.Run.Todos -> opens(FootPage.Steps)
             Slash.Run.Changes -> state.openChanges()

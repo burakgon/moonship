@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.bridge.ChatState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -80,6 +81,17 @@ internal class ChatTells(private val line: ChatLine, private val scope: Coroutin
     val context = Told(scope) { line.look("context") }
     /** The MCP servers it works with. */
     val servers = Told(scope) { line.look("mcp") }
+    /** The types of sub-agents it may hand work to. */
+    val types = Told(scope) { line.look("agents") }
+    /** A new one of them is being made. */
+    var making by mutableStateOf(false)
+        private set
+    /** The last that was made, by its name; or why none was. */
+    var made by mutableStateOf<String?>(null)
+        private set
+    var unmade by mutableStateOf<String?>(null)
+        private set
+    private var makes: Job? = null
     /** The servers of which something was asked that is not done yet. */
     var asked by mutableStateOf(emptySet<String>())
         private set
@@ -107,7 +119,30 @@ internal class ChatTells(private val line: ChatLine, private val scope: Coroutin
         }
     }
 
-    /** Another conversation goes on in the Terminal: its agent, what fills it and its servers are others. */
+    /** Makes a new type of sub-agent in the project: a file that says nothing of it yet. [silent] is what is said where no answer came. */
+    fun make(silent: String) {
+        if (making) return
+        making = true
+        made = null
+        unmade = null
+        makes = scope.launch {
+            try {
+                val answer = line.control("new-agent")
+                if (answer.has("agents")) types.take(answer) else types.read()
+                made = answer.optJSONObject("made")?.text("name", 200)?.ifBlank { null }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refusal: ChatRefusal) {
+                unmade = refusal.words
+            } catch (_: Exception) {
+                unmade = silent
+            } finally {
+                if (isActive) making = false
+            }
+        }
+    }
+
+    /** Another conversation goes on in the Terminal: its agent, what fills it, its servers and its folder are others. */
     fun forget() {
         acts.values.forEach(Job::cancel)
         acts.clear()
@@ -116,8 +151,28 @@ internal class ChatTells(private val line: ChatLine, private val scope: Coroutin
         agent.forget()
         context.forget()
         servers.forget()
+        makes?.cancel()
+        making = false
+        made = null
+        unmade = null
+        types.forget()
     }
 }
+
+/** What a chat that [can] do these tells of the conversation's room when it is asked: what fills it, */
+internal fun tellsKinds(can: Collection<String>) = "context" in can
+/** or, like every one of these, at least how full it is. Either word may come and go while the conversation goes on. */
+internal fun tellsRoom(can: Collection<String>) = tellsKinds(can) || "room" in can
+
+/** How much a conversation holds and can hold, as its chat says now, else as the agent [told] when it was asked; none while neither is known. */
+internal fun roomOf(chat: ChatState?, told: JSONObject?): Pair<Long, Long>? {
+    val of = chat?.of?.takeIf { it > 0 }
+    if (of != null) return (chat.used ?: 0) to of
+    return told?.whole("of")?.takeIf { it > 0 }?.let { told.whole("used") to it }
+}
+
+/** Which part [tokens] are of what a conversation can hold ([of]). */
+internal fun shareOf(tokens: Long, of: Long): Double = (tokens.toDouble() / of).coerceIn(0.0, 1.0)
 
 /** How much of what a conversation can hold is taken, and by what. */
 internal class ContextTold(val used: Long, val of: Long,
@@ -131,13 +186,13 @@ internal class ContextTold(val used: Long, val of: Long,
     /** What takes room now, in the order it is told: these are the parts of the bar. */
     val taking get() = kinds.filterNot { it.later }
     val free get() = (of - used).coerceAtLeast(0)
-    fun share(tokens: Long): Double = (tokens.toDouble() / of).coerceIn(0.0, 1.0)
+    fun share(tokens: Long): Double = shareOf(tokens, of)
 
     companion object {
-        /** None while the agent has not said how much the conversation holds. */
+        /** None while the agent has not said how much the conversation holds, or where it says nothing of what fills it. */
         fun of(told: JSONObject): ContextTold? {
             val of = told.whole("of")
-            if (of <= 0) return null
+            if (of <= 0 || told.optJSONArray("kinds") == null) return null
             val used = told.whole("used")
             val kinds = told.optJSONArray("kinds").objects(40).map { Kind(it.text("name", 200).trim(), it.whole("tokens"), it.optBoolean("later")) }
                 .filter { it.tokens > 0 && it.name.isNotEmpty() && !it.name.equals("free space", ignoreCase = true) }.toMutableList()

@@ -65,7 +65,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** The chat this one began as a copy of, and as what: a fork, a side question. */
     from: JSONObject? = null,
     /** It goes on in its agent's own program in a Terminal. */
-    follows: Boolean = false) {
+    follows: Boolean = false,
+    /** Its agent, by the name Moonship has for it and by its own. */
+    agent: Pair<String, String> = "claude" to "Claude Code") {
     val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
     /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
     val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID(), follows)
@@ -107,7 +109,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 override fun close() { tell = null }
             }
         }
-        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit").putOpt("from", from))
+        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from))
         tells()
         say(numbered().put("ready", true))
     }
@@ -184,7 +186,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 answer.put("text", message.getString("text"))
             }
             "commands" -> answer.put("commands", JSONArray())
-            "look" -> looks[request.getString("at")]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
+            "look", "new-agent" -> looks[request.optString("at", what)]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
             "mcp" -> {
                 val servers = looks.getValue("mcp").getJSONArray("servers")
                 val on = if (request.getString("act") == "off") "off" else "on"

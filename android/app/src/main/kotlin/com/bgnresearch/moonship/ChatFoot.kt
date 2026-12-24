@@ -237,6 +237,8 @@ internal enum class FootPage(val part: AboutPart? = null) {
     Steps(AboutPart.Todos),
     /** What the agent works with. */
     Servers(AboutPart.Servers),
+    /** Its sub-agents, those at work and those it may start. */
+    Agents(AboutPart.Agents),
 }
 
 /** A moment without a name is no end: the Terminal's program may only be starting anew. */
@@ -339,9 +341,10 @@ private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modif
 private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, modifier: Modifier, open: (FootPage) -> Unit) {
     val steps = room.plan()?.let(::planSteps).orEmpty()
     val at = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 } ?: steps.indexOfFirst { it.optString("state") != "done" }
-    val agents = going.count { it.json.optString("verb") == "agent" }
+    val agents = going.helpers().size
     val shells = going.size - agents
-    val beside = listOfNotNull(agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_agents, it, it) },
+    // After the agent's answer its sub-agents are what works.
+    val beside = listOfNotNull(agents.takeIf { it > 0 }?.let { pluralStringResource(if (working) R.plurals.strip_agents else R.plurals.helpers_working, it, it) },
         shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) }).joinToString(" · ")
     val began = room.state?.began?.takeIf { working && it > 0 } ?: going.mapNotNull { item -> item.json.optLong("began", 0).takeIf { it > 0 } }.minOrNull()
     val now = clockOf(room.host)
