@@ -396,6 +396,8 @@ impl Follow {
             "working" if self.sums_up() => "compacting",
             "working" => "working",
             "blocked" => "asking",
+            // Its file has the next message a moment before its Status does.
+            _ if self.said.running() => "working",
             _ => "quiet",
         };
         let mut state = J::obj().with("follows", true).with("form", "chat").with("phase", phase).with("can", J::Arr(can));
