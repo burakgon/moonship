@@ -1249,7 +1249,7 @@ impl Bar {
             letters: self.badge(&ws.root, &ws.project),
             hue,
             // The issue it works on, as its branch or name tells it (0.31).
-            name: match crate::projects::issues::of_workspace(&ws.name, &ws.branch) {
+            name: match crate::projects::issues::of_workspace(&ws.name, ws.on()) {
                 _ if main => called.clone(),
                 Some(issue) if !ws.name.starts_with("Issue #") => format!("#{issue} {}", ws.name),
                 _ => ws.name.clone(),

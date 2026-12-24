@@ -1907,7 +1907,7 @@ fn a_workspace_not_made_on_a_pull_requests_branch_says_why_over_the_page_in_fron
 
 /// Presses "Start a Workspace on This Branch" of a pull request, and has it
 /// open with a Terminal alone.
-fn offered_a_workspace(app: &mut App, number: u32) {
+pub(super) fn offered_a_workspace(app: &mut App, number: u32) {
     let row = format!("pulls row #{number}");
     app.click(&row);
     until(|| app.scene().lines().any(|line| line.starts_with(&format!("{row} ")) && line.contains(" chosen ")));

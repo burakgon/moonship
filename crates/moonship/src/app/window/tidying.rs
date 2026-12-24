@@ -947,9 +947,9 @@ impl Viewer {
         if notice.kind != Kind::Checks || crate::notifications::from_program(&notice.about) {
             return self.open_pull_at(view, &notice.workspace, &notice.link);
         }
-        // One of several repositories is known by where its last one was.
+        // Whose it is where files go by repository, the link says.
         match self.bar.as_ref().and_then(|bar| bar.projects.find(&notice.workspace)) {
-            Some(ws) if ws.several() => return self.open_pull_at(view, &notice.workspace, &notice.link),
+            Some(ws) if ws.by_repository() => return self.open_pull_at(view, &notice.workspace, &notice.link),
             Some(_) => {}
             None => return false,
         }

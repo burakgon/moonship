@@ -809,9 +809,9 @@ impl Viewer {
     }
 
     /// The folder an editor opens a file of `folder` with: of a piece of work
-    /// in several repositories all of it, as its row opens there.
+    /// whose files go by repository all of it, as its row opens there.
     pub(super) fn opens_with(&self, folder: String) -> String {
-        let work = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.several() && !ws.main());
+        let work = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.by_repository() && !ws.main());
         work.map(|ws| ws.whole()).filter(|whole| Path::new(&folder).starts_with(whole)).map(str::to_owned).unwrap_or(folder)
     }
 
@@ -824,7 +824,7 @@ impl Viewer {
     pub(super) fn file_target(&self, file: &crate::app::files::Files) -> Option<Target> {
         let (_, full) = file.places()?;
         let front = self.files.as_deref().is_some_and(|f| std::ptr::eq(f, file));
-        let root = self.bar.as_ref().and_then(Bar::workspace_in_front).and_then(|ws| match ws.several() {
+        let root = self.bar.as_ref().and_then(Bar::workspace_in_front).and_then(|ws| match ws.by_repository() {
             true => self.folder_of(&self.repository_at(&full)).map(|folder| self.opens_with(folder)),
             false => Some(ws.folder.clone()),
         });

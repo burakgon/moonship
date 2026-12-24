@@ -98,12 +98,13 @@ pub(super) fn news(host: &Client, says: &str, terminal: &str) {
 }
 
 /// Opens the only news that is not read from the bell, once its list has it:
-/// the number at the bell is there before. The pull request heads it.
+/// the number at the bell is there before. The pull request heads it, as it
+/// is `called` with its repository.
 #[track_caller]
-fn press_in_bell(app: &mut App, says: &str) {
+pub(super) fn press_in_bell(app: &mut App, called: &str, says: &str) {
     until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
     app.click("button bell");
-    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("unread | #128 ") && line.ends_with(says)));
+    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(&format!("unread | {called} ")) && line.ends_with(says)));
     app.click("bell-row 0");
 }
 
@@ -117,7 +118,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
     app.back_to("local.Atlas");
     see(&mut app, &format!("\npane {atlas} "));
     news(&host, "Checks failed", &chat);
-    press_in_bell(&mut app, "Checks failed");
+    press_in_bell(&mut app, "#128", "Checks failed");
     in_its_tab(&mut app);
 }
 
@@ -137,7 +138,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_with_nothing_open_beside_it() 
     }
     until(|| !host.ok(&["layout"]).lines().any(|line| line == "tab 1" || line == format!("tab {chat}")));
     news(&host, "Checks failed", "0");
-    press_in_bell(&mut app, "Checks failed");
+    press_in_bell(&mut app, "#128", "Checks failed");
     in_its_tab(&mut app);
     app.ask("command 7");
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));
@@ -220,7 +221,7 @@ fn a_pull_request_comes_in_front_of_an_open_file_or_diff() {
     };
     let bell = |app: &mut App, title: &str| {
         news(&host, title, &chat);
-        press_in_bell(app, title);
+        press_in_bell(app, "#128", title);
     };
     let system = |app: &mut App, title: &str| {
         app.ask("focus out");
@@ -278,7 +279,7 @@ fn news_of_a_pull_request_of_a_workspace_with_nothing_open_starts_nothing() {
     host.ok(&["close", &chat]);
     until(|| !app.scene().contains("\nagent local.2 ") && !host.ok(&["layout"]).lines().any(|line| line == "tab 1" || line == "tab 2"));
     news(&host, "Checks failed", "0");
-    press_in_bell(&mut app, "Checks failed");
+    press_in_bell(&mut app, "#128", "Checks failed");
     see(&mut app, "\npr check-0 ");
     app.still();
     assert!(app.scene().contains("\npr page ") && app.row("local.Orbit").is_some_and(|row| row.terminal == "0"), "{}", app.scene());

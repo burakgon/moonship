@@ -30,8 +30,8 @@ pub struct Repository {
 }
 
 impl Repository {
-    /// Words for an agent about this one of several: it may have started in
-    /// another. As its computer says it of what it hands over itself.
+    /// Words for an agent about this one: it may have started in another, or
+    /// above it. As its computer says it of what it hands over itself.
     pub fn about(&self, words: &str) -> String {
         format!("{words}\n\nThis is about the repository {}, in {}.", visible(&self.name), visible(&self.folder))
     }
@@ -65,10 +65,27 @@ impl Workspace {
         self.repositories.len() > 1
     }
 
+    /// Whether its files go by the repository they are in, and not by its own
+    /// folder: it has several, or its folder has no Git and holds one, which
+    /// goes without a name as there is no other.
+    pub fn by_repository(&self) -> bool {
+        !self.repositories.is_empty()
+    }
+
     /// Whether Git has something to tell of it: its folder is a checkout, or
     /// holds repositories of the project.
     pub fn has_git(&self) -> bool {
-        self.git || !self.repositories.is_empty()
+        self.git || self.by_repository()
+    }
+
+    /// The branch it is on: its own, and in a folder without Git the one that
+    /// all of its repositories are on, but for those whose folder is gone.
+    pub fn on(&self) -> &str {
+        let mut there = self.repositories.iter().filter(|one| !one.missing);
+        match there.next() {
+            Some(first) if !self.git && there.all(|one| one.branch == first.branch) => &first.branch,
+            _ => &self.branch,
+        }
     }
 
     /// The folder it is shown and opened as beside Moonship: of a piece of work
@@ -218,6 +235,20 @@ mod tests {
         let server = Workspace { root: "/home/dev/server".into(), folder: "/home/dev/server".into(), project: "server".into(), ..projects.workspaces[0].clone() };
         projects.workspaces.push(Workspace { repositories: vec![], ..server });
         assert_eq!(held(&projects), [vec!["web"], vec!["web", "server"], vec!["server"]]);
+    }
+
+    /// A piece of work is on its branch wherever its agents start; of a
+    /// project's folder without Git nothing is said once its repositories are
+    /// on others.
+    #[test]
+    fn a_folder_without_git_is_on_the_branch_all_of_its_repositories_are_on() {
+        let on = |name: &str| told::rows(name).iter().map(|ws| ws.on().to_owned()).collect::<Vec<_>>();
+        assert_eq!([on("beside"), on("inside a folder"), on("one")], [["main", "ms/fix"], ["main", "ms/fix"], ["main", ""]]);
+        let mut acme = told::rows("inside a folder").swap_remove(0);
+        acme.repositories[1].branch = "develop".into();
+        assert_eq!(acme.on(), "");
+        acme.repositories[1] = Repository { missing: true, branch: String::new(), ..acme.repositories[1].clone() };
+        assert_eq!(acme.on(), "main");
     }
 
     /// What the window hands an agent ends as what the computer hands it.

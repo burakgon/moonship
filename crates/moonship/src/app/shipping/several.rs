@@ -1159,16 +1159,6 @@ impl Shipping {
         several.round.is_some() || several.ones.iter().filter_map(|one| self.work_of(&one.of.id)).any(|work| work.doing().is_some())
     }
 
-    /// Words for an agent about the repository with this id: it may have
-    /// started in another of the same workspace.
-    pub(super) fn about(&self, id: &str, words: String) -> String {
-        let one = self.several().and_then(|several| several.ones.get(several.place(id)?));
-        match one {
-            Some(one) => one.of.about(&words),
-            None => words,
-        }
-    }
-
     /// A question of the panel with the name of the repository it is about,
     /// where it does not say that itself.
     pub fn asks(&self, mut asking: Asking) -> Asking {

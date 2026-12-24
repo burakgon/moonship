@@ -340,7 +340,7 @@ impl Viewer {
         let row = &begin.row;
         let task = (begin.tell && !agent.is_empty()).then(|| format!("Look at pull request #{} of {}, \"{}\": {} into {}. {}", row.number, row.project, row.title, row.branch, row.base, row.url));
         let id = project.workspace.clone();
-        let several = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&id)).filter(|ws| ws.several()).map(|ws| ws.id.clone());
+        let row = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&id)).filter(|ws| ws.by_repository()).map(|ws| ws.id.clone());
         let _ = std::thread::Builder::new().name("pull-start".into()).spawn(move || {
             let made = (|| -> Result<u32, String> {
                 // The remote's branches as they are now: the pull
@@ -357,11 +357,11 @@ impl Viewer {
                     .to_owned();
                 // Of several repositories this one starts there, and the
                 // others as in any new work of the project.
-                let with = match &several {
+                let with = match &row {
                     None => None,
                     Some(row) => crate::app::new_workspace::named_beside(&crate::app::projects::request(&connection, &["bases", row])?, &id),
                 };
-                let mut args = match &several {
+                let mut args = match &row {
                     None => vec!["create", id.as_str(), name.as_str(), "--latest", key.as_str()],
                     Some(row) => vec!["create", row.as_str(), name.as_str(), "--from", id.as_str(), key.as_str()],
                 };

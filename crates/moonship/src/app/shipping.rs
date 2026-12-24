@@ -1275,8 +1275,9 @@ pub enum Outcome {
     Write,
     /// A question before a step that throws away or rewrites.
     Ask(Asking),
-    /// Words for the agent of the workspace.
-    Hand(String),
+    /// Words for the agent of the workspace, after the id of the repository
+    /// they are about.
+    Hand(String, String),
     /// Since 0.31: a commit's menu with the repository's address on GitHub.
     Commit(state::Commit, Option<String>, Option<Rect>),
 }
@@ -2291,7 +2292,7 @@ impl Shipping {
         let said = work.form.as_ref().and_then(|form| form.refused.clone()).or_else(|| work.refused.clone())?;
         let message = work.form.as_ref().map(|form| form.text.field.value.clone());
         let files = work.form.as_ref().map(|form| form.named(&state.files)).unwrap_or_default();
-        Some(self.about(of, onward::refusal_words(state, &said, message.as_deref(), &files)))
+        Some(onward::refusal_words(state, &said, message.as_deref(), &files))
     }
 
     /// The stash's entries, once read for "Show stashes".
@@ -2434,7 +2435,7 @@ impl Shipping {
             Pick::Show { key, subject } => Outcome::Show { of: of.to_owned(), what: Some(Shown::Commit(key)), name: subject },
             Pick::Explain { hash, subject } => {
                 let words = format!("Explain what commit {} (“{}”) on {branch} does and why, from its diff (git show {hash}). Change nothing.", &hash[..7.min(hash.len())], subject);
-                Outcome::Hand(self.about(of, words))
+                Outcome::Hand(of.to_owned(), words)
             }
             Pick::Stage(_) | Pick::Unstage(_) => Outcome::Stay,
             Pick::Stash => {
@@ -2608,13 +2609,13 @@ impl Shipping {
             Action::Hand => {
                 if let Some(paused) = &state.paused {
                     let words = onward::conflict_words(state, paused);
-                    return Outcome::Hand(self.about(&of, words));
+                    return Outcome::Hand(of, words);
                 }
                 let words = match &work.form {
                     Some(form) => form.refused.as_ref().map(|said| onward::refusal_words(state, said, Some(&form.text.field.value), &form.named(&state.files))),
                     None => work.refused.as_ref().map(|said| onward::refusal_words(state, said, None, &[])),
                 };
-                return words.map_or(Outcome::Stay, |words| Outcome::Hand(self.about(&of, words)));
+                return words.map_or(Outcome::Stay, |words| Outcome::Hand(of, words));
             }
             Action::Continue => return self.take(view, Step::Continue),
             Action::Abort => return self.take(view, Step::Abort),

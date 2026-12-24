@@ -178,7 +178,7 @@ impl Viewer {
     pub(super) fn document_at(&self, route: &Connection, bar: &Bar, id: u32, key: u64) -> Option<Document> {
         let folder = bar.works_in(id)?;
         // Also one of any repository of its workspace.
-        let there = |file: &Files| file.folder == folder || file.stand().workspace.is_some_and(|of| bar.workspace_of(id).is_some_and(|ws| ws.several() && ws.holds(&of)));
+        let there = |file: &Files| file.folder == folder || file.stand().workspace.is_some_and(|of| bar.workspace_of(id).is_some_and(|ws| ws.by_repository() && ws.holds(&of)));
         if let Some(review) = self
             .changes
             .iter()

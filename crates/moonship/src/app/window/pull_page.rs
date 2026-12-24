@@ -371,6 +371,11 @@ impl Viewer {
                 self.close_pull_page(view);
                 self.tell_workspace_agent(view, &id, text);
             }
+            Pulled::Ask(text) => {
+                let text = self.about(&id, text);
+                self.close_pull_page(view);
+                self.tell_workspace_agent(view, &id, text);
+            }
             Pulled::Menu(under, items) => {
                 let mut menu = Menu::new();
                 for item in items {

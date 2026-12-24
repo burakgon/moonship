@@ -95,26 +95,49 @@ case "$input" in
 esac
 "#;
 
+/// Puts the GitHub of the repository in `folder` beside it, where it has the
+/// branch of its pull request.
+fn with_its_github(host: &Client, folder: &Path, name: &str) {
+    let there = host.0.join(format!("github/{name}.git"));
+    git_in(folder, &host.0, &["clone", "-q", "--bare", folder.to_str().unwrap(), there.to_str().unwrap()]);
+    git_in(&there, &host.0, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git_in(folder, &host.0, &["config", "--global", &format!("url.{}.insteadOf", there.display()), &format!("git@github.com:acme/{name}.git")]);
+}
+
+/// The tabs of pull requests, each with whether it is in front.
+fn pull_tabs(app: &mut App) -> Vec<String> {
+    app.scene().lines().filter_map(|line| line.strip_prefix("pull-tab ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
+}
+
+/// Where the one branch made for new work begins in a repository.
+fn made_from(host: &Client, folder: &Path) -> String {
+    git_in(folder, &host.0, &["for-each-ref", "--format=%(objectname)", "refs/heads/ms"])
+}
+
 /// A pull request for each from its branch `topic`, as they were last seen:
 /// web's checks passed, one of server's failed.
 pub(super) fn at_github(host: &Client, web: &Path, server: &Path) {
+    pull_of(host, web, "web", 12, "Sign in once", "passing");
+    pull_of(host, server, "server", 8, "Keep the login", "failing");
+}
+
+/// The same for the repository in `folder`, called `name` there and here.
+fn pull_of(host: &Client, folder: &Path, name: &str, number: u64, title: &str, checks: &str) {
     use std::os::unix::fs::PermissionsExt;
     install_in(host, "gh", GH);
     let list = host.ok(&["projects", "list"]);
-    for (folder, name, number, title, checks) in [(web, "web", 12, "Sign in once", "passing"), (server, "server", 8, "Keep the login", "failing")] {
-        std::fs::write(folder.join("README.md"), "two\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", title]);
-        git_in(folder, &host.0, &["remote", "set-url", "origin", &format!("git@github.com:acme/{name}.git")]);
-        git_in(folder, &host.0, &["update-ref", "refs/remotes/origin/topic", "topic"]);
-        for (what, told) in ["reply", "page"].into_iter().zip(pull_page::answers(&host.0, folder, &format!("acme/{name}"), number, title)) {
-            let told = if checks == "passing" { told.replace("FAILURE", "SUCCESS") } else { told };
-            std::fs::write(host.0.join(format!("{name}.{what}")), told).unwrap();
-        }
-        let at = list.find(&format!(r#"","name":"{name}","at":"#)).unwrap_or_else(|| panic!("no {name} in {list}"));
-        let note = host.0.join(format!("state/restore.projects.{}.pull", &list[at - 32..at]));
-        std::fs::write(&note, format!(r#"{{"version":1,"repo":"acme/{name}","branch":"topic","number":{number},"title":"{title}","url":"https://github.com/acme/{name}/pull/{number}","state":"open","checks":"{checks}","failed":[],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":false,"told":[],"event":1,"what":"","news":"","streak":0}}"#)).unwrap();
-        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(folder.join("README.md"), "two\n").unwrap();
+    git_in(folder, &host.0, &["commit", "-qam", title]);
+    git_in(folder, &host.0, &["remote", "set-url", "origin", &format!("git@github.com:acme/{name}.git")]);
+    git_in(folder, &host.0, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+    for (what, told) in ["reply", "page"].into_iter().zip(pull_page::answers(&host.0, folder, &format!("acme/{name}"), number, title)) {
+        let told = if checks == "passing" { told.replace("FAILURE", "SUCCESS") } else { told };
+        std::fs::write(host.0.join(format!("{name}.{what}")), told).unwrap();
     }
+    let at = list.find(&format!(r#"","name":"{name}","at":"#)).unwrap_or_else(|| panic!("no {name} in {list}"));
+    let note = host.0.join(format!("state/restore.projects.{}.pull", &list[at - 32..at]));
+    std::fs::write(&note, format!(r#"{{"version":1,"repo":"acme/{name}","branch":"topic","number":{number},"title":"{title}","url":"https://github.com/acme/{name}/pull/{number}","state":"open","checks":"{checks}","failed":[],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":false,"told":[],"event":1,"what":"","news":"","streak":0}}"#)).unwrap();
+    std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// The names on the tabs of files, from the left.
@@ -613,11 +636,10 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
     // The panel's line is of the one chosen.
     both.app.click("ship pull");
     see(&mut both.app, "\npr beside ");
-    let tabs = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("pull-tab ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect::<Vec<_>>();
-    until(|| tabs(&mut both.app) == ["front web #12 Sign in once"]);
+    until(|| pull_tabs(&mut both.app) == ["front web #12 Sign in once"]);
     assert!(both.app.scene().contains(" Goes with acme/server#8.\n"), "{}", both.app.scene());
     both.app.click("pr beside-button");
-    until(|| tabs(&mut both.app) == ["back web #12 Sign in once", "front server #8 Keep the login"]);
+    until(|| pull_tabs(&mut both.app) == ["back web #12 Sign in once", "front server #8 Keep the login"]);
     see(&mut both.app, " Goes with acme/web#12.\n");
     // The page of them all has each under its repository, and leads to the
     // tab that is there.
@@ -627,17 +649,37 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
     both.app.click("pulls row #12");
     see(&mut both.app, "\npulls action Open ");
     both.app.click("pulls action Open");
-    until(|| tabs(&mut both.app) == ["front web #12 Sign in once", "back server #8 Keep the login"]);
+    until(|| pull_tabs(&mut both.app) == ["front web #12 Sign in once", "back server #8 Keep the login"]);
     // Both come back with the window, each to its own page.
     let Both { app, host, .. } = both;
     drop(app);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     app.ask("focus in");
-    until(|| tabs(&mut app).iter().any(|tab| tab == "back server #8"));
+    until(|| pull_tabs(&mut app).iter().any(|tab| tab == "back server #8"));
     let tab = app.scene().lines().find(|line| line.starts_with("pull-tab ") && line.ends_with(" server #8")).and_then(|line| line.split(' ').nth(1).map(str::to_owned)).unwrap();
     app.click(&format!("pull-tab {tab}"));
-    until(|| tabs(&mut app).iter().any(|tab| tab == "front server #8 Keep the login"));
+    until(|| pull_tabs(&mut app).iter().any(|tab| tab == "front server #8 Keep the login"));
+}
+
+/// Work started on the pull request of one repository goes on from its
+/// branch there, and begins in the others as any new work does.
+#[test]
+fn work_on_the_pull_request_of_one_repository_begins_at_its_branch_there_alone() {
+    let mut both = Both::with(|host, web, server| {
+        at_github(host, web, server);
+        with_its_github(host, web, "web");
+        with_its_github(host, server, "server");
+    });
+    let app = &mut both.app;
+    app.ask("command 121");
+    see(app, "\npulls row #8 ");
+    pull_page::offered_a_workspace(app, 8);
+    app.click("pulls start-go");
+    until(|| app.row("local.Review:_Keep_the_login").is_some_and(|row| row.front));
+    let tip = |folder: &Path, branch: &str| git_in(folder, &both.host.0, &["rev-parse", branch]);
+    assert_eq!(made_from(&both.host, &both.server), tip(&both.server, "topic"));
+    assert_eq!(made_from(&both.host, &both.web), tip(&both.web, "main"));
 }
 
 /// The page of new work with its details open, one line for each tick,
@@ -1121,4 +1163,134 @@ fn an_at_sign_on_the_page_of_new_work_names_the_files_of_every_repository_it_tak
     app.ask(starting::ESCAPE);
     app.ask("commit and @draw");
     until(|| offered(app, "new-menu ") == ["draw.rs | src", "draw.rs | ../tools/src"]);
+}
+
+/// A folder without Git that holds one repository, `acme/web`, and a file
+/// beside that: its project, with a shell in it, and the window.
+fn one_in_a_folder(prepare: impl FnOnce(&Client, &Path)) -> (Client, PathBuf, App) {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "pull-watch = off\n").unwrap();
+    install_in(&host, ".local/bin/claude", starting::AGENT);
+    let web = repository(&host, "acme/web");
+    let acme = host.0.join("acme");
+    std::fs::write(acme.join("drawing.md"), "of the folder\n").unwrap();
+    host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    shell_in(&host, &acme);
+    prepare(&host, &web);
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nworkspace local.acme ");
+    (host, web, app)
+}
+
+/// The one repository of such a folder goes without its name in Changes, as
+/// there is no other, and still what is opened, listed and found is where it
+/// lies, beside what the folder has itself.
+#[test]
+fn the_files_of_the_one_repository_in_a_folder_are_read_where_it_lies() {
+    let (host, web, mut app) = one_in_a_folder(|host, web| {
+        std::fs::write(web.join("README.md"), "of web\n").unwrap();
+        let script = host.0.join("chat.jsonl");
+        std::fs::write(&script, talking::DONE).unwrap();
+        let chat = host.command(&["open", "--tab", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]).current_dir(web.parent().unwrap()).output().unwrap();
+        assert!(chat.status.success(), "{chat:?}");
+    });
+    let app = &mut app;
+    until(|| panel_of(app).iter().any(|line| line == "file 0 M README.md +1 −1"));
+    assert!(panel_of(app).iter().all(|line| !line.contains("web")), "{:#?}", panel_of(app));
+    app.menu_of("ship-file 0");
+    app.choose("Open File");
+    until(|| labels(app) == ["README.md"]);
+    app.ask("command 21");
+    until(|| app.ask("copy").contains("of web"));
+    // Its folder stands in the tree with the letters of its files.
+    app.click("button files");
+    until(|| tree(app) == ["web/", "web/src/", "web/README.md", "drawing.md"]);
+    until(|| app.scene().lines().any(|line| line.starts_with("explorer-status web/README.md ") && line.ends_with(" M")));
+    app.search("draw");
+    until(|| {
+        let files: Vec<String> = app.picks().into_iter().map(|row| row.trim_start_matches('*').to_owned()).filter(|row| row.starts_with("draw")).collect();
+        files == ["draw.rs | web/src", "drawing.md"]
+    });
+    app.pick("draw.rs | web/src");
+    until(|| labels(app).contains(&"draw.rs".to_owned()));
+    // An agent of the folder starts above it, and is told where that is
+    // which it is asked about.
+    app.click("tab 2");
+    see(app, "\ntalk-composer ");
+    app.click("button changes");
+    app.menu_of("ship-commit 0");
+    app.choose("Ask Claude Code to Explain It");
+    let about = format!("This is about the repository web, in {}.", web.display());
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.contains(&about)));
+    app.ask("commit  @draw");
+    until(|| offered(app, "talk-dock menu-") == ["drawing.md", "draw.rs | web/src"]);
+    drop(host);
+}
+
+/// New work there says nothing of repositories either; an "@" names its files
+/// and those that go along, and the branch is made in it.
+#[test]
+fn new_work_in_a_folder_of_one_repository_has_that_and_what_lies_beside_it() {
+    let (host, _, mut app) = one_in_a_folder(|_, _| {});
+    let app = &mut app;
+    starting::new_card(app);
+    until(|| starting::half(app, "branch") == "New Branch | From main, in a folder of its own");
+    for half in ["folder", "branch"] {
+        app.click(&format!("new-place {half}"));
+        app.ask("commit @draw");
+        until(|| offered(app, "new-menu ") == ["drawing.md", "draw.rs | web/src"]);
+        app.ask(starting::RETURN);
+    }
+    assert_eq!(starting::words(app), "@drawing.md @drawing.md ");
+    app.ask("command 21");
+    app.ask("commit Sketch the login");
+    app.ask(starting::RETURN);
+    until(|| app.row("local.Sketch_the_login").is_some_and(|row| row.front));
+    let work = work_of(&host, "sketch-the-login");
+    assert_eq!(git_in(&work.join("web"), &host.0, &["branch", "--show-current"]), "ms/sketch-the-login");
+    assert!(work.join("drawing.md").is_file());
+    until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| Path::new(told.trim()) == work.canonicalize().unwrap()));
+    // Where no tab of it is open its row leads to the page, for more in the
+    // folder it has and on its branch.
+    let terminal = app.row("local.Sketch_the_login").unwrap().terminal;
+    host.ok(&["close", &terminal]);
+    until(|| app.row("local.Sketch_the_login").is_some_and(|row| row.terminal == "0"));
+    app.click("workspace local.Sketch_the_login");
+    until(|| starting::half(app, "work") == "Sketch the login | On ms/sketch-the-login, in the folder it already has");
+}
+
+/// Its pull request has one page, in a tab without a name before the number,
+/// from wherever it is opened: Changes knows whose it is by the repository,
+/// and its computer tells news of it by the workspace. Work goes on from its
+/// branch.
+#[test]
+fn the_pull_request_of_the_one_repository_in_a_folder_has_one_page_and_work_goes_on_from_it() {
+    let (host, web, mut app) = one_in_a_folder(|host, web| {
+        git_in(&host.0, &host.0, &["init", "-q", "--bare", "web.git"]);
+        git_in(web, &host.0, &["remote", "add", "origin", host.0.join("web.git").to_str().unwrap()]);
+        git_in(web, &host.0, &["switch", "-q", "-c", "topic"]);
+        pull_of(host, web, "web", 12, "Sign in once", "failing");
+    });
+    let app = &mut app;
+    until(|| panel_of(app).iter().any(|line| line.contains("#12")));
+    app.click("ship pull");
+    until(|| pull_tabs(app) == ["front #12 Sign in once"]);
+    app.click("tab 1");
+    until(|| pull_tabs(app) == ["back #12 Sign in once"]);
+    let list = host.ok(&["projects", "list"]);
+    host.ok(&["list", "notify", "checks", "Checks failed", "test failed", first_workspace(&list), "1", "https://github.com/acme/web/pull/12", "Checks failed"]);
+    same_place::press_in_bell(app, "#12", "test failed");
+    see(app, "\npr check-0 ");
+    until(|| pull_tabs(app) == ["front #12 Sign in once"]);
+    with_its_github(&host, &web, "web");
+    app.ask("command 121");
+    see(app, "\npulls row #12 ");
+    pull_page::offered_a_workspace(app, 12);
+    app.click("pulls start-go");
+    until(|| app.row("local.Review:_Sign_in_once").is_some_and(|row| row.front));
+    assert_eq!(made_from(&host, &web), git_in(&web, &host.0, &["rev-parse", "topic"]));
 }

@@ -80,6 +80,14 @@ pub(super) struct Told {
     pub changed: Option<usize>,
 }
 
+impl Told {
+    /// The way to the only one there is, as in a folder without Git that
+    /// holds one: "" where there are several.
+    pub fn only_at(&self) -> String {
+        if let [only] = &self.points[..] { only.at.clone() } else { String::new() }
+    }
+}
+
 /// A repository as the page has it.
 pub(super) struct One {
     pub of: Each,

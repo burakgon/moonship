@@ -505,11 +505,11 @@ mod tests {
     }
 
     fn put(tree: &mut Explorer, ws: &crate::app::projects::Workspace) {
-        let several = ws.several();
-        let at = sidebar::Stand { terminal: 1, workspace: several.then(|| ws.id.clone()), folder: ws.folder.clone() };
-        let source = Source { computer: tree.source.as_ref().map(|s| s.computer.clone()).unwrap_or_default(), at, branch: (!several).then(|| ws.branch.clone()) };
+        let parted = ws.by_repository();
+        let at = sidebar::Stand { terminal: 1, workspace: parted.then(|| ws.id.clone()), folder: ws.folder.clone() };
+        let source = Source { computer: tree.source.as_ref().map(|s| s.computer.clone()).unwrap_or_default(), at, branch: (!parted).then(|| ws.branch.clone()) };
         tree.source = Some(source.clone());
-        tree.follow_roots(&source, if several { &ws.repositories } else { &[] });
+        tree.follow_roots(&source, &ws.repositories);
     }
 
     fn read(tree: &mut Explorer, name: &str, paths: &[&str], folders: &[&str]) {

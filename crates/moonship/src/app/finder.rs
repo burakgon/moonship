@@ -1722,7 +1722,8 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         // sign of an answer not read.
         let asleep = row.agents().next().is_some() && row.agents().all(|id| bar.sleeps(id));
         let sleeps = |sleeps: bool| if sleeps { super::sidebar::State::Asleep.words() } else { "" };
-        let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &sleeps(asleep).to_owned(), &ws.folder, &pull];
+        let branches = ws.branches().map(|(.., branch)| branch).collect::<Vec<_>>().join(" ");
+        let more = [&ws.project, &branches, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &sleeps(asleep).to_owned(), &ws.folder, &pull];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
         // A temp project by its sign, and beside "Temp" its folder.
         let aside = if ws.temp { format!("{} · {}", row.aside(), bar.abbreviate(&ws.folder)) } else { row.aside().to_owned() };

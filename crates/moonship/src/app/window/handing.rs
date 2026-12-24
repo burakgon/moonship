@@ -210,10 +210,11 @@ impl Viewer {
         }
     }
 
-    /// Words for an agent of the workspace in front, with the repository they
-    /// are about where that has several: `of` is its folder, or its id.
+    /// Words for an agent of a workspace, with the repository they are about
+    /// where files go by that: `of` is its id, or its folder in the workspace
+    /// in front.
     pub(super) fn about(&self, of: &str, words: String) -> String {
-        let ws = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.several());
+        let ws = self.bar.as_ref().and_then(|bar| bar.projects.row_of(of).or_else(|| bar.workspace_in_front()));
         match ws.and_then(|ws| ws.repositories.iter().find(|one| one.id == of || one.folder == of)) {
             Some(one) => one.about(&words),
             None => words,

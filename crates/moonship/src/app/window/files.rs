@@ -30,12 +30,12 @@ impl Viewer {
 
     /// A file of a workspace, by its path there. It opens through a Terminal
     /// that stands in the workspace, the one given if that does: its shell
-    /// can have gone to another project since. One of another repository of
-    /// a workspace is read by the id of that.
+    /// can have gone to another project since. Where the files go by
+    /// repository, one is read by the id of its own.
     pub(super) fn open_file_of(&mut self, view: View, workspace: &str, id: u32, path: String, line: usize) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.row_of(workspace) else { return self.open_file(view, id, path, line) };
-        if ws.several() {
+        if ws.by_repository() {
             // Beside a Terminal of the workspace, wherever in it that stands:
             // its agent is the one asked.
             let beside = Some(id).filter(|&id| bar.workspace_of(id).is_some_and(|of| of.id == ws.id)).or(ws.terminals.first().copied()).unwrap_or(0);

@@ -324,9 +324,10 @@ impl Viewer {
                 self.ask_step(view, asking)
             }
             Pressed::Commit(commit, web, under) => self.commit_menu(view, commit, web, under),
-            Pressed::Hand(text) => {
+            Pressed::Hand(of, text) => {
                 // With no agent there, a new one is offered.
                 let id = self.bar.as_ref().and_then(Bar::terminal_in_front).unwrap_or(0);
+                let text = self.about(&of, text);
                 self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
             }
         }
@@ -351,7 +352,7 @@ impl Viewer {
         // The yes to what a hook printed is the agent asked to fix it.
         if asking.what == ShipAsked::Output {
             if let Some(words) = self.shipping.output_words(&asking.id) {
-                self.shipped_press(view, Pressed::Hand(words));
+                self.shipped_press(view, Pressed::Hand(asking.id, words));
             }
             return;
         }

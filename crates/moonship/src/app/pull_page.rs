@@ -150,8 +150,10 @@ pub enum Outcome {
     Url(String),
     /// The menu of merge methods, under the button.
     Methods(Rect),
-    /// Words for the workspace's agent.
+    /// Words for the workspace's agent, and those of a person on its lines,
+    /// which say nothing of the repository yet.
     Tell(String),
+    Ask(String),
     /// Its menu, and the menu of who may be asked for a review, under a
     /// button.
     More(Rect),

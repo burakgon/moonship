@@ -181,7 +181,7 @@ pub struct Work {
 impl Work {
     pub fn of(ws: &Workspace) -> Self {
         let others = ws.repositories.iter().filter(|one| one.id != ws.id && !one.missing).map(|one| (one.id.clone(), one.at.clone()));
-        Self { id: ws.id.clone(), name: ws.name.clone(), branch: ws.branch.clone(), folder: ws.folder.clone(), others: others.collect() }
+        Self { id: ws.id.clone(), name: ws.name.clone(), branch: ws.on().to_owned(), folder: ws.folder.clone(), others: others.collect() }
     }
 }
 
@@ -480,6 +480,8 @@ pub struct NewWorkspace {
     several: Option<Several>,
     kept_each: Kept,
     rows_scrolled: f64,
+    /// The way in new work to the one repository of a folder without Git.
+    only_at: String,
     /// The setups of its repositories, asked for by their folders.
     asking_each: Option<Asking<Vec<String>, Vec<Said>>>,
     /// The thumbnails of the pictures that go with the words.
@@ -624,6 +626,7 @@ impl NewWorkspace {
             several: None,
             kept_each: Kept::default(),
             rows_scrolled: 0.,
+            only_at: String::new(),
             asking_each: None,
             pictures: RefCell::default(),
             named: None,
@@ -1242,7 +1245,12 @@ impl NewWorkspace {
         }
         let Known::Read(project) = &self.known else { return None };
         let base = if matches!(self.place, Place::Commit(..)) { Place::Here.find(project) } else { self.place.find(project) };
-        Some(vec![(source.id.clone(), said_key(base?), String::new())])
+        let key = said_key(base?);
+        Some(match source.only() {
+            // What lies beside it goes along.
+            Some(only) => vec![as_it_is(&source.id, ""), (only.asks.clone(), key, self.only_at.clone())],
+            None => vec![(source.id.clone(), key, String::new())],
+        })
     }
 
     /// The menu for what is written now: the files whose names have what
@@ -1378,6 +1386,7 @@ impl NewWorkspace {
         let kept = self.several.take().map_or_else(|| std::mem::take(&mut self.kept_each), |several| several.kept());
         let (Some(source), Some(told)) = (&self.source, told) else { return };
         self.changed = told.changed.or(self.changed);
+        self.only_at = told.only_at();
         self.several = Several::of(told, project, source, self.kept_from == Place::Here, &kept);
         // Another repository came to the one there was: what that was to
         // start from holds for it.
@@ -2361,6 +2370,7 @@ mod tests {
             several: None,
             kept_each: Kept::default(),
             rows_scrolled: 0.,
+            only_at: String::new(),
             asking_each: None,
             pictures: RefCell::default(),
             named: None,
