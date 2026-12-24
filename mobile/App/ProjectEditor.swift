@@ -122,8 +122,20 @@ struct ProjectEditor: View {
     private var place: String {
         let folder = (draft.file.path as NSString).deletingLastPathComponent
         let whole = draft.root.isEmpty || draft.file.path.hasPrefix("/")
+        let room = width == .regular || inTab ? 56 : 30
+        if !whole, let one = host.repositories(of: terminal).first(where: { SourceFile.same($0.folder, draft.root) }) {
+            return Self.place(folder, in: one.name, room: room)
+        }
         let place = whole ? host.abbreviate(folder) : folder.isEmpty ? (draft.root as NSString).lastPathComponent : folder
-        return Self.end(of: ReviewSource.visible(place), room: width == .regular || inTab ? 56 : 30)
+        return Self.end(of: ReviewSource.visible(place), room: room)
+    }
+
+    /// A folder of one of several repositories, whose name stays in sight:
+    /// "server/src/auth", and with less room "server/…/auth".
+    static func place(_ folder: String, in repository: String, room: Int) -> String {
+        let name = ReviewSource.visible(repository)
+        guard !folder.isEmpty else { return name }
+        return name + "/" + end(of: ReviewSource.visible(folder), room: max(12, room - name.count - 1))
     }
 
     /// The end of a long path, whole folders of it: the bar would cut what

@@ -118,6 +118,15 @@ import Testing
         #expect(there.terminal.projectDrafts.first?.text.contains("// app") == true)
     }
 
+    /// Over an open file stands which repository it is of, whatever room its
+    /// folder has.
+    @Test func thePlaceOfAFileBeginsWithItsRepository() {
+        #expect(ProjectEditor.place("", in: "server", room: 30) == "server")
+        #expect(ProjectEditor.place("src/auth", in: "server", room: 30) == "server/src/auth")
+        let deep = ProjectEditor.place("src/main/kotlin/auth/tokens", in: "server", room: 30)
+        #expect(deep == "server/…/kotlin/auth/tokens")
+    }
+
     /// One that cannot be listed is left out, and what looks for a file says so.
     @Test func theOthersStayWhereOneCannotBeListed() async throws {
         let there = try await ToldRepositories("beside", row: 1, more: ["docs"])
