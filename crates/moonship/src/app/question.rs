@@ -472,8 +472,8 @@ impl Question {
             out.push_str(&format!("{name} {other} {r}\n"));
         }
         out.push_str(&format!("{name} {accept} {}{}\n", layout.accept, if self.waits { " off" } else { "" }));
-        if let (Some(r), Some((_, ticked))) = (layout.check, &self.check) {
-            out.push_str(&format!("{name} helpers-{} {r}\n", if *ticked { "on" } else { "off" }));
+        if let (Some(r), Some((words, ticked))) = (layout.check, &self.check) {
+            out.push_str(&format!("{name} helpers-{} {r} {words}\n", if *ticked { "on" } else { "off" }));
         }
         out
     }

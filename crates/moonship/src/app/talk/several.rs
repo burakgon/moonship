@@ -118,6 +118,12 @@ pub fn goes(conv: &Conversation, message: &Item) -> Vec<Goes> {
     all.into_iter().map(|(_, goes)| goes).collect()
 }
 
+/// Of those that go back the one a chat in `here` is in, which a turn tells
+/// first: there what the person changed since goes back as well.
+pub fn own<'a>(goes: &'a [Goes], here: &str) -> Option<&'a str> {
+    goes.first().filter(|own| own.stays.is_none() && std::path::Path::new(here).starts_with(&own.folder)).map(|own| own.name.as_str())
+}
+
 /// The turns and notes of a chat in a project with several repositories, as
 /// the tests of the chat's program and of the phones have them too.
 #[cfg(test)]
@@ -195,5 +201,17 @@ mod tests {
         // A turn from before the project had another names none: the next does.
         let early = J::parse(r#"{"id":"i2","kind":"turn","at":2,"end":"done","checkpoint":{"before":"aa","after":"bb"}}"#).unwrap();
         assert_eq!(said(&conv(&[early, turn("unkept")]), "i1"), [went("web"), ("server".into(), Some("Git could not keep the files.".into())), went("docs")]);
+    }
+
+    #[test]
+    fn what_a_person_changed_goes_back_only_in_the_one_the_chat_is_in() {
+        let of = |name: &str, folder: &str, stays: bool| Goes { name: name.into(), folder: format!("/home/dev/{folder}"), stays: stays.then(String::new) };
+        let engine = "/home/dev/web/vendor/engine";
+        // One that lies in another: the other is not the chat's own.
+        assert_eq!(own(&[of("engine", "web/vendor/engine", false), of("web", "web", false)], engine), Some("engine"));
+        assert_eq!(own(&[of("engine", "web/vendor/engine", true), of("web", "web", false)], engine), None);
+        assert_eq!(own(&[of("web", "web", false), of("server", "server", false)], "/home/dev/web/src"), Some("web"));
+        // A chat above its repositories is in none of them.
+        assert_eq!(own(&[of("web", "web", false), of("server", "server", false)], "/home/dev"), None);
     }
 }

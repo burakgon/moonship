@@ -395,7 +395,7 @@ impl super::Talks {
         Some(Edit {
             words,
             files,
-            own: back.iter().find(|(_, folder)| several && std::path::Path::new(&here).starts_with(folder)).map(|(name, _)| (*name).to_owned()),
+            own: several::own(&goes, &here).filter(|_| several).map(str::to_owned),
             within: back.iter().filter(|_| several).map(|(name, _)| (*name).to_owned()).collect(),
             stays: goes.iter().filter(|_| several).filter_map(|goes| Some((goes.name.clone(), goes.stays.clone()?))).collect(),
             there: talk.followed,

@@ -1119,7 +1119,7 @@ fn a_turn_is_seen_in_each_repository_it_changed_and_goes_back_in_both() {
     app.click(&format!("talk-under {message}/edit"));
     see(&mut app, "\ntakeback helpers-off ");
     let question = app.scene().replace('⏎', " ");
-    assert!(question.contains("The files can go back too, in web and server."), "{question}");
+    assert!(question.contains("The files can go back too, in web and server.") && question.contains(" Also take the files back (yours in web included)\n"), "{question}");
     app.click("takeback helpers-off");
     see(&mut app, "\ntakeback helpers-on ");
     app.click("takeback keep");
