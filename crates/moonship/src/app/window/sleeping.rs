@@ -10,7 +10,7 @@ use crate::app::card::{Paint, tint};
 use crate::app::icons::Icon;
 use crate::app::look::{self as the, State as Face};
 use crate::app::question::{Question, Tone, Words};
-use crate::app::sidebar::Slept;
+use crate::app::sidebar::{Goes, Slept};
 use crate::asleep::{self, Lost, Told};
 use crate::rows::Row;
 
@@ -59,6 +59,21 @@ pub(super) struct Sleeping {
     /// press began on.
     over: Option<(f64, f64)>,
     pressed: Option<u32>,
+}
+
+/// What goes to another window as this one closes: what computers have not
+/// answered yet, for it to be said there.
+pub(super) struct Part(Vec<Asked>);
+
+impl Sleeping {
+    pub(super) fn part(&mut self, goes: &Goes) -> Part {
+        Part(if goes.all() { std::mem::take(&mut self.asked) } else { Vec::new() })
+    }
+
+    pub(super) fn join(&mut self, Part(asked): Part) {
+        // Each says anew that it goes on: that stood in the other window.
+        self.asked.extend(asked.into_iter().map(|asked| Asked { said: None, ..asked }));
+    }
 }
 
 /// Whom a toast's Undo wakes, by the command it gives.

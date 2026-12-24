@@ -35,7 +35,7 @@ impl Viewer {
     pub(super) fn commit_writer(&self) -> Option<Button> {
         let (connection, id, _) = self.shipping.to_write()?;
         let writer = self.writer_of(&connection, &id)?;
-        let writing = self.commit_writing.as_ref().is_some_and(|writing| writing.is(&connection, &id));
+        let writing = self.commit_writing.iter().any(|writing| writing.is(&connection, &id));
         Some(Button { by: writer.title, writing })
     }
 
@@ -43,18 +43,18 @@ impl Viewer {
     /// chosen, or stops writing it. Where none can, the message is the
     /// person's to write, and is asked for.
     pub(super) fn write_commit(&mut self, view: View) {
-        if let Some(writing) = self.commit_writing.take() {
-            writing.stop();
-            self.commit_writing = Some(writing);
-            return;
+        let front = self.shipping.to_write();
+        let here = front.as_ref().and_then(|(connection, id, _)| self.commit_writing.iter().find(|writing| writing.is(connection, id)));
+        if let Some(writing) = here.or(self.commit_writing.first()) {
+            return writing.stop();
         }
-        let Some((connection, id, files)) = self.shipping.to_write() else { return };
+        let Some((connection, id, files)) = front else { return };
         let started = match self.writer_of(&connection, &id) {
             Some(writer) => Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files, self.settings.git.told()).ok_or("This computer has no room for another task right now."),
             None => Err("Write a commit message first."),
         };
         match started {
-            Ok(writing) => self.commit_writing = Some(writing),
+            Ok(writing) => self.commit_writing.push(writing),
             Err(reason) => self.shipping.written(&connection, &id, Err(reason.into())),
         }
         view.request_frame();
@@ -62,11 +62,8 @@ impl Viewer {
 
     /// Takes what the agent wrote into the field it was asked for.
     pub(super) fn tend_writer(&mut self, view: View) {
-        if let Some(writing) = &self.commit_writing
-            && let Some(written) = writing.poll()
-        {
-            let (connection, id) = (writing.connection.clone(), writing.id.clone());
-            self.commit_writing = None;
+        while let Some((at, written)) = self.commit_writing.iter().enumerate().find_map(|(at, writing)| Some((at, writing.poll()?))) {
+            let Writing { connection, id, .. } = self.commit_writing.remove(at);
             let written = written.map(|written| match written {
                 Written::Message(message) => message,
                 Written::Pull { title, body } => format!("{title}\n\n{body}"),

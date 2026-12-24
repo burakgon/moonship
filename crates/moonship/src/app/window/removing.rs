@@ -29,6 +29,13 @@ pub(super) struct Removal {
     lost: bool,
 }
 
+impl Removal {
+    /// Whether its project goes to another window.
+    pub(super) fn goes(&self, route: &Connection, goes: &sidebar::Goes) -> bool {
+        self.connection.same(route) && goes.project(&self.root)
+    }
+}
+
 /// What goes with a project.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Plan {

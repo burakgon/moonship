@@ -84,7 +84,9 @@ mod arranging;
 mod again;
 mod ended;
 mod own;
+mod parts;
 
+pub(super) use parts::Part;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
@@ -609,7 +611,7 @@ fn open(
         renaming: None,
         trail: Trail::default(),
         context: None,
-        stand_in: Default::default(),
+        elsewhere: None,
         browser_more: Default::default(),
         mcp_page: Default::default(),
         offers: Default::default(),
@@ -643,7 +645,7 @@ fn open(
         pull_pages: Vec::new(),
         pull_focus: false,
         missed: false,
-        commit_writing: None,
+        commit_writing: Vec::new(),
         writer_tip: false,
         pull_marks: Default::default(),
         foregrounds: Vec::new(),
@@ -679,6 +681,9 @@ fn open(
         welcome: welcome::at_first_start(),
         role,
         regained: false,
+        gave_front: false,
+        typed: Vec::new(),
+        closed: false,
         keymap: keymap.clone(),
         own: Default::default(),
     };
@@ -1176,7 +1181,7 @@ struct Delivered {
     identifiers: Vec<String>,
 }
 
-struct Viewer {
+pub(super) struct Viewer {
     fleet: computers::Fleet,
     connection: Connection,
     /// Since when the computer in front has not answered.
@@ -1370,9 +1375,10 @@ struct Viewer {
     /// A press is held that was meant for a button which had just gone from
     /// under it.
     missed: bool,
-    /// The agent writing a commit message, and whether the pointer's tip
-    /// over its button is shown.
-    commit_writing: Option<super::writer::Writing>,
+    /// The agent writing a commit message, one more where what was in
+    /// another window came with its own; and whether the pointer's tip over
+    /// its button is shown.
+    commit_writing: Vec<super::writer::Writing>,
     writer_tip: bool,
     /// What the computer in front noted of its pull requests.
     pull_marks: super::pull_marks::Poll,
@@ -1381,8 +1387,8 @@ struct Viewer {
     foregrounds: Vec<(usize, pane::Foregrounds)>,
     app: App,
     control: bool,
-    /// Pages kept as words where there is no browser to test with.
-    stand_in: pages::StandIn,
+    /// The other window for a real browser's pages, in a test.
+    elsewhere: Option<pages::Elsewhere>,
     /// The browser's profiles, imports, elements and pages' marks.
     browser_more: browser_more::BrowserMore,
     controls: Controls,
@@ -1444,6 +1450,12 @@ struct Viewer {
     /// Other windows are open than before: what one closed left behind is
     /// this one's now, once one looks at it.
     regained: bool,
+    /// What was in front here went to a window of its own.
+    gave_front: bool,
+    /// What was typed in another window for Terminals that show here next.
+    typed: Vec<(u32, pane::Typed)>,
+    /// This window of its own closed, and is still to be taken down.
+    closed: bool,
     /// The keys its menus show.
     keymap: Rc<super::shortcuts::Keymap>,
     /// What the parts that draw keep of this window by themselves.
@@ -1470,9 +1482,16 @@ struct Stats {
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
         let _here = super::windows::enter(&self.own);
+        if self.closed {
+            return;
+        }
         // A quit asked for outside the window asks about what is not saved
-        // as closing the window does.
+        // as closing the window does. One of its own closes without a
+        // question: another has all of it then.
         let event = if matches!(event, Event::Quit) { Event::Close } else { event };
+        if matches!(event, Event::Close) && !self.main() {
+            return self.close_own(view);
+        }
         if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
             view.request_frame();
         }
@@ -1522,6 +1541,12 @@ impl Handler for Viewer {
         self.temp_sees(view, &event);
         self.shifted = matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseKind::Down | MouseKind::Up) && m.modifiers & modifiers::SHIFT != 0);
         self.handle(view, event);
+        if self.closed {
+            return;
+        }
+        if self.awaits(view) {
+            return self.tell_sight(view);
+        }
         self.tell_page(view);
         self.settle_pages(view);
         self.tend_closing(view);
@@ -2942,6 +2967,9 @@ impl Viewer {
 
     fn woken(&mut self, view: View) {
         self.tend_windows(view);
+        if self.closed {
+            return;
+        }
         if self.main() {
             self.tend_ended(view);
             self.refresh_machines(view);
@@ -2993,6 +3021,7 @@ impl Viewer {
             }
         }
         self.take_told(view);
+        self.ask_for_its_own(view);
         self.follow_again(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
             self.deliver_alert(&self.connection.clone(), alert);
@@ -3149,8 +3178,8 @@ impl Viewer {
     /// the bell's list does. What is in another window is that one's to show,
     /// which comes forward.
     fn notification_clicked(&mut self, view: View, id: Option<u32>) {
-        if let Some((there, word)) = id.and_then(|id| self.asked_elsewhere(id)) {
-            windows::tell(there, word);
+        if let Some((there, word)) = id.and_then(|id| self.asked_elsewhere(view, id)) {
+            let _ = windows::tell(there, word);
             return windows::bring_forward(there, self.control);
         }
         if self.control {
@@ -3694,6 +3723,9 @@ impl Viewer {
     }
 
     fn show_update(&mut self, view: View, update: sidebar::Update) {
+        if self.awaits(view) {
+            return;
+        }
         let Some(bar) = &mut self.bar else { return };
         let wanted: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
         let pressed = match self.pressed {
@@ -3724,6 +3756,9 @@ impl Viewer {
                         pane.follow();
                     }
                     pane.restore_reading(bar.take_reading(id));
+                    if let Some(at) = self.typed.iter().position(|(of, _)| *of == id) {
+                        pane.go_on_with(self.typed.remove(at).1);
+                    }
                     let waker = view.own_waker();
                     std::thread::spawn(move || pane::read(stream, id, &live, &waker));
                     self.panes.push(pane);
@@ -3731,6 +3766,7 @@ impl Viewer {
                 Err(reason) => eprintln!("moonship: cannot show terminal {id}: {reason}"),
             }
         }
+        self.typed.clear();
         self.panes.sort_by_key(|pane| wanted.iter().position(|&id| id == pane.id));
         if let Some(id) = pressed {
             self.pressed = self.panes.iter().position(|pane| pane.id == id).map(Pressed::Pane);
@@ -4036,7 +4072,7 @@ impl Viewer {
         self.tend_project_flags(view);
         // PNGs are read aside, the window woken as each is read.
         if !self.renderer.reads_aside() {
-            let waker = view.waker();
+            let waker = view.own_waker();
             self.renderer.read_aside(move || waker.wake());
         }
         self.renderer.take_read();
@@ -4389,7 +4425,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some() || self.mcp_page.turns() || self.sleeping_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.sleeping_turns()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -4616,7 +4652,7 @@ impl Viewer {
                 self.obey_mcp(view, words);
                 reply(Ok(()));
             }
-            ["page", words @ ..] if self.control => match self.obey_pages(words) {
+            ["page", words @ ..] if self.control => match self.obey_pages(view, words) {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),
             },
@@ -4999,7 +5035,7 @@ impl Viewer {
                     None => reply(Err(format!("no theme {name}: {}", super::theme::available_names().join(", ")))),
                 }
             }
-            ["windows" | "window" | "open-window" | "job", ..] => self.obey_windows(view, line),
+            ["windows" | "window" | "open-window" | "hold-back" | "round-trip" | "job", ..] => self.obey_windows(view, line),
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }

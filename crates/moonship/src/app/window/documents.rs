@@ -3,9 +3,11 @@
 //! must never revive that draft or accept its Save.
 use super::*;
 use crate::app::changes::Origin;
-use crate::app::files::{Files, Outcome, Within};
+use crate::app::files::{Files, Outcome, Recent, Within};
 use crate::app::menus::Reach;
 use crate::app::projects::Projects;
+use crate::app::pull_page::PullPage;
+use crate::app::sidebar::Goes;
 use crate::app::sidebar::documents::{Action, Document};
 
 const MENU: isize = 1 << 20;
@@ -29,6 +31,27 @@ struct Behind {
     /// It is beside the Terminal, and whether keys go to that one.
     beside: bool,
     terminal_focus: bool,
+}
+
+/// The documents that go to another window, as they are: what is typed in
+/// them with its Undo, and the place one was reading. Which of them was in
+/// front, or behind what is.
+#[derive(Default)]
+pub(super) struct Part {
+    files: VecDeque<Box<Files>>,
+    reviews: VecDeque<Changes>,
+    /// The pages of pull requests, whose tabs are one list for all windows.
+    pages: Vec<PullPage>,
+    /// What was opened lately in its project is so in both.
+    recent: Recent,
+    behind: Option<Behind>,
+}
+
+/// Takes those out of a list that go, the others staying in their order.
+pub(super) fn taken<T>(from: &mut VecDeque<T>, goes: impl Fn(&T) -> bool) -> VecDeque<T> {
+    let (part, left) = std::mem::take(from).into_iter().partition(goes);
+    *from = left;
+    part
 }
 
 impl Editors {
@@ -312,6 +335,66 @@ impl Viewer {
         }
     }
 
+    /// Takes out the documents of what goes to another window.
+    pub(super) fn documents_part(&mut self, route: &Connection, goes: &Goes) -> Part {
+        let file = |file: &Files| file.connection.same(route) && goes.stands(&file.stand());
+        let review = |review: &Changes| review.connection.same(route) && goes.workspace(&review.home.workspace);
+        let page = |page: &PullPage| page.connection.same(route) && goes.workspace(&page.id);
+        let beside = self.bar.as_ref().and_then(Bar::file_dock).is_some();
+        let tab = self.pull_in_front();
+        let mut part = Part::default();
+        if let Some(mut review) = self.changes.take_if(|changes| review(changes)) {
+            review.in_window();
+            part.behind = Some(Behind { key: review.tab, ..Behind::default() });
+            part.reviews.push_back(review);
+        }
+        // A picker opened from a Terminal has no document to keep.
+        if let Some(mut file) = self.files.take_if(|f| file(f)).filter(|f| f.path().is_some() || f.unsaved()) {
+            part.behind = part.behind.or(Some(Behind { key: file.tab, beside, terminal_focus: file.terminal_focus }));
+            file.shelve();
+            part.files.push_back(file);
+        }
+        if let Some(open) = self.pull_page.take_if(|open| page(open)) {
+            let split = tab.map(|key| Behind { key, beside: true, terminal_focus: !self.pull_focus });
+            part.behind = part.behind.or(split);
+            part.pages.push(open);
+        }
+        part.files.append(&mut taken(&mut self.editors.parked, |f| file(f)));
+        part.reviews.append(&mut taken(&mut self.editors.reviews, review));
+        part.pages.extend(self.pull_pages.extract_if(.., |open| page(open)));
+        part.recent = self.recent_files.clone();
+        let its = |behind: &mut Behind| {
+            let mut keys = part.files.iter().map(|f| f.tab).chain(part.reviews.iter().map(|review| review.tab));
+            keys.any(|key| key == behind.key)
+        };
+        // Under a page of new work that does not go it was in front.
+        let (behind, under) = (self.editors.behind.take_if(its), self.editors.under.take_if(its));
+        part.behind = part.behind.or(behind).or(under);
+        (self.editors.pressed, self.editors.resize) = (None, None);
+        part
+    }
+
+    /// Puts them in behind their tabs. The one that was in front comes there
+    /// again where what it is of is what one looks at `here`.
+    pub(super) fn join_documents(&mut self, view: View, part: Part, here: bool) {
+        let Part { files, reviews, pages, recent, behind } = part;
+        self.editors.parked.extend(files.into_iter().map(|mut file| {
+            file.in_window(view);
+            file
+        }));
+        self.editors.reviews.extend(reviews.into_iter().map(|mut review| {
+            if !here || behind.is_none_or(|behind| behind.key != review.tab) {
+                review.shelve();
+            }
+            review
+        }));
+        self.pull_pages.splice(0..0, pages);
+        self.recent_files.join(recent);
+        if here {
+            self.editors.set_behind(behind);
+        }
+    }
+
     pub(super) fn park_editor(&mut self) {
         self.park_review();
         // A pull request in front goes behind its tab.
@@ -401,6 +484,8 @@ impl Viewer {
             && let Some(file) = self.files.as_mut().filter(|f| f.tab == behind.key)
         {
             file.terminal_focus = behind.terminal_focus;
+        } else if behind.beside && self.pull_in_front() == Some(behind.key) {
+            self.pull_focus = !behind.terminal_focus;
         }
     }
 

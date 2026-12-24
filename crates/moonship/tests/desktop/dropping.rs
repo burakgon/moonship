@@ -17,20 +17,20 @@ while (1) {
 
 /// What the window sends: each part of a file, that it asks for a Terminal's
 /// screen, and for the computer's projects.
-const PART: &str = r"^.{4}\x38.{8}upload-part";
+pub(super) const PART: &str = r"^.{4}\x38.{8}upload-part";
 const ATTACH: &str = r"^.{4}\x09";
 const PROJECTS: &str = r"^.{4}\x38.*list$";
 
 /// Two computers, and the file that holds back `what` goes over while it is
 /// there.
-fn holding(what: &str, [ask, tell]: [String; 2]) -> (Pair, std::path::PathBuf) {
+pub(super) fn holding(what: &str, [ask, tell]: [String; 2]) -> (Pair, std::path::PathBuf) {
     let hold = std::env::temp_dir().join(format!("ms-hold-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::write(&hold, "").unwrap();
     (Pair::through(&format!("/usr/bin/perl -e '{}' '{}' '{what}' | {ask}", HOLD.replace('\'', r"'\''"), hold.display()), &tell), hold)
 }
 
 /// The Pane of Terminal 1 as the scene has it.
-fn pane(app: &mut App) -> [i32; 4] {
+pub(super) fn pane(app: &mut App) -> [i32; 4] {
     let scene = app.scene();
     let line = scene.lines().find_map(|l| l.strip_prefix("pane 1 ")).unwrap_or_else(|| panic!("{scene}"));
     let n: Vec<i32> = line.split(' ').take(4).map(|v| v.parse().unwrap()).collect();
@@ -38,7 +38,7 @@ fn pane(app: &mut App) -> [i32; 4] {
 }
 
 /// The files another computer took.
-fn taken(there: &Client) -> Vec<std::path::PathBuf> {
+pub(super) fn taken(there: &Client) -> Vec<std::path::PathBuf> {
     let Ok(folders) = std::fs::read_dir(there.0.join("state/files")) else { return vec![] };
     let mut files: Vec<_> = folders.flatten().flat_map(|f| std::fs::read_dir(f.path()).into_iter().flatten().flatten().map(|f| f.path())).collect();
     files.sort();

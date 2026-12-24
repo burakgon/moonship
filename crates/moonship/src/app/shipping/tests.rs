@@ -1097,3 +1097,34 @@ fn the_words_kept_for_the_next_window_are_the_next_commits() {
     kept::TESTS.with(|t| *t.borrow_mut() = None);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// What is written for the commit of a workspace nobody looked at for long
+/// is on the disk, also as what another window has comes to it: each is
+/// there again at the next look.
+#[test]
+fn what_is_written_for_more_commits_than_are_held_waits_on_the_disk() {
+    use crate::app::kept;
+    let folder = std::env::temp_dir().join(format!("moonship-commit-words-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+    let one = files_of(&[file("a", 'M', true, false)]);
+    let here = |id: &str| Work { id: id.into(), ..work(state(&[("next", "\"commit\""), ("files", "1"), ("changes", &one)]), None) };
+    let written = |n: usize| {
+        let mut work = here(&format!("w{n}"));
+        let form = work.form.as_mut().unwrap();
+        form.text = Editor::commit(format!("Draw {n} less"));
+        form.edited();
+        work
+    };
+    let mut shipping = Shipping { works: (0..KEPT).map(written).collect(), ..Shipping::default() };
+    shipping.join(Part { works: vec![written(KEPT), written(KEPT + 1)], ..Part::default() }, false);
+    assert_eq!(shipping.works.len(), KEPT);
+    let next = |n: usize| here(&format!("w{n}")).with_kept_words().draft.map(|draft| draft.field.value);
+    for n in 0..KEPT + 2 {
+        let id = format!("w{n}");
+        let held = shipping.works.iter().any(|work| work.id == id);
+        assert_eq!(next(n), (!held).then(|| format!("Draw {n} less")), "{id}");
+    }
+    kept::TESTS.with(|t| *t.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&folder);
+}

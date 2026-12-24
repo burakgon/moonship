@@ -10,6 +10,7 @@ use crate::app::agent_picker::Start;
 use crate::app::card::{self, Paint};
 use crate::app::icons::Icon;
 use crate::app::new_tab::{self, Fall, Profile};
+use crate::app::sidebar::Goes;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -58,6 +59,29 @@ struct Said {
 impl Said {
     fn of(&self, connection: &Connection, id: u32) -> bool {
         self.id == id && self.computer == connection.name()
+    }
+}
+
+/// What is said of starts that go to another window with their Terminals:
+/// also of the one on its way, where that goes.
+#[derive(Default)]
+pub(super) struct Part {
+    pending: Option<(String, Instant)>,
+    said: Vec<Said>,
+}
+
+impl Carry {
+    pub(super) fn part(&mut self, route: &Connection, goes: &Goes, opening: bool) -> Part {
+        Part {
+            pending: self.pending.take_if(|_| opening),
+            said: self.said.extract_if(.., |said| said.computer == route.name() && goes.has(said.id)).collect(),
+        }
+    }
+
+    pub(super) fn join(&mut self, part: Part) {
+        let Part { pending, said } = part;
+        self.pending = pending.or(self.pending.take());
+        self.said.extend(said);
     }
 }
 

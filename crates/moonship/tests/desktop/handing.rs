@@ -275,7 +275,18 @@ fn notes_on_another_computers_files_go_to_the_agent_there() {
 
 /// Writes a note on line `line` of the file in front.
 #[track_caller]
-fn file_note(app: &mut App, line: usize, text: &str) {
+pub(super) fn file_note(app: &mut App, line: usize, text: &str) {
+    choose_line(app, line);
+    app.click("file addnote");
+    see(app, "\nfile-note-writing ");
+    app.ask(&format!("commit {text}"));
+    app.click("file savenote");
+    see(app, &format!("\nfile-note {line}-{line} "));
+}
+
+/// Chooses a line of the file in front, for what can be done with it.
+#[track_caller]
+pub(super) fn choose_line(app: &mut App, line: usize) {
     // The lines under a card just made move down with it: the press goes
     // where the line stays, and again until the line is the one chosen.
     let deadline = patience();
@@ -296,16 +307,11 @@ fn file_note(app: &mut App, line: usize, text: &str) {
         assert!(std::time::Instant::now() < deadline, "line {line} is never chosen: {}", app.scene());
     }
     see(app, "\nfile addnote ");
-    app.click("file addnote");
-    see(app, "\nfile-note-writing ");
-    app.ask(&format!("commit {text}"));
-    app.click("file savenote");
-    see(app, &format!("\nfile-note {line}-{line} "));
 }
 
 /// The notes on lines of the file in front, by their lines, their state
 /// (open, sent, resolved, folded) and their words.
-fn file_notes(app: &mut App) -> Vec<String> {
+pub(super) fn file_notes(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     let notes = scene.lines().filter_map(|line| line.strip_prefix("file-note ")).filter(|line| !line.starts_with("writing"));
     notes.map(|line| {

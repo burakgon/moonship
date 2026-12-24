@@ -22,6 +22,19 @@ pub(super) struct Writing {
     rows: Option<(u32, mpsc::Receiver<(Request, Reply)>)>,
 }
 
+impl Writing {
+    /// Takes out what is on its way to a chat that goes to another window.
+    pub(super) fn part(&mut self, goes: &sidebar::Goes) -> Writing {
+        Writing { coming: self.coming.take_if(|(near, _)| goes.has(*near)), rows: self.rows.take_if(|(id, _)| goes.has(*id)) }
+    }
+
+    pub(super) fn join(&mut self, part: Writing) {
+        let Writing { coming, rows } = part;
+        self.coming = coming.or(self.coming.take());
+        self.rows = rows.or(self.rows.take());
+    }
+}
+
 impl Viewer {
     /// A command typed in a chat that the window does. Another part
     /// registers its own in `talk/slash.rs` and does it here, by its name.

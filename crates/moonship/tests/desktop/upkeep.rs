@@ -19,7 +19,7 @@ fn git(host: &Client, args: &[&str]) -> String {
 }
 
 /// A repository that ignores `.env`, with a workspace called Search in it.
-fn searched(host: &Client) -> PathBuf {
+pub(super) fn searched(host: &Client) -> PathBuf {
     github_fixture(host);
     std::fs::write(host.0.join("Orbit/.gitignore"), ".env\n").unwrap();
     git(host, &["add", "."]);
@@ -49,7 +49,7 @@ const RETURN: &str = "key down 24 0 0d 0d 0d";
 const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 
 /// Asks to delete a row, and waits until it is known what goes.
-fn ask(app: &mut App, row: &str, item: &str) {
+pub(super) fn ask(app: &mut App, row: &str, item: &str) {
     app.menu_of(&format!("workspace {row}"));
     app.choose(item);
     see(app, "\ndelete card ");

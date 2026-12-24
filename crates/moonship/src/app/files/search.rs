@@ -22,13 +22,19 @@ pub(crate) fn parse(input: &str) -> (&str, Option<usize>) {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Recent(Vec<(Key, String)>);
 impl Recent {
     pub fn opened(&mut self, key: Key, path: &str) {
         self.0.retain(|(k, p)| *k != key || p != path);
         self.0.insert(0, (key, path.into()));
         self.0.truncate(96);
+    }
+    /// Those another window opened come before the ones opened here.
+    pub fn join(&mut self, others: Recent) {
+        for (key, path) in others.0.into_iter().rev() {
+            self.opened(key, &path);
+        }
     }
     pub fn in_project(&self, c: &Catalog) -> Vec<usize> {
         self.0

@@ -79,6 +79,13 @@ struct Position {
     offset: f64,
 }
 
+/// What goes to another window: the tree as it stands, with what is chosen
+/// in it, looked for or being named, and where one was in other folders.
+pub(super) struct Part {
+    tree: Option<Box<Explorer>>,
+    recent: VecDeque<Position>,
+}
+
 #[derive(Default)]
 pub(super) struct Explorer {
     source: Option<Source>,
@@ -474,6 +481,57 @@ impl Explorer {
     /// Nothing is under the pointer here any more.
     pub(super) fn forget_pointer(&mut self) {
         self.hover = None;
+    }
+
+    /// Takes out what is of the folders that go to another window.
+    pub(super) fn part(&mut self, computer: &Connection, goes: &sidebar::Goes) -> Part {
+        let of = |source: &Source| source.computer.same(computer) && goes.stands(&source.at);
+        let recent = documents::taken(&mut self.recent, |position| of(&position.source));
+        let tree = self.source.as_ref().is_some_and(of).then(|| {
+            self.let_go();
+            let mut tree = Explorer { hidden: self.hidden, ..Explorer::default() };
+            self.exchange(&mut tree);
+            Box::new(tree)
+        });
+        Part { tree, recent }
+    }
+
+    /// Puts it in: the tree stands `here` as it did, or opens as it was left
+    /// once one comes back to its folder.
+    pub(super) fn join(&mut self, part: Part, here: bool) {
+        let Part { tree, mut recent } = part;
+        if let Some(mut tree) = tree {
+            if here {
+                self.leave();
+                self.exchange(&mut tree);
+            } else {
+                tree.leave();
+                recent.extend(tree.recent);
+            }
+        }
+        self.recent.retain(|own| !recent.iter().any(|position| position.source.same_folder(&own.source.computer, &own.source.at.folder)));
+        recent.append(&mut self.recent);
+        self.recent = recent;
+        self.recent.truncate(16);
+    }
+
+    /// Changes the tree with another window's. What is of the window stays:
+    /// where one was in other folders, the pointer, and whether it is in
+    /// front.
+    fn exchange(&mut self, other: &mut Explorer) {
+        std::mem::swap(self, other);
+        std::mem::swap(&mut self.recent, &mut other.recent);
+        std::mem::swap(&mut self.pointed, &mut other.pointed);
+        std::mem::swap(&mut self.looks, &mut other.looks);
+        std::mem::swap(&mut self.front, &mut other.front);
+    }
+
+    /// The tree goes to another window: the pointer lets go of it, and what
+    /// wakes this one for it is asked for anew there.
+    fn let_go(&mut self) {
+        (self.hover, self.pressed, self.menu, self.waking) = (None, None, None, None);
+        self.manage.release();
+        self.filter = self.filter.take().map(filter::Filter::anew);
     }
 
     fn leave(&mut self) {

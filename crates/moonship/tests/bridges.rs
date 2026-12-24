@@ -1367,7 +1367,8 @@ impl Drop for App {
         if std::thread::panicking() {
             use std::io::Write;
             while self.answers.try_recv().is_ok() {}
-            let asked = self.child.stdin.as_mut().is_some_and(|input| writeln!(input, "describe").is_ok());
+            let line = self.line("describe");
+            let asked = self.child.stdin.as_mut().is_some_and(|input| write!(input, "{line}").is_ok());
             let scene = asked.then(|| self.answers.recv_timeout(std::time::Duration::from_secs(3)).ok()).flatten();
             eprintln!("--- the window when the test fell ---\n{}", scene.map_or("(no answer)".into(), |scene| scene.replace("\\n", "\n")));
             let layout = told_within(std::mem::replace(&mut self.host, Command::new("true")), 3);

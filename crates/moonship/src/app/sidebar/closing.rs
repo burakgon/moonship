@@ -19,6 +19,10 @@ impl Closing {
         self.facts.retain(|id, _| self.ids.contains(id));
     }
 
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.ids.iter().copied()
+    }
+
     /// What the Core told without them. What comes in front of one that is
     /// in front here is told by what is in front here: the Core may not have
     /// heard of that yet.
@@ -57,6 +61,15 @@ pub struct Stood {
     zoomed: Option<(u32, Vec<u32>)>,
     /// The pages that stood beside its Terminals.
     beside: Vec<Was>,
+}
+
+impl Stood {
+    /// Some pages have other row keys now: which had which.
+    pub fn turn(&mut self, turned: &[(u32, u32)]) {
+        let now = |key: &mut u32| *key = turned.iter().find(|(was, _)| was == key).map_or(*key, |(_, now)| *now);
+        self.front.iter_mut().for_each(now);
+        self.zoomed.iter_mut().for_each(|(id, members)| members.iter_mut().chain([id]).for_each(now));
+    }
 }
 
 impl Bar {

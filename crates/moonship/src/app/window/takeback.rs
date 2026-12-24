@@ -10,6 +10,7 @@
 use super::confirm::Matter;
 use super::*;
 use crate::app::question::{Question, Tone, Words};
+use crate::app::sidebar::Goes;
 use crate::app::talk::takeback::{Answered, Ask, From};
 use crate::app::talk::{Fill, Quote};
 
@@ -51,6 +52,20 @@ struct Checking {
 /// How long an answer to whether a copy can begin is waited for: one that
 /// comes later opens nothing, as the person went on meanwhile.
 const CHECKED: Duration = Duration::from_secs(20);
+
+impl Taking {
+    /// Takes out what is asked of the chats that go to another window. The
+    /// agent picker does not go: it closed.
+    pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Taking {
+        let checking = self.checking.extract_if(.., |one| one.route.same(route) && goes.has(one.terminal)).collect();
+        Taking { continuing: None, checking }
+    }
+
+    pub(super) fn join(&mut self, part: Taking) {
+        let Taking { continuing: _, checking } = part;
+        self.checking.extend(checking);
+    }
+}
 
 impl Viewer {
     /// What a press under a message of a chat asks.

@@ -5,8 +5,9 @@
 //! as the phones do: for the computer, and for every other screen, the tab
 //! is there until it is ended, and a window that is lost leaves it there.
 use super::*;
+use super::floating::Shown;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::{icons::Icon, sidebar::Stood, talk::{self, Written}};
+use crate::app::{icons::Icon, sidebar::{Goes, Stood}, talk::{self, Written}};
 
 /// How long a closed tab can be brought back.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(8);
@@ -47,6 +48,18 @@ pub(super) struct Closings {
     /// The page asked whether its site asks before it is left.
     asked: Option<PageAsked>,
     /// The pages told to go, and since when.
+    leaving: Vec<(u32, Instant)>,
+}
+
+/// What of them goes to another window with its workspace: what can be
+/// brought back, with the line that offers it where that is of the last of
+/// them, and what is on its way out.
+#[derive(Default)]
+pub(super) struct Part {
+    held: Vec<Held>,
+    line: Option<Shown>,
+    ending: Vec<Ending>,
+    asked: Option<PageAsked>,
     leaving: Vec<(u32, Instant)>,
 }
 
@@ -120,6 +133,51 @@ pub(super) fn closed(name: &str) -> String {
 const ASIDE: &str = "What you wrote is in the project’s drafts.";
 
 impl Viewer {
+    /// Takes out what goes to another window; `pages` are the browser's
+    /// numbers of those that go.
+    pub(super) fn closings_part(&mut self, view: View, route: &Connection, goes: &Goes, pages: &[u32]) -> Part {
+        let of = |held: &Held| {
+            held.route.same(route)
+                && match &held.what {
+                    What::Terminals { ids, .. } => ids.iter().any(|&id| goes.has(id)),
+                    What::Page { number, .. } => pages.contains(number),
+                }
+        };
+        let last = self.closings.held.last().is_some_and(of);
+        let held = self.closings.held.extract_if(.., |held| of(held)).collect();
+        let line = if last { self.take_undo() } else { None };
+        // What was closed here before it is offered now.
+        if last {
+            self.offer_last(view);
+        }
+        Part {
+            held,
+            line,
+            ending: self.closings.ending.extract_if(.., |ending| of(&ending.held)).collect(),
+            asked: self.closings.asked.take_if(|asked| pages.contains(&asked.number)),
+            leaving: self.closings.leaving.extract_if(.., |(number, _)| pages.contains(number)).collect(),
+        }
+    }
+
+    /// Puts it in; `turned` are the row keys that pages have now for those
+    /// they had.
+    pub(super) fn join_closings(&mut self, view: View, part: Part, turned: &[(u32, u32)]) {
+        let Part { mut held, line, ending, asked, leaving } = part;
+        if !held.is_empty() {
+            held.iter_mut().for_each(|held| held.stood.turn(turned));
+            self.closings.held.append(&mut held);
+            if let Some(line) = line {
+                self.withdraw_undo();
+                self.put_undo(view, line);
+            } else {
+                self.offer_last(view);
+            }
+        }
+        self.closings.ending.extend(ending);
+        self.closings.asked = asked.or(self.closings.asked.take());
+        self.closings.leaving.extend(leaving);
+    }
+
     /// Takes in what is to be shown of a computer's list from now on.
     fn show_list_of(&mut self, view: View, route: &Connection) {
         if self.connection.same(route) {
@@ -202,7 +260,7 @@ impl Viewer {
             Some(asked) => self.leave_site(view, asked.number, false),
             None => {}
         }
-        if let Some(asks) = self.stand_in.asks(number) {
+        if let Some(asks) = super::pages::stand_in(|browser| browser.asks(number)) {
             self.leave_site(view, number, asks);
             return true;
         }

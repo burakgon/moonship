@@ -2,8 +2,7 @@
 //! switches jobs in the meantime, a late reply must not steal focus.
 use super::*;
 mod opening;
-use opening::Opening;
-pub(super) use opening::{SHOW_AFTER, Shortcut};
+pub(super) use opening::{Opening, SHOW_AFTER, Shortcut};
 
 #[derive(Default)]
 pub(super) struct ProjectActions {

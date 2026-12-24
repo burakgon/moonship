@@ -534,6 +534,13 @@ impl Files {
         }
     }
 
+    /// Its window is another now, which hears from here on what it reads.
+    pub fn in_window(&mut self, view: View) {
+        if let Some(big) = self.big_mut() {
+            big.wakes(view.waker());
+        }
+    }
+
     pub fn close_tab(&mut self,view:View) -> Outcome {
         if self.opening_yields() {
             self.give_up();

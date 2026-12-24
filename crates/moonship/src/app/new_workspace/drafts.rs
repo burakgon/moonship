@@ -8,6 +8,7 @@ use crate::models::Choice;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -115,7 +116,23 @@ pub struct Drafts {
     /// was looked for, and the project that has the words of it now.
     looked: bool,
     before: Option<Of>,
-    count: u64,
+}
+
+/// What was written for the projects that go to another window, with the
+/// draft on the page where that is of one.
+#[derive(Default)]
+pub struct Drawer {
+    shelves: Vec<(Of, Shelf)>,
+    page: Option<Page>,
+    unwritten: Vec<Of>,
+    going: Vec<(Of, String)>,
+    before: Option<Of>,
+}
+
+/// The number of a new draft: no other has it in any window.
+fn number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 fn file_of(of: &Of) -> Option<PathBuf> {
@@ -164,9 +181,52 @@ impl Drafts {
     pub fn again(&mut self, computer: &str, root: &str, words: &str) {
         let of = (computer.to_owned(), root.to_owned());
         self.load(&of);
-        self.count += 1;
-        self.page = Some(Page { of: of.clone(), id: self.count, words: words.to_owned(), came: None });
+        self.page = Some(Page { of: of.clone(), id: number(), words: words.to_owned(), came: None });
         self.write(&of);
+    }
+
+    /// Takes out what goes to another window.
+    pub fn part(&mut self, goes: impl Fn(&Of) -> bool) -> Drawer {
+        Drawer {
+            shelves: self.shelves.extract_if(|of, _| goes(of)).collect(),
+            page: self.page.take_if(|page| goes(&page.of)),
+            unwritten: self.unwritten.extract_if(.., |of| goes(of)).collect(),
+            going: self.going.extract_if(.., |(of, _)| goes(of)).collect(),
+            before: self.before.take_if(|of| goes(of)),
+        }
+    }
+
+    /// Puts it in. The draft on the page is on the one here, or, `left` as
+    /// it was, waits for the next page of its project.
+    pub fn join(&mut self, drawer: Drawer, left: Option<Draft>) {
+        let Drawer { shelves, page, unwritten, going, before } = drawer;
+        let mut twice = Vec::new();
+        for (of, mut shelf) in shelves {
+            // Read here too meanwhile: what only this window has is under
+            // what comes, and the file is as either left it.
+            if let Some(own) = self.shelves.remove(&of) {
+                let there = |words: &str| shelf.drafts.iter().any(|(_, draft)| draft.words == words) || page.as_ref().is_some_and(|page| page.of == of && page.words == words);
+                let others: Vec<_> = own.drafts.into_iter().filter(|(_, draft)| !there(&draft.words)).collect();
+                shelf.drafts.splice(0..0, others);
+                match words_of(file_of(&of).as_deref()) {
+                    Ok(words) => (shelf.file, shelf.unread) = (words, None),
+                    Err(why) => shelf.unread = Some(why),
+                }
+                twice.push(of.clone());
+            }
+            self.shelves.insert(of, shelf);
+        }
+        self.unwritten.extend(unwritten);
+        self.going.extend(going);
+        self.before = before.or(self.before.take());
+        match (page, left) {
+            (Some(page), Some(left)) => {
+                self.lay(&page.of, page.id, left);
+                twice.push(page.of);
+            }
+            (page, _) => self.page = page.or(self.page.take()),
+        }
+        twice.iter().for_each(|of| self.write(of));
     }
 
     /// The page says `now`, and its heading may name another project: what
@@ -311,10 +371,7 @@ impl Drafts {
                 Err(why) => shelf.unread = shelf.unread.or(Some(why)),
             }
         }
-        for words in read {
-            self.count += 1;
-            shelf.drafts.push((self.count, Draft { words, ..Draft::default() }));
-        }
+        shelf.drafts.extend(read.into_iter().map(|words| (number(), Draft { words, ..Draft::default() })));
         // Written here while the file could not be read.
         shelf.drafts.extend(self.shelves.remove(of).into_iter().flat_map(|shelf| shelf.drafts));
         self.shelves.insert(of.clone(), shelf);
@@ -322,10 +379,7 @@ impl Drafts {
 
     /// What was written last for a project, or a new draft.
     fn last_of(&mut self, of: &Of) -> (u64, Draft) {
-        self.shelves.get_mut(of).and_then(|shelf| shelf.drafts.pop()).unwrap_or_else(|| {
-            self.count += 1;
-            (self.count, Draft::default())
-        })
+        self.shelves.get_mut(of).and_then(|shelf| shelf.drafts.pop()).unwrap_or_else(|| (number(), Draft::default()))
     }
 
     /// Puts a draft over the others of its project. One without words is
@@ -408,6 +462,35 @@ mod tests {
 
     fn earlier(drafts: &Drafts) -> bool {
         drafts.says() == Some((EARLIER.to_owned(), false))
+    }
+
+    /// What is written for a project goes to the window that has it, with
+    /// the draft on the page, and comes back as that closes. What was
+    /// written for it here meanwhile is under it: nothing is lost, and
+    /// nothing is there twice.
+    #[test]
+    fn what_is_written_for_a_project_goes_to_another_window_whole_and_back() {
+        let _home = Home::new("windows");
+        let of = ("local".to_owned(), "/work/orbit".to_owned());
+        let kept = || words_of(file_of(&of).as_deref()).unwrap().split(PART).map(str::to_owned).collect::<Vec<_>>();
+        let (mut main, mut own) = (Drafts::default(), Drafts::default());
+        main.open("local", "/work/orbit");
+        main.close(words("Write the guide"));
+        main.again("local", "/work/orbit", "Fix the scroll");
+        let page = main.on_page();
+        own.join(main.part(|it| *it == of), None);
+        assert_eq!((main.on_page(), own.on_page(), earlier(&own)), (None, page.clone(), true));
+        own.keep("Fix the scroll and the bar");
+        assert_eq!(kept(), ["Fix the scroll and the bar", "Write the guide"]);
+
+        // The page of the same project was opened here again.
+        assert_eq!(main.open("local", "/work/orbit").words, "Fix the scroll and the bar");
+        main.close(words("Of the main window"));
+        let left = words("Fix the scroll and the bar");
+        main.join(own.part(|it| *it == of), Some(left.clone()));
+        assert_eq!(kept(), ["Fix the scroll and the bar", "Write the guide", "Of the main window"]);
+        assert_eq!(main.open("local", "/work/orbit"), left);
+        assert_eq!((main.on_page(), own.on_page()), (page, None));
     }
 
     #[test]

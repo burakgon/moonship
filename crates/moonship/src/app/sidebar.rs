@@ -20,6 +20,8 @@ pub use closing::Stood;
 mod holds;
 pub use holds::Holds;
 mod new_work;
+pub mod parts;
+pub use parts::Goes;
 mod page_marks;
 mod zoomed;
 mod frame;
@@ -1850,14 +1852,8 @@ impl Bar {
         if self.has_here(key) == Some(false) {
             return;
         }
-        if let Some(old) = self.selection()
-            && !self.same_workspace(old, key)
-            && let Some(ws) = self.workspace_id(old).map(str::to_owned)
-        {
-            match self.browsers.page(old) {
-                Some(page) => self.left_on.insert(ws, page),
-                None => self.left_on.remove(&ws),
-            };
+        if let Some(old) = self.selection().filter(|&old| !self.same_workspace(old, key)) {
+            self.leave(old);
         }
         let id = if let Some(page) = self.browsers.page(key) {
             self.browsers.show(page);
@@ -1879,6 +1875,16 @@ impl Bar {
         self.list.reveal = true;
         self.wants_focus(id);
         self.lay_out(self.size, self.scale);
+    }
+
+    /// Another workspace comes in front than the one of `old`: a page that
+    /// was, is what that one comes back to.
+    fn leave(&mut self, old: u32) {
+        let Some(ws) = self.workspace_id(old).map(str::to_owned) else { return };
+        match self.browsers.page(old) {
+            Some(page) => self.left_on.insert(ws, page),
+            None => self.left_on.remove(&ws),
+        };
     }
 
     /// The Core is asked to look at Terminal `id`: it telling so is no news.

@@ -261,7 +261,7 @@ fn a_long_log_that_goes_leaves_the_checks_in_sight() {
 }
 
 /// Which tab of the strip is in front: its line's first words.
-fn front(scene: &str) -> String {
+pub(super) fn front(scene: &str) -> String {
     scene.lines().filter(|line| line.starts_with("tab ") || line.starts_with("pull-tab ")).find(|line| line.contains(" front ")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_default()
 }
 
@@ -369,7 +369,7 @@ fn close_tab_on_a_pull_request_over_new_work_leads_back_to_what_is_written() {
 
 /// Orbit with a file of its own, a Terminal and pull request #128 in front,
 /// a reply begun there; the computer can talk.
-fn a_reply_begun(host: &Client, size: &str) -> App {
+pub(super) fn a_reply_begun(host: &Client, size: &str) -> App {
     install_in(host, "gh", GH);
     at_github(host);
     let folder = host.0.join("Orbit");
@@ -394,7 +394,7 @@ fn a_reply_begun(host: &Client, size: &str) -> App {
 }
 
 /// What the page's reply says, and whether it has the keys.
-fn reply(app: &mut App) -> (String, bool) {
+pub(super) fn reply(app: &mut App) -> (String, bool) {
     let scene = app.scene();
     let line = scene.lines().find(|line| line.starts_with("pr reply-0 ")).unwrap_or_else(|| panic!("{scene}"));
     (line.split_once(" text ").unwrap().1.to_owned(), line.contains(" focus "))

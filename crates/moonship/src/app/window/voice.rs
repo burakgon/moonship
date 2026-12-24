@@ -720,6 +720,9 @@ impl Viewer {
     /// Lands the words that came to their end, opens what a note offers,
     /// and wakes the window when talking next needs it.
     fn voice_after(&mut self, view: View, now: Instant) {
+        if self.voice.take_began() {
+            windows::tell_others(view, || windows::Word::Hush);
+        }
         for landing in self.voice.take_landing() {
             self.voice_land(view, landing, now);
         }
@@ -749,6 +752,15 @@ impl Viewer {
         self.talks.saying(into);
         self.voice.schedule(&view.waker(), now);
         self.voice_sync(view);
+    }
+
+    /// A person talks in another window now: what was said here until then
+    /// lands where it was said.
+    pub(super) fn voice_hushed(&mut self, view: View) {
+        let now = Instant::now();
+        self.voice.hush(now);
+        self.voice_after(view, now);
+        view.request_frame();
     }
 
     /// The words a model tidied, put back as they were heard: where they

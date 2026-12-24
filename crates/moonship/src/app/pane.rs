@@ -588,6 +588,14 @@ pub struct Pane {
     pulled: Option<Pulled>,
 }
 
+/// What was typed for a Terminal before its screen was there, for the Pane
+/// that shows it next.
+pub struct Typed {
+    inputs: Vec<Input>,
+    bytes: usize,
+    since: Instant,
+}
+
 /// Attaches to Terminal `id`: the stream its changes come on, and the
 /// screen they come to.
 pub fn attach(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
@@ -2056,6 +2064,22 @@ impl Pane {
         self.queue(Input::Paste(text));
     }
 
+    /// Takes out what waits here for its screen, as another Pane is to show
+    /// its Terminal. What was typed before the way there was interrupted is
+    /// for nobody.
+    pub fn take_typed(&mut self) -> Option<Typed> {
+        let current = !self.remote || self.waiting_on.is_some_and(|typed| lock(&self.live).takes(typed));
+        let inputs = std::mem::take(&mut self.pending);
+        (current && !inputs.is_empty()).then_some(Typed { inputs, bytes: self.buffered, since: self.since })
+    }
+
+    /// Goes on with it, before anything is typed here.
+    pub fn go_on_with(&mut self, typed: Typed) {
+        let Typed { inputs, bytes, since } = typed;
+        self.waiting_on = lock(&self.live).subscription().filter(|_| self.remote);
+        (self.pending, self.buffered, self.since) = (inputs, bytes, since);
+    }
+
     // An attached screen can be empty while the shell is still starting.
     // Unless the program asked for bracketed paste, even a trailing newline
     // could act as Return. Decide and encode with the same snapshot of modes.
@@ -2329,6 +2353,32 @@ mod tests {
         route.follow(false);
         route.follow(true);
         assert!(!lock(&live).takes(typed));
+    }
+
+    /// What waits for its screen goes to the Pane that shows its Terminal
+    /// next, unless the way there was interrupted since.
+    #[test]
+    fn what_waits_for_a_screen_goes_to_the_pane_that_shows_it_next() {
+        let (mut pane, _) = attaching();
+        pane.send(b"be".to_vec());
+        pane.send(b"gun".to_vec());
+        let typed = pane.take_typed().unwrap();
+        assert!(pane.take_typed().is_none());
+        let (mut next, sent) = attaching();
+        next.go_on_with(typed);
+        lock(&next.live).owed = 0;
+        next.flush_input();
+        for bytes in [&b"be"[..], b"gun"] {
+            assert_eq!(sent.try_recv().unwrap().0, Request::Write { id: 42, bytes: bytes.to_vec() });
+        }
+
+        let (mut pane, _) = attaching();
+        let route = lock(&pane.live).connection.clone();
+        route.follow(true);
+        pane.send(b"old".to_vec());
+        route.follow(false);
+        route.follow(true);
+        assert!(pane.take_typed().is_none());
     }
 
     #[test]

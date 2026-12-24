@@ -134,7 +134,8 @@ pub struct Marking {
     /// Esc was pressed once with marks made: once more leaves them.
     leaving: bool,
     keeping: Option<mpsc::Receiver<Result<PathBuf, String>>>,
-    waker: desktop::window::Waker,
+    /// Its window's, another once the chat went there.
+    pub(super) waker: desktop::window::Waker,
 }
 
 impl Drop for Marking {

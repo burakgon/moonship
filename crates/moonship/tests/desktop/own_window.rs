@@ -19,12 +19,12 @@ fn agent(host: &Client, folder: &str, script: &str) -> String {
 }
 
 /// The project of a folder, as a window of its own is opened for it.
-fn project(host: &Client, folder: &str) -> String {
+pub(super) fn project(host: &Client, folder: &str) -> String {
     format!("project {}", listed(host, folder, "root"))
 }
 
 /// What the computer tells of the workspace in a project's own folder.
-fn listed(host: &Client, folder: &str, what: &str) -> String {
+pub(super) fn listed(host: &Client, folder: &str, what: &str) -> String {
     let list = host.ok(&["projects", "list"]);
     let row = list.split(r#"{"id":"#).find(|row| row.contains(&format!(r#","project":"{folder}","#))).unwrap_or_else(|| panic!("no {folder}: {list}"));
     let told = if what == "id" { row } else { row.split(&format!(r#","{what}":"#)).nth(1).unwrap() };
@@ -33,7 +33,7 @@ fn listed(host: &Client, folder: &str, what: &str) -> String {
 
 /// Does something in one of the windows, by its number, and has the main one
 /// at hand again.
-fn within<T>(app: &mut App, window: u32, act: impl FnOnce(&mut App) -> T) -> T {
+pub(super) fn within<T>(app: &mut App, window: u32, act: impl FnOnce(&mut App) -> T) -> T {
     let before = std::mem::replace(&mut app.window, window);
     let done = act(app);
     app.window = before;
@@ -41,29 +41,36 @@ fn within<T>(app: &mut App, window: u32, act: impl FnOnce(&mut App) -> T) -> T {
 }
 
 /// The windows there are: what each holds and shows, without its title.
-fn windows(app: &mut App) -> Vec<String> {
+pub(super) fn windows(app: &mut App) -> Vec<String> {
     let told = app.ask("windows").replace("\\n", "\n");
     told.trim_start_matches("ok ").lines().filter_map(|line| line.split_once(" title ")).map(|(line, _)| line.to_owned()).collect()
 }
 
-fn numbers(app: &mut App) -> Vec<u32> {
+pub(super) fn numbers(app: &mut App) -> Vec<u32> {
     windows(app).iter().map(|line| line.split(' ').nth(1).unwrap().parse().unwrap()).collect()
 }
 
 /// Opens a window of its own for a project or a workspace: its number, once
-/// it knows its projects.
+/// it has what the main one had of that.
 #[track_caller]
-fn open(app: &mut App, holds: &str) -> u32 {
+pub(super) fn open(app: &mut App, holds: &str) -> u32 {
     let number = app.ask(&format!("open-window {holds}")).trim().trim_start_matches("ok ").parse().unwrap();
     within(app, number, |app| {
         app.ask("resize 1280 800");
         see(app, "\nprojects-ready");
     });
+    until(|| windows(app).iter().any(|line| line.starts_with(&format!("window {number} ")) && !line.contains(" awaits ")));
     number
 }
 
+/// The tabs of pull requests that come back after a restart, a line each.
+pub(super) fn kept_tabs(host: &Client) -> Vec<String> {
+    let files = std::fs::read_dir(host.0.join("state/pull-tabs")).into_iter().flatten().flatten();
+    files.flat_map(|file| std::fs::read_to_string(file.path()).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>()).collect()
+}
+
 /// The main window over one Terminal, which it shows.
-fn main_window(host: &Client, shows: &str) -> App {
+pub(super) fn main_window(host: &Client, shows: &str) -> App {
     host.ok(&["focus", shows]);
     let mut app = App::notified(host, &["app", "--control"]);
     app.ask("resize 1280 800");
@@ -75,13 +82,13 @@ fn main_window(host: &Client, shows: &str) -> App {
 /// Has a window show one of its Terminals, asked of the computer: none
 /// comes forward for it.
 #[track_caller]
-fn show(host: &Client, app: &mut App, window: u32, terminal: &str) {
+pub(super) fn show(host: &Client, app: &mut App, window: u32, terminal: &str) {
     host.ok(&["focus", terminal]);
     until(|| windows(app).iter().any(|line| line.starts_with(&format!("window {window} ")) && line.ends_with(&format!(" shows {terminal}"))));
 }
 
 /// Gives the keys to a window, or to another program, as the system does.
-fn keys_to(app: &mut App, to: Option<u32>) {
+pub(super) fn keys_to(app: &mut App, to: Option<u32>) {
     for number in numbers(app) {
         if Some(number) != to {
             within(app, number, |app| app.ask("focus out"));
@@ -299,6 +306,29 @@ fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer
     until(|| windows(&mut app)[0] == format!("window 1 local everything shows {hidden}"));
 }
 
+/// The window a press on a notification leads to closes before it hears of
+/// that. The main one has what it tells of by then, and shows it: on its
+/// computer, where the main one was at another.
+#[test]
+fn a_press_on_a_notification_whose_window_closes_is_answered_by_the_main_one() {
+    let pair = Pair::new();
+    let host = &pair.here;
+    let [asked, other] = [(); 2].map(|()| agent(host, "Orbit", ASKS));
+    let there = terminal_in(&pair.there, "Atlas", "The same number");
+    assert_eq!(there, asked);
+    let mut app = main_window(host, &terminal_in(host, "Nova", "Notes"));
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(host, "Orbit"));
+    show(host, &mut app, own, &other);
+    until(|| app.row("studio.Atlas").is_some());
+    app.back_to("studio.Atlas");
+    see(&mut app, "active-computer studio ");
+    host.ok(&["write", &asked, "\r"]);
+    until(|| rung(&mut app).1.contains(&format!("{asked}*")));
+    app.at_once(&[format!("window {own} quit"), format!("notify-click {asked}")]);
+    until(|| windows(&mut app) == [format!("window 1 local everything shows {asked}")]);
+}
+
 /// The Dock counts each agent that waits unseen once, whichever window has
 /// it: the main window counts, also out of sight.
 #[test]
@@ -377,8 +407,9 @@ fn a_press_on_the_notification_of_a_pull_request_opens_it_in_the_window_that_has
     app.ask(&format!("notify-click {token}"));
     within(&mut app, own, same_place::in_its_tab);
     assert!(!app.scene().contains("\npr page ") && !app.scene().contains("\npull-tab "), "{}", app.scene());
-    // The tabs that come back after a restart are the main window's.
-    assert!(!host.0.join("state/pull-tabs").exists());
+    // Its tab comes back after a restart as those of the main window do.
+    let kept = kept_tabs(&host);
+    assert!(kept.len() == 1 && kept[0].contains(&listed(&host, "Orbit", "id")), "{kept:?}");
 }
 
 /// Each window follows its Core in what it holds, and what is chosen in one

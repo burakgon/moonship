@@ -7,6 +7,7 @@ use crate::app::{
     icons::Icon,
     projects,
     said::Place,
+    sidebar::Goes,
 };
 use super::handing::{self, Words};
 use crate::asleep;
@@ -162,6 +163,32 @@ impl Opening {
             instead_of: None,
             closed: false,
             place: None,
+        }
+    }
+
+    /// Whether it is of what goes to another window: by its Terminal, where
+    /// the list has that, else by the workspace it opens in or is made with,
+    /// else by what was in front as it began.
+    fn goes(&mut self, goes: &Goes, started: impl Fn(u64) -> bool, listed: &[u32]) -> bool {
+        let known = match &mut self.launch {
+            Launch::Restoring(_) => None,
+            Launch::Opened(id) => Some(*id),
+            Launch::Sent { result, .. } => result.try_recv().ok().and_then(|told| {
+                // Told, and taken in by whichever window has it then.
+                let id = told.as_ref().ok().copied();
+                let (tell, again) = mpsc::channel();
+                let _ = tell.send(told);
+                *result = again;
+                id
+            }),
+        };
+        if let Some(id) = known.filter(|id| listed.contains(id)) {
+            return goes.has(id);
+        }
+        match (&self.into, self.start) {
+            (Some((workspace, _)), _) => goes.workspace(workspace),
+            (None, Some(start)) => started(start),
+            (None, None) => self.from.is_some_and(|from| goes.has(from)),
         }
     }
 
@@ -356,6 +383,50 @@ impl Opening {
 }
 
 impl Viewer {
+    /// Takes out the launch on its way, where it goes to another window, with
+    /// what was typed for it; and what waits there for agents that slept.
+    pub(in super::super) fn opening_part(&mut self, route: &Connection, goes: &Goes, started: impl Fn(u64) -> bool) -> (Option<Opening>, Vec<Opening>) {
+        let listed = self.bar_at(route).map(Bar::ids).unwrap_or_default();
+        let actions = &mut self.project_actions;
+        let opening = actions.opening.take_if(|job| job.route.same(route) && job.goes(goes, started, &listed));
+        let waiting = actions.waiting.extract_if(.., |job| job.route.same(route) && job.wakes.is_some_and(|id| goes.has(id)));
+        (opening, waiting.collect())
+    }
+
+    /// Goes on with what waits for agents that slept, whatever is in front.
+    pub(in super::super) fn join_waiting(&mut self, view: View, waiting: Vec<Opening>) {
+        if !waiting.is_empty() {
+            self.project_actions.waiting.extend(waiting);
+            view.waker().wake();
+        }
+    }
+
+    /// Lets go of one from another window, which is not in front here: its
+    /// Terminal opens all the same, and nothing typed for it goes elsewhere.
+    /// What was sent to an agent that slept waits on.
+    pub(in super::super) fn leave_opening(&mut self, view: View, job: Opening) {
+        if !self.aside(view, job).held.is_empty() {
+            self.tell_failure(view, "Window left · input discarded");
+        }
+    }
+
+    /// Goes on with one from another window, where what it was opened from is
+    /// in front here now. `turned` are the row keys pages have now for those
+    /// they had.
+    pub(in super::super) fn join_opening(&mut self, view: View, mut job: Opening, turned: &[(u32, u32)]) {
+        job.from = job.from.map(|key| turned.iter().find(|(was, _)| *was == key).map_or(key, |(_, now)| *now));
+        if let (Some((workspace, waiting)), Some(bar)) = (&mut job.into, &mut self.bar) {
+            *waiting = bar.projects.asking(workspace.clone(), bar.ids());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            job.previous_paste = view.pending_paste();
+        }
+        self.put_aside(view);
+        self.project_actions.opening = Some(job);
+        view.request_frame();
+    }
+
     pub(in super::super) fn opening(&self) -> bool {
         // On a fresh profile the project list can arrive after the user
         // entered Settings or opened a picker. Let the first shell finish

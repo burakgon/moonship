@@ -13,7 +13,14 @@ use crate::{
     wire::{self, Reply, Request},
 };
 use desktop::window::View;
-use std::{collections::HashSet, sync::mpsc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
 /// What the computer answered: the first Terminal, and what it wants the
 /// user to know.
@@ -64,6 +71,12 @@ pub struct Landed {
     pub terminal: u32,
     pub folder: String,
     pub agent: String,
+}
+
+/// The number of the next one: no other has it in any window.
+pub fn number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// What became of one since the last look.

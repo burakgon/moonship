@@ -18,6 +18,13 @@ pub(super) struct Stopping {
     until: Instant,
 }
 
+impl Stopping {
+    /// Whether its Terminal goes to another window.
+    pub(super) fn goes(&self, route: &Connection, goes: &crate::app::sidebar::Goes) -> bool {
+        self.route.same(route) && goes.has(self.id)
+    }
+}
+
 impl Viewer {
     /// The other form of the conversation in front, if it has two.
     pub(super) fn other_form(&mut self, view: View) {

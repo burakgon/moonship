@@ -897,6 +897,25 @@ pub struct Voice {
     /// This computer's models, as read last, and when.
     pub models: Models,
     pub models_read: Option<Instant>,
+    /// It began to listen since the other windows were told so.
+    began: bool,
+}
+
+/// Talking that goes to another window with the field it is into: listening
+/// goes on there, and the words land there.
+pub struct Part {
+    phase: Phase,
+    landing: Vec<Landing>,
+    note: Option<Note>,
+    shown: Option<Target>,
+    kept: Option<Kept>,
+    tidied: Option<(Target, String, String)>,
+}
+
+impl Default for Part {
+    fn default() -> Self {
+        Part { phase: Phase::Idle, landing: Vec::new(), note: None, shown: None, kept: None, tidied: None }
+    }
 }
 
 impl Default for Voice {
@@ -941,6 +960,7 @@ impl Default for Voice {
             keyed_for: None,
             saved: Vec::new(),
             listing: false,
+            began: false,
         }
     }
 }
@@ -952,6 +972,38 @@ impl fmt::Debug for Voice {
 }
 
 impl Voice {
+    /// Takes out what is into a field that goes to another window.
+    pub fn part(&mut self, goes: impl Fn(&Target) -> bool) -> Part {
+        let into = self.target().is_some_and(&goes);
+        Part {
+            phase: if into { std::mem::replace(&mut self.phase, Phase::Idle) } else { Phase::Idle },
+            landing: self.landing.extract_if(.., |landing| goes(&landing.target)).collect(),
+            note: self.note.take_if(|note| note.target.as_ref().is_some_and(&goes)),
+            shown: self.shown.take_if(|target| goes(target)),
+            kept: self.kept.take_if(|kept| goes(&kept.target)),
+            tidied: self.tidied.take_if(|(target, ..)| goes(target)),
+        }
+    }
+
+    /// Puts it in, and goes on with it. Where one talks here already, what
+    /// was heard there until now lands.
+    pub fn join(&mut self, part: Part, waker: &Waker, now: Instant) {
+        let Part { phase, landing, note, shown, kept, tidied } = part;
+        self.begin(waker);
+        self.landing.extend(landing);
+        if self.busy() {
+            if let Phase::Listening(s) | Phase::Finishing(s, _) = phase {
+                self.land(s, now);
+            }
+        } else {
+            (self.phase, self.shown) = (phase, shown);
+        }
+        self.note = note.or(self.note.take());
+        self.kept = kept.or(self.kept.take());
+        self.tidied = tidied.or(self.tidied.take());
+        waker.wake();
+    }
+
     /// Looks for what hears, once: and reads beside the window which
     /// languages it knows.
     pub fn begin(&mut self, waker: &Waker) {
@@ -1140,6 +1192,11 @@ impl Voice {
         !matches!(self.phase, Phase::Idle)
     }
 
+    /// Whether it began to listen since this was asked last.
+    pub fn take_began(&mut self) -> bool {
+        std::mem::take(&mut self.began)
+    }
+
     pub fn listening(&self) -> bool {
         matches!(self.phase, Phase::Listening(_))
     }
@@ -1260,7 +1317,7 @@ impl Voice {
                 if let Some(ear) = &mut self.ear {
                     ear.ask(waker);
                 }
-                self.phase = Phase::Asking(target);
+                (self.phase, self.began) = (Phase::Asking(target), true);
             }
         }
     }
@@ -1310,6 +1367,7 @@ impl Voice {
         };
         match listened {
             Ok(hearing) => {
+                self.began = true;
                 self.phase = Phase::Listening(Session {
                     target,
                     hearing,
@@ -1371,6 +1429,14 @@ impl Voice {
             }
             Phase::Asking(_) | Phase::Idle => {}
         }
+    }
+
+    /// Another window listens now: what was said here lands.
+    pub fn hush(&mut self, now: Instant) {
+        if matches!(self.phase, Phase::Asking(_)) {
+            self.phase = Phase::Idle;
+        }
+        self.finish(false, now);
     }
 
     /// Stops listening, and throws away what was said.

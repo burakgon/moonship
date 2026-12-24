@@ -289,8 +289,25 @@ impl Viewer {
     }
 
     pub(super) fn withdraw_undo(&mut self) {
-        self.floating.toasts.retain(|shown| !shown.undo);
+        self.take_undo();
+    }
+
+    /// Takes the line that offers back what was closed last: that goes to
+    /// another window.
+    pub(super) fn take_undo(&mut self) -> Option<Shown> {
         self.floating.over_action = None;
+        self.floating.toasts.extract_if(.., |shown| shown.undo).last()
+    }
+
+    /// Shows it here, for the time it has left.
+    pub(super) fn put_undo(&mut self, view: View, mut shown: Shown) {
+        // The pointer held it where it was.
+        if std::mem::take(&mut shown.held) {
+            shown.since = Instant::now();
+        }
+        view.waker().wake_after(shown.left());
+        self.floating.toasts.push(shown);
+        view.request_frame();
     }
 
     /// Says for a moment that something could not be done, and why.

@@ -684,7 +684,7 @@ fn streaming() -> String {
 }
 
 /// The first row that begins in the feed, and where.
-fn first_in_view(app: &mut App) -> (String, i32) {
+pub(super) fn first_in_view(app: &mut App) -> (String, i32) {
     let scene = app.scene();
     let top = rect_of(&scene, "talk-column ")[1];
     scene
@@ -3001,7 +3001,7 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
 
 /// A window on a Claude Code in its Terminal, shown as a chat, that asks one
 /// question with two choices at "ask one".
-fn one_question(host: &Client) -> (App, String) {
+pub(super) fn one_question(host: &Client) -> (App, String) {
     let (id, say) = typed_claude(host);
     let question = r#"[{"question":"Tea or coffee?","header":"Drink","multiSelect":false,"options":[{"label":"Tea","description":"Hot."},{"label":"Coffee","description":"Hot, too."}]}]"#;
     std::fs::create_dir_all(host.0.join("records")).unwrap();
@@ -5187,7 +5187,7 @@ fn what_was_written_after_a_command_that_is_refused_is_in_the_field_again() {
 
 /// A chat in a window with a stand-in for the microphone, which hears
 /// `said` from the first moment on; talking sends what it heard by itself.
-fn a_chat_that_hears(host: &Client, script: &str, said: &str) -> (App, String) {
+pub(super) fn a_chat_that_hears(host: &Client, script: &str, said: &str) -> (App, String) {
     std::fs::write(host.0.join("voice.txt"), format!("microphone allowed\nrecognition allowed\nkeyboard en\npreferred en-US\nregion US\nlanguage en-US English (United States)\n0 level 0.2 0.3\n0 partial {said}\n")).unwrap();
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/settings"), "voice-hears = apple\nvoice-sends = on\n").unwrap();

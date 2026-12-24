@@ -4,6 +4,7 @@ use super::*;
 use crate::app::{
     projects,
     question::{Question, Tone, Words},
+    sidebar::Goes,
     talk::{self, Written},
     text_field::visible,
 };
@@ -26,6 +27,13 @@ pub(super) struct Deletion {
     terminals: Vec<u32>,
     /// The user was told that what is written in its chats is lost.
     lost: bool,
+}
+
+impl Deletion {
+    /// Whether its workspace goes to another window.
+    pub(super) fn goes(&self, route: &Connection, goes: &Goes) -> bool {
+        self.connection.same(route) && goes.workspace(&self.id)
+    }
 }
 
 /// What a question asks its computer before it can be answered.
@@ -325,6 +333,23 @@ impl Viewer {
         question.lines = lost.into_iter().chain([(Tone::Plain, why)]).collect();
         question.settle();
         self.ask(view, matter, question);
+    }
+
+    /// Takes out what of all that is on its way out is in another window from
+    /// now on: the answer comes there, and what was written in its chats.
+    pub(super) fn leaving_part(&mut self, route: &Connection, goes: &Goes) -> Vec<Leaving> {
+        let of = |leaving: &Leaving| {
+            leaving.connection.same(route)
+                && match &leaving.project {
+                    Some(root) => goes.project(root),
+                    None => leaving.rows.iter().any(|(id, _)| goes.workspace(id)),
+                }
+        };
+        let part: Vec<Leaving> = self.upkeep.leaving.extract_if(.., |leaving| of(leaving)).collect();
+        if let Some(bar) = self.bar_of(route) {
+            bar.leaving.retain(|id| !part.iter().any(|leaving| leaving.rows.iter().any(|(row, _)| row == id)));
+        }
+        part
     }
 
     /// Its rows are on their way out, until its computer says how it went.

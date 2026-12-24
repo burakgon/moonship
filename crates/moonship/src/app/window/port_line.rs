@@ -9,6 +9,7 @@ use crate::app::card::{Paint, tint};
 use crate::app::look;
 use crate::app::page::{self, Lit, Notice, NoticeLaid, Tone};
 use crate::app::projects;
+use crate::app::sidebar::Goes;
 use std::collections::HashSet;
 
 /// The room of the cross at the line's end, in points.
@@ -94,6 +95,26 @@ enum Spot {
     Words,
     Helps,
     Away,
+}
+
+impl PortLine {
+    /// Takes out what goes to another window: lines put away, and other
+    /// ports asked for.
+    pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> PortLine {
+        let here = |computer: &str| computer == route.name();
+        PortLine {
+            away: self.away.extract_if(|(computer, id)| here(computer) && goes.has(*id)).collect(),
+            asked: self.asked.take_if(|asked| here(&asked.computer) && goes.workspace(&asked.workspace)),
+            over: None,
+            pressed: None,
+        }
+    }
+
+    pub(super) fn join(&mut self, part: PortLine) {
+        let PortLine { away, asked, over: _, pressed: _ } = part;
+        self.away.extend(away);
+        self.asked = asked.or(self.asked.take());
+    }
 }
 
 /// Where the line's parts are, and what it says.

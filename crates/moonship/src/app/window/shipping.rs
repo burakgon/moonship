@@ -7,9 +7,49 @@ use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::computers::Choice;
 use crate::app::files::conflicts::FIRST;
 use crate::app::question::{Question, Tone, Words as Asked};
+use crate::app::sidebar::Goes;
 use crate::app::shipping::{Asked as ShipAsked, Asking, Front, Opens, Outcome as Pressed, Pick, Seeing, Step};
 
+/// What goes to another window of a workspace's work with Git: the panel's,
+/// the form of a pull request that is open and those on their way, and the
+/// agent that writes a commit's words.
+#[derive(Default)]
+pub(super) struct Part {
+    works: crate::app::shipping::Part,
+    form: Option<PullRequest>,
+    forms: Vec<PullRequest>,
+    writing: Vec<crate::app::writer::Writing>,
+}
+
 impl Viewer {
+    /// Takes it out.
+    pub(super) fn shipping_part(&mut self, route: &Connection, goes: &Goes) -> Part {
+        let of = |card: &PullRequest| card.connection.same(route) && goes.workspace(&card.id);
+        let keys = self.writing_message();
+        Part {
+            works: self.shipping.part(route, goes, keys),
+            form: self.pull_request.take_if(|card| of(card)),
+            forms: self.pull_requests.extract_if(.., |card| of(card)).collect(),
+            writing: self.commit_writing.extract_if(.., |writing| writing.connection.same(route) && goes.workspace(&writing.id)).collect(),
+        }
+    }
+
+    /// Puts it in. A form that was open is again where this window shows
+    /// what it is of, and else waits as one closed does.
+    pub(super) fn join_shipping(&mut self, view: View, part: Part, here: bool) {
+        let Part { works, form, forms, writing } = part;
+        self.shipping.join(works, here);
+        self.pull_requests.extend(forms);
+        self.commit_writing.extend(writing);
+        if let Some(form) = form {
+            let own = self.pull_request.replace(form);
+            if !here || own.is_some() {
+                self.close_request(view);
+                self.pull_request = own;
+            }
+        }
+    }
+
     /// Where the panel shows Changes, if it does.
     pub(super) fn changes_area(&self) -> Option<Rect> {
         self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Changes).and_then(Bar::panel_area)

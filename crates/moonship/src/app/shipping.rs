@@ -12,7 +12,7 @@ mod switch;
 mod words;
 #[cfg(test)]
 mod tests;
-use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::request, sidebar::Rect, text_field::visible, theme::Theme};
+use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::request, sidebar::{Goes, Rect}, text_field::visible, theme::Theme};
 use crate::{projects, review};
 pub use clock::Pulse;
 use clock::{Clock, Look, Sight};
@@ -1296,7 +1296,66 @@ pub struct Shipping {
     asking: bool,
 }
 
+/// The work with Git of what goes to another window: what is written for a
+/// commit or a pull request, what was read, and a step on its way. The one
+/// that was in front is first.
+#[derive(Default)]
+pub struct Part {
+    works: Vec<Work>,
+    front: bool,
+    keys: bool,
+    switcher: Option<Switcher>,
+}
+
 impl Shipping {
+    /// Takes out what goes to another window. The message in front has the
+    /// keys there where it has them here, which the window knows.
+    pub fn part(&mut self, connection: &Connection, goes: &Goes, keys: bool) -> Part {
+        let of = |work: &Work| work.connection.same(connection) && goes.workspace(&work.id);
+        let front = self.work().is_some_and(of);
+        let mut part = Part { front, ..Part::default() };
+        if front {
+            (part.keys, part.switcher) = (keys, self.switcher.take());
+            self.step_back();
+        }
+        part.works = self.works.extract_if(.., |work| of(work)).collect();
+        part
+    }
+
+    /// Puts it in; `here` where what was in front of it is what this window
+    /// shows.
+    pub fn join(&mut self, part: Part, here: bool) {
+        let Part { works, front, keys, switcher } = part;
+        let comes = |own: &Work| works.iter().any(|work| work.id == own.id && work.connection.same(&own.connection));
+        if here && front || self.work().is_some_and(comes) {
+            self.step_back();
+        }
+        self.works.retain(|own| !comes(own));
+        if here && front {
+            (self.front, self.keys, self.switcher) = (true, keys, switcher);
+        }
+        let at = usize::from(self.front && !(here && front));
+        self.works.splice(at..at, works);
+        self.keep_few();
+    }
+
+    /// Nothing is in front any more.
+    fn step_back(&mut self) {
+        self.drawn.take();
+        if let Some(work) = self.work_mut() {
+            work.clock.leave();
+        }
+        (self.front, self.keys, self.pressed, self.took_return, self.hover, self.held) = (false, false, false, false, None, None);
+    }
+
+    /// Only the last ones are held. What is written in another waits on the
+    /// disk for the next look at it.
+    fn keep_few(&mut self) {
+        if self.works.len() > KEPT {
+            self.works.drain(KEPT..).for_each(|work| work.keep_words());
+        }
+    }
+
     fn shown_front(&self) -> bool {
         self.work().is_some_and(|work| self.drawn.borrow().as_ref()
             .is_some_and(|(connection, id)| connection.same(&work.connection) && *id == work.id))
@@ -1368,7 +1427,7 @@ impl Shipping {
                 None => Work::new(&front).with_kept_words(),
             };
             self.works.insert(0, work);
-            self.works.truncate(KEPT);
+            self.keep_few();
             (self.front, self.keys, self.pressed, self.hover, self.held) = (true, false, false, None, None);
             changed = true;
             view.waker().wake_after(PATIENCE + Duration::from_millis(2));

@@ -217,15 +217,20 @@ impl Fleet {
         self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.bar)
     }
 
+    /// Where one has been on another computer, by the way to it.
+    pub(super) fn trail_mut(&mut self, route: &Connection) -> Option<&mut Trail<Spot>> {
+        self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.trail)
+    }
+
     /// The way to ask something of another computer, over this connection.
     pub(super) fn requests(&self, route: &Connection) -> Option<mpsc::Sender<Ask>> {
         self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| p.requests.clone())
     }
 
     /// Tells each other computer's list which windows have what is there.
-    pub(super) fn tell_windows(&mut self) {
+    pub(super) fn tell_windows(&mut self, view: View) {
         for (name, parked) in &mut self.others {
-            parked.bar.tell_windows(windows::held(name));
+            parked.bar.tell_windows(windows::held(view, name));
         }
     }
 

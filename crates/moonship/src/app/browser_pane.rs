@@ -149,6 +149,34 @@ pub struct Browsers {
     pub profiles: Vec<(String, String, Option<[u8; 3]>)>,
 }
 
+/// Pages as they go to another window with their workspace: those in sight,
+/// those closed that can still come back, and where the last ones closed
+/// were.
+#[derive(Default)]
+pub struct Part {
+    pages: Vec<Page>,
+    hidden: Vec<Hidden>,
+    closed: Vec<Was>,
+    closing: Option<u32>,
+}
+
+impl Part {
+    /// The browser's numbers of them all.
+    pub fn numbers(&self) -> Vec<u32> {
+        let hidden = self.hidden.iter().map(|hidden| hidden.page.number);
+        self.pages.iter().map(|page| page.number).chain(hidden).chain(self.closed.iter().map(|was| was.number)).collect()
+    }
+
+    /// The Terminals they stood beside are gone.
+    pub fn stand_alone(&mut self) {
+        for page in &mut self.pages {
+            if matches!(page.dock, Dock::Beside(_)) {
+                page.dock = Dock::Tab(Place::Last);
+            }
+        }
+    }
+}
+
 /// Where a page is shown: all of its part, the line over it if it stands
 /// beside a Terminal, and the divider between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -661,6 +689,60 @@ impl Browsers {
     /// room is taken.
     pub fn beside_in(&self, id: u32, part: &mut Rect, scale: f64, gap: i32, line: i32) -> Option<Slot> {
         self.pages.iter().find(|page| page.dock == Dock::Beside(id)).map(|page| cut(page, part, scale, gap, line))
+    }
+
+    /// Every page with its row key, its workspace and the Terminal it was
+    /// opened from, also those closed that can still come back.
+    pub fn all(&self) -> impl Iterator<Item = (u32, Option<&str>, u32)> {
+        let hidden = self.hidden.iter().map(|hidden| &hidden.page);
+        self.pages.iter().chain(hidden).map(|page| (page.key, page.workspace.as_deref(), page.opener))
+    }
+
+    /// Takes out the pages that go to another window.
+    pub fn part(&mut self, goes: &super::sidebar::Goes) -> Part {
+        let part = Part {
+            pages: self.pages.extract_if(.., |page| goes.has(page.key)).collect(),
+            hidden: self.hidden.extract_if(.., |hidden| goes.has(hidden.page.key)).collect(),
+            closed: self.closed.extract_if(.., |was| was.workspace.as_deref().is_some_and(|workspace| goes.workspace(workspace))).collect(),
+            closing: None,
+        };
+        let gone = |number: u32| part.pages.iter().any(|page| page.number == number);
+        self.active = self.active.filter(|&number| !gone(number));
+        let closing = self.closing.take_if(|number| gone(*number));
+        Part { closing, ..part }
+    }
+
+    /// Puts them in as they are. One whose row key is that of another page
+    /// here gets a new one: which, and what it is now.
+    pub fn join(&mut self, part: Part, used: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
+        let Part { mut pages, mut hidden, mut closed, closing } = part;
+        let mut turned: Vec<(u32, u32)> = Vec::new();
+        for page in pages.iter_mut().chain(hidden.iter_mut().map(|hidden| &mut hidden.page)) {
+            let taken = |key: u32| used(key) || turned.iter().any(|(_, now)| *now == key);
+            if taken(page.key) || self.all().any(|(key, ..)| key == page.key) {
+                let now = self.free_key(taken);
+                turned.push((page.key, now));
+                page.key = now;
+            }
+        }
+        let now = |key: &mut u32| *key = turned.iter().find(|(was, _)| was == key).map_or(*key, |(_, now)| *now);
+        let place = |dock: &mut Dock| {
+            if let Dock::Tab(Place::After(key)) = dock {
+                now(key);
+            }
+        };
+        pages.iter_mut().for_each(|page| place(&mut page.dock));
+        for hidden in &mut hidden {
+            place(&mut hidden.page.dock);
+            place(&mut hidden.was.dock);
+        }
+        closed.iter_mut().for_each(|was| place(&mut was.dock));
+        self.clock = pages.iter().map(|page| page.used).fold(self.clock, u64::max);
+        self.pages.extend(pages);
+        self.hidden.extend(hidden);
+        closed.into_iter().for_each(|was| self.remember(was));
+        self.closing = closing.or(self.closing);
+        turned
     }
 
     // No messages, string formatting or allocations on ordinary keystrokes.

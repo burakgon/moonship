@@ -722,6 +722,11 @@ impl Changes {
         !self.dragging && self.pressed.is_none()
     }
 
+    /// Its window is another now: what a press held was of the one before.
+    pub fn in_window(&mut self) {
+        (self.dragging, self.pressed, self.hovering) = (false, None, None);
+    }
+
     /// Another tab is in front. What was read stays for the next look.
     pub fn shelve(&mut self) {
         self.find.close();

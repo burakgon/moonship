@@ -12,6 +12,7 @@ use crate::app::actions::page::{Outcome, Page};
 use crate::app::actions::{Action, State};
 use crate::app::editors::{self, Found, Remote, Target};
 use crate::app::projects::Workspace;
+use crate::app::sidebar::Goes;
 use std::collections::HashSet;
 
 /// Where the editor used last is kept, by its place in the list Moonship
@@ -61,6 +62,16 @@ enum Done {
     Said(String),
 }
 
+/// What a thread of theirs works on, by its computer: the answer is for the
+/// window that has it.
+enum About {
+    Terminal(String, u32),
+    /// The project at this root.
+    Project(String, String),
+    /// An editor that starts.
+    Editor,
+}
+
 #[derive(Default)]
 pub(super) struct Desk {
     /// This computer's editors, once found, and the look for them.
@@ -68,7 +79,7 @@ pub(super) struct Desk {
     finding: Option<mpsc::Receiver<Found>>,
     /// The editor used last, by its id.
     favourite: Option<&'static str>,
-    jobs: Vec<mpsc::Receiver<Done>>,
+    jobs: Vec<(About, mpsc::Receiver<Done>)>,
     /// The failed action in front, as its bar says it (0.31), and as the
     /// line over what it printed does where a port was in use.
     pub(super) failure: super::failure_bar::Failure,
@@ -89,6 +100,48 @@ pub(super) struct Desk {
     /// closed before it was added, by the project's computer and root: the
     /// same folder can be a project on two.
     unadded: HashMap<(String, String), (String, String)>,
+}
+
+/// What goes to another window with its workspace: what threads work on for
+/// it, the addresses of its servers, and with its project a new action not
+/// added yet.
+#[derive(Default)]
+pub(super) struct Part {
+    jobs: Vec<(About, mpsc::Receiver<Done>)>,
+    port_line: super::port_line::PortLine,
+    wanted: Vec<(String, String, String, Instant)>,
+    watched: HashSet<(String, u32)>,
+    addresses: HashMap<(String, u32), String>,
+    unadded: HashMap<(String, String), (String, String)>,
+}
+
+impl Desk {
+    pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Part {
+        let here = |computer: &str| computer == route.name();
+        let about = |about: &About| match about {
+            About::Terminal(of, id) => here(of) && goes.has(*id),
+            About::Project(of, root) => here(of) && goes.project(root),
+            About::Editor => goes.all(),
+        };
+        Part {
+            jobs: self.jobs.extract_if(.., |(of, _)| about(of)).collect(),
+            port_line: self.port_line.part(route, goes),
+            wanted: self.wanted.extract_if(.., |(of, workspace, ..)| here(of) && goes.workspace(workspace)).collect(),
+            watched: self.watched.extract_if(|(of, id)| here(of) && goes.has(*id)).collect(),
+            addresses: self.addresses.extract_if(|(of, id), _| here(of) && goes.has(*id)).collect(),
+            unadded: self.unadded.extract_if(|(of, root), _| here(of) && goes.project(root)).collect(),
+        }
+    }
+
+    pub(super) fn join(&mut self, part: Part) {
+        let Part { jobs, port_line, wanted, watched, addresses, unadded } = part;
+        self.jobs.extend(jobs);
+        self.port_line.join(port_line);
+        self.wanted.extend(wanted);
+        self.watched.extend(watched);
+        self.addresses.extend(addresses);
+        self.unadded.extend(unadded);
+    }
 }
 
 impl Viewer {
@@ -125,7 +178,7 @@ impl Viewer {
             view.request_frame();
         }
         let mut done = vec![];
-        self.desk.jobs.retain(|rx| match rx.try_recv() {
+        self.desk.jobs.retain(|(_, rx)| match rx.try_recv() {
             Ok(answer) => {
                 done.push(answer);
                 false
@@ -516,6 +569,7 @@ impl Viewer {
             return;
         };
         let route = self.connection.clone();
+        let about = About::Terminal(route.name().to_owned(), terminal);
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let spawned = std::thread::Builder::new().name("action-output".into()).spawn(move || {
@@ -531,7 +585,7 @@ impl Viewer {
             }
         });
         if spawned.is_ok() {
-            self.desk.jobs.push(rx);
+            self.desk.jobs.push((about, rx));
         }
     }
 
@@ -583,6 +637,7 @@ impl Viewer {
     /// started that one just now. Another may have said it long ago.
     fn look_for_address(&mut self, view: View, terminal: u32, action: &Action, opens: bool) {
         let (route, command) = (self.connection.clone(), action.command.clone());
+        let about = About::Terminal(route.name().to_owned(), terminal);
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let spawned = std::thread::Builder::new().name("action-address".into()).spawn(move || {
@@ -613,7 +668,7 @@ impl Viewer {
             }
         });
         if spawned.is_ok() {
-            self.desk.jobs.push(rx);
+            self.desk.jobs.push((about, rx));
         }
     }
 
@@ -816,7 +871,7 @@ impl Viewer {
             }
         });
         if spawned.is_ok() {
-            self.desk.jobs.push(rx);
+            self.desk.jobs.push((About::Editor, rx));
         }
         let name = self.front_editor().map(|editor| editor.name);
         if let Some(bar) = &mut self.bar
@@ -948,6 +1003,7 @@ impl Viewer {
                 let waker = view.waker();
                 let (ends, end) = mpsc::channel();
                 let of = (route.name().to_owned(), root.clone());
+                let about = About::Project(of.0.clone(), of.1.clone());
                 let before = self.desk.asking.insert(of.0.clone(), end);
                 let spawned = std::thread::Builder::new().name("actions-page".into()).spawn(move || {
                     // Dropped with this thread, once it told the list it
@@ -982,7 +1038,7 @@ impl Viewer {
                     }
                 });
                 if spawned.is_ok() {
-                    self.desk.jobs.push(rx);
+                    self.desk.jobs.push((about, rx));
                 } else {
                     page.refused("Could not ask this computer: try again.".into(), None);
                 }

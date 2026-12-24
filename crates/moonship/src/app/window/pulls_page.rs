@@ -18,6 +18,13 @@ pub(super) struct Begun {
     fall: Option<String>,
 }
 
+impl Begun {
+    /// Whether its project goes to another window.
+    pub(super) fn goes(&self, route: &Connection, goes: &sidebar::Goes) -> bool {
+        self.route.same(route) && goes.project(&self.begin.row.root)
+    }
+}
+
 impl Viewer {
     /// The projects on GitHub the list reads: one each, with the workspace
     /// of its own folder whose page of a pull request opens.

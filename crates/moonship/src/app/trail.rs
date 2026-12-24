@@ -48,6 +48,22 @@ impl<T: Eq + Copy> Trail<T> {
         self.at = cursor;
     }
 
+    /// Takes out the visits that go to another window.
+    pub fn part(&mut self, goes: impl Fn(T) -> bool) -> Vec<T> {
+        let part = self.visited.iter().copied().filter(|&id| goes(id)).collect();
+        self.retain(|id| !goes(id));
+        part
+    }
+
+    /// Puts those of another window before all of this one's: a step back
+    /// goes to what was looked at here first.
+    pub fn join(&mut self, mut part: Vec<T>) {
+        part.drain(..part.len().saturating_sub(KEPT.saturating_sub(self.visited.len())));
+        self.at = if self.visited.is_empty() { part.len().saturating_sub(1) } else { self.at + part.len() };
+        self.visited.splice(0..0, part);
+        self.retain(|_| true);
+    }
+
     pub fn recent(&self, mut matches: impl FnMut(T) -> bool) -> Option<T> {
         let seen = self.visited.get(..=self.at)?;
         seen.iter().rev().copied().find(|&t| matches(t))
@@ -85,6 +101,25 @@ mod tests {
         assert_eq!(trail.step(1), Some(2));
         assert_eq!(trail.step(1), Some(3));
         assert_eq!(trail.step(1), None);
+    }
+
+    /// What went to another window is no step here, and comes back before all
+    /// that was looked at since.
+    #[test]
+    fn the_steps_of_what_goes_to_another_window_go_along_and_come_back_before_the_others() {
+        let mut trail = walked(&[1, 8, 2, 9, 8, 3]);
+        assert_eq!(trail.step(-1), Some(8));
+        assert_eq!(trail.part(|id| id > 5), [8, 9, 8]);
+        assert_eq!((trail.recent(|_| true), trail.step(1)), (Some(2), Some(3)));
+        let mut other = Trail::default();
+        other.join(vec![8, 9, 8]);
+        assert_eq!((other.recent(|_| true), other.step(1), other.step(-1)), (Some(8), None, Some(9)));
+        trail.join(other.part(|_| true));
+        assert_eq!((trail.recent(|_| true), other.recent(|_| true)), (Some(3), None));
+        assert_eq!([(); 6].map(|()| trail.step(-1)), [Some(2), Some(1), Some(8), Some(9), Some(8), None]);
+        // No more are kept than before.
+        trail.join((0..3000).collect());
+        assert_eq!((trail.visited.len(), trail.recent(|_| true)), (KEPT, Some(8)));
     }
 
     #[test]

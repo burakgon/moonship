@@ -4,9 +4,10 @@
 use super::*;
 use crate::app::{
     folders::{self, Folders},
-    new_workspace::{self, Change, Drafts, NewWorkspace, Of, Part, Place, Room, Source, Work},
+    new_workspace::{self, Change, Drafts, Drawer, NewWorkspace, Of, Part, Place, Room, Source, Work},
     projects::{self, Workspace},
-    starts::{Landed, Made, News, Start},
+    sidebar::Goes,
+    starts::{self, Landed, Made, News, Start},
     talk::Fill,
 };
 
@@ -40,7 +41,6 @@ pub(super) struct Starting {
     /// The profile whose sign-in a Return on it opened, signed out then.
     signing: Option<String>,
     starts: Vec<Start>,
-    count: u64,
     /// The agents just started, until each says that it is at work: on
     /// which computer, and since when.
     landed: Vec<(Connection, Landed, Instant)>,
@@ -69,7 +69,63 @@ pub(super) struct Starting {
     declined: bool,
 }
 
+/// New work that goes to another window with its project: the page with all
+/// that is on it, what was written before and not started, and those that are
+/// being made.
+#[derive(Default)]
+pub(super) struct Along {
+    card: Option<NewWorkspace>,
+    signing: Option<String>,
+    auto: bool,
+    drafts: Drawer,
+    starts: Vec<Start>,
+    landed: Vec<(Connection, Landed, Instant)>,
+    awaited: Option<(u64, mpsc::Sender<Result<u32, String>>)>,
+}
+
+impl Along {
+    /// Whether this one goes, which is being made.
+    pub(super) fn has(&self, start: u64) -> bool {
+        self.starts.iter().any(|one| one.id == start)
+    }
+
+    /// Whether the page does.
+    pub(super) fn writing(&self) -> bool {
+        self.card.is_some()
+    }
+}
+
 impl Starting {
+    /// Takes out what goes to another window.
+    pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Along {
+        self.keep();
+        let card = self.card.take_if(|card| card.connection.same(route) && card.source.as_ref().map_or(goes.all(), |source| goes.project(&source.root)));
+        let starts: Vec<Start> = self.starts.extract_if(.., |start| start.connection.same(route) && goes.project(&start.order.source.root)).collect();
+        Along {
+            signing: self.signing.take_if(|_| card.is_some()),
+            auto: card.is_some() && std::mem::take(&mut self.auto),
+            drafts: self.drafts.part(|(computer, root)| computer == route.name() && goes.project(root)),
+            landed: self.landed.extract_if(.., |(of, one, _)| of.same(route) && (goes.has(one.terminal) || goes.folder(&one.folder))).collect(),
+            awaited: self.awaited.take_if(|(id, _)| starts.iter().any(|start| start.id == *id)),
+            starts,
+            card,
+        }
+    }
+
+    /// Puts it in. Its page is on this window's where that is `free` for it;
+    /// else what is on it waits in its project.
+    fn join(&mut self, view: View, along: Along, free: bool) {
+        let Along { card, signing, auto, drafts, starts, landed, awaited } = along;
+        self.drafts.join(drafts, card.as_ref().filter(|_| !free).map(NewWorkspace::draft));
+        if let Some(mut card) = card.filter(|_| free) {
+            card.moved(view);
+            (self.card, self.signing, self.auto) = (Some(card), signing, auto);
+        }
+        self.starts.extend(starts);
+        self.landed.extend(landed);
+        self.awaited = awaited.or(self.awaited.take());
+    }
+
     /// Whether the page or the folders of a computer are in front of what
     /// the window shows.
     pub(super) fn in_front(&self) -> bool {
@@ -79,6 +135,12 @@ impl Starting {
     /// Whether new work is written: the page is in the Main area.
     pub(super) fn writing(&self) -> bool {
         self.card.is_some()
+    }
+
+    /// Whether the page is up for want of anything else to show: what comes
+    /// puts it away.
+    pub(super) fn gives_way(&self) -> bool {
+        self.auto && self.writing()
     }
 
     /// Whether the folders of a computer are shown, over everything.
@@ -257,6 +319,34 @@ impl Viewer {
         self.pressed = None;
         self.lay_page(view, there);
         view.request_frame();
+    }
+
+    /// Takes out the new work that goes to another window. Where the page
+    /// does, what was under it is there again.
+    pub(super) fn starting_part(&mut self, view: View, route: &Connection, goes: &Goes) -> Along {
+        if self.starting.card.is_some() {
+            self.close_page_picker(view);
+        }
+        let along = self.starting.part(route, goes);
+        if along.writing() {
+            self.starting.back = None;
+            self.lift_page(view);
+        }
+        along
+    }
+
+    /// Puts it in. The page is over what came with it where that is in front
+    /// `here`.
+    pub(super) fn join_starting(&mut self, view: View, along: Along, here: bool) {
+        let comes = here && along.writing();
+        if comes && self.starting.writing() {
+            self.put_card_away(view);
+        }
+        self.starting.join(view, along, comes);
+        if comes {
+            self.lay_page(view, false);
+        }
+        self.list_starts(view);
     }
 
     /// The page comes over what is in front, which waits under it, and has
@@ -793,11 +883,10 @@ impl Viewer {
         }
         let chat = program.starts_with("chat:");
         order.agent = program;
-        self.starting.count += 1;
-        let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, order);
-        let name = start.name();
+        let start = Start::new(view, starts::number(), card.connection.clone(), &bar.projects, order);
+        let (id, name) = (start.id, start.name());
         self.starting.starts.push(start);
-        self.await_start(view, self.starting.count, name);
+        self.await_start(view, id, name);
         self.opening_chat(chat);
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);

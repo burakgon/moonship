@@ -309,6 +309,12 @@ impl Drop for Big {
 }
 
 impl Big {
+    /// Another window shows it, which looks after it from now on.
+    pub(super) fn wakes(&mut self, waker: Waker) {
+        waker.wake();
+        self.waker = waker;
+    }
+
     /// The file at `path`, its first bytes `first` read already.
     pub(super) fn new(waker: Waker, conn: &Connection, call: &Call, project: Key, path: &str, info: Info, first: &[u8]) -> Big {
         let (tx, rx) = mpsc::channel();
@@ -1233,7 +1239,7 @@ impl Files {
     pub(super) fn big(&self) -> Option<&Big> {
         self.seen.as_deref().filter(|_| self.editor.is_none()).and_then(|s| s.big.as_deref())
     }
-    fn big_mut(&mut self) -> Option<&mut Big> {
+    pub(super) fn big_mut(&mut self) -> Option<&mut Big> {
         if self.editor.is_some() {
             return None;
         }

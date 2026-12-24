@@ -574,6 +574,24 @@ impl Talk {
         }
     }
 
+    /// Its window is another now. Nothing of it begins anew: its line goes
+    /// on, and what goes on for it wakes this one.
+    pub fn moved(&mut self, view: View) {
+        self.waker = view.waker();
+        if let Some(marking) = &mut self.marking {
+            marking.waker = view.waker();
+        }
+        if let Some(line) = &self.line {
+            line.wakes(view.waker());
+        }
+        // What the pointer is over and what a press holds were of the other
+        // window.
+        (self.hover, self.pressed, self.selecting, self.over) = (None, None, None, None);
+        (self.dock_hover, self.dock_pressed, self.card_hover, self.card_pressed) = (None, None, None, None);
+        (self.look_hover, self.look_pressed, self.panel_pointer) = (None, None, None);
+        self.seen = Instant::now();
+    }
+
     /// How much of the work it shows, as the settings say.
     pub fn set_shows(&mut self, steps: crate::settings::Steps) {
         if self.opened.shows != steps {

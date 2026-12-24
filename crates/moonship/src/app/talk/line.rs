@@ -7,12 +7,12 @@
 use crate::app::connection::Connection;
 use crate::chat::js::J;
 use crate::wire::{self, Request};
-use desktop::window::View;
+use desktop::window::{View, Waker};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// What the reader heard.
@@ -41,6 +41,14 @@ struct Shared {
     writer: Mutex<Option<Arc<UnixStream>>>,
     since: Mutex<Since>,
     alive: AtomicBool,
+    /// The window it wakes: another, once the chat went there.
+    waker: Mutex<Waker>,
+}
+
+impl Shared {
+    fn wake(&self) {
+        self.waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+    }
 }
 
 /// A chat's line, for as long as a window shows the chat. What it says
@@ -72,11 +80,12 @@ impl Line {
             writer: Mutex::default(),
             since: Mutex::default(),
             alive: AtomicBool::new(true),
+            waker: Mutex::new(view.waker()),
         });
         let out = outward(&shared);
-        let (inner, route, waker) = (shared.clone(), route.clone(), view.waker());
+        let (inner, route) = (shared.clone(), route.clone());
         let _ = std::thread::Builder::new().name("moonship-chat".into()).spawn(move || {
-            let wake = || waker.wake();
+            let wake = || inner.wake();
             let mut delay = Duration::from_millis(100);
             let mut told = false;
             while inner.alive.load(Ordering::Acquire) {
@@ -100,6 +109,13 @@ impl Line {
             }
         });
         Line { shared, out }
+    }
+
+    /// Another window has the chat from now on. What was heard already waits
+    /// for that one.
+    pub fn wakes(&self, waker: Waker) {
+        *self.shared.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
+        self.shared.wake();
     }
 
     /// What was heard since last asked.
@@ -243,7 +259,7 @@ mod tests {
     use super::*;
 
     fn shared(writer: Option<UnixStream>, alive: bool) -> Arc<Shared> {
-        Arc::new(Shared { heard: Mutex::default(), writer: Mutex::new(writer.map(Arc::new)), since: Mutex::default(), alive: AtomicBool::new(alive) })
+        Arc::new(Shared { heard: Mutex::default(), writer: Mutex::new(writer.map(Arc::new)), since: Mutex::default(), alive: AtomicBool::new(alive), waker: Mutex::default() })
     }
 
     /// A part of a file on its way to a program that reads nothing for now,

@@ -5,6 +5,7 @@
 //! copied in the Finder, are written so too.
 use super::*;
 use crate::app::card;
+use crate::app::sidebar::Goes;
 use std::fmt::Write as _;
 use std::sync::atomic::AtomicU64;
 
@@ -24,6 +25,19 @@ pub(super) struct Sending {
 #[derive(Default)]
 pub(super) struct Dropping {
     sending: Vec<Sending>,
+}
+
+impl Dropping {
+    /// Takes out what is on its way to Terminals that go to another window:
+    /// it is written there.
+    pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Dropping {
+        Dropping { sending: self.sending.extract_if(.., |one| one.connection.same(route) && goes.has(one.terminal)).collect() }
+    }
+
+    pub(super) fn join(&mut self, part: Dropping) {
+        let Dropping { sending } = part;
+        self.sending.extend(sending);
+    }
 }
 
 impl Viewer {

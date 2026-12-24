@@ -58,7 +58,7 @@ use crate::app::{
     card::Paint,
     connection::Connection,
     menus::Command,
-    sidebar::{Bar, ChatLine, Shown},
+    sidebar::{Bar, ChatLine, Goes, Shown},
     theme::Theme,
 };
 use crate::app::line_notes::card::Press;
@@ -216,7 +216,48 @@ fn left_asks(asks_left: &mut Vec<Gone>, gone: Vec<Gone>) {
     }
 }
 
+/// Chats as they go to another window with their Terminals, and what they
+/// left for the next one there.
+#[derive(Default)]
+pub(crate) struct Part {
+    talks: Vec<Talk>,
+    turning: Option<(u32, Instant)>,
+    fills: Vec<(Connection, u32, Fill)>,
+    asks_left: Vec<Gone>,
+}
+
 impl Talks {
+    /// Takes out what goes to another window, as it is: a field and its
+    /// cursor, a card half answered, the place one was reading, what is
+    /// asked and what is on its way.
+    pub fn part(&mut self, route: &Connection, goes: &Goes, here: bool) -> Part {
+        let of = |r: &Connection, id: u32| r.same(route) && goes.has(id);
+        self.held = self.held.filter(|&id| !(here && goes.has(id)));
+        let part = Part {
+            talks: self.talks.get_mut().extract_if(.., |talk| of(&talk.route, talk.terminal)).collect(),
+            turning: self.turning.take_if(|(id, _)| here && goes.has(*id)),
+            fills: self.fills.extract_if(.., |(r, id, _)| of(r, *id)).collect(),
+            asks_left: self.asks_left.extract_if(.., |(r, id, ..)| of(r, *id)).collect(),
+        };
+        self.closed |= !part.talks.is_empty();
+        part
+    }
+
+    /// Puts it in. A chat made here meanwhile gives way: it holds nothing yet.
+    pub fn join(&mut self, view: View, part: Part) {
+        let Part { mut talks, turning, fills, asks_left } = part;
+        for talk in &mut talks {
+            talk.moved(view);
+            talk.set_shows(self.steps);
+        }
+        let here = self.talks.get_mut();
+        here.retain(|own| !talks.iter().any(|talk| talk.terminal == own.terminal && talk.route.same(&own.route)));
+        here.append(&mut talks);
+        self.turning = turning.or(self.turning);
+        self.fills.extend(fills);
+        left_asks(&mut self.asks_left, asks_left);
+    }
+
     /// The Panes shown that are chats, of the computer in front.
     fn shown<'b>(&self, route: &Connection, bar: &'b Bar) -> impl Iterator<Item = &'b Shown> {
         bar.panes().iter().filter(|s| bar.chat_of(s.id).is_some() || self.forms.chat(route, bar, s.id))

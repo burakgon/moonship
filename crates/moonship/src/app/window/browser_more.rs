@@ -69,6 +69,9 @@ pub(super) struct BrowserMore {
     /// or another job took its place.
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     elements: Option<ElementsCard>,
+    /// Those of pages from another window that one does not look at here
+    /// yet: each is open again once its page is in front.
+    waiting: Vec<ElementsCard>,
     delivery: Option<Delivery>,
     /// The cookies of an import left out as they were read, and their
     /// sites.
@@ -76,6 +79,29 @@ pub(super) struct BrowserMore {
     /// The pictures handed to agents more than a day ago were let go of,
     /// once at the start.
     swept: bool,
+}
+
+/// What goes to another window with a page or an agent: the elements picked on
+/// the page with their notes, and those on their way to the agent.
+#[derive(Default)]
+pub(super) struct Picked {
+    elements: Vec<ElementsCard>,
+    delivery: Option<Delivery>,
+}
+
+impl BrowserMore {
+    /// Takes it out; `pages` are the browser's numbers of those that go.
+    pub(super) fn part(&mut self, goes: &sidebar::Goes, pages: &[u32]) -> Picked {
+        let its = |card: &mut ElementsCard| pages.contains(&card.page);
+        let open = self.elements.take_if(its);
+        Picked { elements: open.into_iter().chain(self.waiting.extract_if(.., its)).collect(), delivery: self.delivery.take_if(|delivery| goes.has(delivery.terminal)) }
+    }
+
+    pub(super) fn join(&mut self, part: Picked) {
+        let Picked { elements, delivery } = part;
+        self.waiting.extend(elements);
+        self.delivery = delivery.or(self.delivery.take());
+    }
 }
 
 /// What a menu of the browser's chose.
@@ -429,6 +455,7 @@ impl Viewer {
         if self.has_browser() {
             self.sync_browser_profiles(view);
         }
+        self.open_waiting_elements(view);
         let scale = self.glyphs.scale;
         if let Some(card) = &mut self.browser_more.elements
             && card.tend(&view.waker(), scale)
@@ -999,12 +1026,41 @@ impl Viewer {
             near.filter(|id| agents.contains(id)).or(agents.first().copied()).or(near)
         });
         let to = to.map(|terminal| Destination { terminal, name: self.destination_name(terminal), chat: self.talks.shows(&self.connection, bar, terminal) == Some(true) });
-        let mut card = ElementsCard::new(page, elements, to);
+        let mut card = match self.browser_more.waiting.iter().position(|card| card.page == page) {
+            Some(at) => {
+                let mut card = self.browser_more.waiting.remove(at);
+                card.update(elements);
+                card
+            }
+            None => ElementsCard::new(page, elements, to),
+        };
         card.dropped = bar.browsers.key(page).and_then(|key| bar.browsers.state(key)).map_or(0, |state| state.dropped);
         self.browser_more.elements = Some(card);
         self.pressed = None;
         self.forget_pointer(view);
         view.request_frame();
+    }
+
+    /// Opens the card that came with a page from another window as that page
+    /// is in front here.
+    pub(super) fn open_waiting_elements(&mut self, view: View) {
+        if self.browser_more.waiting.is_empty() {
+            return;
+        }
+        let mut waiting = std::mem::take(&mut self.browser_more.waiting);
+        if let Some((_, bar)) = self.local_bar() {
+            waiting.retain(|card| bar.browsers.key(card.page).is_some());
+        }
+        self.browser_more.waiting = waiting;
+        let covered = self.starting.writing() || self.tool_in_front() || self.page_in_front() || self.files.is_some() || self.changes.is_some();
+        if covered || self.browser_card_open() {
+            return;
+        }
+        let Some(front) = self.bar.as_ref().and_then(Bar::page_in_front) else { return };
+        if let Some(at) = self.browser_more.waiting.iter().position(|card| card.page == front) {
+            self.browser_more.elements = Some(self.browser_more.waiting.remove(at));
+            view.request_frame();
+        }
     }
 
     /// The Terminals of a page's workspace that run an agent.

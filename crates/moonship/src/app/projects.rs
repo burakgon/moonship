@@ -756,6 +756,13 @@ impl Projects {
         });
     }
 
+    /// Those of some Terminals that were used here, the last one last.
+    pub fn in_turn(&self, ids: impl Iterator<Item = u32>) -> Vec<u32> {
+        let mut used: Vec<(u64, u32)> = ids.filter_map(|id| Some((*self.last_used.get(&id)?, id))).collect();
+        used.sort_unstable();
+        used.into_iter().map(|(_, id)| id).collect()
+    }
+
     /// The one used last of some Terminals. Only their numbers are stable
     /// between the immediate folder preview and the full listing: several
     /// folders may become one workspace.

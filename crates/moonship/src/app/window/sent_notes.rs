@@ -20,6 +20,14 @@ pub(super) struct Sent {
 }
 
 impl Sent {
+    /// It is said in another window now, for the time it has left.
+    pub(super) fn moved(self, view: View) -> Sent {
+        if let Some(since) = self.since.get() {
+            view.waker().wake_after(SHOWN.saturating_sub(since.elapsed()) + Duration::from_millis(20));
+        }
+        Sent { waker: view.waker(), ..self }
+    }
+
     fn words(&self) -> String {
         // In the chat's field or at the agent's prompt, for the person to
         // read and send: nothing is sent yet.

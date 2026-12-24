@@ -53,6 +53,13 @@ pub(super) struct Link {
     outside: bool,
 }
 
+impl Link {
+    /// Whether it is of this computer.
+    pub(super) fn of(&self, route: &Connection) -> bool {
+        self.servers.route.same(route)
+    }
+}
+
 // Rewrite only an explicit development URL. Never use terminal-provided
 // credentials, host names or protocols as an address for the relay.
 fn development_link(uri: &str) -> Option<(bool, u16, String)> {

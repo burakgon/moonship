@@ -34,7 +34,7 @@ use crate::{
 
 mod card;
 mod drafts;
-pub use drafts::{Draft, Drafts, Of};
+pub use drafts::{Draft, Drafts, Drawer, Of};
 use drafts::Set;
 mod options;
 pub(crate) use options::is_pull_base;
@@ -476,6 +476,12 @@ fn offered(bar: &Bar) -> Option<Vec<Profile>> {
 type Naming = (String, String);
 
 impl NewWorkspace {
+    /// It is in another window now, as it was.
+    pub fn moved(&mut self, view: View) {
+        self.waker = Some(view.waker());
+        (self.hover, self.held) = (None, None);
+    }
+
     pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, mut draft: Draft) -> Self {
         let agents = bar.projects.task_agents.clone();
         let profiles = offered(bar);

@@ -1,7 +1,7 @@
 //! Read the same row the user sees, including the page fetched from the Core.
 use super::*;
 
-fn logs(host: &Client, name: &str) -> String {
+pub(super) fn logs(host: &Client, name: &str) -> String {
     let path = host.0.join("Orbit");
     std::fs::create_dir_all(&path).unwrap();
     let script = r#"i=1
@@ -19,7 +19,7 @@ fn logs(host: &Client, name: &str) -> String {
     String::from_utf8(result.stdout).unwrap().trim().to_owned()
 }
 
-fn first_row(app: &mut App) -> String {
+pub(super) fn first_row(app: &mut App) -> String {
     let [x, y, w, _] = rect_of(&app.scene(), "pane 1 ");
     for (event, col) in [("down", x + 4), ("drag", x + w / 2), ("up", x + w / 2)] {
         app.ask(&format!("mouse {event} 0 {col} {}", y + 10));
@@ -27,7 +27,7 @@ fn first_row(app: &mut App) -> String {
     app.ask("copy").trim_start_matches("ok ").trim().to_owned()
 }
 
-fn read_earlier(app: &mut App, host: &Client, name: &str, distance: i32) -> String {
+pub(super) fn read_earlier(app: &mut App, host: &Client, name: &str, distance: i32) -> String {
     until(|| app.scene().contains("pane 1 "));
     host.ok(&["write", "1", "\r"]);
     until(|| host.ok(&["read", "1"]).contains("Ready"));
