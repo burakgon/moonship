@@ -6554,16 +6554,23 @@ fn the_pointer_shows_what_it_is_over() {
     let described = app.describe_until(|d| d.find("divider", &down).is_some());
     let row = described.0.iter().find(|(kind, ..)| kind == "workspace").unwrap().1.clone();
     let pointer = |app: &mut AppWindow| app.ask("pointer").strip_prefix("ok ").map(str::to_owned).unwrap_or_default();
-    let mut over = |(x, y): (usize, usize)| {
-        assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-        pointer(&mut app)
+    // Where each is then: as a tab gets its name, what follows it moves.
+    let mut over = |kind: &str, id: &str| {
+        loop {
+            let (x, y) = app.describe().center(kind, id);
+            assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+            let shown = pointer(&mut app);
+            if app.describe().center(kind, id) == (x, y) {
+                return shown;
+            }
+        }
     };
-    assert_eq!(over(described.center("pane", &a)), "text", "over a Terminal's text");
-    assert_eq!(over(described.center("divider", &across)), "resize-across");
-    assert_eq!(over(described.center("divider", &down)), "resize-down");
-    assert_eq!(over(described.center("workspace", &row)), "link");
-    assert_eq!(over(described.center("button", "new-tab")), "link");
-    assert_eq!(over(described.center("pane", &c)), "arrow", "over a program that takes the mouse");
+    assert_eq!(over("pane", &a), "text", "over a Terminal's text");
+    assert_eq!(over("divider", &across), "resize-across");
+    assert_eq!(over("divider", &down), "resize-down");
+    assert_eq!(over("workspace", &row), "link");
+    assert_eq!(over("button", "new-tab"), "link");
+    assert_eq!(over("pane", &c), "arrow", "over a program that takes the mouse");
     // Dragged, a divider keeps its pointer, off it too.
     let [x, y, w, h] = described.find("divider", &across).unwrap();
     let (from, to) = ((x + w / 2, y + h / 2), (x + w / 2 - 200, y + h / 2));
