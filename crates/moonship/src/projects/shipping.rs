@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 
 mod form;
 pub(super) mod light;
+pub(crate) use light::ONLY_HERE;
 /// The form's answer where its branch is not on GitHub yet (0.31: the
 /// form offers to push it first).
 pub(crate) use form::FIRST as UNPUSHED;

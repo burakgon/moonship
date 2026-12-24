@@ -333,7 +333,7 @@ impl Shipping {
         let state = State { branch: briefs[at].as_ref().map_or_else(|| one.of.branch.clone(), |brief| brief.branch.clone()), ..State::blank(true) };
         let first = Rect { y: area.y + d.px(2.), height: d.px(36.), ..area };
         let work = self.work_of(&one.of.id);
-        let why = briefs[at].as_ref().map(|brief| brief.problem.clone()).filter(|why| !why.is_empty()).or_else(|| one.of.missing.then(|| GONE.to_owned()));
+        let why = briefs[at].as_ref().filter(|_| !one.there()).map(|brief| brief.problem.clone()).filter(|why| !why.is_empty()).or_else(|| one.of.missing.then(|| GONE.to_owned()));
         let gone = why.is_some();
         // Nothing is checked out in a folder that is gone.
         let y = if gone && state.branch.is_empty() { first.y + first.height } else { branch(d, first, &state) };

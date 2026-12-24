@@ -87,7 +87,7 @@ moonship projects pr REPOSITORY
 | `conflicts`, `paused` | Files in conflict, and the merge, rebase or other operation Git waits in |
 | `pull` | The `number`, `state`, `checks` and `url` of its pull request as this computer last saw it, or `null` |
 | `left` | Whether anything is still to be done there |
-| `problem` | Why it can’t be read, or what stands in the way |
+| `problem` | Why it can’t be read, or what stands in the way. `Only on this computer` for a branch with commits in a repository without a remote |
 | `allow` | Its own settings run programs, which [wait for your yes](#a-repositorys-own-programs) |
 
 `found` lists repositories in the project’s folder that the project does not have.

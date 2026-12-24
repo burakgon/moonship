@@ -12,6 +12,9 @@ use crate::review::ship;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+/// What is said of one without a remote, whose branch has commits.
+pub(crate) const ONLY_HERE: &str = "Only on this computer";
+
 /// One repository as it is now.
 struct Look {
     progress: ship::Progress,
@@ -44,8 +47,12 @@ impl Look {
         let there = progress.push.as_ref().map_or(&progress.branch, |push| &push.target);
         let pull = Note::read(&one.id).filter(|note| note.number > 0 && note.branch == *there);
         let left = left(one, &progress, &paused, pull.as_ref());
-        let problem = progress.guidance(folder).to_owned();
-        Self { progress, paused, pull, left, problem }
+        let problem = match progress.guidance(folder) {
+            // Nothing stands in its way, and a person need not add one.
+            ship::NO_ORIGIN if progress.remoteless => if progress.changes.files.is_empty() { ONLY_HERE } else { "" },
+            why => why,
+        };
+        Self { problem: problem.to_owned(), progress, paused, pull, left }
     }
 
     fn json(&self, one: &Repository) -> String {

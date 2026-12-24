@@ -122,7 +122,8 @@ impl Brief {
                 None if state.checked => None,
                 None => before.filter(|before| before.branch == state.branch).and_then(|before| before.pull.clone()),
             },
-            problem: String::new(),
+            // The one reason that is as true of it once it is read whole.
+            problem: if state.remoteless && state.reason == review::ship::NO_ORIGIN { projects::ONLY_HERE.to_owned() } else { String::new() },
             waits: state.programs.is_some(),
         }
     }

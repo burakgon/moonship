@@ -896,7 +896,7 @@ fn one_light_read_tells_every_repository_and_asks_no_server() {
     let web = repository(&host, "web", "main");
     let row = add(&host, &web);
     let mut ids = BTreeMap::new();
-    for name in ["clean", "edited", "ahead", "merging", "unborn", "gone"] {
+    for name in ["clean", "edited", "ahead", "merging", "unborn", "gone", "local"] {
         let folder = if name == "unborn" {
             let folder = host.0.join(name);
             std::fs::create_dir(&folder).unwrap();
@@ -916,6 +916,9 @@ fn one_light_read_tells_every_repository_and_asks_no_server() {
     git(&at("ahead"), &["switch", "--quiet", "-c", "fix"]);
     git(&at("ahead"), &["commit", "--quiet", "--allow-empty", "-m", "Fix"]);
     seen(&host, &ids["ahead"], "acme/ahead", "fix", 8, "open", "0123456789abcdef");
+    // One commit of a branch, and no remote to push it to.
+    git(&at("local"), &["switch", "--quiet", "-c", "fix"]);
+    git(&at("local"), &["commit", "--quiet", "--allow-empty", "-m", "Fix"]);
     // A merge that waits for a file to be settled.
     std::fs::write(at("merging").join("one"), "main\n").unwrap();
     git(&at("merging"), &["add", "."]);
@@ -927,7 +930,7 @@ fn one_light_read_tells_every_repository_and_asks_no_server() {
     assert!(!Command::new("/usr/bin/git").env_clear().env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(at("merging")).args(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "--quiet", "main"]).output().unwrap().status.success());
     std::fs::remove_dir_all(at("gone")).unwrap();
     let told = light(&host, &row);
-    assert_eq!(told.len(), 7);
+    assert_eq!(told.len(), 8);
     let is = |name: &str, words: &str| assert!(told[name].contains(words), "{name}: {}", told[name]);
     is("web", &format!(r#""id":"{row}","name":"web","at":".","#));
     is("clean", r#""branch":"main","files":0,"staged":0,"added":0,"removed":0,"complete":true,"ahead":0,"behind":0,"conflicts":0,"paused":"","pull":null,"left":false,"problem":"""#);
@@ -942,6 +945,9 @@ fn one_light_read_tells_every_repository_and_asks_no_server() {
     is("unborn", r#""branch":"main","files":0"#);
     is("unborn", r#""left":false"#);
     is("gone", r#""left":false,"problem":"Its folder is not there."}"#);
+    is("local", r#""ahead":0,"behind":0,"conflicts":0,"paused":"","pull":null,"left":true,"problem":"Only on this computer"}"#);
+    // With changes those are what is said of it, as of "edited".
+    is("edited", r#""problem":"""#);
     // The same numbers as each tells whole.
     for (name, id) in ids.iter().filter(|(name, _)| **name != "gone") {
         let whole = host.ok(&["projects", "ship", id]);

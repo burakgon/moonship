@@ -131,6 +131,14 @@ fn a_whole_read_says_in_a_heading_what_the_light_read_said() {
     // The pull request is the light read's: no whole read asked GitHub.
     assert_eq!((brief.pull.as_ref().map(|pull| pull.number), brief.files, brief.staged, brief.lines), (Some(12), 3, 2, (42, 7)));
     assert!(light.counts_as(&brief));
+    // Nor is there another word for one without a remote.
+    let reason = crate::json::quoted(review::ship::NO_ORIGIN);
+    let alone = |more: &[(&str, &str)]| Brief::of(&state(&[&[("next", "\"none\""), ("reason", &*reason), ("ahead", "1")], more].concat()), None);
+    let light = Light::parse(&told::changes("beside").replace(r#""ahead":1,"#, r#""ahead":0,"#).replace(r#""problem":"""#, &format!(r#""problem":"{}""#, projects::ONLY_HERE)), WEB).unwrap();
+    let brief = alone(&[("remoteless", "true")]);
+    assert_eq!((brief.problem.as_str(), brief.ahead, brief.plain()), ("Only on this computer", 0, false));
+    assert_eq!((light.briefs[1].1.problem.as_str(), light.briefs[1].1.ahead), ("Only on this computer", 0));
+    assert_eq!(alone(&[]).problem, "");
 }
 
 #[test]
