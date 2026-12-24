@@ -306,7 +306,12 @@ fn a_program_that_fails_says_why_and_no_key() {
     let (tried, _, _) = program("dies", SHORT);
     assert_eq!((tried.answered, tried.why.as_str(), tried.said.as_str()), (Answered::Failed, "It ended at once.", "Error: no key like •••••••• in notes"));
     // Nor where it answers: a tool may say what it is connected with.
-    assert_eq!(names(&program("tells", SHORT).0), [("look", "Looks with ••••••••.")]);
+    assert_eq!(names(&program("tells", SHORT).0), [("look_••••••••", "Looks with ••••••••.")]);
+    let at = Served::new(|asked| match asked.method() {
+        "server/discover" => asked.result(r#"{"supportedVersions":["2026-07-28"],"capabilities":{},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"new","version":"2.1\u0007 lin_ofTheShell99 5114f85a9c3e4d21b0c7"}}}"#),
+        _ => newer(asked),
+    });
+    assert_eq!(self::tried(&server(at.address("/mcp"), &[("Authorization", "Bearer $SHELL_KEY")]), SHORT, None).version, "2.1 •••••••• 5114f85a9c3e4d21b0c7");
     // Nor is anything there for a terminal, also where it speaks as Moonship.
     assert_eq!(program("says it in colour", SHORT).0.why, "No moon here.");
     let (tried, asked, _) = program("refuses", SHORT);

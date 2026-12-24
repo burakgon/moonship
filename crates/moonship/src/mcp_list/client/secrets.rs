@@ -55,12 +55,16 @@ impl Secrets {
     }
 
     /// `text`, which the server or a program said, with dots for each of them
-    /// in it, and for whatever else there looks like a key: a server may have
-    /// one that nobody here ever saw.
+    /// in it.
+    pub fn hidden(&self, text: &str) -> String {
+        self.0.iter().fold(text.to_owned(), |text, secret| text.replace(secret, DOTS))
+    }
+
+    /// The same with dots for whatever else there looks like a key, too: a
+    /// server may have one that nobody here ever saw.
     pub fn dotted(&self, text: &str) -> String {
         let is_of_a_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-        let known = self.0.iter().fold(text.to_owned(), |text, secret| text.replace(secret, DOTS));
-        without_passwords(&known)
+        without_passwords(&self.hidden(text))
             .split_inclusive(|c| !is_of_a_word(c))
             .flat_map(|piece| {
                 let word = piece.trim_end_matches(|c| !is_of_a_word(c));

@@ -19,7 +19,8 @@ mod codex;
 
 use super::asked::{self, Here, UNKNOWN};
 use super::told::{How, Signs};
-use super::{Answered, Server, Tool, Tried, client};
+use super::client::{self, Found};
+use super::{Answered, Server, Tried};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::hearing::http::Call;
@@ -75,13 +76,6 @@ impl Signing {
             _ => return None,
         })
     }
-}
-
-/// What a server told an agent that is signed in to it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Found {
-    version: String,
-    tools: Vec<Tool>,
 }
 
 /// How a sign-in begins.
@@ -399,7 +393,10 @@ fn everyone(path: &Path, server: &Server, here: &Here, open: &Open, within: With
 /// the server then told it: Moonship itself is told nothing there. Not of a
 /// server that is another by now.
 fn keep(of: &Of, server: &Server, found: Option<&Found>) {
-    let found = found.map(|found| Tried { at: crate::versions::now(), answered: Answered::SignIn, why: String::new(), said: String::new(), version: found.version.clone(), tools: found.tools.clone() }.kept());
+    let found = found.map(|found| {
+        let Found { version, tools } = client::plain(server, found.clone());
+        Tried { at: crate::versions::now(), answered: Answered::SignIn, why: String::new(), said: String::new(), version, tools }.kept()
+    });
     let _ = super::update_at(&of.path, |list| {
         let Some(known) = list.servers.iter_mut().find(|known| known.name == of.server && known.runs == server.runs) else { return Ok(()) };
         known.signed.insert(of.profile.clone(), found.is_some());

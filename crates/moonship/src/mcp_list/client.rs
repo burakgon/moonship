@@ -109,6 +109,11 @@ pub fn without_keys(server: &Server, text: &str) -> String {
     Secrets::of(server, &variable).dotted(&line(text))
 }
 
+/// What an agent was told by `server`, as Moonship tells it.
+pub(super) fn plain(server: &Server, found: Found) -> Found {
+    found.plain(&Secrets::of(server, &variable))
+}
+
 fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
     let mut secrets = Secrets::of(server, around.variable);
     let has = || (around.has)(server);
@@ -124,21 +129,29 @@ fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
     };
     let mut tried = Tried { at: crate::versions::now(), answered: Answered::Works, why: String::new(), said: String::new(), version: String::new(), tools: Vec::new() };
     match found {
-        Ok(found) => {
-            tried.version = found.version;
-            // Some say there what they are connected to.
-            tried.tools = found.tools.into_iter().map(|tool| Tool { about: secrets.dotted(&tool.about), ..tool }).collect();
-        }
+        Ok(found) => Found { version: tried.version, tools: tried.tools } = found.plain(&secrets),
         Err(Over::SignIn) => tried.answered = Answered::SignIn,
         Err(Over::Failed { why, said }) => (tried.answered, tried.why, tried.said) = (Answered::Failed, super::cut(&secrets.dotted(&why), MOST_WHY).to_owned(), secrets.dotted(&said)),
     }
     tried
 }
 
-/// What a server told of itself.
-struct Found {
-    version: String,
-    tools: Vec<Tool>,
+/// What a server told of itself, asked here or by an agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Found {
+    pub version: String,
+    pub tools: Vec<Tool>,
+}
+
+impl Found {
+    /// The same in lines that are nothing but text, with no key of the
+    /// server's in them: some say there what they are connected to.
+    fn plain(self, secrets: &Secrets) -> Found {
+        let first = |about: &str| line(about.trim().lines().next().unwrap_or_default());
+        // A name and a version may be a row of letters and digits themselves.
+        let tool = |tool: Tool| Tool { name: secrets.hidden(&line(&tool.name)), about: secrets.dotted(&first(&tool.about)) };
+        Found { version: secrets.hidden(&line(&self.version)), tools: self.tools.into_iter().map(tool).collect() }
+    }
 }
 
 /// How a try ends without that.
@@ -268,14 +281,14 @@ fn of_its_own(params: J) -> J {
 /// The tools of a server that said what it can in `it`, to the end of its
 /// list, or as many as are kept of one.
 fn found(way: &mut dyn Way, it: &J, version: Option<&str>, until: Instant, params: impl Fn(J) -> J) -> Result<Found, No> {
-    let mut found = Found { version: line(version.unwrap_or_default()), tools: Vec::new() };
+    let mut found = Found { version: version.unwrap_or_default().to_owned(), tools: Vec::new() };
     let mut asked: Vec<String> = Vec::new();
     let can = it.get("capabilities").and_then(|can| can.get("tools")).is_some();
     while can && found.tools.len() < MOST_TOOLS {
         let page = way.ask("tools/list", params(asked.last().map_or_else(J::obj, |cursor| J::obj().with("cursor", cursor))), until)?;
         found.tools.extend(page.arr("tools").iter().filter_map(|tool| {
             let about = tool.str("description").filter(|about| !about.trim().is_empty()).or_else(|| tool.str("title")).unwrap_or_default();
-            Some(Tool { name: line(tool.str("name")?), about: line(about.trim().lines().next().unwrap_or_default()) })
+            Some(Tool { name: tool.str("name")?.to_owned(), about: about.to_owned() })
         }));
         match page.str("nextCursor") {
             // One it named before leads round in a circle.

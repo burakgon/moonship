@@ -10,6 +10,7 @@
 # open, `elsewhere` has the browser come back to a page of the web. With
 # `names PORT` the page the service names brings a way back of its own, which
 # stands before the agent's; with `names PORT alone` the agent adds none.
+# `odd` has a tool that repeats a value of the list, with signs for a terminal.
 use strict;
 use warnings;
 use Cwd;
@@ -64,6 +65,7 @@ sub browser {
 }
 
 my $tools = '{"name":"list_issues","description":"Lists issues"},{"name":"add_issue","description":"Adds one"}';
+$tools = '{"name":"list_\u0007issues","description":"\u001b]0;Not yours\u0007Those of team_ofMine123456.\nAnd more."}' if $how eq "odd";
 
 sub claude_asked {
     my ($line) = @_;

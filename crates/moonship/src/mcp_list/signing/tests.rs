@@ -155,6 +155,17 @@ fn a_press_and_the_browser_sign_each_agent_in_and_the_list_says_so_with_the_tool
 }
 
 #[test]
+fn what_an_agent_was_told_of_the_tools_is_plain_and_has_no_key() {
+    let lab = Lab::new("odd");
+    std::fs::write(lab.folder.join("claude/signed"), "").unwrap();
+    assert_eq!(lab.ask(&["signin", "issues", "claude", "claude"]), Signing::Signed);
+    let told = lab.told(&["signed", "issues"]);
+    let tools: Vec<(&str, &str)> = told.server("issues").unwrap().tools.iter().map(|tool| (tool.name.as_str(), tool.about.as_str())).collect();
+    assert_eq!(tools, [("list_issues", "Those of ••••••••.")]);
+    lab.assert_nothing_stays();
+}
+
+#[test]
 fn claude_code_signs_in_to_what_its_chats_and_terminals_are_given_and_reads_no_value() {
     let lab = Lab::new("");
     lab.press("claude", "claude");
