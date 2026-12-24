@@ -600,8 +600,8 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     }
     let turn_at = turn_item.num("at").ok_or("That turn is not kept.")?;
     // The next turn begins with a message of its own, or with the agent,
-    // where no other conversation began in the Terminal before it: then
-    // this answer is the last of the one that ended there.
+    // where no other conversation began before it: then this answer is the
+    // last of the one that ended there.
     let is_turn = |i: &&J| i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str());
     let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || is_turn(i) || begins(i));
     let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
@@ -627,6 +627,8 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
             None => i.num("at").is_some_and(|a| a < next),
         })
         .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
+        // What can still be undone there cannot be here.
+        .filter(|i| !(i.get("action").is_some() && i.str("id").is_some_and(|id| id.starts_with("back-"))))
         .collect();
     let within = within.remove(&turn);
     Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions, within, until })

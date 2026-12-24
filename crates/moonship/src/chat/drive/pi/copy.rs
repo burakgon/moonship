@@ -158,11 +158,11 @@ impl Rows {
 }
 
 /// The message that began `turn` of chat `chat`, by its name in Pi's file of
-/// the conversation the chat goes on in.
-pub fn message(chat: &str, turn: Option<&str>) -> Result<String, String> {
+/// `session`, the conversation the chat goes on in.
+pub fn message(chat: &str, session: &str, turn: Option<&str>) -> Result<String, String> {
     let copied = talk::up_to(chat, turn.ok_or(NO_MESSAGE)?)?;
     // One Pi has yet to make its copy of is what waits for that.
-    let path = waiting(chat).or_else(|| file_for(&copied.head, copied.head.str("session")?));
+    let path = waiting(chat).or_else(|| file_for(&copied.head, session));
     let rows = path.and_then(|path| File::open(path).ok()).map(|mut file| Rows::read(&mut file)).unwrap_or_default();
     rows.began(&copied).map(|at| rows.all[at].id.clone()).ok_or_else(|| NO_MESSAGE.into())
 }

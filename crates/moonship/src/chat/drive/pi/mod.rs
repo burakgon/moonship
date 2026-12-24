@@ -1120,7 +1120,7 @@ impl Driver for Pi {
         if self.busy() {
             return Err("Pi is working: stop it first.".into());
         }
-        let row = copy::message(&self.chat, back.turn.as_deref())?;
+        let row = copy::message(&self.chat, &self.session, back.turn.as_deref())?;
         // One at rest goes: the next is started with what goes back.
         self.rest();
         self.events.push(Event::Head(J::obj().with("before", row.as_str())));
@@ -1468,7 +1468,7 @@ impl Driver for Pi {
                     self.events.push(Event::Head(J::obj().with("before", J::Null)));
                 }
                 self.events.push(Event::State(J::obj().with("context", J::Null).with("usage", J::Null)));
-                self.note("plain", "A new conversation begins here: Pi no longer has what was said above in mind.");
+                self.note("plain", &crate::chat::talk::anew("Pi"));
                 Ok(())
             }
             _ => Err("Pi does not do that in a chat.".into()),

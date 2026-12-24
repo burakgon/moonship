@@ -48,6 +48,10 @@ impl Copy {
         if let Some(fork) = &self.fork {
             head.set("fork", fork.json());
         }
+        // Thinking as it was chosen there goes along, as the model does.
+        if let Some(thinking) = self.copied.head.get("thinking").filter(|_| self.from.str("as") != Some("continue")) {
+            head.set("thinking", thinking.clone());
+        }
         if let Some(carry) = &self.carry {
             head.set(talk::CARRY, carry.as_str());
         }
@@ -324,12 +328,49 @@ mod tests {
         let copied = talk::copied(&journal, "msg_1.0").unwrap();
         assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()) }));
         // The last one left: where the copy not made yet is cut, not the
-        // last answer of the transcript, which was gone back from.
+        // last answer of the transcript, which was gone back from. Undo is
+        // that chat's alone.
         let copied = talk::copied(&journal, "msg_2.0").unwrap();
+        assert!(!copied.items.iter().any(|item| item.str("kind") == Some("note")), "{:?}", copied.items);
         assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a4".into()) }));
         // Where no transcript has the message after it, none is guessed.
         let copied = talk::copied(&journal, "msg_1.0").unwrap();
         assert_eq!(claude_fork(&copied, find(&[])), Err(back::NO_ANSWER.to_owned()));
+    }
+
+    /// New Conversation began another one after the second answer, and a
+    /// message went in it: each answer is forked from the one it is in.
+    #[test]
+    fn an_answer_from_before_a_new_conversation_is_forked_without_the_line_under_which_that_began() {
+        let line = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"user","at":{at},"text":"{id}","files":[],"key":"k-{id}","state":"sent"}}"#);
+        let turn = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"turn","at":{at},"began":{at},"end":"done","ms":5}}"#);
+        let journal = [
+            format!(r#"{{"chat":"9589f30a032635c2f587d6c0f2866404","agent":"claude","name":"Claude Code","folder":"/tmp/orbit","session":"{BEFORE}","version":"0.39.0","created":1,"begun":"yes","thinking":"off"}}"#),
+            line("one", 1),
+            turn("i2", 2),
+            line("two", 3),
+            turn("i4", 4),
+            format!(r#"{{"session":"{COPY}"}}"#),
+            r#"{"begun":"no"}"#.to_owned(),
+            format!(r#"{{"id":"note-1-abc","kind":"note","at":5,"tone":"plain","text":"{}"}}"#, talk::anew("Claude Code")),
+            line("three", 6),
+            r#"{"begun":"yes"}"#.to_owned(),
+            turn("i8", 7),
+        ]
+        .join("\n");
+        let transcripts = [
+            (BEFORE, transcript(BEFORE, &[(&uuid_of("k-one"), "a1"), (&uuid_of("k-two"), "a2")])),
+            (COPY, transcript(COPY, &[(&uuid_of("k-three"), "a3")])),
+        ];
+        for (at, from, end, says) in [("i2", BEFORE, "a1", 0), ("i4", BEFORE, "a2", 0), ("i8", COPY, "a3", 1)] {
+            let copied = talk::copied(journal.as_bytes(), at).unwrap();
+            assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: from.into(), at: Some(end.into()) }), "{at}");
+            assert_eq!(copied.items.iter().filter(|item| item.str("kind") == Some("note")).count(), says, "{at}");
+            // What was chosen for the conversation goes along.
+            let mut head = J::obj();
+            Copy::fork(copied).mark(&mut head);
+            assert_eq!(head.str("thinking"), Some("off"));
+        }
     }
 
     #[test]

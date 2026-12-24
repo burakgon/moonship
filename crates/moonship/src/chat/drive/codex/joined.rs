@@ -2314,7 +2314,7 @@ impl Driver for Joined {
                 }
                 self.notes += 1;
                 let id = format!("anew-{}-{}", self.notes, self.tag);
-                self.note(&id, "plain", "A new conversation begins here: Codex no longer has what was said above in mind.");
+                self.note(&id, "plain", &crate::chat::talk::anew("Codex"));
                 self.tell_state();
                 Ok(())
             }

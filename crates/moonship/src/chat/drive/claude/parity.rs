@@ -265,7 +265,7 @@ impl Claude {
             self.events.push(Event::Head(J::obj().with("fork", J::Null)));
         }
         self.events.push(Event::State(J::obj().with("context", J::Null)));
-        self.note("plain", "A new conversation begins here: Claude Code no longer has what was said above in mind.", None);
+        self.note("plain", &crate::chat::talk::anew("Claude Code"), None);
         Ok(())
     }
 
