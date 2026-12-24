@@ -3800,6 +3800,9 @@ mod tests {
         picker.take_listed(all.clone());
         assert_eq!(place(&picker, Row::Resume).y, r.y);
         let layout = picker.lay_out(size, 2.);
+        // Pressed as they moved, however long laying them out took here.
+        assert!(picker.moved.is_some());
+        picker.moved = Some(Instant::now());
         assert!(matches!(picker.mouse(&press, &layout, 2.), Outcome::Stay));
         // The same again moves nothing, and holds no press.
         picker.moved = None;
