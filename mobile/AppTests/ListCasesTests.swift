@@ -167,6 +167,8 @@ private final class ListCasesMarker {}
         host.state = .online
         fleet.focused = host.id
         (host.layout, host.facts) = (made.layout, made.facts)
+        // The phone opens on the tab that is in front there.
+        host.selected = made.layout.focus
         for id in made.layout.ordered { host.terminals[id] = Terminal(id: id, host: host) }
         host.projects.take(try made.catalog(), on: host)
         switch what {

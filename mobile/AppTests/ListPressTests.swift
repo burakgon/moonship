@@ -108,6 +108,10 @@ import XCTest
         let stage = try await stage()
         defer { stage.close() }
         XCTAssertEqual(stage.host.selected, 1)
+        // As the app's own window has it with a computer that is added.
+        stage.host.onSelect = { [weak fleet = stage.fleet, weak host = stage.host] in
+            if let host { fleet?.show(host) }
+        }
         stage.host.disconnect()
         try await stage.press("agent-row-2")
         XCTAssertEqual(stage.host.selected, 2)

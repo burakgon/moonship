@@ -211,7 +211,7 @@ extension Refusal {
         let rows = work.enumerated().map { at, one in
             #"""
             {"id":"w\#(at)","root":"/orbit","project":"orbit","name":"\#(one.0)","folder":"\#(one.1)","branch":"main",
-            "terminals":[\#(at + 1)],"git":true}
+            "terminals":[\#(at + 1)],"git":true,"shared":\#(one.1 == "/orbit")}
             """#
         }
         host.projects.take(

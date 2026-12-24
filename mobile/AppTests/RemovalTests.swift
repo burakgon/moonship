@@ -12,7 +12,7 @@ import XCTest
     private func computer(_ more: (String, String, String, String)...) throws -> Computer {
         let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
         let rows = ([("o", "orbit", "/orbit", "1,2,3"), ("f", "Fix login", "/w/fix", "4,5,6,7")] + more).map {
-            #"{"id":"\#($0.0)","root":"/orbit","project":"orbit","name":"\#($0.1)","folder":"\#($0.2)","branch":"main","terminals":[\#($0.3)],"git":true}"#
+            #"{"id":"\#($0.0)","root":"/orbit","project":"orbit","name":"\#($0.1)","folder":"\#($0.2)","branch":"main","terminals":[\#($0.3)],"git":true,"shared":\#(!more.isEmpty)}"#
         }
         host.projects.take(
             try ProjectCatalog(

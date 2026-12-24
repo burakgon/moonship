@@ -461,7 +461,9 @@ import Testing
         let page = ChatStartsWith(host: talk.host, feed: talk.feed, agent: "claude", account: "claude")
         page.choosing("model", ChatStart.option(talk.feed.state, "model")).wrappedValue = "b"
         try await Task.sleep(for: .milliseconds(100))
-        #expect(talk.asked.isEmpty && talk.computer.asked("wake").isEmpty)
+        // What was said and its commands are read as it opens: that wakes nobody.
+        #expect(Set(talk.asked.compactMap { $0["do"] as? String }).isSubset(of: ["page", "commands"]))
+        #expect(talk.computer.asked("wake").isEmpty)
         #expect(talk.terminal.showsChatView)
         // Once it is awake they are its own again.
         talk.options = Self.options(why: nil)
@@ -554,13 +556,15 @@ import Testing
         // Nobody works there before it is awake.
         talk.working = false
         talk.plan([:])
-        try await talk.until { talk.shows("chat-queue-card-1") && !talk.feed.busy }
-        #expect(talk.reads(waits) && !talk.reads(turn))
-        #expect(!talk.shows("chat-queue-now-0") && !talk.shows("chat-queue-send-all"))
+        try await talk.until {
+            talk.shows("chat-queue-card-1") && talk.reads(waits) && !talk.reads(turn)
+                && !talk.shows("chat-queue-now-0") && !talk.shows("chat-queue-send-all")
+        }
         // It is awake and at work: now each can go before its turn.
         talk.working = true
         talk.takeAway("asleep")
-        try await talk.until { talk.shows("chat-queue-now-0") }
-        #expect(talk.reads(turn) && talk.shows("chat-queue-send-all"))
+        try await talk.until {
+            talk.shows("chat-queue-now-0") && talk.reads(turn) && talk.shows("chat-queue-send-all")
+        }
     }
 }

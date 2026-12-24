@@ -95,13 +95,18 @@ import Testing
         defer { talk.end() }
         try await talk.appear()
         _ = try await talk.ask(question())
-        let window = try #require(talk.field?.window)
-        window.frame = CGRect(x: 0, y: 0, width: 370, height: 800)
-        try await Task.sleep(for: .milliseconds(600))
-        let field = try #require(talk.field)
         let font = UIFont.systemFont(ofSize: ChatType.text)
         let wide = talk.feed.wanted.map { $0.size(withAttributes: [.font: font]).width }
-        try #require(wide.count == 2 && wide[0] > field.bounds.width && wide[1] < field.bounds.width, "\(wide)")
+        try #require(wide.count == 2)
+        // What stands beside the field keeps its width: it has room for the shorter words.
+        let before = try #require(talk.field)
+        let window = try #require(before.window)
+        let beside = window.bounds.width - before.bounds.width
+        window.frame = CGRect(x: 0, y: 0, width: beside + wide[1] + 20, height: 800)
+        try await Task.sleep(for: .milliseconds(600))
+        let field = try #require(talk.field)
+        let room = field.bounds.width
+        try #require(wide[0] > room && wide[1] < room, "\(wide) in \(room)")
         let words = try field.drawn()
         #expect(abs(words.width - wide[1]) < 6, "\(words) for \(wide)")
     }
