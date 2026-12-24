@@ -616,7 +616,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     };
     # Its own box at the screen's foot, as Claude Code draws it: from the
     # start where `boxed` is in its home, else once told `box`.
-    my $boxes = sub { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->() };
+    # `hears-keys` in its home: it asks to hear whether its Terminal has the keys, as the real one does.
+    my $boxes = sub { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?1004h" if -e "$ENV{HOME}/hears-keys"; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->() };
     $boxes->() if -e "$ENV{HOME}/boxed";
     # `asks` in its home: a question stands where its prompt does as it begins.
     if (unlink "$ENV{HOME}/asks") { $menu = 'file'; $draw->() }
@@ -627,6 +628,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             # the person's.
             my $more = '';
             while (length $more < 5 && $more !~ /^\[[0-?]*[@-~]/) { my $ready = ''; vec($ready, 0, 1) = 1; last unless select($ready, undef, undef, 0.05); sysread(STDIN, my $b, 1) or last; $more .= $b }
+            if ($more =~ /^\[([IO])$/) { logged($1 eq 'I' ? 'keys here' : 'keys gone'); next }
             if ($more eq '[200~') {
                 my $paste = '';
                 $paste .= $key while $paste !~ /\e\[201~$/ && sysread(STDIN, $key, 1);

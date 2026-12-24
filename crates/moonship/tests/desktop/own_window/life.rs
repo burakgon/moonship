@@ -855,6 +855,33 @@ fn what_was_written_in_a_window_that_closes_while_its_computer_is_away_is_not_lo
     assert_eq!(text(&mut app), "not saved");
 }
 
+/// The program that had the keys in a window hears that they are gone as that
+/// closes, also with the main one at another computer, where another Terminal
+/// has the same number.
+#[test]
+fn a_program_hears_that_the_keys_are_gone_as_its_window_closes_with_the_main_one_elsewhere() {
+    let pair = Pair::new();
+    let program = r"printf '\033[?1004h'; stty raw -echo; exec cat -v";
+    let [here, there] = [&pair.here, &pair.there].map(|host| agent(host, "Orbit", program));
+    assert_eq!(here, there);
+    terminal_in(&pair.here, "Atlas", "Notes");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some() && app.row("local.Orbit").is_some());
+    let own = open(&mut app, &project(&pair.here, "Orbit"));
+    until(|| within(&mut app, own, App::scene).contains(&format!("\npane {here} ")));
+    app.back_to("studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    let heard = || [&pair.here, &pair.there].map(|host| host.ok(&["read", &here]).trim().to_owned());
+    keys_to(&mut app, Some(own));
+    until(|| heard()[0].ends_with("^[[I"));
+    let elsewhere = heard()[1].clone();
+    within(&mut app, own, shut);
+    until(|| numbers(&mut app) == [1]);
+    until(|| heard()[0].ends_with("^[[O"));
+    assert_eq!(heard()[1], elsewhere);
+}
+
 /// A window that closed leaves nothing running and nothing open: neither a
 /// thread nor a line to a computer, however many there were.
 #[cfg(target_os = "linux")]

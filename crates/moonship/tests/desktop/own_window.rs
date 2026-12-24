@@ -715,6 +715,54 @@ fn secure_keyboard_entry_is_one_for_every_window() {
     assert_eq!([says(&mut app, 1), says(&mut app, own)], [off.clone(), off]);
 }
 
+/// The program under a chat hears that its Terminal has the keys, as one in a
+/// Terminal does, in whichever window one writes to it: Claude Code goes by
+/// that. Each window has its own way to the computer, and what they say on
+/// the way from one to the other never comes in the wrong order.
+#[test]
+fn the_program_under_a_chat_has_the_keys_in_whichever_window_one_writes_to_it() {
+    let host = Client::new();
+    std::fs::write(host.0.join("hears-keys"), "").unwrap();
+    let (id, say) = super::talking::typed_claude(&host);
+    say("box", "boxed");
+    let mut app = main_window(&host, &id);
+    app.ask("focus in");
+    super::talking::show_chat(&mut app, "\ntalk-composer ");
+    let log = || std::fs::read_to_string(host.0.join("claude.log")).unwrap();
+    let went = || log().lines().filter(|line| line.starts_with("message ")).count();
+    let heard = || log().lines().filter(|line| line.starts_with("keys ") || line.starts_with("message ")).map(str::to_owned).collect::<Vec<_>>();
+    let writes = |app: &mut App| {
+        see(app, "\ntalk-composer ");
+        let before = went();
+        app.ask("commit Go on");
+        send_key(app, 0x24, 0);
+        until(|| went() > before);
+        let heard = heard();
+        assert_eq!(heard.iter().rfind(|line| line.starts_with("keys ")).unwrap(), "keys here", "{heard:?}");
+    };
+    writes(&mut app);
+    // By the presses that open a window and close it again: more than once,
+    // as it is a matter of moments.
+    for _ in 0..4 {
+        app.ask("command 345");
+        until(|| windows(&mut app).iter().any(|line| !line.starts_with("window 1 ") && line.contains(" keys ") && line.ends_with(&format!(" shows {id}"))));
+        let own = numbers(&mut app)[1];
+        within(&mut app, own, |app| {
+            app.ask("resize 1280 800");
+            writes(app);
+            app.ask("command 346");
+        });
+        until(|| numbers(&mut app) == [1]);
+        writes(&mut app);
+    }
+    // Closed by its button, it leaves the keys to nobody.
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(own));
+    until(|| heard().last().unwrap() == "keys here");
+    within(&mut app, own, |app| app.ask("quit"));
+    until(|| heard().last().unwrap() == "keys gone");
+}
+
 /// What a computer does not do for a window is said in that one, however busy
 /// another is meanwhile.
 #[test]

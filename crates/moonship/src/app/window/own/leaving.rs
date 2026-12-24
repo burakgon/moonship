@@ -105,11 +105,11 @@ impl Viewer {
     /// `asked` for there.
     pub(in crate::app::window) fn close_own(&mut self, view: View, asked: bool) {
         self.closed = true;
-        // From now on it has the keys no more, also for a program that is
-        // told so and for the system, which held them for Moonship alone.
+        // From now on it has the keys no more, also for the system, which
+        // held them for Moonship alone. A program that was told it has them
+        // hears of it from the window that has its Terminal then.
         self.key = false;
         self.hold_keys();
-        self.tell_focus(view);
         let holds = self.bar.as_ref().map(|bar| bar.window_holds().clone());
         let part = self.take_all(view);
         // Where one talks for no field of its own that ends with it.

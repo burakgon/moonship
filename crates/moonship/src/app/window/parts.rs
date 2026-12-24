@@ -19,6 +19,9 @@ pub(in crate::app) struct Part {
     goes: Goes,
     /// What of it was in front, with the keys.
     front: bool,
+    /// The Terminal whose program was told that it has them. Whoever takes
+    /// this in is the one that tells it more.
+    heard: Option<u32>,
     /// A question about a paste went with it: nothing was pasted.
     unpasted: bool,
     /// What was typed for its Terminals before their screens were there.
@@ -114,6 +117,7 @@ impl Viewer {
         let part = Part {
             route: route.clone(),
             front,
+            heard: self.heard.take_if(|id| here && goes.has(*id)),
             unpasted,
             typed,
             bar,
@@ -193,6 +197,19 @@ impl Viewer {
         if self.connection.same(route) { Some(&mut self.trail) } else { self.fleet.trail_mut(route) }
     }
 
+    /// The program of a Terminal heard from another window that it has the
+    /// keys, and hears from this one alone from here on: each window has its
+    /// own way to the Core, and what two of them say can come in either order.
+    fn join_heard(&mut self, route: &Connection, heard: Option<u32>) {
+        let Some(id) = heard else { return };
+        let here = self.connection.same(route);
+        if here && self.heard.is_none_or(|own| own == id) {
+            self.heard = Some(id);
+        } else if let Some(requests) = if here { Some(self.requests.clone()) } else { self.fleet.requests(route) } {
+            let _ = requests.send((Request::Focused { id, focused: false }, None));
+        }
+    }
+
     /// Puts in what another window had, or this one. What was in front of it
     /// is so here where it was `asked` for, or where this window has nothing
     /// else to show; else it waits in its place, and what one looks at here
@@ -202,6 +219,7 @@ impl Viewer {
             route,
             goes,
             front: _,
+            heard,
             unpasted,
             typed,
             bar,
@@ -243,6 +261,7 @@ impl Viewer {
             self.clear_front(view);
         }
 
+        self.join_heard(&route, heard);
         for page in bar.pages() {
             self.take_page(view, page);
         }
