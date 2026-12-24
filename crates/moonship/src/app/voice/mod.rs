@@ -899,6 +899,8 @@ pub struct Voice {
     pub models_read: Option<Instant>,
     /// It began to listen since the other windows were told so.
     began: bool,
+    /// And a key was kept or forgotten here.
+    rekeyed: bool,
 }
 
 /// Talking that goes to another window with the field it is into: listening
@@ -961,6 +963,7 @@ impl Default for Voice {
             saved: Vec::new(),
             listing: false,
             began: false,
+            rekeyed: false,
         }
     }
 }
@@ -1138,6 +1141,7 @@ impl Voice {
                 }
                 Fetched::Saved(id, kept, Ok(())) => {
                     self.stamp += 1;
+                    self.rekeyed = true;
                     self.forget_catalog(id);
                     if kept {
                         self.saved.push(id);
@@ -1195,6 +1199,11 @@ impl Voice {
     /// Whether it began to listen since this was asked last.
     pub fn take_began(&mut self) -> bool {
         std::mem::take(&mut self.began)
+    }
+
+    /// Whether a key was kept or forgotten here since then.
+    pub fn take_rekeyed(&mut self) -> bool {
+        std::mem::take(&mut self.rekeyed)
     }
 
     pub fn listening(&self) -> bool {

@@ -24,7 +24,7 @@ fn services() -> String {
 
 /// Settings › Voice on a computer with a microphone, a program for models and
 /// no model yet; with a recognizer of its own where `recognizes`, as a Mac.
-fn voice(host: &Client, recognizes: bool) -> App {
+pub(super) fn voice(host: &Client, recognizes: bool) -> App {
     let script = host.0.join("voice.txt");
     let recognition = if recognizes { "recognition allowed\nlanguage en-US English (United States)\n" } else { "recognition none\n" };
     std::fs::write(&script, format!("microphone allowed\n{recognition}keyboard en\npreferred en-US\nregion US\n")).unwrap();
@@ -49,7 +49,7 @@ fn said(app: &mut App, kind: &str) -> Vec<String> {
 /// Opens the menu of who hears once it knows them all: what this computer
 /// has to hear with, and which services have a key, are read beside the
 /// window.
-fn who_hears(app: &mut App) {
+pub(super) fn who_hears(app: &mut App) {
     until(|| {
         // The menu may go by itself as more is known, and Escape then puts
         // the settings away.
@@ -72,7 +72,7 @@ fn rows(app: &mut App) -> Vec<String> {
     app.scene().lines().filter_map(|line| line.strip_prefix("setting-row ")).filter_map(|rest| rest.split(' ').next()).map(str::to_owned).collect()
 }
 
-fn type_in(app: &mut App, words: &str) {
+pub(super) fn type_in(app: &mut App, words: &str) {
     app.ask(&format!("commit {words}"));
     press(app, 0x24, 0, ["\r"; 3]);
 }

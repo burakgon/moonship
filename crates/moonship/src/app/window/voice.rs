@@ -737,6 +737,15 @@ impl Viewer {
         if self.voice.take_began() {
             windows::tell_others(view, || windows::Word::Hush);
         }
+        if self.voice.take_rekeyed() {
+            // Each asks anew which services have a key.
+            windows::tell_others(view, || {
+                windows::Word::Do(Box::new(|there, view| {
+                    there.voice.stamp += 1;
+                    there.voice_sync(view);
+                }))
+            });
+        }
         for landing in self.voice.take_landing() {
             self.voice_land(view, landing, now);
         }
