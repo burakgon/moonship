@@ -1557,7 +1557,7 @@
 "No answer within a minute." = "Bir dakika içinde yanıt gelmedi.";
 "Its arguments turn servers off" = "Başlatma seçenekleri sunucuları kapatıyor";
 "Your organization manages its servers" = "Sunucularını kuruluşunuz yönetiyor";
-"It reads servers only from a list of its own, and MCP Servers has not asked you yet whether yours go there" = "Sunucuları yalnızca kendi listesinden okur ve MCP Sunucuları, sizinkiler oraya eklensin mi diye henüz sormadı";
+"It reads servers only from a list of its own, and MCP Servers has not asked you yet whether yours go there" = "Sunucuları yalnızca kendi listesinden okur ve bilgisayardaki Settings › MCP Servers, sizinkiler oraya eklensin mi diye henüz sormadı";
 "Its list could not be changed: Moonship may not write to it." = "Listesi değiştirilemedi: Moonship’in oraya yazma izni yok.";
 "Its list could not be changed: Moonship may not read it." = "Listesi değiştirilemedi: Moonship’in onu okuma izni yok.";
 "Its list could not be changed: it is not text." = "Listesi değiştirilemedi: metin değil.";
@@ -1604,7 +1604,7 @@
 "Update %@ to give it this server" = "Bu sunucuyu alması için %@ güncellenmeli";
 "Moonship could not read your MCP servers in %1$@: %2$@. It changes none of them until that file reads again." = "Moonship MCP sunucularınızı okuyamadı (%1$@): %2$@. O dosya yeniden okunana kadar hiçbirini değiştirmez.";
 "It did not take them, and says why in this chat" = "Onları kabul etmedi; nedenini bu sohbette söylüyor";
-"One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on" = "Biri mesajlarınızı beklettiği için onlarsız devam ediyor. MCP Sunucuları’nda her birini deneyin: yanıt vermeyen, o andan sonra dışarıda bırakılır";
+"One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on" = "Biri mesajlarınızı beklettiği için onlarsız devam ediyor. Her birini bilgisayarda Settings › MCP Servers’da deneyin: yanıt vermeyen, o andan sonra dışarıda bırakılır";
 "It did not answer Claude Code within half a minute, so this chat goes on without it." = "Claude Code’a yarım dakika içinde yanıt vermedi, bu yüzden bu sohbet onsuz devam ediyor.";
 "Try again." = "Tekrar deneyin.";
 "Your organization does not allow Claude Code this server." = "Kuruluşunuz Claude Code’un bu sunucuyu kullanmasına izin vermiyor.";

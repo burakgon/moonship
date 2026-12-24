@@ -142,7 +142,7 @@
     <string name="panel_compact">Özetle</string>
     <string name="panel_todos_none">Bu konuşmada henüz yapılacak yok: ajan yapacaklarının listesini çıkarınca burada görünür.</string>
     <string name="panel_mcp_none">Bu konuşmada kurulu MCP sunucusu yok.</string>
-    <string name="panel_mcp_how">Bir bilgisayarda MCP Sunucuları’ndan ekleyin.</string>
+    <string name="panel_mcp_how">Bir bilgisayarda Settings › MCP Servers’dan ekleyin.</string>
     <string name="panel_refresh">Yenile</string>
     <string name="panel_mcp_connected">%2$d sunucudan %1$d bağlı</string>
     <plurals name="mcp_tools">
@@ -169,7 +169,7 @@
     <string name="mcp_until_message">Bir sonraki mesajınıza kadar</string>
     <string name="mcp_until_start">Yeniden başlatılana kadar</string>
     <string name="mcp_until_chat">Bu sohbet sürdükçe</string>
-    <string name="mcp_mend">Listenizdeki bir sunucuyu, bir bilgisayarda MCP Sunucuları’nda deneyin ya da değiştirin.</string>
+    <string name="mcp_mend">Listenizdeki bir sunucuyu, bir bilgisayarda Settings › MCP Servers’da deneyin ya da değiştirin.</string>
     <string name="mcp_none">%1$s, listenizdeki sunuculardan hiçbirini almıyor. %2$s.</string>
     <string name="mcp_commands">%1$s yalnızca komutla başlayan sunucuları alır.</string>
     <string name="mcp_untold">%1$s, bağlı olup olmadıklarını sohbete söylemez.</string>

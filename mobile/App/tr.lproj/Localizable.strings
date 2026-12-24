@@ -779,8 +779,8 @@
 "Compact" = "Özetle";
 "Compact sums the conversation up, to free its room for what comes." = "Özetle, konuşmayı kısaltıp sonrasına yer açar.";
 "No MCP servers are set up for this conversation." = "Bu konuşmada kurulu MCP sunucusu yok.";
-"Add one in MCP Servers, on a computer." = "Bir bilgisayarda MCP Sunucuları’ndan ekleyin.";
-"Try or change one of your list in MCP Servers, on a computer." = "Listenizdeki bir sunucuyu, bir bilgisayarda MCP Sunucuları’nda deneyin ya da değiştirin.";
+"Add one in MCP Servers, on a computer." = "Bir bilgisayarda Settings › MCP Servers’dan ekleyin.";
+"Try or change one of your list in MCP Servers, on a computer." = "Listenizdeki bir sunucuyu, bir bilgisayarda Settings › MCP Servers’da deneyin ya da değiştirin.";
 "%lld of %lld connected" = "%2$lld sunucudan %1$lld bağlı";
 "1 server" = "1 sunucu";
 "%lld servers" = "%lld sunucu";
