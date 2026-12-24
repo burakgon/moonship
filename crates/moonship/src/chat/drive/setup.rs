@@ -5,6 +5,7 @@
 //! in the middle of it says what is known and offers to run it again.
 
 use super::process::{Guarded, MARK};
+use super::watch::{Told, Watch};
 use super::{open, Driver, Event, Message};
 use crate::chat::holds::servers::Given;
 use crate::chat::js::J;
@@ -525,6 +526,18 @@ impl Driver for Setup {
     fn takes_a_moment(&self, what: &str) -> bool {
         self.inner.takes_a_moment(what)
     }
+
+    fn slept(&mut self) -> Option<(Watch, Told)> {
+        self.inner.slept()
+    }
+
+    fn woke(&mut self, watch: &mut Watch, told: &Told) -> Result<(), String> {
+        self.inner.woke(watch, told)
+    }
+
+    fn asleep(&self) -> bool {
+        self.inner.asleep()
+    }
 }
 
 #[cfg(test)]
@@ -540,9 +553,11 @@ mod tests {
             body.lines().filter_map(|line| line.strip_prefix("    fn ")?.split('(').next().map(str::to_owned)).collect()
         };
         let agent = names(include_str!("mod.rs"), "\npub trait Driver {\n");
-        let setup = names(include_str!("setup.rs"), "\nimpl Driver for Setup {\n");
         assert!(agent.len() > 40, "{agent:?}");
-        let left: Vec<_> = agent.iter().filter(|name| !setup.contains(name)).collect();
-        assert!(left.is_empty(), "not handed on: {left:?}");
+        let left = [("Setup", include_str!("setup.rs")), ("Asleep", include_str!("asleep.rs"))].map(|(between, source)| {
+            let own = names(source, &format!("\nimpl Driver for {between} {{\n"));
+            (between, agent.iter().filter(|name| !own.contains(name)).collect::<Vec<_>>())
+        });
+        assert!(left.iter().all(|(_, left)| left.is_empty()), "not handed on: {left:?}");
     }
 }
