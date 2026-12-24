@@ -564,7 +564,7 @@ final class Flows: XCTestCase {
         let installed = element("installed-release")
         XCTAssertTrue(installed.waitForExistence(timeout: 4))
         XCTAssertTrue(installed.label.contains(version) && installed.isHittable, installed.label)
-        checkReleaseSummary(["stays where you leave it", "a name and a colour", "see it large"])
+        checkReleaseSummary(["one Changes page for both", "stays where you leave it", "a name and a colour"])
         XCTAssertTrue(visibleButton("preview-release-notes").isHittable)
         capture("What is new", fold: false, fullDisplay: true)
         button("BackButton").tap()
