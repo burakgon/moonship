@@ -622,9 +622,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
     if (unlink "$ENV{HOME}/asks") { $menu = 'file'; $draw->() }
     while ($read->(my $key)) {
         if ($key eq "\e") {
-            # A paste comes whole between its marks; Esc alone stops.
+            # A paste comes whole between its marks; Esc alone stops. A key
+            # ends where its sequence does: what is typed right behind it is
+            # the person's.
             my $more = '';
-            while (length $more < 5) { my $ready = ''; vec($ready, 0, 1) = 1; last unless select($ready, undef, undef, 0.05); sysread(STDIN, my $b, 1) or last; $more .= $b }
+            while (length $more < 5 && $more !~ /^\[[0-?]*[@-~]/) { my $ready = ''; vec($ready, 0, 1) = 1; last unless select($ready, undef, undef, 0.05); sysread(STDIN, my $b, 1) or last; $more .= $b }
             if ($more eq '[200~') {
                 my $paste = '';
                 $paste .= $key while $paste !~ /\e\[201~$/ && sysread(STDIN, $key, 1);

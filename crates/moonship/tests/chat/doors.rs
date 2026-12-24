@@ -624,12 +624,12 @@ pub(super) fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Durati
         }
     };
     types.join().unwrap();
-    let arrived = || arrived().into_iter().filter(|words| words.contains(name)).collect::<Vec<_>>();
+    let its = || arrived().into_iter().filter(|words| words.contains(name)).collect::<Vec<_>>();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while arrived().len() < words.len() && Instant::now() < deadline {
+    while its().len() < words.len() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(arrived(), words, "each once, whole and in its order");
+    assert_eq!(its(), words, "each once, whole and in its order: {:?}", arrived());
     raced
 }
 
