@@ -1,5 +1,95 @@
 # Moonship release notes
 
+## 0.40.0 · 2026-12-24
+
+- One list of MCP servers for all your agents: write a server once, and Claude Code, Codex, Pi, OpenCode and Antigravity have it, in a terminal and in a chat, on this computer and on each one you connected.
+- An agent with nothing to do can sleep. Its program ends and its memory is free again, often hundreds of megabytes; its tab, its last screen and its conversation stay, and your next message wakes it.
+
+### MCP servers
+
+- Settings has a page for them, MCP Servers. It says of each server whether it works, and if not what to do about it, who has it and what it can do, and has a switch for each agent.
+- Add a Server… takes what a server’s own page gives you: a command, an address, a line such as claude mcp add …, codex mcp add … or code --add-mcp …, or a block of settings with several servers. Its parts stand under it before anything is added, with the key that is still missing.
+- What your agents have of their own already stands under “Found in Your Agents”. Add All takes it into the list for every agent. Nothing of it is started before that, and what an agent has itself stays as it is.
+- Moonship tries a server when you add or change it, and says how many tools it has, or why it does not answer: npx is not on this Mac, a variable is not set, the server refused the token, the address leads elsewhere. It starts the server as an agent does and calls none of its tools.
+- Sign In signs Claude Code or Codex in to a server in your browser, each of its profiles for itself, on another computer too: the browser opens here and finds its way back to the agent there. The agent keeps the sign-in, not Moonship.
+- An agent that has a server of the same name or address of its own keeps that one, and a project’s servers are never changed. A chat has a change with your next message, a terminal once its agent is started again; one with Codex at once, one with Antigravity with your next message.
+- A server that does not answer holds a message up for five seconds at most. The message goes without it, and has it from the turn after.
+- A key shows as dots until you press its eye. It stays in Moonship’s own file, which only you can read: in no agent’s settings, on no command line and in no log. Only Antigravity’s own file has a server’s headers as they are.
+- Before anything is written into Codex’s or Antigravity’s own list, Moonship asks once and names the files.
+- /mcp in a chat, and MCP Servers in its “…”, show the servers of every agent. Only Claude Code and Codex had this. A server of your list leads to it with Edit…, and one that the chat does not have yet says when it comes.
+- moonship mcp list, add, remove, on and off do the same from a shell, with --on NAME on another computer.
+
+### Agents asleep
+
+- Put to Sleep is in the menu of an agent’s row, its tab and its text, and under File; for a workspace, a project and the rows you chose, too. Put Quiet Agents to Sleep takes every agent of a computer but the one in front.
+- What you would lose is asked about first, by name: words you typed and did not send, a command it left running, its loop. One that works, asks you something or goes on later stays awake, and the menu says why.
+- One that sleeps has a moon in the list, on its tab and in Search. In its Terminal the last screen stands in grey over a line that says so: scroll, select, copy and find in it as before.
+- Return there or Wake starts it again, in the same conversation, folder and account, with its model, effort and mode, and never with more rights than it had. So does a message in its chat, which waits while the agent wakes and arrives once, the notes of a review, and the news of its pull request where Tell the Agent is on.
+- Where the agent asks something as it wakes, as Claude Code does about a long conversation, you answer it in its terminal, and what you sent goes in then. One that is to go on at its plan’s reset wakes for that by itself.
+- A look, a click or a search wakes nobody, and it sleeps on through an update, a restart and a power cut. If it does not come back, its line says why, with Try Again.
+- Claude Code, Codex, Pi and Antigravity can sleep. OpenCode cannot: it does not tell how a conversation of its is opened again.
+- moonship sleep 7 9, moonship wake 7 and moonship sleep --quiet do it from a script, with --on NAME on another computer. moonship status says that an agent sleeps, and moonship write is refused there and loses nothing.
+- A snoozed row is brought back with Bring Back Now. It was called Wake Now, and an agent is what wakes.
+
+### On the iPhone and on Android
+
+- Put to Sleep is in the menu of a row and in the “…” of a session, for a whole workspace too, and Put Quiet Agents to Sleep in a computer’s menu. A moon at the end of the row says that it sleeps. It needs Moonship 0.40 on the computer.
+- A chat’s page About shows the MCP servers of every agent, in the window’s words. Servers are added and changed on a computer.
+- An answer you read on the phone as it comes counts as read, in the list, in Notifications and on the computer, whose window stays where it is. It stayed new until its tab was opened once more. It needs Moonship 0.40 on the computer.
+- A tap on a row of a computer that is not connected, in the list or in Notifications, opens the very agent or work you tapped, while Moonship connects. It showed the tab used last there, or nothing until you tapped again.
+- A project’s action runs in the workspace in front, also where another one has the same folder.
+- A conflict you resolved by hand has Undo. It asks first, then Git’s markers are back in the file.
+- The branch sign after a name stands only for work in a folder of its own, a thin line ends a group in the list where a project of no group follows, and Remove from Moonship… calls all that leaves the list by its own name.
+- About 150 sentences that a computer says, and notes of several lines, are said in Turkish where the phone speaks Turkish.
+- iPhone: a chat whose computer you disconnect says at once that it is not connected. A message stood at “Sending…” until you connected it again. Where a chat shows only its messages, “Stopped” stands over an answer that was stopped, as on your computer.
+- iPhone: Open File in Changes finds the file also where the workspace’s terminals are in different folders. A notice is shown to its end, however long: one about two accounts was cut before it said which of them had started. An agent’s tab has its mark from the start. It showed a terminal’s until the agent told how it goes.
+- iPhone: with the largest text a waiting message says what it waits for over the whole width, and the empty field of a chat asks “Or write your own” under a question where the longer words have no room. After the phone was turned on New Work, the question in the empty field stands in its line again.
+- Android: the keyboard stays with what you write when you fold, open or turn the phone. After about one fold in three there was a caret and nothing to type with. The app is half as large, 25 MB instead of 52, and no longer asks for the microphone, which it had no use for.
+- Android: what you hand to an agent from a pull request, a check, a conflict or a hook goes to the one you choose, where several work in the workspace: the app asks. It went to the first of them. It no longer goes into a terminal while the agent asks something there, where it could be taken for the answer. Moonship says to answer the agent first.
+- Android: a new branch’s name stays in sight on New Work beside a long starting branch. At the end of what an agent wrote in a terminal, a flick back moves the text also where your finger had gone far past the end. With the largest text the round button to the end of a chat no longer lies on Send All Now. “Other Branch” shows a branch’s whole name at that size, and the question before a file is saved its whole heading.
+
+### Chats
+
+- Fork and Edit from Here go on from what was said there also where Claude Code has compacted the conversation since. Its own copy of such a conversation held something else than the chat shows.
+- New Conversation right after Edit from Here begins with nothing of the one before, with Claude Code and Codex. It went on with what you had gone back in, while its line said that the agent no longer has it in mind.
+- Edit from Here, Undo and New Conversation go on in a Claude Code also where you have a command or a skill of your own called resume or clear. Claude Code ran yours.
+- The last answer before a New Conversation can be forked with Claude Code too. A fork keeps thinking switched off where you had switched it off, holds nothing of what its chat had gone back from, and no longer begins with a line that belongs to the other chat. Edit from Here is no longer offered on what was said before a New Conversation: it was refused there, with a reason that was not so.
+- A Helper that ends without an answer says what its agent said of it, such as “Not logged in · Please run /login”, with Claude Code, Pi and OpenCode. It said “stopped” and a number. Compact says so where Claude Code has too little to compact: the press did nothing.
+- The model’s chip in the chat of an agent whose model only its terminal changes shows that terminal, as it promises. It said “It goes on in its Terminal already.”
+- Where an agent in a terminal is to go on at its plan’s reset, its chat says so over the field, with Don’t Go On beside it. It did go on, and said so nowhere. On a busy computer a message you send in the chat of a Pi or a Claude Code in its terminal is no longer turned back with “The Terminal shows something else now.” Nor does it wait for as long as a program in another terminal has that chat open.
+- What you type in an agent’s terminal while its chat goes back, compacts, begins a new conversation or sends a message there no longer runs into that. A letter of yours could go out in front of it, both as one message, and Compact could cut in two what you were typing to a Claude Code.
+- One change of Codex’s to several files stands file by file under “Files changed”. It counted as one file. “Stopped” and “Failed” have an arrow only where there is something to open.
+- The line about a message that waits for your answer goes with the message, and the words around Edit say “edited”, as the button does. The numbers of a long list stand whole at every size of the text: from 10 on one could read “5…”. The rows after “/” and “@” light up under the pointer.
+
+### New Work and the list
+
+- What you chose on New Work stays with your words when you leave the page, or sign in to an account first: the model and how hard it thinks, New Branch with where it starts, and the names. Only the words stayed. Escape leads from Settings and Search back to it as you left it, where it led to the tab under it.
+- What you type right after choosing a folder with Open Folder… goes into that project’s page. For a moment it went into the terminal in front.
+- The branch sign at the end of a row stands for work in a folder of its own, and for nothing else. Work in the project’s own folder had it too as soon as an agent ran there. A thin line ends a group where a project in no group comes next.
+- With several rows chosen, the menu has what is done with all of them, and says how many they are. Move Up, Rename and Delete stood there too and took one of them.
+- What you put away or read in the last second before an update stays so. The next version had it back.
+
+### Changes, tabs and pages
+
+- Undo brings a discarded file back also while another file is staged, and leaves what you staged or committed since as it is. It was refused with “Some of these files changed since”. A file whose deletion or new name is staged, as git rm and git mv leave it, can be discarded.
+- Copy Path and Open in an editor lead to the file also from a temporary project in a folder of a repository. The path had that folder twice, and there was no such file.
+- Tabs you close one after the other come back one after the other, the last one first. Only the last came back.
+- A page of Moonship’s browser stays in sight beside an open file, where its place stood empty. A pull request opened from the bell has its tab also where nothing else is open in its workspace.
+- Escape while you drag the edge of a split, or that of a file beside a chat, puts it back to where it was. It stayed where it was dragged to.
+- Go to Line, Find and what else needs lines say “Open a text file first.” on a picture or a PDF. They did nothing. “Focus changed · input discarded” stands only where something you typed was lost.
+- In a narrow window ⌘B shows the list over Scheduled Tasks and Pull Requests, where it came up behind them. The tab in front has its name there, and “+” no longer lies on the panel’s button beside New Work.
+
+### Smaller things
+
+- A variable whose value is an address with a password in it, as a database’s is, showed that password in an agent’s profile and in a project’s settings. It shows as dots with an eye now, as keys do.
+- In a chat with Antigravity a tool of an MCP server is shown as one, with the server’s name and what it is given. It was called a command.
+- Where you paste the address a sign-in ended on in a chat with Claude Code, the server connects at once. It said “Signed in” and still asked you to sign in.
+- MCP Servers in a chat with Codex that you just opened waits for Codex instead of saying that its server does not answer, and Read Again no longer says that it failed after a server was taken out of config.toml.
+- A Pi you started without some of its tools or extensions comes back after a restart in its conversation, and still without them. A shell came back.
+- The guide of what comes back after a restart no longer promises OpenCode’s conversation: its Terminal comes back as a shell in its folder.
+- What you answer in a window that stayed open over an update on a Mac counts as yours. It could count as a program’s in a terminal.
+- After an update of Moonship the link to each connected computer begins anew by itself. It went on with what the version before knew until you connected it again.
+
 ## 0.39.0 · 2026-12-24
 
 - Under a finished answer stands what really ran in its turn, beside the files it changed: “418 tests passed”, “1 of 43 tests failed”, “Tests passed before the last change”, “No tests ran”. Moonship reads it from what ran, not from what the agent says. You had to open its steps one by one to know.
