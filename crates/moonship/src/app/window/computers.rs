@@ -20,6 +20,9 @@ pub(super) struct Fleet {
     /// Other computers' Moonship, working on this one over SSH.
     incoming: Vec<Computer>,
     others: HashMap<String, Parked>,
+    /// What is left of the list of a computer whose Keeper ended, for the
+    /// next one there: the pages of the browser are the window's own.
+    left: HashMap<String, Vec<sidebar::parts::Part>>,
     due: Option<Instant>,
     scan: Option<mpsc::Receiver<Option<Scan>>>,
     jobs: HashMap<String, Job>,
@@ -241,6 +244,21 @@ impl Fleet {
 
     pub(super) fn bar_mut(&mut self, route: &Connection) -> Option<&mut Bar> {
         self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.bar)
+    }
+
+    /// Puts what a list had whose Terminals are gone in the next one of the
+    /// same computer, or keeps it until that is there.
+    pub(super) fn join_next(&mut self, name: &str, part: sidebar::parts::Part) {
+        let part = part.without_terminals();
+        if part.pages().is_empty() {
+            return;
+        }
+        match self.others.get_mut(name) {
+            Some(next) => {
+                next.bar.join(part);
+            }
+            None => self.left.entry(name.to_owned()).or_default().push(part),
+        }
     }
 
     /// Where one has been on another computer, by the way to it.
@@ -570,7 +588,8 @@ impl Fleet {
                         // front here does.
                         let waits = !outdated && windows::shown(name);
                         if !waits && self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
-                            self.others.remove(name);
+                            let mut gone = self.others.remove(name).unwrap();
+                            self.join_next(name, gone.bar.part(&sidebar::parts::Goes::default().with_all()));
                             old.retire();
                         }
                     }
@@ -581,7 +600,11 @@ impl Fleet {
                         }
                         if !self.others.contains_key(&name) {
                             self.errors.remove(&name);
-                            self.others.insert(name, Parked::open(view, route.line(&view.own_waker()), writer, None));
+                            let mut next = Parked::open(view, route.line(&view.own_waker()), writer, None);
+                            for left in self.left.remove(&name).into_iter().flatten() {
+                                next.bar.join(left);
+                            }
+                            self.others.insert(name, next);
                         }
                     }
                     dirty = true;

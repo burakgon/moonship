@@ -7,7 +7,7 @@ use super::closing::{ANSWERED, toasts};
 use super::computers::{both, works_in};
 use super::keeper_ended::kill_keeper;
 use super::own_window::{keys_to, main_window, numbers, open, project, within};
-use super::pages::tabs;
+use super::pages::{done, pages, tabs};
 use super::placing::program;
 use super::shipping::{git_in, repository};
 use super::talking::{composer, play};
@@ -164,6 +164,48 @@ fn a_window_of_its_own_goes_on_at_this_computer_with_the_main_one_at_another() {
         app.click("button begin");
         works(app, &pair.here, "Four", "once more");
     });
+}
+
+/// The pages of the browser are the window's own: a tab each again as one
+/// comes back to this computer, whose background program ended while another
+/// was in front. So is the page of a window of its own that a question held up
+/// meanwhile, and that closed before it was over.
+#[test]
+fn pages_of_the_browser_stay_as_the_background_program_ends_behind_another_computer() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.ask("page on");
+    for (row, count) in [("local.Atlas", 1), ("local.Orbit", 2)] {
+        app.back_to(row);
+        app.ask("focus in");
+        app.add_tab("Browser");
+        until(|| pages(&mut app).len() == count);
+    }
+    let own = open(&mut app, &workspace(&pair.here, "Orbit"));
+    within(&mut app, own, |app| {
+        until(|| pages(app).len() == 1);
+        app.click("tab 1");
+        app.ask("command 7");
+        see(app, "\nclose card ");
+    });
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    keys_to(&mut app, Some(1));
+
+    kill_keeper(&pair.here);
+    see(&mut app, CARD);
+    app.click("ended ok");
+    within(&mut app, own, |app| {
+        see(app, "\nclose card ");
+        app.ask("quit");
+    });
+    until(|| numbers(&mut app) == [1]);
+    app.back_to("local.Atlas");
+    until(|| pages(&mut app).len() == 2 && tabs(&mut app).0.len() == 2);
+    app.back_to("local.Orbit");
+    until(|| tabs(&mut app).0.len() == 2);
+    let done = done(&mut app);
+    assert!(!done.contains("close "), "{done}");
 }
 
 /// What is left open in the main window holds up none that a person has

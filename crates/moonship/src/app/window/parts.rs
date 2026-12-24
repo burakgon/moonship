@@ -243,8 +243,7 @@ impl Viewer {
             self.clear_front(view);
         }
 
-        let pages = bar.pages();
-        for &page in &pages {
+        for page in bar.pages() {
             self.take_page(view, page);
         }
         let (mut turned, mut looked) = (Vec::new(), None);
@@ -255,9 +254,7 @@ impl Viewer {
         } else if renewed && let Some(own) = &mut self.bar {
             own.join(bar.without_terminals());
         } else {
-            for page in pages {
-                let _ = self.browser(view, &format!("close {page}"));
-            }
+            self.fleet.join_next(route.name(), bar);
         }
         if let Some(own) = self.trail_of(&route) {
             own.join(trail);
