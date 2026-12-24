@@ -335,7 +335,7 @@ fn chosen_from(bar: &Bar) -> Option<Offered> {
     let mut projects: Vec<(String, String, bool)> = Vec::new();
     for ws in bar.projects.saved() {
         if !projects.iter().any(|(root, ..)| *root == ws.root) {
-            projects.push((ws.root.clone(), ws.project.clone(), ws.git));
+            projects.push((ws.root.clone(), ws.project.clone(), ws.has_git()));
         }
     }
     Some((profiles, projects, bar.projects.last_start.clone().unwrap_or_default()))

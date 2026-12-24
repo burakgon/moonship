@@ -7,7 +7,7 @@
 //! has a line of its own and the halves stand one under the other. Nothing
 //! is cut but, at its end, the name of an agent or of a branch.
 use super::*;
-use super::place::{Half, NAMED, Says};
+use super::place::{Half, NAMED, Says, Starts};
 use crate::app::{
     look::{self as the, State},
     new_tab,
@@ -167,14 +167,26 @@ fn forms_wide(air: f64) -> ([f64; 2], f64) {
     (each, each[0] + each[1] + 6.)
 }
 
-/// How wide "from main" is with its arrow, and as much of the name of where
-/// a branch starts as `most` leaves, in pixels.
-fn from_wide(from: &str, most: i32, scale: f64) -> (String, i32, i32, i32) {
+/// Where a branch starts as it is drawn after "from": the first way `most`
+/// pixels have room for, in its runs, each with whether it is a name and how
+/// wide it is; the last way, its name cut at its end, where none has. With
+/// how wide "from" is, and all of it with its arrow.
+fn from_runs(from: &Starts, most: i32, scale: f64) -> (Vec<(String, bool, i32)>, i32, i32) {
     let px = |n: f64| (n * scale).round() as i32;
     let word = px(Style::Entry.wide("from")) + px(4.);
-    let base = crate::app::page::cut(Style::Tab, from, (most - word - px(14.)).max(px(24.)), scale);
-    let base_wide = px(Style::Tab.wide(&base)) + 1;
-    (base, word, base_wide, word + base_wide + px(14.))
+    let room = (most - word - px(14.)).max(px(24.));
+    let run = |words: String, name: bool| {
+        let wide = px(if name { Style::Tab } else { Style::Entry }.wide(&words)) + 1;
+        (words, name, wide)
+    };
+    let wide = |runs: &[(String, bool, i32)]| runs.iter().map(|(_, _, wide)| wide).sum::<i32>();
+    let mut ways = from.0.iter().map(|way| way.iter().map(|(words, name)| run(words.clone(), *name)).collect::<Vec<_>>());
+    let runs = ways.find(|runs| wide(runs) <= room).unwrap_or_else(|| {
+        let last = from.0.last().and_then(|way| way.first()).map_or("", |(words, _)| words);
+        vec![run(crate::app::page::cut(Style::Tab, last, room, scale), true)]
+    });
+    let whole = word + wide(&runs) + px(14.);
+    (runs, word, whole)
 }
 
 impl NewWorkspace {
@@ -525,7 +537,7 @@ fn says_lines(half: &Half, r: Rect, scale: f64) -> usize {
         Says::Busy(words) => wrapped(Style::Entry, words, says_room(r, false, scale) - px(DOT_ROOM), scale).len(),
         Says::Branch(_, from) => {
             let room = says_room(r, true, scale);
-            let (_, _, _, wide) = from_wide(from, room, scale);
+            let (_, _, wide) = from_runs(from, room, scale);
             if px(Style::Entry.wide(NAMED) + 7.) + wide <= room { 1 } else { 2 }
         }
     }
@@ -551,8 +563,8 @@ fn lay_half(half: Half, r: Rect, lines: usize, scale: f64) -> Laid {
             let two = lines > 1;
             // Where it starts stays whole as long as half the line holds
             // it; the name before it is cut at its end.
-            let known = !from.is_empty();
-            let (base, word, base_wide, after) = from_wide(from, if two { room } else { room / 2 }, scale);
+            let known = !from.0.is_empty();
+            let (starts, word, after) = from_runs(from, if two { room } else { room / 2 }, scale);
             let after = if known { after } else { px(14.) };
             let (words, style) = match name {
                 Some(name) => (name.clone(), Style::Tab),
@@ -567,8 +579,10 @@ fn lay_half(half: Half, r: Rect, lines: usize, scale: f64) -> Laid {
             if known {
                 runs.push(Run { rect: Rect { width: word, ..at }, words: "from".into(), name: false });
                 at.x += word;
-                runs.push(Run { rect: Rect { width: base_wide, ..at }, words: base, name: true });
-                at.x += base_wide;
+                for (words, name, wide) in starts {
+                    runs.push(Run { rect: Rect { width: wide, ..at }, words, name });
+                    at.x += wide;
+                }
             }
             let sign = Rect { x: at.x + px(4.), width: px(10.), ..at };
             arrow = Some(sign);

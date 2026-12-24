@@ -11,6 +11,7 @@
 //! `src/renderer/src/components/new-workspace/*`); T3 Code's base-branch
 //! picker searches the branches. Here the words come first and the names
 //! wait.
+use super::rows::Rows;
 use super::*;
 use crate::app::look::{self as the};
 
@@ -25,7 +26,9 @@ pub(crate) fn is_pull_base(name: &str, detail: &str, branch: &str) -> bool {
 
 /// What was asked of the project's computer for the page, and what it
 /// said.
+#[derive(Default)]
 pub(crate) enum Asked<T> {
+    #[default]
     Not,
     Asking(mpsc::Receiver<Result<String, String>>),
     Got(Result<T, String>),
@@ -38,6 +41,43 @@ impl<T> Asked<T> {
             _ => None,
         }
     }
+}
+
+/// What Start From offers of a repository, each asked for once: its open
+/// pull requests, its newest commits, and of one of several its branches,
+/// which the page itself has of one alone.
+#[derive(Default)]
+pub(crate) struct Lists {
+    bases: Asked<Vec<Base>>,
+    pulls: Asked<Vec<Pull>>,
+    commits: Asked<Vec<Commit>>,
+}
+
+impl Lists {
+    /// With its branches, as they came along.
+    pub(super) fn with(bases: Vec<Base>) -> Self {
+        Self { bases: Asked::Got(Ok(bases)), ..Self::default() }
+    }
+
+    /// Its branches, as far as they came.
+    pub(super) fn branches(&self) -> &[Base] {
+        self.bases.got().and_then(|bases| bases.as_ref().ok()).map_or(&[], Vec::as_slice)
+    }
+
+    /// Takes what came of what was asked: whether something did, and
+    /// whether its branches.
+    fn poll(&mut self) -> (bool, bool) {
+        let bases = poll(&mut self.bases, |body| super::several::branches_of(body).map(|project| project.bases));
+        (bases | poll(&mut self.pulls, parse_pulls) | poll(&mut self.commits, parse_commits), bases)
+    }
+}
+
+/// What Start From is of: the project, or the one of its repositories whose
+/// select it hangs from.
+struct Offers<'a> {
+    place: &'a Place,
+    bases: &'a [Base],
+    lists: &'a Lists,
 }
 
 /// What the project's settings say of a new branch's name: its pattern,
@@ -153,7 +193,10 @@ pub(crate) struct Opts {
     /// The words that stand where a row has no control.
     pub says: Vec<(Rect, String)>,
     pub from: Option<Rect>,
-    pub setup: Option<Rect>,
+    /// The repositories of a project with several, in the place of `from`.
+    pub rows: Option<Rows>,
+    /// What runs first, in its lines, and the link to change it.
+    pub setup: Vec<(Rect, String)>,
     pub link: Option<Rect>,
     /// The line over the tick, and the tick.
     rule: Rect,
@@ -169,6 +212,8 @@ const LABEL: f64 = 104.;
 const INSET: f64 = 16.;
 const PAD: f64 = 12.;
 const RULE: f64 = 9.;
+/// A line of what runs first in several repositories.
+const SAID: f64 = 17.;
 
 /// Where what is typed goes in a field of the card.
 pub(super) fn inside(r: Rect, scale: f64) -> Rect {
@@ -195,7 +240,8 @@ impl NewWorkspace {
 
     /// What was asked of one project is not another's.
     pub(super) fn forget_asked(&mut self) {
-        (self.rules, self.rules_anew, self.pulls, self.commits) = (Asked::Not, Asked::Not, Asked::Not, Asked::Not);
+        (self.rules, self.rules_anew, self.lists) = (Asked::Not, Asked::Not, Lists::default());
+        (self.several, self.kept_each, self.rows_scrolled, self.asking_each) = (None, Kept::default(), 0., None);
         self.branch_name = TextField::default();
     }
 
@@ -205,7 +251,21 @@ impl NewWorkspace {
         if rules {
             self.rules = std::mem::replace(&mut self.rules_anew, Asked::Not);
         }
-        rules | poll(&mut self.pulls, parse_pulls) | poll(&mut self.commits, parse_commits)
+        let mut told = rules | self.lists.poll().0;
+        let open = self.several.as_ref().and_then(|several| several.open);
+        let mut branches = false;
+        for (n, one) in self.several.iter_mut().flat_map(|several| several.ones.iter_mut().enumerate()) {
+            let (any, bases) = one.lists.poll();
+            told |= any;
+            branches |= bases && open == Some(n);
+        }
+        // Start From goes to what holds once its branches are there, where
+        // nothing was typed yet.
+        if branches && self.branches.as_ref().is_some_and(|list| list.text.value.is_empty()) {
+            let under = self.branches.as_ref().and_then(|list| list.under);
+            self.branches = Some(self.start_list(under));
+        }
+        told
     }
 
     /// Whether the commands of the agent chosen go without the project's
@@ -306,16 +366,56 @@ impl NewWorkspace {
 
     // Start from: branches, remote branches, open pull requests, commits.
 
-    /// Asks for what Start from offers besides the branches, once.
+    /// What Start from shows of, and changes.
+    fn offers(&self) -> Offers<'_> {
+        match self.several.as_ref().and_then(Several::opened) {
+            Some(one) => Offers { place: &one.place, bases: one.lists.bases.list_of(), lists: &one.lists },
+            None => {
+                let bases = if let Known::Read(project) = &self.known { &project.bases[..] } else { &[] };
+                Offers { place: &self.place, bases, lists: &self.lists }
+            }
+        }
+    }
+
+    /// Asks for what Start from offers, once: the branches of one of several
+    /// repositories, open pull requests and commits.
     fn ask_for_from(&mut self) {
         let Some(source) = &self.source else { return };
-        let (root, id) = (source.root.clone(), source.id.clone());
-        if matches!(self.pulls, Asked::Not) {
-            self.pulls = self.ask(vec!["issues".into(), "pulls".into(), root]).map_or(Asked::Not, Asked::Asking);
+        let one = self.several.as_ref().and_then(Several::opened);
+        let (folder, id) = one.map(|one| &one.of).or(source.only()).map_or((&source.root, &source.id), |one| (&one.folder, &one.asks));
+        let (folder, id, lists) = (folder.clone(), id.clone(), self.offers().lists);
+        let ask = |wanted: bool, args: Vec<String>| wanted.then(|| self.ask(args)).flatten();
+        let bases = ask(one.is_some() && matches!(lists.bases, Asked::Not), vec!["bases".into(), id.clone()]);
+        let pulls = ask(matches!(lists.pulls, Asked::Not), vec!["issues".into(), "pulls".into(), folder]);
+        let commits = ask(matches!(lists.commits, Asked::Not) && self.naming(), vec!["commits".into(), id]);
+        let lists = match self.several.as_mut().and_then(Several::opened_mut) {
+            Some(one) => &mut one.lists,
+            None => &mut self.lists,
+        };
+        if let Some(answer) = bases {
+            lists.bases = Asked::Asking(answer);
         }
-        if matches!(self.commits, Asked::Not) && self.naming() {
-            self.commits = self.ask(vec!["commits".into(), id]).map_or(Asked::Not, Asked::Asking);
+        if let Some(answer) = pulls {
+            lists.pulls = Asked::Asking(answer);
         }
+        if let Some(answer) = commits {
+            lists.commits = Asked::Asking(answer);
+        }
+    }
+
+    /// Start from's list on what holds now, under its select.
+    fn start_list(&self, under: Option<Rect>) -> Picker {
+        let entries = self.entries("");
+        let place = self.offers().place;
+        let at = entries.iter().position(|entry| match (entry, place) {
+            (Entry::Base(base), Place::From(name, detail)) => &base.name == name && &base.detail == detail,
+            (Entry::Base(base), Place::Fresh) => base.detail == DEFAULT,
+            (Entry::Commit(commit), Place::Commit(hash, _)) => &commit.hash == hash,
+            _ => false,
+        });
+        let mut picker = Picker::on(at.unwrap_or(1));
+        picker.under = under;
+        picker
     }
 
     /// Opens Start from, under its select where `under` is given.
@@ -324,16 +424,7 @@ impl NewWorkspace {
             return;
         }
         self.ask_for_from();
-        let entries = self.entries("");
-        let at = entries.iter().position(|entry| match (entry, &self.place) {
-            (Entry::Base(base), Place::From(name, detail)) => &base.name == name && &base.detail == detail,
-            (Entry::Base(base), Place::Fresh) => base.detail == DEFAULT,
-            (Entry::Commit(commit), Place::Commit(hash, _)) => &commit.hash == hash,
-            _ => false,
-        });
-        let mut picker = Picker::on(at.unwrap_or(1));
-        picker.under = under;
-        self.branches = Some(picker);
+        self.branches = Some(self.start_list(under));
     }
 
     /// Start from's rows for what is typed: each group under its heading,
@@ -345,15 +436,17 @@ impl NewWorkspace {
             query.split_whitespace().all(|word| text.contains(word))
         };
         let mut out = Vec::new();
-        let bases: &[Base] = match &self.known {
-            Known::Read(project) => &project.bases,
-            _ => &[],
-        };
+        let Offers { bases, lists, .. } = self.offers();
+        match &lists.bases {
+            Asked::Asking(_) => out.push(Entry::Head("Reading the branches…".into())),
+            Asked::Got(Err(why)) if query.is_empty() => out.push(Entry::Head(why.clone())),
+            _ => {}
+        }
         let locals = bases.iter().filter(|b| b.detail != "Remote branch" && has(&format!("{} {} {}", b.name, b.detail, b.short))).map(Entry::Base).collect();
         group(&mut out, "Branches", locals);
         let remotes = bases.iter().filter(|b| b.detail == "Remote branch" && has(&format!("{} {}", b.name, b.short))).map(Entry::Base).collect();
         group(&mut out, "Remote branches", remotes);
-        match self.pulls.got() {
+        match lists.pulls.got() {
             None => out.push(Entry::Head("Reading the open pull requests…".into())),
             Some(Err(why)) if why == crate::projects::UNKNOWN => {}
             // No GitHub remote, or gh signed out: said once, quietly.
@@ -370,7 +463,7 @@ impl NewWorkspace {
             }
         }
         if self.naming() {
-            match self.commits.got() {
+            match lists.commits.got() {
                 None => out.push(Entry::Head("Reading the recent commits…".into())),
                 Some(Err(_)) => {}
                 Some(Ok(commits)) => {
@@ -379,7 +472,7 @@ impl NewWorkspace {
                 }
             }
             let typed = query.trim();
-            if hash_like(typed) && !self.commits.list_of().iter().any(|c| c.hash.starts_with(typed)) {
+            if hash_like(typed) && !lists.commits.list_of().iter().any(|c| c.hash.starts_with(typed)) {
                 out.push(Entry::Head("Commit".into()));
                 out.push(Entry::Hash(typed.to_owned()));
             }
@@ -453,8 +546,13 @@ impl NewWorkspace {
         drop(entries);
         match (pick, chosen) {
             (Pick::Take(_), Some(Ok(place))) => {
-                self.kept_from = place.clone();
-                self.place = place;
+                match self.several.as_mut().and_then(Several::opened_mut) {
+                    Some(one) => one.place = place,
+                    None => {
+                        self.kept_from = place.clone();
+                        self.place = place;
+                    }
+                }
                 self.says = None;
                 // Chosen, the keys go to the words again, as from a half.
                 self.focus = Part::Words;
@@ -463,6 +561,9 @@ impl NewWorkspace {
             (Pick::Take(_), Some(Err(why))) => self.says = Some(why),
             (Pick::Back | Pick::Close | Pick::Take(_), _) => {}
             (Pick::Stay | Pick::Typed | Pick::Done, _) => self.branches = Some(list),
+        }
+        if let (None, Some(several)) = (&self.branches, &mut self.several) {
+            several.open = None;
         }
         Outcome::Stay
     }
@@ -502,7 +603,7 @@ impl NewWorkspace {
         let value_x = x + px(LABEL);
         let value_w = (x + width - value_x).max(px(80.));
         let mut row_y = y + px(PAD);
-        let mut opts = Opts { frame: Rect::default(), labels: vec![], name: Rect::default(), branch: None, says: vec![], from: None, setup: None, link: None, rule: Rect::default(), tick: None };
+        let mut opts = Opts { frame: Rect::default(), labels: vec![], name: Rect::default(), branch: None, says: vec![], from: None, rows: None, setup: vec![], link: None, rule: Rect::default(), tick: None };
         let mut row = |opts: &mut Opts, label: &'static str| {
             let r = Rect { x: value_x, y: row_y, width: value_w, height: px(ROW) };
             opts.labels.push((Rect { x, y: row_y, width: px(LABEL - 8.), height: px(ROW) }, label));
@@ -516,15 +617,42 @@ impl NewWorkspace {
             let says = if self.rules.got().is_some() { format!("{} · update Moonship on {} to change it", self.branch_shown(), self.computer()) } else { self.branch_shown() };
             opts.says.push((r, says));
         }
-        opts.from = Some(row(&mut opts, "Start From"));
+        match &self.several {
+            // Each of several repositories has a row, and what is under
+            // them goes down by as much.
+            Some(several) => {
+                let r = row(&mut opts, "Repositories");
+                let (rows, high) = Rows::lay(several, r, self.rows_scrolled, scale);
+                row_y += high - r.height;
+                opts.rows = Some(rows);
+            }
+            None => opts.from = Some(row(&mut opts, "Start From")),
+        }
+        let mut row = |opts: &mut Opts, label: &'static str| {
+            let r = Rect { x: value_x, y: row_y, width: value_w, height: px(ROW) };
+            opts.labels.push((Rect { x, y: row_y, width: px(LABEL - 8.), height: px(ROW) }, label));
+            row_y += px(ROW + GAP);
+            r
+        };
         opts.name = row(&mut opts, "Name");
         if self.setting_up() {
             let r = row(&mut opts, "Setup");
             let (says, link) = self.setup_says();
-            let says_w = px(Style::Quiet.wide(&says) + 4.);
             let link_w = px(Style::Title.wide(&link)) + 2;
-            opts.setup = Some(Rect { width: says_w.min(r.width), ..r });
-            opts.link = Some(Rect { x: r.x + says_w.min(r.width), width: link_w.min((r.width - says_w).max(0)), ..r });
+            if self.several.is_some() {
+                // What runs in each takes as many lines as it needs, the
+                // link one of its own.
+                let lines = super::card::wrapped(Style::Quiet, &says, r.width, scale);
+                let line = |n: usize| Rect { y: r.y + (r.height - px(SAID)) / 2 + px(SAID * n as f64), height: px(SAID), ..r };
+                let under = line(lines.len());
+                opts.link = Some(Rect { width: link_w.min(r.width), ..under });
+                row_y += under.y + under.height - r.y - r.height + (r.height - px(SAID)) / 2;
+                opts.setup = lines.into_iter().enumerate().map(|(n, says)| (line(n), says)).collect();
+            } else {
+                let says_w = px(Style::Quiet.wide(&says) + 4.);
+                opts.link = Some(Rect { x: r.x + says_w.min(r.width), width: link_w.min((r.width - says_w).max(0)), ..r });
+                opts.setup = vec![(Rect { width: says_w.min(r.width), ..r }, says)];
+            }
         }
         opts.rule = Rect { x, y: row_y - px(GAP) + px(RULE + 1.), width, height: px(1.).max(1) };
         let tick = Rect { x, y: opts.rule.y + px(1. + RULE - 3.), width, height: px(ROW) };
@@ -538,6 +666,9 @@ impl NewWorkspace {
     fn setup_says(&self) -> (String, String) {
         let project = self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
         let link = format!("Edit in {project}’s Settings…");
+        if let Some(several) = &self.several {
+            return (several.setups(&self.known_setups), link);
+        }
         let says = match &self.setup {
             Some(setup) if setup.on => format!("{} runs first ·", crate::projects::setup::short(&setup.command)),
             Some(setup) => format!("{} is proposed, not run ·", crate::projects::setup::short(&setup.command)),
@@ -557,7 +688,8 @@ impl NewWorkspace {
         self.source.as_ref().map(|source| format!("Make This the Default for {}", visible(&source.project))).unwrap_or_default()
     }
 
-    pub(super) fn draw_options(&self, p: &mut Paint<'_, '_>, theme: &Theme, opts: &Opts, keys: bool) -> Option<Rect> {
+    /// Draws the card; `area` is what the page goes on to draw in.
+    pub(super) fn draw_options(&self, p: &mut Paint<'_, '_>, theme: &Theme, opts: &Opts, area: Rect, keys: bool) -> Option<Rect> {
         let c = &theme.chrome;
         // What floats, over what is under the page's card.
         the::float(p, opts.frame, the::Float::Popover, theme);
@@ -597,6 +729,9 @@ impl NewWorkspace {
             }
             p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
         }
+        if let Some(rows) = &opts.rows {
+            self.draw_rows(p, theme, rows, area, keys);
+        }
         p.fill(opts.rule, 0., c.rule);
         if let Some(r) = opts.tick {
             let side = p.px(crate::app::theme::scale::CHECK);
@@ -604,9 +739,11 @@ impl NewWorkspace {
             the::check(p, square, self.ticked(), the::State::hover(self.hover == Some(Part::Default)).focused(keys && self.focus == Part::Default), theme);
             p.text(Rect { x: square.x + side + p.px(8.), width: r.width - side - p.px(8.), ..r }, &self.tick_says(), Style::Quiet, Align::Start, c.label);
         }
-        if let (Some(r), Some(link)) = (opts.setup, opts.link) {
-            let (says, words) = self.setup_says();
-            p.text(r, &says, Style::Quiet, Align::Start, c.secondary);
+        for (r, says) in &opts.setup {
+            p.text(*r, says, Style::Quiet, Align::Start, c.secondary);
+        }
+        if let Some(link) = opts.link {
+            let words = self.setup_says().1;
             let lit = self.hover == Some(Part::Settings);
             if self.focus == Part::Settings && keys {
                 the::ring(p, link, crate::app::theme::scale::CONTROL, theme);
@@ -634,12 +771,17 @@ impl NewWorkspace {
             let (name, aside) = self.start_value();
             let _ = writeln!(out, "select new-from {r}{} {name}{}", if self.focus == Part::From { " focus" } else { "" }, if aside.is_empty() { String::new() } else { format!(" | {aside}") });
         }
+        if let Some(rows) = &opts.rows {
+            self.describe_rows(out, rows);
+        }
         if let Some(r) = opts.tick {
             let _ = writeln!(out, "check new-default {r}{} {} {}", if self.focus == Part::Default { " focus" } else { "" }, if self.ticked() { "on" } else { "off" }, self.tick_says());
         }
-        if let (Some(r), Some(link)) = (opts.setup, opts.link) {
-            let (says, words) = self.setup_says();
+        for (r, says) in &opts.setup {
             let _ = writeln!(out, "new-setup page {r} {says}");
+        }
+        if let Some(link) = opts.link {
+            let words = self.setup_says().1;
             let _ = writeln!(out, "button new-setup-edit {link}{} {words}", if self.focus == Part::Settings { " focus" } else { "" });
         }
     }

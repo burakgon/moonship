@@ -1,5 +1,6 @@
-//! A Git repository added to a project. The project's menu offers the
-//! projects of that computer it does not have yet, and a folder chosen
+//! A Git repository added to a project. The project's menu, its page in
+//! Settings, the menu bar, Search and the page of new work offer the same:
+//! the projects of that computer it does not have yet, and a folder chosen
 //! there. A piece of work can get one more of those its project has. The
 //! computer of the project does it, off the window's thread, and says in its
 //! own words what it does not take.
@@ -162,6 +163,16 @@ impl Viewer {
             menu.add("Add Repository…", Offer::AddRepository(computer.to_owned(), root.to_owned(), None));
         } else {
             menu.sub("Add Repository", sub);
+        }
+    }
+
+    /// The same under a button that says "Add Repository…".
+    pub(super) fn offer_repositories(&mut self, view: View, computer: &str, root: &str, under: Rect) {
+        let Some(menu) = self.repositories_menu(computer, root) else { return };
+        if menu.is_empty() {
+            self.add_repository(view, computer, root, None);
+        } else {
+            self.offer_at(view, menu, Some(under));
         }
     }
 

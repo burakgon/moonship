@@ -89,9 +89,10 @@ impl Workspace {
         self.own && self.folder == self.root
     }
 
-    /// A checkout beside the project's own folder, with its own branch.
+    /// A checkout beside the project's own folder, with its own branch; of
+    /// several repositories a folder with a checkout of each.
     pub fn linked(&self) -> bool {
-        self.git && self.folder != self.root
+        self.has_git() && self.folder != self.root
     }
 
     /// The folder its changed files are named from.

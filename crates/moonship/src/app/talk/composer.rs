@@ -768,7 +768,10 @@ pub fn files_named(files: &[String], typed: &str) -> Vec<(String, String, String
             } else {
                 return None;
             };
-            Some((rank * 10_000 + path.len(), path))
+            // The files of another repository than the agent's own come after
+            // its own that are as near to what was typed.
+            let other = if path.starts_with("../") { 5_000 } else { 0 };
+            Some((rank * 10_000 + other + path.len(), path))
         })
         .collect();
     found.sort();

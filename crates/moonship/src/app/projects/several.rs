@@ -143,6 +143,11 @@ pub(crate) mod told {
     pub(crate) fn changes(name: &str) -> &'static str {
         part("changes", name)
     }
+
+    /// What is told of new work and of its end, by the name of the answer.
+    pub(crate) fn works(name: &str) -> &'static str {
+        part("works", name)
+    }
 }
 
 #[cfg(test)]

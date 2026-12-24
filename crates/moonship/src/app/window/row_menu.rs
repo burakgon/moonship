@@ -114,7 +114,7 @@ impl Viewer {
         self.project_browser_item(menu, computer, &ws.root);
         if self.bar.as_ref().is_some_and(|bar| bar.projects.ready) {
             menu.add("Project Settings…", Offer::ProjectPage(ws.id.clone()));
-            if ws.git {
+            if ws.has_git() {
                 menu.add("Clean Up Workspaces…", Offer::CleanUp(ws.id.clone()));
             }
         }

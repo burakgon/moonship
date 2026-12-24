@@ -1303,7 +1303,7 @@ impl Bar {
             status: status.to_owned(),
             detail: detail.to_owned(),
             rows,
-            bare: all && self.projects.ready && !self.projects.saved().any(|ws| ws.git),
+            bare: all && self.projects.ready && !self.projects.saved().any(Workspace::has_git),
             temps: self.projects.ready && self.projects.temps,
             bands: if all { self.projects.groups.clone() } else { Vec::new() },
             arranges: self.projects.arranges,

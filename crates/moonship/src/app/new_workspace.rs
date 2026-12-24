@@ -41,8 +41,11 @@ pub(crate) use options::is_pull_base;
 mod page;
 mod place;
 pub use page::Room;
+mod rows;
 mod several;
-pub(crate) use several::named_beside;
+pub(crate) use several::{is_taken, named_beside, project_of, said_key, starts_from, takes_of};
+pub use several::{Each, Takes};
+use several::{Kept, Several, Told as ToldOfEach};
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::{
     cell::RefCell,
@@ -81,6 +84,9 @@ pub struct Source {
     /// Where it was said its work always goes: its own folder, or a new
     /// branch (the tick "Make This the Default").
     pub always: Option<bool>,
+    /// The repositories of its project, where its computer tells them: none
+    /// where the folder is all there is.
+    pub each: Vec<Each>,
 }
 
 impl Source {
@@ -90,6 +96,7 @@ impl Source {
         let root = if ws.temp { &ws.folder } else { &ws.root };
         let linked = ws.linked() && !ws.temp;
         let own = bar.projects.own_folder(root).filter(|_| linked);
+        let main = bar.projects.main(root).unwrap_or(ws);
         Self {
             id: ws.id.clone(),
             root: root.clone(),
@@ -98,14 +105,25 @@ impl Source {
             branch: ws.branch.clone(),
             beside: linked && own.is_none(),
             own: own.map(|own| (own.id.clone(), own.folder.clone(), own.branch.clone())),
-            git: ws.git,
+            git: ws.has_git(),
             temp: ws.temp,
+            each: if ws.temp { vec![] } else { Each::all(main, ws) },
             started: last.and_then(|last| last.opens_on(&ws.root, &offered(bar).unwrap_or_default())),
             // One that keeps a single row for a folder cannot tell two
             // pieces of work in it apart: a branch, unless a person said.
             in_folder: in_folder.or((!bar.projects.named_workspaces).then_some(false)),
             always: last.and_then(|last| last.always_in_folder(&ws.root)),
         }
+    }
+
+    /// Whether this is a piece of work, not the project itself.
+    fn linked(&self) -> bool {
+        self.own.is_some() || self.beside
+    }
+
+    /// The one repository a folder without Git holds, where it holds one.
+    fn only(&self) -> Option<&Each> {
+        self.each.first().filter(|_| self.each.len() == 1)
     }
 
     /// The row of the project's own folder, that folder, and the branch
@@ -155,6 +173,16 @@ pub struct Work {
     pub name: String,
     pub branch: String,
     pub folder: String,
+    /// Its other repositories, each by its id there and the way to it from
+    /// that folder.
+    pub others: Vec<(String, String)>,
+}
+
+impl Work {
+    pub fn of(ws: &Workspace) -> Self {
+        let others = ws.repositories.iter().filter(|one| one.id != ws.id && !one.missing).map(|one| (one.id.clone(), one.at.clone()));
+        Self { id: ws.id.clone(), name: ws.name.clone(), branch: ws.branch.clone(), folder: ws.folder.clone(), others: others.collect() }
+    }
 }
 
 impl Place {
@@ -167,17 +195,19 @@ impl Place {
     /// of a branch changes when it moves: its name is enough if no other has
     /// it.
     pub fn find<'a>(&self, project: &'a Project) -> Option<&'a Base> {
-        let bases = &project.bases;
         match self {
             Place::Fresh => project.usual(),
-            Place::Here => bases.first(),
-            Place::From(name, detail) => {
-                let mut same = bases.iter().filter(|base| &base.name == name);
-                let exact = same.clone().find(|base| &base.detail == detail);
-                exact.or_else(|| same.next().filter(|_| same.next().is_none()))
-            }
-            Place::Folder | Place::Work(_) | Place::Commit(..) => None,
+            Place::Here => project.bases.first(),
+            _ => self.among(&project.bases),
         }
+    }
+
+    /// The same of a branch that was chosen by its name.
+    fn among<'a>(&self, bases: &'a [Base]) -> Option<&'a Base> {
+        let Place::From(name, detail) = self else { return None };
+        let mut same = bases.iter().filter(|base| &base.name == name);
+        let exact = same.clone().find(|base| &base.detail == detail);
+        exact.or_else(|| same.next().filter(|_| same.next().is_none()))
     }
 }
 
@@ -210,6 +240,11 @@ pub struct Order {
     /// computer names them (0.31).
     pub name: String,
     pub branch: Option<String>,
+    /// The repositories a new branch is made in, where its project has
+    /// several; and whether the start names them, which has the next new
+    /// branch of the project made in the same ones.
+    pub takes: Vec<Takes>,
+    pub names_takes: bool,
 }
 
 impl Order {
@@ -250,6 +285,11 @@ pub enum Part {
     Name,
     Settings,
     Default,
+    /// In a project with several repositories, in the place of Start From:
+    /// the tick of each, where each starts, and Add Repository….
+    Tick(usize),
+    FromOf(usize),
+    AddRepository,
     /// The × of a file over the field.
     Unfile(usize),
     /// The field's "+", for pictures and files.
@@ -324,9 +364,13 @@ impl Note {
 enum Known {
     /// A folder without Git has no branches.
     Nothing,
-    Reading(mpsc::Receiver<Result<Project, Issue>>),
+    /// What comes of it: the branches, with what is told of each of several
+    /// repositories, or what is known instead.
+    Reading(mpsc::Receiver<Result<(Project, Option<ToldOfEach>), Known>>),
     Read(Project),
     Failed(Issue),
+    /// Not read either, in the computer's own words.
+    Refused(String),
 }
 
 pub struct NewWorkspace {
@@ -423,20 +467,27 @@ pub struct NewWorkspace {
     /// offers, as its computer told them, of the project they were asked of.
     rules: options::Asked<options::Rules>,
     rules_anew: options::Asked<options::Rules>,
-    pulls: options::Asked<Vec<options::Pull>>,
-    commits: options::Asked<Vec<options::Commit>>,
+    lists: options::Lists,
     /// Where a branch would start, kept while the work goes into a folder
     /// that is there.
     kept_from: Place,
     /// Where it went before its page was opened for a piece of work, whose
     /// folder it goes to by itself.
     before_work: Option<Place>,
+    /// The repositories of a project that has several; what was chosen of
+    /// them before they were read; and how far their rows are scrolled, in
+    /// points, where there are more than the card shows.
+    several: Option<Several>,
+    kept_each: Kept,
+    rows_scrolled: f64,
+    /// The setups of its repositories, asked for by their folders.
+    asking_each: Option<(Vec<String>, mpsc::Receiver<Vec<Result<String, String>>>)>,
     /// The thumbnails of the pictures that go with the words.
     pictures: RefCell<Pictures>,
     /// The files "@" names: of the project and the branch it starts from,
     /// or the folder, by their keys; and those asked for.
     named: Option<(Naming, Result<Vec<String>, String>)>,
-    naming: Option<(Naming, mpsc::Receiver<Result<String, String>>)>,
+    naming: Option<(Naming, mpsc::Receiver<Result<Vec<String>, String>>)>,
     /// The conversations of its computer, asked for as the page opens.
     recent: Conversations,
     /// How far the page is scrolled, in points, where it is higher than
@@ -474,8 +525,10 @@ fn offered(bar: &Bar) -> Option<Vec<Profile>> {
     Some(bar.projects.profiles.as_ref()?.iter().filter(takes).cloned().collect())
 }
 
-/// A project's id and the key of a branch of it, or "" for its folder.
-type Naming = (String, String);
+/// What "@" names files of, the folder its agent starts in first: each by
+/// its id, the key of a branch of it, or "" for what is there now, and the
+/// way to it from there, "" for that folder itself.
+type Naming = Vec<(String, String, String)>;
 
 impl NewWorkspace {
     /// It is in another window now, as it was.
@@ -559,10 +612,13 @@ impl NewWorkspace {
             branch_name: TextField::default(),
             rules: options::Asked::Not,
             rules_anew: options::Asked::Not,
-            pulls: options::Asked::Not,
-            commits: options::Asked::Not,
+            lists: options::Lists::default(),
             kept_from: Place::Fresh,
             before_work: None,
+            several: None,
+            kept_each: Kept::default(),
+            rows_scrolled: 0.,
+            asking_each: None,
             pictures: RefCell::default(),
             named: None,
             naming: None,
@@ -753,6 +809,9 @@ impl NewWorkspace {
         if card.place.branches() {
             card.kept_from = card.place.clone();
         }
+        if let Some(kept) = Kept::of(order.takes, order.names_takes) {
+            card.kept_each = kept;
+        }
         (card.chat, card.usual_chat) = (order.chat, order.chat);
         if card.profiles.is_some() {
             card.take_profile(order.profile);
@@ -844,6 +903,10 @@ impl NewWorkspace {
             files: self.paths(),
             name: self.name_sent(),
             branch: self.branch_sent(),
+            takes: self.several.as_ref().filter(|_| self.branch_there()).map(Several::takes).unwrap_or_default(),
+            // A piece of work has the branch in its own repositories: only
+            // ticks a person turned there are the project's from then on.
+            names_takes: self.several.as_ref().is_some_and(|several| several.by_hand) || self.source.as_ref().is_some_and(|source| !source.linked()),
         }
     }
 
@@ -937,27 +1000,46 @@ impl NewWorkspace {
     /// known, a repository is taken to have one. A folder made for one thing
     /// has none: it is kept as a project first.
     fn branching(&self) -> bool {
-        self.source.as_ref().is_some_and(|source| source.git && !source.temp) && !matches!(&self.known, Known::Read(project) if project.bases.is_empty())
+        self.source.as_ref().is_some_and(|source| source.git && !source.temp)
+            && self.several.as_ref().is_none_or(|several| several.stuck().is_none())
+            && !matches!(&self.known, Known::Read(project) if project.bases.is_empty())
     }
 
     /// Asks the computer what the project's setup is now: its file may say
     /// something else since the list was read.
     fn read_setup(&mut self) {
-        if !self.setups || self.asking.is_some() {
+        if !self.setups || self.asking.is_some() || self.asking_each.is_some() {
             return;
         }
-        let Some(root) = self.source.as_ref().map(|source| source.root.clone()) else { return };
+        let Some(source) = &self.source else { return };
+        // Of several repositories each has its own: they are asked for once
+        // the card that says them is open.
+        if !source.each.is_empty() {
+            if self.options || source.only().is_some() {
+                let folders: Vec<String> = source.each.iter().filter(|one| !one.missing).map(|one| one.folder.clone()).collect();
+                let all = folders.iter().map(|folder| vec!["setup".to_owned(), folder.clone()]).collect();
+                self.asking_each = self.asked(move |ask| Vec::into_iter(all).map(|args: Vec<String>| ask(&args)).collect()).map(|answers| (folders, answers));
+            }
+            return;
+        }
+        let root = source.root.clone();
         self.asking = self.ask(vec!["setup".to_owned(), root]);
     }
 
     /// Asks the project's computer `args` off the window's thread: the
     /// answer comes with a wake.
     fn ask(&self, args: Vec<String>) -> Option<mpsc::Receiver<Result<String, String>>> {
+        self.asked(move |ask| ask(&args))
+    }
+
+    /// Asks the project's computer what `all` asks, off the window's thread:
+    /// what comes of it comes with a wake.
+    fn asked<T: Send + 'static>(&self, all: impl FnOnce(&dyn Fn(&[String]) -> Result<String, String>) -> T + Send + 'static) -> Option<mpsc::Receiver<T>> {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), self.waker.clone());
         let asking = std::thread::Builder::new().name("new-workspace".into()).spawn(move || {
-            let args: Vec<_> = args.iter().map(String::as_str).collect();
-            if tx.send(projects::request(&connection, &args)).is_ok()
+            let ask = |args: &[String]| projects::request(&connection, &args.iter().map(String::as_str).collect::<Vec<_>>());
+            if tx.send(all(&ask)).is_ok()
                 && let Some(waker) = waker
             {
                 waker.wake();
@@ -985,8 +1067,29 @@ impl NewWorkspace {
         }
     }
 
-    /// Takes the computer's answer about the setup.
+    /// Takes the computer's answer about the setup, or those about each
+    /// repository's.
     fn poll_setup(&mut self) -> bool {
+        if let Some((folders, answers)) = &self.asking_each {
+            let answers = match answers.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(_) => vec![],
+                Ok(answers) => answers,
+            };
+            for (folder, answer) in folders.iter().zip(answers) {
+                // One that did not say is as it was known.
+                let Ok(body) = answer else { continue };
+                match Setup::of(&body) {
+                    Some(setup) => self.known_setups.insert(folder.clone(), setup),
+                    None => self.known_setups.remove(folder),
+                };
+            }
+            self.asking_each = None;
+            if let Some(only) = self.source.as_ref().and_then(Source::only) {
+                self.setup = self.known_setups.get(&only.folder).cloned();
+            }
+            return true;
+        }
         let Some(answer) = &self.asking else { return false };
         let answer = match answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return false,
@@ -1033,7 +1136,7 @@ impl NewWorkspace {
     /// to the words.
     pub fn close_options(&mut self) {
         self.options = false;
-        if matches!(self.focus, Part::Name | Part::Branch | Part::From | Part::Default | Part::Settings) {
+        if matches!(self.focus, Part::Name | Part::Branch | Part::From | Part::Default | Part::Settings | Part::Tick(_) | Part::FromOf(_) | Part::AddRepository) {
             self.focus = Part::Words;
         }
     }
@@ -1087,8 +1190,15 @@ impl NewWorkspace {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
         let (id, folder, names) = (source.id.clone(), source.folder.clone(), self.names);
+        // What a project's repositories are told by tells each of them.
+        let each = !source.each.is_empty();
         let reading = std::thread::Builder::new().name("branches".into()).spawn(move || {
-            if tx.send(branches(&connection, &id, &folder, names)).is_ok() {
+            let told = if each {
+                several::ask(&connection, &id).map_err(Known::Refused)
+            } else {
+                branches(&connection, &id, &folder, names).map(|project| (project, None)).map_err(Known::Failed)
+            };
+            if tx.send(told).is_ok() {
                 waker.wake();
             }
         });
@@ -1109,16 +1219,24 @@ impl NewWorkspace {
 
     /// What "@" names files of: the project, and the branch it starts
     /// from or "" for the folder as it is; none while the branch is not
-    /// known.
+    /// known. What starts from a commit has the files of the branch that is
+    /// checked out, as nearly all of them are.
     fn naming_key(&self) -> Option<Naming> {
         let source = self.source.as_ref()?;
+        let as_it_is = |id: &str, at: &str| (id.to_owned(), String::new(), at.to_owned());
         if let Place::Work(work) = &self.place {
-            return Some((work.id.clone(), String::new()));
+            return Some(std::iter::once(as_it_is(&work.id, "")).chain(work.others.iter().map(|(id, at)| as_it_is(id, at))).collect());
         }
         if !self.branch_there() {
-            return Some((source.own().0.to_owned(), String::new()));
+            let others = source.each.iter().filter(|one| one.folder != source.root && !one.missing);
+            return Some(std::iter::once(as_it_is(source.own().0, "")).chain(others.map(|one| as_it_is(&one.id, &one.at))).collect());
         }
-        Some((source.id.clone(), self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect()))
+        if let Some(several) = &self.several {
+            return several.named_from(&source.id);
+        }
+        let Known::Read(project) = &self.known else { return None };
+        let base = if matches!(self.place, Place::Commit(..)) { Place::Here.find(project) } else { self.place.find(project) };
+        Some(vec![(source.id.clone(), said_key(base?), String::new())])
     }
 
     /// The menu for what is written now: the files whose names have what
@@ -1140,7 +1258,9 @@ impl NewWorkspace {
             }
             _ => vec![],
         };
-        if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref()) && let Some(key) = key {
+        if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref())
+            && let Some(key) = key
+        {
             self.ask_named(key);
         }
         let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
@@ -1149,14 +1269,22 @@ impl NewWorkspace {
 
     fn ask_named(&mut self, key: Naming) {
         let (tx, rx) = mpsc::channel();
-        let (connection, waker) = (self.connection.clone(), self.waker.clone());
-        let mut args = vec!["files".to_owned(), key.0.clone()];
-        if !key.1.is_empty() {
-            args.push(key.1.clone());
-        }
+        let (connection, waker, all) = (self.connection.clone(), self.waker.clone(), key.clone());
+        let read = move || {
+            let mut files = Vec::new();
+            for (n, (id, key, at)) in all.iter().enumerate() {
+                let args = ["files", id, key];
+                match projects::request(&connection, if key.is_empty() { &args[..2] } else { &args }) {
+                    Ok(text) => files.extend(text.lines().filter(|line| !line.is_empty()).map(|path| if at.is_empty() { path.to_owned() } else { format!("{at}/{path}") })),
+                    Err(why) if n == 0 => return Err(why),
+                    // The others are named without one that cannot be read.
+                    Err(_) => {}
+                }
+            }
+            Ok(files)
+        };
         let asking = std::thread::Builder::new().name("files".into()).spawn(move || {
-            let args: Vec<_> = args.iter().map(String::as_str).collect();
-            if tx.send(projects::request(&connection, &args)).is_ok()
+            if tx.send(read()).is_ok()
                 && let Some(waker) = waker
             {
                 waker.wake();
@@ -1174,8 +1302,7 @@ impl NewWorkspace {
             Err(_) => Err("Cannot reach this computer.".to_owned()),
             Ok(answer) => answer,
         };
-        let files = answer.map(|text| text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
-        self.named = Some((key.clone(), files));
+        self.named = Some((key.clone(), answer));
         self.naming = None;
         if self.composer.menu.is_some() {
             self.follow();
@@ -1188,7 +1315,10 @@ impl NewWorkspace {
         if self.source.is_none() {
             return "Choose a folder first: its files can be named then.".into();
         }
-        match self.named.as_ref().filter(|(of, _)| Some(of) == self.naming_key().as_ref()) {
+        let key = self.naming_key();
+        match self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()) {
+            // Its branches are not to be had, and so no files of one.
+            None if key.is_none() && !matches!(self.known, Known::Reading(_)) => "The project’s files cannot be read.".into(),
             None => "Reading the project’s files…".into(),
             Some((_, Err(_))) => "The project’s files cannot be read.".into(),
             Some((_, Ok(_))) => "No file of the project has that name.".into(),
@@ -1221,11 +1351,38 @@ impl NewWorkspace {
         self.known = match answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(_) => Known::Failed(Issue::Offline),
-            Ok(Ok(project)) => Known::Read(project),
-            Ok(Err(issue)) => Known::Failed(issue),
+            Ok(Ok((project, told))) => {
+                let counted = told.as_ref().is_some_and(|told| told.changed.is_some());
+                self.take_told(&project, told);
+                self.known = Known::Read(project);
+                // What is not committed there came along.
+                if !counted {
+                    self.count();
+                }
+                return true;
+            }
+            Ok(Err(known)) => known,
         };
-        self.count();
         true
+    }
+
+    /// What was told of each repository, where there are several: ticks and
+    /// starting points a person chose stay.
+    fn take_told(&mut self, project: &Project, told: Option<ToldOfEach>) {
+        let kept = self.several.take().map_or_else(|| std::mem::take(&mut self.kept_each), |several| several.kept());
+        let (Some(source), Some(told)) = (&self.source, told) else { return };
+        self.changed = told.changed.or(self.changed);
+        self.several = Several::of(told, project, source, self.kept_from == Place::Here, &kept);
+        // Another repository came to the one there was: what that was to
+        // start from holds for it.
+        if matches!(self.kept_from, Place::From(..) | Place::Commit(..))
+            && let Some(own) = self.several.as_mut().and_then(|several| several.ones.iter_mut().find(|one| one.own))
+        {
+            own.place = std::mem::replace(&mut self.kept_from, Place::Fresh);
+            if self.place.branches() {
+                self.place = Place::Fresh;
+            }
+        }
     }
 
     fn base(&self) -> Option<&Base> {
@@ -1275,6 +1432,7 @@ impl NewWorkspace {
                 return Note::wrong(format!("Update Moonship on {} to start a branch there.", self.computer()));
             }
             Known::Failed(issue) if self.place.branches() => return Note::wrong(issue.message()),
+            Known::Refused(why) if self.place.branches() => return Note::wrong(why.clone()),
             _ => {}
         }
         if !self.files_go() {
@@ -1554,6 +1712,11 @@ impl NewWorkspace {
                 let (scale, _size) = talk::grown(scale);
                 self.composer.editor.scroll(scroll.dy, scroll.precise, form.card.words, scale);
             }
+            // More repositories than the card shows scroll in it.
+            Event::Scroll(scroll) if let Some(rows) = form.options.as_ref().and_then(|opts| opts.rows.as_ref()) && rows.most > 0 && rows.shown.contains(scroll.x, scroll.y) => {
+                let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
+                self.rows_scrolled = (self.rows_scrolled - by).clamp(0., f64::from(rows.most) / scale);
+            }
             // Higher than the window, the page scrolls.
             Event::Scroll(scroll) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
@@ -1707,6 +1870,29 @@ impl NewWorkspace {
                 self.open_from_under(under);
                 Outcome::Stay
             }
+            Part::Tick(at) => {
+                self.focus = part;
+                self.says = None;
+                if let Some(several) = &mut self.several {
+                    several.turn(at);
+                }
+                Outcome::Stay
+            }
+            Part::FromOf(at) => {
+                (self.held, self.focus) = (None, part);
+                let bottom = form.area.y + form.area.height;
+                let row = form.options.as_ref().and_then(|opts| opts.rows.as_ref()?.each.get(at)?.from);
+                if let Some(several) = &mut self.several {
+                    several.open = Some(at);
+                }
+                self.open_from_under(row.filter(|r| r.y + r.height + r.height * 12 <= bottom));
+                Outcome::Stay
+            }
+            Part::AddRepository => {
+                self.held = None;
+                let under = form.options.as_ref().and_then(|opts| opts.rows.as_ref()?.add);
+                under.map_or(Outcome::Stay, |under| Outcome::Menu(part, under))
+            }
             Part::Default => {
                 let Some(source) = &mut self.source else { return Outcome::Stay };
                 // Ticked, the project's work goes to a new branch from now;
@@ -1753,7 +1939,7 @@ impl NewWorkspace {
                 }
                 0x24 | 0x4c => return if key.repeat { Outcome::Stay } else { self.press(Part::Start, form) },
                 0x30 => {
-                    self.tab(key.modifiers & modifiers::SHIFT != 0, form);
+                    self.tab(key.modifiers & modifiers::SHIFT != 0, form, scale);
                     return Outcome::Stay;
                 }
                 _ => {}
@@ -1811,7 +1997,7 @@ impl NewWorkspace {
                     return Outcome::Stay;
                 }
                 0x30 => {
-                    self.tab(key.modifiers & modifiers::SHIFT != 0, form);
+                    self.tab(key.modifiers & modifiers::SHIFT != 0, form, scale);
                     return Outcome::Stay;
                 }
                 0x31 | 0x7d if self.focus != Part::Words => {
@@ -1835,7 +2021,7 @@ impl NewWorkspace {
     /// The focus goes to the next part, or with Shift to the one before, as
     /// they stand on the page: into the card of the details where it is
     /// open, in the order of its rows.
-    fn tab(&mut self, back: bool, form: &page::Form) {
+    fn tab(&mut self, back: bool, form: &page::Form, scale: f64) {
         let mut order = vec![Part::Words, Part::Agent];
         if form.card.forms.is_some() {
             order.push(Part::Form(true));
@@ -1850,7 +2036,10 @@ impl NewWorkspace {
             }
         }
         if let Some(opts) = &form.options {
-            let there = [(Part::Branch, opts.branch.is_some()), (Part::From, opts.from.is_some()), (Part::Name, true), (Part::Settings, opts.link.is_some()), (Part::Default, opts.tick.is_some())];
+            order.extend(opts.branch.map(|_| Part::Branch));
+            order.extend(opts.from.map(|_| Part::From));
+            order.extend(opts.rows.iter().flat_map(|rows| rows.parts()));
+            let there = [(Part::Name, true), (Part::Settings, opts.link.is_some()), (Part::Default, opts.tick.is_some())];
             order.extend(there.into_iter().filter(|(_, there)| *there).map(|(part, _)| part));
         }
         if form.project.is_some() {
@@ -1859,6 +2048,10 @@ impl NewWorkspace {
         let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
         let by = if back { order.len() - 1 } else { 1 };
         self.focus = order[(at + by) % order.len()];
+        // A repository's row out of sight comes into it with the keys.
+        if let (Part::Tick(n) | Part::FromOf(n), Some(rows)) = (self.focus, form.options.as_ref().and_then(|opts| opts.rows.as_ref())) {
+            self.rows_scrolled = (self.rows_scrolled + f64::from(rows.off(n)) / scale).clamp(0., f64::from(rows.most) / scale);
+        }
     }
 
     pub fn failed(&mut self, reason: String) {
@@ -1892,10 +2085,11 @@ impl NewWorkspace {
         }
         // Once nobody is at work in the project's own folder any more, what
         // they left there is counted anew.
-        let busy = self.source.as_ref().is_some_and(|source| !bar.at_work_in(source.own().1).is_empty());
+        let busy = self.busy_now(bar);
         if std::mem::replace(&mut self.busy, busy) && !busy {
             self.count();
         }
+        let each = self.follow_each(view, bar);
         // The work whose folder this goes into was archived: its folder is
         // gone with it, and the project's own place holds again.
         if let Place::Work(work) = &self.place
@@ -1916,10 +2110,10 @@ impl NewWorkspace {
         };
         if bar.projects.saved().any(|ws| ws.root == source.root) {
             self.listed = true;
-            return false;
+            return each;
         }
         if !self.listed {
-            return false;
+            return each;
         }
         match next() {
             Some(next) => self.change(view, Change::Project(next)),
@@ -1928,6 +2122,28 @@ impl NewWorkspace {
                 self.leave_project();
                 self.forget_asked();
             }
+        }
+        true
+    }
+
+    /// Follows its project's repositories as the list has them now: where
+    /// one came, went or is another, all are read anew. Whether what is said
+    /// of them changed.
+    fn follow_each(&mut self, view: View, bar: &Bar) -> bool {
+        let Some(source) = self.source.as_ref().filter(|source| !source.temp) else { return false };
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == source.id) else { return false };
+        let each = Each::all(bar.projects.main(&source.root).unwrap_or(ws), ws);
+        if each == source.each {
+            return false;
+        }
+        let which = |each: &[Each]| each.iter().map(|one| (one.id.clone(), one.asks.clone(), one.folder.clone(), one.missing)).collect::<Vec<_>>();
+        let others = which(&each) != which(&source.each);
+        if let Some(source) = &mut self.source {
+            (source.each, source.git) = (each, ws.has_git());
+        }
+        if others {
+            self.read(view);
+            self.read_setup();
         }
         true
     }
@@ -1998,7 +2214,8 @@ impl NewWorkspace {
             Part::Plus => Some("Attach pictures or files".into()),
             // Who is at work there stands in the place of what happens to
             // the files.
-            Part::Folder => self.source.as_ref().filter(|source| !bar.at_work_in(source.own().1).is_empty()).map(|source| self.folder_says(source)),
+            // Of many repositories the half says how many, the tip which.
+            Part::Folder => self.source.as_ref().filter(|source| source.each.len() > 1 || !bar.at_work_in(source.own().1).is_empty()).map(|source| self.folder_says(source, true)),
             // The whole name, where the half has no room for it, and the key
             // that opens its details.
             Part::Details => {
@@ -2006,6 +2223,13 @@ impl NewWorkspace {
                 let key = if key.is_empty() { key } else { format!(" ({key})") };
                 Some(format!("{}: its name, where it starts and what runs first{key}", self.branch_says().words()))
             }
+            Part::Tick(at) => {
+                let several = self.several.as_ref()?;
+                let one = several.ones.get(at)?;
+                Some(several.stays(at).filter(|_| one.why.is_none()).unwrap_or_else(|| format!("{}\n{}", one.name(), visible(&one.of.folder))))
+            }
+            Part::FromOf(at) => self.several.as_ref()?.ones.get(at).map(several::One::from_tip),
+            Part::AddRepository => Some("Work of this project gets it too, on the same branch".into()),
             Part::Clear => Some("Choose another place".into()),
             Part::Settings => Some(format!("Its setup is changed on {}'s page in Settings", project())),
             Part::Default => Some("New work of this project goes to a new branch from now: Settings › Projects says it too".into()),
@@ -2037,7 +2261,7 @@ impl NewWorkspace {
 impl Part {
     /// Whether it opens a menu or a card, which it does on the press.
     fn opens(self) -> bool {
-        matches!(self, Part::Project | Part::Agent | Part::From | Part::Details)
+        matches!(self, Part::Project | Part::Agent | Part::From | Part::Details | Part::FromOf(_) | Part::AddRepository)
     }
 }
 
@@ -2125,10 +2349,13 @@ mod tests {
             branch_name: TextField::default(),
             rules: options::Asked::Not,
             rules_anew: options::Asked::Not,
-            pulls: options::Asked::Not,
-            commits: options::Asked::Not,
+            lists: options::Lists::default(),
             kept_from: Place::Fresh,
             before_work: None,
+            several: None,
+            kept_each: Kept::default(),
+            rows_scrolled: 0.,
+            asking_each: None,
             pictures: RefCell::default(),
             named: None,
             naming: None,
@@ -2210,7 +2437,7 @@ mod tests {
         let (x, y) = (f64::from(form.lead.x + 20), f64::from(form.lead.y + form.lead.height / 2));
         assert_eq!((card.at(&there, x, y), card.at(&form, x, y)), (Some(Part::Project), None));
         for _ in 0..12 {
-            card.tab(false, &form);
+            card.tab(false, &form, 2.);
             assert_ne!(card.focus, Part::Project);
         }
     }
@@ -2377,7 +2604,7 @@ mod tests {
         assert_eq!((card.order().place.clone(), card.order().folder()), (Place::Fresh, ""));
         assert_eq!(noted(&card), Some(("orbit’s own folder is not in the list. Open it to start work there.".into(), false)));
         // The cross on the folder of a piece of work gives that one back.
-        card.place = Place::Work(Work { id: "9c".into(), name: "fix-the-lens".into(), branch: "fix-the-lens".into(), folder: "/work/orbit-lens".into() });
+        card.place = Place::Work(Work { id: "9c".into(), name: "fix-the-lens".into(), branch: "fix-the-lens".into(), folder: "/work/orbit-lens".into(), others: vec![] });
         assert_eq!((halves(&card, &bar)[0].0, noted(&card)), ("work", None));
         let form = card.form(&bar, room());
         card.press(Part::Clear, &form);
@@ -2420,11 +2647,14 @@ mod tests {
         card.source = Some(Source::of(&bar.projects.workspaces[0], &bar));
         assert_eq!(halves(&card, &bar)[0], says(&[("folder", true, "Project Folder", "On main, in your own files")])[0]);
         assert_eq!(card.order().folder(), "/work/orbit");
-        assert_eq!(card.naming_key(), Some(("7f".into(), String::new())));
+        assert_eq!(card.naming_key(), Some(vec![("7f".into(), String::new(), String::new())]));
         // A new branch goes on from the row's.
         card.choose(Place::Here);
         assert_eq!((card.order().source.id.as_str(), halves(&card, &bar)[1].3.as_str()), ("9c", "Named after your task, from ms/skip-idle-frames"));
-        assert_eq!(card.naming_key().map(|(id, _)| id).as_deref(), Some("9c"));
+        assert_eq!(card.naming_key(), Some(vec![("9c".into(), "01".repeat(32), String::new())]));
+        // From a commit the files are those of the branch checked out there.
+        card.choose(Place::Commit("1f13b37c0".into(), "Skip them".into()));
+        assert_eq!(card.naming_key(), Some(vec![("9c".into(), "01".repeat(32), String::new())]));
         // The project's own row is both at once.
         let own = Source::of(&bar.projects.workspaces[1], &bar);
         assert_eq!((own.own(), own.own.is_none()), (("7f", "/work/orbit", "main"), true));
@@ -2459,12 +2689,12 @@ mod tests {
     #[test]
     fn the_folder_of_work_that_is_there_already_is_one_half_until_its_cross_brings_the_two_back() {
         let (bar, card) = (bar(), opened());
-        let work = Work { id: "9c".into(), name: "Skip idle frames".into(), branch: "ms/skip-idle-frames".into(), folder: "/work/.trees/skip".into() };
+        let work = Work { id: "9c".into(), name: "Skip idle frames".into(), branch: "ms/skip-idle-frames".into(), folder: "/work/.trees/skip".into(), others: vec![] };
         let mut card = card.with_work(work.clone());
         assert_eq!(halves(&card, &bar), says(&[("work", true, "Skip idle frames", "On ms/skip-idle-frames, in the folder it already has")]));
         assert_eq!((card.order().place.clone(), card.order().folder(), card.order().branch), (Place::Work(work), "/work/.trees/skip", None));
         // "@" names that folder's files, and there are no details to open.
-        assert_eq!(card.naming_key(), Some(("9c".into(), String::new())));
+        assert_eq!(card.naming_key(), Some(vec![("9c".into(), String::new(), String::new())]));
         card.turn_details(&bar, room());
         assert!(!card.options && matches!(card.place, Place::Work(_)));
         let form = card.form(&bar, room());
@@ -2475,7 +2705,7 @@ mod tests {
         card.press(Part::Clear, &form);
         assert_eq!(halves(&card, &bar).iter().map(|half| (half.0, half.1)).collect::<Vec<_>>(), [("folder", true), ("branch", false)]);
         // To the place the project's work goes to, as the page opens with.
-        let mut card = card.with_work(Work { id: "9c".into(), name: "Skip idle frames".into(), branch: String::new(), folder: "/work/.trees/skip".into() });
+        let mut card = card.with_work(Work { id: "9c".into(), name: "Skip idle frames".into(), branch: String::new(), folder: "/work/.trees/skip".into(), others: vec![] });
         assert_eq!(halves(&card, &bar)[0].3, "In the folder it already has");
         card.source.as_mut().unwrap().in_folder = Some(false);
         card.press(Part::Clear, &form);
@@ -2515,11 +2745,11 @@ mod tests {
         let mut order = vec![];
         for _ in 0..13 {
             order.push(card.focus);
-            card.tab(false, &form);
+            card.tab(false, &form, 2.);
         }
         assert_eq!(order[..5], [Part::Branch, Part::From, Part::Name, Part::Settings, Part::Default]);
         assert_eq!(order[5..], [Part::Project, Part::Words, Part::Agent, Part::Form(true), Part::Start, Part::Folder, Part::NewBranch, Part::Details]);
-        card.tab(true, &form);
+        card.tab(true, &form, 2.);
         assert_eq!(card.focus, Part::Details, "back from the name as it came");
         // A name written there is the branch's, and one Git takes for none
         // says why and starts nothing.

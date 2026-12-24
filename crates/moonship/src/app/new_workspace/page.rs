@@ -260,6 +260,9 @@ impl NewWorkspace {
         }
         // The details lie over what is under them.
         if let Some(opts) = form.options.as_ref().filter(|opts| opts.frame.contains(x, y)) {
+            if let Some(part) = opts.rows.as_ref().and_then(|rows| rows.at(x, y)) {
+                return Some(part);
+            }
             let fields = [(Part::From, opts.from), (Part::Name, Some(opts.name)), (Part::Branch, opts.branch), (Part::Default, opts.tick), (Part::Settings, opts.link)];
             return fields.into_iter().find(|(_, r)| r.is_some_and(|r| r.contains(x, y))).map(|(part, _)| part);
         }
@@ -359,7 +362,7 @@ impl NewWorkspace {
         // the card.
         let mut field = None;
         if let Some(opts) = &form.options {
-            field = self.draw_options(&mut p, theme, opts, room.keys);
+            field = self.draw_options(&mut p, theme, opts, area, room.keys);
         }
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
             let (scale, _size) = talk::grown(scale);

@@ -268,7 +268,7 @@ impl Viewer {
         let (project, to) = if ws.temp || ws.main() {
             (Some(ws), To::Usual)
         } else {
-            (bar.projects.main(&ws.root), To::Work(Work { id: ws.id.clone(), name: ws.name.clone(), branch: ws.branch.clone(), folder: ws.folder.clone() }))
+            (bar.projects.main(&ws.root), To::Work(Work::of(ws)))
         };
         if let Some(source) = project.map(|ws| Source::of(ws, bar)) {
             self.compose(view, Some(source), to);
@@ -791,6 +791,11 @@ impl Viewer {
             new_workspace::Outcome::Folder => self.want_folder(view),
             new_workspace::Outcome::Form(chat) => self.new_work_form(view, chat),
             new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
+            new_workspace::Outcome::Menu(Part::AddRepository, rect) => {
+                if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
+                    self.offer_repositories(view, route.name(), &root, rect);
+                }
+            }
             new_workspace::Outcome::Menu(_, rect) => self.card_menu(view, rect),
             new_workspace::Outcome::Start => self.start_card(view),
             // The project's page in Settings, where its setup is changed;

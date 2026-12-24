@@ -492,6 +492,86 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
     until(|| tabs(&mut app).iter().any(|tab| tab == "front server #8 Keep the login"));
 }
 
+/// The page of new work with its details open, one line for each tick,
+/// starting point and sentence of the card, without its places.
+fn details(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let line = |line: &str| {
+        let (what, rest) = ["new-tick ", "new-from-of ", "new-tick-why ", "new-setup ", "new-beside "].into_iter().find_map(|what| Some((what.trim_end(), line.strip_prefix(what)?)))?;
+        let (which, rest) = rest.split_once(' ')?;
+        let says = rest.splitn(5, ' ').nth(4)?;
+        Some(if which == "page" { format!("{what} {says}") } else { format!("{what} {which} {says}") })
+    };
+    scene.lines().filter_map(line).collect()
+}
+
+/// New work in a project with several repositories: each half says which it
+/// is about, the details have a tick and a starting point for each, and the
+/// branch is made in those that are ticked, in each from where it starts.
+#[test]
+fn a_new_branch_is_made_in_every_repository_that_is_ticked() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        install_in(host, ".local/bin/claude", starting::AGENT);
+        git_in(server, &host.0, &["commit", "-qam", "Draw twice"]);
+    });
+    let app = &mut both.app;
+    starting::new_card(app);
+    until(|| starting::half(app, "folder") == "Project Folder | On topic in web and server, with your 2 uncommitted files");
+    until(|| starting::half(app, "branch") == "New Branch | From main, in web and server");
+    starting::options(app);
+    until(|| details(app).len() >= 5);
+    assert_eq!(details(app), ["new-tick 0 on fixed web", "new-from-of 0 from main", "new-tick 1 on server", "new-from-of 1 from main", "new-setup Nothing runs first."]);
+    // The project's own stays; the other goes and comes back.
+    app.click("new-tick 0");
+    app.click("new-tick 1");
+    until(|| starting::place(app) == "New Branch | Named after your task, from main, in web alone");
+    app.click("new-tick 1");
+    until(|| starting::place(app) == "New Branch | Named after your task, from main, in web and server");
+    // Each has a list of its own to start from.
+    app.click("new-from-of 1");
+    see(app, "picker card ");
+    until(|| app.scene().contains(" topic"));
+    app.ask("commit topic");
+    app.ask(starting::RETURN);
+    until(|| starting::place(app) == "New Branch | Named after your task, from main in web, topic in server");
+    app.ask(starting::ESCAPE);
+    app.ask("commit Keep the login");
+    app.ask(starting::RETURN);
+    until(|| app.row("local.Keep_the_login").is_some_and(|row| row.front));
+    let tip = |folder: &Path, branch: &str| git_in(folder, &both.host.0, &["rev-parse", branch]);
+    until(|| [&both.web, &both.server].iter().all(|folder| git_in(folder, &both.host.0, &["branch", "--list", "ms/keep-the-login"]).contains("ms/keep-the-login")));
+    assert_eq!(tip(&both.web, "ms/keep-the-login"), tip(&both.web, "main"));
+    assert_eq!(tip(&both.server, "ms/keep-the-login"), tip(&both.server, "topic"));
+    // The next goes on from the branch each has there.
+    app.menu_of("workspace local.Keep_the_login");
+    app.choose("New Workspace from Here…");
+    see(app, "new-workspace page ");
+    until(|| starting::place(app) == "New Branch | Named after your task, from ms/keep-the-login, in web and server");
+}
+
+/// Work goes into the project's own repository alone once the other's tick
+/// was taken off, and the next page has the ticks as they were left.
+#[test]
+fn a_tick_that_was_taken_off_stays_off_for_the_projects_next_work() {
+    let mut both = Both::with(|host, _, _| install_in(host, ".local/bin/claude", starting::AGENT));
+    let app = &mut both.app;
+    starting::new_card(app);
+    starting::options(app);
+    until(|| details(app).len() >= 5);
+    app.click("new-tick 1");
+    app.ask(starting::ESCAPE);
+    app.ask("commit Sign in once");
+    app.ask(starting::RETURN);
+    until(|| app.row("local.Sign_in_once").is_some_and(|row| row.front));
+    assert!(git_in(&both.web, &both.host.0, &["branch", "--list", "ms/sign-in-once"]).contains("ms/sign-in-once"));
+    assert_eq!(git_in(&both.server, &both.host.0, &["branch", "--list", "ms/sign-in-once"]), "");
+    app.click("workspace local.web");
+    starting::new_card(app);
+    app.click("new-place branch");
+    until(|| starting::place(app) == "New Branch | Named after your task, from main, in web alone");
+}
+
 /// Where the worktrees of a piece of work stand, by the name its branch has.
 fn work_of(host: &Client, label: &str) -> PathBuf {
     let place = host.0.join("Moonship Workspaces");

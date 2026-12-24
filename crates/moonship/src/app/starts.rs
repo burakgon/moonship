@@ -226,14 +226,22 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
 /// another: nothing was made then. An earlier Moonship does not fetch the
 /// `latest` commit, nor is a workspace `named` there.
 fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
-    let key = match order.place {
+    // Of several repositories each says for itself where it starts.
+    let takes = new_workspace::takes_of(connection, order)?;
+    let from = new_workspace::starts_from(connection, &takes)?;
+    let ids = takes.iter().map(|one| one.id.as_str()).collect::<Vec<_>>().join(",");
+    let key = match &order.place {
         Place::Folder | Place::Work(_) | Place::Commit(..) => None,
-        _ => {
-            let project = new_workspace::branches(connection, &order.source.id, &order.source.folder, named).map_err(|issue| issue.message().to_owned())?;
-            let Some(base) = order.place.find(&project) else {
+        _ if !takes.is_empty() => None,
+        // One that tells a project's repositories starts each from its usual
+        // branch by itself.
+        Place::Fresh if !order.source.each.is_empty() => None,
+        place => {
+            let project = new_workspace::project_of(connection, &order.source, named)?;
+            let Some(base) = place.find(&project) else {
                 return Err("That branch is gone. Choose another one to start from.".into());
             };
-            Some(base.key.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+            Some(new_workspace::said_key(base))
         }
     };
     // A chat gets pictures and files with its first message, once it is
@@ -278,6 +286,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     for name in names {
         let mut args = match (&key, &order.place) {
             (Some(key), _) => vec!["create", &order.source.id, &name, if latest { "--latest" } else { "--base" }, key],
+            (None, place) if !takes.is_empty() || *place == Place::Fresh => vec!["create", &order.source.id, &name],
             // From a commit by its hash (0.31).
             (None, Place::Commit(hash, _)) => vec!["create", &order.source.id, &name, "--commit", hash],
             // In the folder of a piece of work, on the branch it has.
@@ -288,6 +297,12 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         if let Some(branch) = order.branch.as_deref().filter(|_| order.place.branches()) {
             args.extend(["--branch", branch]);
         }
+        // The repositories that get it, and where each starts that does not
+        // start from its usual branch.
+        if order.names_takes && !takes.is_empty() {
+            args.extend(["--repositories", &ids]);
+        }
+        args.extend(from.iter().map(String::as_str));
         if !order.agent.is_empty() {
             args.extend(["--agent", &order.agent]);
         }
@@ -309,7 +324,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
                 first_message(&mut made);
                 return Ok(made);
             }
-            Err(why) if why == NAME_USED || why == Issue::Conflict.message() => reason = why,
+            Err(why) if why == NAME_USED || why == Issue::Conflict.message() || order.branch.is_none() && new_workspace::is_taken(&why) => reason = why,
             Err(why) => return Err(why),
         }
     }
