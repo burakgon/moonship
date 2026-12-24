@@ -384,17 +384,17 @@ fn pictures_of_the_notes_of_several() {
     change(&folders[0], 2);
     change(&folders[1], 1);
     let mut app = window(&host, "\nship-file 0 ");
-    for (row, words) in [("ship-file 0", "Why four times?"), ("ship-file 1", "The same as in the session"), ("ship-file 1.0", "The server has to refuse it too")] {
+    let notes = [("ship-file 0", 2, "Why four times?"), ("ship-file 1", 6, "The same as in the session"), ("ship-file 1.0", 2, "The server has to refuse it too")];
+    for (row, step, words) in notes {
         app.click(row);
-        see(&mut app, "\nchange next ");
-        note_on(&mut app, "+    let step_2 = retry(2);", words);
+        see(&mut app, "\nchange-line ");
+        note_on(&mut app, &format!("+    let step_{step} = retry({step});"), words);
     }
     pictures.take(&mut app, "notes-head", &SIZES);
-    app.menu_from("notes-head list");
-    pictures.take(&mut app, "notes-list", &USUAL);
-    app.ask(starting::ESCAPE);
     app.menu_from("change more");
     pictures.take(&mut app, "notes-more", &USUAL);
+    app.choose("Notes…");
+    pictures.take(&mut app, "notes-list", &USUAL);
 }
 
 /// New work: each half, the details with two, four and nine repositories,

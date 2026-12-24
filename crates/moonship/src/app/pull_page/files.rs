@@ -625,6 +625,8 @@ impl PullPage {
             Seen::Ask(text, false) => outcome = Outcome::Ask(text),
             Seen::Ask(_, true) => outcome = Outcome::Notes(crate::app::line_notes::head::Press::Send),
             Seen::Notes(press) => outcome = Outcome::Notes(press),
+            // Its head has a "…" only where it has no room for the notes.
+            Seen::Menu(under) => outcome = Outcome::Notes(crate::app::line_notes::head::Press::List(under)),
             Seen::Offers(name, offers) => outcome = Outcome::Offers(name, offers),
             _ => {}
         }

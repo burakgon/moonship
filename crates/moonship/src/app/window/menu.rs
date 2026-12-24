@@ -392,6 +392,7 @@ impl Menu {
             match (offered.offer, offered.key) {
                 (changes::Offer::Find, _) => self.keys_of(Command::Find),
                 (changes::Offer::DeleteNotes, _) => self.danger(),
+                (changes::Offer::Notes(count @ 1..), _) => self.key(&count.to_string()),
                 // GTK names no key that nothing is held with.
                 (_, Some(("\r", 0))) if cfg!(target_os = "linux") => self.key("Enter"),
                 (_, Some((key, held))) => self.key(&crate::app::popup::key_text(key, held)),

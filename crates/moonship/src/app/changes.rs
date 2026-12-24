@@ -269,6 +269,8 @@ pub enum Offer {
     Wrap,
     Find,
     FileList,
+    /// The list of notes, this many of them not resolved.
+    Notes(usize),
     /// Every file open, or folded to its head.
     ExpandAll,
     CollapseAll,
@@ -386,6 +388,8 @@ pub struct Changes {
     /// them, and where it drew them last (0.31).
     pub notes_head: crate::app::line_notes::head::Shown,
     notes_parts: std::cell::RefCell<Vec<(crate::app::line_notes::head::Part, Rect, String)>>,
+    /// Where the head's "…" is, for the menus that open under it.
+    more_at: std::cell::Cell<Option<Rect>>,
     /// Two columns, where there is room for them.
     pub split: bool,
     /// Each file starts folded, as Settings › Diffs says (0.31).
@@ -491,6 +495,7 @@ impl Changes {
             agent: None,
             notes_head: Default::default(),
             notes_parts: Default::default(),
+            more_at: Default::default(),
             split: false,
             folded: false,
             source: None,
@@ -1188,8 +1193,8 @@ impl Changes {
 
     /// What the "…" menu holds now: how the page is shown, the folds and
     /// the list, the ways through it, what is copied; then, where they
-    /// apply, the notes deleted all at once or brought back. The notes
-    /// themselves are in the head's Notes.
+    /// apply, the notes where the head has no room for their button, and all
+    /// of them deleted at once or brought back.
     pub fn offers(&self) -> Vec<Offered> {
         let mut offers = Vec::new();
         let mut add = |title: &str, offer: Offer, ticked: Option<bool>, key: Option<(&'static str, usize)>, rule: bool| {
@@ -1212,6 +1217,10 @@ impl Changes {
         add("Copy Patch", Offer::Copy, None, None, true);
         if self.front_file().is_some() {
             add("Copy Path", Offer::CopyPath, None, None, false);
+        }
+        let head = &self.notes_head;
+        if head.unresolved + head.resolved > 0 && !self.notes_parts.borrow().iter().any(|(part, ..)| *part == crate::app::line_notes::head::Part::List) {
+            add("Notes…", Offer::Notes(head.unresolved), None, None, true);
         }
         match self.review.removed.len() {
             0 => {}
@@ -1255,6 +1264,7 @@ impl Changes {
                 self.left = 0.;
             }
             Offer::Find => return self.activate(view, Action::Find),
+            Offer::Notes(_) => return self.activate(view, Action::NotesHead(crate::app::line_notes::head::Part::List)),
             Offer::ExpandAll => return self.activate(view, Action::ExpandAll),
             Offer::CollapseAll => return self.activate(view, Action::CollapseAll),
             Offer::FileList => {
@@ -1406,7 +1416,7 @@ impl Changes {
             ShowNote(at) => self.show_note(at),
             NotesHead(part) => {
                 use crate::app::line_notes::head::{Part, press};
-                let under = self.notes_parts.borrow().iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r);
+                let under = self.notes_parts.borrow().iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r).or(self.more_at.get());
                 // With no agent to name, Send offers where they may go.
                 let part = if part == Part::Send && self.notes_head.agent.is_none() { Part::More } else { part };
                 if let Some(under) = under {

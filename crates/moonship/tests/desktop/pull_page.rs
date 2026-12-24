@@ -1302,6 +1302,14 @@ fn one_commits_changes_show_no_comments_and_all_of_them_come_back_in_place() {
     app.ask("context-choose Show Changes");
     see(&mut app, "\nchange-line 1 ");
     assert!(!app.scene().contains("\npr-files "), "{}", app.scene());
+    // What is written on its lines is a note of the person's own. Where the
+    // head over them has no room for the list, its "…" has it.
+    shipping::note_on(&mut app, "row 4", "Why so far up?");
+    app.ask("resize 460 560");
+    until(|| app.scene().contains("\nchange more ") && !app.scene().contains("\nnotes-head list "));
+    assert!(app.menu_from("change more").iter().any(|row| row.starts_with("draw.rs:")));
+    app.ask(starting::ESCAPE);
+    app.ask("resize 1280 800");
     app.click("pr all-commits");
     until(|| !app.scene().contains("\npr all-commits "));
     app.still();

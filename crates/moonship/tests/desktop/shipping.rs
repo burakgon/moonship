@@ -322,6 +322,17 @@ fn a_note_leads_to_what_it_was_written_on_while_the_diff_shows_something_else() 
     ship.app.choose("README.md:1");
     ship.see(" README.md +1 −1 front\n");
     noted(&mut ship, " Not yet");
+
+    // Where the head has no room for their button, its "…" has the list.
+    ship.app.ask("resize 760 700");
+    until(|| !ship.app.scene().contains("\nnotes-head list "));
+    assert!(ship.app.menu_from("change more").contains(&"Notes…".to_owned()));
+    ship.app.choose("Notes…");
+    ship.app.choose("pane.rs:1");
+    noted(&mut ship, " Why only here?");
+    ship.app.ask("resize 1600 900");
+    ship.see("\nnotes-head list ");
+    assert!(!ship.app.menu_from("change more").contains(&"Notes…".to_owned()));
 }
 
 /// Where no agent can write the message it is the person's to write: the

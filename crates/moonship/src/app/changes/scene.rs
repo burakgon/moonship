@@ -536,6 +536,7 @@ impl Changes {
                 Part::More => {
                     c.say(format_args!("change more"), r, "");
                     c.hit(Action::More, r);
+                    self.more_at.set(Some(r));
                 }
                 _ => {}
             }
