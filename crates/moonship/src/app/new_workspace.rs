@@ -1430,6 +1430,10 @@ impl NewWorkspace {
     fn input_page(&mut self, view: View, event: &Event, bar: &Bar, room: Room) -> Outcome {
         let form = self.form(bar, room);
         let scale = room.scale;
+        if let Some(menu) = self.composer.menu.as_mut().filter(|_| matches!(event, Event::Mouse(_) | Event::Left)) {
+            let rows = form.menu.iter().flat_map(|(_, rows)| rows);
+            menu.shows.pointed = if let Event::Mouse(mouse) = event { rows.into_iter().position(|r| r.contains(mouse.x, mouse.y)) } else { None };
+        }
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale),
             Event::Text(words) | Event::Paste(words) if let Some(field) = self.field_in_focus() => {

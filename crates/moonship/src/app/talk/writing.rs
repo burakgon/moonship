@@ -362,7 +362,7 @@ impl Talk {
         head(p, t, frame, heading, top.min(over));
         let (top, card) = (top.min(over), self.dock.card);
         self.foot = Some(Rect { y: top, height: card.y + card.height - top, ..card });
-        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, menu_over, frame.area.y) {
+        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, menu_over, frame.area.y, self.dock_hover.as_ref()) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
             cards.retain(|(_, card)| apart(card));

@@ -54,6 +54,8 @@ pub struct Shows {
     /// How far they are scrolled, and how far they can be, in points.
     pub scrolled: f64,
     pub most: f64,
+    /// The row under the pointer.
+    pub pointed: Option<usize>,
     /// Where it was drawn last, and which row was the chosen one then.
     place: Rect,
     chosen: Option<usize>,
@@ -1211,9 +1213,10 @@ impl Composer {
     /// stays under `roof`, the top of its Pane: over that it would be out
     /// of the window, or under the shade of a Pane that is not in front.
     /// Where it is, and its rows.
-    pub fn paint_menu(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32, roof: i32) -> Option<(Rect, Vec<(Press, Rect)>)> {
+    pub fn paint_menu(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32, roof: i32, hover: Option<&Press>) -> Option<(Rect, Vec<(Press, Rect)>)> {
         let asking = self.commands.is_none();
         let menu = self.menu.as_mut()?;
+        menu.shows.pointed = if let Some(Press::Menu(n)) = hover { Some(*n) } else { None };
         let foot = top - p.px(8.);
         let (w, whole) = menu_size(menu, column.width, p.scale);
         let h = menu_height(whole, foot - roof, p.scale);
@@ -1350,6 +1353,8 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
             let chosen = n == menu.chosen;
             if chosen {
                 p.fill(row, crate::app::theme::scale::HIGHLIGHT, t.over());
+            } else if menu.shows.pointed == Some(n) {
+                p.fill(row, crate::app::theme::scale::HIGHLIGHT, c.hover);
             }
             let mut at = row.x + px(8.);
             if menu.files {
@@ -1558,7 +1563,7 @@ mod tests {
         // Which rows are in sight, each with how high it is, under a Pane's
         // top at `roof`, at a scale of 2.
         let rows = |c: &mut Composer, roof: i32| {
-            let (r, rows) = c.paint_menu(&mut Paint { marks: &mut Vec::new(), scale: 2. }, &crate::app::theme::DARK, Rect { x: 40, y: 0, width: 1200, height: 800 }, 700, roof).unwrap();
+            let (r, rows) = c.paint_menu(&mut Paint { marks: &mut Vec::new(), scale: 2. }, &crate::app::theme::DARK, Rect { x: 40, y: 0, width: 1200, height: 800 }, 700, roof, None).unwrap();
             assert!(r.y >= roof && r.y + r.height == 684, "{r:?} under {roof}");
             assert!(rows.iter().all(|(_, row)| row.y >= r.y && row.y + row.height <= r.y + r.height), "{rows:?} in {r:?}");
             rows.into_iter().map(|(press, row)| if let Press::Menu(n) = press { (n, row.height) } else { unreachable!("{press:?}") }).collect::<Vec<_>>()
@@ -1584,6 +1589,13 @@ mod tests {
         c.set("/do");
         c.follow(None, &facts);
         assert_eq!((rows(&mut c, 300).as_slice(), c.menu.as_ref().unwrap().chosen), (&first[..], 0));
+        // The row under the pointer is lit too, and stays another's choice.
+        let mut lit = |hover: Option<Press>| {
+            let mut marks = Vec::new();
+            c.paint_menu(&mut Paint { marks: &mut marks, scale: 2. }, &crate::app::theme::DARK, Rect { x: 40, y: 0, width: 1200, height: 800 }, 700, 20, hover.as_ref()).unwrap();
+            (marks.iter().filter(|mark| matches!(mark, Mark::Rect { height: 60, .. })).count(), c.menu.as_ref().unwrap().chosen)
+        };
+        assert_eq!([lit(None), lit(Some(Press::Menu(0))), lit(Some(Press::Menu(3))), lit(Some(Press::Field))], [(1, 0), (1, 0), (2, 0), (1, 0)]);
     }
 
     #[test]
