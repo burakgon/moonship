@@ -520,9 +520,10 @@ impl Computer {
     /// is kept from it has it not, though the list of another of its profiles
     /// may.
     pub fn has(&self, server: &str, used: &Used) -> bool {
-        let (on, pending) = self.switched(server, used);
-        let given = if pending || used.fixed || used.why.is_empty() { on } else { used.written };
-        given || !used.theirs.is_empty()
+        match self.switched(server, used) {
+            (on, true) => on || !used.theirs.is_empty(),
+            _ => used.has(),
+        }
     }
 
     /// Whether an agent has the list's server in any of its profiles, and so
