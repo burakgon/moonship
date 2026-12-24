@@ -50,6 +50,13 @@ impl Called {
     }
 }
 
+/// Whether it keeps the conversation `id` in its own `folder` still: what was
+/// typed in one that is gone stays in its history, and asked to open such a
+/// one it begins another.
+pub fn keeps(folder: &Path, id: &str) -> bool {
+    std::fs::read_dir(folder.join("conversations")).is_ok_and(|files| files.flatten().any(|file| Path::new(&file.file_name()).file_stem().is_some_and(|name| name == id)))
+}
+
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {

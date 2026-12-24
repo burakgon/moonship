@@ -275,7 +275,7 @@ pub fn kept(agent: Agent, session: &str, home: &[(&str, Option<&str>)]) -> Optio
             crate::profiles::kept_by(agent, &variables)?
         }
     };
-    crate::conversations::kept_in(agent.chat_name(), &folder, session)
+    crate::conversations::kept_in(agent.chat_name(), &folder, session).filter(|_| agent != Agent::Antigravity || crate::antigravity::keeps(&folder, session))
 }
 
 #[cfg(test)]
@@ -308,6 +308,23 @@ mod tests {
         );
         // What a later version names that this one cannot is left out.
         assert_eq!(Told::read(r#"{"asks":[{"id":9,"lost":[{"kind":"moon","names":[]}]}]}"#), Some(Told { asks: vec![(9, Vec::new())], ..Told::default() }));
+    }
+
+    /// Looked for in the home it had, whatever this one is. What was typed to
+    /// an Antigravity stays in its history once the conversation is gone.
+    #[test]
+    fn a_conversation_that_is_gone_is_told_from_one_that_is_kept() {
+        const ID: &str = "7b5e0f7c-1d2e-4c3b-9a8f-2f4f6f1c9e21";
+        let home = std::env::temp_dir().join(format!("ms-asleep-kept-{}", std::process::id()));
+        let own = home.join(crate::antigravity::FOLDER);
+        std::fs::create_dir_all(own.join("conversations")).unwrap();
+        std::fs::write(own.join("history.jsonl"), format!("{{\"display\":\"Fix the login\",\"timestamp\":3000,\"workspace\":\"/w/orbit\",\"conversationId\":\"{ID}\"}}\n")).unwrap();
+        let there = |home: &Path| kept(Agent::Antigravity, ID, &[("HOME", home.to_str())]);
+        assert_eq!(there(&home), None);
+        std::fs::write(own.join(format!("conversations/{ID}.db")), "").unwrap();
+        assert_eq!(there(&home), Some(false));
+        assert_eq!(there(&home.join("other")), None);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
