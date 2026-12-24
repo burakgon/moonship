@@ -142,21 +142,25 @@ fn tools(file: &str) -> Option<String> {
 
 /// Has an Antigravity in `folder`, started with the words `again`, begin in the
 /// mode that asks, for which it has a setting and no word. Of several such
-/// settings only the last are read: the person's own stay among them.
+/// settings only the last are read: the person's own stay among them. One that
+/// woke once already has them.
 fn has_it_ask(again: &mut Vec<String>, folder: &str) {
     let named = |word: &String| word.starts_with('-') && word.trim_start_matches('-').split('=').next() == Some("settings");
     let theirs = again.iter().rposition(named).and_then(|at| again[at].split_once('=').map(|(_, value)| value).or(again.get(at + 1).map(String::as_str)));
     let read = |value: &str| J::parse(value).or_else(|| J::parse(&std::fs::read_to_string(std::path::Path::new(folder).join(value)).ok()?));
-    let settings = theirs.and_then(read).unwrap_or_else(J::obj).with("agentMode", "");
-    again.extend(["--settings".into(), settings.text()]);
+    let settings = theirs.and_then(read).unwrap_or_else(J::obj).with("agentMode", "").text();
+    if theirs != Some(settings.as_str()) {
+        again.extend(["--settings".into(), settings]);
+    }
 }
 
 /// What becomes of the words `agent` was started with, `argv`, in `folder`.
-/// Those its `profile` gives it stand first: it has them at every start, so
-/// that none of them is lost, whoever knows it, but one that would let it do
-/// more than it did. The words that have it work as it does now, `works`, come
-/// last. `taken_back`: whether a person may have taken back what a word of
-/// those let it do.
+/// Those its `profile` gives it, it has at every start, so that none of them
+/// is lost, whoever knows it, but one that would let it do more than it did.
+/// Others may stand before them: in one that woke once already, the words that
+/// opened its conversation. The words that have it work as it does now,
+/// `works`, come last. `taken_back`: whether a person may have taken back what
+/// a word of those let it do.
 pub(super) fn given(agent: Agent, argv: &[String], profile: &[String], folder: &str, mut works: Works, taken_back: impl Fn() -> bool) -> Given {
     let options = match agent {
         Agent::Claude => CLAUDE,
@@ -170,13 +174,14 @@ pub(super) fn given(agent: Agent, argv: &[String], profile: &[String], folder: &
     // Antigravity says all of it in one line, or nothing.
     let seen = |name: &str| works.words.iter().any(|word| word == name) || agent == Agent::Antigravity && works.rights;
     let (all, tools) = own(agent, argv);
-    let theirs = all.strip_prefix(profile).map_or(all.len(), <[String]>::len);
+    let mut profile: Vec<&String> = profile.iter().collect();
     let mut given = Given { again: tools.into_iter().collect(), lost: Vec::new() };
     // Whether it can be let do everything, and whether it is told to ask.
     let (mut may_all, mut asks) = (false, false);
     let mut words = all;
     while let [word, rest @ ..] = words {
-        let of_profile = words.len() > theirs;
+        // Each of them counts once.
+        let of_profile = profile.iter().position(|one| *one == word).map(|at| profile.remove(at)).is_some();
         words = rest;
         // What stands behind it is a message.
         if word == "--" {
@@ -360,6 +365,7 @@ mod tests {
     fn an_antigravity_that_asks_goes_on_to_whatever_its_settings_say() {
         assert_eq!(after(Agent::Antigravity, "agy --mode auto", now("--model y")), is(r#"--settings {"agentMode":""} --model y"#, ""));
         assert_eq!(after(Agent::Antigravity, r#"agy --settings={"verbosity":"low"} --mode plan"#, now("--model y")), is(r#"--settings={"verbosity":"low"} --settings {"verbosity":"low","agentMode":""} --model y"#, ""));
+        assert_eq!(after(Agent::Antigravity, r#"agy --conversation 7b1 --settings {"agentMode":""} --model x"#, now("--model y")), is(r#"--settings {"agentMode":""} --model y"#, ""));
         let file = std::env::temp_dir().join(format!("moonship-agy-{}.json", std::process::id()));
         std::fs::write(&file, r#"{"agentMode":"auto","verbosity":"low"}"#).unwrap();
         let own = format!("--settings {}", file.display());
@@ -396,5 +402,8 @@ mod tests {
         assert_eq!(of("--model opus --verbose"), Given { again: words("--verbose --add-dir /x"), lost: words("--verbose") });
         // Another now than as it was started.
         assert_eq!(of("--chrome"), Given { again: words("--add-dir /x"), lost: words("--verbose --verbose") });
+        // Nor in one that woke already, whose conversation is named first.
+        let woken = given(Agent::Claude, &words("claude --resume 7b1 --verbose --chrome --moon"), &words("--model opus --verbose --chrome"), "/w", now(""), || false);
+        assert_eq!(woken, Given { again: words("--verbose --chrome"), lost: words("--moon") });
     }
 }
