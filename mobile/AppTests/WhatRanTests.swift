@@ -529,9 +529,11 @@ private final class WhatRanMarker {}
     private let stale =
         #""line":"stale","was":"passed","about":"tests","others":2,"runs":[{"step":"s1","kind":"tests","what":"npm test","how":"passed","passed":96,"ms":8200,"stale":true}]"#
 
-    /// Beside the files and the copy where nothing is wrong; else over them.
+    /// Beside the files and the copy where nothing is wrong; else over them,
+    /// also where there is room beside them.
     @Test func whatIsWrongHasALineOfItsOwn() async throws {
-        for (told, over) in [(#""line":"passed","about":"tests","n":42"#, false), (stale, true)] {
+        let (passed, failed) = (#""line":"passed","about":"tests","n":42"#, #""line":"failed","about":"build""#)
+        for (told, over) in [(passed, false), (stale, true), (failed, true)] {
             let talk = try await chat(told)
             defer { talk.end() }
             try await talk.until { talk.shows("chat-ran") && talk.shows("chat-copy") }

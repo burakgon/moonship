@@ -411,10 +411,13 @@ import Testing
         return Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityLabel
     }
 
-    /// Where a control stands on the screen.
+    /// Where a control stands on the screen. A view is asked itself: to
+    /// VoiceOver it may say that it stands nowhere as the app has just begun.
     func frame(_ id: String) -> CGRect? {
         Self.heard
-        return Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityFrame
+        let found = Self.element(in: sight) { Self.name(of: $0) == id }
+        if let view = found as? UIView { return UIAccessibility.convertToScreenCoordinates(view.bounds, in: view) }
+        return found?.accessibilityFrame
     }
 
     /// Whether the window says these words to VoiceOver, by themselves or
