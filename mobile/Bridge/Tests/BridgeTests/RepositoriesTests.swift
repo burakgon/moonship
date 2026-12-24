@@ -5,6 +5,42 @@ import Testing
 
 private let hello = Data("MOONBR01".utf8) + Data(0..<28)
 
+/// A computer that answers what is asked of its projects by the first word,
+/// as JSON or by refusing with other words, and keeps what it was asked.
+@MainActor private final class Answering {
+    private(set) var bridge: Bridge!
+    private(set) var asked = [[String]]()
+    var answers: [String: String]
+
+    init(_ answers: [String: String]) throws {
+        self.answers = answers
+        bridge = Bridge(send: { [weak self] in self?.take($0) }, stop: {})
+        try bridge.receive(hello)
+    }
+
+    /// Those asked with this first word.
+    func asked(_ word: String) -> [[String]] { asked.filter { $0.first == word } }
+
+    private func take(_ sent: Data) {
+        var packets = Reader(sent)
+        while packets.available > 0, let kind = try? packets.u8(), let channel = try? packets.u32(),
+            let body = try? packets.blob()
+        {
+            var r = Reader(Data(body.dropFirst(4)))
+            guard kind == 2, (try? r.u8()) == 56, let count = try? r.u32() else { continue }
+            let words = (0..<count).compactMap { _ in try? r.string() }
+            asked.append(words)
+            let said = answers[words.first ?? ""] ?? "Unknown Projects command."
+            var answer = Writer()
+            answer.tag(said.hasPrefix("{") ? 18 : 4)
+            answer.string(said)
+            var whole = Writer()
+            whole.blob(answer.data)
+            Task { [bridge] in try? bridge?.receive(Packet.make(2, channel, whole.data)) }
+        }
+    }
+}
+
 /// What a computer tells of a project with several Git repositories, by the
 /// examples that its own tests hold it to.
 @Suite struct RepositoriesTests {
@@ -337,6 +373,155 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         ] {
             #expect(words.sentences(english) == turkish)
         }
+    }
+
+    private func id(_ at: Int) -> String { String(format: "%032x", at) }
+    private func key(_ at: Int) -> String { String(format: "%064x", at) }
+
+    /// One of the answers about work in several, with a change made to it.
+    private func works(_ name: String, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+        var answer = try told("works", name)
+        change(&answer)
+        return String(decoding: try JSONSerialization.data(withJSONObject: answer), as: UTF8.self)
+    }
+
+    /// A computer with the list "beside", and its two rows: the project and
+    /// a piece of work.
+    @MainActor private func computer(_ answers: [String: String]) async throws
+        -> (computer: Answering, project: ProjectWorkspace, work: ProjectWorkspace)
+    {
+        let list = String(
+            decoding: try JSONSerialization.data(withJSONObject: told("lists", "beside")), as: UTF8.self)
+        let computer = try Answering(answers.merging(["list": list]) { $1 })
+        let rows = try await computer.bridge.projects().workspaces
+        return (computer, rows[0], rows[1])
+    }
+
+    @Test @MainActor func eachRepositorySaysWhereANewBranchWouldStart() async throws {
+        let (computer, project, _) = try await computer(["bases": works("bases")])
+        let bridge = try #require(computer.bridge)
+        let read = try await bridge.bases(of: project.id)
+        #expect(computer.asked("bases") == [["bases", id(1)]])
+        #expect(read.bases.map(\.name) == ["half-done", "main"] && read.changed == 0)
+        #expect(read.bases.map(\.current) == [true, false] && read.bases.map(\.main) == [false, true])
+        #expect(read.repos.map(\.name) == ["web", "server", "notes"])
+        #expect(read.repos.map(\.ticked) == [true, true, false])
+        #expect(read.repos.map(\.from?.name) == ["main", "develop", nil])
+        #expect(read.repos.map(\.here?.name) == ["half-done", "develop", nil])
+        #expect(read.repos.map(\.why) == ["", "", "Make the first commit there to start branches."])
+        #expect(read.repos[0].id == project.id && read.beside.isEmpty && read.left.isEmpty)
+
+        computer.answers["bases"] = try works("bases in a folder")
+        let folder = try await bridge.bases(of: project.id)
+        #expect(folder.beside == ["README.md", "docs"] && folder.left == ["recording.mov"])
+        #expect(folder.repos.map(\.from?.id.digits) == [key(1), key(2)])
+
+        // One without a place to start from has no tick, whatever is told.
+        func change(_ at: Int, _ what: @escaping (inout [String: Any]) -> Void) throws -> String {
+            try works("bases") { told in
+                var all = told["repositories"] as? [[String: Any]] ?? []
+                what(&all[at])
+                told["repositories"] = all
+            }
+        }
+        computer.answers["bases"] = try change(2) { $0["ticked"] = true }
+        #expect(try await bridge.bases(of: project.id).repos[2].ticked == false)
+        // One that says neither where nor why cannot be offered.
+        for told in try [
+            change(1) { $0["from"] = nil }, change(1) { $0["here"] = "main" }, change(2) { $0["why"] = nil },
+            change(1) { $0["id"] = "00000000000000000000000000000001" },
+            change(1) { $0["from"] = ["key": "main", "name": "main", "detail": "", "short": "0"] },
+        ] {
+            computer.answers["bases"] = told
+            await #expect(throws: BridgeFailure.malformed) { try await bridge.bases(of: project.id) }
+        }
+        // One repository, and a computer that keeps one for each project.
+        computer.answers["bases"] = try works("bases") { $0["repositories"] = nil }
+        #expect(try await bridge.bases(of: project.id).repos.isEmpty)
+        // Nothing was committed anywhere yet.
+        computer.answers["bases"] = "Make the first commit before creating a workspace."
+        await #expect(throws: WorkspaceIssue.noHistory) { try await bridge.bases(of: project.id) }
+    }
+
+    @Test @MainActor func aStartNamesTheRepositoriesAndWhereItBeginsInEach() async throws {
+        let (computer, project, _) = try await computer(["bases": works("bases"), "create": works("created")])
+        let bridge = try #require(computer.bridge)
+        let bases = try await bridge.bases(of: project.id)
+        let develop = try #require(bases.repos[1].here)
+        func start(_ several: BranchInEach?, base: Data? = nil) async throws -> StartedWorkspace {
+            try await bridge.start(
+                from: project, name: "Fix login", base: base, latest: true, agent: "claude", task: "Fix it",
+                several: several)
+        }
+        let made = try await start(BranchInEach(in: nil))
+        #expect(made.terminal == 1)
+        #expect(made.name == "Fix login")
+        _ = try await start(
+            BranchInEach(in: bases.repos.prefix(2).map(\.id), from: [.init(bases.repos[1].id, from: develop)]))
+        _ = try await start(nil, base: bases.bases[1].id)
+        let end = ["--agent", "claude", "--task", "Fix it"]
+        #expect(
+            computer.asked("create") == [
+                ["create", id(1), "Fix login"] + end,
+                ["create", id(1), "Fix login", "--repositories", id(1) + "," + id(2), "--from", id(2), key(3)] + end,
+                ["create", id(1), "Fix login", "--latest", key(2)] + end,
+            ])
+
+        // A name that is taken in one of them is taken: another is tried.
+        computer.answers["create"] = "server has a branch ms/fix-login already. Write another name, or untick server."
+        await #expect(throws: WorkspaceIssue.conflict) { try await start(BranchInEach(in: nil)) }
+        computer.answers["create"] = "server: No space left on the disk. Nothing was made."
+        await #expect(throws: BridgeFailure.remote("server: No space left on the disk. Nothing was made.")) {
+            try await start(BranchInEach(in: nil))
+        }
+        // The ids of another connection name nothing on this one.
+        let (_, other, _) = try await self.computer([:])
+        await #expect(throws: WorkspaceIssue.changed) { try await start(BranchInEach(in: [other.id])) }
+    }
+
+    @Test @MainActor func oneMoreJoinsAPieceOfWork() async throws {
+        let (computer, project, work) = try await computer(["join": works("joined")])
+        let bridge = try #require(computer.bridge)
+        let server = project.repos[1].id
+        let joined = try await bridge.join(server, to: work.id)
+        #expect(joined.name == "notes" && joined.warning == nil)
+        #expect(joined.folder == "/home/dev/Moonship Workspaces/web-0000/fix-login/notes")
+        #expect(computer.asked("join") == [["join", work.id.word, id(2)]])
+        computer.answers["join"] = try works("joined") { $0["warning"] = "notes could not be copied." }
+        #expect(try await bridge.join(server, to: work.id).warning == "notes could not be copied.")
+        computer.answers["join"] = try works("joined") { $0["folder"] = "notes" }
+        await #expect(throws: BridgeFailure.malformed) { try await bridge.join(server, to: work.id) }
+    }
+
+    @Test @MainActor func aDeletionTellsWhatGoesOfEachAndWhatIsKept() async throws {
+        let (computer, _, work) = try await computer([:])
+        let bridge = try #require(computer.bridge)
+        func seen(_ change: (inout [String: Any]) -> Void = { _ in }) async throws -> DeletionPreview {
+            computer.answers["delete"] = try works("deletion", change)
+            return try await bridge.previewDeletion(work.id)
+        }
+        let plan = try await seen()
+        #expect(plan.uncommitted == 1 && plan.commits == 1 && plan.terminals.count == 1)
+        #expect(plan.lost == ["server/.env.local", "notes.md"] && plan.beside == ["notes.md"])
+        #expect(plan.repos.map(\.name) == ["web", "server", "notes"])
+        #expect(plan.repos.map(\.commits) == [1, 0, 0] && plan.repos.map(\.uncommitted) == [0, 1, 0])
+        #expect(plan.repos.map(\.lost) == [[], [".env.local"], []])
+        #expect(plan.repos.allSatisfy { $0.branch == "ms/fix-login" && $0.more == 0 })
+        computer.answers["delete"] = try works("deleted")
+        let done = try await bridge.delete(plan)
+        #expect(done.stash == "Moonship workspace \"Fix login\"" && done.branch == "ms/fix-login")
+        #expect(
+            done.repos == [
+                RepositoryKept(name: "web", stash: "", branch: "ms/fix-login"),
+                RepositoryKept(name: "server", stash: done.stash, branch: ""),
+                RepositoryKept(name: "notes", stash: "", branch: ""),
+            ])
+        #expect(computer.asked("delete").last == ["delete", work.id.word, plan.key])
+        // With one repository there is none of it.
+        let one = try await seen { ($0["repositories"], $0["loose"]) = (nil, nil) }
+        #expect(one.repos.isEmpty && one.beside.isEmpty && one.lost.count == 2)
+        computer.answers["delete"] = try works("deleted") { $0["repositories"] = nil }
+        #expect(try await bridge.delete(one).repos.isEmpty)
     }
 
     @Test func aRepositoryThatCannotBeReadSaysWhy() throws {

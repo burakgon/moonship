@@ -793,7 +793,7 @@ extension Request {
 
     static let gitVerbs: Set<String> = [
         "commit", "push", "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve",
-        "fetch", "branches", "refused", "create", "delete", "sleep",
+        "fetch", "branches", "refused", "create", "join", "delete", "sleep",
     ]
 
     static let longVerbs: Set<String> = [

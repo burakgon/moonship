@@ -170,6 +170,39 @@ public struct WorkspaceBase: Identifiable, Hashable, Sendable {
     public let main: Bool
 }
 
+extension WorkspaceBase: Decodable {
+    private enum Key: String, CodingKey { case key, name, detail, short }
+
+    /// As the branches of one of several repositories are told, in words.
+    public init(from decoder: any Decoder) throws {
+        let told = try decoder.container(keyedBy: Key.self)
+        let name = try told.decode(String.self, forKey: .name)
+        let detail = try told.decode(String.self, forKey: .detail)
+        let short = try told.decode(String.self, forKey: .short)
+        guard let key = Data(digits: try told.decode(String.self, forKey: .key)), key.count == 32, !name.isEmpty,
+            name.utf8.count <= 4096, detail.utf8.count <= 96, short.utf8.count <= 40,
+            short.allSatisfy({ $0.isASCII && $0.isHexDigit })
+        else { throw BridgeFailure.malformed }
+        self.init(
+            id: key, name: name, short: short, remote: detail == "Remote branch", current: detail == "Current branch",
+            main: detail == "Default branch")
+    }
+}
+
+extension Data {
+    /// The bytes that hexadecimal digits stand for, as Moonship writes them.
+    init?(digits: String) {
+        let digits = Array(digits.utf8)
+        guard digits.count.isMultiple(of: 2),
+            digits.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        func half(_ digit: UInt8) -> UInt8 { digit < 58 ? digit - 48 : digit - 87 }
+        self.init(stride(from: 0, to: digits.count, by: 2).map { half(digits[$0]) << 4 | half(digits[$0 + 1]) })
+    }
+
+    var digits: String { map { String(format: "%02x", $0) }.joined() }
+}
+
 public struct WorkspaceProject: Sendable {
     let call: WorkspaceRequest
     public let name: String

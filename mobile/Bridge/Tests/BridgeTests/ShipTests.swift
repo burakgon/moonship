@@ -78,7 +78,7 @@ private func preview(staged: [String], unstaged: [String]?) throws -> CommitPrev
     @Test func aStepOfGitsIsWaitedForAsLongAsTheComputerLetsItRun() {
         func request(_ args: String...) -> Request { .projects(ProjectRequest(args: args, connection: UUID())) }
         // A hook can run the project's tests for two minutes.
-        for verb in ["commit", "push", "amend", "switch", "create", "delete"] {
+        for verb in ["commit", "push", "amend", "switch", "create", "join", "delete"] {
             #expect(request(verb, "w", "key").waitsForGit && !request(verb, "w", "key").waitsForGitHub, "\(verb)")
         }
         #expect(request("pull-page", "w").waitsForGitHub && !request("list").waitsForGit && !request("list").waitsForGitHub)

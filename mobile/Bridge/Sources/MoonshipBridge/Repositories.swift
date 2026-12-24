@@ -135,3 +135,121 @@ public struct RepositoryLook: Sendable, Equatable {
         return looks
     }
 }
+
+/// One repository of a project with several, as a new branch would start in
+/// it.
+public struct RepositoryBase: Identifiable, Decodable, Sendable, Equatable {
+    /// Its id in the project, by which a start names it.
+    public let id: ProjectID
+    public let name: String
+    /// It gets one unless something else is said.
+    public let ticked: Bool
+    /// Where that starts by itself: at its default branch. nil where no
+    /// branch can start there.
+    public let from: WorkspaceBase?
+    /// What is checked out there where it was asked.
+    public let here: WorkspaceBase?
+    /// Why no branch can start there.
+    public let why: String
+
+    private enum Key: String, CodingKey { case id, name, ticked, from, here, why }
+
+    public init(from decoder: any Decoder) throws {
+        let told = try decoder.container(keyedBy: Key.self)
+        id = try told.decode(ProjectID.self, forKey: .id)
+        name = try told.decode(String.self, forKey: .name)
+        from = try told.decodeIfPresent(WorkspaceBase.self, forKey: .from)
+        here = try told.decodeIfPresent(WorkspaceBase.self, forKey: .here)
+        why = String((try told.decodeIfPresent(String.self, forKey: .why) ?? "").prefix(2000))
+        guard !name.isEmpty, from != nil && here != nil || !why.isEmpty else { throw BridgeFailure.malformed }
+        ticked = try told.decodeIfPresent(Bool.self, forKey: .ticked) == true && from != nil
+    }
+}
+
+/// Where new branches of a workspace's project can start (`projects bases`).
+public struct ProjectBases: ProjectResponse, Equatable {
+    let version: Int
+    /// Of several repositories those of the first that gets a branch.
+    public let bases: [WorkspaceBase]
+    /// How many files of its folder are not committed, of several
+    /// repositories in all of them; nil where the computer does not tell.
+    public let changed: Int?
+    private let repositories: [RepositoryBase]?
+    private let loose, large: [String]?
+
+    /// Those of a project with several, in its order: each says for itself
+    /// where a branch starts.
+    public var repos: [RepositoryBase] { repositories ?? [] }
+    /// What lies beside them in a folder without Git: what goes along into
+    /// the folder of new work, and what is too large for that.
+    public var beside: [String] { loose ?? [] }
+    public var left: [String] { large ?? [] }
+
+    func validate() throws {
+        guard bases.count <= 256, Set(bases.map(\.id)).count == bases.count, repos.count <= 64,
+            Set(repos.map(\.id)).count == repos.count
+        else { throw BridgeFailure.malformed }
+    }
+}
+
+/// A new branch in several repositories at once.
+public struct BranchInEach: Sendable, Equatable {
+    /// Where it starts in one that does not start from its default branch,
+    /// by the key of a branch there.
+    public struct Start: Sendable, Equatable {
+        let id: ProjectID
+        let key: Data
+
+        public init(_ id: ProjectID, from base: WorkspaceBase) {
+            self.id = id
+            key = base.id
+        }
+    }
+
+    /// Those that get it, which the next one is made in too; nil: those the
+    /// computer has it made in by itself.
+    let repositories: [ProjectID]?
+    let from: [Start]
+
+    public init(in repositories: [ProjectID]?, from: [Start] = []) {
+        self.repositories = repositories
+        self.from = from
+    }
+
+    /// As its computer is told it, by ids that hold on this `connection` alone.
+    func words(on connection: UUID) throws -> [String] {
+        guard ((repositories ?? []) + from.map(\.id)).allSatisfy({ $0.connection == connection }) else {
+            throw WorkspaceIssue.changed
+        }
+        let each = repositories.map { ["--repositories", $0.map(\.value).joined(separator: ",")] } ?? []
+        return each + from.flatMap { ["--from", $0.id.value, $0.key.digits] }
+    }
+}
+
+/// A repository that joined a piece of work, by its name and its folder there.
+public struct JoinedRepository: ProjectResponse, Equatable {
+    let version: Int
+    public let name, folder: String
+    /// What to look at in it, as a file that could not be copied.
+    public let warning: String?
+
+    func validate() throws {
+        guard !name.isEmpty, folder.hasPrefix("/"), folder.utf8.count <= 4096, !folder.utf8.contains(0) else {
+            throw BridgeFailure.malformed
+        }
+    }
+}
+
+/// What goes with one repository of a piece of work that is deleted.
+public struct RepositoryLoss: Decodable, Sendable, Equatable {
+    public let name, branch: String
+    public let uncommitted, commits, more: Int
+    public let lost: [String]
+
+    var whole: Bool { uncommitted >= 0 && commits >= 0 && more >= 0 && lost.count <= 100 }
+}
+
+/// What its computer kept of one: "" for what it did not.
+public struct RepositoryKept: Decodable, Sendable, Equatable {
+    public let name, stash, branch: String
+}

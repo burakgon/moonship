@@ -16,12 +16,8 @@ public struct ProjectID: Hashable, Sendable, Decodable {
     /// files of a folder are asked for by it.
     var bytes: Data {
         get throws {
-            let digits = Array(value.utf8)
-            guard digits.count == 32, digits.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                throw BridgeFailure.malformed
-            }
-            func half(_ digit: UInt8) -> UInt8 { digit < 58 ? digit - 48 : digit - 87 }
-            return Data(stride(from: 0, to: 32, by: 2).map { half(digits[$0]) << 4 | half(digits[$0 + 1]) })
+            guard let bytes = Data(digits: value), bytes.count == 16 else { throw BridgeFailure.malformed }
+            return bytes
         }
     }
 
@@ -43,6 +39,9 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public let terminals: [TerminalID]
     private let git, shared: Bool?
     public var isGit: Bool { git ?? (!branch.isEmpty || !folder.utf8.elementsEqual(root.utf8)) }
+    /// It is in Git, or is a folder without it that holds repositories: there
+    /// is something to commit, and branches to start.
+    public var holdsGit: Bool { isGit || !repos.isEmpty }
     /// Other workspaces use the same folder, and so the same files.
     public var sharesFolder: Bool { shared == true }
     /// On the row of a project's own folder (0.27): what the project was
@@ -518,10 +517,18 @@ public struct DeletionPreview: ProjectResponse {
     public let terminals: [TerminalID]
     public let uncommitted, commits, more: Int
     public let lost: [String]
+    private let repositories: [RepositoryLoss]?
+    private let loose: [String]?
+
+    /// What each of several repositories loses: the numbers above are those
+    /// of all of them together.
+    public var repos: [RepositoryLoss] { repositories ?? [] }
+    /// What was made or changed beside them, which Git knows nothing of.
+    public var beside: [String] { loose ?? [] }
 
     func validate() throws {
         guard key.utf8.count == 64, key.allSatisfy(\.isHexDigit), uncommitted >= 0, commits >= 0, more >= 0,
-            ["deleted", "shared", "kept", "missing"].contains(folder)
+            ["deleted", "shared", "kept", "missing"].contains(folder), repos.count <= 64, repos.allSatisfy(\.whole)
         else { throw BridgeFailure.malformed }
     }
 }
@@ -530,6 +537,10 @@ public struct DeletedWorkspace: ProjectResponse {
     let version: Int
     let deleted: Bool
     public let stash, branch: String
+    private let repositories: [RepositoryKept]?
+    /// Of each of several repositories.
+    public var repos: [RepositoryKept] { repositories ?? [] }
+
     func validate() throws {
         guard deleted else { throw BridgeFailure.malformed }
     }
@@ -545,6 +556,26 @@ extension Bridge {
     public func delete(_ preview: DeletionPreview) async throws -> DeletedWorkspace {
         try await project("delete", preview.workspace, args: [preview.key])
     }
+
+    /// Where new branches can start: in the project of a workspace, or in one
+    /// of its repositories by that one's id.
+    public func bases(of id: ProjectID) async throws -> ProjectBases {
+        do { return try await project("bases", id) } catch BridgeFailure.remote(Self.unborn) {
+            throw WorkspaceIssue.noHistory
+        }
+    }
+
+    /// One more repository of its project for a piece of work: a branch of
+    /// the same name, in a folder beside its others. Never asked again by
+    /// itself.
+    public func join(_ repository: ProjectID, to workspace: ProjectID) async throws -> JoinedRepository {
+        guard repository.connection == projectConnection else { throw WorkspaceIssue.changed }
+        return try await project("join", workspace, args: [repository.value])
+    }
+
+    /// As the computer says that nothing was committed yet where a branch
+    /// has to start.
+    private static let unborn = "Make the first commit before creating a workspace."
 }
 
 /// What the computer made: the new Terminal, the name it chose, and what to
@@ -565,15 +596,19 @@ extension Bridge {
     /// own, from the base `key`) or `projects share` (the same folder, `key`
     /// nil). An empty `name` with a task lets the computer name it; `choice`
     /// is what is said with the agent: `--model M --effort E`. Never sent
-    /// again by itself: only a taken name is worth another try.
+    /// again by itself: only a taken name is worth another try. With a branch
+    /// in each of `several` repositories each says for itself where that
+    /// starts, and `key` nothing.
     public func start(
         from item: ProjectWorkspace, name: String, base key: Data?, latest: Bool, agent: String?, task: String?,
-        choice: [String] = []
+        choice: [String] = [], several: BranchInEach? = nil
     ) async throws -> StartedWorkspace {
         var args: [String]
-        if let key {
+        if let several {
+            args = [name] + (try several.words(on: projectConnection))
+        } else if let key {
             guard key.count == 32 else { throw BridgeFailure.malformed }
-            args = [name, latest ? "--latest" : "--base", key.map { String(format: "%02x", $0) }.joined()]
+            args = [name, latest ? "--latest" : "--base", key.digits]
         } else {
             args = [name]
         }
@@ -585,8 +620,8 @@ extension Bridge {
             args += ["--task", task]
         }
         do {
-            return try await project(key == nil ? "share" : "create", item.id, args: args)
-        } catch BridgeFailure.remote(let words) where Self.taken.contains(words) {
+            return try await project(key == nil && several == nil ? "share" : "create", item.id, args: args)
+        } catch BridgeFailure.remote(let words) where Self.isTaken(words) {
             throw WorkspaceIssue.conflict
         } catch BridgeFailure.remote(let words) where Self.unsure.contains(words) {
             throw WorkspaceIssue.check
@@ -598,6 +633,10 @@ extension Bridge {
         "That name is already in use here. Choose another workspace name.",
         "This branch or folder already exists. Choose another name.",
     ]
+    /// Also in one of several repositories, which it names then.
+    private static func isTaken(_ words: String) -> Bool {
+        taken.contains(words) || words.contains(" already. Write another name")
+    }
     /// As it says that it does not know whether something was made.
     private static let unsure = [
         "Could not confirm the change. Refresh and check this computer before trying again.",
@@ -622,7 +661,7 @@ extension ProjectWorkspace {
     public var kept: Data? {
         try? JSONSerialization.data(withJSONObject: [
             "id": id.value, "root": root, "project": project, "name": name, "folder": folder, "branch": branch,
-            "git": isGit, "terminals": [Int](),
+            "git": holdsGit, "terminals": [Int](),
         ])
     }
 

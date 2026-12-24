@@ -30,6 +30,11 @@ public enum AgentName {
         let program = program(facts)
         return known(program).map { (program == "antigravity" ? "agy" : program, $0) }
     }
+    /// The agent in a tab by the name a chat knows it by: also one that opens
+    /// as a chat alone, where a person started it by its command.
+    public static func running(_ facts: Facts) -> String? {
+        maker(facts).map { chatName($0.program) } ?? [facts.app, facts.program].first { chats[$0] != nil }
+    }
     public static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
     /// The name a chat knows an agent by: Antigravity's program is agy.
     public static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }

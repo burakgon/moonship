@@ -51,6 +51,16 @@ private func row(
         "Claude Code", "Codex", "Antigravity", "Pi", "OpenCode", "Gemini CLI", "Qwen Code", "Auggie", "Kimi", "Cline",
         "Droid",
     ])
+    // The one in a tab by the name a chat has for it: also one that opens as
+    // a chat alone, where a person typed its command.
+    for (app, program, name) in [
+        ("claude-code", "zsh", "claude"), ("", "agy", "antigravity"), ("kimi", "zsh", "kimi"), ("", "droid", "droid"),
+        ("", "zsh", nil),
+    ] {
+        var facts = Facts(id: 1)
+        (facts.app, facts.program) = (app, program)
+        #expect(AgentName.running(facts) == name)
+    }
     #expect(
         read.first
             == Conversation(
