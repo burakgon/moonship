@@ -4,6 +4,7 @@ import SwiftUI
 extension Facts {
     var glyph: String {
         if exitStatus != nil { return "stop.circle" }
+        if sleep == .asleep || sleep == .waking { return "moon.zzz" }
         if questions > 0 && attentionKind == "question" { return "questionmark.bubble.fill" }
         if conversation { return "bubble.left.and.bubble.right" }
         switch attentionStatus {
@@ -17,6 +18,7 @@ extension Facts {
     /// How it goes, in the words its row in the list has.
     var subtitle: String {
         if exitStatus != nil { return String(localized: "Ended") }
+        if sleep.off { return (app.isEmpty ? "" : app + " · ") + sleepLine() }
         if !attentionStatus.isEmpty {
             let word: String =
                 switch attentionStatus {
@@ -92,6 +94,9 @@ struct TerminalMenu: View {
             }
         }
         Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
+        if let terminal = host.terminals[id] {
+            SleepItem(host: host, terminals: [id], say: fleet.sleepVoice(in: terminal))
+        }
         Button("Close Tab", systemImage: "xmark", role: .destructive) {
             fleet.closeTab(host, id: id, file: false)
         }

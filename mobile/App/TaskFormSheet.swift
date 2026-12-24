@@ -892,7 +892,8 @@ struct TaskFormSheet: View {
             }
             .labeledContentStyle(FieldRow())
             Toggle(
-                "Catch Up After Sleep", isOn: Binding(get: { draft.form.catchUp }, set: { draft.form.catchUp = $0 })
+                "Catch Up After the Computer Slept",
+                isOn: Binding(get: { draft.form.catchUp }, set: { draft.form.catchUp = $0 })
             )
             .toggleStyle(GreenSwitch())
             .accessibilityIdentifier("task-form-catch-up")

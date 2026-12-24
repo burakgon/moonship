@@ -240,6 +240,13 @@ import Testing
         if reached { say(told) }
     }
 
+    /// One of the conversation is there no more.
+    func takeAway(_ id: String) {
+        items.removeAll { $0["id"] as? String == id }
+        open()
+        if reached { say(line(["n": 0, "gone": [id], "state": state])) }
+    }
+
     /// The conversation goes on: what is before `id` is told no more.
     func forget(before id: String) {
         items = Array(items.drop { $0["id"] as? String != id })
@@ -386,6 +393,12 @@ import Testing
     /// as on a busy computer.
     func pressEarly(_ id: String, _ place: SourceLocation = #_sourceLocation) async throws -> Bool {
         try await press(place) { Self.name(of: $0) == id }
+    }
+
+    /// Presses one that is there and takes no press.
+    func pressDim(_ id: String) {
+        Self.heard
+        _ = Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityActivate()
     }
 
     /// The card in front takes a press.

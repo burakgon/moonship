@@ -138,8 +138,9 @@ final class Fleet {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil { finishClose() }
-            // It stands in the place of the question about a link.
-            if panel != nil { link = nil }
+            // It stands in the place of the question about a link, or about
+            // what an agent would lose.
+            if panel != nil { (link, losing) = (nil, nil) }
             if locked {
                 behindLock = nil
             } else if panel?.id != oldValue?.id {
@@ -194,6 +195,8 @@ final class Fleet {
     var formQuestion: FormQuestion?
     /// The link that was tapped, while it is asked where it opens.
     var link: WebInvitation?
+    /// The agent that would lose something by its sleep, while that is asked.
+    var losing: Losing?
     /// What a session says of itself for a moment.
     var said: SessionNotice?
     /// What a compact window shows of a place that holds the work: its list
@@ -743,7 +746,8 @@ final class Fleet {
         switch facts.attentionStatus {
         case "blocked": return String(localized: "An agent is waiting for you.")
         case "error":
-            guard let plan else { return String(localized: "An agent reported an error.") }
+            // One that did not wake failed, whatever its plan has left.
+            guard let plan, facts.sleep != .notWoken else { return String(localized: "An agent reported an error.") }
             let agent = AgentName.maker(facts)?.title ?? String(localized: "An agent")
             return "\(PlanStopWords.title(plan.limit, agent: agent)). \(PlanStopWords.line(plan, now: now))."
         default: return String(localized: "An agent finished a task.")

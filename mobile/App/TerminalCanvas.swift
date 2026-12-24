@@ -25,6 +25,7 @@ struct TerminalCanvas: UIViewRepresentable {
         view.input.pasteText = paste
         view.input.holdsFocus = active && terminal.keepsControls
         view.input.enabledForInput = active && terminal.canType
+        view.alpha = terminal.asleep ? Terminal.sleeps : 1
         if !fleet.covered { view.setKeyboard(active && terminal.takesKeys) }
     }
 
@@ -288,7 +289,9 @@ final class TerminalInput: UITextView, UITextViewDelegate {
 
 extension Screen {
     func routesPanToProgram(_ facts: Facts, direct: Bool) -> Bool {
-        guard tracksMouse else { return false }
+        // Nobody is there who would scroll where the agent sleeps: the finger
+        // reads what the screen has.
+        guard tracksMouse, !facts.sleep.off else { return false }
         guard direct, !alternate else { return true }
         // An inline Antigravity prompt can request mouse clicks while its
         // transcript still lives in the terminal's normal scrollback.
@@ -815,7 +818,7 @@ final class GridView: UIView {
                 showOrHideKeyboard(terminal)
                 return
             }
-            if screen.tracksMouse && !terminal.showingHistory {
+            if screen.tracksMouse && !terminal.showingHistory && !terminal.asleep {
                 terminal.send(screen.mouse(0, hit.cell, hit.x, hit.y) + screen.mouse(1, hit.cell, hit.x, hit.y))
                 return
             }

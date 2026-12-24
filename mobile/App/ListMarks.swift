@@ -133,8 +133,24 @@ final class ListMarking {
         let id = UUID()
         let words: String
         let undo: (() -> Void)?
+        /// It stands until it is taken away, not for a moment.
+        var lasts = false
     }
     var said: Said?
+
+    /// Says `words` at the list's foot; where they `last`, until what this
+    /// gives back is called.
+    func say(_ words: String, lasts: Bool, undo: (() -> Void)?) -> () -> Void {
+        let undo = undo.map { undo in
+            { [weak self] in
+                self?.said = nil
+                undo()
+            }
+        }
+        let now = Said(words: words, undo: undo, lasts: lasts)
+        said = now
+        return { [weak self] in if self?.said?.id == now.id { self?.said = nil } }
+    }
 
     func act(_ host: Computer, _ words: [String], done: String, undo: [String]?) {
         act(done: done, { await host.list(words) }, undo: undo.map { words in { await host.list(words) } })
@@ -229,7 +245,7 @@ struct RowMarkItems: View {
                 if case .snoozed(let until)? = mark?.put {
                     Text("Snoozed until \(ProfileWords.when(until, now: host.clockNow))")
                 }
-                Button("Wake Now", systemImage: "sun.max") {
+                Button("Bring Back Now", systemImage: "arrow.uturn.backward") {
                     marking.restore(host, row, words: String(localized: "Back in the list."))
                 }
             case .archived?:
@@ -251,7 +267,7 @@ struct RowMarkItems: View {
     @ViewBuilder private var marks: some View {
         Button("Mark as Done", systemImage: "checkmark.circle") { marking.done(host, row) }
             .accessibilityIdentifier("row-done")
-        Button("Snooze", systemImage: "moon.zzz", action: snooze)
+        Button("Snooze", systemImage: "clock", action: snooze)
             .accessibilityIdentifier("row-snooze")
         if row.isWorkspace {
             Button("Archive", systemImage: "archivebox") { marking.archive(host, row) }
@@ -291,6 +307,7 @@ struct ListSaid: View {
                 .accessibilityIdentifier("list-said")
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: said.id) {
+                    guard !said.lasts else { return }
                     try? await Task.sleep(for: NoticeLine.shown)
                     if !Task.isCancelled, marking.said?.id == said.id { withAnimation { marking.said = nil } }
                 }

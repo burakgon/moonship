@@ -106,6 +106,7 @@ final class Computer: Identifiable {
     }
     let projects = Projects()
     let conversations = ComputerConversations()
+    @ObservationIgnored private(set) lazy var sleeping = SleepBook(self)
     let unsent = UnsentMessages()
     var inspectorTool: InspectorTool = .changes
     /// What of About was asked for, where the column shows it.
@@ -1272,6 +1273,7 @@ final class Computer: Identifiable {
     private func updateFacts(_ update: Facts) {
         guard terminals[update.id] != nil, facts[update.id] != update else { return }
         let old = facts.updateValue(update, forKey: update.id)
+        sleeping.heard()
         if old?.conversation != update.conversation, selected == update.id,
             update.conversation || old?.conversation == true
         {
@@ -1716,9 +1718,10 @@ enum InspectorTool: String { case changes, pull, about, files }
 
     init(wait: Duration = .seconds(3)) { self.wait = wait }
 
-    /// A status to alert: one of an error waits, any other goes now.
+    /// A status to alert: one of an error waits, any other goes now, and so
+    /// does that an agent did not wake.
     func status(_ facts: Facts) {
-        guard facts.attentionStatus == "error" else {
+        guard facts.attentionStatus == "error", facts.sleep != .notWoken else {
             drop(facts.id)
             return tell(facts)
         }

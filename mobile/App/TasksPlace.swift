@@ -699,7 +699,7 @@ struct TaskPage: View {
                         .textSelection(.enabled)
                 }
             }
-            fact("Catch Up After Sleep", task.catchUp ? String(localized: "On") : String(localized: "Off"))
+            fact("Catch Up After the Computer Slept", task.catchUp ? String(localized: "On") : String(localized: "Off"))
         } header: {
             CardTitle("While it runs")
         }

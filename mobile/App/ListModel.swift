@@ -7,8 +7,13 @@ enum WorkspaceState: Int, Comparable {
     /// `plan`: its conversation waits for its plan, which goes on by itself
     /// or could; `planNeedsYou`: nothing goes on without the person (0.29).
     /// Neither is a failure. In the window's order of what asks most.
-    case quiet, plan, done, working, planNeedsYou, waiting, failed
+    /// `asleep`: its agent was put to sleep. The least of all, so that
+    /// whoever is awake beside it is told of first.
+    case asleep, quiet, waking, plan, done, working, planNeedsYou, waiting, failed
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    /// Nothing goes on, and nothing is asked.
+    var rests: Bool { self == .asleep || self == .quiet }
 }
 
 /// What the list knows of one computer: its workspaces, Terminals and
@@ -51,7 +56,17 @@ enum WorkspaceState: Int, Comparable {
     static func state(_ facts: Facts?, unseen: Set<TerminalID>, plan: PlanStop? = nil, now: UInt64? = nil)
         -> WorkspaceState
     {
-        guard let facts, facts.exitStatus == nil, !facts.status.isEmpty || facts.questions > 0 else { return .quiet }
+        guard let facts, facts.exitStatus == nil else { return .quiet }
+        // An answer or a failure nobody looked at keeps its sign, as of any
+        // agent; the moon comes once it was read.
+        let unread = facts.status == "error" || facts.status == "done" && unseen.contains(facts.id)
+        switch facts.sleep {
+        case .asleep where !unread: return .asleep
+        case .waking: return .waking
+        case .notWoken: return .failed
+        default: break
+        }
+        guard !facts.status.isEmpty || facts.questions > 0 else { return .quiet }
         switch facts.attentionStatus {
         case "working": return .working
         case "blocked": return .waiting
@@ -97,6 +112,8 @@ enum WorkspaceState: Int, Comparable {
             return shell && Self.shells.contains(facts.program) ? folder : facts.displayName
         }
         if facts.exitStatus != nil { return String(localized: "Ended") }
+        // Whatever sign it keeps, one that sleeps says so.
+        if facts.sleep.off { return facts.sleepLine(words) }
         // Its plan's stop says the way it waits, whatever its agent said.
         if let plan = plan(id) {
             return PlanStopWords.line(plan, now: now ?? UInt64(Date.now.timeIntervalSince1970), words: words)
@@ -149,7 +166,7 @@ enum WorkspaceState: Int, Comparable {
     func helperShows(_ id: TerminalID) -> Bool {
         let facts = facts[id]
         let plain = facts.map { $0.status.isEmpty && !$0.conversation } ?? false
-        return selected == id || state(of: id) != .quiet || layout.unseen.contains(id)
+        return selected == id || !state(of: id).rests || layout.unseen.contains(id)
             || facts?.exitStatus == nil && plain
     }
 
@@ -185,7 +202,8 @@ enum WorkspaceState: Int, Comparable {
         }
         return ListAgent(
             id: id, mark: mark(id), maker: maker, name: name, line: ReviewSource.visible(line), ago: ago(id, now: now),
-            state: state(of: id), inferred: facts[id]?.inferred == true, stopped: facts[id]?.stopped == true)
+            state: state(of: id), inferred: facts[id]?.inferred == true, stopped: facts[id]?.stopped == true,
+            sleeps: facts[id]?.sleep.off == true)
     }
 
     /// Those a Helper opened, and theirs, in the order of the list.
@@ -357,8 +375,12 @@ enum WorkspaceState: Int, Comparable {
         let (open, tabs) = open(in: row)
         let last = last[row.id].flatMap { open.contains($0) ? $0 : nil } ?? tabs.first ?? open.first
         // The one that asks most of the person speaks for the workspace. Of
-        // two that ask the same, the last used does.
-        let speaks = open.max { (state(of: $0), $0 == last ? 1 : 0) < (state(of: $1), $1 == last ? 1 : 0) }
+        // two that ask the same, the last used does. Where every agent
+        // sleeps one of them does, and not a shell beside it.
+        let sleeps = Set(open.filter { state(of: $0) == .asleep })
+        let asleep = !sleeps.isEmpty && open.allSatisfy { sleeps.contains($0) || !followed($0) }
+        let speaks = open.filter { !asleep || sleeps.contains($0) }
+            .max { (state(of: $0), $0 == last ? 1 : 0) < (state(of: $1), $1 == last ? 1 : 0) }
         let agents = tabs.filter(followed).map { agent($0, now: now) }
         let helpers = tabs.flatMap(helpers(of:)).filter(helperShows).map { id in
             let name = name(id)
@@ -389,7 +411,7 @@ enum WorkspaceState: Int, Comparable {
             pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
             line: ReviewSource.visible(line), ago: speaks.flatMap { followed($0) ? ago($0, now: now) : nil },
             state: asks, inferred: speaks.flatMap { facts[$0]?.inferred } == true,
-            wants: asks == .quiet || asks == .working ? nil : speaks)
+            wants: asks.rests || asks == .waking || asks == .working ? nil : speaks)
     }
 }
 
@@ -413,6 +435,8 @@ struct ListAgent: Identifiable {
     /// Whether its shell holds it stopped with Ctrl-Z until `fg` (0.29):
     /// more than at rest and no failure; nothing rings for it.
     var stopped = false
+    /// It was put to sleep, whatever sign it keeps.
+    var sleeps = false
     /// Whether there is something for the second line of its row.
     var says: Bool { !line.isEmpty || ago != nil }
 }
@@ -478,7 +502,7 @@ struct ListEntry: Identifiable {
     var one: ListAgent? { spreads ? nil : agents.first }
     /// Whether the row of a task has a second line: for what its one agent
     /// says, and for news of any other program.
-    var says: Bool { one.map(\.says) ?? (agents.isEmpty && state != .quiet) }
+    var says: Bool { one.map(\.says) ?? (agents.isEmpty && !state.rests) }
     /// It works in a folder of its own, not in its project's: what the sign
     /// after a name says, here and in Notifications.
     var apart: Bool { row.workspace.map { !$0.folder.utf8.elementsEqual($0.root.utf8) } ?? false }
@@ -776,7 +800,10 @@ struct ListPage {
     }
 
     private static func finds(_ agent: ListAgent, _ search: CommandSearch) -> Bool {
-        search.score(agent.name, "\(agent.line) \(agent.mark.map(AgentName.title) ?? "")") != nil
+        // Those that sleep are found by that, in the languages of those who
+        // look for them.
+        let asleep = agent.sleeps ? " asleep sleeping uykuda uyuyor" : ""
+        return search.score(agent.name, "\(agent.line) \(agent.mark.map(AgentName.title) ?? "")\(asleep)") != nil
     }
 
     private static func finds(_ helper: ListHelper, _ search: CommandSearch) -> Bool {
@@ -827,22 +854,28 @@ struct ListPage {
         sum(of: entries.filter { $0.under?.id == group.id && !$0.archived })
     }
 
+    /// Asleep only where every agent there is.
     private func sum(of entries: some Sequence<ListEntry>) -> ListSum {
-        var sum = ListSum()
+        var sum = ListSum(state: .asleep)
+        var told = false
         for entry in entries {
             sum.agents += entry.agents.count
             let all =
                 entry.agents.map { ($0.id, $0.name, $0.state, $0.inferred) }
                 + entry.helpers.map { ($0.id, $0.name, $0.state, $0.inferred) }
+            told = told || !all.isEmpty
             for (id, name, state, inferred) in all where state > sum.state {
                 (sum.state, sum.inferred) = (state, inferred)
-                sum.wants = state == .working || state == .plan ? nil : .tab(id, name: name)
+                sum.wants = state.rests || [.waking, .working, .plan].contains(state) ? nil : .tab(id, name: name)
             }
-            if entry.agents.isEmpty && entry.state > sum.state {
+            // A shell at rest beside them says nothing.
+            if entry.agents.isEmpty && entry.state > max(sum.state, .quiet) {
+                told = true
                 (sum.state, sum.inferred) = (entry.state, entry.inferred)
                 sum.wants = entry.state == .failed ? entry.start.map(ListSum.Wants.start) : nil
             }
         }
+        if !told { sum.state = .quiet }
         return sum
     }
 }

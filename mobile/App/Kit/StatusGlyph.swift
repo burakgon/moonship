@@ -4,15 +4,18 @@ import UIKit
 /// What an agent or a tab is doing, in one small sign, the same in a row, a
 /// tab and a card. Its colour is the state's, never decoration: a blue ring
 /// while it works, orange while it waits on the person or on its plan, green
-/// when done, red when it failed. VoiceOver hears the state.
+/// when done, red when it failed, a quiet moon while it sleeps and a quiet
+/// ring while it is being woken. VoiceOver hears the state.
 struct StatusGlyph: View {
     enum State: Hashable, Sendable {
-        case working, question, done, limit, failed, idle
+        case working, question, done, limit, failed, asleep, waking, idle
 
         /// The sign of a workspace or a Terminal as the list knows it.
         init(_ state: WorkspaceState) {
             switch state {
             case .quiet: self = .idle
+            case .asleep: self = .asleep
+            case .waking: self = .waking
             case .working: self = .working
             case .waiting: self = .question
             case .done: self = .done
@@ -29,6 +32,8 @@ struct StatusGlyph: View {
             case .done: "Done"
             case .limit: "Its plan stopped it"
             case .failed: "Failed"
+            case .asleep: "Asleep"
+            case .waking: "Waking…"
             case .idle: nil
             }
         }
@@ -48,10 +53,10 @@ struct StatusGlyph: View {
 
     @ViewBuilder private var sign: some View {
         switch state {
-        case .working:
+        case .working, .waking:
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.16), lineWidth: 2)
-                WorkingArc(still: still).allowsHitTesting(false)
+                WorkingArc(tint: state == .working ? Brand.blue : Ink.secondary, still: still).allowsHitTesting(false)
             }
             .padding(2)
         case .question:
@@ -64,6 +69,8 @@ struct StatusGlyph: View {
         case .failed:
             Image(systemName: "exclamationmark.circle.fill").resizable().scaledToFit()
                 .symbolRenderingMode(.palette).foregroundStyle(.white, Ink.failed)
+        case .asleep:
+            Image(systemName: "moon.zzz").resizable().scaledToFit().foregroundStyle(Ink.secondary)
         case .idle:
             Color.clear
         }
@@ -74,12 +81,13 @@ struct StatusGlyph: View {
 /// a sign drawn by the app costs it every frame, also under a sheet and under
 /// another page: Core Animation turns this one by itself, outside the app.
 private struct WorkingArc: UIViewRepresentable {
+    let tint: Color
     let still: Bool
 
     func makeUIView(context: Context) -> WorkingArcView { WorkingArcView() }
 
     func updateUIView(_ view: WorkingArcView, context: Context) {
-        view.show(Brand.blue.resolve(in: context.environment).cgColor, still: still)
+        view.show(tint.resolve(in: context.environment).cgColor, still: still)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: WorkingArcView, context: Context) -> CGSize? {

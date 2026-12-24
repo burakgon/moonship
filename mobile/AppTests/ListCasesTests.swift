@@ -84,6 +84,11 @@ private final class ListCasesMarker {}
                 (facts.message, facts.title, facts.name) = (fields[5], fields[6], fields[7])
                 made.facts[id] = facts
             case "chat": made.facts[id]?.conversation = true
+            case "sleep":
+                let sleeps: [String: Sleep] = ["asleep": .asleep, "waking": .waking, "not-woken": .notWoken]
+                if sleeps[fields[2]] == nil { Issue.record("Unknown sleep: \(line)") }
+                made.facts[id]?.sleep = sleeps[fields[2]] ?? .untold
+                made.facts[id]?.sleepSays = fields[3]
             case "bell": made.facts[id]?.inferred = true
             case "ended": made.facts[id]?.exitStatus = 0
             case "helper": made.layout.parents[id] = TerminalID(fields[2])
@@ -110,7 +115,9 @@ private final class ListCasesMarker {}
         // As the window's `State::word` says it.
         let word = { (state: WorkspaceState) in
             switch state {
+            case .asleep: "asleep"
             case .quiet: "quiet"
+            case .waking: "waking"
             case .plan: "plan"
             case .done: "done"
             case .working: "working"
@@ -192,9 +199,19 @@ private final class ListCasesMarker {}
 
     /// What the app says in words of its own: in the phone's language.
     private static func local(_ said: String) -> String {
-        let translated: Set<String> = ["Ended", "Chat", "Wants your attention", "Needs your answer", "Needs your approval"]
-        return said.split(separator: "\t", omittingEmptySubsequences: false).map { field in
-            translated.contains(String(field)) ? String(localized: String.LocalizationValue(String(field))) : String(field)
+        let translated: Set<String> = [
+            "Ended", "Chat", "Wants your attention", "Needs your answer", "Needs your approval", "Asleep", "Waking…",
+        ]
+        return said.split(separator: "\t", omittingEmptySubsequences: false).map(String.init).map { field in
+            if translated.contains(field) { return String(localized: String.LocalizationValue(field)) }
+            // Its own words stay behind the app's; why it did not wake is the computer's.
+            if let words = field.wholeMatch(of: /Asleep · (.+)/)?.1 {
+                return String(localized: "Asleep · \(String(words))")
+            }
+            if let why = field.wholeMatch(of: /It did not wake: (.+)/)?.1 {
+                return String(localized: "It did not wake: \(ChatWords.local(String(why)))")
+            }
+            return field
         }.joined(separator: "\t")
     }
 
@@ -237,6 +254,13 @@ private final class ListCasesMarker {}
         #expect(try found("skip idle") == ["project orbit", "task Skip idle frames", "agent Skip the frames", "agent Second opinion"])
         #expect(try found("atlas") == ["project atlas", "agent Limits for four routes"])
         #expect(try found("nothing like it").isEmpty)
+        // One that sleeps by that word in both languages, also while nobody
+        // has read its answer, and by what it said last.
+        made.facts[5]?.sleep = .asleep
+        made.facts[5]?.sleepSays = "All tests pass"
+        for query in ["asleep", "Sleeping", "uyku", "uyuyor", "tests pass"] {
+            #expect(try found(query) == ["project atlas", "agent Limits for four routes"], "\(query)")
+        }
         // Not typing, the folded project shows its heading alone.
         #expect(try found("") == ["project orbit", "project atlas", "agent Limits for four routes"])
     }

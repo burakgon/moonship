@@ -101,6 +101,11 @@ public struct Facts: Sendable, Equatable, Identifiable {
     public var questions: UInt32 = 0
     public var questionRevision: UInt64 = 0
     public var inferred = false, conversation = false
+    /// How its agent stands with sleep.
+    public var sleep = Sleep.untold
+    /// What is said with that: the last words of one that sleeps, why
+    /// another did not wake or cannot sleep now.
+    public var sleepSays = ""
     public init(id: TerminalID) { self.id = id }
 
     public var attentionStatus: String {
@@ -462,6 +467,13 @@ public enum Reply: Sendable, Equatable {
             f.exitStatus = ended ? Int32(bitPattern: code) : nil
             f.status = try r.string()
             f.kind = try r.string()
+            // While its program runs, how its agent stands with sleep is in
+            // the place of the exit status, and what is said with that in
+            // the kind's, which only a question needs.
+            if !ended, code > 0 {
+                f.sleep = Sleep(rawValue: code) ?? .untold
+                (f.sleepSays, f.kind) = f.status == "blocked" ? (Sleep.asks, f.kind) : (f.kind, "")
+            }
             f.app = try r.string()
             f.message = try r.string()
             f.marks = try r.u64()
@@ -764,15 +776,16 @@ struct Reader {
 
 extension Request {
     /// The Projects requests a window gives 75 seconds over a Bridge
-    /// (`projects/mod.rs`): GitHub answers them, or another computer reads
-    /// its agents' files first.
+    /// (`projects/mod.rs`): GitHub answers them, another computer reads its
+    /// agents' files first, or an agent's program comes to its end.
     public var waitsForGitHub: Bool {
         guard case .projects(let call) = self, let verb = call.args.first else { return false }
         return Self.longVerbs.contains(verb)
     }
 
     /// The steps the Core lets run for minutes (`projects/mod.rs`): Git's own,
-    /// which may run the repository's hooks, and a folder made or taken away.
+    /// which may run the repository's hooks, a folder made or taken away, and
+    /// agents put to sleep, whose conversations are kept first.
     public var waitsForGit: Bool {
         guard case .projects(let call) = self, let verb = call.args.first else { return false }
         return Self.gitVerbs.contains(verb)
@@ -780,7 +793,7 @@ extension Request {
 
     static let gitVerbs: Set<String> = [
         "commit", "push", "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve",
-        "fetch", "branches", "refused", "create", "delete",
+        "fetch", "branches", "refused", "create", "delete", "sleep",
     ]
 
     static let longVerbs: Set<String> = [

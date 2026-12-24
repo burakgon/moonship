@@ -353,7 +353,26 @@ final class Terminal: Identifiable {
     }
 
     func rejectInput() {
-        if keyboard, !inputReady, inputIssue == nil { inputIssue = .unsent }
+        if keyboard, !inputReady, inputIssue == nil, !asleep { inputIssue = .unsent }
+    }
+
+    /// Its agent has no program: what is typed goes nowhere, but Return, which
+    /// wakes it.
+    var asleep: Bool { facts.sleep.off && facts.exitStatus == nil }
+    /// Counts what was typed while it slept, or pasted, and not taken: the line
+    /// that says so lights up for each.
+    private(set) var stirred = 0
+
+    /// Takes what was typed there: Return wakes the agent, unless it is on its
+    /// way already.
+    private func stir(_ data: Data) -> Bool {
+        let key = SleepersKey(data)
+        if key == .return, facts.sleep != .waking {
+            host?.sleeping.wake([id])
+            return true
+        }
+        if key != .letGo { stirred += 1 }
+        return false
     }
 
     func resumeTyping() {
@@ -431,7 +450,8 @@ final class Terminal: Identifiable {
     var inputReady: Bool {
         pendingOpen == nil && !previewOnly && interactive && (roaming == nil ? host?.canInteract == true : roamingReady)
     }
-    var canType: Bool { inputReady && !inputRejected }
+    /// What did not get through before is no question where the agent sleeps.
+    var canType: Bool { inputReady && (!inputRejected || asleep) }
     var showingHistory: Bool { historyTop != nil }
     var raw: Bool { host?.profile.mode != .moonship }
 
@@ -934,6 +954,11 @@ final class Terminal: Identifiable {
             receipt?(true)
             return true
         }
+        if asleep {
+            guard !wheel, stir(data) else { return false }
+            receipt?(true)
+            return true
+        }
         inputGeneration &+= 1
         if readingHistory || scrolling != nil { bottom() }
         if selection != nil { selection = nil }
@@ -985,6 +1010,8 @@ final class Terminal: Identifiable {
     func type(_ text: String) {
         switch text {
         case "\n", "\r", "\r\n": key(2)
+        // Several letters come as a paste, which would open the field.
+        case _ where asleep: stirred += 1
         case "\t": key(3)
         case "\u{7f}", "\u{8}": key(4)
         default:
@@ -1001,9 +1028,19 @@ final class Terminal: Identifiable {
     /// sent. So does one from the clipboard with characters in it that do not
     /// show: the field says how many. `written` is called once the computer
     /// has the words: until then they are kept, as those of the field are.
+    /// An agent that sleeps takes none: what a person pastes there only stirs
+    /// its line, and what the app hands it waits in the field.
     @discardableResult
     func paste(_ text: String, source: PasteSource = .terminal, written: (() -> Void)? = nil) -> Bool {
         guard let live, canType, !text.isEmpty else { return false }
+        if asleep {
+            guard composing || source != .clipboard else {
+                stirred += 1
+                return false
+            }
+            compose(adding: text, written: written)
+            return true
+        }
         let whole = live.frame.bracketedPaste != 0
         let asks = text.hasSeveralLines || source == .clipboard && HiddenCharacters.count(in: text) > 0
         if asks && (source == .clipboard || !whole) {

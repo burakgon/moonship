@@ -87,6 +87,20 @@ import XCTest
         XCTAssertFalse(turns())
     }
 
+    /// On its way awake an agent turns as one at work does, without its colour;
+    /// one that sleeps has a sign that stands still.
+    func testOneThatWakesTurnsAndOneThatSleepsStandsStill() throws {
+        let sign = { (state: StatusGlyph.State) in try self.arcs(in: self.show(StatusGlyph(state: state))).first }
+        let ink = { (sign: WorkingArcView) in (sign.layer as? CAShapeLayer)?.strokeColor }
+        let works = try XCTUnwrap(sign(.working))
+        let wakes = try XCTUnwrap(sign(.waking))
+        XCTAssertNotNil(wakes.layer.animation(forKey: WorkingArcView.turning))
+        XCTAssertNotEqual(try XCTUnwrap(ink(wakes)), try XCTUnwrap(ink(works)))
+        XCTAssertNil(try sign(.asleep))
+        XCTAssertEqual(StatusGlyph.State(WorkspaceState.asleep), .asleep)
+        XCTAssertEqual(StatusGlyph.State(WorkspaceState.waking), .waking)
+    }
+
     func testTheSignStandsStillWhereMotionIsReduced() throws {
         let page = try show(StatusGlyph(state: .working).environment(\._accessibilityReduceMotion, true))
         let sign = try XCTUnwrap(arcs(in: page).first)

@@ -191,6 +191,47 @@ import Testing
         #expect(host.state(of: 2) == .working)
     }
 
+    /// One that was put to sleep says so before what it said last, whatever
+    /// sign it keeps: an answer nobody has read keeps its own, and so does
+    /// its plan's stop, as of any agent. That it did not wake is a failure.
+    @Test func anAgentAsleepSaysSoWhateverSignItKeeps() {
+        let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        func told(
+            _ status: String, _ sleep: Sleep = .asleep, _ says: String = "All 14 tests pass", unseen: Bool = false,
+            plan: PlanStop? = nil
+        ) -> WorkspaceState {
+            var facts = Facts(id: 2)
+            (facts.status, facts.app, facts.program) = (status, "claude", "claude")
+            (facts.message, facts.sleep, facts.sleepSays) = ("Asleep · Press Return to wake it", sleep, says)
+            host.facts[2] = facts
+            host.layout.unseen = unseen ? [2] : []
+            var list = ListState()
+            list.plans = plan.map { [2: $0] } ?? [:]
+            host.layout.list = list
+            return host.state(of: 2)
+        }
+        let asleep = String(localized: "Asleep · \("All 14 tests pass")")
+        #expect(told("idle") == .asleep && host.says(2) == asleep && host.subtitle(of: 2).hasSuffix(asleep))
+        #expect(told("idle", .asleep, "") == .asleep && host.says(2) == String(localized: "Asleep"))
+        #expect(told("done", unseen: true) == .done && host.says(2) == asleep)
+        #expect(told("done") == .asleep)
+        #expect(told("error", unseen: true) == .failed && host.says(2) == asleep)
+        #expect(told("idle", .waking, "") == .waking && host.says(2) == String(localized: "Waking…"))
+        // Nobody has to do anything for one on its way, and it is not at work.
+        #expect(!ListShows.working.shows(.waking) && !ListShows.needsYou.shows(.waking))
+        // Its plan's stop is no failure, and its words wait until it is awake.
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        for (stop, state) in [
+            (PlanStop(case: .goesOn, until: now + 600, limit: "5-hour limit"), WorkspaceState.plan),
+            (PlanStop(case: .willNotTerminal, until: now + 600, limit: "5-hour limit"), .planNeedsYou),
+        ] {
+            #expect(told("error", unseen: true, plan: stop) == state && host.says(2) == asleep)
+            #expect(told("error", .notWoken, "Its conversation is gone.", plan: stop) == .failed)
+            let why = ChatWords.local("Its conversation is gone.")
+            #expect(host.says(2) == String(localized: "It did not wake: \(why)"))
+        }
+    }
+
     /// The phone's own alert: an error waits for the Sidebar answer that
     /// tells the plans, so a plan's stop sent its status first is said in
     /// the plan's words, never as an error; any other goes at once.

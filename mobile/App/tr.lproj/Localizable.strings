@@ -862,7 +862,7 @@
 "Done when its pull request was merged" = "Pull request birleştirilince bitti";
 "Done when it was left untouched" = "Dokunulmadan kalınca bitti";
 "Snoozed until %@" = "%@ olana kadar ertelendi";
-"Wake Now" = "Şimdi Uyandır";
+"Bring Back Now" = "Şimdi Geri Getir";
 "Restored to the list." = "Listeye geri getirildi.";
 "Snooze" = "Ertele";
 "Unmute Notifications" = "Bildirimlerin Sesini Aç";
@@ -1032,7 +1032,7 @@
 "The new run is left out, and its history says so." = "Yeni çalıştırma yapılmaz ve geçmişi bunu söyler.";
 "One run waits and starts when the last one ends; never more than one." = "Bir çalıştırma bekler ve öncekisi bitince başlar; asla birden fazlası beklemez.";
 "The last run’s turn is stopped, and the new one starts." = "Önceki çalıştırmanın turu durdurulur ve yenisi başlar.";
-"Catch Up After Sleep" = "Uykudan Sonra Yetiş";
+"Catch Up After the Computer Slept" = "Bilgisayar Uyuduktan Sonra Yetiş";
 "What you wrote before is back, as you left it. Cancel lets it go." = "Daha önce yazdıklarınız bıraktığınız gibi geri geldi. Vazgeç onları bırakır.";
 "Update Moonship there to schedule tasks on it." = "Orada görev zamanlamak için oradaki Moonship’i güncelleyin.";
 "Repeat This…" = "Bunu Tekrarla…";
@@ -2135,3 +2135,36 @@
 "Opens its output" = "Çıktısını açar";
 "No output." = "Çıktı yok.";
 "The first %@ are not shown." = "Baştaki %@ gösterilmiyor.";
+
+/* Agents asleep: how a row and a Terminal say it, what is asked before, and what came of it */
+"Put to Sleep" = "Uykuya Al";
+"Put Quiet Agents to Sleep" = "Boştaki Ajanları Uykuya Al";
+"Wake" = "Uyandır";
+"Asleep" = "Uykuda";
+"Asleep · %@" = "Uykuda · %@";
+"Waking…" = "Uyandırılıyor…";
+"It did not wake: %@" = "Uyanmadı: %@";
+"Asleep. Press Return to wake it." = "Uykuda. Uyandırmak için Return’e basın.";
+"Put “%@” to Sleep?" = "“%@” uykuya alınsın mı?";
+"What you typed in “%@” and did not send is lost." = "“%@” içinde yazıp göndermediğiniz sözler kaybolur.";
+"%@ is still running, and ends." = "%@ hâlâ çalışıyor; sona erer.";
+"%@ are still running, and end." = "%@ hâlâ çalışıyor; sona erer.";
+"A command it started is still running, and ends." = "Başlattığı bir komut hâlâ çalışıyor; sona erer.";
+"%lld commands it started are still running, and end." = "Başlattığı %lld komut hâlâ çalışıyor; sona erer.";
+"Its loop ends. Type /loop again once it is awake." = "Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.";
+"It comes back without “%@”, which it was started with." = "Başlatılırken verilen “%@” olmadan geri gelir.";
+"Moonship cannot see whether something is typed there and not sent." = "Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.";
+"“%@” is asleep." = "“%@” uykuda.";
+"%lld agents are asleep." = "%lld ajan uykuda.";
+"About %@ is free again." = "Yaklaşık %@ boşaldı.";
+"1 stays awake, or something would be lost." = "1 ajan uyanık kaldı: yoksa bir şey kaybolurdu.";
+"%lld stay awake, or something would be lost." = "%lld ajan uyanık kaldı: yoksa bir şey kaybolurdu.";
+"No quiet agent here can be put to sleep." = "Burada uykuya alınabilecek boşta bir ajan yok.";
+"Putting “%@” to sleep…" = "“%@” uykuya alınıyor…";
+"Putting %lld agents to sleep…" = "%lld ajan uykuya alınıyor…";
+"It is working." = "Şu an çalışıyor.";
+"It asks you something." = "Size bir şey soruyor.";
+"It is stopped with Ctrl-Z." = "Ctrl-Z ile durduruldu.";
+"It goes on by itself later." = "Daha sonra kendiliğinden sürdürecek.";
+"It has a Helper." = "Bir yardımcısı var.";
+"It is waking." = "Şu an uyandırılıyor.";

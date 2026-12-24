@@ -22,7 +22,9 @@ struct InputBar: View {
 
     var body: some View {
         VStack(spacing: Measure.gap) {
-            if terminal.inputRejected || terminal.needsScreenRefresh || late && terminal.saysWait || hidden > 0 {
+            if sleeps || terminal.inputRejected || terminal.needsScreenRefresh || late && terminal.saysWait
+                || hidden > 0
+            {
                 line.modifier(BesideHinge())
             }
             if terminal.composing {
@@ -77,10 +79,17 @@ struct InputBar: View {
 
     // MARK: The line
 
-    /// The most pressing first: words that did not get through, the
-    /// connection, what the screen waits for, what a paste hides.
+    /// That its agent sleeps does not pass by itself, and is said at once;
+    /// where its computer is away that comes first.
+    private var sleeps: Bool { terminal.asleep && host.online && terminal.pendingOpen == nil }
+
+    /// The most pressing first: that nobody is there who takes words, those
+    /// that did not get through, the connection, what the screen waits for,
+    /// what a paste hides.
     @ViewBuilder private var line: some View {
-        if let issue = terminal.inputIssue {
+        if sleeps {
+            SleepLine(host: host, terminal: terminal)
+        } else if let issue = terminal.inputIssue {
             rejected(issue)
         } else if terminal.pendingOpen != nil {
             NetLine(.dialing, text: Text("Opening workspace"))
@@ -136,10 +145,10 @@ extension Terminal {
     fileprivate var saysWait: Bool { !canType && (keepsControls || host?.online == false) }
 }
 
-/// What the keys' row shows of the history and of marked words, over the work
-/// itself where no foot stands: in full screen, while Find is open, over a
-/// program that has ended, in a pane beside the one in front. The screen under
-/// it keeps its size.
+/// What the keys' row shows of the history and of marked words, and that the
+/// agent sleeps, over the work itself where no foot stands: in full screen,
+/// while Find is open, over a program that has ended, in a pane beside the one
+/// in front. The screen under it keeps its size.
 struct WorkControls: View {
     let terminal: Terminal
     /// The pane fills the screen, with its way out in the corner.
@@ -159,6 +168,8 @@ struct WorkControls: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
+            } else if terminal.asleep, !terminal.hasFoot, let host = terminal.host, host.online {
+                row { SleepLine(host: host, terminal: terminal) }
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)

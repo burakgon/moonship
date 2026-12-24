@@ -86,6 +86,8 @@ struct NetLine: View {
         case failed
         /// Nothing is wrong: it is to be known of what runs in a Terminal.
         case terminal
+        /// Its agent was put to sleep, or is being woken.
+        case asleep, waking
     }
 
     let state: State
@@ -176,6 +178,47 @@ struct NetLine: View {
         case .terminal:
             Image(systemName: "apple.terminal").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
+        case .asleep:
+            StatusGlyph(state: .asleep, size: 18 * grown).accessibilityHidden(true)
+        case .waking:
+            StatusGlyph(state: .waking, size: 18 * grown).accessibilityHidden(true)
         }
+    }
+}
+
+extension View {
+    /// Lights a line up once each time `count` goes up, so that nobody types
+    /// into nothing, and has VoiceOver say `words` again.
+    func lights(_ count: Int, words: @escaping () -> String) -> some View {
+        modifier(LineLight(count: count, words: words))
+    }
+}
+
+private struct LineLight: ViewModifier {
+    let count: Int
+    let words: () -> String
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var said: ContinuousClock.Instant?
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(initialValue: 0.0, trigger: count) { content, light in
+                content.overlay {
+                    RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.16 * light))
+                        .allowsHitTesting(false)
+                }
+            } keyframes: { _ in
+                // Whole at once, then less and less, or all at once where
+                // nothing is to move.
+                MoveKeyframe(1)
+                LinearKeyframe(still ? 1 : 0, duration: 0.9)
+                MoveKeyframe(0)
+            }
+            .onChange(of: count) {
+                // A key that is held says it once.
+                if let said, said.duration(to: .now) < .seconds(1) { return }
+                said = .now
+                AccessibilityNotification.Announcement(words()).post()
+            }
     }
 }

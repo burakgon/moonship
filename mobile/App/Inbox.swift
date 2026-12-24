@@ -994,6 +994,8 @@ private struct InboxLine: View {
         case .done: WorkspaceState.done.spoken
         case .limit: WorkspaceState.plan.spoken
         case .failed: WorkspaceState.failed.spoken
+        case .asleep: WorkspaceState.asleep.spoken
+        case .waking: WorkspaceState.waking.spoken
         case .idle: nil
         }
     }

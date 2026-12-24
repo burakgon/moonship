@@ -176,6 +176,8 @@ extension WorkspaceState {
         case .failed: String(localized: "Failed")
         case .plan: String(localized: "Waiting for its plan")
         case .planNeedsYou: String(localized: "Its plan stopped it")
+        case .asleep: String(localized: "Asleep")
+        case .waking: String(localized: "Waking…")
         case .quiet: nil
         }
     }
@@ -785,6 +787,7 @@ struct WorkspaceList: View {
                 ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(host.id) }
             }
             Divider()
+            QuietSleepItem(host: front, say: marking.say)
             AddComputer()
         }
     }
@@ -824,6 +827,7 @@ struct WorkspaceList: View {
             } else if host.online {
                 shellItems(host)
             }
+            QuietSleepItem(host: host, say: marking.say)
             if host.online {
                 Button("Disconnect", systemImage: "bolt.horizontal.circle") { host.disconnect() }
             } else {
@@ -870,7 +874,7 @@ struct WorkspaceList: View {
         let (symbol, words, id) = switch kind {
         // Those done: "Done" alone says a row's state.
         case .done: ("checkmark.circle", String(localized: "list.away.done", defaultValue: "Done"), "list-done-line")
-        case .snoozed: ("moon.zzz", String(localized: "Snoozed"), "list-snoozed-line")
+        case .snoozed: ("clock", String(localized: "Snoozed"), "list-snoozed-line")
         case .archived: ("archivebox", String(localized: "Archived"), "list-archived-line")
         }
         return Button {
@@ -989,7 +993,7 @@ struct WorkspaceList: View {
         switch state {
         case .waiting, .planNeedsYou: Ink.waitingText
         case .failed: Ink.failedText
-        case .quiet: failed ? Ink.failedText : stopped ? Ink.secondary : Ink.tertiary
+        case .quiet, .asleep: failed ? Ink.failedText : stopped ? Ink.secondary : Ink.tertiary
         default: Ink.secondary
         }
     }
@@ -1198,7 +1202,7 @@ struct WorkspaceList: View {
         mark: ListMark, name: String, shared: Int, apart: Bool, line: String, age: Int?, state: WorkspaceState,
         ink: Color, deep: Int, online: Bool, snoozed: Bool = false, pull: PullNote? = nil
     ) -> some View {
-        let rests = state == .quiet || snoozed
+        let rests = state.rests || snoozed
         let large = type.isAccessibilitySize
         let room = room(deep) - (apart ? 18 : 0)
         let mode = cut(name, shared: shared, room: room, size: size.name, weight: .medium)
@@ -1257,10 +1261,12 @@ struct WorkspaceList: View {
     }
 
     /// What VoiceOver says of a row after its name: how it goes, what it
-    /// says, and since when.
+    /// says, and since when. The line of one that sleeps or wakes begins with
+    /// that word, which is not said twice.
     private func told(_ state: WorkspaceState, _ line: String, _ age: Int?) -> Text {
-        Text(verbatim: [state.spoken, line, age.map(ConversationAge.spoken(seconds:))].compactMap { $0 }
-            .filter { !$0.isEmpty }.joined(separator: ", "))
+        let goes = state.spoken.flatMap { line.hasPrefix($0) ? nil : $0 }
+        let all = [goes, line, age.map(ConversationAge.spoken(seconds:))].compactMap { $0 }
+        return Text(verbatim: all.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     /// Where a row leads it leads on a computer that is away too, which is
@@ -1368,6 +1374,7 @@ struct WorkspaceList: View {
                 Section {
                     Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
                     if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
+                    SleepItem(host: host, terminals: [id], flat: !grouped, say: marking.say)
                 }
                 Section {
                     Button("Close Tab", systemImage: "xmark", role: .destructive) {
@@ -1506,6 +1513,7 @@ struct WorkspaceList: View {
                     }
                 }
                 if let mute, host.keepsList { MuteItem(host: host, row: mute, marking: marking) }
+                if whole { SleepItem(host: host, terminals: entry.row.terminals, flat: flat, say: marking.say) }
             }
             Section {
                 if !heading {
@@ -1624,7 +1632,7 @@ private struct RowSwipes: ViewModifier {
                     Button {
                         ask(row)
                     } label: {
-                        Label("Snooze", systemImage: "moon.zzz")
+                        Label("Snooze", systemImage: "clock")
                     }
                     .tint(.indigo)
                     .accessibilityIdentifier("swipe-snooze")

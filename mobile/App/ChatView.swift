@@ -1093,14 +1093,36 @@ struct ChatThought: View {
 struct ChatNote: View {
     let item: ChatItem
     let feed: ChatFeed
+    @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
+
+    /// The note at the conversation's end that its agent was put to sleep,
+    /// wakes, or did not: one, which changes in its place.
+    static func sleeps(_ item: ChatItem) -> Bool { item.kind == "note" && item.id == "asleep" }
+
+    /// The sign its row has in the list then.
+    static func sign(_ item: ChatItem) -> StatusGlyph.State? {
+        guard sleeps(item) else { return nil }
+        if item["tone"]?.string == "bad" { return .failed }
+        return switch item["of"]?.string {
+        case "asleep": .asleep
+        case "waking": .waking
+        default: nil
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: ChatWords.sentences(item.text)).chatFont(size: ChatType.line)
-                .foregroundStyle(
-                    // A plain one is quiet, as the window has it.
-                    item["tone"]?.string == "bad"
-                        ? Ink.failedText : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
+                if let sign = Self.sign(item) {
+                    StatusGlyph(state: sign, size: mark).accessibilityHidden(true)
+                        .alignmentGuide(.firstTextBaseline) { [mark] in $0[VerticalAlignment.center] + mark * 0.32 }
+                }
+                Text(verbatim: ChatWords.sentences(item.text)).chatFont(size: ChatType.line)
+                    .foregroundStyle(
+                        // A plain one is quiet, as the window has it.
+                        item["tone"]?.string == "bad"
+                            ? Ink.failedText : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary)
+            }
             // What more there is to say: the end of what failed, say.
             if let more = item["more"]?.string, !more.isEmpty {
                 Text(verbatim: ChatWords.sentences(more)).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
@@ -1135,6 +1157,8 @@ struct ChatNote: View {
                 Task { try? await feed.session.request(["do": "act", "id": item.id, "action": action.id]) }
             }
             .buttonStyle(PlainAnswer()).chatFont(size: ChatType.line, weight: .medium).fixedSize()
+            // Nobody can wake an agent while its computer is away.
+            .disabled(action.id == "wake" && !feed.ready)
             .accessibilityIdentifier("note-action-" + action.id)
         }
     }

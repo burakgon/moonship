@@ -95,14 +95,20 @@ struct SessionNotice: Equatable, Identifiable {
     let terminal: ObjectIdentifier
     /// Takes back what it says was done.
     var undo: (() -> Void)?
+    /// It stands until it is taken away, not for a moment.
+    var lasts = false
 
     static func == (one: SessionNotice, other: SessionNotice) -> Bool { one.id == other.id }
 }
 
 extension Fleet {
-    /// Says it in the session of `terminal`.
-    func say(_ words: String, in terminal: Terminal, undo: (() -> Void)? = nil) {
-        var notice = SessionNotice(text: words, terminal: ObjectIdentifier(terminal))
+    /// Says it in the session of `terminal`; where it `lasts`, until what this
+    /// gives back is called.
+    @discardableResult
+    func say(
+        _ words: String, in terminal: Terminal, lasts: Bool = false, undo: (() -> Void)? = nil
+    ) -> () -> Void {
+        var notice = SessionNotice(text: words, terminal: ObjectIdentifier(terminal), lasts: lasts)
         notice.undo = undo.map { undo in
             { [weak self] in
                 self?.said = nil
@@ -110,10 +116,14 @@ extension Fleet {
             }
         }
         said = notice
-        Task {
-            try? await Task.sleep(for: NoticeLine.shown)
-            if said == notice { said = nil }
+        let away = { [weak self] in if self?.said == notice { self?.said = nil } }
+        if !lasts {
+            Task {
+                try? await Task.sleep(for: NoticeLine.shown)
+                away()
+            }
         }
+        return away
     }
 
     /// What the session of this Terminal says now.

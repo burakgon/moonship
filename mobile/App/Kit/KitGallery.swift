@@ -167,7 +167,8 @@
                 ForEach([13, 18, 20, 28] as [CGFloat], id: \.self) { size in
                     HStack(spacing: 14) {
                         ForEach(
-                            [.working, .question, .done, .limit, .failed, .idle] as [StatusGlyph.State], id: \.self
+                            [.working, .question, .done, .limit, .failed, .asleep, .waking, .idle]
+                                as [StatusGlyph.State], id: \.self
                         ) {
                             StatusGlyph(state: $0, size: size)
                         }
