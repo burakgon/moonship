@@ -7,7 +7,7 @@
 
 use super::drive::Driver;
 use super::drive::open::Refusal;
-use super::holds::{self, Homes, types};
+use super::holds::{self, Homes, servers, types};
 use super::js::J;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -27,12 +27,13 @@ pub fn ours(what: &str) -> bool {
     ASKED.contains(&what)
 }
 
-/// Whether one of them is asked of the agent's program itself, which may
-/// start it, rather than read from its files here or from what the chat
-/// knows (as `ask` answers each).
-pub fn of_the_agent(request: &J) -> bool {
+/// Whether one of them is asked of the program itself of the agent of `head`,
+/// which may start it, rather than read from its files here or from what the
+/// chat knows (as `ask` answers each).
+pub fn of_the_agent(head: &J, request: &J) -> bool {
     let at = request.str("at").unwrap_or_default();
-    !matches!((request.str("do").unwrap_or_default(), at), ("look", "memory" | "rules" | "agents" | "review" | "status") | ("remember" | "forget" | "new-agent", _))
+    let untold = at == "mcp" && servers::untold(head.str("agent").unwrap_or_default(), false);
+    !untold && !matches!((request.str("do").unwrap_or_default(), at), ("look", "memory" | "rules" | "agents" | "review" | "status") | ("remember" | "forget" | "new-agent", _))
 }
 
 /// A look at files under way.
@@ -48,12 +49,23 @@ struct Job {
     until: Instant,
 }
 
+/// Asked of the agent.
+#[derive(Debug)]
+struct Waiting {
+    key: String,
+    /// Whether its answer is kept for the same key asked again.
+    keep: bool,
+    /// When it is given up.
+    until: Instant,
+    /// Whose servers it may be answered with: the list of the person's is
+    /// then read beside them.
+    of: Option<servers::Of>,
+}
+
 /// Requests under way, and their answers once they came.
 #[derive(Debug, Default)]
 pub struct Later {
-    /// Asked of the agent: the key, whether its answer is kept for the same
-    /// key asked again, and when it is given up.
-    waiting: Vec<(String, bool, Instant)>,
+    waiting: Vec<Waiting>,
     /// Looks at files under way, each on a thread of its own.
     jobs: Vec<Job>,
     /// Those that were given up and are at it still, as on a disk that
@@ -66,12 +78,16 @@ pub struct Later {
 impl Later {
     /// Whether the request with `key` is under way.
     pub fn waits(&self, key: &str) -> bool {
-        self.waiting.iter().any(|(k, ..)| k == key) || self.jobs.iter().any(|job| job.key == key)
+        self.waiting.iter().any(|asked| asked.key == key) || self.jobs.iter().any(|job| job.key == key)
     }
 
     /// The request with `key` was given to the agent, which answers it later.
     pub(super) fn wait(&mut self, key: &str, keep: bool) {
-        self.waiting.push((key.to_owned(), keep, Instant::now() + LATE));
+        self.wait_of(key, keep, None);
+    }
+
+    fn wait_of(&mut self, key: &str, keep: bool, of: Option<servers::Of>) {
+        self.waiting.push(Waiting { key: key.to_owned(), keep, until: Instant::now() + LATE, of });
     }
 
     /// Runs `look`, at `what`, off the program's loop; its result answers
@@ -95,10 +111,15 @@ impl Later {
     /// The agent's answer to the request with `key`; none is taken for a
     /// request given up on.
     pub fn answer(&mut self, key: &str, result: Result<J, Refusal>) {
-        if let Some(at) = self.waiting.iter().position(|(k, ..)| k == key) {
-            let (key, keep, _) = self.waiting.remove(at);
-            let line = line(&key, result);
-            self.done.push((key, line, keep));
+        if let Some(at) = self.waiting.iter().position(|asked| asked.key == key) {
+            let Waiting { key, keep, of, .. } = self.waiting.remove(at);
+            match (result, of) {
+                (Ok(answer), Some(of)) if answer.get("servers").is_some() => self.job("mcp", &key, keep, move || Ok(of.with_the_list(Some(answer)))),
+                (result, _) => {
+                    let line = line(&key, result);
+                    self.done.push((key, line, keep));
+                }
+            }
         }
     }
 
@@ -120,9 +141,9 @@ impl Later {
             };
             self.done.push((job.key.clone(), line(&job.key, result), keep));
         }
-        let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(_, _, until)| now >= *until);
+        let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|asked| now >= asked.until);
         self.waiting = waiting;
-        for (key, _, _) in late {
+        for Waiting { key, .. } in late {
             let line = line(&key, Err(format!("{agent} did not answer. Try again.").into()));
             self.done.push((key, line, false));
         }
@@ -130,7 +151,7 @@ impl Later {
 
     pub fn wake(&self) -> Option<Instant> {
         let jobs = (!self.jobs.is_empty()).then(|| Instant::now() + Duration::from_millis(20));
-        self.waiting.iter().map(|(_, _, until)| *until).chain(jobs).min()
+        self.waiting.iter().map(|asked| asked.until).chain(jobs).min()
     }
 
     /// The answers that came: each key with its line, and whether the same
@@ -162,9 +183,10 @@ pub fn line(key: &str, result: Result<J, Refusal>) -> String {
     }
 }
 
-/// A request of the panels', for the chat of `agent` in `folder`: answered
-/// now, or none when it is answered later by its key.
-pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
+/// A request of the panels', for the chat of `head`, which goes on in a
+/// Terminal where it `follows`: answered now, or none when it is answered
+/// later by its key.
+pub fn ask(later: &mut Later, head: &J, follows: bool, key: &str, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
     let what = request.str("do").unwrap_or_default();
     let (agent, folder) = (head.str("agent").unwrap_or_default().to_owned(), head.str("folder").unwrap_or_default().to_owned());
     // Looks are read anew each time; a change counts once for its key.
@@ -226,15 +248,17 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
                 Ok(status)
             });
         }
-        _ => {
-            return match driver.asks(key, what, request) {
-                Ok(Some(answer)) => Some(Ok(answer)),
-                Ok(None) => {
-                    later.wait(key, keep);
-                    None
-                }
-                Err(why) => Some(Err(why)),
-            };
+        ("look", "mcp") if servers::untold(&agent, follows) => {
+            let of = servers::Of::new(head, follows, driver.given());
+            later.job("mcp", key, false, move || Ok(of.map(|of| of.with_the_list(None)).unwrap_or_default()));
+        }
+        (_, at) => {
+            let of = if what == "mcp" || at == "mcp" { servers::Of::new(head, follows, driver.given()) } else { None };
+            match (driver.asks(key, what, request), of) {
+                (Ok(Some(answer)), Some(of)) if answer.get("servers").is_some() => later.job("mcp", key, keep, move || Ok(of.with_the_list(Some(answer)))),
+                (Ok(None), of) => later.wait_of(key, keep, of),
+                (answer, _) => return answer.transpose(),
+            }
         }
     }
     None

@@ -1874,13 +1874,14 @@ impl Talk {
                 _ if let Some(total) = super::telling::total(&self.head, &self.told, request).filter(|_| !self.helper) => Ok(total),
                 // Nor is the chat's own program asked, which would start a
                 // second beside it (parity): what is read from files is.
-                what if super::asked::ours(what) && self.in_terminal() && super::asked::of_the_agent(request) => Err("It goes on in the Terminal now: bring the chat back first.".into()),
+                what if super::asked::ours(what) && self.in_terminal() && super::asked::of_the_agent(&self.head, request) => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 // What the chat's panels ask (0.29): later by its key, or now.
                 what if super::asked::ours(what) => {
                     if self.later.waits(&key) {
                         return String::new();
                     }
-                    match super::asked::ask(&mut self.later, &self.head, &key, request, driver) {
+                    let follows = self.told.flag("follows");
+                    match super::asked::ask(&mut self.later, &self.head, follows, &key, request, driver) {
                         Some(result) => result,
                         None => return String::new(),
                     }

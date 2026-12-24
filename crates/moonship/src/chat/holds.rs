@@ -1,12 +1,14 @@
 //! What an agent keeps in files for a folder, read and changed for the
 //! chat's panels (0.29): its memory files, the sub-agents it defines, the
-//! rules of what it may do unasked, and the commands and skills it is
-//! given. Everything here runs off the chat program's loop (`asked`), on
-//! the computer that runs the agent, and reads as the agent reads.
+//! rules of what it may do unasked, the MCP servers the person's list has
+//! for it, and the commands and skills it is given. Everything here runs off
+//! the chat program's loop (`asked`), on the computer that runs the agent,
+//! and reads as the agent reads.
 
 use super::js::J;
 use std::path::{Path, PathBuf};
 
+pub mod servers;
 pub mod types;
 
 /// How much of a file is read at most: a memory file or a rule list is

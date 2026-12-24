@@ -31,7 +31,7 @@ use desktop::window::{Key, modifiers};
 pub const PARITY: &[Slash] = &[
     Slash { name: "/status", about: "Version, account, model, folder and what is left", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
     Slash { name: "/context", about: "How full the conversation is, and what fills it where the agent says", hint: "", agents: &[], offered: |f| offered(f, CONTEXT), run: Run::Chat(|talk, _| open(talk, CONTEXT)) },
-    Slash { name: "/mcp", about: "MCP servers, their tools, and signing in", hint: "", agents: &[], offered: |f| f.can("mcp"), run: Run::Chat(|talk, _| open(talk, MCP)) },
+    Slash { name: "/mcp", about: "MCP servers, their tools, and signing in", hint: "", agents: &[], offered: |f| offered(f, MCP), run: Run::Chat(|talk, _| open(talk, MCP)) },
     Slash { name: "/memory", about: "Instructions: the files it reads at every start, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
     Slash { name: "/permissions", about: "Allowed commands: what it may run without asking, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
     Slash { name: "/agents", about: "Sub-agents: the ones at work, and the types it may start", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
@@ -62,7 +62,8 @@ pub fn offered(facts: &Facts<'_>, of: &str) -> bool {
         STATUS => facts.can("status"),
         // Its kinds, or the total alone.
         CONTEXT => facts.can("context") || facts.can("room"),
-        MCP => facts.can("mcp"),
+        // With the state of each, or without.
+        MCP => facts.can("mcp") || facts.can("servers"),
         MEMORY => facts.can("memory"),
         RULES => facts.can("rules"),
         AGENTS => facts.can("agents"),
@@ -116,7 +117,7 @@ pub fn open(talk: &mut Talk, of: &'static str) {
     let kind: Box<dyn sheet::Kind> = match of {
         STATUS => Box::new(status::Status::new(&name, talk)),
         CONTEXT => Box::new(context::Context::new(&name, &talk.conv.state, place)),
-        MCP => Box::new(mcp::Mcp::new(&agent)),
+        MCP => Box::new(mcp::Mcp::new(&agent, &name)),
         MEMORY => Box::new(memory::Memory::new(&name, place)),
         RULES => Box::new(rules::Rules::new(&agent, &talk.conv.state)),
         AGENTS => Box::new(agents::Agents::new(&name, place)),

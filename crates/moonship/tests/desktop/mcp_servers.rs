@@ -3,6 +3,7 @@
 //! sign-in on another computer, whose browser is here.
 use super::servers::can_look;
 use super::talking::play;
+use super::telling::{chat, says};
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -157,4 +158,36 @@ fn a_sign_ins_port_leads_to_no_other_program_and_is_taken_from_none() {
     });
     assert!(browses(port).unwrap().ends_with("mine"));
     answers.join().unwrap();
+}
+
+/// A list of two servers, one of them tried.
+const LIST: &str = r#"{"mcp":1,"servers":[{"name":"github","command":["github-mcp"],"variables":{},"hidden":[],"off":[],"revision":1,"tried":{"at":1766560000,"state":"works","why":"","said":"","version":"","tools":[{"name":"get_issue","about":"Reads an issue"}]}},{"name":"postgres","command":["postgres-mcp"],"variables":{},"hidden":[],"off":[],"revision":1}]}"#;
+
+/// Pi tells a chat nothing of its servers. `/mcp` shows them all the same,
+/// with where to look, and leads to the list they are from.
+#[test]
+fn the_servers_of_an_agent_that_tells_no_state_are_shown_and_lead_to_the_list() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/pi", "#!/bin/sh\nexec cat\n");
+    let file = host.0.join("config/mcp-servers");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, LIST).unwrap();
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let (id, mut app) = chat(&host, "pi", "Pi", r#"{"after":0,"state":{"can":["stop","queue"],"form":"chat"}}"#);
+    app.ask("commit /mcp");
+    app.ask("key down 24 0 0d 0d 0d");
+    app.ask("key up 24 0 0d 0d 0d");
+    let last = ["Pi tells its state in its own /mcp, in its Terminal.", " [Add a Server…]"];
+    assert_eq!(says(&mut app, "mcp"), [&["github | Your list | 1 tool", "postgres | Your list"], &last[..]].concat());
+    assert!(!host.ok(&["chat", "read", &id, "--json"]).contains(r#""text":"/mcp""#));
+    // Opened, one of the list has its way there.
+    app.click("parity-row-0");
+    see(&mut app, "parity-line 0 github | Your list | 1 tool [Edit…]\n");
+    for way in ["edit:github", "add"] {
+        app.click(&format!("parity-act-{way}"));
+        see(&mut app, "\nsetting card ");
+        app.ask("key down 35 0 1b 1b 1b");
+        app.ask("key up 35 0 1b 1b 1b");
+        until(|| !app.scene().contains("\nsetting card "));
+    }
 }

@@ -1,8 +1,9 @@
 //! What an agent tells of its conversation where it does not tell all:
 //! how full it is and not what fills it, so that its Context panel holds
-//! the total alone; and which agents have types of sub-agents to list.
+//! the total alone; its MCP servers, and not how each stands; and which
+//! agents have types of sub-agents to list.
 
-use super::holds::types;
+use super::holds::{servers, types};
 use super::js::J;
 
 /// In a driver's state, for this program alone: a turn ended well and the
@@ -38,12 +39,17 @@ fn has_room(head: &J, told: &J) -> bool {
 }
 
 /// Adds to what a chat `can` the panels that hang on what its agent tells:
-/// `room`, the total alone, and `agents`, its types of sub-agents.
+/// `room`, the total alone, `servers`, its MCP servers without the state of
+/// any (one that tells it says `mcp`), and `agents`, its types of sub-agents.
 pub fn offer(head: &J, told: &J, can: &mut Vec<J>) {
+    let agent = head.str("agent").unwrap_or_default();
     if has_room(head, told) && !says(can, "room") {
         can.push(J::from("room"));
     }
-    if types::has(head.str("agent").unwrap_or_default()) {
+    if servers::untold(agent, told.flag("follows")) && !says(can, "mcp") {
+        can.push(J::from("servers"));
+    }
+    if types::has(agent) {
         can.push(J::from("agents"));
     }
 }
@@ -90,9 +96,9 @@ mod tests {
         assert!(!can("kimi", r#"{"silent":true}"#).contains(&"room".to_owned()));
         // In their Terminals it is Antigravity that tells it, and Pi where
         // its driver says so: once, whether a total is told now or not.
-        assert_eq!((can("antigravity", r#"{"follows":true}"#).len(), can("pi", r#"{"follows":true}"#).len()), (2, 0));
+        assert_eq!((can("antigravity", r#"{"follows":true}"#).len(), can("pi", r#"{"follows":true}"#).len()), (3, 1));
         for told in ["", r#","context":{"used":1,"of":2}"#] {
-            assert_eq!(can("pi", &format!(r#"{{"follows":true,"can":["room","compact"]{told}}}"#)), ["room", "compact"]);
+            assert_eq!(can("pi", &format!(r#"{{"follows":true,"can":["room","compact"]{told}}}"#)), ["room", "compact", "servers"]);
         }
         // Those without sub-agents of their own offer none.
         for (agent, there) in [("codex", true), ("claude", true), ("antigravity", true), ("droid", true), ("pi", false), ("cline", false)] {

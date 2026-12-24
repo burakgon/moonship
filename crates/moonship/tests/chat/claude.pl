@@ -1387,7 +1387,10 @@ while (defined(my $in = take())) {
             out({ type => 'control_response', response => { request_id => $in->{request_id}, %$answer } });
         } else {
             $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
-            out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });
+            # Its MCP servers are those in `claude-mcp`.
+            my $told = {};
+            if ($sub eq 'mcp_status' && open my $has, '<', "$ENV{HOME}/claude-mcp") { $told = { mcpServers => $json->decode(join '', <$has>) } }
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $told } });
         }
     } elsif ($type eq 'user') {
         if ($main::late) { $main::late = 0; state('idle'); }

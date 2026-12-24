@@ -448,6 +448,11 @@ pub trait Driver {
     fn asks(&mut self, _key: &str, _what: &str, _request: &J) -> Result<Option<J>, String> {
         Err(crate::chat::asked::NOT_HERE.into())
     }
+    /// What the agent's program has of the person's list of MCP servers now,
+    /// as this driver gave it.
+    fn given(&self) -> crate::chat::holds::servers::Given {
+        crate::chat::holds::servers::Given::default()
+    }
     /// compact, clear or form.
     fn control(&mut self, what: &str, request: &J) -> Result<(), String>;
     /// Ends the agent: the program is ending.

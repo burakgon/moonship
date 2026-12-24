@@ -1954,6 +1954,7 @@ impl Viewer {
                     let route = self.connection.clone();
                     self.open_sign_in(view, &route, Some(id), &url);
                 }
+                super::talk::Want::Servers(server) => self.open_mcp_page(view, None, server.map_or(Show::Add, Show::Server)),
                 super::talk::Want::Pull(id, url) => {
                     let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_id(id)).map(str::to_owned).unwrap_or_default();
                     if !self.open_pull_at(view, &workspace, &url) {

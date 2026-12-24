@@ -401,6 +401,9 @@ pub enum Want {
     Open(u32, String),
     /// The page where a person signs its agent in to an MCP server.
     SignIn(u32, String),
+    /// The list of MCP servers of the chat's computer: at a server of it, or
+    /// where one is added.
+    Servers(Option<String>),
     /// The pull request its agent opened, by its address.
     Pull(u32, String),
     /// A file its agent changed, by the name the agent gave it.

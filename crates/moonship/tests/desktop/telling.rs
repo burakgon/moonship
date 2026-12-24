@@ -10,7 +10,7 @@ const SAID: &str = r#"{"after":0,"set":[{"id":"i1","kind":"user","text":"Look at
 
 /// A chat of `agent` that tells `lines` after its first turn, with the
 /// window over it.
-fn chat(host: &Client, agent: &str, name: &str, lines: &str) -> (String, App) {
+pub(super) fn chat(host: &Client, agent: &str, name: &str, lines: &str) -> (String, App) {
     let script = format!("{{\"agent\":\"{agent}\",\"name\":\"{name}\"}}\n{SAID}\n{lines}\n");
     let id = super::talking::play(host, &script);
     let mut app = App::start(host, &["app", "--control"]);
@@ -22,7 +22,7 @@ fn chat(host: &Client, agent: &str, name: &str, lines: &str) -> (String, App) {
 
 /// The words of the panel `of` once it has what it asked for, a line's
 /// buttons behind them.
-fn says(app: &mut App, of: &str) -> Vec<String> {
+pub(super) fn says(app: &mut App, of: &str) -> Vec<String> {
     see(app, &format!("\nparity-panel-{of} ready"));
     let line = |line: &str| Some(line.strip_prefix("parity-line ")?.split_once(' ')?.1.to_owned());
     app.scene().lines().filter_map(line).collect()
