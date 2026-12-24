@@ -293,10 +293,17 @@ fn trouble(said: &str, host: &str) -> String {
 /// Puts this version there, or lets the package there update itself.
 pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(), String> {
     let name = host.address.rsplit_once('@').map_or(host.address.as_str(), |(_, name)| name);
-    if let Some(bin) = &host.binary {
-        return Err(format!("You gave {bin} as the Moonship on {name}. Update it there."));
-    }
     tell(Step::Looking);
+    if let Some(bin) = &host.binary {
+        // Whoever put it there updates it, and may have: then only the
+        // connection is to begin anew.
+        let (well, said) = there(host, &format!("exec {bin} --version"), None, SILENT, stop, tell)?;
+        if !well {
+            return Err(trouble(&said, name));
+        }
+        let version = said.lines().find_map(|line| Version::parse(line.trim().strip_prefix("Moonship ")?));
+        return if version.is_some_and(|version| version >= Version::current()) { Ok(()) } else { Err(format!("You gave {bin} as the Moonship on {name}. Update it there.")) };
+    }
     let (well, said) = there(host, LOOK, None, SILENT, stop, tell)?;
     if !well && !said.contains("at /") && Found::read(&said).is_err() {
         return Err(trouble(&said, name));

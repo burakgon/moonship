@@ -254,6 +254,30 @@ fn a_whole_moonship_there_updates_itself_and_nothing_is_put_over_it() {
 }
 
 #[test]
+fn one_named_by_its_path_is_updated_by_who_put_it_there_and_then_connected_anew() {
+    let bare = Bare::new("Linux x86_64");
+    let own = bare.there.0.join("own");
+    std::fs::create_dir(&own).unwrap();
+    let own = own.join("moonship");
+    let is = |version: &str| program(&own, &format!("[ \"$1\" = --version ] && echo Moonship {version} && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+    is("0.5.0");
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare", "--bin", own.to_str().unwrap()]);
+    let mut app = bare.window();
+    app.ask("computers");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", &format!("You gave {} as the Moonship on bare. Update it there.", own.display()));
+    assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
+    is(VERSION);
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · ada@bare");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Disconnect"));
+    // Nothing of ours was put beside it.
+    assert!(!bare.there.0.join(".local").exists());
+}
+
+#[test]
 fn cancel_stops_it_on_the_way_and_leaves_nothing() {
     let bare = Bare::new("Linux x86_64");
     std::fs::write(bare.there.0.join("slow"), "").unwrap();
