@@ -29,6 +29,7 @@
 "Can’t open files over Direct. Check the connection and update Moonship on the computer." = "Dosyalar Direct üzerinden açılamıyor. Bağlantıyı kontrol edin ve bilgisayardaki Moonship’i güncelleyin.";
 "Check Git and folder access, then refresh Changes." = "Git’i ve klasör erişimini kontrol edip Değişiklikler’i yenileyin.";
 "No Git repository in this Terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
+"Its folder is not there any more." = "Klasörü artık yerinde değil.";
 "Resolve the merge conflict before staging this file." = "Bu dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokunun, tekrarlamak için sürükleyin.";
 "Terminal folder changed. Reopen Changes from the Terminal." = "Terminal’in klasörü değişti. Değişiklikler’i Terminal’den yeniden açın.";
