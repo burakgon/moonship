@@ -6405,7 +6405,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(said("test result: ok. 418 passed").waitForExistence(timeout: 5), app.debugDescription)
         capture("What a run printed")
         let first = said("running 418 tests")
-        for _ in 0..<30 where !(first.exists && first.isHittable) { element("ran-output").swipeDown(velocity: .fast) }
+        for _ in 0..<30 where !(first.exists && first.isHittable) { presentedContent().swipeDown(velocity: .fast) }
         XCTAssertTrue(first.isHittable, app.debugDescription)
         back()
         XCTAssertTrue(whole.waitForExistence(timeout: 5), app.debugDescription)

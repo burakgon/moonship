@@ -35,7 +35,6 @@ struct ChatRanSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(theme.raisedSheet)
-            .accessibilityIdentifier("ran-rows")
             .sheetTitle("What Ran")
             .wholeSheet(!feed.ranPath.isEmpty)
             .navigationDestination(for: ChatRan.Run.self) {
@@ -235,7 +234,6 @@ struct ChatRanOutput: View {
         // How it ended is told at the end. What comes later comes over that.
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
-        .accessibilityIdentifier("ran-output")
         .navigationTitle(Text(verbatim: run.what)).navigationBarTitleDisplayMode(.inline)
         .barSubtitle(run.ended, sheet: true)
         .onChange(of: out, initial: true) { parts = Self.parts(out) }
