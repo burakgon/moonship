@@ -717,6 +717,20 @@ impl Viewer {
         }
     }
 
+    /// Settings, at the languages one talks in.
+    fn open_languages(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, false, |main, view| main.open_languages(view));
+        }
+        if self.screen.is_none() {
+            self.toggle_settings(view);
+        }
+        let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
+        if let Some(card) = &mut self.screen {
+            card.show_voice(&now, self.size, self.glyphs.scale);
+        }
+    }
+
     /// Lands the words that came to their end, opens what a note offers,
     /// and wakes the window when talking next needs it.
     fn voice_after(&mut self, view: View, now: Instant) {
@@ -732,13 +746,7 @@ impl Viewer {
             } else if page == talking::SETTINGS {
                 self.settings_section(view, "voice");
             } else if page == talking::LANGUAGE {
-                if self.screen.is_none() {
-                    self.toggle_settings(view);
-                }
-                let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
-                if let Some(card) = &mut self.screen {
-                    card.show_voice(&now, self.size, self.glyphs.scale);
-                }
+                self.open_languages(view);
             } else if self.control {
                 self.links_opened.push(page.to_owned());
             } else if let Err(reason) = native::open_url(page) {

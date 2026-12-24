@@ -64,6 +64,7 @@ impl Viewer {
                     self.take_page(view, number);
                     self.page_told(view, number, pages::told::OPENED);
                 }
+                Word::Do(press) => press(self, view),
                 Word::Connect(computer) => self.connect(view, computer),
                 Word::Ended(says) => self.say_ended(view, says),
                 Word::Give(to) => self.give(view, to),
@@ -81,7 +82,7 @@ impl Viewer {
     }
 
     /// Takes in which windows there are.
-    fn see_windows(&mut self, view: View) {
+    pub(super) fn see_windows(&mut self, view: View) {
         if self.bar.as_mut().is_some_and(|bar| bar.tell_windows(windows::held(view, self.connection.name()))) {
             self.regained = true;
             self.show(view);
@@ -182,7 +183,7 @@ impl Viewer {
 
     /// Another window was asked for what this one has: it makes room for
     /// that, as it comes forward.
-    fn asked_for(&mut self, view: View) {
+    pub(super) fn asked_for(&mut self, view: View) {
         if self.control {
             self.forwarded += 1;
         }
@@ -190,7 +191,7 @@ impl Viewer {
     }
 
     /// The list of a computer, in front here or not.
-    fn list_named(&self, computer: &str) -> Option<&Bar> {
+    pub(super) fn list_named(&self, computer: &str) -> Option<&Bar> {
         if self.connection.name() == computer {
             return self.bar.as_ref();
         }

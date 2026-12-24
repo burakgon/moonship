@@ -911,6 +911,11 @@ impl Viewer {
 
     /// Search chose one.
     pub(super) fn run_found(&mut self, view: View, workspace: &str, id: &str) {
+        let computer = self.connection.name().to_owned();
+        if let Some(there) = self.window_of(&computer, workspace) {
+            let (workspace, id) = (workspace.to_owned(), id.to_owned());
+            return self.lead(view, there, &computer, move |there, view| there.run_found(view, &workspace, &id));
+        }
         match self.found_action(workspace, id) {
             Some((ws, action)) => self.run_action(view, ws, action),
             None => self.opening_failed(view, "This action is gone."),
@@ -1071,8 +1076,7 @@ impl Viewer {
                 let Some(root) = self.desk.page.as_ref().map(|page| page.root.clone()) else { return };
                 self.close_actions_page(view);
                 let computer = self.connection.name().to_owned();
-                self.open_projects(view, crate::app::projects_page::Pick::Project(root), Some(computer));
-                self.show_project_tab("setup");
+                self.open_project_setup(view, root, computer);
             }
         }
     }

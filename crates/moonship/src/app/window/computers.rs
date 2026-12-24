@@ -5,7 +5,7 @@ use super::*;
 use crate::app::computers::{self, Choice, Computers, Link, Machine, Next, Trouble};
 use crate::app::connection::Line;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::sidebar::{Action, Group, Holds};
+use crate::app::sidebar::{task_lines::TaskLine, Action, Group, Holds};
 use crate::app::windows::Reach;
 use crate::bridge::{self, Computer, Step};
 use std::collections::HashSet;
@@ -664,6 +664,10 @@ fn address(host: &Computer) -> String {
 impl Viewer {
     /// The card of the computers, with one computer's row marked.
     pub(super) fn open_computers(&mut self, view: View, marked: Option<&str>) {
+        if !self.main() {
+            let marked = marked.map(str::to_owned);
+            return self.have_main(view, false, move |main, view| main.open_computers(view, marked.as_deref()));
+        }
         // Since 0.30 a section of Settings.
         if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Computers) {
             self.settings_section(view, "computers-and-phones");
@@ -884,6 +888,17 @@ impl Viewer {
         self.computers_over_settings(view, listing);
     }
 
+    /// Brings Moonship on the computer in front up to date, on the page
+    /// that tells how that goes.
+    pub(super) fn update_computer(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, true, |main, view| main.update_computer(view));
+        }
+        let name = self.connection.name().to_owned();
+        self.open_computers(view, Some(&name));
+        self.computer_choice(view, name, Choice::Install);
+    }
+
     /// Does what was chosen for a computer, on its row or in its menu.
     pub(super) fn computer_choice(&mut self, view: View, name: String, choice: Choice) {
         let machines = self.fleet.machines(&self.connection);
@@ -1032,7 +1047,9 @@ impl Viewer {
         }
     }
 
-    pub(super) fn show_waiting(&mut self, view: View) {
+    /// The agent that waits first of all that do, on every computer that
+    /// answers here.
+    pub(super) fn waits_first(&self) -> Option<(Connection, u32)> {
         let next = |route: &Connection, bar: &Bar| {
             let id = bar.attention().first().copied()?;
             Some((!bar.needs_reply(id), route.clone(), id))
@@ -1048,10 +1065,7 @@ impl Viewer {
                 let p = self.fleet.others.get(name).filter(|p| p.ready())?;
                 next(&p.connection, &p.bar)
             });
-        match current.into_iter().chain(others).min_by_key(|e| e.0) {
-            Some((_, route, id)) => self.visit_terminal(view, &route, id),
-            None => self.does_not_fit(view, Command::ShowWaitingAgent),
-        }
+        current.into_iter().chain(others).min_by_key(|e| e.0).map(|(_, route, id)| (route, id))
     }
 
     /// This computer, whether it is in front or not.
@@ -1066,6 +1080,12 @@ impl Viewer {
     pub(super) fn visit_terminal(&mut self, view: View, route: &Connection, id: u32) {
         if self.machine_blocked() || route.stale() {
             return;
+        }
+        if let Some(there) = self.window_with(route.name(), id) {
+            return self.lead(view, there, route.name(), move |there, view| {
+                let route = there.connection.clone();
+                there.visit_terminal(view, &route, id);
+            });
         }
         self.page_gives_way(view);
         if self.connection.same(route) {
@@ -1207,6 +1227,7 @@ impl Viewer {
     pub(super) fn list_action(&mut self, view: View, action: Action) {
         // What tidies the list is its own.
         let Some(action) = self.tidy_action(view, action) else { return };
+        let Some(action) = self.led_away(view, action) else { return };
         // The computer button opens its menu: nothing else changes until
         // something in it is chosen.
         if action == Action::Computers {
@@ -1460,7 +1481,12 @@ impl Viewer {
     /// Terminal where that is open, else as Resume a Conversation opens it
     /// (0.31). A task that never ran opens Scheduled Tasks at it.
     fn open_task_row(&mut self, view: View, index: usize) {
-        let Some(task) = self.bar.as_ref().and_then(|bar| bar.tasks.get(index)).cloned() else { return };
+        if let Some(task) = self.bar.as_ref().and_then(|bar| bar.tasks.get(index)).cloned() {
+            self.open_run(view, task);
+        }
+    }
+
+    pub(super) fn open_run(&mut self, view: View, task: TaskLine) {
         let computer = self.connection.name().to_owned();
         if task.terminal.is_some_and(|terminal| self.show_on(view, &computer, terminal)) {
             return;

@@ -36,6 +36,9 @@ impl Viewer {
     /// Opens the page on what `show` says; open, it goes there. Since 0.30
     /// it is Settings' Agents section.
     pub(super) fn open_agents(&mut self, view: View, show: Show) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.open_agents(view, show));
+        }
         view.request_frame();
         self.usage_popover = None;
         self.agent_picker = None;

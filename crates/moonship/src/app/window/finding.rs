@@ -2,10 +2,11 @@
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::conversations::Conversation;
-use crate::app::finder::{Finder, Goal, Listed, Outcome, Scope, Starts, called};
+use crate::app::finder::{Entry, Finder, Goal, Listed, Outcome, Scope, Starts, called};
 use crate::app::said::Place;
 use crate::app::settings_screen::Now;
 use crate::app::text_field::TextField;
+use crate::app::windows::Word;
 use std::hash::{Hash, Hasher};
 
 /// Whether Search answers `command` itself while it shows. Any other takes
@@ -16,6 +17,17 @@ pub(super) fn answers(command: Command) -> bool {
         command,
         SelectAll | GoToTerminal | Commands | DevelopmentServers | ResumeConversation | NextTerminal | PreviousTerminal | CloseTerminal | ClearScrollback | Bigger | Smaller | ActualSize
     )
+}
+
+/// What Search has of other computers in a window of its own, which knows its
+/// own computer alone: as the main window told it once Search opened.
+#[derive(Default)]
+pub(super) struct Beyond {
+    places: Vec<Entry>,
+    /// Those that keep conversations.
+    routes: Vec<Connection>,
+    offline: Vec<String>,
+    edition: u64,
 }
 
 impl Viewer {
@@ -38,8 +50,38 @@ impl Viewer {
         finder.belong(self.belongs());
         self.finding = Some(finder);
         self.search_wants(view);
+        self.look_beyond(view);
         self.pressed = None;
         self.forget_pointer(view);
+    }
+
+    /// Has the main window tell what Search is to find of other computers
+    /// in a window of its own.
+    fn look_beyond(&self, view: View) {
+        if self.main() {
+            return;
+        }
+        let own = self.connection.name().to_owned();
+        windows::tell_main(Word::Do(Box::new(move |main, _| {
+            let beyond = main.beyond(&own);
+            let _ = windows::tell(view, Word::Do(Box::new(|this, view| this.see_beyond(view, beyond))));
+        })));
+    }
+
+    /// What Search finds here of the computers besides one.
+    fn beyond(&self, own: &str) -> Beyond {
+        let front = self.bar.as_ref().filter(|bar| bar.projects.conversations && !self.connection.stale()).map(|_| self.connection.clone());
+        let routes = front.into_iter().chain(self.others_with_talks()).filter(|route| route.name() != own).collect();
+        let (mut offline, _) = self.fleet.unlisted(&self.connection);
+        offline.retain(|name| name != own);
+        Beyond { places: Listed::places(self.searched().filter(|(name, _)| *name != own)), routes, offline, edition: self.search_edition() }
+    }
+
+    fn see_beyond(&mut self, view: View, beyond: Beyond) {
+        if !self.main() {
+            self.beyond = beyond;
+            self.search_follows(view);
+        }
     }
 
     /// The computers whose workspaces Search lists: those that answer, the
@@ -62,7 +104,7 @@ impl Viewer {
                 .collect(),
         };
         let temp_in = bar.projects.temps.then(|| bar.abbreviate(&self.temp_folder()));
-        Some(Listed::new(self.searched(), self.connection.remote(), &self.windows_unfit()).with_agents(&agents).with_actions(self.action_runs()).with_temp_in(temp_in))
+        Some(Listed::new(self.searched(), &self.beyond.places, self.connection.remote(), &self.windows_unfit()).with_agents(&agents).with_actions(self.action_runs()).with_temp_in(temp_in))
     }
 
     /// Which edition that is: another number as soon as [`Self::search_lists`]
@@ -72,6 +114,7 @@ impl Viewer {
         for (name, bar) in self.searched() {
             (name, bar.edition()).hash(&mut hash);
         }
+        self.beyond.edition.hash(&mut hash);
         self.temp_folder().hash(&mut hash);
         self.windows_unfit().iter().for_each(|command| (*command as isize).hash(&mut hash));
         // Which agents another computer has it may tell on its own.
@@ -124,8 +167,12 @@ impl Viewer {
     /// something is typed in All or in Conversations: the one in front, and
     /// the others that answer and keep any.
     fn keep_talks(&self) -> Vec<Connection> {
+        std::iter::once(self.connection.clone()).chain(self.others_with_talks()).chain(self.beyond.routes.iter().cloned()).collect()
+    }
+
+    fn others_with_talks(&self) -> impl Iterator<Item = Connection> {
         let others = self.fleet.every_bar().filter(|(_, route, bar, ready)| *ready && bar.projects.conversations && !route.same(&self.connection));
-        std::iter::once(self.connection.clone()).chain(others.map(|(_, route, ..)| route.clone())).collect()
+        others.map(|(_, route, ..)| route.clone())
     }
 
     /// Asks for what the tab shown lists, and has it say so where that
@@ -142,7 +189,8 @@ impl Viewer {
     /// that does not answer is asked once it does.
     fn ask_for_search(&mut self, view: View) {
         let away = self.connection.stale();
-        let (offline, telling) = self.fleet.unlisted(&self.connection);
+        let (mut offline, telling) = self.fleet.unlisted(&self.connection);
+        offline.extend_from_slice(&self.beyond.offline);
         let telling = telling || self.bar.as_ref().is_some_and(|bar| bar.projects.untold());
         let routes = if away { vec![] } else { self.keep_talks() };
         let Some(finder) = &mut self.finding else { return };
@@ -338,12 +386,13 @@ impl Viewer {
 }
 
 impl Viewer {
-    /// Whether a computer Search listed answers now.
+    /// Whether a computer Search listed answers now. Of one that is not its
+    /// own the main window says it, where a choice of that leads.
     fn answers(&self, computer: &str) -> bool {
-        if computer == self.connection.name() { !self.connection.stale() } else { self.fleet.ready_bars().any(|(name, _)| name == computer) }
+        if computer == self.connection.name() { !self.connection.stale() } else { !self.main() || self.fleet.ready_bars().any(|(name, _)| name == computer) }
     }
 
-    fn no_answer(&mut self, view: View, computer: &str) {
+    pub(super) fn no_answer(&mut self, view: View, computer: &str) {
         self.opening_failed(view, &format!("{} does not answer now. Try again once it is connected.", called(computer)));
     }
 
@@ -351,6 +400,12 @@ impl Viewer {
     /// comes in front; in the tab that has it, or resumed as Resume does.
     /// Its find bar opens where that was said.
     fn go_to_said(&mut self, view: View, route: Connection, conversation: Conversation, place: Place) {
+        if let Some(there) = self.window_of_conversation(&route, &conversation) {
+            return self.lead(view, there, route.name(), move |there, view| {
+                let route = there.connection.clone();
+                there.go_to_said(view, route, conversation, place);
+            });
+        }
         if !route.same(&self.connection) && !self.activate(view, route.name(), None) {
             return self.no_answer(view, route.name());
         }
@@ -386,6 +441,10 @@ impl Viewer {
 
     /// A setting found by its name: Settings opens there, the keyboard on it.
     fn show_setting(&mut self, view: View, word: &str) {
+        if !self.main() {
+            let word = word.to_owned();
+            return self.have_main(view, false, move |main, view| main.show_setting(view, &word));
+        }
         if word == "keyboard-shortcuts" {
             return self.open_shortcuts(view, false);
         }

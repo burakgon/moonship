@@ -39,6 +39,13 @@ impl Viewer {
     /// The tab that has it, or one where it goes on: nothing is started
     /// twice, nor one that runs elsewhere. Whether one is on its way now.
     pub(super) fn resume_conversation(&mut self, view: View, route: Connection, conversation: Conversation, chat: Option<bool>) -> bool {
+        if let Some(there) = self.window_of_conversation(&route, &conversation) {
+            self.lead(view, there, route.name(), move |there, view| {
+                let route = there.connection.clone();
+                there.resume_conversation(view, route, conversation, chat);
+            });
+            return false;
+        }
         if !route.same(&self.connection) {
             return false;
         }

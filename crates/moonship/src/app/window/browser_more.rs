@@ -346,6 +346,9 @@ impl Viewer {
 
     /// The Browser Profiles page, on a profile; with its import begun.
     pub(super) fn open_browser_page(&mut self, view: View, profile: Option<String>, import: bool) {
+        if !self.main() {
+            return self.have_main(view, false, move |main, view| main.open_browser_page(view, profile, import));
+        }
         if !self.browser_can(view, "profiles") {
             return;
         }

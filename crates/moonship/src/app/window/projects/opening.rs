@@ -1102,6 +1102,14 @@ impl Viewer {
 
     pub(in super::super) fn settle_opening(&mut self, view: View) {
         for job in std::mem::take(&mut self.project_actions.waiting) {
+            // The window that has its Terminal gives it the words.
+            if let Some(there) = job.wakes.and_then(|id| self.window_with(job.route.name(), id)) {
+                let gives = windows::Word::Do(Box::new(move |there: &mut Viewer, view| there.join_waiting(view, vec![job])));
+                if let Err(windows::Word::Do(gives)) = windows::tell(there, gives) {
+                    gives(self, view);
+                }
+                continue;
+            }
             let waits = self.tend(view, job);
             self.project_actions.waiting.extend(waits);
         }
@@ -1116,6 +1124,8 @@ impl Viewer {
             view.request_frame();
             return;
         }
+        let Some(back) = self.give_opening(view, job) else { return };
+        job = back;
         // One that is still being made says itself what a lost connection
         // did to it: the card comes back with its words and files.
         if job.start.is_some_and(|id| self.starting.making(id)) && !job.route.retired() && Instant::now() < job.deadline {
@@ -1193,6 +1203,8 @@ impl Viewer {
                     }
                     job.launch = Launch::Opened(id);
                     self.fall_opened(&job.route, id);
+                    let Some(back) = self.give_opening(view, job) else { return };
+                    job = back;
                     self.leave_document();
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.
@@ -1329,6 +1341,29 @@ impl Viewer {
     fn told_of(&self) -> Option<&Opening> {
         let waits = || self.waits_here().filter(|_| !self.opening()).map(|at| &self.project_actions.waiting[at]);
         self.project_actions.opening.as_ref().or_else(waits)
+    }
+
+    /// Where the Terminal that opened is in another window, as one in a
+    /// folder of work that has its own, that window goes on with it: it has
+    /// what was typed for it meanwhile, and comes forward. Else it comes
+    /// back.
+    fn give_opening(&mut self, view: View, mut job: Opening) -> Option<Opening> {
+        let Launch::Opened(id) = job.launch else { return Some(job) };
+        let computer = job.route.name().to_owned();
+        let Some(there) = self.window_with(&computer, id) else { return Some(job) };
+        self.lead(view, there, &computer, move |there, view| {
+            let route = there.connection.clone();
+            (job.interruptions, job.from) = (route.interruptions(), there.bar.as_ref().and_then(Bar::focus));
+            #[cfg(target_os = "linux")]
+            {
+                job.previous_paste = view.pending_paste();
+            }
+            job.route = route.clone();
+            there.put_aside(view);
+            there.project_actions.opening = Some(job);
+            there.visit_terminal(view, &route, id);
+        });
+        None
     }
 
     /// What is said of it, and whether something went wrong.

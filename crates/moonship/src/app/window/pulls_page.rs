@@ -144,8 +144,11 @@ impl Viewer {
         let id = on_branch.map(|ws| ws.id.clone()).or_else(|| self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == row.root)).map(|p| p.workspace));
         let Some(id) = id else { return };
         // The list leaves the middle: the pull request opens as a tab of
-        // its workspace (0.31).
-        self.close_middle(view);
+        // its workspace (0.31). In another window the two stand beside each
+        // other.
+        if self.window_of(self.connection.name(), &id).is_none() {
+            self.close_middle(view);
+        }
         self.open_pull_page_of(view, id, row.number, row.url);
     }
 

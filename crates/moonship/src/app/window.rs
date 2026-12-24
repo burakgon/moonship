@@ -86,6 +86,7 @@ mod ended;
 mod own;
 mod parts;
 mod apart;
+mod roads;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -594,6 +595,7 @@ fn open(
         takeback: Default::default(),
         notes: None,
         finding: None,
+        beyond: Default::default(),
         agent_picker: None,
         agents_card: None,
         tasks_page: None,
@@ -1286,6 +1288,7 @@ pub(super) struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
+    beyond: finding::Beyond,
     /// The agent picker, while it shows.
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
@@ -2094,6 +2097,9 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        if let Event::Command(number) = event && self.command_led_away(view, number) {
+            return;
+        }
         // A press or a command can take the keys elsewhere: what a field
         // shows of a letter still being made goes first, or it would stay
         // behind where nothing is typed any more. A Terminal shows it where

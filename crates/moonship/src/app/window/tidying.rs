@@ -640,10 +640,7 @@ impl Viewer {
                 Outcome::Row(at) | Outcome::First(at) | Outcome::Other(at) => {
                     let Some(notice) = self.tidying.notices.list.get(at).cloned() else { return true };
                     self.tidying.bell = None;
-                    // Its page, if it has one on the web, opens as every link.
-                    if !self.go_to_notice(view, &notice) && web_link(&notice.link) {
-                        self.open_link(view, None, &notice.link);
-                    }
+                    self.press_notice(view, notice);
                     view.request_frame();
                     return true;
                 }
@@ -841,6 +838,19 @@ impl Viewer {
     fn close_bell_without_list(&mut self) {
         if self.tidying.bell.is_some() && self.bar.is_none() {
             self.tidying.bell = None;
+        }
+    }
+
+    /// A press on a row of the bell's list, which the window does that has
+    /// what it tells of.
+    fn press_notice(&mut self, view: View, notice: Read) {
+        if let Some(there) = self.window_told(&notice) {
+            let computer = self.connection.name().to_owned();
+            return self.lead(view, there, &computer, move |there, view| there.press_notice(view, notice));
+        }
+        // Its page, if it has one on the web, opens as every link.
+        if !self.go_to_notice(view, &notice) && web_link(&notice.link) {
+            self.open_link(view, None, &notice.link);
         }
     }
 

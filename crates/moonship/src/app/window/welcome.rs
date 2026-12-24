@@ -57,6 +57,9 @@ impl Viewer {
     /// Opens the page on `step`, or on its first; asked again from the
     /// menu, it goes.
     pub(super) fn open_welcome(&mut self, view: View, step: Option<Step>) {
+        if !self.main() {
+            return self.have_main(view, false, move |main, view| main.open_welcome(view, step));
+        }
         if let Some(card) = &mut self.welcome {
             match step {
                 Some(step) => {

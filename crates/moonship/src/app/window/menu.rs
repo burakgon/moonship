@@ -1209,7 +1209,8 @@ impl Viewer {
         true
     }
 
-    fn take_offer(&mut self, view: View, offer: Offer) {
+    pub(super) fn take_offer(&mut self, view: View, offer: Offer) {
+        let Some(offer) = self.offer_led_away(view, offer) else { return };
         // What it opens or leads to comes in front of a file or a review, as
         // what a command of the menu bar opens does.
         let opens = matches!(

@@ -58,7 +58,7 @@ impl Answers {
 }
 
 /// A file only its owner reads, as the list is kept.
-fn private(path: &Path, text: &str) {
+pub(super) fn private(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
@@ -102,7 +102,7 @@ fn window(host: &Client) -> App {
 }
 
 /// Claude Code and Pi on a computer.
-fn agents(host: &Client) {
+pub(super) fn agents(host: &Client) {
     let bin = host.0.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     for agent in ["claude", "pi"] {
@@ -175,7 +175,7 @@ fn says(app: &mut App, words: &str) {
 
 /// Waits until the line that begins so ends so.
 #[track_caller]
-fn reads(app: &mut App, start: &str, end: &str) {
+pub(super) fn reads(app: &mut App, start: &str, end: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while !line(app, start).ends_with(end) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
@@ -204,14 +204,14 @@ fn bring(app: &mut App, spot: &str) {
 }
 
 #[track_caller]
-fn press(app: &mut App, spot: &str) {
+pub(super) fn press(app: &mut App, spot: &str) {
     bring(app, spot);
     app.click(&format!("mcp-button {spot}"));
 }
 
 /// Writes `text` in the place of what a field says.
 #[track_caller]
-fn write(app: &mut App, field: &str, text: &str) {
+pub(super) fn write(app: &mut App, field: &str, text: &str) {
     press(app, field);
     app.ask("select-all");
     app.ask(&format!("commit {text}"));

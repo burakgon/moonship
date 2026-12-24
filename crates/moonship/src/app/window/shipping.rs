@@ -4,7 +4,6 @@ use super::*;
 use crate::app::changes::{Shown, SourceGroup, SourceItem, Staging};
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
-use crate::app::computers::Choice;
 use crate::app::files::conflicts::FIRST;
 use crate::app::question::{Question, Tone, Words as Asked};
 use crate::app::sidebar::Goes;
@@ -265,11 +264,7 @@ impl Viewer {
             Pressed::Menu(steps, rect) => self.steps_menu(view, steps, rect),
             Pressed::About(path, gone) => self.change_menu(view, path, gone),
             Pressed::Resolve(path, under) => self.resolve_menu(view, path, under),
-            Pressed::Update => {
-                let name = self.connection.name().to_owned();
-                self.open_computers(view, Some(&name));
-                self.computer_choice(view, name, Choice::Install);
-            }
+            Pressed::Update => self.update_computer(view),
             Pressed::Ask(mut asking) => {
                 // Asking the agent says which agent.
                 if asking.what == ShipAsked::Output

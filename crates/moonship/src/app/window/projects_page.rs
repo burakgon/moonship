@@ -17,6 +17,9 @@ impl Viewer {
     /// front: a tab for each computer that answers, the one in front
     /// first. Open, it goes there.
     pub(super) fn open_projects(&mut self, view: View, pick: Pick, computer: Option<String>) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.open_projects(view, pick, computer));
+        }
         view.request_frame();
         // Since 0.30 a section of Settings.
         if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Projects) {
@@ -75,10 +78,14 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
-    /// The tab of the project's page `key` names, as a link to it asks.
-    pub(super) fn show_project_tab(&mut self, key: &str) {
+    /// Opens a project's page at its Setup tab, as a link to it asks.
+    pub(super) fn open_project_setup(&mut self, view: View, root: String, computer: String) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.open_project_setup(view, root, computer));
+        }
+        self.open_projects(view, Pick::Project(root), Some(computer));
         if let Some(page) = &mut self.projects_page {
-            page.show_named(key);
+            page.show_named("setup");
         }
     }
 

@@ -92,7 +92,7 @@ pub fn behind(size: (usize, usize), theme: &Theme, marks: &mut Vec<Mark<'_>>) {
 }
 
 /// What stands before a row's name.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Face {
     Icon(Icon),
     /// A project's letters, in its color.

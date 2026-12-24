@@ -77,6 +77,10 @@ impl Viewer {
     /// shows its page. It is a folder of this computer, which comes in front
     /// for it where another is.
     pub(super) fn open_folder(&mut self, view: View, path: &str) {
+        if !self.main() {
+            let path = path.to_owned();
+            return self.have_main(view, false, move |main, view| main.open_folder(view, &path));
+        }
         let path = Path::new(path);
         let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
         let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
@@ -152,6 +156,12 @@ impl Viewer {
         });
         if let Some((_, id)) = there.cloned() {
             let held = self.given.page.take().map(|page| page.held).unwrap_or_default();
+            if let Some(there) = self.window_of_page(&id) {
+                return self.lead(view, there, "local", move |there, view| {
+                    there.workspace_page(view, &id);
+                    there.type_on_page(view, held);
+                });
+            }
             self.clear_front(view);
             self.leave_pages(view);
             self.workspace_page(view, &id);

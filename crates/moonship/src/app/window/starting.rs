@@ -215,6 +215,9 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
             self.compose(view, Some(source), To::Usual);
+        } else if bar.projects.ready && !self.main() {
+            // A temp project's: the main window knows the project used last.
+            self.have_main(view, true, |main, view| main.new_selected_workspace(view));
         } else if bar.projects.ready {
             self.want_folder(view);
         } else if let Some(reason) = bar.projects.error.clone() {
@@ -289,6 +292,10 @@ impl Viewer {
     }
 
     fn compose(&mut self, view: View, source: Option<Source>, to: To) {
+        if let Some(there) = source.as_ref().and_then(|source| self.window_of_page(&source.id)) {
+            let computer = self.connection.name().to_owned();
+            return self.lead(view, there, &computer, move |there, view| there.compose(view, source, to));
+        }
         let Some(bar) = &self.bar else { return };
         // On a computer that was lost the card says so, and what is written
         // on it can be started once that is back.
@@ -737,9 +744,7 @@ impl Viewer {
             // the page stays behind it (0.31).
             new_workspace::Outcome::Settings => {
                 if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
-                    let computer = Some(route.name().to_owned());
-                    self.open_projects(view, crate::app::projects_page::Pick::Project(root), computer);
-                    self.show_project_tab("setup");
+                    self.open_project_setup(view, root, route.name().to_owned());
                 }
             }
             // "Make This the Default for orbit": its computer keeps where

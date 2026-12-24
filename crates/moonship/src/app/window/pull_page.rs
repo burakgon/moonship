@@ -47,6 +47,10 @@ impl Viewer {
     /// Opens the page of pull request `number` of workspace `id`; 0 is the
     /// one of its branch.
     pub(super) fn open_pull_page_of(&mut self, view: View, id: String, number: u64, url: String) {
+        let computer = self.connection.name().to_owned();
+        if let Some(there) = self.window_of(&computer, &id) {
+            return self.lead(view, there, &computer, move |there, view| there.open_pull_page_of(view, id, number, url));
+        }
         let url_given = url.clone();
         let Some(bar) = &self.bar else { return };
         if !bar.projects.pulls {

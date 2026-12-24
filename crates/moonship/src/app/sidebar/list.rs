@@ -1464,6 +1464,11 @@ impl Bar {
         self.list.action(rows.nth(number)?)
     }
 
+    /// The tab a press on the row of a workspace shows, by its id.
+    pub fn row_opens(&self, workspace: &str) -> Option<u32> {
+        self.entries().iter().find(|row| row.workspace == workspace)?.opens()
+    }
+
     /// Shows the archived projects of `computer`, or leaves them out again.
     pub fn show_archived(&mut self, computer: &str) {
         if !self.list.archived.remove(computer) {

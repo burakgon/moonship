@@ -49,6 +49,9 @@ impl Viewer {
     /// Opens the page on a task of the computer in front, as from its row
     /// in the Sidebar; `what` that row's menu chose for it is done there.
     pub(super) fn open_task(&mut self, view: View, id: String, what: Option<&'static str>) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.open_task(view, id, what));
+        }
         if self.tasks_page.is_none() {
             self.handle(view, Event::Command(Command::ScheduledTasks as isize));
         }
@@ -97,6 +100,9 @@ impl Viewer {
     /// a new task with its words and profile, going on in the conversation
     /// of the chat's Terminal (`window/of_message.rs`).
     pub(super) fn repeat_as_task(&mut self, view: View, from: Repeat) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.repeat_as_task(view, from));
+        }
         self.tasks_page = None;
         self.open_tasks_page(view, Some(from));
     }
@@ -252,8 +258,16 @@ impl Viewer {
                 let open = if route.same(&self.connection) { self.bar.as_ref() } else { self.fleet.bar(&route) };
                 let shown = open.is_some_and(|bar| bar.holds_run(terminal, &chat, &session, &workspace));
                 if shown {
-                    self.close_tasks_page(view);
-                    self.visit_terminal(view, &route, terminal);
+                    match self.window_with(route.name(), terminal) {
+                        Some(there) => self.lead(view, there, route.name(), move |there, view| {
+                            let route = there.connection.clone();
+                            there.visit_terminal(view, &route, terminal);
+                        }),
+                        None => {
+                            self.close_tasks_page(view);
+                            self.visit_terminal(view, &route, terminal);
+                        }
+                    }
                 } else if session.is_empty() {
                     page.say("Its Terminal is closed, and its agent kept no conversation to go on with.", Tone::Warn);
                 } else if !route.same(&self.connection) {

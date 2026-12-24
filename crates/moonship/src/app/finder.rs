@@ -177,8 +177,8 @@ impl Belongs {
 }
 
 /// A workspace, a tab or a command, with the words it is found by.
-#[derive(PartialEq)]
-struct Entry {
+#[derive(Clone, PartialEq)]
+pub struct Entry {
     goal: Goal,
     face: Face,
     name: String,
@@ -400,14 +400,22 @@ pub struct Listed {
 }
 
 impl Listed {
-    /// `bars` are the computers that answer, the one in front first;
-    /// `remote` is whether that is another than this; `unfit` are commands
-    /// that would do nothing now.
-    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, remote: bool, unfit: &[Command]) -> Self {
+    /// `bars` are the computers that answer, the one in front first, and
+    /// `beyond` the [`Listed::places`] of those the window does not know;
+    /// `remote` is whether the first is another than this; `unfit` are
+    /// commands that would do nothing now.
+    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, beyond: &[Entry], remote: bool, unfit: &[Command]) -> Self {
         let bars: Vec<_> = bars.collect();
-        let several = bars.len() > 1;
-        let places = bars.into_iter().enumerate().flat_map(|(at, (computer, bar))| found_on(computer, bar, several, at == 0)).collect();
+        let several = bars.len() > 1 || !beyond.is_empty();
+        let mut places: Vec<_> = bars.into_iter().enumerate().flat_map(|(at, (computer, bar))| found_on(computer, bar, several, at == 0)).collect();
+        places.extend_from_slice(beyond);
         Self { places, commands: commands(remote, unfit) }
+    }
+
+    /// The workspaces of some computers and their tabs, for the Search of a
+    /// window that does not know those.
+    pub fn places<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>) -> Vec<Entry> {
+        bars.flat_map(|(computer, bar)| found_on(computer, bar, true, false)).collect()
     }
 
     /// New Temp Project says where it would open: the folder in front, on

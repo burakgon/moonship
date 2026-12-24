@@ -149,6 +149,13 @@ impl Viewer {
 
     /// Settings, open at a section: whether there is one of that word.
     pub(super) fn settings_section(&mut self, view: View, word: &str) -> bool {
+        if !self.main() {
+            let word = word.to_owned();
+            self.have_main(view, false, move |main, view| {
+                main.settings_section(view, &word);
+            });
+            return true;
+        }
         if self.screen.is_none() {
             self.toggle_settings(view);
         }

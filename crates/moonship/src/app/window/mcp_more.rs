@@ -19,6 +19,10 @@ impl Viewer {
     /// Opens the page: on the computer named, or the one in front, and at
     /// what is to be shown of it. Closed, it leaves the window as it was.
     pub(super) fn open_mcp_page(&mut self, view: View, computer: Option<&str>, show: Show) {
+        if !self.main() {
+            let computer = computer.map(str::to_owned);
+            return self.have_main(view, true, move |main, view| main.open_mcp_page(view, computer.as_deref(), show));
+        }
         if self.settings_page().is_none_or(|(section, _)| section != Section::Mcp) {
             self.settings_section(view, "mcp-servers");
         }

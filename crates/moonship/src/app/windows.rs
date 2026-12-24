@@ -14,7 +14,7 @@ pub use stub::{offer, offered, several};
 use super::connection::{Connection, Line};
 use super::question::Tone;
 use super::sidebar::Holds;
-use super::window::Part;
+use super::window::{Part, Viewer};
 use crate::notifications::Read;
 use crate::settings::Settings;
 use desktop::window::{App, View, Window};
@@ -116,6 +116,8 @@ pub enum Word {
     Hush,
     /// A page an agent opened, whose Terminal this one has.
     Page(u32),
+    /// What a person pressed in another window is for this one to do.
+    Do(Press),
     /// To the main one: a person has this computer connected again, or has
     /// this one's Keeper begun.
     Connect(String),
@@ -130,6 +132,9 @@ pub enum Word {
     /// A line of the control channel is for it.
     Say(String),
 }
+
+/// What a press does, in the window that is told of it.
+pub type Press = Box<dyn FnOnce(&mut Viewer, View)>;
 
 /// A window that is open, as the others know it.
 struct Known {
@@ -569,7 +574,7 @@ pub fn word(view: View) -> Option<Word> {
             Word::Ended(_) => next.is_none(),
             // Those of windows that closed are not what it opened for.
             Word::Part { .. } => true,
-            Word::Go(..) | Word::Told(..) | Word::Page(_) | Word::Give(_) => !waits,
+            Word::Go(..) | Word::Told(..) | Word::Page(_) | Word::Do(_) | Word::Give(_) => !waits,
         });
         let word = at.map(|at| known.words.remove(at));
         known.awaits &= !matches!(word, Some(Word::Part { asked: true, .. }));

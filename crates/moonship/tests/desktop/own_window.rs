@@ -2,6 +2,8 @@
 //! what a program does once is the main one's to do, whichever of them is in
 //! front, and each has what the others are told.
 use super::*;
+#[path = "own_window/roads.rs"]
+mod roads;
 #[path = "own_window/seen.rs"]
 mod seen;
 
@@ -376,8 +378,8 @@ fn a_press_on_a_notification_is_answered_by_the_window_that_has_it() {
     }
     let forwarded = |app: &mut App| [1, own].map(|window| within(app, window, |app| app.ask("forwarded").trim().to_owned()));
     within(&mut app, own, |app| {
-        app.ask("settings");
-        see(app, "\nsetting card ");
+        app.ask("go-to-terminal");
+        see(app, "\nsearch everything ");
     });
     // The main window has the keys as it is pressed: they go over in the
     // middle of what it does.
@@ -385,7 +387,7 @@ fn a_press_on_a_notification_is_answered_by_the_window_that_has_it() {
     app.ask(&format!("notify-click {hidden}"));
     until(|| windows(&mut app)[1].ends_with(&format!(" keys shows {hidden}")));
     assert!(windows(&mut app)[0].ends_with(&format!(" everything shows {beside}")), "{:?}", windows(&mut app));
-    assert!(!within(&mut app, own, App::scene).contains("\nsetting card "));
+    assert!(!within(&mut app, own, App::scene).contains("\nsearch everything "));
     assert_eq!(forwarded(&mut app), ["ok 0", "ok 1"]);
     // What no other window has is the main one's to show.
     app.ask(&format!("notify-click {nowhere}"));
@@ -709,14 +711,15 @@ fn one_window_of_an_installed_moonship_looks_for_updates() {
         app
     };
     let own = open(&mut app, &project(&host, "Orbit"));
-    // What’s New offers to look where the window can.
-    let looks = |app: &mut App| {
-        app.ask("command 80");
-        see(app, "\nnotes ");
-        app.scene().contains("\nnotes check ")
-    };
-    assert!(looks(&mut app), "{}", app.scene());
-    assert!(!within(&mut app, own, looks));
+    // What’s New offers to look, and opens in the window that can, whichever
+    // it is asked for in.
+    for window in [1, own] {
+        within(&mut app, window, |app| app.ask("command 80"));
+        see(&mut app, "\nnotes check ");
+        send_key(&mut app, 0x35, 0);
+        until(|| !app.scene().contains("\nnotes "));
+    }
+    assert!(!within(&mut app, own, App::scene).contains("\nnotes "));
 }
 
 /// A Core of before 0.29 in the place of a computer's: it does not know

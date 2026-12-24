@@ -62,6 +62,9 @@ impl Viewer {
     /// Terminal comes in front when it answers; a refusal is said where a
     /// folder that could not be opened is, and nothing else happens.
     pub(super) fn open_temp(&mut self, view: View, folder: String) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.open_temp(view, folder));
+        }
         let route = self.connection.clone();
         let tx = self.begin_opening(view, "temp project".into(), false);
         let waker = view.waker();
