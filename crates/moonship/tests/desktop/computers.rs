@@ -621,6 +621,10 @@ fn a_projects_name_stands_whole_in_a_narrow_heading_beside_a_computer_with_a_lon
     app.ask("resize 620 700");
     until(|| app.place_of("new-lead page")[2] < 620);
     assert_eq!(app.place_of("chip project")[2], wide);
+    // As much of the other as has room is said, and never "on…" alone.
+    let scene = app.scene();
+    let said = scene.lines().find(|line| line.starts_with("new-lead page ")).unwrap().split_once(" Orbit on ").unwrap().1;
+    assert!(said.ends_with('…') && said.len() > 12 && far.starts_with(said.trim_end_matches('…')), "{said}");
 }
 
 /// A new action half typed waits with its project: the same folder on another

@@ -84,6 +84,8 @@ pub(super) struct Form {
     /// The heading, and the part of it that opens the menu of projects.
     pub lead: Rect,
     pub project: Option<Rect>,
+    /// The computer beside it, where that is another: as much as has room.
+    pub on: Option<(Rect, String)>,
     pub card: Card,
     /// The menu of "@" and its rows, over the card.
     pub menu: Option<(Rect, Vec<Rect>)>,
@@ -177,6 +179,13 @@ impl NewWorkspace {
             let wide = (4. + tile + Style::Display.wide(&self.heading()) + 9. + 14. + 8.).min(wide - on).max(60.);
             Rect { width: px(wide), ..lead }
         });
+        let on = project.zip(self.heading_on()).map(|(project, on)| {
+            let x = project.x + project.width + px(2.);
+            let at = Rect { x, y: lead.y + px(1.), width: lead.x + lead.width - x, height: lead.height };
+            // Cut in the name itself: as one long word it would go whole,
+            // and "on…" says nothing.
+            (at, crate::app::page::cut(Style::Body, &on, at.width, scale))
+        });
         let card = self.lay_card(bar, column, y + px(LEAD + LEAD_GAP), scale);
         let foot = card.rect.y + card.rect.height;
         // The details hang from the card's right end, in the main area.
@@ -195,7 +204,7 @@ impl NewWorkspace {
             let rows = (0..shown).map(|n| Rect { x: column.x, y: heading.y + px(HEAD + RECENT * n as f64), width: column.width, height: px(RECENT) }).collect();
             Recent { heading, all, rows }
         });
-        Form { area, lead, project, card, menu, options, note, recent, most }
+        Form { area, lead, project, on, card, menu, options, note, recent, most }
     }
 
     /// Where the menu of "@" stands, as wide as the card: under the words
@@ -396,9 +405,8 @@ impl NewWorkspace {
         if let Some(r) = form.project {
             let arrow = Rect { x: r.x + r.width - p.px(8. + 14.), width: p.px(14.), ..r };
             p.sized(Rect { y: arrow.y + p.px(1.), ..arrow }, Icon::Down, 14., c.secondary);
-            if let Some(on) = self.heading_on() {
-                let x = r.x + r.width + p.px(2.);
-                p.text(Rect { x, width: lead.x + lead.width - x, y: lead.y + p.px(1.), height: lead.height }, &on, Style::Body, Align::Start, c.secondary);
+            if let Some((at, on)) = &form.on {
+                p.text(*at, on, Style::Body, Align::Start, c.secondary);
             }
         }
     }
@@ -411,7 +419,7 @@ impl NewWorkspace {
         let form = self.form(bar, room);
         let reading = if matches!(self.known, Known::Reading(_)) { " reading" } else { "" };
         let _ = writeln!(out, "new-workspace page {}{reading}", form.area);
-        let _ = writeln!(out, "new-lead page {} {}{}", form.lead, self.heading(), self.heading_on().map(|on| format!(" {on}")).unwrap_or_default());
+        let _ = writeln!(out, "new-lead page {} {}{}", form.lead, self.heading(), form.on.as_ref().map(|(_, on)| format!(" {on}")).unwrap_or_default());
         if let Some(r) = form.project {
             let _ = writeln!(out, "chip project {r}{} {}", if self.focus == Part::Project { " focus" } else { "" }, self.heading());
         }
