@@ -104,6 +104,8 @@ pub struct Follow {
     file: Option<u64>,
     read: u64,
     partial: Vec<u8>,
+    /// The conversation this one was left from, while that one's is read.
+    from: Option<String>,
     reader: Transcript,
     events: Vec<Event>,
     over: bool,
@@ -183,6 +185,7 @@ impl Follow {
             file: None,
             read: 0,
             partial: Vec::new(),
+            from: None,
             events: Vec::new(),
             over: false,
             stopped: None,
@@ -803,8 +806,12 @@ impl Follow {
         if self.told.session.is_empty() {
             return;
         }
-        if self.path.is_none() {
-            self.path = super::claude::transcript_of(self.told.pid, &self.told.session);
+        // One left to the background goes on in what it was left from until
+        // something is said there.
+        let from = if self.behind { crate::claude::left_from(self.told.pid, &self.told.session) } else { None };
+        if self.path.is_none() || from != self.from {
+            self.path = super::claude::transcript_of(self.told.pid, from.as_ref().unwrap_or(&self.told.session));
+            self.from = from;
         }
         let Some(path) = self.path.clone() else { return };
         let Ok(mut file) = std::fs::File::open(&path) else {

@@ -269,7 +269,7 @@ impl Core {
         let t = self.terminals.get(&id).filter(|t| t.exit_status.is_none()).ok_or_else(|| format!("no terminal {id}"))?;
         let conversation = self.layout.conversation(id).filter(|conversation| conversation.pid == pid).ok_or(wire::ELSEWHERE)?;
         let title = crate::conversations::title(conversation.agent);
-        if agent_in_front(t.pid, pid, title) {
+        if agent_in_front(t.pid, pid, title, self.layout.shown_from_background(id) == Some(pid)) {
             return Ok(());
         }
         Err(wire::behind(if title.is_empty() { "The agent" } else { title }, id))

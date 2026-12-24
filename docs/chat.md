@@ -32,15 +32,18 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   both.
   Which conversation a Terminal shows (0.19.1): the one its program told of (OSC 7577, or the hook), until that program
   takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
-  process of its own, under another id, with a transcript that begins with a copy. From then on `talks` has the
-  Terminal only once the one it shows is found: the session in the background whose name, in what Claude Code writes
-  down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
-  has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
-  and before it types anything there it asks whether the Terminal shows its own still.
+  process of its own, under another id, with a transcript that begins with a copy as soon as something is said there
+  (2.1.357): until then its job (`jobs/JOB/state.json`) names the one it was left from, `movedFromSessionId`, and that
+  one's transcript is read. Once it is left, `talks` has the Terminal only when the one it shows is found: the session
+  in the background whose name, in what Claude Code writes down of those that run (`sessions/PID.json`), is the
+  Terminal's title, and no other has that name. A list of sessions has no Status, and no chat. A follower is of one
+  process: it ends when the Terminal shows another's conversation, and before it types anything there it asks whether
+  the Terminal shows its own still.
   It types with `WriteFor { id, pid, bytes }`, tag 67 (0.29), the followers' own request: the Core writes the bytes
-  only while the conversation's process `pid` has Terminal `id` in front, and answers `Failed` with "Claude Code in
-  Terminal 4 is stopped or behind another program: bring it to the front and try again." where it is stopped or
-  another program is in front, or "The Terminal shows something else now." where it tells of another conversation.
+  only while the conversation's process `pid` has Terminal `id` in front, or the program there that shows it where it
+  runs in the background (in a terminal of its own, 2.1.357), and answers `Failed` with "Claude Code in Terminal 4 is
+  stopped or behind another program: bring it to the front and try again." where it is stopped or another program is in
+  front, or "The Terminal shows something else now." where it tells of another conversation.
   A Core of 0.28 answers `Failed "malformed request"` and keeps the connection: the follower then looks at the
   agent's process itself, on the same computer, says the same where it is stopped, and otherwise types as 0.28 did.
   Before it types into the agent's prompt it shuts the Terminal's **gate** (0.38, ADR-0055): `Gate { id, pid, shut }`,

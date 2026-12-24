@@ -118,8 +118,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
     $last = $ends->();
     my ($rows, $cols) = (24, 80);
     # Sessions in the background, as `←` on an empty prompt moves one there:
-    # each has a process, a transcript that begins with a copy, and a file in
-    # `sessions` that tells of it. $list: they are listed; $shown: the one
+    # each has a process with a terminal of its own, and a file in `sessions`
+    # that tells of it. The transcript of one that was left begins with a copy
+    # once something is said there; until then its job's state names the
+    # conversation it was left from. $list: they are listed; $shown: the one
     # that is shown, with its name, which stands in the rule over the prompt.
     my ($list, $shown, $parked, $name, @jobs) = (0, undef, undef, '');
     my $title = sub { my ($words) = @_; utf8::encode($words); print "\e]0;$words\a" };
@@ -142,6 +144,25 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $record = sub { $entry->($$, kind => 'interactive', sessionId => $session, startedAt => $began, @version, @_) if $recorded };
     my $unrecord = sub { unlink "$home/sessions/$$.json" if $recorded };
     $record->();
+    my $keeps = sub {
+        my ($job, %more) = @_;
+        mkdir "$home/$_" for 'jobs', "jobs/$job->{id}";
+        open my $to, '>', "$home/jobs/$job->{id}/.state" or die "job: $!";
+        print $to $json->encode({ sessionId => $job->{session}, name => $job->{name}, %more });
+        close $to;
+        rename "$home/jobs/$job->{id}/.state", "$home/jobs/$job->{id}/state.json";
+    };
+    # Gives the session this process leads a terminal: its two ends.
+    my $terminal = sub {
+        my $mac = $^O eq 'darwin';
+        open my $holds, '+<', '/dev/ptmx' or die "ptmx: $!";
+        my $name = "\0" x 128;
+        for ($mac ? (0x20007454, 0x20007452, 0x40807453) : (0x40045431, 0x80045430)) { ioctl $holds, $_, $name or die "a terminal: $!" }
+        $name = $mac ? $name =~ s/\0.*//sr : '/dev/pts/' . unpack 'i', $name;
+        open my $in, '+<', $name or die "$name: $!";
+        ioctl $in, $mac ? 0x20007461 : 0x540E, 0;
+        ($holds, $in)
+    };
     my $start = sub {
         my ($called, $from) = @_;
         my $me = $$;
@@ -156,6 +177,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             POSIX::setsid();
             close $_ for $hears, $tells;
             open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null';
+            my @own = $terminal->();
             @ENV{qw(CLAUDE_CODE_SESSION_KIND MOONSHIP_TERMINAL)} = ('bg', 99);
             while (kill 0, $me) {
                 if (open my $file, '<', "$home/sessions/behind-$$") { my $line = <$file>; close $file; unlink "$home/sessions/behind-$$"; system '/bin/sh', '-c', $line }
@@ -169,15 +191,25 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $job = { pid => $pid, session => sprintf('%08x-3333-4333-8333-%012x', $pid, time), name => $called };
         $job->{id} = substr $job->{session}, 0, 8;
         open my $to, '>', "$home/projects/stand-in/$job->{session}.jsonl" or die "transcript: $!";
-        if (defined $from && open my $copy, '<', $from) { print {$to} <$copy> }
+        print $to $json->encode({ type => 'ai-title', aiTitle => $called, sessionId => $job->{session} }), "\n";
         close $to;
+        $job->{from} = $from;
+        $keeps->($job, defined $from ? (movedFromSessionId => $from =~ m{([^/]+)\.jsonl$}) : ());
         $entry->($pid, kind => 'bg', sessionId => $job->{session}, jobId => $job->{id}, name => $called);
         push @jobs, $job;
         $#jobs
     };
     my $sized = sub { ($rows, $cols) = ($1, $2) if -t STDIN && `stty size` =~ /^(\d+) (\d+)/ && $1 };
     $sized->();
-    my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
+    my $write = sub {
+        open my $t, '>>', $file;
+        my $job = defined $shown ? $jobs[$shown] : {};
+        if (defined(my $from = delete $job->{from})) {
+            $keeps->($job);
+            open my $copy, '<', $from; print {$t} <$copy>;
+        }
+        print $t @_; close $t
+    };
     # A row longer than the screen goes on in the next, indented.
     my $fold = sub {
         my ($row, $wide, $in) = @_;
@@ -667,6 +699,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $job = $jobs[$shown];
             $job->{session} = $session = sprintf('%08x-4444-4444-8444-%012x', $job->{pid}, time);
             $file = "$home/projects/stand-in/$session.jsonl";
+            delete $job->{from}; $keeps->($job);
             print "\e]7501;state=working:app=claude-code\e\\";
             $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
             $title->('Claude Code'); print "\e]7501;state=idle:app=claude-code\e\\"; $title->($name);

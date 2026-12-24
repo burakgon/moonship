@@ -112,7 +112,7 @@ pub struct Session {
     /// What Claude Code calls it, which titles the Terminal that shows it.
     pub name: String,
     pub folder: String,
-    /// It runs in the background: its process has no Terminal.
+    /// It runs in the background: its process is in no Terminal.
     pub background: bool,
     /// Its process left it to one in the background, and shows that one,
     /// another of them, or the list of them all.
@@ -168,6 +168,21 @@ pub fn in_background(beside: sys::Pid, name: &str) -> Vec<(sys::Pid, Session)> {
     let found = pids.filter_map(|pid| Some((pid, written(&sessions.join(format!("{pid}.json")))?)));
     // One that was killed left its file behind.
     found.filter(|(pid, session)| session.background && session.name.trim() == name && sys::process(*pid).is_some()).collect()
+}
+
+/// The conversation that `session`, which process `pid` has in the
+/// background, was left from, while nothing was said there since: its own
+/// transcript begins with a copy of that one's only with the first message
+/// (2.1.357). Claude Code writes this down with the job, and takes it back
+/// with that message and with `/clear`.
+pub fn left_from(pid: sys::Pid, session: &str) -> Option<String> {
+    let home = home_of(pid)?;
+    let read = |file: PathBuf| json::parse(&sys::small_text(&file, SESSION_MAX)?);
+    let runs = read(home.join("sessions").join(format!("{pid}.json")))?;
+    let job = runs.get("jobId")?.as_str().filter(|job| job.bytes().all(|b| b.is_ascii_alphanumeric()))?;
+    let state = read(home.join("jobs").join(job).join("state.json"))?;
+    let word = |key: &str| state.get(key).and_then(json::Value::as_str);
+    word("movedFromSessionId").filter(|from| word("sessionId") == Some(session) && resume::uuid(from)).map(str::to_owned)
 }
 
 pub(crate) fn written(file: &Path) -> Option<Session> {

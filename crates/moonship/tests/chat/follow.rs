@@ -1526,6 +1526,35 @@ fn a_chat_shows_the_conversation_its_terminal_shows_once_claude_code_left_its_ow
     offered(&ms, &id, false);
 }
 
+/// A session left to the background runs in a terminal of its own there, and
+/// has no transcript of its own before something is said: until then its chat
+/// shows what the Terminal does, the words of the one it was left from, and
+/// what a chat sends goes in through the Terminal that shows it.
+#[test]
+fn a_session_left_to_the_background_and_opened_again_shows_what_was_said_and_takes_a_message() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    ms.ok(&["write", &id, "park Alpha\r"]);
+    shows(&ms, &id, LIST);
+    ms.ok(&["write", &id, "\x1b"]);
+    offered(&ms, &id, true);
+    let mut client = reads(&ms, &id, "Terminal answer to: begun in the terminal", &[]);
+    assert!(client.ask(r#"{"do":"send","text":"from the chat","files":[],"when":"now"}"#).contains(r#""ok":true"#));
+    let told = client.until(|l| l.contains("Terminal answer to: from the chat")).join("\n");
+    assert!(!told.contains(r#""why""#) && !told.contains(r#""gone""#), "{told}");
+    // It has a transcript now, which begins with a copy: nothing stands twice.
+    let (_, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    for words in ["\"begun in the terminal\"", "\"from the chat\""] {
+        assert_eq!(first.matches(words).count(), 1, "{words} in {first}");
+    }
+    // Begun anew there, nothing of it is left.
+    let mut client = Client::reach(&ms, &id).0;
+    say(&ms, &id, "/clear", "cleared", 1);
+    client.until(|l| l.contains("A new conversation began in the Terminal."));
+}
+
 /// Claude Code's service runs what a session in the background runs, with the
 /// environment of the Terminal it was first started in: whose it is, the
 /// Core says, by what each Terminal shows.

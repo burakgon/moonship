@@ -3368,20 +3368,21 @@ pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mks
 
 /// Whether what is typed in the Terminal whose own program is `program`
 /// reaches the agent whose conversation goes on in process `pid`, titled
-/// `title`: the group its pty has in front is that process's. Where that
-/// process has no terminal of its own, as Claude Code's background
-/// sessions go on outside the Terminal while its program there shows
-/// them, the group the agent's own program in front leads will do; never
-/// where it has one, as a second `claude` started after Ctrl-Z would get
-/// the first one's words. Not so while the agent is stopped, as Ctrl-Z
-/// stops it and gives its shell the Terminal, nor while another program
-/// has it: words then land on a shell's command line, or in that program.
-fn agent_in_front(program: Pid, pid: Pid, title: &str) -> bool {
+/// `title`: the group its pty has in front is that process's. Where the
+/// agent's program in the Terminal is known to have `shown` that one, one
+/// of Claude Code's in the background, which 2.1.357 gives a terminal of
+/// its own, or where that process has none, the group the agent's own
+/// program in front leads will do; never where it only has another, as a
+/// second `claude` started after Ctrl-Z would get the first one's words.
+/// Not so while the agent is stopped, as Ctrl-Z stops it and gives its
+/// shell the Terminal, nor while another program has it: words then land on
+/// a shell's command line, or in that program.
+fn agent_in_front(program: Pid, pid: Pid, title: &str, shown: bool) -> bool {
     let Some(front) = sys::front_group(program) else { return false };
     if sys::in_group(pid, front) {
         return true;
     }
-    let elsewhere = sys::process(pid).is_some_and(|process| process.tty.is_none());
+    let elsewhere = shown || sys::process(pid).is_some_and(|process| process.tty.is_none());
     elsewhere && sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
 }
 
