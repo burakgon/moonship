@@ -834,7 +834,8 @@ fn a_message_outlives_the_window_and_goes_with_its_commit() {
     ship.app.click("ship message");
     ship.app.ask(RETURN);
     until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Draw less |")));
-    assert_eq!(ship.waiting(), 0);
+    // The list can name the commit before its answer is there.
+    until(|| ship.waiting() == 0);
     ship.write("README.md", "three\n");
     ship.next_window(|_| {});
     ship.see("\nship message ");
