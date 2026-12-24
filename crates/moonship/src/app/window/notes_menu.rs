@@ -2,12 +2,28 @@
 //! not resolved, each where it is with its first words and Resolve, and
 //! the resolved ones on request; and Send's chevron: the agents of the
 //! workspace, a new chat with each agent there is, and Copy Notes as Text.
+//!
+//! Each repository keeps its notes in a store of its own. Where a workspace
+//! has several they are read as one: a person goes through what changed in
+//! all of them and gives an agent what they wrote once.
 use super::handing::NotesTo;
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::changes::Shown as Lines;
-use crate::app::line_notes::{self, head::Press};
+use crate::app::line_notes::{self, head::{Press, Shown}};
 use std::path::PathBuf;
+
+/// One of the stores whose notes go together.
+pub(super) struct Store {
+    pub place: PathBuf,
+    /// Its repository, by its id, or the workspace for the folder that holds
+    /// them: where files go by repository.
+    of: Option<String>,
+    /// What stands over its notes in the list, where there are several.
+    name: Option<String>,
+    /// What an agent is told over them, where another's go along.
+    pub over: String,
+}
 
 /// The first words of a note, on one line, short.
 fn first_words(body: &str) -> String {
@@ -26,6 +42,39 @@ fn agent_row(agent: &str, place: &str) -> String {
 }
 
 impl Viewer {
+    /// The stores whose notes are counted, listed and handed over with those
+    /// at `place`: where the files of the workspace in front go by
+    /// repository, that of each whose folder is there, in the project's
+    /// order, and of the folder that holds them. Any other goes alone.
+    pub(super) fn notes_with(&self, place: &std::path::Path) -> Vec<Store> {
+        let computer = self.connection.name();
+        let store = |folder: &str, id: &str, name: &str, over: String, several: bool| {
+            let place = line_notes::place_of_workspace(computer, folder, id)?;
+            Some(Store { place, of: Some(id.to_owned()), name: several.then(|| crate::app::text_field::visible(name)), over })
+        };
+        let mut stores = Vec::new();
+        if let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.by_repository()) {
+            let several = ws.several();
+            stores.extend(ws.repositories.iter().filter(|one| !one.missing).filter_map(|one| store(&one.folder, &one.id, &one.name, one.over(), several)));
+            if ws.repositories.iter().all(|one| one.folder != ws.folder) {
+                let name = ws.folder.rsplit('/').next().unwrap_or_default();
+                let over = format!("Beside the repositories, in {}:", crate::app::text_field::visible(&ws.folder));
+                stores.extend(store(&ws.folder, &ws.id, name, over, several));
+            }
+        }
+        if !stores.iter().any(|store| store.place == place) {
+            stores = vec![Store { place: place.to_owned(), of: None, name: None, over: String::new() }];
+        }
+        stores
+    }
+
+    /// What a head says of the notes at `place` and those that go with them,
+    /// and the agent Send names: that of Terminal `id`'s workspace.
+    pub(super) fn notes_shown(&self, id: u32, place: Option<PathBuf>) -> Shown {
+        let stores = place.map(|place| self.notes_with(&place)).unwrap_or_default();
+        Shown { agent: self.notes_target(id).map(|(_, name)| name), ..Shown::of(stores.iter().map(|store| store.place.as_path())) }
+    }
+
     /// A press on the notes of the file's head.
     pub(super) fn notes_pressed(&mut self, view: View, press: Press) {
         let Some(f) = self.files.as_deref() else { return };
@@ -36,47 +85,58 @@ impl Viewer {
     /// A press on the notes of a head, a file's or a diff's: of the project
     /// whose notes are at `place`, Terminal `id`'s.
     pub(super) fn notes_press(&mut self, view: View, id: u32, place: Option<PathBuf>, press: Press) {
-        let connection = self.connection.clone();
         match press {
             Press::List(under) => {
                 if let Some(place) = place {
                     self.notes_list(view, place, under, false);
                 }
             }
-            Press::Send => self.send_notes(view, id, connection, place, NotesTo::Named),
+            Press::Send => self.send_notes(view, id, place, NotesTo::Named),
             Press::More(under) => self.notes_send_menu(view, id, place, under),
         }
     }
 
     /// The list of notes under their button: those not resolved, and, on
-    /// request, the resolved ones.
+    /// request, the resolved ones; of several repositories those of each
+    /// under its name.
     fn notes_list(&mut self, view: View, place: PathBuf, under: Rect, resolved: bool) {
-        let mut notes = line_notes::with(&place, |book| book.notes.clone());
-        // By file and line, as they are read.
-        notes.sort_by(|a, b| (a.path(), a.span().0).cmp(&(b.path(), b.span().0)));
-        let shown = self.notes_shown(&place);
+        let stores = self.notes_with(&place);
+        let shown = Shown::of(stores.iter().map(|store| store.place.as_path()));
         let mut menu = Menu::new();
         menu.caption(&line_notes::head::caption(&shown));
-        for note in notes.iter().filter(|note| !note.resolved) {
-            menu.add(note.place(), Offer::NoteGo(place.clone(), note.id));
-            let sent = crate::app::files::notes::sent_words(note);
-            let line = if note.sent > 0 { format!("{} · {sent}", first_words(&note.body)) } else { first_words(&note.body) };
-            menu.line(&line);
-            menu.aside("Resolve", Offer::NoteResolve(place.clone(), note.id, true));
-        }
-        let gone: Vec<_> = notes.iter().filter(|note| note.resolved).collect();
-        if !gone.is_empty() {
+        let kept: Vec<(Store, Vec<line_notes::Note>)> = stores
+            .into_iter()
+            .map(|store| {
+                let mut notes = line_notes::look(&store.place, |book| book.notes.clone());
+                // By file and line, as they are read.
+                notes.sort_by(|a, b| (a.path(), a.span().0).cmp(&(b.path(), b.span().0)));
+                (store, notes)
+            })
+            .collect();
+        let rows = |menu: &mut Menu, over: bool| {
+            for (store, notes) in &kept {
+                let mut named = store.name.as_ref();
+                for note in notes.iter().filter(|note| note.resolved == over) {
+                    if let Some(name) = named.take() {
+                        menu.heading(name);
+                    }
+                    menu.add(note.place(), Offer::NoteGo(store.place.clone(), note.id));
+                    let sent = crate::app::files::notes::sent_words(note);
+                    let line = if over || note.sent > 0 { format!("{} · {sent}", first_words(&note.body)) } else { first_words(&note.body) };
+                    menu.line(&line);
+                    menu.aside(if over { "Unresolve" } else { "Resolve" }, Offer::NoteResolve(store.place.clone(), note.id, !over));
+                }
+            }
+        };
+        rows(&mut menu, false);
+        if shown.resolved > 0 {
             menu.rule();
             if resolved {
-                for note in gone {
-                    menu.add(note.place(), Offer::NoteGo(place.clone(), note.id));
-                    menu.line(&format!("{} · {}", first_words(&note.body), crate::app::files::notes::sent_words(note)));
-                    menu.aside("Unresolve", Offer::NoteResolve(place.clone(), note.id, false));
-                }
+                rows(&mut menu, true);
             } else {
-                let said = if gone.len() == 1 { "1 resolved".to_owned() } else { format!("{} resolved", gone.len()) };
+                let said = if shown.resolved == 1 { "1 resolved".to_owned() } else { format!("{} resolved", shown.resolved) };
                 menu.add(said, Offer::NotesResolved(place.clone(), under));
-                menu.aside("Show", Offer::NotesResolved(place.clone(), under));
+                menu.aside("Show", Offer::NotesResolved(place, under));
             }
         }
         self.offer_at(view, menu, Some(under));
@@ -86,7 +146,7 @@ impl Viewer {
     /// names ticked; a new chat with each agent there is; the notes as
     /// text.
     fn notes_send_menu(&mut self, view: View, id: u32, place: Option<PathBuf>, under: Rect) {
-        let waiting = place.as_ref().map_or(0, |place| line_notes::waiting(place).len());
+        let waiting = self.notes_shown(id, place.clone()).waiting;
         let Some(bar) = &self.bar else { return };
         let named = self.notes_target(id).map(|(agent, _)| agent);
         let mut menu = Menu::new();
@@ -135,18 +195,11 @@ impl Viewer {
             }
             Offer::NotesResolved(place, under) => self.notes_list(view, place, under, true),
             Offer::NotesTo(id, place, to) => {
-                let connection = self.connection.clone();
-                self.send_notes(view, id, connection, place, to);
+                self.send_notes(view, id, place, to);
             }
             _ => {}
         }
         view.request_frame();
-    }
-
-    /// What a head says of the notes at `place`.
-    fn notes_shown(&self, place: &std::path::Path) -> line_notes::head::Shown {
-        let (unresolved, waiting, resolved) = line_notes::with(place, |book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved()));
-        line_notes::head::Shown { unresolved, waiting, resolved, agent: None, saving: false }
     }
 
     /// What the lines of a note on a diff are of, for the page to open it, and
@@ -166,38 +219,36 @@ impl Viewer {
     }
 
     /// Goes to a note: a file's opened at its lines, a resolved one shown
-    /// whole; a diff's in the diff, its file unfolded.
+    /// whole; a diff's in the diff, its file unfolded. Each in the repository
+    /// it is kept for.
     fn go_to_note(&mut self, view: View, place: &std::path::Path, id: u64) {
-        let Some(note) = line_notes::with(place, |book| book.notes.iter().find(|n| n.id == id).cloned()) else { return };
+        let Some(note) = line_notes::look(place, |book| book.notes.iter().find(|n| n.id == id).cloned()) else { return };
         let (start, _) = note.span();
+        let of = self.notes_with(place).into_iter().find(|store| store.place == place).and_then(|store| store.of);
+        let path = note.path().to_owned();
         if let line_notes::At::Diff(at) = &note.at {
-            let of = self.changes.as_ref().map(|changes| changes.home.of.clone());
-            if !self.changes.as_ref().is_some_and(|changes| changes.shows(&note)) {
-                match (self.noted_on(of.as_deref(), at), of.is_some()) {
+            let page = self.changes.as_ref().filter(|changes| of.as_ref().is_none_or(|of| changes.home.of == *of));
+            if !page.is_some_and(|changes| changes.shows(&note)) {
+                match (self.noted_on(of.as_deref(), at), page.is_some()) {
                     (Some((shown, name)), _) => self.open_review(view, of.as_deref(), Some(shown), &name),
-                    (None, false) => self.open_review(view, None, Some(Lines::File(note.path().to_owned())), ""),
+                    (None, false) => self.open_review(view, of.as_deref(), Some(Lines::File(path.clone())), ""),
                     (None, true) => {}
                 }
             }
             if let Some(changes) = self.changes.as_mut() {
-                changes.go_to(view, note.path(), Some(start));
+                changes.go_to(view, &path, Some(start));
             }
             return;
         }
-        let Some(f) = self.files.as_deref_mut() else {
-            let Some(id_) = self.changes.as_ref().map(|c| c.home.terminal) else { return };
-            self.open_file(view, id_, note.path().to_owned(), start + 1);
-            if let Some(f) = self.files.as_deref_mut() {
-                f.go_to_note(id);
+        let file = self.files.as_deref();
+        let Some(beside) = file.map(|f| f.id).or_else(|| Some(self.changes.as_ref()?.home.terminal)) else { return };
+        // Two repositories can have a file of one name.
+        if !file.is_some_and(|f| f.editor_path().is_some_and(|open| open == path) && f.notes_place().is_some_and(|own| own == place)) {
+            match of {
+                Some(of) => self.open_file_of(view, &of, beside, path, start + 1),
+                None => self.open_file(view, beside, path, start + 1),
             }
-            return;
-        };
-        if f.editor_path().is_some_and(|path| path == note.path()) {
-            f.go_to_note(id);
-            return;
         }
-        let file = f.id;
-        self.open_file(view, file, note.path().to_owned(), start + 1);
         if let Some(f) = self.files.as_deref_mut() {
             f.go_to_note(id);
         }

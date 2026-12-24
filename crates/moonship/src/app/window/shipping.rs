@@ -333,7 +333,7 @@ impl Viewer {
                 // With no agent there, a new one is offered.
                 let id = self.bar.as_ref().and_then(Bar::terminal_in_front).unwrap_or(0);
                 let text = self.about(&of, text);
-                self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
+                self.ask_agent(view, id, handing::Words { text, notes: None, files: Vec::new() });
             }
         }
         view.request_frame();

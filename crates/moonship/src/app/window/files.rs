@@ -188,7 +188,7 @@ impl Viewer {
             Outcome::Ask(text) => {
                 let (id, at) = (f.id, f.stand());
                 let text = self.about(at.workspace.as_ref().unwrap_or(&at.folder), text);
-                self.ask_agent(view, id, super::handing::Words { text, notes: None, files: None });
+                self.ask_agent(view, id, super::handing::Words { text, notes: None, files: Vec::new() });
             }
             Outcome::Notes(press) => {
                 self.notes_pressed(view, press);

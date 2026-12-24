@@ -1218,10 +1218,12 @@ impl Changes {
             1 => add("Bring Back the Note", Offer::BringBack, None, None, true),
             count => add(&format!("Bring Back {count} Notes"), Offer::BringBack, None, None, true),
         }
+        // Those of this page alone, where the head counts all repositories'.
+        let of = self.home.name.as_ref().map(|name| format!(" in {name}")).unwrap_or_default();
         match self.review.notes.len() {
             0 => {}
-            1 => add("Delete Note", Offer::DeleteNotes, None, None, true),
-            _ => add("Delete All Notes", Offer::DeleteNotes, None, None, true),
+            1 => add(&format!("Delete Note{of}"), Offer::DeleteNotes, None, None, true),
+            _ => add(&format!("Delete All Notes{of}"), Offer::DeleteNotes, None, None, true),
         }
         offers
     }

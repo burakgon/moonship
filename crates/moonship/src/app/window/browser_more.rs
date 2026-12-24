@@ -1216,7 +1216,7 @@ impl Viewer {
         let text = browser_elements::message(&elements, &notes, true);
         // One that sleeps wakes for them.
         if self.bar.as_ref().is_some_and(|bar| bar.sleeps(to.terminal)) {
-            return self.hand(view, to.terminal, super::handing::Words { text, notes: None, files: None });
+            return self.hand(view, to.terminal, super::handing::Words { text, notes: None, files: Vec::new() });
         }
         self.browser_more.delivery = Some(Delivery { terminal: to.terminal, text, since: Instant::now() });
         self.look_at(view, to.terminal);

@@ -185,7 +185,7 @@ impl Viewer {
         let Some(first) = self.first_terminal(workspace) else {
             return self.opening_failed(view, "Start an agent in this workspace first.");
         };
-        self.ask_agent(view, first, Words { text, notes: None, files: None });
+        self.ask_agent(view, first, Words { text, notes: None, files: Vec::new() });
     }
 
     /// The tab in front, its key.
@@ -468,12 +468,9 @@ impl Viewer {
     /// with every frame, as the diff in front is told.
     fn tell_pull_notes(&mut self) {
         let Some(place) = self.pull_page.as_ref().and_then(PullPage::files_notes_store) else { return };
-        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
-        let (unresolved, waiting, resolved) = crate::app::line_notes::with(&place, counts);
-        let agent = self.page_terminal().and_then(|first| self.notes_target(first)).map(|(_, name)| name);
-        let saving = crate::app::line_notes::saving(&place);
+        let shown = self.notes_shown(self.page_terminal().unwrap_or(0), Some(place));
         if let Some(page) = &mut self.pull_page {
-            page.tell_files_notes(crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent, saving });
+            page.tell_files_notes(shown);
         }
     }
 

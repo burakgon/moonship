@@ -4,7 +4,7 @@ use super::*;
 
 /// Says who it is and what it does, takes a paste in brackets as the real
 /// agents do, and keeps every byte it is given.
-const AGENT: &str = r#"#!/bin/sh
+pub(super) const AGENT: &str = r#"#!/bin/sh
 stty raw -echo
 printf '\033]2;%s\007\033]7501;state=%s:app=codex\007\033[?2004h' "${1:-Codex}" "${2:-idle}"
 exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
@@ -27,8 +27,13 @@ pub(super) fn project(host: &Client) {
 
 /// An agent in the project's folder, once it has said what it does.
 pub(super) fn agent(host: &Client, name: &str, state: &str) -> String {
+    agent_in(host, &host.0.join("Orbit"), name, state)
+}
+
+/// The same in another folder.
+pub(super) fn agent_in(host: &Client, folder: &std::path::Path, name: &str, state: &str) -> String {
     let program = host.0.join(".local/bin/codex");
-    let out = host.command(&["open", "--tab", "--", program.to_str().unwrap(), name, state]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let out = host.command(&["open", "--tab", "--", program.to_str().unwrap(), name, state]).current_dir(folder).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
     until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{id}\t"))));
@@ -65,7 +70,7 @@ fn kept_its_notes(app: &mut App) {
 /// The agent has these words in its prompt: in the brackets of one paste,
 /// and without the Return that would send them.
 #[track_caller]
-fn takes(app: &mut App, host: &Client, id: &str, wanted: &[&str]) {
+pub(super) fn takes(app: &mut App, host: &Client, id: &str, wanted: &[&str]) {
     let deadline = patience();
     while !given(host, id).ends_with("\x1b[201~") {
         assert!(std::time::Instant::now() < deadline, "{id} has {:?}\n{}", given(host, id), app.scene());
@@ -329,7 +334,7 @@ pub(super) fn sent_card(app: &mut App) -> Option<String> {
 
 /// Waits until the agent was given `pastes` pastes in all.
 #[track_caller]
-fn pasted(host: &Client, id: &str, pastes: usize) -> String {
+pub(super) fn pasted(host: &Client, id: &str, pastes: usize) -> String {
     let deadline = patience();
     loop {
         let given = given(host, id);

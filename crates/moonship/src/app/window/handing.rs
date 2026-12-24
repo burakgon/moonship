@@ -17,8 +17,8 @@ pub(super) struct Words {
     /// The review whose notes these are: it keeps them until they are in.
     pub notes: Option<Origin>,
     /// The notes on lines of files these hold, as they were when Send was
-    /// pressed, likewise.
-    pub files: Option<InMessage>,
+    /// pressed, likewise: of each store they are from.
+    pub files: Vec<InMessage>,
 }
 
 /// What words for an Agent take with them once they are in its prompt or
@@ -42,7 +42,7 @@ pub(super) struct Given {
 
 impl Words {
     pub(super) fn given(&self) -> Given {
-        Given { diff: self.notes.iter().cloned().collect(), files: self.files.iter().cloned().collect() }
+        Given { diff: self.notes.iter().cloned().collect(), files: self.files.clone() }
     }
 }
 
@@ -185,20 +185,11 @@ impl Viewer {
     /// The notes that wait for the workspace of Terminal `id`, on lines of
     /// files and on its diff, for an Agent in one message: the one Send
     /// names, another, a new one, or the pasteboard as text.
-    pub(super) fn send_notes(&mut self, view: View, id: u32, _connection: crate::app::connection::Connection, files: Option<std::path::PathBuf>, to: NotesTo) {
-        // Only notes that wait go, and only they are marked sent once they
-        // are in.
-        let files = files.and_then(InMessage::waiting);
-        let notes = files.as_ref().map(|m| m.notes.clone()).unwrap_or_default();
-        let text = match crate::app::line_notes::bundle(&notes) {
-            Ok(text) => text,
+    pub(super) fn send_notes(&mut self, view: View, id: u32, place: Option<std::path::PathBuf>, to: NotesTo) {
+        let words = match self.waiting_notes(place) {
+            Ok(words) => words,
             Err(reason) => return self.opening_failed(view, reason),
         };
-        let text = match &files {
-            Some(message) => self.about(&crate::app::line_notes::whose(&message.place), text),
-            None => text,
-        };
-        let words = Words { text, notes: None, files };
         match to {
             NotesTo::Named => match self.notes_target(id) {
                 Some((agent, _)) => self.hand(view, agent, words),
@@ -208,6 +199,22 @@ impl Viewer {
             NotesTo::New(agent) => self.hand_to_new(view, agent, words),
             NotesTo::Copy => self.copy_and_say(view, &words.text),
         }
+    }
+
+    /// The notes that wait at `place` and in the stores that go with it, as
+    /// words for an Agent: only they are marked sent once those are in. Of
+    /// one repository they end with which it is, as other words do; those of
+    /// several stand under theirs.
+    pub(super) fn waiting_notes(&self, place: Option<std::path::PathBuf>) -> Result<Words, &'static str> {
+        use crate::app::line_notes::{bundle, bundle_by, whose};
+        let stores = place.map(|place| self.notes_with(&place)).unwrap_or_default();
+        let waits: Vec<_> = stores.into_iter().filter_map(|store| Some((store.over, InMessage::waiting(store.place)?))).collect();
+        let first = waits.first().map(|(_, message)| message.clone());
+        if let Some((text, files)) = bundle_by(waits) {
+            return Ok(Words { text, notes: None, files });
+        }
+        let Some(message) = first else { return Ok(Words { text: bundle(&[])?, notes: None, files: Vec::new() }) };
+        Ok(Words { text: self.about(&whose(&message.place), bundle(&message.notes)?), notes: None, files: vec![message] })
     }
 
     /// Words for an agent of a workspace, with the repository they are about
@@ -240,12 +247,7 @@ impl Viewer {
     /// after a change, else once a second.
     pub(super) fn tell_files_notes(&mut self) {
         let Some(f) = self.files.as_deref().filter(|f| f.notes_due()) else { return };
-        let (id, place) = (f.id, f.notes_place());
-        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
-        let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
-        let agent = self.notes_target(id).map(|(_, name)| name);
-        let saving = place.as_deref().is_some_and(crate::app::line_notes::saving);
-        let shown = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent, saving };
+        let shown = self.notes_shown(f.id, f.notes_place());
         if let Some(f) = self.files.as_deref_mut() {
             f.set_notes_head(shown);
         }
@@ -255,13 +257,9 @@ impl Viewer {
     /// read again with every frame, as its notes are its own to change.
     pub(super) fn tell_changes_notes(&mut self) {
         let Some(changes) = self.changes.as_ref() else { return };
-        let (id, place) = (changes.home.terminal, changes.notes_store());
-        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
-        let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
-        let agent = self.notes_target(id).map(|(_, name)| name);
+        let shown = self.notes_shown(changes.home.terminal, changes.notes_store());
         if let Some(changes) = self.changes.as_mut() {
-            let saving = place.as_deref().is_some_and(crate::app::line_notes::saving);
-            changes.notes_head = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent, saving };
+            changes.notes_head = shown;
             // What changed in the store elsewhere (sent, resolved in the
             // list, written on a file) shows here at once.
             changes.keep_notes();

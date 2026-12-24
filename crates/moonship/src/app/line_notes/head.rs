@@ -25,6 +25,23 @@ pub struct Shown {
     pub saving: bool,
 }
 
+impl Shown {
+    /// What the stores at these places hold together, for no agent yet.
+    pub fn of<'a>(places: impl IntoIterator<Item = &'a std::path::Path>) -> Shown {
+        let mut shown = Shown::default();
+        for place in places {
+            super::look(place, |book| {
+                let unresolved = book.unresolved();
+                shown.unresolved += unresolved;
+                shown.waiting += book.notes.iter().filter(|note| note.open()).count();
+                shown.resolved += book.notes.len() - unresolved;
+            });
+            shown.saving |= super::saving(place);
+        }
+        shown
+    }
+}
+
 /// A press on one of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {

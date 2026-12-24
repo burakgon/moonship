@@ -2,7 +2,7 @@
 //! of them under its name, the one button that says which it takes, and the
 //! diff page that goes on from one to the next. With one repository nothing
 //! of it is there.
-use super::shipping::{git_in, panel_of, repository, shell_in};
+use super::shipping::{git_in, note_on, panel_of, repository, shell_in};
 use super::talking::{open, press};
 use super::*;
 use std::path::{Path, PathBuf};
@@ -1545,4 +1545,104 @@ fn a_repository_added_as_its_window_closes_is_told_of_in_the_main_one() {
     assert_eq!(has(), 2);
     closing::press_offer(&mut app);
     until(|| has() == 1);
+}
+
+/// What the menu in sight has, from its top: a name over rows, a row, what
+/// stands under its name and at its end.
+fn listed(app: &mut App) -> Vec<String> {
+    let part = |line: &str| {
+        let (kind, rest) = line.strip_prefix("menu-")?.split_once(' ')?;
+        let before = match kind {
+            "caption" | "row" | "aside" => 5,
+            "line" => 1,
+            _ => return None,
+        };
+        rest.splitn(before + 1, ' ').nth(before).map(str::to_owned)
+    };
+    app.scene().lines().filter_map(part).collect()
+}
+
+/// Opens the list of notes from the head of what is in front.
+fn list_notes(app: &mut App, head: &str) -> Vec<String> {
+    app.menu_from(head);
+    listed(app)
+}
+
+/// Presses what stands at the end of a row of the menu in sight.
+fn press_aside(app: &mut App, row: &str) {
+    let scene = app.scene();
+    let at = scene.lines().filter_map(|line| line.strip_prefix("menu-row ")).find(|line| line.ends_with(&format!(" {row}"))).and_then(|line| line.split(' ').next()).unwrap();
+    app.click(&format!("menu-aside {at}"));
+}
+
+/// What a person writes over the changes of both, and over their files, is
+/// one list: counted together wherever it is looked at, each note under the
+/// name of its repository, and given to an agent once, with where its files
+/// are. Each is kept, resolved and marked where its file is.
+#[test]
+fn notes_over_both_repositories_are_one_list_and_go_to_an_agent_at_once() {
+    let mut codex = String::new();
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        install_in(host, ".local/bin/codex", handing::AGENT);
+        codex = handing::agent_in(host, web, "Codex", "idle");
+    });
+    let over = [("web", &both.web), ("server", &both.server)].map(|(name, folder)| format!("The repository {name}, in {}:", folder.display()));
+    let app = &mut both.app;
+    app.click("ship-file 0");
+    note_on(app, "+two", "Say it in web");
+    see(app, " Send 1 Note to Codex\n");
+    app.click("ship-file 1.1");
+    until(|| diff_of(app) == "server · Uncommitted");
+    note_on(app, "+TWO", "Say it in server");
+    see(app, " Send 2 Notes to Codex\n");
+    let [web, server] = [["web", "README.md:1", "Say it in web", "Resolve"], ["server", "draw.rs:2", "Say it in server", "Resolve"]];
+    assert_eq!(list_notes(app, "notes-head list"), [&["Notes (2) · not sent yet"][..], &web, &server].concat());
+    // A row leads to the diff its note is on, whose own menu deletes those of
+    // that page alone and says so.
+    app.choose("README.md:1");
+    until(|| diff_of(app) == "web · Uncommitted");
+    until(|| app.scene().lines().any(|line| line.starts_with("change-note ") && line.ends_with(" Say it in web")));
+    assert_eq!(app.menu_from("change more").last().map(String::as_str), Some("Delete Note in web"));
+    // The other's is resolved from there, and that taken back.
+    list_notes(app, "notes-head list");
+    press_aside(app, "draw.rs:2");
+    see(app, " Send 1 Note to Codex\n");
+    assert_eq!(list_notes(app, "notes-head list"), [&["Notes (1) · not sent yet"][..], &web, &["1 resolved", "Show"]].concat());
+    press_aside(app, "1 resolved");
+    let gone = ["server", "draw.rs:2", "Say it in server · not sent", "Unresolve"];
+    until(|| listed(app) == [&["Notes (1) · not sent yet"][..], &web, &gone].concat());
+    press_aside(app, "draw.rs:2");
+    see(app, " Send 2 Notes to Codex\n");
+
+    // Both have a file of this name, and a note on it.
+    for (name, words) in [("web", "In the pane of web"), ("server", "In that of server")] {
+        app.search("pane");
+        app.pick(&format!("pane.rs | {name}/src"));
+        see(app, "\nfile-line 1 ");
+        until(|| handing::file_notes(app).is_empty());
+        handing::file_note(app, 1, words);
+    }
+    see(app, " Send 4 Notes to Codex\n");
+    let rows = list_notes(app, "file noteslist");
+    assert_eq!(rows.iter().filter(|row| ["web", "server", "pane.rs:1"].contains(&row.as_str())).collect::<Vec<_>>(), ["web", "pane.rs:1", "server", "pane.rs:1"], "{rows:?}");
+    app.choose("pane.rs:1");
+    until(|| handing::file_notes(app) == ["1-1 open In the pane of web"]);
+
+    app.click("file notessend");
+    let wanted = [&over[0], "1. README.md#1", "Say it in web", "2. src/pane.rs#1", "In the pane of web", &over[1], "3. src/draw.rs#2", "Say it in server", "4. src/pane.rs#1", "In that of server"];
+    handing::takes(app, &both.host, &codex, &wanted);
+    // All of them wait again after Undo, and go again.
+    until(|| handing::sent_card(app).is_some());
+    assert_eq!(handing::sent_card(app).as_deref(), Some("4 notes added to the message"));
+    app.click("button notes-sent-undo");
+    app.ask("review-changes");
+    see(app, " Send 4 Notes to Codex\n");
+    app.click("notes-head send");
+    let given = handing::pasted(&both.host, &codex, 2);
+    assert!(wanted.iter().all(|words| given.matches(words).count() == 2), "{given:?}");
+    app.ask("review-changes");
+    see(app, " Notes 4\n");
+    assert!(!app.scene().contains("\nnotes-head send "), "{}", app.scene());
+    assert_eq!(list_notes(app, "notes-head list")[..2], ["Notes (4) · all sent", "web"]);
 }

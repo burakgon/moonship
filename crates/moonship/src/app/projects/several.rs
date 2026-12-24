@@ -40,6 +40,12 @@ impl Repository {
         format!("{words}\n\nThis is about the repository {}, in {}.", visible(&self.name), visible(&self.folder))
     }
 
+    /// The line over what is about this one in words for an agent that go on
+    /// with another.
+    pub fn over(&self) -> String {
+        format!("The repository {}, in {}:", visible(&self.name), visible(&self.folder))
+    }
+
     /// Those a row tells, in its order. A row with one that cannot be read
     /// goes on with none, as a project of one repository.
     pub(super) fn all(body: &str, row: &Value) -> Vec<Self> {

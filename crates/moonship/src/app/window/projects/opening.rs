@@ -233,7 +233,7 @@ impl Opening {
     /// `why` what was sent does not go in, and where it is now: notes still
     /// wait where they were written, and other words go on the clipboard.
     fn not_sent(&self, view: View, why: &str) -> String {
-        let loose: Vec<&str> = self.words.iter().filter(|words| words.notes.is_none() && words.files.is_none()).map(|words| words.text.as_str()).collect();
+        let loose: Vec<&str> = self.words.iter().filter(|words| words.notes.is_none() && words.files.is_empty()).map(|words| words.text.as_str()).collect();
         if loose.is_empty() || view.set_pasteboard_text(&loose.join("\n\n")).is_err() {
             return why.to_owned();
         }
@@ -505,7 +505,7 @@ impl Viewer {
     /// The person takes back what they sent to an agent that slept: Escape in
     /// its Terminal, a press on the line of it, or its tab closed.
     fn taken_back(&mut self, view: View, job: &Opening) {
-        let waits = job.words.iter().any(|words| words.notes.is_some() || words.files.is_some());
+        let waits = job.words.iter().any(|words| words.notes.is_some() || !words.files.is_empty());
         let says = job.not_sent(view, if waits { "Not sent. The notes still wait." } else { "Not sent." });
         self.toast(view, None, says, None);
         view.request_frame();
@@ -960,8 +960,9 @@ impl Viewer {
     /// Words for the Agent that is on its way to the front.
     pub(in super::super) fn hold_words(&mut self, view: View, words: Words) {
         if let Some(job) = &mut self.project_actions.opening {
-            // Notes that were sent before and still wait are among these.
-            let again = |sent: &Words| words.files.is_some() && sent.files.as_ref().map(|files| &files.place) == words.files.as_ref().map(|files| &files.place);
+            // Notes that were sent before and still wait are among these: all
+            // that wait in a workspace go together.
+            let again = |sent: &Words| sent.files.iter().any(|before| words.files.iter().any(|now| now.place == before.place));
             if job.words.iter().any(again) {
                 job.words.retain(|sent| !again(sent));
                 job.untype();

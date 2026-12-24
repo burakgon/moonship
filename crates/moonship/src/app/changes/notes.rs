@@ -507,9 +507,10 @@ impl Changes {
         self.notes_store()
     }
 
-    /// How many notes wait to be sent, of the diff and of the files.
+    /// How many notes wait to be sent, of the diff and of the files, and in
+    /// the workspace's other repositories as the window counted them.
     pub fn notes_waiting(&self) -> usize {
-        self.files_place().map_or(0, |place| line_notes::waiting(&place).len())
+        self.files_place().map_or(0, |place| line_notes::waiting(&place).len()).max(self.notes_head.waiting)
     }
 
     /// Where file `at` of the page is, as notes know it.

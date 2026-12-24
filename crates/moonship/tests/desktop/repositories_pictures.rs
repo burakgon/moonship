@@ -3,7 +3,7 @@
 //! what the seam says of each beside it. Made by hand, on a Mac as on
 //! Linux, to be looked at.
 use super::repositories::{Both, at_github, work_of};
-use super::shipping::{git_in, repository, shell_in};
+use super::shipping::{git_in, note_on, repository, shell_in};
 use super::starting::{self, options};
 use super::*;
 use std::path::{Path, PathBuf};
@@ -371,6 +371,30 @@ fn pictures_of_the_diff_page() {
     app.click("change source");
     see(&mut app, "\npick-head ");
     pictures.take(&mut app, "diff-source", &USUAL);
+}
+
+/// Notes on lines of two repositories: the head that counts them, their list
+/// under the repositories' names, and what sends them.
+#[test]
+#[ignore]
+fn pictures_of_the_notes_of_several() {
+    let pictures = Pictures::new();
+    let host = Client::new();
+    let folders = project(&host, &["web", "server"]);
+    change(&folders[0], 2);
+    change(&folders[1], 1);
+    let mut app = window(&host, "\nship-file 0 ");
+    for (row, words) in [("ship-file 0", "Why four times?"), ("ship-file 1", "The same as in the session"), ("ship-file 1.0", "The server has to refuse it too")] {
+        app.click(row);
+        see(&mut app, "\nchange next ");
+        note_on(&mut app, "+    let step_2 = retry(2);", words);
+    }
+    pictures.take(&mut app, "notes-head", &SIZES);
+    app.menu_from("notes-head list");
+    pictures.take(&mut app, "notes-list", &USUAL);
+    app.ask(starting::ESCAPE);
+    app.menu_from("change more");
+    pictures.take(&mut app, "notes-more", &USUAL);
 }
 
 /// New work: each half, the details with two, four and nine repositories,

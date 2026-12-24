@@ -198,7 +198,7 @@ impl Viewer {
                 if of == self.connection.name() && self.bar.as_ref().is_some_and(|bar| bar.terminal_facts(terminal).is_some()) {
                     if choose {
                         let running: Vec<u32> = self.agents_beside(terminal).into_iter().map(|(id, _)| id).collect();
-                        self.offer_agents(view, &running, &super::handing::Words { text: words, notes: None, files: None });
+                        self.offer_agents(view, &running, &super::handing::Words { text: words, notes: None, files: Vec::new() });
                     } else {
                         self.hand_failure(view, terminal, words);
                     }
@@ -719,7 +719,7 @@ impl Viewer {
     /// `terminal`, as a review's notes go: in its field, Return the
     /// person's.
     fn hand_failure(&mut self, view: View, terminal: u32, words: String) {
-        self.ask_agent(view, terminal, super::handing::Words { text: words, notes: None, files: None });
+        self.ask_agent(view, terminal, super::handing::Words { text: words, notes: None, files: Vec::new() });
     }
 
     /// The folder of the workspace in front, or the file in front at its

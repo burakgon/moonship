@@ -603,6 +603,18 @@ pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
     out
 }
 
+/// What `f` finds in the notes kept at `place`, to be read alone: without the
+/// store's lock, as its file is put in its place whole.
+pub fn look<T>(place: &Path, f: impl FnOnce(&Book) -> T) -> T {
+    let books = BOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = books.iter().find(|(p, book)| p == place && book.checked && !book.unreadable && book.stamp == stamp_of(place));
+    if let Some((_, book)) = known {
+        return f(book);
+    }
+    drop(books);
+    with(place, |book| f(book))
+}
+
 /// Whether changes to the notes at `place` wait for the store's lock for
 /// long enough to say so.
 pub fn saving(place: &Path) -> bool {
@@ -1009,6 +1021,28 @@ pub fn bundle(notes: &[Note]) -> Result<String, &'static str> {
         }
     }
     Ok(out)
+}
+
+/// The words for an agent of what waits in several stores, numbered through,
+/// those of each under the line that says where its files are; and what they
+/// hold: where all is too much for one message, the last stores wait for the
+/// next. None where no two go together.
+pub fn bundle_by(mut stores: Vec<(String, InMessage)>) -> Option<(String, Vec<InMessage>)> {
+    while stores.len() > 1 {
+        let (mut out, mut number) = (INTRO.to_owned(), 0);
+        for (over, message) in &stores {
+            out.push_str(&format!("\n{over}\n"));
+            for note in &message.notes {
+                number += 1;
+                out.push_str(&format!("\n{number}. {}", note.told()));
+            }
+        }
+        if out.len() <= crate::consult::QUESTION - 512 {
+            return Some((out, stores.into_iter().map(|(_, message)| message).collect()));
+        }
+        stores.pop();
+    }
+    None
 }
 
 /// What the answer to a plan takes along: its notes, those of `notes` that
@@ -1466,6 +1500,56 @@ mod tests {
         assert_eq!(drafts.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["last edit"]);
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
         forget(&folder);
+    }
+
+    /// Each repository of a workspace has a store of its own. They are counted
+    /// together and go in one message, and each marks what it gave; those
+    /// that do not fit in it wait for the next.
+    #[test]
+    fn the_notes_of_two_repositories_go_in_one_message_and_are_marked_each_in_its_store() {
+        let at = own("two-stores");
+        let [web, server] = ["web", "server"].map(|name| place("local", &format!("/home/dev/{name}")).unwrap());
+        let write = |place: &Path, notes: Vec<Note>| {
+            with(place, |book| {
+                book.notes = notes;
+                book.touch();
+            });
+        };
+        write(&web, vec![file_note(3, "Say it in web")]);
+        write(&server, vec![Note { resolved: true, ..file_note(0, "Done") }, file_note(8, "Say it in server")]);
+        let shown = |book: &[&Path]| {
+            let shown = head::Shown::of(book.iter().copied());
+            (shown.unresolved, shown.waiting, shown.resolved)
+        };
+        assert_eq!([shown(&[&web]), shown(&[&web, &server])], [(1, 1, 0), (2, 2, 1)]);
+        let waits = || [&web, &server].map(|place| (format!("In {}:", whose(place)), InMessage::waiting(place.clone()).unwrap())).to_vec();
+        let (words, messages) = bundle_by(waits()).unwrap();
+        let of = |number: usize, lines: &str, body: &str| format!("{number}. src/a b.rs#{lines}\n> one\n> two ✓\n{body}\n");
+        assert_eq!(words, format!("{INTRO}\nIn /home/dev/web:\n\n{}\nIn /home/dev/server:\n\n{}", of(1, "4–#5", "Say it in web"), of(2, "9–#10", "Say it in server")));
+        assert_eq!(bundle(&messages[0].notes).unwrap(), format!("{INTRO}\n{}", of(1, "4–#5", "Say it in web")));
+        assert_eq!((given(&messages[1]), shown(&[&web]), shown(&[&server])), (1, (1, 1, 0), (1, 0, 1)));
+        assert_eq!((bring_back(&server), shown(&[&web, &server])), (1, (2, 2, 1)));
+
+        // Another process wrote in one of them: it is read again.
+        let now = kept::read(&web).unwrap().unwrap();
+        forget(&at);
+        write(&web, Vec::new());
+        assert_eq!(shown(&[&web, &server]), (1, 1, 1));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        kept::put(&web, &now).unwrap();
+        assert_eq!(shown(&[&web, &server]), (2, 2, 1));
+
+        // Half of what one message takes, in each of three.
+        let long = "x".repeat(crate::consult::QUESTION / 2 - 1024);
+        write(&web, vec![file_note(3, &long)]);
+        write(&server, vec![file_note(8, &long)]);
+        let docs = place("local", "/home/dev/docs").unwrap();
+        write(&docs, vec![file_note(8, &long)]);
+        let three = || waits().into_iter().chain([("In docs:".into(), InMessage::waiting(docs.clone()).unwrap())]).collect::<Vec<_>>();
+        let (words, messages) = bundle_by(three()).unwrap();
+        assert_eq!((messages.len(), words.contains("In docs:")), (2, false));
+        assert!(bundle_by(three().split_off(2)).is_none());
+        forget(&at);
     }
 
     #[test]
