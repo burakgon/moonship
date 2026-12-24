@@ -77,6 +77,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
         print "\e]7577;$body:mac=$mac\e\\";
     };
+    # `asks-first` in its home: it asks about the conversation before it opens
+    # that, as about a long one, and nobody can tell yet which it has.
+    if (unlink "$ENV{HOME}/asks-first") {
+        print "This session is 2h old and 120k tokens.\n\n\xe2\x9d\xaf 1. Resume from summary (recommended)\n  2. Resume full session as-is\n";
+        logged('asks first'); logged('answered first', <STDIN> =~ s/\s+$//r);
+    }
     $report->();
     # It calls itself so until something is said, with no sign where it can
     # tell its Status.
@@ -610,6 +616,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # start where `boxed` is in its home, else once told `box`.
     my $boxes = sub { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->() };
     $boxes->() if -e "$ENV{HOME}/boxed";
+    # `asks` in its home: a question stands where its prompt does as it begins.
+    if (unlink "$ENV{HOME}/asks") { $menu = 'file'; $draw->() }
     while ($read->(my $key)) {
         if ($key eq "\e") {
             # A paste comes whole between its marks; Esc alone stops.
