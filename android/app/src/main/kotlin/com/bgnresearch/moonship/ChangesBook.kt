@@ -19,6 +19,7 @@ import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.PullForm
 import com.bgnresearch.moonship.bridge.PushPreview
 import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.RepositoryLook
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.ShipStatus
 import com.bgnresearch.moonship.bridge.Shipping
@@ -191,6 +192,9 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** The step is this one's part of one for several repositories, which tells what [kept] it. */
     private var partly = false
     private var kept: Say? = null
+
+    /** The message of the commit that is being made. */
+    private var making = ""
 
     /** The step has been at work for some seconds: Git may merge, rebase or run hooks there for minutes. */
     var slow by mutableStateOf(false)
@@ -450,29 +454,27 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         val then = after
         if (choice.taken.isEmpty() || text.isBlank()) return
         run(Step.Committing) { item ->
-            if (!commit(item, choice) { text } || then == After.Nothing) return@run
+            if (!commit(item, choice) { text }) return@run
+            message.sent(text)
+            if (then == After.Nothing) return@run
             // With its pull request the person stays here.
             if (then == After.Open) committed = false
             next = { push(then == After.Open) }
         }
     }
 
-    /** Its part of a commit in several repositories: the files as they were ticked ([choice]), with the words written for it alone, else with the
-     * [common] ones, else with those the computer proposes for it. What keeps it leaves the field standing with these words. */
+    /** Its part of a commit in several repositories: the files as they were ticked ([choice]), with the [common] message that is in sight. Where that
+     * was left empty it gets one of its own: what was written for it alone, else what the computer proposes. Its own field keeps its words until they
+     * went. One that could not be read, or where Git waits by now, is not passed over. */
     suspend fun commit(choice: Choice, common: String): Ended {
         ended()
-        val ship = ship
-        if (ship == null || ship.paused != null || choice.taken.isEmpty()) return Ended.Nothing
-        if (ChangesSteps.waits(ship)) return Ended.Refused(Say.of(R.string.repository_waits))
+        desk.failure(id)?.let { return Ended.Refused(it) }
+        val ship = ship ?: return Ended.Refused(desk.words(LinkException(Failure.Offline)))
+        RepositoryWords.waiting(RepositoryLook.of(ship))?.takeIf { it.held }?.let { return Ended.Refused(it.words) }
+        if (choice.taken.isEmpty()) return Ended.Nothing
         return part(Step.Committing) { item ->
-            commit(item, choice) { preview ->
-                if (!message.written) message.put(common.ifEmpty { preview.message }, preview.message)
-                hooks = preview.hooks
-                signed = preview.signed
-                after = After.Nothing
-                writing = Writing.Commit
-                message.text
-            }
+            val own = message.text.takeIf { message.written && (common.isEmpty() || it.trim() == common) }
+            if (commit(item, choice) { preview -> common.ifEmpty { own ?: preview.message } } && own != null) message.sent(own)
         }
     }
 
@@ -482,6 +484,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         try {
             var preview = api.commitPreview(item.id)
             val text = words(preview)
+            making = text
             var names = choice.names(preview.staged, preview.unstaged)
             // More names than one request holds: they are staged first, all of them, and the commit names none.
             if (names is CommitNames.Files && !fits(names.paths, text) && choice.whole) {
@@ -495,7 +498,6 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
                 return false
             }
             result = Say.theirs(api.commit(preview, text, (names as? CommitNames.Files)?.paths))
-            message.sent(text)
             writing = null
             none = false
             refusal = null
@@ -555,7 +557,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
             return
         }
         refusal = when (step) {
-            Step.Committing -> HookRefusal(output, message.text, choice.taken.map { it.path })
+            Step.Committing -> HookRefusal(output, making, choice.taken.map { it.path })
             Step.Amending -> HookRefusal(output, amended.text, amends = true)
             else -> HookRefusal(output)
         }

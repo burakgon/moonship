@@ -145,6 +145,7 @@ internal open class ChangesComputer(override val scope: CoroutineScope, val answ
 
     /** The [workspace] is as [ship] says from now on. */
     fun tell(ship: ShipStatus, workspace: String = "w") {
+        failures.remove(workspace)
         ships[workspace] = ship
         books[workspace]?.told()
         several(workspace)?.read(workspace, ship)

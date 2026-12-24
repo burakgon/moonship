@@ -31,6 +31,30 @@ import Testing
         await book.settled()
     }
 
+    /// Commits in all that have something to it, with `words` in the field
+    /// for all of them, and waits until that is over.
+    private func commitAll(_ words: String, _ there: ToldRepositories, _ several: Repositories) async throws {
+        try await there.computer.until { several.ready && several.takesPress }
+        if several.field == nil { several.write(try #require(several.together(push: false))) }
+        try await there.computer.until {
+            several.field.map(several.isRead) == true && several.ready && several.takesPress
+        }
+        several.message = CommitWords(text: words, proposed: "")
+        several.commit()
+        try await there.computer.until { several.round == nil }
+    }
+
+    /// Two that have something to commit: of web what is staged there, of
+    /// server both its files.
+    private func both(_ change: (inout ToldRepositories.Repository) -> Void = { _ in }) async throws
+        -> ToldRepositories
+    {
+        try await ToldRepositories("beside", row: 1) {
+            $0[1].files = [("db.rs", false), ("api.rs", false)]
+            change(&$0[0])
+        }
+    }
+
     // MARK: What stands there
 
     @Test func theFirstWithChangesIsChosenAndTheButtonNamesIt() async throws {
@@ -313,22 +337,112 @@ import Testing
         #expect(there.did == ["commit web: Both"] && several.chosen == there.key("server"))
         #expect(several.said?.hasPrefix("web") == true || several.said?.hasPrefix("Committed in web.") == true)
         #expect(several.said?.contains("server: ") == true)
-        // Its message stands in its field, to be sent once more.
-        #expect(there.book("server").message.text == "Both")
-        // Then what is left goes with a message of its own where none is written.
+        // The message stands where it was written, for the one that is left,
+        // and in no field of one alone.
+        let left = try #require(several.field)
+        #expect(
+            either("Commit 2 Files in server…", "server: 2 Dosyayı Commit Et…").contains(RepositoryWords.title(left)))
+        #expect(several.message.text == "Both")
+        #expect(there.book("server").field == nil && !there.book("server").message.written)
+        try await commitAll("Both", there, several)
+        #expect(there.did.last == "commit server: Both")
+        #expect(either("Committed in server.", "server commit edildi.").contains(several.said ?? ""))
+        #expect(several.message.text.isEmpty && several.field == nil)
+    }
+
+    /// The message in sight is the one that goes. What was typed for one
+    /// alone waits in its own field, and is its message where none is in
+    /// sight.
+    @Test func theMessageInSightIsTheOneThatGoes() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.key("web"), there.book("server"))
+        several.press(server.key)
+        try await there.computer.until { several.takes(server.key) }
+        server.begin(.commit)
+        server.message = CommitWords(text: "wip, ask Ada", proposed: "")
+        server.stopWriting()
+        several.press(web)
+        try await there.computer.until { several.takes(web) }
+        try await commitAll("Add the login", there, several)
+        #expect(there.did == ["commit web: Add the login", "commit server: Add the login"])
+        #expect(either("Committed in web and server.", "web ve server commit edildi.").contains(several.said ?? ""))
+        #expect(server.message.text == "wip, ask Ada")
+        // Left empty, each gets one of its own; what went leaves its field.
         there.repositories[0].files = [("c.rs", true)]
+        there.repositories[1].files = [("db.rs", true)]
         several.look()
-        try await there.computer.until { several.looks[there.key("web")]?.files == 1 }
-        let again = try #require(several.together(push: false))
-        several.write(again)
+        try await there.computer.until {
+            several.looks[web]?.files == 1 && several.looks[server.key]?.files == 1
+        }
+        try await commitAll("", there, several)
+        #expect(there.did.suffix(2) == ["commit web: Change web", "commit server: wip, ask Ada"])
+        #expect(server.message.text.isEmpty)
+    }
+
+    /// A message a hook refuses is mended where it stands, and goes as it is
+    /// then in all that are left: none kept the old one for itself.
+    @Test func aRefusedMessageIsMendedForAllThatAreLeft() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        there.computer.answers["refused"] = { _ in #"{"version":1,"output":"feat: or fix: is missing"}"# }
+        let several = try await there.open()
+        there.refuses["web"] =
+            "A hook of this repository refused the commit. Read what it said, or hand it to the agent."
+        try await commitAll("add login", there, several)
+        let web = there.book("web")
+        #expect(there.did.isEmpty && several.chosen == web.key)
+        // What its agent is handed has the message that was refused.
+        #expect(web.refusal?.message == "add login" && web.refusal?.files.count == 2)
+        #expect(several.message.text == "add login" && several.field?.names == ["web", "server"])
+        #expect(web.field == nil && !web.message.written)
+        try await commitAll("feat: add login", there, several)
+        #expect(there.did == ["commit web: feat: add login", "commit server: feat: add login"])
+        #expect(several.message.text.isEmpty && several.field == nil)
+    }
+
+    /// One that cannot be read is not left out without a word: it goes no
+    /// further than there, and the message waits.
+    @Test func oneThatCannotBeReadStopsACommitInAll() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let answer = try #require(there.computer.answers["ship"])
+        there.computer.answers["ship"] = { [server = there.repositories[1].id] words in
+            words[1] == server && !words.contains("--repositories") ? "Git did not answer in time." : answer(words)
+        }
+        let several = try await there.open()
+        try await commitAll("Both", there, several)
+        #expect(there.did == ["commit web: Both"] && there.names([several.chosen]) == ["server"])
+        #expect(several.said?.contains("server: ") == true)
+        #expect(several.message.text == "Both" && several.field?.names == ["server"])
+        // As soon as it is read again it goes there too.
+        there.computer.answers["ship"] = answer
+        several.look()
+        try await there.computer.until { there.book("server").ship != nil }
+        try await commitAll("Both", there, several)
+        #expect(there.did.last == "commit server: Both")
+    }
+
+    /// Nor one where Git began to wait meanwhile, as in the middle of a merge.
+    @Test func oneWhereGitWaitsByThenStopsACommitInAll() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        several.write(try #require(several.together(push: false)))
         try await there.computer.until {
             several.field.map(several.isRead) == true && several.ready && several.takesPress
         }
-        several.message = CommitWords(text: "", proposed: "")
+        several.message = CommitWords(text: "Both", proposed: "")
+        there.holds = ["commit web"]
         several.commit()
-        try await there.computer.until { several.round == nil && there.did.count == 3 }
-        #expect(there.did.suffix(2) == ["commit web: Change web", "commit server: Both"])
-        #expect(either("Committed in web and server.", "web ve server commit edildi.").contains(several.said ?? ""))
+        there.repositories[1].look["paused"] = "merge"
+        several.look()
+        try await there.computer.until { there.book("server").ship?.paused != nil }
+        there.release()
+        try await there.computer.until { several.round == nil }
+        #expect(there.did == ["commit web: Both"] && there.names([several.chosen]) == ["server"])
+        #expect(several.said?.contains("server: ") == true && several.message.text == "Both")
     }
 
     /// A step goes on also where its page was left, and what came of it is

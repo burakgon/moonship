@@ -494,8 +494,8 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         writing = null
     }
 
-    /** Commits all of them, one after another, with one message to each that has none of its own; left empty, each gets one that is proposed for it.
-     * It stops at the first that refuses, which is chosen then, with its message in the field. */
+    /** Commits all of them, one after another, with the message in the field; left empty, each gets one of its own. It stops at the first that
+     * refuses or cannot be read, which is chosen then: the field stays, with its words, for those that are left. */
     fun commit() {
         val step = field ?: return
         if (!ready || !takesPress || !isRead(step)) return
@@ -514,7 +514,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
                 }
             }
             round = null
-            writing = null
+            writing = stop?.let { at -> step.ids.dropWhile { it != at.id } }
             if (stop == null) message.sent(common)
             end(went, stop, pushed = false)
             val next = if (stop == null && looks[chosen]?.changed == false) after(chosen) else null

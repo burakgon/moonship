@@ -366,8 +366,10 @@ struct TogetherFoot: View {
         typing = true
     }
 
-    /// "web and server · 4 files", and what comes of a field left empty.
+    /// "web and server · 4 files", and what comes of a field left empty. After
+    /// one refused, what was said of that.
     private func about(_ step: Repositories.Together) -> Text {
+        if let said = several.said { return Text(verbatim: said) }
         let which = RepositoryWords.together(step.names) + " · " + RepositoryWords.files(step.files)
         guard several.message.text.isEmpty else { return Text(verbatim: which) }
         return Text(verbatim: which + "\n" + String(localized: "Left empty, each gets a message of its own."))

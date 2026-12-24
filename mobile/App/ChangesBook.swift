@@ -203,6 +203,8 @@ final class ChangesBook {
     /// tells what kept it.
     @ObservationIgnored private var partly = false
     @ObservationIgnored private var kept: String?
+    /// The message of the commit that is being made.
+    @ObservationIgnored private var making = ""
     /// The step has been at work for some seconds: Git may merge, rebase or
     /// run hooks there for minutes.
     private(set) var slow = false
@@ -577,39 +579,53 @@ final class ChangesBook {
         let choice = choice
         let text = message.text
         guard !choice.taken.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        run(.committing) { [self] item, host in try await commit(choice, item, host) { _ in text } }
-    }
-
-    /// Its part of a commit in several repositories: the files as they were
-    /// ticked, with the words written for it alone, else with the `common`
-    /// ones, else with those the computer proposes for it. What keeps it
-    /// leaves the field standing with these words.
-    func commit(_ choice: Choice, among common: String) async -> Ended {
-        await ended()
-        guard let ship, ship.paused == nil, !choice.taken.isEmpty else { return .nothing }
-        guard !ChangesSteps.waits(ship) else { return .refused(String(localized: "Waits for your Allow")) }
-        return await part(.committing) { [self] item, host in
-            try await commit(choice, item, host) { [self] preview in
-                if !message.written {
-                    let proposed = preview.message ?? ""
-                    message = CommitWords(text: common.nilIfEmpty ?? proposed, proposed: proposed)
-                }
-                writing = .commit
-                return message.text
-            }
+        run(.committing) { [self] item, host in
+            if try await commit(choice, item, host, words: { _ in text }) { sent(text) }
         }
     }
 
+    /// Its part of a commit in several repositories: the files as they were
+    /// ticked, with the `common` message that is in sight. Where that was
+    /// left empty it gets one of its own: what was written for it alone, else
+    /// what the computer proposes. Its own field keeps its words until they
+    /// went. One that could not be read, or where Git waits by now, is not
+    /// passed over.
+    func commit(_ choice: Choice, among common: String) async -> Ended {
+        await ended()
+        if let why = host?.projects.troubles[key] { return .refused(why) }
+        guard let ship, let item else { return .refused(Self.away.words) }
+        if let waits = RepositoryWords.waiting(RepositoryLook(ship, of: item.id)), waits.held {
+            return .refused(waits.words)
+        }
+        guard !choice.taken.isEmpty else { return .nothing }
+        return await part(.committing) { [self] item, host in
+            let words = message.text
+            let own =
+                message.written
+                && (common.isEmpty || words.trimmingCharacters(in: .whitespacesAndNewlines) == common)
+            let went = try await commit(
+                choice, item, host, words: { common.nilIfEmpty ?? (own ? words : $0.message ?? "") })
+            if went, own { sent(words) }
+        }
+    }
+
+    /// The message went with a commit: what was written on meanwhile, as in
+    /// another window, stays.
+    private func sent(_ words: String) {
+        if message.text == words { message = CommitWords(text: "", proposed: "") }
+    }
+
     /// What the computer has staged by now is compared first: a file staged
-    /// there meanwhile is not taken unseen.
+    /// there meanwhile is not taken unseen. Whether it went.
     private func commit(
-        _ choice: Choice, _ item: ProjectWorkspace, _ host: Computer, _ words: (CommitPreview) -> String
-    ) async throws {
+        _ choice: Choice, _ item: ProjectWorkspace, _ host: Computer, words: (CommitPreview) -> String
+    ) async throws -> Bool {
         await staging?.value
         guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
         let preview = try await bridge.previewCommit(item.id)
         defer { refresh() }
         let text = words(preview)
+        making = text
         let paths: [String]?
         switch Self.names(choice, in: preview) {
         case .staged: paths = nil
@@ -617,15 +633,14 @@ final class ChangesBook {
         case .moved:
             kept = String(localized: "The staged files changed. Look at them, then commit.")
             if !partly { result = kept }
-            return
+            return false
         }
         result = try await bridge.commit(item.id, preview, message: text, paths: paths).message
-        // What was written on meanwhile, as in another window, stays.
-        if message.text == text { message = CommitWords(text: "", proposed: "") }
         writing = nil
         none = false
         refusal = nil
         committed = true
+        return true
     }
 
     /// What a commit names for the files that are ticked.
@@ -698,7 +713,7 @@ final class ChangesBook {
         }
         switch step {
         case .committing:
-            refusal = HookRefusal(output: output, message: message.text, files: choice.taken.map(\.path))
+            refusal = HookRefusal(output: output, message: making, files: choice.taken.map(\.path))
         case .amending: refusal = HookRefusal(output: output, message: amended.text, amends: true)
         default: refusal = HookRefusal(output: output)
         }

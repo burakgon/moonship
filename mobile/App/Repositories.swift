@@ -514,10 +514,10 @@ final class Repositories {
 
     func stopWriting() { writing = nil }
 
-    /// Commits all of them, one after another, with one message to each that
-    /// has none of its own; left empty, each gets one that is proposed for
-    /// it. It stops at the first that refuses, which is chosen then, with its
-    /// message in the field.
+    /// Commits all of them, one after another, with the message in the field;
+    /// left empty, each gets one of its own. It stops at the first that
+    /// refuses or cannot be read, which is chosen then: the field stays, with
+    /// its words, for those that are left.
     func commit() {
         guard ready, takesPress, let step = field, isRead(step) else { return }
         let common = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -536,7 +536,7 @@ final class Repositories {
                 }
             }
             round = nil
-            writing = nil
+            writing = stop.map { at in Array(step.keys.drop { $0 != at.key }) }
             if stop == nil { message = CommitWords(text: "", proposed: "") }
             end(went, .committed, stop)
             if stop == nil, looks[chosen]?.changed == false, let next = after(chosen) { go(on: next, saying: said) }

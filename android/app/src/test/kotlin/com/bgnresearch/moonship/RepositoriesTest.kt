@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -40,6 +41,16 @@ class RepositoriesTest {
         book.message.type(words)
         book.commit()
         until { book.step == null }
+    }
+
+    /** Commits in all that have something to it, with [words] in the field for all of them, and waits until that is over. */
+    private suspend fun ToldRepositories.commitAll(words: String) {
+        idle()
+        if (several.field == null) several.write(checkNotNull(several.together(push = false)))
+        until { several.field?.let(several::isRead) == true && several.ready && several.takesPress }
+        several.message.type(words)
+        several.commit()
+        until { several.round == null }
     }
 
     // What stands there.
@@ -287,20 +298,93 @@ class RepositoriesTest {
         assertEquals(listOf("commit web: Both") to "server", did to chosen)
         assertEquals("Committed in web. server: A hook stopped the commit.", says(several.said).first)
         assertTrue(checkNotNull(says(several.said).second).startsWith("web commit edildi. server: "))
-        // Its message stands in its field, to be sent once more.
-        assertEquals("Both" to Writing.Commit, changes("server").message.text to changes("server").field)
-        // Then what is left goes with a message of its own where none is written.
-        this["web"].files = listOf("c.rs" to true)
-        several.look()
-        until { several.looks[id("web")]?.files == 1 }
+        // The message stands where it was written, for the one that is left, and in no field of one alone.
+        val left = checkNotNull(several.field)
+        assertEquals("Commit 2 Files in server…" to "server: 2 Dosyayı Commit Et…", says(RepositoryWords.title(left)))
+        assertEquals("Both", several.message.text)
+        assertTrue(changes("server").field == null && !changes("server").message.written)
+        commitAll("Both")
+        assertEquals("commit server: Both", did.last())
+        assertEquals("Committed in server." to "server commit edildi.", says(several.said))
+        assertEquals("" to null, several.message.text to several.field)
+    }
+
+    /** The message in sight is the one that goes. What was typed for one alone waits in its own field, and is its message where none is in sight. */
+    @Test fun theMessageInSightIsTheOneThatGoes() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        open()
+        val server = changes("server")
+        several.press(server.id)
+        until { chosen == "server" }
         idle()
+        server.begin(Writing.Commit)
+        server.message.type("wip, ask Ada")
+        server.stopWriting()
+        several.press(id("web"))
+        until { chosen == "web" }
+        commitAll("Add the login")
+        assertEquals(listOf("commit web: Add the login", "commit server: Add the login"), did)
+        assertEquals("Committed in web and server." to "web ve server commit edildi.", says(several.said))
+        assertEquals("wip, ask Ada", server.message.text)
+        // Left empty, each gets one of its own; what went leaves its field.
+        this["web"].files = listOf("c.rs" to true)
+        this["server"].files = listOf("db.rs" to true)
+        several.look()
+        until { several.looks[id("web")]?.files == 1 && several.looks[server.id]?.files == 1 }
+        commitAll("")
+        assertEquals(listOf("commit web: Change web", "commit server: wip, ask Ada"), did.takeLast(2))
+        assertEquals("", server.message.text)
+    }
+
+    /** A message a hook refuses is mended where it stands, and goes as it is then in all that are left: none kept the old one for itself. */
+    @Test fun aRefusedMessageIsMendedForAllThatAreLeft() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        answers["refused"] = { """{"version":1,"output":"feat: or fix: is missing"}""" }
+        open()
+        refuses["web"] = "A hook of this repository refused the commit. Read what it said, or hand it to the agent."
+        val web = changes("web")
+        commitAll("add login")
+        assertEquals(emptyList<String>() to "web", did to chosen)
+        // What its agent is handed has the message that was refused.
+        assertEquals("add login" to listOf("src/0.rs", "src/1.rs"), web.refusal?.message to web.refusal?.files)
+        assertEquals("add login" to listOf("web", "server"), several.message.text to several.field?.names)
+        assertTrue(web.field == null && !web.message.written)
+        commitAll("feat: add login")
+        assertEquals(listOf("commit web: feat: add login", "commit server: feat: add login"), did)
+        assertEquals("" to null, several.message.text to several.field)
+    }
+
+    /** One that cannot be read is not left out without a word: it goes no further than there, and the message waits. */
+    @Test fun oneThatCannotBeReadStopsACommitInAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        val answer = checkNotNull(answers["ship"])
+        answers["ship"] = { words -> if (words[1] == id("server") && "--repositories" !in words) "Git did not answer in time." else answer(words) }
+        open()
+        commitAll("Both")
+        assertEquals(listOf("commit web: Both") to "server", did to chosen)
+        assertEquals("Committed in web. server: Git did not answer in time.", says(several.said).first)
+        assertEquals("Both" to listOf("server"), several.message.text to several.field?.names)
+        // As soon as it is read again it goes there too.
+        answers["ship"] = answer
+        several.look()
+        until { changes("server").ship != null }
+        commitAll("Both")
+        assertEquals("commit server: Both", did.last())
+    }
+
+    /** Nor one where Git began to wait meanwhile, as in the middle of a merge. */
+    @Test fun oneWhereGitWaitsByThenStopsACommitInAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        open()
         several.write(checkNotNull(several.together(push = false)))
         until { several.field?.let(several::isRead) == true && several.ready && several.takesPress }
-        several.message.type("")
+        several.message.type("Both")
+        holds += "commit web"
         several.commit()
-        until { several.round == null && did.size == 3 }
-        assertEquals(listOf("commit web: Change web", "commit server: Both"), did.takeLast(2))
-        assertEquals("Committed in web and server." to "web ve server commit edildi.", says(several.said))
+        this["server"].look.put("paused", "merge")
+        several.look()
+        until { changes("server").ship?.paused != null }
+        answerAll()
+        until { several.round == null }
+        assertEquals(listOf("commit web: Both") to "server", did to chosen)
+        assertEquals("Committed in web. server: Merging" to "web commit edildi. server: Birleştiriliyor", says(several.said))
+        assertEquals("Both", several.message.text)
     }
 
     /** A step goes on also where its page was left, and what came of it is told once: as its person comes back. */
