@@ -6,7 +6,7 @@ use crate::chat::drive::watch::Watch;
 /// A conversation in a Terminal, in the turn "T1" of it.
 fn joined() -> Joined {
     let (core, _) = std::os::unix::net::UnixStream::pair().unwrap();
-    let mut j = Joined::with(Holder::Terminal { watch: Watch::stand_in(1, core, Instant::now()), pid: 1 }, "root", "/tmp/orbit");
+    let mut j = Joined::with(Holder::Terminal { watch: Box::new(Watch::stand_in(1, core, Instant::now())), pid: 1 }, "root", "/tmp/orbit");
     began(&mut j, "root", "T1", None);
     said(&mut j);
     j

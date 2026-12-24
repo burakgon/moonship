@@ -42,10 +42,12 @@ const DRAWS: Duration = Duration::from_secs(3);
 /// asked to wake, before it is asked again.
 const AGAIN: Duration = Duration::from_secs(5);
 
+/// Begins a follower of the agent in a Terminal, which is awake.
+type Follows = Box<dyn FnMut(u32) -> Result<Box<dyn Driver>, String>>;
+
 /// What this asks of the rest of Moonship, by the Terminal's number.
 pub struct Ways {
-    /// Begins a follower of the agent there, which is awake.
-    pub follows: Box<dyn FnMut(u32) -> Result<Box<dyn Driver>, String>>,
+    pub follows: Follows,
     /// What the Terminal shows.
     pub screen: Box<dyn FnMut(u32) -> Option<vt::Screen>>,
     /// Has the Core wake the agent there: whether it could be asked.

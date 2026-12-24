@@ -119,7 +119,7 @@ impl<T: Clone> Outbox<T> {
     /// last first, each before the one that came after it.
     pub fn give_back(&mut self) -> Vec<Event> {
         let mut waiting: Vec<(Instant, String)> = self.0.iter().filter(|(_, out)| out.way == Way::Waits).map(|(uuid, out)| (out.since, uuid.clone())).collect();
-        waiting.sort_by(|a, b| b.0.cmp(&a.0));
+        waiting.sort_by_key(|(since, _)| std::cmp::Reverse(*since));
         waiting.iter().filter_map(|(_, uuid)| self.0.remove(uuid)).map(|out| Event::Unread(out.id())).collect()
     }
 

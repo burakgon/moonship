@@ -157,7 +157,7 @@ struct Open {
 /// this follows, or this chat.
 #[derive(Debug)]
 enum Holder {
-    Terminal { watch: Watch, pid: i32 },
+    Terminal { watch: Box<Watch>, pid: i32 },
     Chat(Box<Own>),
 }
 
@@ -288,7 +288,7 @@ pub struct Joined {
 impl Joined {
     /// Joins the conversation the Core `told` of, and `reads` what was said.
     pub fn open(watch: Watch, told: Told, reads: Reads) -> Result<Joined, String> {
-        let mut joined = Joined::with(Holder::Terminal { watch, pid: told.pid }, &told.session, &told.folder);
+        let mut joined = Joined::with(Holder::Terminal { watch: Box::new(watch), pid: told.pid }, &told.session, &told.folder);
         joined.reads = reads;
         joined.join()?;
         Ok(joined)
@@ -1977,7 +1977,7 @@ impl Driver for Joined {
         }
         self.join().inspect_err(|_| self.socket = None)?;
         if let Holder::Terminal { watch: ours, .. } = &mut self.holder {
-            std::mem::swap(ours, watch);
+            std::mem::swap(&mut **ours, watch);
         }
         Ok(())
     }
