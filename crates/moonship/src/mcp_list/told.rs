@@ -168,9 +168,12 @@ impl Standing {
 }
 
 impl Used {
-    /// Whether the agent has the server: by its switch, or as its own.
+    /// Whether the agent has the server: by its switch, or as its own. Where
+    /// its own list could not be changed, that list says it: one that is
+    /// switched on is not there yet, one that is switched off is there still.
     pub fn has(&self) -> bool {
-        self.on || !self.theirs.is_empty()
+        let given = if self.fixed || self.why.is_empty() { self.on } else { self.written };
+        given || !self.theirs.is_empty()
     }
 
     /// Whether a switch stands in its row.

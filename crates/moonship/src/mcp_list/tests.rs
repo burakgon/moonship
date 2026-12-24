@@ -268,6 +268,29 @@ fn a_no_is_remembered_and_a_press_asks_again() {
     assert_eq!(answer(&path, &["use", "github", "gemini", "on"], &here()).unwrap_err(), "gemini is no agent on this computer.");
 }
 
+/// Where an agent's own list could not be changed, that list says whether it
+/// has the server: one that is switched on is not there yet, one that is
+/// switched off is there still.
+#[test]
+fn an_agent_has_what_its_own_list_has_where_that_could_not_be_changed() {
+    let kept = Kept::new("has");
+    let have = |list: &str, name: &str, why: &str, how: &str| {
+        let row = if why.is_empty() { String::new() } else { format!(r#"{{"agent":"codex","home":"/home/u/.codex","name":"{name}","why":"{why}",{how}}}"#) };
+        let path = kept.put(&list.replace(r#""beside":"kept""#, &format!(r#""refused":[{row}]"#)));
+        let told = Told::parse(&answer(&path, &["list"], &here()).unwrap()).unwrap();
+        let ids: Vec<&str> = told.have(told.server(name).unwrap()).map(|agent| agent.id.as_str()).collect();
+        ids.join(" ")
+    };
+    const WRITE: &str = "Moonship may not write to it";
+    let off = LIST.replace(r#""off":["pi"]"#, r#""off":["pi","codex"]"#);
+    assert_eq!((have(LIST, "github", WRITE, r#""due":"put""#), have(&off, "linear", WRITE, r#""due":"out""#)), ("claude pi".into(), "claude codex".into()));
+    // Not one that its usual home is kept from, though the list of another
+    // profile has it.
+    assert_eq!(have(LIST, "linear", "web has a “linear” of its own", r#""fixed":true"#), "claude");
+    // Its switch says it otherwise, also before its list is written.
+    assert_eq!((have(LIST, "github", "", ""), have(&off, "linear", "", "")), ("claude codex pi".into(), "claude".into()));
+}
+
 /// What the agents have themselves is told and may be taken into the list; it
 /// is never changed, and nothing there is started.
 #[test]
