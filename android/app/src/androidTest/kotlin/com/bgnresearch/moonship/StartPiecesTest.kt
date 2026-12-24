@@ -7,8 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -21,26 +23,37 @@ import org.junit.Test
 internal class StartPiecesTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    /** Beside a starting branch with a long name the new one keeps its own, and that one is cut in its middle. A long name of its own gives way to what a short one needs. */
+    /** Beside a starting branch with a long name the new one keeps its own, and that one is cut at its end, before the ending that says from where. A long name of its own
+     * gives way to what a short one needs. */
     @Test fun aNewBranchKeepsItsNameBesideALongBase() {
         val settings = Preferences(ui.activity)
+        val release = "release/the-new-window"
         var name by mutableStateOf("fix-draw")
-        var base by mutableStateOf("from release…-window")
-        ui.setContent { MoonTheme(settings) { InWindow(360.dp, 200.dp, 1f) { Box(Modifier.width(150.dp)) { NameAndBase(name, base, more = true) } } } }
-        fun cut(words: String): Boolean {
+        var base by mutableStateOf("from $release" to "")
+        ui.setContent { MoonTheme(settings) { InWindow(360.dp, 200.dp, 1f) { Box(Modifier.width(150.dp).testTag("line")) { NameAndBase(name, base, more = true) } } } }
+        fun laid(words: String): TextLayoutResult {
             val laid = mutableListOf<TextLayoutResult>()
             assertEquals(true, ui.onNodeWithText(words).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid))
-            return laid.single().isLineEllipsized(0)
+            return laid.single()
         }
+        fun cut(words: String) = laid(words).run { isLineEllipsized(0).also { if (it) assertTrue("at its end", getLineEnd(0, visibleEnd = true) < layoutInput.text.length) } }
+        fun seen(words: String) = ui.onNodeWithText(words).fetchSemanticsNode().boundsInRoot.left + laid(words).getLineRight(0)
         fun wide(words: String) = with(ui.density) { ui.onNodeWithText(words).fetchSemanticsNode().boundsInRoot.width.toDp() }
+        fun right(words: String) = ui.onNodeWithText(words).fetchSemanticsNode().boundsInRoot.right
         assertTrue("the name is whole", !cut(name))
-        assertTrue("and the base has the rest: ${wide(base)}", cut(base) && wide(base) > 70.dp)
-        ui.runOnUiThread { name = "draw-only-what-changed-in-the-list" }
+        assertTrue("and the base has the rest: ${wide(base.first)}", cut(base.first) && wide(base.first) > 70.dp)
+        val without = right(base.first)
+        // In Turkish the ending stands behind the cut, and is read with the name.
+        ui.runOnUiThread { base = release to "’dan" }
         ui.waitForIdle()
-        assertTrue("both give way: ${wide(name)} and ${wide(base)}", cut(name) && cut(base) && wide(name) > 60.dp && wide(base) > 60.dp)
-        ui.runOnUiThread { base = "from main" }
+        assertTrue("$without, ${right("$release’dan")}", cut("$release’dan") && right("$release’dan") < without - 12 * ui.density.density)
+        assertEquals("right behind the cut", seen("$release’dan"), ui.onNodeWithTag("base-ending").fetchSemanticsNode().boundsInRoot.left, 2f)
+        ui.runOnUiThread { base = "from $release" to ""; name = "draw-only-what-changed-in-the-list" }
         ui.waitForIdle()
-        assertTrue("a short base stands whole: ${wide(base)}", cut(name) && !cut(base) && wide(name) > 60.dp)
+        assertTrue("both give way: ${wide(name)} and ${wide(base.first)}", cut(name) && cut(base.first) && wide(name) > 60.dp && wide(base.first) > 60.dp)
+        ui.runOnUiThread { base = "from main" to "" }
+        ui.waitForIdle()
+        assertTrue("a short base stands whole: ${wide(base.first)}", cut(name) && !cut(base.first) && wide(name) > 60.dp)
     }
 
     /** The number of a branch's commit stands at the row's end only where the name beside it is whole. Else it stands under that, which has the width. */

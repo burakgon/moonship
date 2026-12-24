@@ -75,10 +75,10 @@ internal class StartWords(private val words: Words, locale: Locale) {
     private fun say(id: Int, vararg values: Any) = words(id, values)
 
     /** A branch's name in a sentence: of a long one its two ends, by which it is known among those of its kind. */
-    private fun short(name: String, to: Int = 28): String {
+    private fun short(name: String): String {
         val length = name.codePointCount(0, name.length)
-        if (length <= to) return name
-        return name.substring(0, name.offsetByCodePoints(0, to / 2)) + "…" + name.substring(name.offsetByCodePoints(name.length, 1 - to / 2))
+        if (length <= 28) return name
+        return name.substring(0, name.offsetByCodePoints(0, 14)) + "…" + name.substring(name.offsetByCodePoints(name.length, -13))
     }
 
     private fun from(name: String) = BranchWords.from(short(name), turkish)
@@ -107,8 +107,8 @@ internal class StartWords(private val words: Words, locale: Locale) {
     /** One that is, before a word gives it its name. */
     fun unnamed(from: String?) = if (from == null) say(R.string.place_named) else say(R.string.place_named_from, from(from))
 
-    /** What the branch starts from, beside its name. */
-    fun beside(base: String) = say(R.string.place_from, BranchWords.from(short(base, 16), turkish))
+    /** What the branch starts from, beside its name; and the ending behind that which says from where, in the language that has one. */
+    fun beside(base: String) = say(R.string.place_from, base) to BranchWords.from(base, turkish).drop(base.length)
 
     /** The folder of a work that is there already. */
     fun work(branch: String) = if (branch.isEmpty()) say(R.string.place_has) else say(R.string.place_on_has, on(branch))

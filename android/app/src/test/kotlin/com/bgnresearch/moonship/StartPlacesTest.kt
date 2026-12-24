@@ -88,8 +88,9 @@ class StartPlacesTest {
         assertEquals("Kendi klasöründe", turkish.branch(null))
         assertEquals("Named after your task, from main", english.unnamed("main"))
         assertEquals("Adını işinizden alır, main’den başlar", turkish.unnamed("main"))
-        assertEquals("from main", english.beside("main"))
-        assertEquals("main’den", turkish.beside("main"))
+        // Whole: the card cuts it where it has to, before the ending that says from where.
+        assertEquals("from $long" to "", english.beside(long))
+        assertEquals(long to "’den", turkish.beside(long))
         assertEquals("On ms/skip-idle-frames, in the folder it already has", english.work("ms/skip-idle-frames"))
         assertEquals("ms/skip-idle-frames’te, zaten olan klasöründe", turkish.work("ms/skip-idle-frames"))
         assertEquals("Zaten olan klasöründe", turkish.work(""))

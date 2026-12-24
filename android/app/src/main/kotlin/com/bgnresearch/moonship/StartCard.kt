@@ -49,6 +49,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,6 +70,7 @@ import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.tagged
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /* The choices over the field of new work: where it goes and who does it, each in sight and a press away. */
@@ -277,27 +281,41 @@ private fun Says(page: NewWork, now: StartNow, half: StartHalf) {
 /** As many lines as a sentence of the card has at most. */
 private const val MOST = 4
 
-/** A new branch's name and beside it, on the same line, what it starts from. Where both do not fit that gives way, cut in its middle, down to the length of “from main”; only
- * then the name does, at its end, for its words are in the field. */
+/** A new branch's name and beside it, on the same line, what it starts from, each cut at its end. Where both do not fit it is what it starts from that gives way, down to
+ * the length of “from main”; only then the name does, for its words are in the field. */
 @Composable
-internal fun NameAndBase(name: String, base: String?, more: Boolean) = Layout({
-    Text(name, color = ink.text, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-    if (base != null || more) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (base != null) Text(base, Modifier.weight(1f, fill = false), color = ink.muted, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis)
-        if (more) Glyph(G.ChevronDown, tint = ink.muted, size = 11.dp.grown())
+internal fun NameAndBase(name: String, base: Pair<String, String>?, more: Boolean) {
+    // Where what is seen of each ends: one that is cut leaves some of its room.
+    val seen = remember { IntArray(2) }
+    val words: @Composable (String, Color, Int, Modifier) -> Unit = { says, color, at, modifier ->
+        Text(says, modifier, color = color, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { seen[at] = ceil(it.getLineRight(0)).toInt() })
     }
-}) { parts, constraints ->
-    val gap = 4.dp.roundToPx()
-    val beside = parts.getOrNull(1)
-    val whole = beside?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
-    val room = if (constraints.hasBoundedWidth) constraints.maxWidth else parts[0].maxIntrinsicWidth(Constraints.Infinity) + gap + whole
-    val kept = if (beside == null) 0 else minOf(whole, (80.dp.toPx() * fontScale).roundToInt(), room * 3 / 5) + gap
-    val called = parts[0].measure(Constraints(maxWidth = (room - kept).coerceAtLeast(0)))
-    val from = beside?.measure(Constraints(maxWidth = (room - called.width - gap).coerceAtLeast(0)))
-    val high = maxOf(called.height, from?.height ?: 0)
-    layout(room, high) {
-        called.placeRelative(0, (high - called.height) / 2)
-        from?.placeRelative(called.width + gap, (high - from.height) / 2)
+    Layout(contents = listOf({ words(name, ink.text, 0, Modifier) }, {
+        if (base != null) words(base.first, ink.muted, 1, Modifier.semantics { text = AnnotatedString(base.first + base.second) })
+    }, {
+        // Stands where the name is cut too: it says what that is.
+        if (base != null) Text(base.second, Modifier.clearAndSetSemantics { testTag = "base-ending" }, color = ink.muted, style = Type.second, maxLines = 1, softWrap = false)
+    }, { if (more) Glyph(G.ChevronDown, tint = ink.muted, size = 11.dp.grown()) })) { (names, bases, endings, arrows), constraints ->
+        val gap = 4.dp.roundToPx()
+        val ending = endings.firstOrNull()?.measure(Constraints())
+        val arrow = arrows.firstOrNull()?.measure(Constraints())
+        val behind = (ending?.width ?: 0) + if (ending != null && arrow != null) 3.dp.roundToPx() else 0
+        val after = behind + (arrow?.width ?: 0)
+        val whole = (bases.firstOrNull()?.maxIntrinsicWidth(Constraints.Infinity) ?: 0) + after
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else names[0].maxIntrinsicWidth(Constraints.Infinity) + gap + whole
+        val kept = if (whole == 0) 0 else minOf(whole, (80.dp.toPx() * fontScale).roundToInt(), room * 3 / 5) + gap
+        val called = names[0].measure(Constraints(maxWidth = (room - kept).coerceAtLeast(0)))
+        val beside = minOf(called.width, seen[0]) + gap
+        val from = bases.firstOrNull()?.measure(Constraints(maxWidth = (room - beside - after).coerceAtLeast(0)))
+        val end = beside + if (from == null) 0 else minOf(from.width, seen[1])
+        val high = listOfNotNull(called, from, ending, arrow).maxOf { it.height }
+        layout(room, high) {
+            called.placeRelative(0, (high - called.height) / 2)
+            from?.placeRelative(beside, (high - from.height) / 2)
+            ending?.placeRelative(end, (high - ending.height) / 2)
+            arrow?.placeRelative(end + behind, (high - arrow.height) / 2)
+        }
     }
 }
 
