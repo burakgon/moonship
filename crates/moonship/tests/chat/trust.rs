@@ -51,7 +51,7 @@ fn card(client: &mut Client, first: &[String]) -> String {
 }
 
 /// The card of trust with this title, as its line has it.
-fn asked(client: &mut Client, first: &[String], title: &str) -> String {
+pub(super) fn asked(client: &mut Client, first: &[String], title: &str) -> String {
     let title = format!(r#""title":"{title}""#);
     let line = match first.iter().rfind(|l| l.contains(&title)) {
         Some(card) => card.clone(),

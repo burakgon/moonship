@@ -3,7 +3,7 @@
 //! Noninteractive Ask/Task adapters keep their own separate tool policy.
 mod tab;
 use crate::{
-    agents::{self, Agent},
+    agents::{self, Agent, folders::Folders},
     capabilities::Snapshot,
     chat::js::J,
     codex,
@@ -15,6 +15,7 @@ use crate::{
 use std::{
     io::Write,
     os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    path::Path,
     process::Command,
 };
 pub use tab::{Recent, Tab};
@@ -86,11 +87,12 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
 /// or taken away, where that is told.
 fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) -> Result<(), String> {
     crate::sys::launcher_signals();
-    let path = std::path::Path::new(program);
-    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::launched(n)).ok_or("Unknown agent")?;
+    let path = Path::new(program);
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or("Unknown agent")?;
+    let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == name).ok_or("Unknown agent")?;
     // What this Terminal was told of the profile its agent goes through:
     // its program and its words, on a first start and when it is resumed.
-    let told = agents::OFFERED.into_iter().find(|agent| agent.name() == name).map(crate::profiles::told).unwrap_or_default();
+    let told = crate::profiles::told(agent);
     let path = if let Some(own) = told.program {
         own
     } else if path.is_absolute() {
@@ -107,16 +109,23 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
             None => command.env_remove(name),
         };
     }
-    let words: Vec<String> = told.words.into_iter().filter(|_| home.is_none()).chain(args.iter().map(|arg| (*arg).to_owned())).collect();
+    let before: Vec<String> = told.words.into_iter().filter(|_| home.is_none()).collect();
+    let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let words = [&before[..], &args].concat();
     let folder = std::env::current_dir().unwrap_or_default();
-    if name == Agent::Codex.name() {
+    if agent == Agent::Codex {
         codex::start::apart(&mut command, &words, &folder);
     }
     // The person's MCP servers, before every other word. An agent starts as
     // well where they could not be kept for it.
-    let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == name);
-    let given = agent.and_then(|agent| given::to_a_terminal(&mut command, agent, &folder, &words, None).ok()).unwrap_or_default();
-    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(words).exec();
+    let given = given::to_a_terminal(&mut command, agent, &folder, &words, None).unwrap_or_default();
+    command.args(given);
+    if home.is_none() {
+        args = with_folders(&mut command, agent, &folder, &before, args);
+    } else {
+        Folders::of(&folder).give_again(agent, &mut command);
+    }
+    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(before).args(args).exec();
     Err(format!("Could not start {name}. {e}"))
 }
 
@@ -209,7 +218,30 @@ pub fn exec_here(program: &str, args: &[&str]) -> Result<(), String> {
         codex::start::apart(&mut command, &words, &folder);
     }
     let given = given::to_a_terminal(&mut command, agent, &folder, &words, None).unwrap_or_default();
-    Err(format!("Could not start {}. {}", agent.title(), command.args(given).args(words).exec()))
+    command.args(given);
+    let words = with_folders(&mut command, agent, &folder, &[], words);
+    Err(format!("Could not start {}. {}", agent.title(), command.args(words).exec()))
+}
+
+/// Has `agent`'s own program, as `command` runs it in `here`, begin or go on
+/// with every repository of its project, where that has several. What it is
+/// started with comes after: the `words` of its profile, then `args`, as
+/// they come back from here.
+fn with_folders(command: &mut Command, agent: Agent, here: &Path, words: &[String], mut args: Vec<String>) -> Vec<String> {
+    let folders = Folders::of(here);
+    if agent == Agent::Codex {
+        codex::start::folders(command, &[words, &args].concat(), folders.others());
+        return args;
+    }
+    // A plain word first is a command of the agent's, such as `mcp`, which
+    // goes on with no conversation; several are a message. Qwen Code would
+    // read one right behind a folder as another folder.
+    let message = |word: &String| word.contains(char::is_whitespace) && !matches!(agent, Agent::Acp(_));
+    if args.first().is_none_or(|word| word.starts_with('-') || message(word)) {
+        folders.give(agent, command);
+        folders.behind(agent, &mut args);
+    }
+    args
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {
@@ -239,14 +271,16 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let words: Vec<String> = told.words.iter().cloned().chain(extra.iter().map(|word| (*word).to_owned())).collect();
     let moonships = (agent == Agent::Claude).then(|| (SERVER, J::obj().with("command", exe).with("args", J::Arr(std::iter::once("mcp").chain(options.tools()).map(J::from).collect()))));
     let given = given::to_a_terminal(&mut command, agent, &std::env::current_dir().unwrap_or_default(), &words, moonships)?;
-    command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(told.words);
-    attach(&mut command, exe, agent, options)?;
+    command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(&told.words);
+    let here = std::env::current_dir().unwrap_or_default();
+    attach(&mut command, exe, agent, options, &here)?;
+    let extra = with_folders(&mut command, agent, &here, &told.words, extra.iter().map(|arg| (*arg).to_owned()).collect());
     command.args(extra);
     let e = command.exec();
     Err(format!("Could not start {}. {e}", agent.title()))
 }
 
-fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> Result<(), String> {
+fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options, here: &Path) -> Result<(), String> {
     let mcp = std::iter::once("mcp")
         .chain(options.tools())
         .map(quoted)
@@ -256,8 +290,11 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
     let alerts = options.questions && !questions::enabled(agent);
     match agent {
         Agent::Claude => {
-            // Its tools were given with the person's servers, in one file.
-            command.args(["--append-system-prompt", GUIDANCE]);
+            // Its tools were given with the person's servers, in one file. Of
+            // the project's repositories Moonship's hook tells it, where that
+            // is set up: it takes these words once.
+            let several = Folders::of(here).words().filter(|_| !agent.has_skill());
+            command.args(["--append-system-prompt", &std::iter::once(GUIDANCE).chain(several.as_deref()).collect::<Vec<_>>().join(" ")]);
             if alerts {
                 command.args(["--settings", &claude_events()?]);
             }

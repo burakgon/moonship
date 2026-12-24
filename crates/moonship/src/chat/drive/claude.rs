@@ -12,10 +12,11 @@ pub(super) use parity::context;
 
 use super::process::Process;
 use super::{Driver, Event, Message, plan_text};
+use crate::agents::folders::Folders;
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long `initialize` may take before the agent is taken for lost: a
@@ -369,7 +370,11 @@ impl Claude {
         let mut command = crate::agents::command(&path);
         // What the profile adds comes first: where both say a thing, the
         // chat's own word is the later one.
-        command.args(profile_words()).args([
+        command.args(profile_words());
+        // The project's other repositories, which it asks nothing about
+        // here: the gate did.
+        self.gate.folders().give(crate::agents::Agent::Claude, &mut command);
+        command.args([
             "-p",
             "--input-format",
             "stream-json",
@@ -1823,6 +1828,8 @@ impl Driver for Claude {
         // The person's MCP servers, before every other word.
         let given = crate::mcp_list::given::to_a_terminal(&mut command, crate::agents::Agent::Claude, std::path::Path::new(&self.folder), &words, None).unwrap_or_default();
         command.args(given).args(words);
+        // It asks about each itself there.
+        Folders::of(Path::new(&self.folder)).give(crate::agents::Agent::Claude, &mut command);
         if self.begun || transcript(&self.session).is_some() {
             command.args(["--resume", &self.session]);
         } else {

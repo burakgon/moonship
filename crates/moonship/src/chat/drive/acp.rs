@@ -24,6 +24,7 @@ mod voice;
 use super::process::Process;
 use super::{Driver, Event, Message, dialect};
 use crate::agents::Agent;
+use crate::agents::folders::{self, Folders};
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -85,6 +86,12 @@ pub struct Acp {
     /// far, shown where the chat has none of it yet (`replay`).
     loading: bool,
     replay: bool,
+    /// The project's repositories, as its program has them now.
+    folders: Folders,
+    /// It takes folders beside its own (`additionalDirectories`).
+    takes: bool,
+    /// Our words on them that the conversation heard last.
+    heard: Option<String>,
     /// This run's own mark in the ids it makes: an id is never another's
     /// later, after a restart of the program either.
     nonce: String,
@@ -133,6 +140,9 @@ impl Acp {
             told: servers::Told::default(),
             loading: false,
             replay: false,
+            folders: Folders::default(),
+            takes: false,
+            heard: None,
             nonce: crate::chat::journal_id().chars().take(8).collect(),
             runs: 0,
             prompts: 0,
@@ -161,6 +171,12 @@ impl Acp {
         self.replay = replay;
     }
 
+    /// What the conversation was told of the project's repositories, as the
+    /// chat keeps it.
+    pub fn knows(&mut self, words: Option<String>) {
+        self.heard = words;
+    }
+
     fn title(&self) -> &'static str {
         self.who.title()
     }
@@ -182,7 +198,12 @@ impl Acp {
         let path = crate::profiles::program(self.who).ok_or_else(|| format!("{} is not installed on this computer.", self.title()))?;
         let mut command = crate::agents::command(&path);
         // What the profile adds comes first, then what starts its ACP.
-        command.args(crate::profiles::chat_words(self.who, &crate::profiles::told(self.who).words)).args(args).current_dir(&self.folder).env("PWD", &self.folder);
+        command.args(crate::profiles::chat_words(self.who, &crate::profiles::told(self.who).words));
+        self.folders = self.gate.folders();
+        if matches!(self.who, Agent::Acp(_)) {
+            self.folders.give(self.who, &mut command);
+        }
+        command.args(args).current_dir(&self.folder).env("PWD", &self.folder);
         for (name, value) in env {
             command.env(name, value);
         }
@@ -245,6 +266,31 @@ impl Acp {
         self.notes += 1;
         let id = format!("note-{}-{}", self.nonce, self.notes);
         self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", tone).with("text", text)));
+    }
+
+    /// The prompt of a message with our words on the project's repositories
+    /// behind it, as a text of their own, where the conversation has not
+    /// heard them yet; the chat says so in a note. A command of the agent's
+    /// goes as it is, and the next message has them.
+    fn with_repositories(&mut self, params: J) -> J {
+        let command = params.arr("prompt").iter().any(|part| part.str("text").is_some_and(folders::commands));
+        let Some(words) = self.folders.words().filter(|words| !command && self.heard.as_ref() != Some(words)) else { return params };
+        let only = if self.takes || self.folders.given(self.who) { None } else { self.folders.told_only(self.title()) };
+        let id = self.made("repositories");
+        let mut note = J::obj().with("id", id).with("kind", "note").with("tone", "plain");
+        match only {
+            Some(only) => {
+                note.set("text", only);
+                note.set("more", words.as_str());
+            }
+            None => note.set("text", format!("{} was told: {words}", self.title())),
+        }
+        self.events.push(Event::Set(note));
+        self.events.push(Event::Head(J::obj().with("repositories", words.as_str())));
+        let mut prompt = params.arr("prompt").to_vec();
+        prompt.push(J::obj().with("type", "text").with("text", format!("\n\n{words}")));
+        self.heard = Some(words);
+        params.with("prompt", J::Arr(prompt))
     }
 
     /// The `configOptions` entry of a category: `model`, `mode` or
@@ -417,6 +463,7 @@ impl Acp {
                     (false, false) => None,
                 };
                 self.images = capabilities.get("promptCapabilities").and_then(|p| p.get("image")).is_none_or(|image| *image == J::Bool(true)) && dialect::takes_pictures(self.who.name());
+                self.takes = capabilities.get("sessionCapabilities").and_then(|c| c.get("additionalDirectories")).is_some_and(|a| !matches!(a, J::Null | J::Bool(false)));
                 if self.resume.is_none() && !self.session.is_empty() {
                     self.note("plain", &format!("{} cannot go on with a conversation it had: this one begins anew.", self.title()));
                 }
@@ -533,13 +580,20 @@ impl Acp {
     /// Asks for its conversation, with `servers`: the one it had, where it can
     /// take that up, else a new one.
     fn open(&mut self, servers: J) {
-        let params = J::obj().with("cwd", self.folder.as_str()).with("mcpServers", servers);
+        let mut params = J::obj().with("cwd", self.folder.as_str()).with("mcpServers", servers);
+        // Said each time: a conversation taken up without them has them no
+        // more.
+        let others: Vec<J> = self.folders.others().map(J::from).collect();
+        if self.takes && !others.is_empty() {
+            params.set("additionalDirectories", J::Arr(others));
+        }
         match self.resume.filter(|_| !self.session.is_empty()) {
             Some(method) => {
                 self.loading = method == "session/load";
                 self.call(method, params.with("sessionId", self.session.as_str()), "session", true);
             }
             None => {
+                self.heard = None;
                 self.call("session/new", params, "session", true);
             }
         }
@@ -550,7 +604,10 @@ impl Acp {
         self.ready = true;
         for line in std::mem::take(&mut self.held) {
             let line = match line.get("params") {
-                Some(p) => line.clone().with("params", p.clone().with("sessionId", self.session.as_str())),
+                Some(p) => {
+                    let params = self.with_repositories(p.clone().with("sessionId", self.session.as_str()));
+                    line.with("params", params)
+                }
                 None => line,
             };
             if let Some(p) = self.process.as_mut() {
@@ -1036,7 +1093,12 @@ impl Driver for Acp {
         self.start()?;
         prompt.push(J::obj().with("type", "text").with("text", text));
         self.prompts += 1;
-        let id = self.call("session/prompt", J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt)), "prompt", false);
+        let mut params = J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt));
+        // Before it is ready, what waits hears of them as it goes.
+        if self.ready {
+            params = self.with_repositories(params);
+        }
+        let id = self.call("session/prompt", params, "prompt", false);
         self.prompt = Some((id, message.id.to_owned(), false));
         self.waits_for_servers();
         if let Some(p) = self.process.as_mut() {

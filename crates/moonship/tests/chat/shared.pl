@@ -18,7 +18,9 @@
 # takes; codex-closes: the seconds after which the server closes a conversation nobody is on. codex-version is another
 # version it says it is; codex-server: its server was started by somebody else, with the variables there, one a line;
 # codex-hello-late: the seconds until its server greets who joins it. codex-mcp: it has an MCP server, linear, that
-# wants a sign-in, whose browser comes back to a port the server has for it.
+# wants a sign-in, whose browser comes back to a port the server has for it. codex-folders: it tells which folders a
+# conversation works in, asks before it writes elsewhere, and its person's own settings add to its sandbox what stands
+# there, as JSON; codex-no-folders: it takes none.
 # That its Terminal comes to show another conversation its server says first; then the program says that it shows none,
 # draws, and says which. What is typed as it draws it reads at once, and takes three letters in a row for a paste, in
 # which Return begins a line.
@@ -82,6 +84,16 @@ my $draws = !$daemon && !$joins && -e "$ENV{HOME}/codex-draws";
 # over the cursor, and when it took what it read for a paste.
 my ($swaps, $pasting, $input, $up, $taken) = (0, 0, '', undef, 0);
 sub policy { open my $file, '<', "$ENV{HOME}/codex-policy" or return (); local $/; return (shell_environment_policy => $json->decode(<$file>)) }
+# The folders of a conversation, its own first: a copy has no other unless it is told so.
+sub roots { my ($t) = @_; return @{ $t->{roots} // [$t->{cwd} // $ENV{PWD}] } }
+sub folders {
+    my ($t) = @_;
+    open my $file, '<', "$ENV{HOME}/codex-folders" or return ();
+    local $/;
+    my ($theirs, $own, @others) = ($json->decode(<$file>), roots($t));
+    return (runtimeWorkspaceRoots => [$own, @others], sandbox => { type => 'workspaceWrite', networkAccess => $no, excludeTmpdirEnvVar => $no, excludeSlashTmp => $no, %$theirs, writableRoots => [@others, @{ $theirs->{writableRoots} // [] }] });
+}
+sub may_write { my ($t, $at) = @_; 1 while $at =~ s{/[^/]+/\.\.(?=/)}{}; return grep { index($at, "$_/") == 0 } roots($t) }
 sub told { my ($name, $else) = @_; open my $file, '<', "$ENV{HOME}/$name" or return $else; my $said = <$file>; return defined $said && $said =~ /([\d.]+)/ ? $1 : $else }
 
 sub ms { int(Time::HiRes::time() * 1000) }
@@ -329,11 +341,14 @@ sub acts {
         # Writes a file of its folder; while `holds` is in its home the turn goes on.
         my ($path, $words) = split / /, $rest, 2;
         my ($turn, $since, $ends, $does) = ($t->{turn}, Time::HiRes::time());
+        my $at = ($t->{cwd} // $ENV{PWD}) . "/$path";
+        my $writes = sub { open my $to, '>', $at or die "$path: $!"; print $to "$words\n"; close $to; after(0.1, $ends) };
         $ends = sub { return if ($t->{turn} // 0) != $turn; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; says($t, "wrote $words"); ended($t, 'completed') };
         $does = sub {
             return after(0.05, $does) if Time::HiRes::time() < $since + 0.4 || !files_kept($t->{cwd} // $ENV{PWD}, $t->{id}, $turn->{began});
-            open my $to, '>', ($t->{cwd} // $ENV{PWD}) . "/$path" or die "$path: $!"; print $to "$words\n"; close $to;
-            after(0.1, $ends);
+            return $writes->() if !-e "$ENV{HOME}/codex-folders" || may_write($t, $at);
+            my $item = started($t, { type => 'fileChange', status => 'inProgress', changes => [{ path => $at, kind => { type => 'update' }, diff => "$words\n" }] });
+            asks($t, 'item/fileChange/requestApproval', 'Would you like to make the following edits?', { itemId => $item->{id}, reason => undef }, $writes);
         };
         return $does->();
     }
@@ -408,12 +423,14 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config runtimeWorkspaceRoots)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
         return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
+    if ($params->{runtimeWorkspaceRoots} && -e "$ENV{HOME}/codex-no-folders") { return $not->(-32600, "$method.runtimeWorkspaceRoots requires experimentalApi capability") }
+    if (grep { !m{^/} } @{ $params->{runtimeWorkspaceRoots} // [] }) { return $not->(-32600, 'invalid runtimeWorkspaceRoots: path is not absolute') }
     if ($params->{config} && -e "$ENV{HOME}/codex-no-config") { return $not->(-32600, 'Invalid request: unknown field `config`: ' . $json->encode($params->{config})) }
     if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high', policy() } }) }
     # What `moonship usage` asks, as 0.178 answered it, without the ids.
@@ -424,11 +441,11 @@ sub hear {
     if ($method eq 'getAuthStatus') { return $ok->({ authMethod => -e "$ENV{HOME}/codex-signed-out" ? undef : 'chatgpt', authToken => undef, requiresOpenaiAuth => $yes }) }
     if ($method eq 'thread/start') {
         $next = uuid();
-        my $t = begun(undef, cwd => $params->{cwd} // getcwd());
+        my $t = begun(undef, cwd => $params->{cwd} // getcwd(), roots => $params->{runtimeWorkspaceRoots});
         $t->{model} = $params->{model} if defined $params->{model};
         $client->{joined}{ $t->{id} } = 1;
         return late('codex-start-late', sub {
-            $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
+            $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode}, folders($t) });
             note($t, 'thread/started', thread => thread_of($t));
         });
     }
@@ -463,11 +480,11 @@ sub hear {
                 last if defined $upto && $turn->{id} eq $upto;
             }
             my @items = map { { %$_, turnId => $ids{ $_->{turnId} } } } grep { $ids{ $_->{turnId} } } @{ $t->{items} };
-            my $copy = begun($t->{name}, cwd => $params->{cwd} // getcwd(), called => $t->{called}, turns => \@turns, items => \@items, from => $t->{id}, $t->{approval} ? (approval => $t->{approval}) : ());
+            my $copy = begun($t->{name}, cwd => $params->{cwd} // getcwd(), called => $t->{called}, turns => \@turns, items => \@items, from => $t->{id}, roots => $params->{runtimeWorkspaceRoots}, $t->{approval} ? (approval => $t->{approval}) : ());
             name($copy, $t->{name}) if $draws && defined $t->{name};
             $copy->{model} = $params->{model} if defined $params->{model};
             $client->{joined}{ $copy->{id} } = 1;
-            $ok->({ thread => thread_of($copy), model => $copy->{model}, reasoningEffort => $copy->{effort}, %{ settings($copy) } });
+            $ok->({ thread => thread_of($copy), model => $copy->{model}, reasoningEffort => $copy->{effort}, %{ settings($copy) }, folders($copy) });
             note($copy, 'thread/started', thread => thread_of($copy)) if $draws;
             goal($copy);
         };
@@ -478,7 +495,7 @@ sub hear {
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;
         $t->{loaded} = 1 if $draws;
-        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, %{ settings($t) } });
+        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, %{ settings($t) }, folders($t) });
         goal($t);
         # What goes on is told again, whole; and what waits for an answer.
         give($client, { method => 'item/started', params => { threadId => $t->{id}, turnId => $_->{turn}, item => $_->{item}, startedAtMs => $_->{began} } }) for grep { $_->{item}{type} ne 'commandExecution' } values %{ $t->{open} };
@@ -503,6 +520,7 @@ sub hear {
         return chosen($t, $params);
     }
     if ($method eq 'turn/start') {
+        $t->{roots} = $params->{runtimeWorkspaceRoots} if $params->{runtimeWorkspaceRoots};
         chosen($t, $params) if $params->{collaborationMode};
         # Its Terminal takes back how it is resumed until the end of a turn that was told what it may do, and for as long
         # as that is everything.

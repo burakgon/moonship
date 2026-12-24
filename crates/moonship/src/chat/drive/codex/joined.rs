@@ -11,6 +11,7 @@
 mod helpers;
 mod opening;
 mod parity;
+mod workspace;
 
 pub use opening::{field_begins, field_typed, unsent};
 
@@ -90,6 +91,8 @@ enum For {
     Helper(helpers::Asked),
     /// A copy that was given up before it was made.
     Unused,
+    /// The conversation gone back to: told if it was not opened.
+    Joined,
 }
 
 /// What another conversation the server has open asks.
@@ -284,6 +287,8 @@ pub struct Joined {
     others: Vec<String>,
     /// The sign-in to one of its servers that a panel began.
     sign_in: parity::SignIn,
+    /// The folders it works in.
+    workspace: workspace::Workspace,
 }
 
 impl Joined {
@@ -399,6 +404,7 @@ impl Joined {
             env: J::Null,
             others: Vec::new(),
             sign_in: parity::SignIn::default(),
+            workspace: workspace::Workspace::default(),
         }
     }
 
@@ -698,7 +704,12 @@ impl Joined {
         if fork.is_none() {
             params.set("experimentalRawEvents", true);
         }
-        let started = match self.exchange_with_env(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
+        let how = if fork.is_some() { "thread/fork" } else { "thread/start" };
+        let started = match self.exchange_with_env(how, self.with_roots(params.clone()), until) {
+            Err(why) if self.refuses_roots(&why) => self.exchange_with_env(how, params, until),
+            answer => answer,
+        };
+        let started = match started {
             Ok(started) => started,
             Err(why) => {
                 if why == GONE {
@@ -1368,6 +1379,7 @@ impl Joined {
 
     /// What Codex works with now, as its server tells it.
     fn chosen(&mut self, settings: &J, effort: Option<&str>) {
+        self.workspace_told(settings);
         self.model = settings.str("model").unwrap_or_default().to_owned();
         self.effort = effort.unwrap_or_default().to_owned();
         // A mode is Codex's where it tells one: a start's answer tells none,
@@ -1502,13 +1514,21 @@ impl Joined {
                 }
             }
             (Some(For::Message(uuid)), None) => {
+                self.answered_roots(id, true);
                 self.events.extend(self.out.taken(&uuid));
                 // A mode that went with it and changed nothing is never told.
                 if self.changing == 0 && self.wanted.as_deref() == Some(self.mode.as_str()) {
                     self.wanted = None;
                 }
             }
-            (Some(For::Message(uuid)), Some(why)) => self.events.extend(self.out.failed(&uuid, &format!("Codex did not take it: {why}"))),
+            (Some(For::Message(uuid)), Some(why)) => {
+                self.answered_roots(id, false);
+                if self.refuses_roots(&why) {
+                    self.out.again(&uuid);
+                    return self.give(Instant::now());
+                }
+                self.events.extend(self.out.failed(&uuid, &format!("Codex did not take it: {why}")));
+            }
             // Taken: once nothing else is on its way and Codex told it, what
             // it tells decides again; a change that changed nothing is
             // never told.
@@ -1530,7 +1550,8 @@ impl Joined {
                 let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
                 self.note(&id, "bad", &format!("Codex did not take it: {why}"));
             }
-            (Some(For::Choice), Some(why)) => {
+            (Some(For::Joined), None) => self.workspace_told(message.get("result").unwrap_or(&J::Null)),
+            (Some(For::Choice | For::Joined), Some(why)) => {
                 self.notes += 1;
                 let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
                 self.note(&id, "bad", &format!("Codex did not take it: {why}"));
@@ -1614,7 +1635,11 @@ impl Joined {
                 // from this turn on.
                 self.chosen_again(&mut params);
             }
-            self.call("turn/start", params, For::Message(going.uuid));
+            let roots = self.give_roots(&mut params);
+            let request = self.call("turn/start", params, For::Message(going.uuid));
+            if let Some(roots) = roots {
+                self.gave_roots(request, roots);
+            }
         }
     }
 
@@ -1909,7 +1934,7 @@ impl Driver for Joined {
         self.fork = crate::chat::drive::back::Fork::of(was.get("fork"));
         // Joined again, so that the server has it loaded.
         if !self.session.is_empty() && self.socket.is_some() {
-            self.call("thread/resume", self.with_env(self.thread().with("excludeTurns", true)), For::Choice);
+            self.call("thread/resume", self.with_env(self.thread().with("excludeTurns", true)), For::Joined);
         }
         self.tell_state();
         Ok(())
@@ -1998,11 +2023,11 @@ impl Driver for Joined {
         }
     }
 
-    /// Before its conversation begins: the server reads the folder then.
+    /// Before a message goes: the server reads the folder as its
+    /// conversation begins, and a repository that joined the project since
+    /// comes with the next turn.
     fn about(&mut self) {
-        if self.session.is_empty()
-            && let Some(own) = self.own_mut()
-        {
+        if let Some(own) = self.own_mut() {
             own.gate.look();
         }
     }
@@ -2131,11 +2156,14 @@ impl Driver for Joined {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         let choice = answer.str("choice").unwrap_or_default();
+        let there = self.socket.is_some();
         if let Some(own) = self.own_mut()
             && let Some(yes) = own.gate.answer(id, choice)
         {
             if yes && own.gate.open() {
-                own.find();
+                if !there {
+                    own.find();
+                }
             } else if yes {
                 self.waiting();
             } else {

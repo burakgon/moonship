@@ -11,6 +11,7 @@ my $json = JSON::PP->new->canonical->utf8;
 sub logged { open my $log, '>>', "$ENV{HOME}/acp.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 logged('pid', $$);
+# With acp-folders in its home it takes folders beside its own.
 # A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
 # home holds, and while `changes` is there a file of its folder changes after it.
 sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
@@ -53,7 +54,7 @@ while (defined(my $in = take())) {
     if ($method eq 'initialize') {
         $names = ref($in->{params}{clientCapabilities}{subagents}) eq 'HASH';
         # Told so in its home, it takes MCP servers at an address, too, or takes up no conversation again.
-        my %can = -e "$ENV{HOME}/begins-anew" ? () : (loadSession => JSON::PP::true, sessionCapabilities => { resume => {} });
+        my %can = -e "$ENV{HOME}/begins-anew" ? () : (loadSession => JSON::PP::true, sessionCapabilities => { resume => {}, -e "$ENV{HOME}/acp-folders" ? (additionalDirectories => {}) : () });
         $can{mcpCapabilities} = { http => JSON::PP::true, sse => JSON::PP::false } if -e "$ENV{HOME}/takes-addresses";
         out({ id => $id, result => { protocolVersion => 1, agentCapabilities => \%can, agentInfo => { name => 'Stand-in ACP' } } });
     } elsif ($method =~ m{^session/(?:new|resume|load)$}) {
@@ -91,6 +92,7 @@ while (defined(my $in = take())) {
                 POSIX::_exit(0);
             }
         }
+        logged('folders', $method, @{ $in->{params}{additionalDirectories} }) if $in->{params}{additionalDirectories};
         out({ id => $id, result => { sessionId => $session, models => { availableModels => [{ modelId => 'neon-low', name => 'Neon (Low)' }], currentModelId => 'neon-low' },
             modes => { currentModeId => 'default', availableModes => [{ id => 'default', name => 'Default' }, { id => 'accept-edits', name => 'Accept edits' }, { id => 'plan', name => 'Plan' }] } } });
         logged('has its servers') if @{ $in->{params}{mcpServers} };

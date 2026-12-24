@@ -165,6 +165,14 @@ impl<T: Clone> Outbox<T> {
         Some(Event::Set(out.item.with("state", "failed").with("why", why)))
     }
 
+    /// The server did not take a message for what went with it alone: it
+    /// goes again.
+    pub fn again(&mut self, uuid: &str) {
+        if let Some(out) = self.0.get_mut(uuid).filter(|out| out.way == Way::Given) {
+            out.way = Way::Waits;
+        }
+    }
+
     /// Nobody knows whether a message arrived: it is found in the
     /// conversation if it did.
     pub fn unsure(&mut self, uuid: &str) -> Option<Event> {

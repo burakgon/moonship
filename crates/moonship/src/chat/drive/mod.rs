@@ -176,19 +176,30 @@ pub struct Gate {
     /// What was found trusted, or said to be here: that holds for this chat,
     /// also where a yes could not be written down.
     trusted: Vec<std::path::PathBuf>,
+    /// The project's repositories, as the last look found them.
+    folders: Folders,
     asked: u32,
 }
 
 impl Gate {
     pub fn new(agent: crate::chat::trust::Agent, name: &'static str, folder: &str, config: Option<std::path::PathBuf>) -> Gate {
-        let mut gate = Gate { agent, name, folder: folder.into(), config, untrusted: Vec::new(), card: None, named: Vec::new(), trusted: Vec::new(), asked: 0 };
+        let mut gate = Gate { agent, name, folder: folder.into(), config, untrusted: Vec::new(), card: None, named: Vec::new(), trusted: Vec::new(), folders: Folders::default(), asked: 0 };
         gate.look();
         gate
     }
 
     /// Asks the records again, about the repositories the project has now.
     pub fn look(&mut self) {
-        self.untrusted = crate::chat::trust::untrusted(self.agent, &self.folder, self.config.as_deref(), &mut self.trusted);
+        let project = crate::chat::several::project(&self.folder);
+        self.folders = project.as_ref().map_or_else(Folders::default, |project| Folders::new(project, &self.folder));
+        let places = project.map_or_else(Vec::new, |project| crate::chat::several::of_project(project, &self.folder));
+        self.untrusted = crate::chat::trust::untrusted(self.agent, &self.folder, &places, self.config.as_deref(), &mut self.trusted);
+    }
+
+    /// The project's repositories that the agent may have: those of the last
+    /// look, but for any that nobody said yes to.
+    pub fn folders(&self) -> Folders {
+        self.folders.clone().only(|folder| !self.untrusted.contains(&crate::chat::trust::shown(folder)))
     }
 
     /// Whether the agent may start.
@@ -280,6 +291,7 @@ fn plan_file(path: &std::path::Path) -> Option<String> {
 
 use super::js::J;
 use super::talk::Back;
+use crate::agents::folders::Folders;
 use std::os::fd::RawFd;
 use std::time::Instant;
 

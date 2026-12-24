@@ -140,6 +140,21 @@ home = ~/.config/moonship/homes/claude-work
 | Have a chat its plan stopped go on once the plan starts anew, or not: Claude Code and Codex | `moonship chat go-on 7`, `… go-on 7 off` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
+### In several repositories
+
+In a [project with several repositories](projects.md#several-repositories-in-one-project) every agent has all of them, in a chat and in a terminal: a new one, one you resume or fork, and one you ask a side question. Moonship tells it once which there are and where, that each has its own branch and commits, and to read a repository’s own instructions before it changes that one. In a project of one repository nothing is told and nothing is added.
+
+A chat asks once for all the folders you have not trusted yet, and names them. One that you add to the project while an agent has its conversation is there for it once its program starts again, for Codex with your next message.
+
+| Agent | In the other repositories |
+|---|---|
+| Claude Code, Codex, Antigravity, Qwen Code | They read and change files there as in the one they start in |
+| Gemini CLI | The same, in five of them at most |
+| Pi, OpenCode | They work in any folder |
+| Auggie, Kimi, Cline, Droid | The same where the agent takes further folders. Where it does not, its chat says so: “Kimi was told where server is. It may ask before it changes files there.” |
+
+Claude Code in a terminal asks for itself whether you trust each of the others, with **No** chosen. A Codex you resume in a terminal keeps the folders its conversation has: one that began before the project had another repository gets it with the next message you send from its chat.
+
 ### Keep them current
 
 The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. That opens a tab named for it, such as “Update Codex”, in front, on the computer that runs the agent. While it runs, the row says **Updating…**, and then the version that is there: the new one, or the one before with **Update** again where it failed. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update 2 Agents** at the top, with as many as are behind, updates on the computer shown every agent Moonship can, each program once, one after another in one tab. The page asks when it opens and keeps the newest of each for an hour; **Check Again** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.

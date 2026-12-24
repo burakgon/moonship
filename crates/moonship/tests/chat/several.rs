@@ -1,14 +1,15 @@
 //! A conversation in a project with several repositories: what its turns
 //! change is kept, shown and taken back in each of them.
 use super::claude::{STAND_IN, log, send};
-use super::copies::goes_on;
+use super::copies::{answered, copy, goes_on};
+use super::folders::trusts;
 use super::*;
 
-/// A chat with the stand-in for Claude Code in `web`, whose project has
-/// `server` beside it, both trusted; and the Terminal it is in.
-fn both() -> (Moonship, [PathBuf; 2], String, Client) {
+/// A Moonship where `program` stands in for `agent`, and a project of `web`
+/// with `server` beside it, both trusted.
+pub(super) fn two(agent: &str, program: &str) -> (Moonship, [PathBuf; 2]) {
     let ms = Moonship::with_agents();
-    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    write_program(&ms.dir.join("bin").join(agent), program.as_bytes());
     let all = ["web", "server"].map(|name| {
         let at = repository(&ms.dir.join("folder").join(name));
         std::fs::write(at.join("notes.txt"), "as committed\n").unwrap();
@@ -17,7 +18,14 @@ fn both() -> (Moonship, [PathBuf; 2], String, Client) {
         at
     });
     project(&ms, &all[0], &[&all[1]]);
-    std::fs::write(ms.dir.join("home/.local/state/moonship/trusted"), format!("{}\n{}\n", all[0].display(), all[1].display())).unwrap();
+    trusts(&ms, &[&all[0], &all[1]]);
+    (ms, all)
+}
+
+/// A chat with the stand-in for Claude Code in `web` of it, and the Terminal
+/// it is in.
+fn both() -> (Moonship, [PathBuf; 2], String, Client) {
+    let (ms, all) = two("claude", STAND_IN);
     let exe = ms.dir.join("moonship");
     let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent claude", all[0].display(), exe.display())]);
     let (client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
@@ -158,7 +166,7 @@ fn an_older_viewers_undo_takes_back_what_it_shows() {
 }
 
 /// The id of the turn that a line tells of.
-fn turn_in(line: &str) -> &str {
+pub(super) fn turn_in(line: &str) -> &str {
     line.split_once(r#"","kind":"turn""#).unwrap().0.rsplit('"').next().unwrap()
 }
 
@@ -190,7 +198,8 @@ fn a_fork_in_a_workspace_of_its_own_has_every_repository_as_the_turn_left_it() {
     project(&ms, &all[0], &[&docs]);
     let (_, hello) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
     let chat = field(&hello[0], "chat").unwrap();
-    let (_copy, told) = goes_on(&ms, "chat:claude", &chat, turn_in(&first), &["--as", "own"]);
+    trusts(&ms, &[&all[0], &all[1], &docs]);
+    let (mut fork, told) = goes_on(&ms, "chat:claude", &chat, turn_in(&first), &["--as", "own"]);
     let own = PathBuf::from(field(&told, "folder").unwrap());
     let forked = ["web", "server"].map(|name| own.with_file_name(name));
     assert_eq!(forked[0], own, "{told}");
@@ -207,4 +216,10 @@ fn a_fork_in_a_workspace_of_its_own_has_every_repository_as_the_turn_left_it() {
     assert!(ms.ok(&["projects", "list"]).contains(&format!(r#""folder":"{}""#, own.display())));
     assert_eq!(files(&all), ["two", "two", "notes.txt one.txt two.txt"]);
     assert_eq!(git_in(&all[1], &["branch", "--show-current"]).trim(), "main");
+    // Its agent works in those, and in none of the others.
+    answered(&mut fork, "hello there");
+    let given = copy(&ms, 0);
+    for (at, was) in [(&forked[1], &all[1]), (&docs_there, &docs)] {
+        assert!(given.contains(&format!(" --add-dir={} ", at.display())) && !given.contains(&format!("--add-dir={} ", was.display())), "{given}");
+    }
 }

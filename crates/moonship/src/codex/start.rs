@@ -170,6 +170,46 @@ pub(crate) fn theirs(words: &[String]) -> &[String] {
     theirs
 }
 
+/// A word that Codex is started with, as its program reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said<'a> {
+    /// An option, with the value it takes.
+    Option(&'a str, Option<&'a str>),
+    /// The first that is none, and no picture: a command, or the message a
+    /// conversation begins with.
+    First(&'a str),
+}
+
+/// Its options that a word of their own follows, but for those of [`VALUED`]:
+/// a Codex started with any of these has a server of its own.
+const ALONE: [&str; 3] = ["-p", "--profile", "--remote"];
+
+/// `words` as Codex's program reads them, up to the end of its options.
+fn said(words: &[String]) -> impl Iterator<Item = Said<'_>> {
+    // Pictures, of which any number follow their option.
+    let (mut first, mut pictures) = (true, false);
+    let mut words = words.iter().map(String::as_str);
+    std::iter::from_fn(move || {
+        loop {
+            let (name, value) = match words.next()? {
+                "--" => return None,
+                long if long.starts_with("--") => long.split_once('=').map_or((long, None), |(name, value)| (name, Some(value))),
+                short if short.starts_with('-') && short.is_char_boundary(2) && short.len() > 1 => (&short[..2], Some(short[2..].trim_start_matches('=')).filter(|value| !value.is_empty())),
+                plain => {
+                    if first && !pictures {
+                        first = false;
+                        return Some(Said::First(plain));
+                    }
+                    continue;
+                }
+            };
+            pictures = matches!(name, "-i" | "--image") && value.is_none();
+            let takes = matches!(name, "-c" | "--config") || VALUED.contains(&name) || ALONE.contains(&name);
+            return Some(Said::Option(name, if takes { value.or_else(|| words.next()) } else { None }));
+        }
+    })
+}
+
 /// Where a Codex started with `words` runs its commands, as its program
 /// reads them; `has` tells whether it has a variable.
 fn runs<'a>(words: &'a [String], has: impl Fn(&str) -> bool) -> Runs<'a> {
@@ -177,28 +217,12 @@ fn runs<'a>(words: &'a [String], has: impl Fn(&str) -> bool) -> Runs<'a> {
         return Runs::Alone;
     }
     let (mut named, mut starts, mut folder) = (true, None, None);
-    // Its first word that is no option, and pictures, of which any number
-    // follow their option.
-    let (mut first, mut pictures) = (true, false);
-    let mut words = words.iter().map(String::as_str);
-    while let Some(word) = words.next() {
+    for word in said(words) {
         let (name, value) = match word {
-            "--" => break,
-            long if long.starts_with("--") => long.split_once('=').map_or((long, None), |(name, value)| (name, Some(value))),
-            short if short.starts_with('-') && short.is_char_boundary(2) && short.len() > 1 => (&short[..2], Some(short[2..].trim_start_matches('=')).filter(|value| !value.is_empty())),
-            plain => {
-                if first && !pictures {
-                    if OTHERS.contains(&plain) {
-                        return Runs::Alone;
-                    }
-                    first = false;
-                }
-                continue;
-            }
+            Said::First(command) if OTHERS.contains(&command) => return Runs::Alone,
+            Said::First(_) => continue,
+            Said::Option(name, value) => (name, value.unwrap_or_default()),
         };
-        pictures = matches!(name, "-i" | "--image") && value.is_none();
-        let takes = matches!(name, "-c" | "--config") || VALUED.contains(&name);
-        let value = if takes { value.or_else(|| words.next()).unwrap_or_default() } else { "" };
         match name {
             "--no-daemon" | "--remote" | "--cloud" | "-p" | "--profile" | "--strict-config" | "--dangerously-bypass-hook-trust" | "-h" | "--help" | "-V" | "--version" => return Runs::Alone,
             "--oss" if has("CODEX_OSS_BASE_URL") || has("CODEX_OSS_PORT") => return Runs::Alone,
@@ -219,6 +243,26 @@ fn runs<'a>(words: &'a [String], has: impl Fn(&str) -> bool) -> Runs<'a> {
         }
     }
     Runs::Shared { named, starts, folder }
+}
+
+/// Whether a Codex started with `words` begins a conversation of its own on
+/// this computer.
+fn begins(words: &[String]) -> bool {
+    said(words).all(|word| match word {
+        Said::First(command) => !OTHERS.contains(&command) && !["resume", "fork", "agents"].contains(&command),
+        Said::Option(name, _) => !["--remote", "--cloud", "-h", "--help", "-V", "--version"].contains(&name),
+    })
+}
+
+/// Gives a conversation that `command`, as [`apart`] left it, begins with
+/// `words` the folders of the project's `other` repositories. One that goes
+/// on has them already, and Codex doesn't start where it is told a folder
+/// then, nor beside the name of a server: there it asks before it writes in
+/// them, until a message of the chat beside it gives them.
+pub(crate) fn folders<'a>(command: &mut Command, words: &[String], other: impl Iterator<Item = &'a str>) {
+    if begins(words) && !command.get_args().any(|word| word == JOINS[0]) {
+        command.args(other.flat_map(|folder| ["--add-dir", folder]));
+    }
 }
 
 /// Whether the person's settings at `home` say that Codex starts the server
@@ -334,6 +378,47 @@ mod tests {
         assert_eq!(read(&["--oss"], &[]), "shared, not by name");
         assert_eq!(read(&["--oss"], &["CODEX_OSS_PORT"]), "alone");
         assert_eq!(read(&[], &["CODEX_EXEC_SERVER_URL"]), "alone");
+    }
+
+    #[test]
+    fn only_a_conversation_that_begins_is_given_folders_and_never_beside_the_name_of_a_server() {
+        let given = |before: &[&str], words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            let mut command = Command::new("codex");
+            folders(command.args(before), &words, ["/dev/server", "/srv/docs"].into_iter());
+            command.get_args().skip(before.len()).map(|arg| arg.to_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let both = ["--add-dir", "/dev/server", "--add-dir", "/srv/docs"];
+        for words in [
+            &[][..],
+            &["--", "Fix it"],
+            &["Fix the socket"],
+            // A word that an option takes, a picture and what comes after
+            // the options are no command.
+            &["-m", "resume", "-c", "model_reasoning_effort=\"high\"", "--", "fork"],
+            &["-p", "resume"],
+            &["--profile", "exec", "--yolo"],
+            &["-i", "resume", "fork"],
+            &["--add-dir", "/dev/mine"],
+        ] {
+            assert_eq!(given(&[], words), both, "{words:?}");
+        }
+        for words in [
+            &["resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"][..],
+            &["resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d", "--no-daemon"],
+            &["-m", "gpt-6", "resume", "--last"],
+            &["-pdeep", "fork", "--last"],
+            &["agents"],
+            &["exec", "Fix it"],
+            &["login"],
+            &["--version"],
+            &["--remote", "ws://127.0.0.1:4500"],
+            &["--cloud", "--env", "x"],
+        ] {
+            assert!(given(&[], words).is_empty(), "{words:?}");
+        }
+        assert_eq!(given(&["--no-daemon"], &[]), both, "it has a server of its own there already");
+        assert!(given(&["--remote", "unix://", "-c", "shell_environment_policy.exclude=[\"API_KEY\"]"], &[]).is_empty());
     }
 
     #[test]

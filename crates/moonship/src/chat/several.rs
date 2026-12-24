@@ -6,6 +6,7 @@
 
 use super::checkpoint::Restored;
 use super::js::J;
+use crate::projects::repositories::Of;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -48,21 +49,33 @@ impl Place {
     }
 }
 
+/// The project `folder` is of, with those of its repositories that are there:
+/// none where the one that folder lies in is all it has.
+#[cfg_attr(test, allow(unreachable_code, unused_variables))]
+pub fn project(folder: &Path) -> Option<Of> {
+    // No unit test reads what this computer has: it says it itself.
+    #[cfg(test)]
+    return tests::TOLD.with(|told| tests::project(&told.lock().unwrap()));
+    let text = folder.to_str().filter(|text| text.starts_with('/'))?;
+    let mut project = crate::projects::repositories::of(text);
+    if !project.several() {
+        return None;
+    }
+    project.repositories.retain(|one| Path::new(&one.folder).is_dir());
+    Some(project)
+}
+
 /// The repositories of the project `folder` is of, as far as they are there:
 /// the one `folder` lies in first, else the first that the project has. None
 /// where the project's one repository is all there is.
-#[cfg_attr(test, allow(unreachable_code))]
 pub fn of(folder: &Path) -> Vec<Place> {
-    // No unit test reads what this computer has: it says it itself.
-    #[cfg(test)]
-    return first(folder, tests::TOLD.with(|told| told.lock().unwrap().clone()));
-    let Some(text) = folder.to_str().filter(|text| text.starts_with('/')) else { return Vec::new() };
-    let project = crate::projects::repositories::of(text);
-    if !project.several() {
-        return Vec::new();
-    }
+    project(folder).map_or_else(Vec::new, |project| of_project(project, folder))
+}
+
+/// Those of `project`, for a conversation in `folder`.
+pub fn of_project(project: Of, folder: &Path) -> Vec<Place> {
     let all = project.repositories.into_iter().map(|one| Place { id: one.id, name: one.name, folder: one.folder.into() });
-    first(folder, all.filter(|place| place.folder.is_dir()).collect())
+    first(folder, all.collect())
 }
 
 /// `all` with the one `folder` lies in before the others.
@@ -83,7 +96,7 @@ pub fn reader(folder: &Path) -> impl Fn() -> Vec<Place> + Send + 'static {
     let told = tests::TOLD.with(std::sync::Arc::clone);
     move || {
         #[cfg(test)]
-        return first(&folder, told.lock().unwrap().clone());
+        return tests::project(&told.lock().unwrap()).map_or_else(Vec::new, |project| of_project(project, &folder));
         #[cfg(not(test))]
         of(&folder)
     }
@@ -198,12 +211,20 @@ impl Backs {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::projects::repositories::Repository;
     use std::sync::Arc;
 
     thread_local! {
         /// The repositories a test says its project has, for what it begins
         /// on its thread: none, as in a project with one, until it does.
         pub(crate) static TOLD: Arc<Mutex<Vec<Place>>> = Arc::default();
+    }
+
+    /// The project that has these, as it is told of one folder of theirs.
+    pub(crate) fn project(all: &[Place]) -> Option<Of> {
+        let one = |place: &Place| Repository { id: place.id.clone(), name: place.name.clone(), at: String::new(), folder: place.folder.display().to_string(), source: place.folder.display().to_string() };
+        let root = all.first()?.folder.display().to_string();
+        Some(Of { start: root.clone(), root, place: String::new(), repositories: all.iter().map(one).collect() })
     }
 
     pub(crate) fn place(id: &str, name: &str, folder: &Path) -> Place {

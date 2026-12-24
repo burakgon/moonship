@@ -96,8 +96,8 @@ impl Own {
 
     /// Codex's own program for the Terminal, in the conversation's folder:
     /// it joins `thread` at the server; before there is one, it begins as
-    /// chosen. What it opens or begins there goes without the `names` of
-    /// another project's variables.
+    /// chosen, with every repository of the project. What it opens or begins
+    /// there goes without the `names` of another project's variables.
     pub fn terminal(&self, folder: &str, thread: &str, names: &[String]) -> Result<Command, String> {
         let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
         let mut command = crate::agents::command(&program);
@@ -110,6 +110,9 @@ impl Own {
             (thread, _) => {
                 command.args(["resume", thread]);
             }
+        }
+        if thread.is_empty() {
+            crate::codex::start::folders(&mut command, &[], self.gate.folders().others());
         }
         crate::codex::start::shared(&mut command, std::path::Path::new(folder));
         // It tells which conversation it holds: the Core keeps that for the

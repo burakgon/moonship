@@ -328,6 +328,23 @@ those the card named. Where the project got another repository meanwhile a card 
 before the next message once a chat has rested and its agent starts again. Of a repository whose folder is gone nothing
 is asked, and it is not given to the agent.
 
+What it is given of them is read from the project each time its program starts, new, resumed, as a fork or a side
+question, and is kept nowhere else. The folders that lie neither where it starts nor below go to it as its own program
+takes them: Claude Code `--add-dir=FOLDER` for each, with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`; Codex
+`runtimeWorkspaceRoots`, the conversation's own folder first, with `thread/start` and `thread/fork`, and with a turn where
+the conversation lacks one, but never with `thread/resume`, as it has them from its record with any that a person gave
+it; an agent over ACP `additionalDirectories` with each session where its `sessionCapabilities` name them; Gemini CLI,
+five at most, and Qwen Code `--include-directories FOLDER`. A Codex that refuses them goes on without, and a plain note
+says "This Codex works in one folder. It may ask before it changes files in server."
+And it is told of them once in a conversation: "This work has several Git repositories: web (here), server (../server).
+Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.md before you change it, and commit inside
+it.", in a piece of work with ports of its own with how those are shared out. Claude Code and Codex hear it from
+Moonship's hook, Pi by `--append-system-prompt`, OpenCode and every agent over ACP behind the person's next message that is no
+command of the agent's (`/init`): the item of the message has the person's words alone, and a plain note
+`repositories-…` before it says "Kimi was told: This work has several …". Of an agent that cannot be given the folders it
+says "Kimi was told where server is. It may ask before it changes files there.", with those words in `more`. The head's
+`repositories` is what was told last. Where the project has one repository nothing of this is there.
+
 A scheduled task's run asks the same before its agent starts, with no card: of the
 record where the agent keeps it as the task's profile starts it (Claude Code's `.claude.json` in the profile's
 `CLAUDE_CONFIG_DIR`, Codex's `config.toml` in its `CODEX_HOME`, Antigravity's settings under its `HOME`, else where

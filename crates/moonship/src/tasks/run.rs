@@ -346,7 +346,8 @@ fn trusted(agent: crate::agents::Agent, folder: &str, variables: &[(String, Stri
     if record.is_none() && asked != trust::Agent::Other {
         return false;
     }
-    trust::untrusted(asked, Path::new(folder), record.as_deref(), &mut Vec::new()).is_empty()
+    let folder = Path::new(folder);
+    trust::untrusted(asked, folder, &crate::chat::several::of(folder), record.as_deref(), &mut Vec::new()).is_empty()
 }
 
 /// What the person has to do before the agent starts in this folder, with

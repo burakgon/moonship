@@ -366,7 +366,7 @@ impl Joined {
     fn copied(&mut self, turn: &str, until: Instant) -> Result<String, Refusal> {
         let failed = || open::not_back("Codex");
         let upto = self.without_others(self.thread().with("lastTurnId", turn).with("excludeTurns", true), until);
-        let copy = match upto.and_then(|upto| self.exchange("thread/fork", upto, until)) {
+        let copy = match upto.and_then(|upto| self.exchange("thread/fork", self.with_roots(upto), until)) {
             Ok(copy) => copy,
             // One that comes after all is nobody's.
             Err(why) => {

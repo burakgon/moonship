@@ -15,6 +15,7 @@ mod copies;
 mod doors;
 mod earlier;
 mod files;
+mod folders;
 mod follow;
 mod forms;
 mod gone_back;
@@ -102,7 +103,7 @@ fn repository(at: &std::path::Path) -> PathBuf {
 /// Makes a project of `root` with `others` beside its own repository, as a
 /// person adds them; told again, those it does not have yet. The lab keeps
 /// its files elsewhere than a person's Moonship does, and tells no Terminal
-/// where: a chat finds them at the usual place.
+/// where: a chat finds them through a link at the usual place.
 fn project(ms: &Moonship, root: &std::path::Path, others: &[&std::path::Path]) {
     let root = root.to_str().unwrap();
     ms.ok(&["projects", "add", root]);
@@ -110,9 +111,9 @@ fn project(ms: &Moonship, root: &std::path::Path, others: &[&std::path::Path]) {
         ms.ok(&["projects", "repositories", root, "add", other.to_str().unwrap()]);
     }
     let usual = ms.dir.join("home/.local/state/moonship");
-    std::fs::create_dir_all(&usual).unwrap();
-    for name in ["restore.projects", "restore.projects.repositories"] {
-        std::fs::copy(ms.dir.join("state").join(name), usual.join(name)).unwrap();
+    if !usual.is_symlink() {
+        std::fs::create_dir_all(usual.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(ms.dir.join("state"), usual).unwrap();
     }
 }
 

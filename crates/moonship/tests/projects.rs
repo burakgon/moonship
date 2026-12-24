@@ -545,6 +545,9 @@ mod workspaces;
 #[path = "agents/environment.rs"]
 mod environment;
 
+#[path = "agents/several.rs"]
+mod several;
+
 #[path = "projects/start.rs"]
 mod start;
 

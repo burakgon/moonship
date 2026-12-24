@@ -28,7 +28,7 @@ pub mod js;
 pub mod pictures;
 mod play;
 pub(crate) mod ran;
-mod several;
+pub(crate) mod several;
 mod show;
 /// Why a message was not sent, as it is shown (0.29).
 pub use show::refusal;
@@ -584,6 +584,7 @@ fn program(start: Start) -> Result<(), String> {
                     let mut acp = drive::acp::Acp::new(agent, &talk.chat, &place, &session, chosen("model"), mode);
                     acp.effort(chosen("effort"));
                     acp.replays(talk.len() == 0);
+                    acp.knows(chosen("repositories"));
                     Box::new(acp)
                 }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),

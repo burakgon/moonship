@@ -9,11 +9,13 @@
 use crate::claude::mods;
 use crate::projects::ports::Here;
 use crate::{claude, hooks};
+use folders::Folders;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub mod acp;
 pub(crate) mod environment;
+pub(crate) mod folders;
 mod paths;
 pub use environment::{command, resolve};
 pub(crate) use environment::{github_program, publishing_env};
@@ -775,7 +777,9 @@ pub fn tell_context(agent: Agent) {
     let there = if borrows { crate::cli::owner() } else { terminal.parse().ok() };
     // An agent whose environment is its Terminal's has the ports of its
     // workspace there. The commands of the others are told by these words.
-    let ports = match borrows.then(|| crate::projects::ports::here(there)).flatten() {
+    let ours = borrows.then(|| crate::projects::ports::here(there)).flatten();
+    let first = if let Some(Here::First(first)) = &ours { Some(*first) } else { None };
+    let ports = match ours {
         Some(Here::First(first)) => format!(
             "
 This workspace has ten ports of its own, {first} to {last}, so that its servers
@@ -797,6 +801,10 @@ start a server without it, as `env -u PORT npm run dev`.
         .to_owned(),
         None => String::new(),
     };
+    // Where the project has several repositories, the words say which.
+    let here = std::env::current_dir().map_or_else(|_| Folders::default(), |here| Folders::of(&here));
+    let here = if borrows { here.at(first) } else { here };
+    let repositories = here.words().map_or_else(String::new, |words| format!("\n{words}\n"));
     let place = match there {
         Some(id) if terminal.parse() == Ok(id) => format!(
             "You're running in a Moonship Terminal, number {id}.
@@ -828,7 +836,7 @@ Keep tracking open work. Report questions only the user can answer.
 Agents you did not start may work in other projects. `moonship agents --json`
 tells each one's. Leave them alone unless the user names one.
 Use `moonship open -- <command>...` for a separate interactive program.
-{ports}
+{ports}{repositories}
 For web links and local web apps, use `moonship browser open <url>`
 to open Chromium inside Moonship. All agents can use all tabs. To work
 on an existing page, use `moonship browser list` and its numeric page id.

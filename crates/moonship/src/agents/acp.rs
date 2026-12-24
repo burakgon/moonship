@@ -26,6 +26,9 @@ pub struct Spoken {
     /// The options by which it is told which conversation to go on with:
     /// Moonship gives these itself, and a profile leaves them out.
     pub picks: &'static [&'static str],
+    /// The option that gives its own program another folder to work in,
+    /// where it has one that Moonship knows, and how many it takes.
+    pub folders: Option<(&'static str, usize)>,
     /// The packages it is published as on npm, where it is: its newest
     /// version is asked there, and an install by npm is updated by npm.
     pub npm: &'static [&'static str],
@@ -37,17 +40,18 @@ pub struct Spoken {
 /// Copilot wants a model written before it is asked, a permission selector
 /// of its own and forms; Cursor asks and plans by requests of its own.
 pub const SPOKEN: [Spoken; 6] = [
-    Spoken { program: "gemini", title: "Gemini CLI", args: &["--acp"], env: &[("NO_BROWSER", "true")], picks: &["--resume", "-r"], npm: &["@google/gemini-cli"] },
-    Spoken { program: "qwen", title: "Qwen Code", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "-c"], npm: &["@qwen-code/qwen-code"] },
-    Spoken { program: "auggie", title: "Auggie", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "-c", "--session"], npm: &["@augmentcode/auggie"] },
-    Spoken { program: "kimi", title: "Kimi", args: &["acp"], env: &[("KIMI_CODE_NO_AUTO_UPDATE", "1")], picks: &["--resume", "-r", "--continue", "-c", "--session", "-S"], npm: &[] },
-    Spoken { program: "cline", title: "Cline", args: &["--acp"], env: &[("CLINE_SESSION_BACKEND_MODE", "local")], picks: &["--id"], npm: &["cline"] },
+    Spoken { program: "gemini", title: "Gemini CLI", args: &["--acp"], env: &[("NO_BROWSER", "true")], picks: &["--resume", "-r"], folders: Some(("--include-directories", 5)), npm: &["@google/gemini-cli"] },
+    Spoken { program: "qwen", title: "Qwen Code", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "-c"], folders: Some(("--include-directories", usize::MAX)), npm: &["@qwen-code/qwen-code"] },
+    Spoken { program: "auggie", title: "Auggie", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "-c", "--session"], folders: None, npm: &["@augmentcode/auggie"] },
+    Spoken { program: "kimi", title: "Kimi", args: &["acp"], env: &[("KIMI_CODE_NO_AUTO_UPDATE", "1")], picks: &["--resume", "-r", "--continue", "-c", "--session", "-S"], folders: None, npm: &[] },
+    Spoken { program: "cline", title: "Cline", args: &["--acp"], env: &[("CLINE_SESSION_BACKEND_MODE", "local")], picks: &["--id"], folders: None, npm: &["cline"] },
     Spoken {
         program: "droid",
         title: "Droid",
         args: &["exec", "--output-format", "acp"],
         env: &[("DROID_DISABLE_AUTO_UPDATE", "true"), ("FACTORY_DROID_AUTO_UPDATE_ENABLED", "false")],
         picks: &["--resume", "-r", "--last"],
+        folders: None,
         npm: &[],
     },
 ];

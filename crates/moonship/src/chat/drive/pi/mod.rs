@@ -28,10 +28,11 @@ use super::back::Fork;
 use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::agents::Agent;
+use crate::agents::folders::Folders;
 use crate::chat::js::J;
 use crate::chat::talk::Back;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long Pi may take to answer its first question.
@@ -326,8 +327,9 @@ impl Pi {
         self.servers.none_yet();
         let servers = if self.servers_changed() { self.servers.give().clone() } else { J::Null };
         // What the profile adds comes first.
+        command.args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words));
+        Folders::of(Path::new(&self.folder)).give(Agent::Pi, &mut command);
         command
-            .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
             .args(servers.as_arr().iter().filter_map(J::as_str))
             .envs(servers.as_arr().last().and_then(J::as_str).map(|file| (crate::mcp_list::given::PIS_FILE, file)))
             .args(["--mode", "rpc"])
@@ -348,7 +350,7 @@ impl Pi {
     /// Whether the list gives it other MCP servers than it has. It loads them
     /// as it begins: a server that is slow or silent holds nothing up there.
     fn servers_changed(&mut self) -> bool {
-        let folder = std::path::Path::new(&self.folder);
+        let folder = Path::new(&self.folder);
         self.servers.changed(|| crate::mcp_list::given::to_pis_chat(folder))
     }
 
@@ -1159,10 +1161,10 @@ impl Driver for Pi {
         let mut command = crate::agents::command(&path);
         let words = crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words);
         // The person's MCP servers.
-        let given = crate::mcp_list::given::to_a_terminal(&mut command, Agent::Pi, std::path::Path::new(&self.folder), &words, None).unwrap_or_default();
+        let given = crate::mcp_list::given::to_a_terminal(&mut command, Agent::Pi, Path::new(&self.folder), &words, None).unwrap_or_default();
+        command.args(given).args(words);
+        Folders::of(Path::new(&self.folder)).give(Agent::Pi, &mut command);
         command
-            .args(given)
-            .args(words)
             .args(["--session-id", &self.session])
             .current_dir(&self.folder)
             .env("PWD", &self.folder)
