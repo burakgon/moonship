@@ -30,10 +30,16 @@ fn chat(ms: &Moonship, agent: &str) -> (Client, String) {
     (client, field(&first.join("\n"), "chat").unwrap())
 }
 
-/// Sends `words`: the record of their turn, once it is told. An agent whose
-/// records do not say that the folder is trusted asks for that first.
+/// Sends `words`: the record of their turn, once it is told.
 fn record(client: &mut Client, words: &str) -> String {
-    let mut lines = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#)).join("\n");
+    let lines = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#));
+    recorded(client, lines, words)
+}
+
+/// The record of the turn of `words`, once it is told after `lines`. An agent
+/// whose records do not say that the folder is trusted asks for that first.
+fn recorded(client: &mut Client, lines: Vec<String>, words: &str) -> String {
+    let mut lines = lines.join("\n");
     if let Some((_, ask)) = lines.split_once(r#""asks":["trust-"#) {
         let ask = format!("trust-{}", ask.split('"').next().unwrap());
         lines += &client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#)).join("\n");
@@ -128,6 +134,16 @@ fn what_ran_in_a_turn_in_a_terminal_is_told_with_its_files() {
         let id = turn_id(&lines, "checks 0 cargo test --lib").unwrap().to_owned();
         let records: Vec<&str> = lines.lines().filter(|line| line.contains(r#""ran":"#) && item(line, &id).is_some()).collect();
         assert_eq!(records.len(), 1, "{agent}: {records:#?}");
+        // Gone on with in a chat it says so there too, by what is kept of
+        // its files.
+        if agent != "agy" {
+            let files = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats/files")).unwrap().flatten();
+            let session = files.into_iter().find_map(|file| Some(file.file_name().to_str()?.strip_prefix(&format!("{agent}-"))?.strip_suffix(".json")?.to_owned())).unwrap();
+            let chat = ms.open(&[ms.dir.join("moonship").to_str().unwrap(), "chat", "--agent", agent, "--resume", &session]);
+            let (mut client, first) = Client::hello(&ms, &chat, r#"{"hello":1,"app":"test","last":40}"#);
+            let record = recorded(&mut client, first, "checks 0 cargo test --lib");
+            assert!(record.starts_with(r#"{"line":"stale","about":"tests","was":"passed","runs":["#), "{agent}: {record}");
+        }
     }
 }
 
