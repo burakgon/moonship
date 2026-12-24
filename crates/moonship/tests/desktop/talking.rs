@@ -14,6 +14,11 @@ pub(super) const DONE: &str = r#"{"agent":"claude","name":"Claude Code"}
 pub(super) fn play(host: &Client, script: &str) -> String {
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
+    play_in(host, &folder, script)
+}
+
+/// A conversation played from `script` in a chat of `folder`.
+pub(super) fn play_in(host: &Client, folder: &std::path::Path, script: &str) -> String {
     let path = host.0.join("chat.jsonl");
     std::fs::write(&path, script).unwrap();
     let out = host

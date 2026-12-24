@@ -47,7 +47,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Choose model, effort or mode | Under the field |
 | See all it did in a finished turn | Press **Worked for…**. What you said meanwhile and its answer to that stay in sight without it |
 | See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it |
-| See whether the tests ran, and how they ended | The button beside the changed files under an answer: “42 tests passed”, “Tests passed before the last change”. A press opens **What Ran**: each run of tests, build and check, the other commands, pictures and recordings, and what you allowed. Press a run for what it printed |
+| See whether the tests ran, and how they ended | The button beside the changed files under an answer: “42 tests passed”, “Tests passed before the last change”. A press opens **What Ran**: each run of tests, build and check, as “cargo test in web” where the project has several repositories, the other commands, pictures and recordings, and what you allowed. Press a run for what it printed |
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
 | Go back to before something you said | Point at it and press **Edit from Here**: its words return to the field. **Undo**, in the line that says so, brings everything back until you send something |

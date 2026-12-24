@@ -8,7 +8,7 @@
 
 use super::feed::{self, Act, Body, Chip, Picture, took};
 use super::text::{self, Ink};
-use crate::app::{card::{Paint, tint}, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
+use crate::app::{card::{Paint, tint}, glyphs::Style, icons::Icon, renderer::Align, shipping::short, sidebar::Rect, text_field::visible, theme::Theme};
 use crate::chat::js::J;
 use crate::chat::ran::{self, count, many};
 
@@ -193,6 +193,14 @@ fn nth(n: u64) -> String {
     format!("{n}{end}")
 }
 
+/// The repository a run was in, where its project has several: its name, and
+/// the command without the `cd` that leads there.
+fn place(run: &J) -> Option<(String, &str)> {
+    let at = run.get("at")?;
+    let name = at.str("name").filter(|name| !name.is_empty())?;
+    Some((short(&visible(name)), at.str("what").filter(|what| !what.is_empty())?))
+}
+
 /// How a run ended: its sign and its words.
 fn ended(run: &J) -> (Sign, String) {
     let late = run.flag("stale") || run.str("then").is_some();
@@ -268,7 +276,9 @@ impl Lines {
         let room = self.room();
         let wide = across(&words);
         let beside = room - text::wide(Style::Figure, &ended) - BETWEEN;
-        let below = !ended.is_empty() && wide > beside && beside < LEAST;
+        // The first of them may lose its end, what follows it does not.
+        let after = wide - words.first().map_or(0., |(first, style, _)| text::wide(*style, first));
+        let below = !ended.is_empty() && wide > beside && beside - after < LEAST;
         let under = if more.is_empty() { Vec::new() } else { text::wrap_words(more, Style::Message, room) };
         let quiet = under.len() + usize::from(below);
         let height = HIGH + if quiet > 0 { 2. + QUIET * quiet as f64 } else { 0. };
@@ -305,8 +315,19 @@ pub fn lines(ran: &J, of: &Of<'_>, width: f64, now: f64) -> (Vec<Line>, f64) {
         if let Some(ms) = run.num("ms").filter(|ms| *ms >= 1000. && matches!(run.str("how"), Some("passed" | "failed" | "none"))) {
             words = format!("{words} · {}", took(ms));
         }
-        let command = text::as_is(run.str("what").unwrap_or_default()).replace('\n', " ");
-        out.put(Some(sign), vec![(command, Style::Mono, Ink::Label)], words, &more_of(run), into(run.str("step"))).since = since;
+        let place = place(run);
+        let what = place.as_ref().map_or_else(|| run.str("what").unwrap_or_default(), |(_, what)| what);
+        let mut said = vec![(text::as_is(what).replace('\n', " "), Style::Mono, Ink::Label)];
+        let mut more = more_of(run);
+        if let Some((name, _)) = place {
+            said.push((format!("in {name}"), Style::Message, Ink::Secondary));
+            // A column too narrow for the command beside it has it below.
+            if across(&said) > out.room() && across(&said[1..]) + APART + LEAST > out.room() {
+                said.pop();
+                more = format!("In {name}. {more}").trim_end().to_owned();
+            }
+        }
+        out.put(Some(sign), said, words, &more, into(run.str("step"))).since = since;
     }
     // Those that found no room here are in the turn, from the first of them.
     let left = runs.len().saturating_sub(RUNS) as u64 + count(ran, "more").unwrap_or_default();
@@ -617,6 +638,50 @@ mod tests {
         assert_eq!(opened(r#"{"line":"commands","n":1,"others":1}"#, None, true, 700., 0.), ["1 command"]);
         assert_eq!(opened(r#"{"line":"untested","others":1}"#, None, true, 700., 0.), ["[unfinished] No tests ran.", "1 command"]);
         assert_eq!(opened(r#"{"line":"sorted"}"#, None, true, 700., 0.), Vec::<String>::new());
+    }
+
+    /// Where a project has several repositories each run says which it was in,
+    /// without the `cd` that leads there. One in none of them is as it ran.
+    #[test]
+    fn a_run_in_one_of_several_repositories_says_which() {
+        let of = told(include_str!("../../../tests/chat/several.json")).get("ran").unwrap().text();
+        assert_eq!(said(&told(&of)).unwrap().1, "59 tests passed");
+        assert_eq!(opened(&of, None, true, 700., 0.), ["[passed] cargo test in web 42 passed", "[passed] cargo test in server 17 passed", "[passed] cd /home/dev && npm run build passed"]);
+        let run = |at: &str| opened(&format!(r#"{{"line":"passed","about":"lint","runs":[{{"step":"s","kind":"lint","what":"cd ../x && npm run lint","how":"passed","ms":9000,"stale":true{at}}}]}}"#), None, true, 700., 0.).concat();
+        // A long name loses its middle, as wherever a row or a button has it.
+        assert_eq!(run(r#","at":{"id":"","name":"documentation-and-handbook","what":"npm run lint"}"#), "[before] npm run lint in documenta…handbook passed · 9 s Files changed after this.");
+        for less in ["", r#","at":{"id":"3"}"#, r#","at":{"id":"3","name":"","what":"npm run lint"}"#, r#","at":{"id":"3","name":"docs"}"#] {
+            assert_eq!(run(less), "[before] cd ../x && npm run lint passed · 9 s Files changed after this.", "{less}");
+        }
+    }
+
+    /// It is the command that is cut where a line is narrow, not the name
+    /// after it; and where too little of the command were left, the name goes
+    /// under it.
+    #[test]
+    fn a_narrow_column_keeps_the_name_of_the_repository_whole() {
+        let answer = |_: &J| unreachable!();
+        for name in ["web", "server", "documentation-and-handbook"] {
+            let ran = told(&format!(r#"{{"line":"passed","about":"tests","runs":[{{"step":"s","kind":"tests","what":"cargo test --workspace","how":"passed","passed":418,"stale":true,"at":{{"id":"1","name":"{name}","what":"cargo test --workspace"}}}}]}}"#));
+            for room in (180..900).step_by(7).map(f64::from) {
+                let (lines, _) = lines(&ran, &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer }, room, 0.);
+                let line = &lines[0];
+                let left = room - FROM - END - if line.below { 0. } else { text::wide(Style::Figure, &line.ended) + BETWEEN };
+                let under = line.under.join(" ");
+                match &line.words[..] {
+                    [_, (place, ..)] => {
+                        assert_eq!((place.clone(), under.as_str()), (format!("in {}", short(name)), "Files changed after this."));
+                        assert!(left >= LEAST.min(text::wide(Style::Mono, "cargo test --workspace")) + APART + text::wide(Style::Message, place), "{name} {room}: {line:?}");
+                    }
+                    [_] => {
+                        // A name that is wider than the column goes on below.
+                        assert_eq!(under.replace(' ', ""), format!("In{}.Fileschangedafterthis.", short(name)));
+                        assert!(room - FROM - END < LEAST + APART + text::wide(Style::Message, &format!("in {}", short(name))), "{name} {room}: {line:?}");
+                    }
+                    _ => panic!("{line:?}"),
+                }
+            }
+        }
     }
 
     #[test]

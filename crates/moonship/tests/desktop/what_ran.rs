@@ -2,7 +2,8 @@
 //! the files the turn changed, and what that opens in place. The
 //! conversation is played from a script; what ran in its turns its program
 //! makes of their steps, as it does with an agent's.
-use super::talking::{composer, encoded, play, png};
+use super::shipping::repository;
+use super::talking::{composer, encoded, play, play_in, png};
 use super::*;
 
 const PASSED: &str = "running 42 tests\ntest result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s\n";
@@ -116,6 +117,40 @@ fn what_ran_in_a_turn_opens_under_it_and_leads_to_its_steps() {
     app.click("talk-ran-open t1");
     until(|| !app.scene().contains("\ntalk-what-ran "));
     assert_eq!(composer(&mut app), "");
+}
+
+/// In a project with several repositories each run says which of them it was
+/// in, without the `cd` that leads there. One in none of them is as it ran.
+#[test]
+fn a_run_says_which_of_the_repositories_of_its_project_it_was_in() {
+    let host = Client::new();
+    let [web, server] = ["web", "server"].map(|name| repository(&host, name));
+    host.ok(&["projects", "add", web.to_str().unwrap()]);
+    host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", server.to_str().unwrap()]);
+    // Where the chat's program looks for the projects.
+    std::fs::create_dir_all(host.0.join(".local/state")).unwrap();
+    std::os::unix::fs::symlink(host.0.join("state"), host.0.join(".local/state/moonship")).unwrap();
+    std::fs::create_dir(host.0.join("tools")).unwrap();
+    let did = [
+        ran("s1", "cargo test", 0, 12_000, PASSED),
+        ran("s2", &format!("cd {} && cargo test", server.display()), 0, 9_000, &PASSED.replace("42", "17")),
+        ran("s3", "cd ../tools && npm run lint", 0, 3_000, ""),
+    ];
+    play_in(&host, &web, &script(&[turn(1, "Keep people signed in for thirty days", r#","files":3,"add":7,"del":0"#, &did, "People stay signed in for thirty days. All tests pass.")]));
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntalk-ran t1 ");
+    assert_eq!(told(&app.scene(), "talk-ran t1 "), ["59 tests passed"]);
+    app.click("talk-ran t1");
+    see(&mut app, "\ntalk-what-ran t1 ");
+    let beside = format!("[passed] cd {} && npm run lint passed · 3 s", host.0.join("tools").display());
+    let says = ["[passed] cargo test in web 42 passed · 12 s", "[passed] cargo test in server 17 passed · 9 s", beside.as_str()];
+    assert_eq!(told(&app.scene(), "talk-ran-line t1/"), says, "{}", app.scene());
+    pictures(&mut app, "several");
+    app.ask("resize 640 800");
+    app.still();
+    assert_eq!(told(&app.scene(), "talk-ran-line t1/"), says, "{}", app.scene());
+    pictures(&mut app, "several-narrow");
 }
 
 /// A finished turn, the words on its button, and what that opens.
