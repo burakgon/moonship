@@ -184,7 +184,7 @@ sub note {
     my ($t, $method, %params) = @_;
     give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t, $method) } @clients;
 }
-sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id, $more{cwd}); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', $draws ? (approval => 'on-request', reviewer => 'user', sandbox => { type => 'workspaceWrite' }) : (), %more } }
+sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id, $more{cwd}) unless $more{unsaid}; $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', $draws ? (approval => 'on-request', reviewer => 'user', sandbox => { type => 'workspaceWrite' }) : (), %more } }
 # Told all who are on a conversation as anyone takes it up.
 sub goal { my ($t) = @_; note($t, 'thread/goal/cleared') if $draws && !-e "$ENV{HOME}/codex-no-goals" }
 sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs rootTurnId) } }
@@ -218,6 +218,8 @@ sub ended {
 sub begins {
     my ($t, $content, $uuid) = @_;
     my $first = !@{ $t->{turns} };
+    # Codex keeps a record of a conversation once something was said there.
+    recorded($t->{id}, $t->{cwd}) if delete $t->{unsaid};
     if ($t->{turn}) {
         # Read in the turn that runs: what it was saying is left.
         delete $t->{open}{$_} for grep { $t->{open}{$_}{item}{type} ne 'commandExecution' } keys %{ $t->{open} };
@@ -852,9 +854,10 @@ while (1) {
         chomp(my ($cwd, $id, $said) = <$file>);
         close $file;
         $next = $id || uuid();
-        $there = begun(undef, cwd => $cwd // '');
+        my $says = defined $said && $said ne '';
+        $there = begun(undef, cwd => $cwd // '', unsaid => !$says);
         note($there, 'thread/started', thread => thread_of($there));
-        begins($there, [{ type => 'text', text => $said }], undef) if defined $said && $said ne '';
+        begins($there, [{ type => 'text', text => $said }], undef) if $says;
     }
     if ($daemon && open my $file, '<', "$home/stand-in-say") {
         chomp(my ($id, $line) = <$file>);
