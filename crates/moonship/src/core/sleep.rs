@@ -966,6 +966,15 @@ impl Sleeper {
         }
     }
 
+    /// What a command is told of it: what it said last, or why it did not
+    /// wake.
+    pub(super) fn says(&self) -> String {
+        match &self.state {
+            State::NotWoken(why) => asleep::not_woken(why),
+            _ => self.said.clone(),
+        }
+    }
+
     /// Says in `facts` how it stands. A window or a phone of before shows it
     /// as one that rests, with how to wake it.
     pub(super) fn tell(&self, facts: &mut wire::Facts, unseen: bool) {

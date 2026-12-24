@@ -1728,7 +1728,7 @@ impl Core {
                     .filter_map(|id| {
                         let t = &self.terminals[&id];
                         if let Some(sleeper) = t.asleep() {
-                            return Some(wire::Agent { id, status: "asleep".into(), kind: String::new(), app: sleeper.agent.word().into(), message: sleeper.said.clone(), inferred: false });
+                            return Some(wire::Agent { id, status: "asleep".into(), kind: String::new(), app: sleeper.agent.word().into(), message: sleeper.says(), inferred: false });
                         }
                         let told = agent(id, t, &self.layout);
                         // Ctrl-Z stopped it: told as its row tells it (0.30).
