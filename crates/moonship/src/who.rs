@@ -326,6 +326,10 @@ pub const TABLE: &[Line] = &[
     line(Request::PROFILES_TAG, &["values"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["value"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["always"], 3, Need::Person("change what a project starts with")),
+    // MCP servers. What every agent of the person is given, with keys in it:
+    // each word but `list`, which tells no value, is a person's.
+    line(Request::PROFILES_TAG, &["mcp-access"], 1, Need::Person(crate::mcp_list::asked::CANNOT)),
+    Line { tag: Request::PROFILES_TAG, words: &["mcp"], least: 1, only: Some(crate::mcp_list::asked::needs_person), need: Need::Person(crate::mcp_list::asked::CANNOT) },
     // tasks. Only a person takes a run's turn: the clock's own run, which it
     // starts outside every Terminal, is one. A program's change of a task is
     // marked as a program's wherever it goes; the computer the tasks are on

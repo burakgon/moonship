@@ -749,7 +749,7 @@ pub(crate) struct Catalog {
     unpublished: bool,
 }
 
-pub(super) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
     use std::fs::File;
     let invalid = || io::Error::other("invalid projects file");
     let open = || {

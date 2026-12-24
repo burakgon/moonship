@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "agents": [
+    {
+      "id": "claude",
+      "title": "Claude Code",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "claude",
+          "name": "Personal"
+        },
+        {
+          "id": "claude@work",
+          "name": "Work"
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "codex",
+      "title": "Codex",
+      "how": "own",
+      "own": "",
+      "files": [
+        "~/.codex/config.toml"
+      ],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "codex",
+          "name": ""
+        }
+      ],
+      "why": ""
+    }
+  ],
+  "servers": [],
+  "found": [],
+  "file": "~/.config/moonship/mcp-servers",
+  "problem": "",
+  "added": []
+}

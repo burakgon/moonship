@@ -1194,6 +1194,29 @@ impl Link<'_> {
                                 // What a plan has left is asked of the agent's own
                                 // program, for seconds: the same way; and its
                                 // version, of its program and the network.
+                                // The list of MCP servers: agents' own lists are read for
+                                // it, and a server is tried; the same way.
+                                if frame.first() == Some(&Request::PROFILES_TAG)
+                                    && let Some(Request::Profiles { words }) = Request::decode(&frame)
+                                    && words.first().is_some_and(|word| word == "mcp")
+                                {
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    let Ok((read, mut write)) = UnixStream::pair() else {
+                                        self.packet(CLOSE, id, &[]);
+                                        return Ok(());
+                                    };
+                                    self.add(id, read)?;
+                                    std::thread::spawn(move || {
+                                        use crate::{mcp_list::asked, wire::Reply};
+                                        const OLDER: &str = "The computer you connect from has an older Moonship: update it there to set up MCP servers here.";
+                                        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                                        let may = if asked::needs_person(&words) { super::judged(super::GATE_MCP, asked::CANNOT, OLDER, told_gates(), started_by()) } else { Ok(()) };
+                                        let reply = may.and_then(|()| asked::asked(&words[1..])).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text });
+                                        let _ = write.write_all(&reply.encode());
+                                    });
+                                    return Ok(());
+                                }
                                 // Talking heard here for the window there (0.30): a
                                 // recording and a service, for seconds; the same way.
                                 if frame.first() == Some(&Request::VOICE_TAG)

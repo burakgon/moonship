@@ -1,0 +1,375 @@
+{
+  "mcp": 1,
+  "servers": [
+    {
+      "name": "github",
+      "command": [
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-github"
+      ],
+      "variables": {
+        "GITHUB_TOKEN": "$GITHUB_TOKEN"
+      },
+      "hidden": [],
+      "off": [],
+      "revision": 3,
+      "tried": {
+        "at": 1766560000,
+        "state": "works",
+        "why": "",
+        "said": "",
+        "version": "0.6.2",
+        "tools": [
+          {
+            "name": "create_issue",
+            "about": "Create a new issue in a repository"
+          },
+          {
+            "name": "create_pull_request",
+            "about": "Open a new pull request"
+          },
+          {
+            "name": "get_file_contents",
+            "about": "Read a file or a folder of a repository"
+          },
+          {
+            "name": "get_issue",
+            "about": "Read an issue with its comments"
+          },
+          {
+            "name": "get_pull_request",
+            "about": "Read a pull request"
+          },
+          {
+            "name": "get_pull_request_diff",
+            "about": "Read what a pull request changes"
+          },
+          {
+            "name": "list_commits",
+            "about": "List the commits of a branch"
+          },
+          {
+            "name": "list_issues",
+            "about": "List and filter the issues of a repository"
+          },
+          {
+            "name": "list_pull_requests",
+            "about": "List and filter pull requests"
+          },
+          {
+            "name": "merge_pull_request",
+            "about": "Merge a pull request"
+          },
+          {
+            "name": "search_code",
+            "about": "Search for code across all repositories"
+          },
+          {
+            "name": "search_repositories",
+            "about": "Search for repositories"
+          }
+        ]
+      }
+    },
+    {
+      "name": "postgres",
+      "command": [
+        "npx",
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://localhost/orbit"
+      ],
+      "variables": {},
+      "hidden": [],
+      "off": [
+        "opencode",
+        "pi",
+        "agy",
+        "gemini",
+        "qwen"
+      ],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "works",
+        "why": "",
+        "said": "",
+        "version": "0.1.0",
+        "tools": [
+          {
+            "name": "query",
+            "about": "Run a read-only SQL query"
+          }
+        ]
+      }
+    },
+    {
+      "name": "memory",
+      "command": [
+        "/opt/tools/memory-server"
+      ],
+      "variables": {},
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "works",
+        "why": "",
+        "said": "",
+        "version": "1.0.0",
+        "tools": []
+      }
+    },
+    {
+      "name": "linear",
+      "url": "https://mcp.linear.app/mcp",
+      "headers": {},
+      "hidden": [],
+      "off": [
+        "pi"
+      ],
+      "revision": 2,
+      "tried": {
+        "at": 1766560000,
+        "state": "signin",
+        "why": "",
+        "said": "",
+        "version": "",
+        "tools": [
+          {
+            "name": "create_issue",
+            "about": "Create an issue"
+          },
+          {
+            "name": "get_issue",
+            "about": "Read an issue"
+          },
+          {
+            "name": "list_issues",
+            "about": "List issues by filters"
+          },
+          {
+            "name": "update_issue",
+            "about": "Change an issue"
+          }
+        ]
+      },
+      "signed": {
+        "claude": false,
+        "claude@work": false,
+        "codex": true
+      }
+    },
+    {
+      "name": "sentry",
+      "url": "https://mcp.sentry.dev/mcp",
+      "headers": {},
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "signin",
+        "why": "",
+        "said": "",
+        "version": "",
+        "tools": [
+          {
+            "name": "find_issues",
+            "about": "Find issues by a query"
+          },
+          {
+            "name": "get_issue_details",
+            "about": "Read an issue with its latest event"
+          },
+          {
+            "name": "find_releases",
+            "about": "List the releases of a project"
+          }
+        ]
+      },
+      "signed": {
+        "claude": true,
+        "claude@work": false,
+        "codex": true
+      }
+    },
+    {
+      "name": "notion",
+      "url": "https://mcp.notion.com/mcp",
+      "headers": {},
+      "hidden": [],
+      "off": [
+        "claude",
+        "codex",
+        "agy",
+        "gemini",
+        "qwen"
+      ],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "signin",
+        "why": "",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "new",
+      "command": [
+        "uvx",
+        "mcp-server-time"
+      ],
+      "variables": {},
+      "hidden": [],
+      "off": [
+        "claude",
+        "codex",
+        "opencode",
+        "pi",
+        "agy",
+        "gemini",
+        "qwen"
+      ],
+      "revision": 1
+    },
+    {
+      "name": "figma",
+      "url": "https://mcp.figma.com/mcp",
+      "headers": {
+        "X-Figma-Token": "$FIGMA_TOKEN"
+      },
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "The variable FIGMA_TOKEN is not set.",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "playwright",
+      "command": [
+        "npx",
+        "@playwright/mcp@latest"
+      ],
+      "variables": {},
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "npx is not on this Mac.",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "search",
+      "command": [
+        "node",
+        "/opt/search/search.mjs"
+      ],
+      "variables": {
+        "SEARCH_API_KEY": "sk-made-up-0001"
+      },
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "It ended at once.",
+        "said": "node:internal/modules/cjs/loader:1228\n  throw err;\nError: Cannot find module '/opt/search/search.mjs'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "slow",
+      "command": [
+        "docker",
+        "run",
+        "-i",
+        "--rm",
+        "mcp/slow"
+      ],
+      "variables": {},
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "No answer within a minute.",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "moved",
+      "url": "https://tools.example.com/mcp",
+      "headers": {},
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "The address answers 404.",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "tracker",
+      "url": "https://tracker.example.com/mcp?key=made-up-0002",
+      "headers": {
+        "Authorization": "Bearer made-up-0003"
+      },
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "The server refused the token.",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    },
+    {
+      "name": "away",
+      "url": "https://mcp.away.example/mcp",
+      "headers": {},
+      "hidden": [],
+      "off": [],
+      "revision": 1,
+      "tried": {
+        "at": 1766560000,
+        "state": "failed",
+        "why": "No connection to mcp.away.example.",
+        "said": "",
+        "version": "",
+        "tools": []
+      }
+    }
+  ],
+  "own": {
+    "codex": "yes"
+  },
+  "written": []
+}

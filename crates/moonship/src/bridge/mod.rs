@@ -22,7 +22,10 @@ use std::io;
 /// could pass a program's request. A later release that makes another tag
 /// a person's alone adds it to `PERSONS` with the next number, and raises
 /// `GATES` to it.
-pub const GATES: u32 = 1;
+pub const GATES: u32 = 2;
+/// The words about MCP servers, but for their list, are a person's in a tag
+/// that is anyone's: from this number on a sender judges them.
+pub const GATE_MCP: u32 = 2;
 pub const GATES_VAR: &str = "MOONSHIP_BRIDGE_GATES";
 pub const PERSONS: [(u8, u32); 3] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1)];
 
@@ -37,15 +40,15 @@ fn cannot(tag: u8) -> &'static str {
 /// of the gates it judges. Why not, where not.
 pub fn served(tag: u8, told: Option<&str>, who: crate::who::Who) -> Result<(), String> {
     let Some((_, needs)) = PERSONS.iter().find(|(of, _)| *of == tag) else { return Ok(()) };
-    if !who.person() {
-        return Err(who.refusal(cannot(tag)));
-    }
-    let judged = told.and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
-    if judged >= *needs {
-        Ok(())
-    } else {
-        Err("The computer you connect from has a Moonship older than 0.30: update Moonship there to hear speech or manage its keys and models here.".into())
-    }
+    judged(*needs, cannot(tag), "The computer you connect from has a Moonship older than 0.30: update Moonship there to hear speech or manage its keys and models here.", told, who)
+}
+
+/// Whether the far end serves what only a person asks, as `cannot` names it,
+/// to a sender that said `told` of the gates it judges, where it has to judge
+/// `needs`: `older` is said to one that does not.
+pub fn judged(needs: u32, cannot: &str, older: &str, told: Option<&str>, who: crate::who::Who) -> Result<(), String> {
+    who.refuse(cannot)?;
+    if told.and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) >= needs { Ok(()) } else { Err(older.to_owned()) }
 }
 
 #[cfg(test)]

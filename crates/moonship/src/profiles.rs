@@ -1334,7 +1334,7 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{}":true}}"#, profiles.join(","), problems.join(","), crate::mcp_list::asked::HERE)
     }
 }
 
@@ -1373,6 +1373,13 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         // Since 0.29: what a project always starts with, told or set. An
         // earlier Moonship refuses these words.
         ["always", rest @ ..] => return always(rest),
+        // Since 0.40: where the list of MCP servers is, and with `access`
+        // whether who asks may change it, by the table beside `who`, which
+        // refused a program before this. The list itself is answered beside
+        // the Core (`mcp_list::asked`): agents' own files are read for it, and
+        // a try takes seconds.
+        ["mcp-access" | "mcp-place"] => return Ok(crate::mcp_list::path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()),
+        ["mcp", ..] => return Err("Ask for the MCP servers with `moonship mcp list`.".into()),
         _ => return Err(UNKNOWN.into()),
     };
     let told = read().json(&installed());
@@ -2107,7 +2114,7 @@ mod tests {
         let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex]);
         assert_eq!(
             listed,
-            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true}"#
+            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"mcpServers":true}"#
         );
         assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
     }

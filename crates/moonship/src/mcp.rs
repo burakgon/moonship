@@ -14,6 +14,9 @@ use std::io::{self, BufRead, Read, Write};
 
 const HELP: &str = "moonship mcp [--stdio] [--browser] [--review]
 
+Moonship's own tools for an agent. This is not your list of MCP servers, which
+moonship mcp list, add, remove, on, off and try are for: see moonship mcp add
+--help.
 Launch this command from your agent's local MCP configuration.
 It communicates over standard input and output only. Outside a live
 Moonship Terminal only the capability guide is available. In a Terminal,
@@ -44,6 +47,13 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["--help"] | ["-h"]) {
         println!("{HELP}");
         return Ok(());
+    }
+    if crate::mcp_list::command::is(args) {
+        if matches!(args.last(), Some(&("--help" | "-h"))) && !args.contains(&"--") {
+            println!("{}", crate::mcp_list::command::USAGE);
+            return Ok(());
+        }
+        return crate::mcp_list::command::run(args);
     }
     let mut access = Access::default();
     let mut stdio = false;

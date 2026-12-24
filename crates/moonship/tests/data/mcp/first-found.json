@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "agents": [
+    {
+      "id": "claude",
+      "title": "Claude Code",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "claude",
+          "name": "Personal"
+        },
+        {
+          "id": "claude@work",
+          "name": "Work"
+        }
+      ],
+      "why": "Your organization manages its servers"
+    },
+    {
+      "id": "codex",
+      "title": "Codex",
+      "how": "own",
+      "own": "no",
+      "files": [
+        "~/.codex/config.toml"
+      ],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "codex",
+          "name": ""
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "pi",
+      "title": "Pi",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "/mcp",
+      "profiles": [
+        {
+          "id": "pi",
+          "name": ""
+        }
+      ],
+      "why": ""
+    }
+  ],
+  "servers": [],
+  "found": [
+    {
+      "name": "browser",
+      "in": [
+        {
+          "id": "claude",
+          "title": "Claude Code"
+        },
+        {
+          "id": "cursor",
+          "title": "Cursor"
+        }
+      ],
+      "kind": "command",
+      "shown": "npx chrome-devtools-mcp@latest",
+      "names": [],
+      "cannot": ""
+    },
+    {
+      "name": "context7",
+      "in": [
+        {
+          "id": "cursor",
+          "title": "Cursor"
+        }
+      ],
+      "kind": "address",
+      "shown": "mcp.context7.com",
+      "names": [
+        "CONTEXT7_API_KEY"
+      ],
+      "cannot": ""
+    },
+    {
+      "name": "jira",
+      "in": [
+        {
+          "id": "claude",
+          "title": "Claude Code"
+        }
+      ],
+      "kind": "address",
+      "shown": "jira.example.com",
+      "names": [],
+      "cannot": "its headers come from a command"
+    },
+    {
+      "name": "old",
+      "in": [
+        {
+          "id": "claude-app",
+          "title": "the Claude app"
+        }
+      ],
+      "kind": "address",
+      "shown": "events.example.com",
+      "names": [],
+      "cannot": "it speaks SSE"
+    }
+  ],
+  "file": "~/.config/moonship/mcp-servers",
+  "problem": "",
+  "added": []
+}

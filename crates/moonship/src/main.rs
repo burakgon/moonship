@@ -48,6 +48,7 @@ mod letters;
 mod link;
 mod login;
 mod mcp;
+mod mcp_list;
 mod models;
 mod notifications;
 mod palette;

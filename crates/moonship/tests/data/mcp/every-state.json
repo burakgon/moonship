@@ -1,0 +1,1481 @@
+{
+  "version": 1,
+  "agents": [
+    {
+      "id": "claude",
+      "title": "Claude Code",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "claude",
+          "name": "Personal"
+        },
+        {
+          "id": "claude@work",
+          "name": "Work"
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "codex",
+      "title": "Codex",
+      "how": "own",
+      "own": "yes",
+      "files": [
+        "~/.codex/config.toml"
+      ],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "codex",
+          "name": ""
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "opencode",
+      "title": "OpenCode",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "/mcps",
+      "profiles": [
+        {
+          "id": "opencode",
+          "name": ""
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "pi",
+      "title": "Pi",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "/mcp",
+      "profiles": [
+        {
+          "id": "pi",
+          "name": ""
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "agy",
+      "title": "Antigravity",
+      "how": "own",
+      "own": "",
+      "files": [
+        "~/.gemini/config/mcp_config.json"
+      ],
+      "signs": "/mcp",
+      "profiles": [
+        {
+          "id": "agy",
+          "name": ""
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "gemini",
+      "title": "Gemini CLI",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "",
+      "profiles": [
+        {
+          "id": "gemini",
+          "name": ""
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "qwen",
+      "title": "Qwen Code",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "",
+      "profiles": [
+        {
+          "id": "qwen",
+          "name": ""
+        }
+      ],
+      "why": "Its arguments say no servers"
+    }
+  ],
+  "servers": [
+    {
+      "name": "github",
+      "kind": "command",
+      "shown": "npx @modelcontextprotocol/server-github",
+      "revision": 3,
+      "state": "works",
+      "tried": 1766560000,
+      "why": "",
+      "said": "",
+      "version": "0.6.2",
+      "tools": [
+        {
+          "name": "create_issue",
+          "about": "Create a new issue in a repository"
+        },
+        {
+          "name": "create_pull_request",
+          "about": "Open a new pull request"
+        },
+        {
+          "name": "get_file_contents",
+          "about": "Read a file or a folder of a repository"
+        },
+        {
+          "name": "get_issue",
+          "about": "Read an issue with its comments"
+        },
+        {
+          "name": "get_pull_request",
+          "about": "Read a pull request"
+        },
+        {
+          "name": "get_pull_request_diff",
+          "about": "Read what a pull request changes"
+        },
+        {
+          "name": "list_commits",
+          "about": "List the commits of a branch"
+        },
+        {
+          "name": "list_issues",
+          "about": "List and filter the issues of a repository"
+        },
+        {
+          "name": "list_pull_requests",
+          "about": "List and filter pull requests"
+        },
+        {
+          "name": "merge_pull_request",
+          "about": "Merge a pull request"
+        },
+        {
+          "name": "search_code",
+          "about": "Search for code across all repositories"
+        },
+        {
+          "name": "search_repositories",
+          "about": "Search for repositories"
+        }
+      ],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "postgres",
+      "kind": "command",
+      "shown": "npx @modelcontextprotocol/server-postgres",
+      "revision": 1,
+      "state": "works",
+      "tried": 1766560000,
+      "why": "",
+      "said": "",
+      "version": "0.1.0",
+      "tools": [
+        {
+          "name": "query",
+          "about": "Run a read-only SQL query"
+        }
+      ],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "memory",
+      "kind": "command",
+      "shown": "memory-server",
+      "revision": 1,
+      "state": "works",
+      "tried": 1766560000,
+      "why": "",
+      "said": "",
+      "version": "1.0.0",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": false,
+          "theirs": "Memory",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "Its list could not be changed: Moonship may not write to it.",
+          "fixed": false,
+          "copy": "codex mcp add memory -- /usr/bin/moonship mcp run memory 1 --login",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "linear",
+      "kind": "address",
+      "shown": "mcp.linear.app",
+      "revision": 2,
+      "state": "signin",
+      "tried": 1766560000,
+      "why": "",
+      "said": "",
+      "version": "",
+      "tools": [
+        {
+          "name": "create_issue",
+          "about": "Create an issue"
+        },
+        {
+          "name": "get_issue",
+          "about": "Read an issue"
+        },
+        {
+          "name": "list_issues",
+          "about": "List issues by filters"
+        },
+        {
+          "name": "update_issue",
+          "about": "Change an issue"
+        }
+      ],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {
+            "claude": false,
+            "claude@work": false
+          }
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {
+            "codex": true
+          }
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "sentry",
+      "kind": "address",
+      "shown": "mcp.sentry.dev",
+      "revision": 1,
+      "state": "signin",
+      "tried": 1766560000,
+      "why": "",
+      "said": "",
+      "version": "",
+      "tools": [
+        {
+          "name": "find_issues",
+          "about": "Find issues by a query"
+        },
+        {
+          "name": "get_issue_details",
+          "about": "Read an issue with its latest event"
+        },
+        {
+          "name": "find_releases",
+          "about": "List the releases of a project"
+        }
+      ],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {
+            "claude": true,
+            "claude@work": false
+          }
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {
+            "codex": true
+          }
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "notion",
+      "kind": "address",
+      "shown": "mcp.notion.com",
+      "revision": 1,
+      "state": "signin",
+      "tried": 1766560000,
+      "why": "",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "new",
+      "kind": "command",
+      "shown": "uvx mcp-server-time",
+      "revision": 1,
+      "state": "",
+      "tried": 0,
+      "why": "",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "figma",
+      "kind": "address",
+      "shown": "mcp.figma.com",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "The variable FIGMA_TOKEN is not set.",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": true,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "Update Codex to give it this server",
+          "fixed": true,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "playwright",
+      "kind": "command",
+      "shown": "npx @playwright/mcp@latest",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "npx is not on this Mac.",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "search",
+      "kind": "command",
+      "shown": "node search.mjs",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "It ended at once.",
+      "said": "node:internal/modules/cjs/loader:1228\n  throw err;\nError: Cannot find module '/opt/search/search.mjs'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "slow",
+      "kind": "command",
+      "shown": "docker mcp/slow",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "No answer within a minute.",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "moved",
+      "kind": "address",
+      "shown": "tools.example.com",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "The address answers 404.",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "tracker",
+      "kind": "address",
+      "shown": "tracker.example.com",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "The server refused the token.",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": true,
+      "keyed": true,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    },
+    {
+      "name": "away",
+      "kind": "address",
+      "shown": "mcp.away.example",
+      "revision": 1,
+      "state": "failed",
+      "tried": 1766560000,
+      "why": "No connection to mcp.away.example.",
+      "said": "",
+      "version": "",
+      "tools": [],
+      "headers": false,
+      "keyed": false,
+      "used": [
+        {
+          "agent": "claude",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "codex",
+          "on": true,
+          "theirs": "",
+          "written": true,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "opencode",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "pi",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "agy",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "gemini",
+          "on": true,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        },
+        {
+          "agent": "qwen",
+          "on": false,
+          "theirs": "",
+          "written": false,
+          "why": "",
+          "fixed": false,
+          "copy": "",
+          "signed": {}
+        }
+      ]
+    }
+  ],
+  "found": [
+    {
+      "name": "browser",
+      "in": [
+        {
+          "id": "claude",
+          "title": "Claude Code"
+        },
+        {
+          "id": "cursor",
+          "title": "Cursor"
+        }
+      ],
+      "kind": "command",
+      "shown": "npx chrome-devtools-mcp@latest",
+      "names": [],
+      "cannot": ""
+    },
+    {
+      "name": "context7",
+      "in": [
+        {
+          "id": "cursor",
+          "title": "Cursor"
+        }
+      ],
+      "kind": "address",
+      "shown": "mcp.context7.com",
+      "names": [
+        "CONTEXT7_API_KEY"
+      ],
+      "cannot": ""
+    },
+    {
+      "name": "jira",
+      "in": [
+        {
+          "id": "claude",
+          "title": "Claude Code"
+        }
+      ],
+      "kind": "address",
+      "shown": "jira.example.com",
+      "names": [],
+      "cannot": "its headers come from a command"
+    },
+    {
+      "name": "old",
+      "in": [
+        {
+          "id": "claude-app",
+          "title": "the Claude app"
+        }
+      ],
+      "kind": "address",
+      "shown": "events.example.com",
+      "names": [],
+      "cannot": "it speaks SSE"
+    }
+  ],
+  "file": "~/.config/moonship/mcp-servers",
+  "problem": "",
+  "added": []
+}

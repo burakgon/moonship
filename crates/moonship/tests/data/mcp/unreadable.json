@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "agents": [
+    {
+      "id": "claude",
+      "title": "Claude Code",
+      "how": "start",
+      "own": "",
+      "files": [],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "claude",
+          "name": "Personal"
+        },
+        {
+          "id": "claude@work",
+          "name": "Work"
+        }
+      ],
+      "why": ""
+    },
+    {
+      "id": "codex",
+      "title": "Codex",
+      "how": "own",
+      "own": "yes",
+      "files": [
+        "~/.codex/config.toml"
+      ],
+      "signs": "here",
+      "profiles": [
+        {
+          "id": "codex",
+          "name": ""
+        }
+      ],
+      "why": ""
+    }
+  ],
+  "servers": [],
+  "found": [],
+  "file": "~/.config/moonship/mcp-servers",
+  "problem": "Moonship could not read your MCP servers in ~/.config/moonship/mcp-servers: it is not the list Moonship writes. It changes none of them until that file reads again.",
+  "added": []
+}

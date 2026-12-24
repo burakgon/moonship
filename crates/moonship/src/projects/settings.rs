@@ -346,8 +346,9 @@ fn unreadable(path: &Path, why: &str) -> String {
     format!("Moonship could not read the projects’ settings in {}: {why}. It changes none of them until that file reads again.", tilde(path))
 }
 
-/// What keeps the file at `path` from being read, which `error` told.
-fn why_not(path: &Path, error: &std::io::Error) -> String {
+/// What keeps the file at `path` from being read, which `error` told: one of
+/// Moonship's own, up to 4 MB.
+pub(crate) fn why_not(path: &Path, error: &std::io::Error) -> String {
     use std::os::unix::fs::MetadataExt;
     match path.symlink_metadata() {
         Err(_) if error.kind() == std::io::ErrorKind::PermissionDenied => "Moonship may not open it".into(),
@@ -368,7 +369,7 @@ fn why_not(path: &Path, error: &std::io::Error) -> String {
 /// read again.
 pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
     let path = path().ok_or("Moonship cannot keep settings on this computer.")?;
-    let _held = hold(&path)?;
+    let _held = hold(&path, "Another change of the projects’ settings did not end. Try again.")?;
     let mut store = read()?;
     let answer = change(&mut store)?;
     let text = store.text();
@@ -379,12 +380,12 @@ pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result
     Ok(answer)
 }
 
-/// The lock beside the settings, held while one change reads and writes.
-/// Where the disk keeps no locks, or the lock cannot be made, the change
-/// goes on without one, as before there was a lock: never refused for good.
-fn hold(path: &Path) -> Result<Option<std::fs::File>, String> {
+/// The lock beside the file at `path`, held while one change reads and
+/// writes; `busy` is said where another holds it. Where the disk keeps no
+/// locks, or the lock cannot be made, the change goes on without one, as
+/// before there was a lock: never refused for good.
+pub(crate) fn hold(path: &Path, busy: &str) -> Result<Option<std::fs::File>, String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let busy = "Another change of the projects’ settings did not end. Try again.";
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
     if let Some(folder) = path.parent() {
