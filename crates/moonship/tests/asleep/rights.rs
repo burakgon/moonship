@@ -130,10 +130,10 @@ fn an_antigravity_wakes_in_the_mode_it_says_and_asks_where_it_has_no_room_to_say
     ms.ok(&["wake", &id]);
     assert_eq!(modes(2), ["accept-edits", "asks"]);
     // As narrow as on a phone it says nothing of it.
-    let id = begins(&["--mode", "accept-edits"], 1, " plan · Gemini 4 Neon · high");
+    let id = begins(&["--mode", "accept-edits", "--dangerously-skip-permissions"], 1, " plan · Gemini 4 Neon · high");
     ms.ok(&["resize", &id, "40", "20"]);
     until("a narrow one", || { ms.ok(&["write", &id, "/draw\r"]); let screen = ms.ok(&["read", &id]); wanted(!screen.contains("Gemini"), || screen) });
-    let said = "It comes back without “--mode accept-edits”, which it was started with.\n  Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.\n";
+    let said = "It comes back without “--mode accept-edits --dangerously-skip-permissions”, which it was started with.\n  Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.\n";
     until("the question", || { let out = ms.run(&["sleep", &id]); let told = String::from_utf8_lossy(&out.stdout).into_owned(); wanted(told.contains(said), || told) });
     until("its sleep", || { let out = ms.run(&["sleep", &id, "--anyway"]); wanted(out.status.success(), || format!("{out:?}")) });
     ms.ok(&["wake", &id]);

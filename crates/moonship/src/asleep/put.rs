@@ -184,11 +184,14 @@ impl Looked {
         if !works.words.iter().any(|word| word == "--effort") {
             works.words.extend(effort.into_iter().flat_map(|effort| ["--effort".into(), effort]));
         }
-        let taken_back = || match self.agent {
-            // What its page of them did is written down once that is closed.
-            Agent::Claude => !seen || record.as_ref().is_none_or(|record| chat::took_back(record, self.started)),
-            Agent::Antigravity => antigravity::took_back(self.pid, self.started),
-            _ => false,
+        let taken_back = || {
+            !seen
+                || match self.agent {
+                    // What its page of them did is written down once that is closed.
+                    Agent::Claude => record.as_ref().is_none_or(|record| chat::took_back(record, self.started)),
+                    Agent::Antigravity => antigravity::took_back(self.pid, self.started),
+                    _ => false,
+                }
         };
         let folder = sys::folder(self.pid).unwrap_or_else(|| self.text("folder").to_owned());
         let words = given(self.agent, &sys::arguments(self.pid), &self.profile_gives(), &folder, works, taken_back);
