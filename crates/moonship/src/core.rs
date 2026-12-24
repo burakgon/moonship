@@ -297,6 +297,9 @@ struct Core {
     /// another Keeper's Terminals, which wait to be restored and are never
     /// written over until they are.
     kept: Option<Vec<u8>>,
+    /// Those Terminals are back, though the file could not be told: the disk
+    /// was full.
+    taken: bool,
     /// Puts that file on the disk itself, once the Core serves.
     flusher: Option<restore::Flusher>,
     /// Whether what comes back after a reboot may have changed since it
@@ -404,7 +407,13 @@ impl Core {
     /// Status, as the rebuilt screens report it: what was judged before
     /// marks nothing again.
     fn take_layout(&mut self, bytes: &[u8]) {
-        self.layout = Layout::decode(bytes).unwrap_or_default();
+        let taken = bytes.strip_suffix(TAKEN).and_then(Layout::decode);
+        if taken.is_some() {
+            // The file still tells of them as of another Keeper's.
+            self.taken = true;
+            self.kept.get_or_insert_default();
+        }
+        self.layout = taken.or_else(|| Layout::decode(bytes)).unwrap_or_default();
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         self.layout.reconcile(&ids);
         // Upgrading from before Projects, the first known folder is the
@@ -478,7 +487,7 @@ impl Core {
         self.memory_changed = false;
         self.restore_changed = true;
         if self.keeper_current {
-            self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+            self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
         }
     }
 
@@ -491,6 +500,15 @@ impl Core {
             self.flush_keeper();
             let _ = self.keeper.stream.set_nonblocking(true);
         }
+    }
+
+    /// The layout as the next Core takes it.
+    fn layout_held(&self) -> Vec<u8> {
+        let mut bytes = self.layout.encode();
+        if self.taken {
+            bytes.extend_from_slice(TAKEN);
+        }
+        bytes
     }
 
     /// What comes back after a reboot, without the temp projects: nothing
@@ -519,6 +537,7 @@ impl Core {
         }
         if restore::write(path, &bytes).is_ok() {
             self.kept = Some(bytes);
+            self.taken = false;
             self.flusher.iter().for_each(restore::Flusher::changed);
         } else {
             // A full disk has room again at some time, and nothing else may
@@ -966,7 +985,10 @@ impl Core {
         // Taken first, so that none comes back twice. A disk that is full
         // keeps nobody from their tabs: they are kept once it has room.
         self.kept = Some(match self.restore_path.as_deref().map(|path| restore::write(path, &bytes)) {
-            Some(Err(e)) if crate::sys::is_full(&e) => Vec::new(),
+            Some(Err(e)) if crate::sys::is_full(&e) => {
+                self.taken = true;
+                Vec::new()
+            }
             Some(Err(e)) => return Reply::Failed { reason: format!("the Terminals to restore cannot be taken: {e}") },
             _ => bytes,
         });
@@ -1068,6 +1090,7 @@ impl Core {
             owner: (0, 0),
             restore_path: restore::path(),
             kept: Some(Vec::new()),
+            taken: false,
             flusher: None,
             restore_changed: true,
             following: BTreeSet::new(),
@@ -1142,7 +1165,7 @@ impl Core {
             self.keeping.followed(!self.followers.is_empty());
             // No follower needs to hear of it.
             if std::mem::take(&mut self.memory_changed) && self.keeper_current {
-                self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+                self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
             }
             if self.restore_changed {
                 self.keep_restorable();
@@ -2369,7 +2392,7 @@ impl Core {
         if tell {
             self.keep_layout();
         } else if std::mem::take(&mut self.memory_changed) && self.keeper_current {
-            self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+            self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
         }
     }
 
@@ -2877,7 +2900,7 @@ impl Core {
                 .iter()
                 .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.as_slice().to_vec(), outbox: c.outbox.as_slice().to_vec(), screens: c.screens as u64 })
                 .collect(),
-            layout: self.layout.encode(),
+            layout: self.layout_held(),
             followers: self.followers.keys().copied().collect(),
             windows: self.windows.clone(),
         }
@@ -3320,6 +3343,10 @@ const SETTLE: usize = 0;
 /// long that is.
 const KEEP: usize = 1 << 38;
 const KEEP_AGAIN: Duration = Duration::from_secs(5);
+
+/// What stands behind a layout for the next Core while `Core::taken` holds. A
+/// layout says how long it is, so nothing else can end like this.
+const TAKEN: &[u8] = b"taken";
 
 /// The timers that look for what a Terminal shows: the first is this, then
 /// one for each Terminal, above every process's number.

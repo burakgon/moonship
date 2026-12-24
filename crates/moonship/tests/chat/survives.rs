@@ -544,11 +544,7 @@ fn after_a_restart_with_a_full_disk_the_tabs_come_back() {
     Disk::with("chat::survives::after_a_restart_with_a_full_disk_the_tabs_come_back", |disk| {
         let ms = disk.person("linux");
         two_tabs(&ms);
-        ms.end_programs();
-        for entry in std::fs::read_dir(ms.dir.join("run")).unwrap().flatten() {
-            let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
-        }
-        disk.fill();
+        restarted_on_a_full_disk(&ms, disk);
         let kept = layouts(&ms);
         let mut app = AppWindow::open_app(&ms);
         shows(&mut app, "the tabs", has_two_tabs);
@@ -559,6 +555,47 @@ fn after_a_restart_with_a_full_disk_the_tabs_come_back() {
             let [now, sure] = layouts(&ms);
             wanted(now != kept[0] && now == sure, || format!("{now:?} {sure:?}"))
         });
+    });
+}
+
+/// The computer starts again, and what fills its disk is still there. The
+/// files of a login were in memory.
+#[cfg(target_os = "linux")]
+fn restarted_on_a_full_disk(ms: &Moonship, disk: &Disk) {
+    ms.end_programs();
+    for entry in std::fs::read_dir(ms.dir.join("run")).unwrap().flatten() {
+        let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
+    }
+    disk.fill();
+}
+
+/// Until there is room, the file tells of the tabs as if they waited to come
+/// back: whoever takes over by then, after a crash or an update, knows better
+/// and keeps them from there on.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_engine_that_takes_over_while_the_disk_is_still_full_brings_no_tab_back_twice() {
+    Disk::with("chat::survives::an_engine_that_takes_over_while_the_disk_is_still_full_brings_no_tab_back_twice", |disk| {
+        let ms = disk.person("linux");
+        two_tabs(&ms);
+        restarted_on_a_full_disk(&ms, disk);
+        let kept = layouts(&ms);
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+        for another in [kill_the_engine as fn(&Moonship), |ms| _ = ms.ok(&["handoff"]), kill_the_engine] {
+            another(&ms);
+            assert_eq!(ms.ok(&["restore"]), "");
+            assert_eq!(ms.ok(&["layout"]).lines().count(), 2);
+        }
+        assert_eq!(layouts(&ms), kept);
+        disk.make_room();
+        wait("the layout of now on the disk", || {
+            let [now, sure] = layouts(&ms);
+            wanted(now != kept[0] && now == sure, || format!("{now:?} {sure:?}"))
+        });
+        // The next restart brings them back, once.
+        ms.end_programs();
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+        assert_eq!(ms.ok(&["restore"]), "");
     });
 }
 
