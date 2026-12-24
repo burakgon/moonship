@@ -355,16 +355,21 @@ answers with
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit"}
 
 and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
-or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `draft`
-where there is one (0.29), then the `state`.
-`{"ready":true,"n":815}` ends this first part. Every line of the first part carries the `n` it brings the client to. An
+or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`), with `"around":true`
+in the client's line the turns and the steps of the sub-agents they came in too, however long before (0.41.1); then the
+`draft` where there is one (0.29), then the `state`.
+`{"ready":true,"n":815}` ends this first part. Every line of the first part carries the `n` it brings the client to: one
+whose connection ends between two of them asks from there and misses nothing. An
 epoch is one run of numbering; it changes when the program starts anew or the conversation is cleared. A client with
 another epoch drops what it held. An id is never another item's later, in an epoch to come either: what a client keeps by
 it, such as a picture, stays right.
 
 ### What the program tells
 
-Each carries `n`, rising. A client that holds `n` holds everything up to it.
+Each carries `n`, rising. A client that holds `n` holds everything up to it, from the first item it got on. An
+item from long before is told anew as well, such as a turn once its files are counted: what lies between that and the
+part held is not held. So a client keeps where the part without a gap begins, asks for older items from there, never from
+the first it holds, and lets what is older than that and nothing needs pass by: a page brings it as it is then (0.41.1).
 
     {"n":816,"set":[ITEM,…]}              each is new or replaces the one with its id; order by "at" (a fraction, stable)
     {"n":817,"grow":{"id":"i31","from":120,"text":"…"}}       text appended to `text`; `from` is its length before, in UTF-16

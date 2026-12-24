@@ -5,6 +5,9 @@
 use crate::chat::js::{self, J};
 use std::collections::HashMap;
 
+/// How many of its last items the window asks a chat for when it joins.
+pub(super) const LAST: usize = 60;
+
 /// An item of the chat, as the program tells it, and what is read of it
 /// often.
 #[derive(Debug, Clone)]
@@ -70,6 +73,11 @@ pub struct Conversation {
     /// Whether there are older items than the first held; unknown until a
     /// page says, and assumed while the first held is not the first.
     pub more: bool,
+    /// The place of the first item of the part that is held without a gap up
+    /// to the end. Before it lie those that came alone: a question still
+    /// open, the turn of items held, or the step of a sub-agent they are in.
+    /// What is between them and this part is not held.
+    floor: Option<f64>,
     rev: u64,
     /// Counts every change, for what is drawn of it to know it is old.
     version: u64,
@@ -163,6 +171,7 @@ impl Conversation {
                 self.stale.clear();
                 self.n = 0;
                 self.more = false;
+                self.floor = None;
                 self.epoch = epoch;
             }
             self.hello = line.clone();
@@ -179,17 +188,28 @@ impl Conversation {
             // A program that told no draft has none: the field's is told
             // to it.
             self.drafts_new = true;
-            // The first part brought the last items; older ones are there
-            // unless the first held is where the chat began.
-            self.more = self.items.first().is_some_and(|i| i.kind != "user" || i.turn.is_some()) || self.items.len() >= 40;
+            // The first part brought the last items, and those they came in
+            // or the state names, which can be far older; older ones than the
+            // last are there unless the first of them is where the chat began.
+            if self.floor.is_none() {
+                self.floor = self.items.get(self.items.len().saturating_sub(LAST)).map(|item| item.at);
+            }
+            self.more = self.first().is_some_and(|i| i.kind != "user" || i.turn.is_some()) || self.items.len() >= LAST;
         }
         if let Some(n) = line.num("n") {
             self.n = self.n.max(n as u64);
         }
         if let J::Arr(items) = line.get("set").unwrap_or(&J::Null) {
             for item in items {
+                if self.passes(item) {
+                    continue;
+                }
                 self.ended |= self.ready && self.ends(item);
                 changed.items |= self.put(item.clone());
+                // Nothing is missing between this and the rest.
+                if let (Some(floor), Some(at), false) = (self.floor, item.num("at"), self.more) {
+                    self.floor = Some(floor.min(at));
+                }
             }
         }
         if let Some(J::Arr(gone)) = line.get("gone") {
@@ -238,9 +258,35 @@ impl Conversation {
         true
     }
 
-    /// Older items a page brought.
+    /// The first item held without a gap up to the end: a page is asked for
+    /// from here. Asked for from the first held, everything between a turn
+    /// told anew and the last items would never come.
+    pub fn first(&self) -> Option<&Item> {
+        self.items.get(self.floor.map_or(0, |floor| self.items.partition_point(|item| item.at < floor)))
+    }
+
+    /// Whether all that came after `item` is held, and so all that is in it.
+    pub fn follows(&self, item: &Item) -> bool {
+        self.floor.is_none_or(|floor| item.at >= floor)
+    }
+
+    /// Whether `item`, told anew, is from before the part held without a gap
+    /// and nothing here asks for it: a page brings it as it is then. Where
+    /// nothing is left to ask for, what is put in before the first item is
+    /// new, as the note over the first message of who sent it.
+    fn passes(&self, item: &J) -> bool {
+        let (Some(floor), Some(id), true) = (self.floor, item.str("id"), self.more) else { return false };
+        let waits = matches!((item.str("kind"), item.str("state")), (Some("ask"), Some("open")) | (Some("user"), Some("waiting")));
+        let holds = |held: &Item| held.turn.as_deref() == Some(id) || held.inside.as_deref() == Some(id);
+        item.num("at").unwrap_or(0.0) < floor && !waits && !self.index.contains_key(id) && !self.items.iter().any(holds)
+    }
+
+    /// Older items a page brought: those right before `first`.
     pub fn older(&mut self, answer: &J) -> Changed {
         let mut changed = Changed { older: true, ..Changed::default() };
+        if let Some(at) = answer.arr("items").first().and_then(|item| item.num("at")) {
+            self.floor = Some(self.floor.map_or(at, |floor| floor.min(at)));
+        }
         for item in answer.arr("items") {
             if item.str("id").is_some_and(|id| !self.index.contains_key(id)) {
                 changed.items |= self.put(item.clone());
@@ -313,6 +359,57 @@ mod tests {
         // Another epoch: what was held goes.
         assert!(c.apply(&line(r#"{"hello":1,"epoch":"e2"}"#)).epoch);
         assert!(c.items.is_empty());
+    }
+
+    /// Items `from` to `to` of a conversation, of one turn that is its first.
+    fn part(from: usize, to: usize) -> String {
+        let item = |k| match k {
+            1 => r#"{"id":"i1","kind":"turn","at":1,"began":5}"#.to_owned(),
+            k => format!(r#"{{"id":"i{k}","kind":"step","at":{k},"verb":"run","state":"done","turn":"i1"}}"#),
+        };
+        (from..=to).map(item).collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn a_page_is_asked_for_from_the_part_held_without_a_gap_whatever_older_came() {
+        let mut c = Conversation::default();
+        c.apply(&line(r#"{"hello":1,"epoch":"e1","chat":"c"}"#));
+        // The last ones, the turn they came in, and a question from before.
+        let ask = r#"{"id":"i9","kind":"ask","at":9,"state":"open","turn":"i1"}"#;
+        c.apply(&line(&format!(r#"{{"n":8,"set":[{},{ask},{}]}}"#, part(1, 1), part(941, 1000))));
+        c.apply(&line(r#"{"n":9,"ready":true}"#));
+        let first = |c: &Conversation| c.first().unwrap().id.clone();
+        assert_eq!((first(&c).as_str(), c.more, c.items.len()), ("i941", true, 62));
+        assert!(!c.follows(c.get("i1").unwrap()) && c.follows(c.get("i941").unwrap()));
+        // The turn and the question told anew move nothing.
+        c.apply(&line(&format!(r#"{{"n":10,"set":[{}]}}"#, part(1, 1))));
+        c.apply(&line(r#"{"n":11,"set":[{"id":"i9","kind":"ask","at":9,"state":"answered","turn":"i1"}]}"#));
+        assert_eq!((first(&c).as_str(), c.get("i9").unwrap().str("state")), ("i941", "answered"));
+        // One from between that nothing held is in comes with its page.
+        assert!(!c.apply(&line(&format!(r#"{{"n":12,"set":[{}]}}"#, part(500, 500)))).items);
+        assert!(c.get("i500").is_none() && c.n == 12);
+        // But one that waits for the person is shown at once.
+        assert!(c.apply(&line(r#"{"n":13,"set":[{"id":"i600","kind":"user","at":600,"state":"waiting"}]}"#)).items);
+        assert_eq!(first(&c), "i941");
+        c.older(&line(&format!(r#"{{"items":[{}],"more":true}}"#, part(881, 940))));
+        assert_eq!((first(&c).as_str(), c.items.len()), ("i881", 123));
+        // A line that comes back brings what changed, and the part stays.
+        c.apply(&line(r#"{"hello":1,"epoch":"e1","chat":"c"}"#));
+        c.apply(&line(&format!(r#"{{"n":14,"set":[{},{}]}}"#, part(1, 1), part(1001, 1001))));
+        c.apply(&line(r#"{"n":14,"ready":true}"#));
+        assert_eq!((first(&c).as_str(), c.more), ("i881", true));
+        c.older(&line(&format!(r#"{{"items":[{}],"more":false}}"#, part(1, 880))));
+        assert_eq!((first(&c).as_str(), c.more, c.items.len()), ("i1", false, 1001));
+        assert!(c.follows(c.get("i1").unwrap()));
+        assert!(c.items.windows(2).all(|two| two[0].at < two[1].at));
+        // With nothing left before it, what is put in at the very front is held.
+        assert!(c.apply(&line(r#"{"n":15,"set":[{"id":"i1-task","kind":"note","at":0.5}]}"#)).items);
+        assert_eq!(first(&c), "i1-task");
+        // Another epoch has a first part of its own.
+        c.apply(&line(r#"{"hello":1,"epoch":"e2","chat":"c"}"#));
+        c.apply(&line(&format!(r#"{{"n":1,"set":[{}]}}"#, part(1, 3))));
+        c.apply(&line(r#"{"n":1,"ready":true}"#));
+        assert_eq!(first(&c), "i1");
     }
 
     #[test]

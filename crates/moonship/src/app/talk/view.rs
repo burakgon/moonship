@@ -739,6 +739,7 @@ impl Talk {
                 Heard::Line(value) => {
                     if let Some(key) = value.str("re").map(str::to_owned) {
                         let asked = self.asked.iter().position(|(k, _)| *k == key).map(|at| self.asked.remove(at).1);
+                        let before = asked.as_ref().and_then(|request| request.str("before")).map(str::to_owned);
                         if let Some(request) = &asked {
                             redraw |= self.answered(request, &value);
                         }
@@ -746,8 +747,12 @@ impl Talk {
                         } else if self.page.as_deref() == Some(key.as_str()) {
                             self.page = None;
                             changed.older = true;
-                            let c = self.conv.older(&value);
-                            changed.items |= c.items;
+                            // Asked for again on another connection it can be of
+                            // an epoch before: what it brings does not reach to
+                            // where the part held now begins.
+                            if self.conv.first().map(|first| first.id.as_str()) == before.as_deref() {
+                                changed.items |= self.conv.older(&value).items;
+                            }
                         } else if let Some(item) = value.get("item") {
                             if let Some(id) = item.str("id").filter(|id| self.whole_asked.as_deref() == Some(*id)) {
                                 self.whole_got = Some(id.to_owned());
@@ -993,7 +998,7 @@ impl Talk {
         if self.top > near && !self.find.as_ref().is_some_and(super::find::Find::seeks) {
             return;
         }
-        let Some(first) = self.conv.items.first().map(|i| i.id.clone()) else { return };
+        let Some(first) = self.conv.first().map(|i| i.id.clone()) else { return };
         let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", 60u64));
         self.page = Some(key);
     }
@@ -2796,6 +2801,32 @@ mod tests {
         }
         assert_eq!((taken("a -> b", 2), taken("  --base", 3), taken("snake_case(x)", 10)), ("-".to_owned(), "-".to_owned(), "snake_case".to_owned()));
         assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
+    }
+
+    /// A page is asked for again on the next line where the one before was
+    /// lost. By then the conversation can have begun anew, with the same ids,
+    /// and its last items here: what the page brings lies further back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_asked_for_before_the_conversation_began_anew_moves_nothing() {
+        use super::super::asking::tests::heard::hears;
+        let part = |from: usize, to: usize| (from..=to).map(|k| format!(r#"{{"id":"i{k}","kind":"text","at":{k},"text":"{k}"}}"#)).collect::<Vec<_>>().join(",");
+        let first = |epoch: &str, from: usize, to: usize| [format!(r#"{{"hello":1,"epoch":"{epoch}","chat":"c"}}"#), format!(r#"{{"n":2,"set":[{}]}}"#, part(from, to)), r#"{"n":2,"ready":true}"#.into()];
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+        hears(&mut talk, &first("e1", 101, 160));
+        let page = |talk: &mut Talk, before: &str| {
+            let key = talk.ask(J::obj().with("do", "page").with("before", before));
+            talk.page = Some(key.clone());
+            key
+        };
+        let key = page(&mut talk, "i101");
+        hears(&mut talk, &first("e2", 941, 1000));
+        hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(41, 100))]);
+        assert_eq!((talk.conv.first().unwrap().id.as_str(), talk.conv.items.len(), talk.page.is_none()), ("i941", 60, true));
+        // The next one, from where the part held begins, is taken.
+        let key = page(&mut talk, "i941");
+        hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(881, 940))]);
+        assert_eq!((talk.conv.first().unwrap().id.as_str(), talk.conv.items.len()), ("i881", 120));
     }
 
     /// How a line to a program of version `version` begins, one in `phase`.

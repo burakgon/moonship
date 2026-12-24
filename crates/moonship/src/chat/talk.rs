@@ -1748,9 +1748,10 @@ impl Talk {
 
     /// The first part a client is told: who this is, then what changed
     /// since `since` in the same epoch, or else the last `last` items and
-    /// whatever the state names; then `ready`. Every line of it carries the
-    /// `n` it brings the client to.
-    pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize) -> Vec<String> {
+    /// whatever the state names, with the turns and the sub-agents' steps
+    /// they came in where it asks for what is `around` them; then `ready`.
+    /// Every line of it carries the `n` it brings the client to.
+    pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize, around: bool) -> Vec<String> {
         self.flush_growth();
         self.publish_state();
         let n = self.n;
@@ -1780,14 +1781,15 @@ impl Talk {
             head.set("git", false);
         }
         let mut lines = vec![head.text()];
-        let items: Vec<J> = match since {
-            Some((epoch, seen)) if epoch == self.epoch && seen <= n => {
+        let wanted: Vec<usize> = match since {
+            // One that was cut off before it got any of them is told the
+            // last ones, too.
+            Some((epoch, seen)) if epoch == self.epoch && (1..=n).contains(&seen) => {
                 let gone: Vec<J> = self.gone.iter().filter(|(_, at)| *at > seen).map(|(id, _)| J::from(id.as_str())).collect();
                 if !gone.is_empty() {
-                    lines.push(J::obj().with("n", n).with("gone", J::Arr(gone)).text());
+                    lines.push(J::obj().with("n", seen).with("gone", J::Arr(gone)).text());
                 }
-                let ids: Vec<String> = self.entries.iter().filter(|e| e.n > seen).map(|e| e.id.clone()).collect();
-                ids.iter().filter_map(|id| self.item(id)).collect()
+                (0..self.entries.len()).filter(|&index| self.entries[index].n > seen).collect()
             }
             _ => {
                 let mut wanted: Vec<usize> = (self.entries.len().saturating_sub(last)..self.entries.len()).collect();
@@ -1796,24 +1798,34 @@ impl Talk {
                         wanted.push(index);
                     }
                 }
+                if around {
+                    wanted.extend(self.around(&wanted));
+                }
                 wanted.sort_unstable();
                 wanted.dedup();
-                wanted.iter().filter_map(|&index| self.item(&self.entries[index].id.clone())).collect()
+                wanted
             }
         };
+        // The connection may end between two lines, and the client asks then
+        // for what changed since the last it got: so no line brings it beyond
+        // any that is still to come. They go as they stand in the
+        // conversation, whenever each last changed.
+        let mut to = vec![n; wanted.len()];
+        for k in (1..wanted.len()).rev() {
+            to[k - 1] = to[k].min(self.entries[wanted[k]].n.saturating_sub(1));
+        }
         let mut batch = Vec::new();
         let mut bytes = 0;
-        for item in items {
-            let item = wire(&item);
-            bytes += item.text().len();
-            batch.push(item);
-            if bytes >= SET_BYTES {
-                lines.push(J::obj().with("n", n).with("set", J::Arr(std::mem::take(&mut batch))).text());
+        for (k, (&index, &to)) in wanted.iter().zip(&to).enumerate() {
+            if let Some(item) = self.item(&self.entries[index].id) {
+                let item = wire(&item);
+                bytes += item.text().len();
+                batch.push(item);
+            }
+            if !batch.is_empty() && (bytes >= SET_BYTES || k + 1 == wanted.len()) {
+                lines.push(J::obj().with("n", to).with("set", J::Arr(std::mem::take(&mut batch))).text());
                 bytes = 0;
             }
-        }
-        if !batch.is_empty() {
-            lines.push(J::obj().with("n", n).with("set", J::Arr(batch)).text());
         }
         if let Some(draft) = &self.draft {
             lines.push(J::obj().with("n", n).with("draft", draft.clone()).text());
@@ -1821,6 +1833,26 @@ impl Talk {
         lines.push(J::obj().with("n", n).with("state", self.state()).text());
         lines.push(J::obj().with("ready", true).with("n", n).text());
         lines
+    }
+
+    /// Where the turns are that the entries at `these` came in, and the steps
+    /// of the sub-agents they are inside of, each in its turn: without them a
+    /// client cannot tell what belongs together, and they may be far before.
+    fn around(&self, these: &[usize]) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut look = these.to_vec();
+        while let Some(index) = look.pop() {
+            let entry = &self.entries[index];
+            let parent = self.item(&entry.id).and_then(|item| item.str("in").and_then(|step| self.ids.get(step).copied()));
+            let turn = entry.turn.as_ref().and_then(|turn| self.ids.get(turn).copied());
+            for index in parent.into_iter().chain(turn) {
+                if !found.contains(&index) {
+                    found.push(index);
+                    look.push(index);
+                }
+            }
+        }
+        found
     }
 
     /// What stands in the field, as a client wrote it (0.29): kept beside
@@ -2955,7 +2987,7 @@ mod tests {
         t.apply(Event::Gone(vec!["t2".into(), "u2".into(), "never".into()]), &mut d);
         assert!(!t.working());
         assert!(t.take_out().concat().contains(r#""gone":["u2","t2","a2"]"#));
-        let left = t.hello(None, 40).concat();
+        let left = t.hello(None, 40, false).concat();
         assert!(left.contains(r#""id":"r1""#) && ["u2", "t2", "a2"].iter().all(|id| !left.contains(&format!(r#""id":"{id}""#))), "{left}");
     }
 
@@ -3510,12 +3542,120 @@ mod tests {
         assert!(grow.contains(r#""from":3"#) && grow.contains(r#""text":"ğ🌙!""#), "{grow}");
         t.put(request(r#"{"id":"i3","kind":"note","tone":"plain","text":"x"}"#));
         let epoch = t.epoch.clone();
-        let lines = t.hello(Some((&epoch, seen)), 40);
+        let lines = t.hello(Some((&epoch, seen)), 40, false);
         let text = lines.join("\n");
         assert!(text.contains(r#""id":"i2""#) && text.contains(r#""id":"i3""#) && !text.contains(r#""id":"i1""#), "{text}");
-        let fresh = t.hello(Some(("other", seen)), 40).join("\n");
+        let fresh = t.hello(Some(("other", seen)), 40, false).join("\n");
         assert!(fresh.contains(r#""id":"i1""#), "{fresh}");
         t.apply(Event::Ended("done"), &mut d);
+    }
+
+    /// Follows a first part to its line `cut`, as a client whose connection
+    /// ends there, and gives what it holds then: its `n`, and each item.
+    fn held(lines: &[String], cut: usize, items: &mut HashMap<String, String>) -> u64 {
+        let mut n = 0;
+        for line in lines.iter().take(cut).map(|line| J::parse(line).unwrap()) {
+            n = line.num("n").map_or(n, |told| told as u64);
+            for item in line.arr("set") {
+                items.insert(item.str("id").unwrap().to_owned(), item.str("text").unwrap_or_default().chars().take(3).collect());
+            }
+            for id in line.arr("gone") {
+                items.remove(id.as_str().unwrap());
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn a_client_cut_off_anywhere_in_its_first_part_gets_the_rest_of_it_the_next_time() {
+        let mut t = talk("cut-off");
+        // Each fills a line of its own; the first is told anew after the rest.
+        let long = |t: &mut Talk, id: &str, words: &str| {
+            t.put(J::obj().with("id", id).with("kind", "text").with("text", format!("{words}{}", "x".repeat(SET_BYTES))));
+        };
+        for id in ["a", "b", "c"] {
+            long(&mut t, id, "old");
+        }
+        long(&mut t, "a", "new");
+        t.publish_state();
+        let epoch = t.epoch.clone();
+        let all: HashMap<String, String> = [("a", "new"), ("b", "old"), ("c", "old")].map(|(id, words)| (id.to_owned(), words.to_owned())).into();
+        let first = t.hello(None, 40, false);
+        assert!(first.iter().filter(|line| line.contains(r#""set""#)).count() == 3, "each in a line of its own");
+        for cut in 0..=first.len() {
+            let mut items = HashMap::new();
+            let n = held(&first, cut, &mut items);
+            let rest = t.hello(Some((&epoch, n)), 40, false);
+            assert_eq!(held(&rest, rest.len(), &mut items), t.n());
+            assert_eq!(items, all, "after line {cut}");
+        }
+        // The same where it comes back to what went and what changed.
+        t.put(request(r#"{"id":"q","kind":"text","text":"gone soon"}"#));
+        let mut before = all.clone();
+        before.insert("q".into(), "gon".into());
+        let had = t.n();
+        t.apply(Event::Gone(vec!["q".into()]), &mut Taker::default());
+        for id in ["b", "c"] {
+            long(&mut t, id, "new");
+        }
+        let all: HashMap<String, String> = ["a", "b", "c"].map(|id| (id.to_owned(), "new".to_owned())).into();
+        let first = t.hello(Some((&epoch, had)), 40, false);
+        assert!(first[1].contains(r#""gone":["q"]"#), "{}", first[1].chars().take(80).collect::<String>());
+        for cut in 1..=first.len() {
+            let mut items = before.clone();
+            let n = held(&first, cut, &mut items).max(had);
+            let rest = t.hello(Some((&epoch, n)), 40, false);
+            assert_eq!(held(&rest, rest.len(), &mut items), t.n());
+            assert_eq!(items, all, "after line {cut}");
+        }
+    }
+
+    #[test]
+    fn the_first_part_is_never_the_whole_of_a_long_conversation() {
+        let mut t = talk("long");
+        for k in 0..100 {
+            t.put(J::obj().with("id", format!("i{k}")).with("kind", "text").with("text", "x"));
+        }
+        let epoch = t.epoch.clone();
+        let count = |lines: Vec<String>| lines.iter().map(|line| J::parse(line).unwrap().arr("set").len()).sum::<usize>();
+        assert_eq!(count(t.hello(None, 40, false)), 40);
+        // The client knows the epoch from the hello, and holds nothing yet.
+        assert_eq!(count(t.hello(Some((&epoch, 0)), 40, false)), 40);
+    }
+
+    #[test]
+    fn what_the_last_items_came_in_is_told_with_them_to_a_client_that_asks_for_it() {
+        let mut t = talk("around");
+        for item in [
+            r#"{"id":"u1","kind":"user","text":"One","state":"sent"}"#,
+            r#"{"id":"t1","kind":"turn","began":1,"end":"done","ms":5}"#,
+            r#"{"id":"r1","kind":"text","text":"First.","turn":"t1"}"#,
+            r#"{"id":"u2","kind":"user","text":"Two","state":"sent"}"#,
+            r#"{"id":"t2","kind":"turn","began":2}"#,
+            r#"{"id":"a1","kind":"step","verb":"agent","title":"Looks","what":"all of it","state":"doing","turn":"t2"}"#,
+            r#"{"id":"a2","kind":"step","verb":"agent","title":"Looks","what":"a part","state":"doing","turn":"t2","in":"a1"}"#,
+        ] {
+            t.put(request(item));
+        }
+        for k in 0..50 {
+            t.put(request(&format!(r#"{{"id":"s{k}","kind":"step","verb":"run","title":"Ran","what":"x","state":"done","turn":"t2","in":"a2"}}"#)));
+        }
+        let epoch = t.epoch.clone();
+        let ids = |lines: Vec<String>| {
+            let mut all: Vec<(f64, String)> = lines
+                .iter()
+                .flat_map(|line| J::parse(line).unwrap().arr("set").iter().map(|item| (item.num("at").unwrap(), item.str("id").unwrap().to_owned())).collect::<Vec<_>>())
+                .collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            all.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(t.hello(None, 2, false)), ["s48", "s49"]);
+        // Its turn, and both sub-agents one within the other; no more.
+        assert_eq!(ids(t.hello(None, 2, true)), ["t2", "a1", "a2", "s48", "s49"]);
+        // One that goes on where it was has them.
+        let n = t.n();
+        t.put(request(r#"{"id":"s50","kind":"step","verb":"run","title":"Ran","what":"x","state":"done","turn":"t2","in":"a2"}"#));
+        assert_eq!(ids(t.hello(Some((&epoch, n)), 2, true)), ["s50"]);
     }
 
     #[test]

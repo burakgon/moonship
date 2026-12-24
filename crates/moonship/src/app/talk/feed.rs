@@ -865,9 +865,9 @@ impl<'a> Builder<'a> {
                 ("unknown", _) => "Ended unseen".into(),
                 _ => "Worked".into(),
             };
-            // What it folds: how many steps.
+            // What it folds: how many steps, once all of them are held.
             let steps = inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
-            let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
+            let label = if steps > 0 && self.c.follows(turn) { format!("{label} · {}", of_steps(steps)) } else { label };
             let messages = self.opened.shows == Steps::Messages;
             // Folded: what the person said into it and the answer to that,
             // its last words, and what asks for a hand; where what worked is

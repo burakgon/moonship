@@ -321,6 +321,12 @@ fn a_chat_tells_a_client_what_it_holds_then_each_change_and_an_answer_counts_onc
     let (_, fresh) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","since":{"epoch":"0","n":3},"last":2}"#);
     let fresh = fresh.join("\n");
     assert!(fresh.contains(r#""id":"i5""#) && !fresh.contains(r#""id":"i1""#), "{fresh}");
+    let turn = r#""kind":"turn""#;
+    assert!(!fresh.contains(turn), "{fresh}");
+    // With what they came in, where it asks for that: their turn.
+    let (_, around) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":2,"around":true}"#);
+    let around = around.join("\n");
+    assert!(around.contains(r#""id":"i5""#) && around.contains(turn) && !around.contains(r#""kind":"user""#), "{around}");
 }
 
 #[test]

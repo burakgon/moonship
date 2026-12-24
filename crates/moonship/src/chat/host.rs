@@ -988,7 +988,7 @@ impl Host {
         let by: String = hello.str("by").or_else(|| hello.str("app")).unwrap_or_default().chars().filter(|c| !c.is_control()).take(80).collect();
         // Whatever is owed to the others goes before this client joins.
         self.settle();
-        let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last);
+        let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last, hello.flag("around"));
         // What that had told is in its first part already. Nothing new is
         // taken in before it has joined: it would never be told of it.
         self.tell_all();
