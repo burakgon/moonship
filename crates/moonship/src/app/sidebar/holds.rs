@@ -20,17 +20,39 @@ pub enum Holds {
     Workspace(String),
 }
 
-impl Holds {
-    /// The window a workspace is in while those that hold `open` are: its
-    /// own, else its project's, else the main one. `project` is the folder
-    /// of its project: none of a temp project, which is in no project, and
-    /// of one that no listing told of yet.
-    pub fn of<'a>(workspace: &str, project: Option<&str>, open: &'a [Holds]) -> &'a Holds {
-        let own = open.iter().find(|holds| matches!(holds, Holds::Workspace(id) if id == workspace));
-        let shared = || open.iter().find(|holds| matches!(holds, Holds::Project(root) if project == Some(root)));
+/// The windows that are open for projects and workspaces of a computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Open {
+    /// What each holds.
+    pub windows: Vec<Holds>,
+    /// The workspaces that were taken back into the main window while their
+    /// project has one, by their ids.
+    pub back: Vec<String>,
+}
+
+impl From<Vec<Holds>> for Open {
+    fn from(windows: Vec<Holds>) -> Open {
+        Open { windows, back: Vec::new() }
+    }
+}
+
+impl Open {
+    /// The window a workspace is in: its own, else its project's, else the
+    /// main one. `project` is the folder of its project: none of a temp
+    /// project, which is in no project, and of one that no listing told of
+    /// yet.
+    fn window_of(&self, workspace: &str, project: Option<&str>) -> &Holds {
+        let own = self.windows.iter().find(|holds| matches!(holds, Holds::Workspace(id) if id == workspace));
+        let shared = || self.windows.iter().find(|holds| matches!(holds, Holds::Project(root) if project == Some(root))).filter(|_| !self.back.iter().any(|id| id == workspace));
         own.or_else(shared).unwrap_or(&Holds::Everything)
     }
 
+    fn none(&self) -> bool {
+        self.windows.is_empty()
+    }
+}
+
+impl Holds {
     /// Whether the window's list has a row: also that of a workspace of its
     /// project that has a window of its own.
     pub(super) fn lists(&self, row: &Entry) -> bool {
@@ -48,22 +70,26 @@ impl Bar {
     /// there, and for that one.
     pub fn holding(mut self, holds: Holds) -> Bar {
         self.list.seeing = tidy::Seeing::default();
-        self.windows = vec![holds.clone()];
+        self.windows = vec![holds.clone()].into();
         self.holds = holds;
         self
     }
 
-    /// Tells what the windows hold that are open for a project or a
-    /// workspace of this computer. What one of them has now is in front here
-    /// no more, and does not come back in front as that window closes.
-    /// Whether they are others than before.
-    pub fn tell_windows(&mut self, mut windows: Vec<Holds>) -> bool {
-        if self.holds != Holds::Everything && !windows.contains(&self.holds) {
-            windows.push(self.holds.clone());
+    /// Tells which windows are open for a project or a workspace of this
+    /// computer. What one of them has now is in front here no more, and does
+    /// not come back in front as that window closes. Whether they are others
+    /// than before.
+    pub fn tell_windows(&mut self, windows: impl Into<Open>) -> bool {
+        let mut windows = windows.into();
+        if self.holds != Holds::Everything && !windows.windows.contains(&self.holds) {
+            windows.windows.push(self.holds.clone());
         }
         if self.windows == windows {
             return false;
         }
+        // What shows because nothing was looked at yet stays too, whatever
+        // comes before it in the list.
+        self.focus = self.focus();
         self.windows = windows;
         if self.browsers.selection().is_some_and(|key| self.has_here(key) == Some(false)) {
             self.browsers.active = None;
@@ -87,29 +113,39 @@ impl Bar {
 
     /// The window a workspace is in.
     pub fn window_of(&self, workspace: &str) -> &Holds {
-        if self.windows.is_empty() {
+        if self.windows.none() {
             return &Holds::Everything;
         }
         match self.projects.find(workspace) {
             Some(ws) => self.window_of_listed(ws),
-            None => Holds::of(workspace, None, &self.windows),
+            None => self.windows.window_of(workspace, None),
         }
     }
 
     fn window_of_listed(&self, ws: &Workspace) -> &Holds {
-        Holds::of(&ws.id, (!ws.temp).then_some(ws.root.as_str()), &self.windows)
+        self.windows.window_of(&ws.id, (!ws.temp).then_some(ws.root.as_str()))
     }
 
     /// The window that has a project, by its folder: the page its new work
     /// is written on is there.
     pub fn window_of_project(&self, root: &str) -> &Holds {
-        self.windows.iter().find(|holds| matches!(holds, Holds::Project(held) if held == root)).unwrap_or(&Holds::Everything)
+        self.windows.windows.iter().find(|holds| matches!(holds, Holds::Project(held) if held == root)).unwrap_or(&Holds::Everything)
+    }
+
+    /// What a project or a workspace is called in the list: none where it is
+    /// not there.
+    pub fn name_held(&self, holds: &Holds) -> Option<String> {
+        match holds {
+            Holds::Everything => None,
+            Holds::Workspace(id) => self.projects.find(id).map(|ws| ws.name.clone()),
+            Holds::Project(root) => self.projects.main(root).map(|ws| self.called(root, &ws.project)),
+        }
     }
 
     /// The window a Terminal, a Helper or a page is in: none while nothing
     /// tells yet which workspace it is in.
     pub fn window_with(&self, id: u32) -> Option<&Holds> {
-        if self.windows.is_empty() {
+        if self.windows.none() {
             return Some(&Holds::Everything);
         }
         if self.browsers.page(id).is_some() {
@@ -197,7 +233,7 @@ impl Bar {
     /// one has a single Terminal in front for all windows, and chooses for
     /// that.
     pub(super) fn next_here(&self, now: &Sidebar) -> Option<u32> {
-        let Some(front) = self.focus.filter(|&id| !self.windows.is_empty() && self.sidebar.contains(id) && !now.contains(id)) else { return now.focus };
+        let Some(front) = self.focus.filter(|&id| !self.windows.none() && self.sidebar.contains(id) && !now.contains(id)) else { return now.focus };
         let open = self.ids().into_iter().filter(|&id| self.browsers.page(id).is_none());
         let (here, mut gone): (Vec<_>, Vec<_>) = open.partition(|&id| id == front || self.has_here(id) == Some(true));
         let workspaces = here.iter().filter_map(|&id| Some((id, self.workspace_id(id)?.to_owned()))).collect();
@@ -228,7 +264,7 @@ impl Bar {
     /// Whether the Core only hands its front on, from a Terminal of another
     /// window that went: nobody asked for the one it puts there.
     pub(super) fn handed_on(&self, now: &Sidebar) -> bool {
-        !self.windows.is_empty() && self.told_focus.is_some_and(|old| self.focus != Some(old) && !now.contains(old))
+        !self.windows.none() && self.told_focus.is_some_and(|old| self.focus != Some(old) && !now.contains(old))
     }
 }
 
@@ -400,10 +436,49 @@ mod tests {
             }
         }
         // One that no listing told of yet is known by its id alone.
-        assert_eq!(Holds::of("new", None, &[orbit.clone(), own("new")]), &own("new"));
-        assert_eq!(Holds::of("new", None, std::slice::from_ref(&orbit)), &MAIN);
+        let of = |project, open: &[Holds]| Open::from(open.to_vec()).window_of("new", project).clone();
+        assert_eq!(of(None, &[orbit.clone(), own("new")]), own("new"));
+        assert_eq!(of(None, std::slice::from_ref(&orbit)), MAIN);
         // One of the project that comes later is there too.
-        assert_eq!(Holds::of("new", Some("/code/orbit"), std::slice::from_ref(&orbit)), &orbit);
+        assert_eq!(of(Some("/code/orbit"), std::slice::from_ref(&orbit)), orbit);
+    }
+
+    #[test]
+    fn what_shows_of_itself_stays_as_another_window_closes() {
+        let orbit = project("orbit");
+        let mut core = core();
+        core.focus(2).unwrap();
+        // The Core has one of the other window in front: the first row that
+        // is here shows.
+        let mut main = window(&core, MAIN, std::slice::from_ref(&orbit));
+        assert_eq!(main.focus(), Some(5));
+        assert!(main.tell_windows(vec![]));
+        assert_eq!(main.focus(), Some(5));
+    }
+
+    #[test]
+    fn a_workspace_taken_back_is_in_the_main_window_while_its_project_keeps_the_others() {
+        let orbit = project("orbit");
+        let back = |windows: &[Holds]| Open { windows: windows.to_vec(), back: vec!["id-fix".into()] };
+        let core = core();
+        let (mut main, mut other) = (window(&core, MAIN, std::slice::from_ref(&orbit)), window(&core, orbit.clone(), std::slice::from_ref(&orbit)));
+        other.look_at(3);
+        for bar in [&mut main, &mut other] {
+            assert!(bar.tell_windows(back(std::slice::from_ref(&orbit))));
+            assert_eq!(["id-orbit", "id-fix", "id-skip"].map(|id| bar.window_of(id).clone()), [orbit.clone(), MAIN, orbit.clone()]);
+            // Its Terminal is there with it, and whoever asks is led there.
+            assert_eq!(bar.window_with(3), Some(&MAIN));
+            assert_eq!(bar.leads_to(&Action::Open { computer: "local".into(), workspace: "id-fix".into(), terminal: None }), &MAIN);
+            // The page for new work stays with the project.
+            assert_eq!(bar.leads_to(&Action::Work { computer: "local".into(), workspace: "id-fix".into() }), &orbit);
+        }
+        assert_eq!((main.here("id-fix"), other.here("id-fix"), other.focus()), (true, false, Some(4)));
+        // A window of its own has it before all.
+        main.tell_windows(back(&[orbit.clone(), own("id-fix")]));
+        assert_eq!(main.window_of("id-fix"), &own("id-fix"));
+        // Without the window of its project nothing is taken back.
+        main.tell_windows(back(&[]));
+        assert_eq!(main.window_of("id-fix"), &MAIN);
     }
 
     #[test]

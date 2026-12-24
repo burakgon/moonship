@@ -1,12 +1,33 @@
 //! What this window is among those of its program: what it says of itself
 //! and hears from the others, and how one of a project or of a workspace
-//! opens beside the main one and closes again.
-mod stub;
+//! opens beside the main one, closes, and is there again at the next start.
+mod leaving;
+mod opening;
+mod returning;
 
 use super::*;
+use crate::app::looked::called;
 use crate::app::sidebar::{Action, Group, Holds};
-use crate::app::windows::{Front, Word};
+use crate::app::windows::{AtStake, Front, Word};
 use crate::notifications::Read;
+use std::collections::HashSet;
+
+/// For so long what is typed goes to the window that got what was in front
+/// here, where the desktop did not give that one the keys yet.
+const HANDS_ON: Duration = Duration::from_millis(500);
+
+/// What a window has to do with the others.
+#[derive(Default)]
+pub(super) struct Among {
+    /// Those on their way, which the main one opens.
+    opening: Vec<opening::Opening>,
+    /// The one that was given what was in front here, and when: what is
+    /// typed is for that until it has the keys.
+    handed: Option<(View, Instant)>,
+    /// The other computers there are windows onto, for as long as they are
+    /// saved.
+    saved: HashSet<String>,
+}
 
 impl Viewer {
     /// Whether what is done once in the program is this window's to do.
@@ -15,10 +36,37 @@ impl Viewer {
     }
 
     /// Says what one sees here: which agents ring, and how, goes by the
-    /// window in front.
+    /// window in front. And how this one stands, for the next start, and
+    /// what it holds up.
     pub(super) fn tell_sight(&self, view: View) {
         let panes = if self.awaits(view) { &[] } else { self.bar.as_ref().map_or(&[][..], Bar::panes) };
         windows::shows(view, self.control.then_some(self.visible), self.connection.name(), panes.iter().map(|pane| pane.id));
+        if let Some(bar) = &self.bar {
+            windows::stands(view, bar.name_held(bar.window_holds()).as_deref(), bar.shape(), bar.focus());
+        }
+        windows::at_stake(view, self.at_stake());
+    }
+
+    /// What there is in this window to lose as Moonship quits.
+    fn at_stake(&self) -> AtStake {
+        let files = self.unsaved_files();
+        AtStake {
+            files,
+            pulls: self.unsent_pulls(),
+            tasks: self.unmade_tasks(),
+            servers: self.mcp_costs(),
+            making: self.starting.underway(),
+            leaving: self.still_leaving(),
+            waits: files || self.unsent_pulls_listed() || self.unmade_tasks_listed() || self.unkept_servers_listed() || self.shipping.busy() || self.holds_a_close(),
+            asks: self.confirmation.is_some(),
+            documents: self.has_documents(),
+            pages: self.bar.iter().chain(self.fleet.every_bar().map(|(_, _, bar, _)| bar)).any(|bar| bar.browsers.keys().next().is_some()),
+        }
+    }
+
+    /// And in all of them.
+    pub(super) fn all_at_stake(&self, view: View) -> AtStake {
+        self.at_stake().and(windows::at_stake_elsewhere(view))
     }
 
     /// Whether what this window opened for is still on its way to it: there
@@ -69,15 +117,23 @@ impl Viewer {
                 Word::Ended(says) => self.say_ended(view, says),
                 Word::Give(to) => self.give(view, to),
                 Word::Part { from, part, asked } => self.take_in(view, *part, asked, from == view),
+                Word::Close { asked } => self.close_own(view, asked),
                 Word::Say(line) => self.obey(view, &line),
             }
+        }
+        if self.closed {
+            return;
         }
         if !seen {
             self.see_windows(view);
         }
-        // The windows that closed go once they have nothing any more.
         if self.main() {
+            // The windows that closed go once they have nothing any more.
             drop(windows::closed());
+            self.tend_openings(view);
+            self.tend_returning(view);
+            self.tend_removed(view);
+            windows::keep(view);
         }
     }
 
@@ -113,11 +169,15 @@ impl Viewer {
         let route = self.route_of(route.name()).unwrap_or(route);
         let part = self.take_part(view, &route, &holds);
         let front = part.was_front();
+        let keys = front && windows::comes_in_front(to);
         match windows::tell(to, Word::Part { from: view, part: Box::new(part), asked: true }) {
-            // What was begun here for it wakes that one from here on.
+            // What was begun here for it wakes that one from here on. It
+            // shows before anything else does here.
             Ok(()) => {
                 self.gave_front |= front;
+                self.among.handed = keys.then(|| (to, Instant::now()));
                 view.hand_wakes(to);
+                to.hear();
             }
             Err(Word::Part { part, .. }) => {
                 self.put_part(view, *part, true);
@@ -131,10 +191,14 @@ impl Viewer {
     /// it.
     fn take_in(&mut self, view: View, part: Part, asked: bool, back: bool) {
         let shown = self.put_part(view, part, asked || back);
-        if asked && !shown {
+        let opens = asked && !self.main();
+        if opens && !shown {
             self.show_own(view);
         }
         self.show(view);
+        if opens {
+            windows::show(view, self.control);
+        }
         // The window it is from can be taken down now.
         if let Some(main) = windows::with("", &Holds::Everything).filter(|_| !self.main()) {
             main.waker().wake();
@@ -142,9 +206,14 @@ impl Viewer {
     }
 
     /// Nothing of what this window holds was in front where it was: it shows
-    /// what a press on its row would, the one looked at last of a project.
+    /// what it had in front when Moonship was closed, or what a press on its
+    /// row would, the one looked at last of a project.
     fn show_own(&mut self, view: View) {
+        let before = windows::had_in_front(view);
         let Some(bar) = &self.bar else { return };
+        if let Some(id) = before.filter(|&id| bar.has_terminal(id) && bar.window_with(id) == Some(bar.window_holds())) {
+            return self.look_at(view, id);
+        }
         let looked = self.trail.recent(|_| true).map(|spot| spot.terminal).or_else(|| bar.focus());
         let workspace = match bar.window_holds() {
             Holds::Workspace(id) => Some(id.clone()),
@@ -247,64 +316,12 @@ impl Viewer {
         windows::with(computer, holds).filter(|there| *there != view)
     }
 
-    /// Opens a window of its own, for a project or a workspace of the
-    /// computer in front here. Its number.
-    fn open_own(&mut self, view: View, holds: Holds) -> Result<u32, String> {
-        if windows::with(self.connection.name(), &holds).is_some() {
-            return Err("it has a window of its own".into());
-        }
-        let connection = self.connection.clone();
-        let writer = connection.stream(false).map_err(|e| e.to_string())?;
-        let told = sidebar::Shared::default();
-        let mut bar = Bar::new(told.clone()).holding(holds.clone());
-        bar.away = connection.remote();
-        bar.groups_changed(connection.name(), vec![group(&connection)]);
-        let size = self.bar.as_ref().map_or(APP_SIZE, |from| {
-            bar.begin_as(from);
-            from.opens_at(&holds)
-        });
-        let mode = if self.control { Mode::Control } else { Mode::Normal };
-        let (window, _, waker, _) = open(mode, size, Role::Own, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
-        if desktop::browser::available() {
-            window.view().browser("bind")?;
-        }
-        if !self.control {
-            // Where it was left, for what it holds: never in a test, which
-            // must leave the user's defaults alone.
-            if !window.remember_frame(&apart::frame_name(connection.name(), &holds))? {
-                window.stand_beside(view);
-            }
-            window.show();
-        }
-        let line = connection.line(&waker);
-        let number = windows::add(window, line.clone(), holds);
-        std::thread::spawn(move || sidebar::follow(&told, &line, false));
-        Ok(number)
-    }
-
-    /// Closes this window of its own. Nothing it held ends: another window
-    /// has it again, as it was here.
-    pub(super) fn close_own(&mut self, view: View) {
-        self.closed = true;
-        // From now on it has the keys no more, also for a program that is
-        // told so and for the system, which held them for Moonship alone.
-        self.key = false;
-        self.hold_keys();
-        self.tell_focus(view);
-        let part = self.take_all(view);
-        // Where one talks for no field of its own that ends with it.
-        self.voice.cancel();
-        view.release_private_pasteboard();
-        for _ in 0..windows::close(view, part) {
-            reply(Err("its window closed".into()));
-        }
-    }
-
     /// The words of the control channel about windows: which there are, a
-    /// line for one of them, and one of its own to open. What goes from one
-    /// to another, held back for as long as a file is there, and taken out
-    /// and put in again in this one. And a job begun in this one, which has
-    /// something to tell it for as long as a file is there.
+    /// line for one of them, and one of its own to open, behind the others.
+    /// What goes from one to another, held back for as long as a file is
+    /// there, and taken out and put in again in this one. And a job begun in
+    /// this one, which has something to tell it for as long as a file is
+    /// there.
     pub(super) fn obey_windows(&mut self, view: View, line: &str) {
         let words: Vec<&str> = line.splitn(3, ' ').collect();
         match words.as_slice() {
@@ -329,10 +346,8 @@ impl Viewer {
             }
             ["open-window", kind @ ("project" | "workspace"), of] => {
                 let of = (*of).to_owned();
-                match self.open_own(view, if *kind == "project" { Holds::Project(of) } else { Holds::Workspace(of) }) {
-                    Ok(number) => reply_text(&number.to_string()),
-                    Err(reason) => reply(Err(reason)),
-                }
+                let computer = self.connection.name().to_owned();
+                self.ask_for_window(view, &computer, if *kind == "project" { Holds::Project(of) } else { Holds::Workspace(of) }, true, true);
             }
             ["job", path] => {
                 let (path, waker) = (PathBuf::from(path), view.waker());

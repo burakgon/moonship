@@ -113,15 +113,16 @@ impl Viewer {
     /// Dock: the system brings what is open forward, and the main window
     /// opens again where it was closed.
     pub(super) fn reopened(&mut self, view: View) {
-        if windows::with("local", &Holds::Everything).is_none() {
+        if windows::main_away() {
             self.show_main(view);
         }
     }
 
     /// Close Tab where none is open: a window of its own closes, as there is
-    /// nothing else it could mean. The main one never does.
+    /// nothing else it could mean. The main one never does, nor the last one
+    /// in sight, as Moonship quits with that.
     pub(super) fn close_empty(&mut self, view: View) {
-        if !self.main() && self.bar.as_ref().is_some_and(Bar::nothing) {
+        if !self.main() && !windows::alone(view) && self.bar.as_ref().is_some_and(Bar::nothing) {
             self.close_window(view);
         }
     }

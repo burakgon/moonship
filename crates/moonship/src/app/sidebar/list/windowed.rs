@@ -204,7 +204,7 @@ mod tests {
     fn a_question_is_never_covered_and_the_tip_tells_of_the_window_all_the_same() {
         let mut bar = every_kind();
         assert_eq!((told(&bar, "asks"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks".into()));
-        bar.tell_windows(["work", "asks", "failed", "notes"].map(own).into_iter().chain([project("lumen")]).collect());
+        bar.tell_windows(["work", "asks", "failed", "notes"].map(own).into_iter().chain([project("lumen")]).collect::<Vec<_>>());
         assert_eq!(told(&bar, "work").as_deref(), Some("In its own window"));
         assert_eq!(told(&bar, "asks").as_deref(), Some("Allow edit?"));
         assert_eq!(told(&bar, "failed").as_deref(), Some("No such model"));
@@ -304,7 +304,8 @@ mod tests {
         assert_eq!(told(&bar, "work"), None);
         // In the place and the ink that the main window's list has for one
         // in a window of its own, and none for a question.
-        bar.windows.clear();
+        let back = ["work", "empty", "asks"].map(own).into_iter().filter_map(|holds| if let Holds::Workspace(id) = holds { Some(id) } else { None });
+        bar.tell_windows(Open { windows: vec![project("orbit")], back: back.collect() });
         see(&mut bar);
         assert_eq!(places(&bar), stood);
         assert_eq!((told(&bar, "work").as_deref(), told(&bar, "empty").as_deref(), told(&bar, "asks").as_deref()), (Some(MAIN), Some(MAIN), Some("Allow edit?")));

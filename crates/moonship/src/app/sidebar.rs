@@ -5,6 +5,7 @@
 pub(super) mod documents;
 pub(super) mod own_name;
 mod shape;
+pub use shape::Shape;
 pub(super) mod list;
 pub(super) mod panel;
 pub(super) mod tidy;
@@ -20,7 +21,7 @@ pub use asleep::Slept;
 mod closing;
 pub use closing::Stood;
 mod holds;
-pub use holds::Holds;
+pub use holds::{Holds, Open};
 mod new_work;
 pub mod parts;
 pub use parts::Goes;
@@ -519,7 +520,7 @@ pub struct Bar {
     /// What this window holds, and what those hold that are open for a
     /// project or a workspace of the computer, this one among them.
     holds: Holds,
-    windows: Vec<Holds>,
+    windows: holds::Open,
     /// What a computer said about the last one it made.
     pub word: Option<String>,
     /// Workspaces asked for on this computer that are not made yet, and
@@ -668,7 +669,7 @@ impl Bar {
         Bar {
             list: list::List::default(),
             holds: Holds::default(),
-            windows: Vec::new(),
+            windows: Default::default(),
             word: None,
             starting: Vec::new(),
             landed: Vec::new(),

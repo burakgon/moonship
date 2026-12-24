@@ -88,7 +88,7 @@ impl Viewer {
         // What held it up is done.
         if let Some((held, true)) = asked
             && held.kept
-            && !self.block_again()
+            && !self.block_again(view)
         {
             let held = held.clone();
             self.ask_again(view, held, true);
@@ -98,7 +98,7 @@ impl Viewer {
         }
         let Some(held) = self.again.told() else { return };
         match std::mem::take(&mut self.again.then) {
-            Then::Start(said) if !held.beyond(&said) && !self.block_again() => self.start_again(view),
+            Then::Start(said) if !held.beyond(&said) && !self.block_again(view) => self.start_again(view),
             _ if self.confirmation.is_some() => {}
             then => self.ask_again(view, held, !matches!(then, Then::Unasked)),
         }
@@ -119,9 +119,9 @@ impl Viewer {
     fn ask_again(&mut self, view: View, held: Held, pressed: bool) {
         let bar = self.local_bar().map(|(_, bar)| bar);
         let named = |id: u32| bar.map_or_else(|| format!("Terminal {id}"), |bar| upkeep::short(&bar.name(id)));
-        let pages = self.bar.iter().chain(self.fleet.every_bar().map(|(_, _, bar, _)| bar)).any(|bar| bar.browsers.keys().next().is_some());
-        let own = Own { documents: self.has_documents(), pages };
-        let blocked = self.block_again();
+        let stake = self.all_at_stake(view);
+        let own = Own { documents: stake.documents, pages: stake.pages };
+        let blocked = self.block_again(view);
         let words = Words { card: "again card", cancel: "later", accept: "again" };
         let mut question = Question::new(words, "Start the Terminals again?".into(), lines(&held, named, own, blocked, self.again.failed), "Start Again").declining("Later");
         question.waits = blocked || !held.kept;
@@ -135,8 +135,9 @@ impl Viewer {
 
     /// What quitting would lose or cut short, as an update's restart waits
     /// for it.
-    fn block_again(&self) -> bool {
-        self.block_restart() || self.starting.underway() || self.still_leaving().is_some()
+    fn block_again(&self, view: View) -> bool {
+        let stake = self.all_at_stake(view);
+        stake.waits || stake.making || stake.leaving.is_some()
     }
 
     /// Quits, and has a helper end the Core of the other login and open the
@@ -151,7 +152,7 @@ impl Viewer {
     }
 }
 
-/// The tabs that are the window's alone and go with it: any with a file or
+/// The tabs that are the windows' alone and go with them: any with a file or
 /// with changes, and any with a page of the browser.
 #[derive(Clone, Copy, Default)]
 struct Own {

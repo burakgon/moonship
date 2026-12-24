@@ -198,13 +198,10 @@ impl Viewer {
         native::set_pointer(Pointer::Arrow);
     }
 
-    pub(super) fn block_restart(&self) -> bool {
-        self.unsaved_files()
-            || self.unsent_pulls_listed()
-            || self.unmade_tasks_listed()
-            || self.unkept_servers_listed()
-            || self.shipping.busy()
-            || self.holds_a_close()
+    /// Whether something in one of the windows is to be ended first, before
+    /// Moonship begins anew.
+    fn block_restart(&self, view: View) -> bool {
+        self.all_at_stake(view).waits
     }
 
     pub(super) fn show_notes(&mut self, view: View, check: bool) {
@@ -241,7 +238,7 @@ impl Viewer {
         let page = Page {
             stage,
             preview,
-            blocked: target.is_some() && self.block_restart(),
+            blocked: target.is_some() && self.block_restart(view),
             can_check: self.updater.is_some(),
         };
         if self.notes.as_ref().is_some_and(|p| p.page == page) {
@@ -282,7 +279,7 @@ impl Viewer {
             Action::Check => self.show_notes(view, true),
             Action::Install(version) | Action::Restart(version) => {
                 if let Some(u) = &self.updater {
-                    if !self.block_restart() {
+                    if !self.block_restart(view) {
                         if matches!(action, Action::Restart(_)) {
                             u.restart(version);
                         } else {

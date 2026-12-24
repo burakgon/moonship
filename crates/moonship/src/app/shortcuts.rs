@@ -800,8 +800,8 @@ impl Keymap {
     }
 
     /// The menus of a window, with these keys. What the menus are made of
-    /// is kept as long as the App runs: a change makes others, and a few
-    /// changes a day are a few kilobytes.
+    /// is kept as long as the App runs: each window that opens and each
+    /// change makes others, of some ten kilobytes.
     pub fn menus(&self, which: &[Menu]) -> Vec<Menu> {
         let shown: Vec<isize> = which.iter().flat_map(|menu| menu.items.iter()).filter_map(|item| if let MenuItem::Command(_, tag, ..) = *item { Some(tag) } else { None }).collect();
         let mut given: Vec<isize> = Vec::new();

@@ -91,7 +91,8 @@ fn lacking(answers: &[Answer]) -> impl Iterator<Item = String> {
     answers.iter().flat_map(|(on, looked, _)| looked.map_or_else(|| vec![older(on)], |looked| looked.lacks(on)))
 }
 
-fn called(on: &str) -> &str {
+/// What a computer is called in a sentence.
+pub fn called(on: &str) -> &str {
     if on == "local" { "this computer" } else { on }
 }
 

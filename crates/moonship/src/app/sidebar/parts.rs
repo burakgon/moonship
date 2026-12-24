@@ -114,8 +114,8 @@ impl Bar {
     /// another one has already does not.
     pub fn goes_to(&mut self, holds: &Holds) -> Goes {
         let mut windows = self.windows.clone();
-        if !windows.contains(holds) {
-            windows.push(holds.clone());
+        if !windows.windows.contains(holds) {
+            windows.windows.push(holds.clone());
         }
         let before = std::mem::replace(&mut self.windows, windows);
         let goes = |workspace: &str| *self.window_of(workspace) == *holds;

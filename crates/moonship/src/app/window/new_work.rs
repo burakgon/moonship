@@ -93,6 +93,8 @@ impl Viewer {
             // What a new tab can be is asked under the strip's "+".
             Command::NewTabCard if self.bar.as_ref().is_some_and(|bar| bar.tabs_go_to().is_some()) => return Some(false),
             Command::ToggleSidebar | Command::ToggleInspector | Command::Review => return Some(false),
+            // The project it is written for is what these are about.
+            Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => return Some(false),
             Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders if self.files_shown() => return Some(false),
             _ => return None,
         }

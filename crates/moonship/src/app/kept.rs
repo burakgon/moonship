@@ -93,6 +93,14 @@ pub fn get(path: &Path) -> Option<Vec<u8>> {
     read(path).ok().flatten()
 }
 
+/// Has what is kept at `path` for this program alone, for as long as the
+/// file given back is open: none where another has it.
+pub fn hold(path: &Path) -> Option<fs::File> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path.parent()?).ok()?;
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path.with_extension("lock")).ok()?;
+    lock.try_lock().is_ok().then_some(lock)
+}
+
 /// The folder of what is kept of a kind.
 pub fn place(kind: &str) -> Option<PathBuf> {
     folder(kind)

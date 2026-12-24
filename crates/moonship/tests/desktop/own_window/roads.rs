@@ -7,10 +7,10 @@ use super::*;
 const ESCAPE: u16 = 0x35;
 
 /// What a person presses in a window.
-type Press = fn(&mut App);
+pub(super) type Press = fn(&mut App);
 
 /// The window with the keys, by its number.
-fn in_front(app: &mut App) -> Option<u32> {
+pub(super) fn in_front(app: &mut App) -> Option<u32> {
     let line = windows(app).into_iter().find(|line| line.contains(" keys "))?;
     line.split(' ').nth(1)?.parse().ok()
 }
@@ -338,4 +338,37 @@ fn a_server_chosen_in_a_chat_of_an_own_window_opens_in_the_main_one() {
     until(|| in_front(&mut app) == Some(1));
     let there = within(&mut app, own, App::scene);
     assert!(there.contains("\nparity-panel-mcp ") && !there.contains("\nsetting card "), "{there}");
+}
+
+/// A folder given from outside, as by the Finder, is a project: its page
+/// comes in front in the window that has the project, with what is typed
+/// meanwhile. The one it was given to stays as it was.
+#[test]
+fn a_folder_given_from_outside_opens_in_the_window_that_has_its_project() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    let shows = app.row("local.Atlas").unwrap().terminal;
+    let own = open(&mut app, &project(&host, "Orbit"));
+    let folder = host.0.join("Orbit");
+    leads(&mut app, 1, own, "a folder", |app| app.at_once(&[format!("open-path {}", folder.display()), "commit Fix the list".into()]));
+    within(&mut app, own, |app| {
+        until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Fix the list")));
+        assert_eq!(writes_for(app).as_deref(), Some("Orbit"));
+    });
+    assert!(!host.ok(&["read", &shows]).contains("Fix"));
+}
+
+/// The window a press leads to can close in the same moment: what was
+/// pressed is done where its workspace is then.
+#[test]
+fn a_press_that_leads_to_a_window_that_closes_is_done_in_the_main_one() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    let (search, _) = workspace(&host, "Search");
+    let own = open(&mut app, &format!("workspace {search}"));
+    keys_to(&mut app, Some(1));
+    assert!(app.row("local.Atlas").is_some_and(|row| row.front));
+    app.at_once(&[format!("window {own} quit"), "click-on workspace local.Search".into()]);
+    until(|| in_front(&mut app) == Some(1) && app.row("local.Search").is_some_and(|row| row.front));
+    assert_eq!(numbers(&mut app), [1]);
 }

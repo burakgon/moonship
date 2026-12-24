@@ -8,22 +8,23 @@
 //! has the list of everything, and does what is done once in the program.
 //! Each tells here what one sees in it, and hears here what another has to
 //! tell it.
-mod stub;
-pub use stub::{offer, offered, several};
+mod stands;
+pub use stands::Stands;
 
 use super::connection::{Connection, Line};
 use super::question::Tone;
-use super::sidebar::Holds;
+use super::sidebar::{Holds, Open, Shape};
 use super::window::{Part, Viewer};
 use crate::notifications::Read;
 use crate::settings::Settings;
 use desktop::window::{App, View, Window};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::fs::File;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// All that a window has so. Its `Viewer` holds it, and it goes with that.
 #[derive(Clone, Default)]
@@ -129,6 +130,9 @@ pub enum Word {
     /// What a window had of what this one has from now on. `asked` where it
     /// opened for that and waits for it.
     Part { from: View, part: Box<Part>, asked: bool },
+    /// It is to close. What it has goes where it was before; to the main
+    /// window, and in front there, where it is `asked` for there.
+    Close { asked: bool },
     /// A line of the control channel is for it.
     Say(String),
 }
@@ -155,8 +159,22 @@ struct Known {
     /// Whether it knows its computer's list: until then what it is for is
     /// still where it was.
     ready: bool,
-    /// Whether that is on its way to it.
+    /// Whether that is on its way to it: it does not show before.
     awaits: bool,
+    /// Whether it shows behind the others then: one that comes back, which
+    /// nobody asked for just now.
+    behind: bool,
+    /// Of a project's: the workspaces of it that were taken back into the
+    /// main window, by their ids.
+    back: Vec<String>,
+    /// Whether it was closed while others are open. The main one alone goes
+    /// on so, out of sight.
+    away: bool,
+    /// How it stands, as it said last, for it to be there again at the next
+    /// start: none of the main one before it said so.
+    stands: Option<Stands>,
+    /// What there is in it to lose as Moonship quits.
+    at_stake: AtStake,
     /// The Terminals that show in it.
     shows: Vec<u32>,
     /// Whether it is on the screen, as a test has it: none where the system
@@ -207,6 +225,14 @@ struct Register {
     /// The one with the keys: none while another program has them.
     keys: Option<View>,
     reach: Reach,
+    /// Whether a person is offered them.
+    offered: bool,
+    /// Those that were open when Moonship was closed and are not yet again,
+    /// and whether one could not open: then it waits for the next start.
+    returning: Vec<(Stands, bool)>,
+    /// What the main one had in front then, until it is so again.
+    had_in_front: Option<u32>,
+    kept: OnDisk,
     /// In a test, which words wait for as long as a file is there: what
     /// comes from another window, or that it is asked for.
     held_back: Option<(bool, PathBuf)>,
@@ -217,10 +243,28 @@ thread_local! {
 }
 
 impl Register {
-    fn add(&mut self, view: View, window: Option<(Window, Line)>, computer: &str, holds: Holds) -> u32 {
+    fn add(&mut self, view: View, window: Option<(Window, Line)>, computer: &str, holds: Holds, behind: bool) -> u32 {
         self.came += 1;
         let ready = window.is_none();
-        self.open.push(Known { number: self.came, view, window, next: None, computer: computer.to_owned(), holds, project: None, ready, awaits: !ready, shows: Vec::new(), visible: None, words: Vec::new() });
+        self.open.push(Known {
+            number: self.came,
+            view,
+            window,
+            next: None,
+            computer: computer.to_owned(),
+            holds,
+            project: None,
+            ready,
+            awaits: !ready,
+            behind,
+            back: Vec::new(),
+            away: false,
+            stands: None,
+            at_stake: AtStake::default(),
+            shows: Vec::new(),
+            visible: None,
+            words: Vec::new(),
+        });
         self.came
     }
 
@@ -229,13 +273,21 @@ impl Register {
     }
 
     /// The window that has what this one is for while this one does not: of
-    /// a workspace that of its project, else the main one.
+    /// a workspace that of its project, unless it was taken back from there,
+    /// else the main one.
     fn instead_of(&mut self, one: &Known) -> Option<&mut Known> {
         let shared = |known: &Known| {
-            known.ready && known.computer == one.computer && matches!((&one.holds, &known.holds), (Holds::Workspace(_), Holds::Project(root)) if one.project.as_ref() == Some(root))
+            known.ready && known.computer == one.computer && matches!((&one.holds, &known.holds), (Holds::Workspace(id), Holds::Project(root)) if one.project.as_ref() == Some(root) && !known.back.contains(id))
         };
         let at = self.open.iter().position(shared).or_else(|| self.open.iter().position(|known| known.holds == Holds::Everything))?;
         self.open.get_mut(at)
+    }
+
+    /// The main window has a workspace again that its project's window had.
+    fn take_back(&mut self, computer: &str, root: &str, id: &str) {
+        for known in self.open.iter_mut().filter(|known| known.computer == computer && matches!(&known.holds, Holds::Project(of) if of == root)) {
+            known.back.push(id.to_owned());
+        }
     }
 }
 
@@ -243,15 +295,52 @@ impl Register {
 pub fn begin(app: App, view: View, settings: Settings, secure: bool) {
     REGISTER.with_borrow_mut(|register| {
         (register.app, register.settings, register.secure) = (Some(app), settings, secure);
-        register.add(view, None, "", Holds::Everything);
+        register.add(view, None, "", Holds::Everything, false);
     });
 }
 
 /// Another window is open, for this of a computer. That stays where it is
-/// until this one can take it ([`ready`]). Its number.
-pub fn add(window: Window, line: Line, holds: Holds) -> u32 {
-    let (view, computer) = (window.view(), line.route.name().to_owned());
-    REGISTER.with_borrow_mut(|register| register.add(view, Some((window, line)), &computer, holds))
+/// until this one can take it ([`ready`]), and it does not show before:
+/// `behind` the others then, where it comes back by itself. Its number.
+pub fn add(window: Window, line: Line, stands: Stands, behind: bool) -> u32 {
+    let view = window.view();
+    REGISTER.with_borrow_mut(|register| {
+        let number = register.add(view, Some((window, line)), &stands.computer, stands.holds.clone(), behind);
+        if let Some(known) = register.known(view) {
+            known.stands = Some(stands);
+        }
+        number
+    })
+}
+
+/// Somebody asked for a window that is on its way: it comes in front.
+fn wanted(view: View) {
+    REGISTER.with_borrow_mut(|register| {
+        if let Some(known) = register.known(view) {
+            known.behind = false;
+        }
+    });
+}
+
+/// A window of its own has what it is for, and shows from now on: with the
+/// keys, or behind the main one where it came back by itself. A test's
+/// never comes to the screen.
+pub fn show(view: View, tested: bool) {
+    let behind = REGISTER.with_borrow(|register| {
+        let known = register.open.iter().find(|known| known.view == view)?;
+        register.open.iter().find(|main| known.behind && main.window.is_none()).map(|main| main.view)
+    });
+    match behind {
+        None if tested => bring_forward(view, true),
+        None => view.show(),
+        Some(_) if tested => {}
+        Some(main) => view.show_behind(main),
+    }
+}
+
+/// Whether one that is on its way comes in front, with the keys.
+pub fn comes_in_front(view: View) -> bool {
+    REGISTER.with_borrow(|register| register.open.iter().any(|known| known.view == view && known.awaits && !known.behind))
 }
 
 /// A window of its own knows its computer's list by now, and with it the
@@ -337,20 +426,29 @@ pub fn awaits(view: View) -> bool {
     REGISTER.with_borrow(|register| register.open.iter().any(|known| known.view == view && known.awaits))
 }
 
+/// Whether that was given to it, and it has it at its next wake.
+pub fn given(view: View) -> bool {
+    REGISTER.with_borrow(|register| register.open.iter().any(|known| known.view == view && known.words.iter().any(|word| matches!(word, Word::Part { .. }))))
+}
+
 /// A window of its own closes: the others know of it no more. `part` is what
 /// it had, which another has from now on; and so is what it was told and did
-/// not hear yet. It closes in the middle of an event of its own, so the main
-/// one takes it down once it is empty ([`closed`]). How many lines of the
-/// control channel nobody answers.
-pub fn close(view: View, part: Part) -> usize {
+/// not hear yet. Where it is `asked` for in the main one that has it, and in
+/// front, also while the window of its project is open. It closes in the
+/// middle of an event of its own, so the main one takes it down once it is
+/// empty ([`closed`]). How many lines of the control channel nobody answers.
+pub fn close(view: View, part: Part, asked: bool) -> usize {
     let Some((lines, heir, unheard)) = REGISTER.with_borrow_mut(|register| {
         register.keys = register.keys.filter(|front| *front != view);
         let at = register.open.iter().position(|known| known.view == view && known.window.is_some())?;
         let mut gone = register.open.remove(at);
+        if let (true, Holds::Workspace(id), Some(root)) = (asked, &gone.holds, &gone.project) {
+            register.take_back(&gone.computer, root, id);
+        }
         let (words, own): (Vec<Word>, Vec<Word>) =
-            std::mem::take(&mut gone.words).into_iter().partition(|word| !matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Say(_)));
+            std::mem::take(&mut gone.words).into_iter().partition(|word| !matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Close { .. } | Word::Say(_)));
         let heir = register.instead_of(&gone).map(|heir| {
-            heir.words.push(Word::Part { from: view, part: Box::new(part), asked: false });
+            heir.words.push(Word::Part { from: view, part: Box::new(part), asked });
             heir.words.extend(words.into_iter().map(|word| match word {
                 Word::Part { from, part, .. } => Word::Part { from, part, asked: false },
                 word => word,
@@ -370,6 +468,13 @@ pub fn close(view: View, part: Part) -> usize {
     }
     wake_all();
     unheard
+}
+
+/// A workspace goes back into the main window, and the one of its project
+/// keeps the others.
+pub fn take_back(computer: &str, root: &str, id: &str) {
+    REGISTER.with_borrow_mut(|register| register.take_back(computer, root, id));
+    wake_all();
 }
 
 /// The windows that closed and have nothing any more: they go as the caller
@@ -426,13 +531,323 @@ pub fn set_secure(on: bool) -> Vec<View> {
 }
 
 /// What the windows of their own hold of a computer, for the list of the one
-/// that asks: what this one is still to give another it has yet.
-pub fn held(asks: View, computer: &str) -> Vec<Holds> {
+/// that asks: what this one is still to give another it has yet. One that
+/// comes back has it from the start, before it is there.
+pub fn held(asks: View, computer: &str) -> Open {
     REGISTER.with_borrow(|register| {
         let gives = |to: View| register.open.iter().any(|known| known.view == asks && known.words.iter().any(|word| matches!(word, Word::Give(view) if *view == to)));
-        let own = register.open.iter().filter(|known| known.window.is_some() && known.ready && known.computer == computer && !gives(known.view));
-        own.map(|known| known.holds.clone()).collect()
+        let own = register.open.iter().filter(|known| known.window.is_some() && known.computer == computer);
+        let mut open = Open::default();
+        for known in own.filter(|known| known.ready && !gives(known.view)) {
+            open.windows.push(known.holds.clone());
+            open.back.extend_from_slice(&known.back);
+        }
+        for (stands, _) in register.returning.iter().filter(|(stands, failed)| stands.computer == computer && !failed) {
+            if !open.windows.contains(&stands.holds) {
+                open.windows.push(stands.holds.clone());
+            }
+        }
+        open
     })
+}
+
+/// Has a person be offered windows of their own, in the menus and in Search.
+pub fn offer() {
+    REGISTER.with_borrow_mut(|register| register.offered = true);
+    wake_all();
+}
+
+/// Whether they are. No setting and no key turns it on.
+pub fn offered() -> bool {
+    REGISTER.with_borrow(|register| register.offered)
+}
+
+/// Whether there is another window than the main one.
+pub fn several() -> bool {
+    REGISTER.with_borrow(|register| register.open.iter().any(|known| known.window.is_some() && !known.awaits))
+}
+
+/// Whether the main window is closed, out of sight, while others are open.
+pub fn main_away() -> bool {
+    REGISTER.with_borrow(|register| register.open.iter().any(|known| known.away))
+}
+
+/// Whether no other window than this one is in sight, or about to be as
+/// somebody asked for it: once this one closes Moonship quits.
+pub fn alone(view: View) -> bool {
+    REGISTER.with_borrow(|register| register.open.iter().all(|known| known.view == view || known.away || known.awaits && known.behind))
+}
+
+/// The window a person has before them, for what the system asks of all of
+/// them: the one with the keys, else the first in sight.
+pub fn in_sight() -> Option<View> {
+    REGISTER.with_borrow(|register| {
+        let seen = || register.open.iter().filter(|known| !known.away && !known.awaits).map(|known| known.view);
+        register.keys.filter(|keys| seen().any(|other| other == *keys)).or_else(|| seen().next())
+    })
+}
+
+/// The main window is on the screen, whoever had it come: also the Dock's
+/// menu, or a folder dropped on its icon.
+pub fn is_there(view: View) {
+    REGISTER.with_borrow_mut(|register| {
+        if let Some(known) = register.known(view) {
+            known.away = false;
+        }
+    });
+}
+
+/// Puts the main window out of sight, as it is closed while others are open.
+/// It goes on with all that is done once in the program, and is as it was
+/// once it is brought forward. The windows of a test are told what the
+/// system would say.
+pub fn put_away(view: View, tested: bool) {
+    REGISTER.with_borrow_mut(|register| {
+        if let Some(known) = register.known(view) {
+            known.away = true;
+        }
+    });
+    if !tested {
+        return view.put_away();
+    }
+    view.focus(false);
+    view.visible(false);
+    if let Some(next) = in_sight() {
+        next.focus(true);
+    }
+}
+
+/// With no window left in sight the main one is there again. Moonship comes
+/// in front of no other program with that.
+pub fn show_main(tested: bool) {
+    let main = REGISTER.with_borrow(|register| {
+        let gone = register.open.iter().all(|known| known.away || known.awaits && known.behind);
+        register.open.iter().find(|known| gone && known.away).map(|known| known.view)
+    });
+    if let Some(main) = main {
+        is_there(main);
+        if tested { main.visible(true) } else { main.show() }
+    }
+}
+
+/// How a window stands now, called by what it holds.
+pub fn stands(view: View, name: Option<&str>, shape: Shape, front: Option<u32>) {
+    let news = REGISTER.with_borrow_mut(|register| {
+        let several = register.open.len() > 1;
+        let Some(known) = register.known(view).filter(|known| !known.awaits) else { return false };
+        let same = known.stands.as_ref().is_some_and(|stands| stands.shape == shape && stands.front == front && name.is_none_or(|name| stands.name == name));
+        if !same {
+            let before = known.stands.take().map(|stands| stands.name).unwrap_or_default();
+            known.stands = Some(Stands { computer: known.computer.clone(), holds: known.holds.clone(), name: name.map_or(before, str::to_owned), shape, front });
+        }
+        !same && several
+    });
+    // Which keeps it on the disk.
+    if news && let Some(main) = with("", &Holds::Everything) {
+        main.waker().wake();
+    }
+}
+
+/// What a window of its own is called by what it holds, as it was last.
+pub fn called(view: View) -> Option<String> {
+    REGISTER.with_borrow(|register| {
+        let known = register.open.iter().find(|known| known.view == view)?;
+        known.stands.as_ref().map(|stands| stands.name.clone()).filter(|name| !name.is_empty())
+    })
+}
+
+/// The Terminal a window had in front as Moonship was closed. It is asked
+/// for once, as the window's list is there.
+pub fn had_in_front(view: View) -> Option<u32> {
+    REGISTER.with_borrow_mut(|register| {
+        let main = register.open.iter().any(|known| known.view == view && known.window.is_none());
+        if main { register.had_in_front.take() } else { register.known(view)?.stands.as_mut()?.front.take() }
+    })
+}
+
+/// What there is in a window to lose or to cut short as Moonship quits, or
+/// begins anew by itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AtStake {
+    /// Files with changes that are not saved.
+    pub files: bool,
+    /// Words on the page of a pull request that were not sent.
+    pub pulls: bool,
+    /// A scheduled task that was written and not made.
+    pub tasks: bool,
+    /// What was written on the page of the MCP servers and is kept nowhere,
+    /// or is on its way to be, as it is said.
+    pub servers: Vec<(Tone, String)>,
+    /// A workspace is being made.
+    pub making: bool,
+    /// One is being deleted, or a project removed: which, in a sentence.
+    pub leaving: Option<&'static str>,
+    /// Something Moonship waits for before it begins anew by itself.
+    pub waits: bool,
+    /// It asks its person something.
+    pub asks: bool,
+    /// It has tabs of its own, which do not come back: with files or
+    /// changes, and with pages of the browser.
+    pub documents: bool,
+    pub pages: bool,
+}
+
+impl AtStake {
+    /// That of two windows together.
+    #[must_use]
+    pub fn and(self, other: AtStake) -> AtStake {
+        AtStake {
+            files: self.files | other.files,
+            pulls: self.pulls | other.pulls,
+            tasks: self.tasks | other.tasks,
+            servers: self.servers.into_iter().chain(other.servers).collect(),
+            making: self.making | other.making,
+            leaving: self.leaving.or(other.leaving),
+            waits: self.waits | other.waits,
+            asks: self.asks | other.asks,
+            documents: self.documents | other.documents,
+            pages: self.pages | other.pages,
+        }
+    }
+}
+
+/// What there is to lose in a window from now on. Once that is over the main
+/// one, which can wait for it, goes on.
+pub fn at_stake(view: View, now: AtStake) {
+    let changed = REGISTER.with_borrow_mut(|register| Some(std::mem::replace(&mut register.known(view)?.at_stake, now.clone()) != now));
+    if changed == Some(true) && let Some(main) = with("", &Holds::Everything).filter(|main| *main != view) {
+        main.waker().wake();
+    }
+}
+
+/// What there is to lose in the other windows, all taken together.
+pub fn at_stake_elsewhere(view: View) -> AtStake {
+    REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.view != view).fold(AtStake::default(), |all, known| all.and(known.at_stake.clone())))
+}
+
+/// Another window with files that are not saved.
+pub fn unsaved(view: View) -> Option<View> {
+    REGISTER.with_borrow(|register| register.open.iter().find(|known| known.view != view && known.at_stake.files).map(|known| known.view))
+}
+
+/// What the disk has of the windows.
+#[derive(Default)]
+struct OnDisk {
+    /// Where, and its lock: none where nothing is kept, as of a window onto
+    /// one Terminal, or by an App opened beside the one that has the lock.
+    place: Option<(PathBuf, File)>,
+    text: String,
+    /// Since when they stand otherwise.
+    changed: Option<Instant>,
+    /// The program is about to end, which closes them all: the disk keeps
+    /// them as they were.
+    ends: bool,
+}
+
+/// They are kept so long after a change: several come together.
+const KEPT_AFTER: Duration = Duration::from_secs(1);
+
+impl Register {
+    /// Also those that are still to come back: the computer of one may not
+    /// answer for long.
+    fn to_keep(&self) -> String {
+        let there = |stands: &Stands| self.open.iter().any(|known| known.window.is_some() && stands.is(&known.computer, &known.holds));
+        let open = self.open.iter().filter_map(|known| known.stands.clone());
+        let returning = self.returning.iter().map(|(stands, _)| stands).filter(|stands| !there(stands)).cloned();
+        stands::text(&open.chain(returning).collect::<Vec<_>>())
+    }
+}
+
+/// Keeps on the disk how the windows stand, a moment after that changed.
+/// The main one does, at each wake.
+pub fn keep(view: View) {
+    let since = REGISTER.with_borrow_mut(|register| {
+        if register.kept.ends || register.kept.place.is_none() || register.to_keep() == register.kept.text {
+            register.kept.changed = None;
+            return None;
+        }
+        let before = register.kept.changed;
+        register.kept.changed.get_or_insert_with(Instant::now);
+        Some(before)
+    });
+    match since {
+        Some(Some(since)) if since.elapsed() >= KEPT_AFTER => keep_now(),
+        Some(None) => view.waker().wake_after(KEPT_AFTER + Duration::from_millis(1)),
+        Some(Some(_)) | None => {}
+    }
+}
+
+/// Keeps them as they stand now.
+fn keep_now() {
+    let kept = REGISTER.with_borrow_mut(|register| {
+        register.kept.changed = None;
+        let text = register.to_keep();
+        let place = register.kept.place.as_ref().filter(|_| !register.kept.ends && text != register.kept.text)?.0.clone();
+        register.kept.text.clone_from(&text);
+        Some((place, text))
+    });
+    if let Some((place, text)) = kept
+        && let Err(e) = super::kept::put(&place, text.as_bytes())
+    {
+        eprintln!("moonship: cannot keep which windows are open: {e}");
+    }
+}
+
+/// The program is about to end. The windows that are open now are there
+/// again at its next start, whatever is told of them from here on.
+pub fn ends() {
+    keep_now();
+    REGISTER.with_borrow_mut(|register| register.kept.ends = true);
+}
+
+/// The windows that were open as Moonship was closed are to be there again:
+/// those of the App whose own computer this is. A second one beside it opens
+/// none of them, and keeps none of its own.
+pub fn come_back(computer: &str) {
+    let Some((place, lock)) = super::kept::path("windows", &[computer]).and_then(|place| super::kept::hold(&place).map(|lock| (place, lock))) else { return };
+    let text = super::kept::get(&place).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+    let (main, own): (Vec<Stands>, Vec<Stands>) = stands::read(&text).into_iter().partition(|stands| stands.holds == Holds::Everything);
+    REGISTER.with_borrow_mut(|register| {
+        register.had_in_front = main.into_iter().find(|main| main.computer == computer).and_then(|main| main.front);
+        register.returning = own.into_iter().map(|stands| (stands, false)).collect();
+        (register.kept.place, register.kept.text) = (Some((place, lock)), text);
+    });
+}
+
+/// Those that are still to come back.
+pub fn returning() -> Vec<Stands> {
+    REGISTER.with_borrow(|register| register.returning.iter().filter(|(_, failed)| !failed).map(|(stands, _)| stands.clone()).collect())
+}
+
+/// What one of them held is gone.
+pub fn returns_no_more(computer: &str, holds: &Holds) {
+    REGISTER.with_borrow_mut(|register| register.returning.retain(|(stands, _)| !stands.is(computer, holds)));
+}
+
+/// A computer was removed: none comes back onto it.
+pub fn return_no_more(computer: &str) {
+    REGISTER.with_borrow_mut(|register| register.returning.retain(|(stands, _)| stands.computer != computer));
+}
+
+/// The windows onto another computer than this one, and those that are to
+/// come back, which have none yet: with its name, and what each is called.
+pub fn onto_computers() -> Vec<(Option<View>, String, String)> {
+    REGISTER.with_borrow(|register| {
+        let open = register.open.iter().filter(|known| known.window.is_some()).filter_map(|known| Some((Some(known.view), known.stands.as_ref()?)));
+        let returning = register.returning.iter().map(|(stands, _)| (None, stands));
+        open.chain(returning).filter(|(_, stands)| stands.computer != "local").map(|(view, stands)| (view, stands.computer.clone(), stands.name.clone())).collect()
+    })
+}
+
+/// One could not open: the main window has what it holds, and the next
+/// start tries again.
+pub fn stays_away(computer: &str, holds: &Holds) {
+    REGISTER.with_borrow_mut(|register| {
+        for (stands, failed) in &mut register.returning {
+            *failed |= stands.is(computer, holds);
+        }
+    });
+    wake_all();
 }
 
 /// The window that holds this of a computer. The main one has everything,
@@ -507,17 +922,31 @@ pub fn front_beside(view: View, computer: &str) -> Option<Front> {
     front().filter(|front| front.view != view && front.computer == computer)
 }
 
+/// Whether a window has the keys.
+pub fn has_keys(view: View) -> bool {
+    REGISTER.with_borrow(|register| register.keys == Some(view))
+}
+
 /// The Terminals of a computer a person has before them: an agent there that
 /// comes to need them rings nowhere.
 pub fn seen(computer: &str) -> Vec<u32> {
     front().filter(|front| front.computer == computer).map(|front| front.shows).unwrap_or_default()
 }
 
-/// Brings a window forward, with the keys. A test's window never comes to
-/// the screen, so there the windows are told what the system would say.
+/// Brings a window forward, with the keys. One that waits for what it is for
+/// comes once it has that. A test's window never comes to the screen, so
+/// there the windows are told what the system would say.
 pub fn bring_forward(view: View, tested: bool) {
+    if awaits(view) {
+        return wanted(view);
+    }
+    let was_away = REGISTER.with_borrow(|register| register.open.iter().any(|known| known.view == view && known.away));
+    is_there(view);
     if !tested {
         return view.bring_forward();
+    }
+    if was_away {
+        view.visible(true);
     }
     let before = REGISTER.with_borrow(|register| register.keys).filter(|before| *before != view);
     if let Some(before) = before {
@@ -538,6 +967,22 @@ pub fn tell(view: View, word: Word) -> Result<(), Word> {
     })?;
     view.waker().wake();
     Ok(())
+}
+
+/// Has another window do something now, after what it was told before, for
+/// the caller to know what that says before it goes on. One in the middle
+/// of an event does it after that, and one that waits for what it is for
+/// once it has that.
+pub fn have(view: View, act: impl FnOnce(&mut Viewer, View) + 'static) {
+    if tell(view, Word::Do(Box::new(act))).is_ok() {
+        view.hear();
+    }
+}
+
+/// The other windows that have something: not those that wait for it.
+pub fn others(view: View) -> Vec<View> {
+    let has = |known: &&Known| known.view != view && (!known.awaits || known.words.iter().any(|word| matches!(word, Word::Part { .. })));
+    REGISTER.with_borrow(|register| register.open.iter().filter(has).map(|known| known.view).collect())
 }
 
 /// Tells the main window something.
@@ -565,7 +1010,7 @@ pub fn word(view: View) -> Option<Word> {
         let next = known.window.as_ref().and_then(|(_, line)| reach.way(line.route.name()).filter(|way| !way.same(&line.route)));
         let (mut waits, mut later) = (known.awaits, false);
         let at = known.words.iter().position(|word| match word {
-            Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Say(_) => true,
+            Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Close { .. } | Word::Say(_) => true,
             Word::Part { .. } | Word::Give(_) if held_back == Some(matches!(word, Word::Part { .. })) => {
                 (waits, later) = (true, true);
                 false
@@ -577,7 +1022,15 @@ pub fn word(view: View) -> Option<Word> {
             Word::Go(..) | Word::Told(..) | Word::Page(_) | Word::Do(_) | Word::Give(_) => !waits,
         });
         let word = at.map(|at| known.words.remove(at));
-        known.awaits &= !matches!(word, Some(Word::Part { asked: true, .. }));
+        if matches!(word, Some(Word::Part { asked: true, .. })) && std::mem::take(&mut known.awaits) {
+            // It has its own from here on: as it closes its project's has
+            // that again, also where it was taken back from there before.
+            let (computer, holds) = (known.computer.clone(), known.holds.clone());
+            for known in register.open.iter_mut().filter(|known| known.computer == computer) {
+                known.back.retain(|id| !matches!(&holds, Holds::Workspace(own) if own == id));
+            }
+            register.returning.retain(|(stands, _)| !stands.is(&computer, &holds));
+        }
         (word, later)
     });
     if later {
@@ -594,7 +1047,8 @@ pub fn hold_back(parts: bool, file: PathBuf) {
 
 /// The windows for the control channel, a line each: its number, its
 /// computer, what it holds, whether that is still on its way to it, whether
-/// it has the keys, the Terminals that show in it, and its title.
+/// it is out of sight or has the keys, the Terminals that show in it, and
+/// its title.
 pub fn describe() -> String {
     let known: Vec<(View, String)> = REGISTER.with_borrow(|register| {
         let line = |known: &Known| {
@@ -603,7 +1057,7 @@ pub fn describe() -> String {
                 Holds::Project(folder) => format!("project {folder}"),
                 Holds::Workspace(id) => format!("workspace {id}"),
             };
-            let keys = if known.awaits { " awaits" } else if register.keys == Some(known.view) { " keys" } else { "" };
+            let keys = if known.awaits { " awaits" } else if known.away { " away" } else if register.keys == Some(known.view) { " keys" } else { "" };
             let shows: String = known.shows.iter().map(|id| format!(" {id}")).collect();
             (known.view, format!("window {} {} {holds}{keys} shows{shows}", known.number, known.computer))
         };

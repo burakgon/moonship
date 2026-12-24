@@ -17,7 +17,7 @@ One window shows one workspace at a time. Whoever has two screens wants a projec
 - **There is one microphone.** Whoever talks in a second window ends the first, and what was said there lands where it began.
 - **A page of the browser belongs to one window, and goes to another as the same page.** What is typed in it stays, its scroll, its sound and the field that has the keys, and its site is not asked again, on the Mac and on Linux under X11 and Wayland. A playing film was at most 0.04 s without a picture on the Mac and 0.07 s on Linux, once 0.61 s; of its sound at most 0.03 s were lost (24 December 2026; a real pointer, keys and an input method on Wayland not tried).
 - **Closing a window of its own asks nothing and ends nothing.** What it held is in the window that has it by the rule above, and the main one stays on what it shows.
-- **A window opens at a press, or because it was open when Moonship was closed.** Never by itself.
+- **A window opens at a press, or because it was open when Moonship was closed.** Never by itself. Of two Moonships beside each other the first one keeps which windows are open: the other has its main window, and what else is opened there is not there again.
 
 ## Considered options
 
@@ -31,7 +31,7 @@ One window shows one workspace at a time. Whoever has two screens wants a projec
 
 ## Consequences
 
-- Each window has a connection to the Core, surfaces and glyphs of its own: it costs memory, and typing costs what it did, as a Terminal is drawn in one window.
+- Each window has a connection to the Core, surfaces and glyphs of its own. It costs some 50 MB and gives all of it back as it closes (1000 × 700 points at twice the pixels, on Linux where the processor draws, 24 December 2026). Typing costs what it did, as a Terminal is drawn in one window.
 - A duty that is added has to be the main window's, and what a part keeps between two pictures has to be each window's own (`app/windows.rs`). A test with two windows in one program says of each duty that it is done once, also with the main window out of sight.
 - Whatever is added about a workspace gets a field in the `Part` that goes from window to window. It is taken apart by all their names, so one that is forgotten there is said by the compiler; one that never gets a field is left behind without a word. A test takes a workspace out and puts it in again and compares what the window tells of itself.
 - What wakes a window for work that can go along is asked for with `View::waker`, and with `View::own_waker` for what stays: from the handing over on, work begun before wakes both windows.

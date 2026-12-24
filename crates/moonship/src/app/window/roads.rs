@@ -131,6 +131,11 @@ impl Viewer {
     }
 
     fn led(&mut self, view: View, computer: Option<&str>, press: impl FnOnce(&mut Viewer, View)) {
+        // The one that was told this can have closed since: what it had is
+        // here now, and so is this.
+        if !windows::has_keys(view) {
+            windows::bring_forward(view, self.control);
+        }
         self.asked_for(view);
         match computer.filter(|computer| *computer != self.connection.name()) {
             Some(computer) if !self.go_to(view, computer) => self.no_answer(view, computer),

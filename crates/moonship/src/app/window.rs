@@ -402,6 +402,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             eprintln!("moonship: browser control unavailable: {reason}");
         }
     }
+    windows::come_back(connection.name());
     let line = connection.line(&waker);
     std::thread::spawn(move || sidebar::follow(&told, &line, true));
     if control {
@@ -686,6 +687,7 @@ fn open(
         role,
         regained: false,
         gave_front: false,
+        among: Default::default(),
         typed: Vec::new(),
         closed: false,
         keymap: keymap.clone(),
@@ -1459,6 +1461,8 @@ pub(super) struct Viewer {
     regained: bool,
     /// What was in front here went to a window of its own.
     gave_front: bool,
+    /// What it has to do with the others besides.
+    among: own::Among,
     /// What was typed in another window for Terminals that show here next.
     typed: Vec<(u32, pane::Typed)>,
     /// This window of its own closed, and is still to be taken down.
@@ -1492,16 +1496,21 @@ impl Handler for Viewer {
         if self.closed {
             return;
         }
-        // A quit asked for outside the window asks about what is not saved
-        // as closing the window does. One of its own closes without a
-        // question: another has all of it then.
-        let event = if matches!(event, Event::Quit) { Event::Close } else { event };
-        if matches!(event, Event::Close) && !self.main() {
-            return self.close_own(view);
-        }
-        if matches!(event, Event::Reopen) {
-            return self.reopened(view);
-        }
+        // A quit asked for outside the windows asks about what is not saved
+        // as closing the last one does.
+        let event = match event {
+            Event::Quit if self.asked_to_quit(view) => return,
+            Event::Quit => Event::Close,
+            // While there are others it closes alone, without a question.
+            Event::Close if !windows::alone(view) => return self.close_window(view),
+            Event::Reopen => return self.reopened(view),
+            Event::Visible(true) | Event::Focus(true) => {
+                windows::is_there(view);
+                event
+            }
+            event => event,
+        };
+        let Some(event) = self.typed_here(view, event) else { return };
         if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
             view.request_frame();
         }
@@ -3040,6 +3049,9 @@ impl Viewer {
         }
         self.take_told(view);
         self.ask_for_its_own(view);
+        if self.closes_with_its_own(view) {
+            return;
+        }
         self.follow_again(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
             self.deliver_alert(&self.connection.clone(), alert);
@@ -4492,25 +4504,31 @@ impl Viewer {
         }
     }
 
-    /// Quits, installing first an update that is ready: the next launch
-    /// is of it, and the Terminals run on in it. A window of its own only
-    /// closes.
+    /// Quits, and all windows with this one. The next start has them again.
     fn quit(&mut self, view: View) {
-        if !self.main() {
-            return self.close_own(view);
+        windows::ends();
+        for other in windows::others(view) {
+            windows::have(other, |other, view| other.wind_up(view));
         }
-        self.end_closings(view);
+        self.wind_up(view);
         // Drafts let go in a list still open go now: an App that quits, also
         // for an update, closes its lists (0.29).
         super::talk::let_go_pending();
         super::line_notes::flush_waiting();
+        self.app.terminate();
+    }
+
+    /// What this window does last as Moonship quits. The main one installs
+    /// an update that is ready: the next launch is of it, and the Terminals
+    /// run on in it.
+    fn wind_up(&mut self, view: View) {
+        self.end_closings(view);
         self.keep_shipping_words();
         self.settle_mcp(view);
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }
         view.release_private_pasteboard();
-        self.app.terminate();
     }
 
     /// Shows where an update stands; once one is installed, opens the App
@@ -4525,7 +4543,8 @@ impl Viewer {
         if !matches!(stage, Stage::Installed(_)) || self.relaunched.is_some() {
             return;
         }
-        if self.block_restart() || self.confirmation.is_some() {
+        let stake = self.all_at_stake(view);
+        if stake.waits || stake.asks {
             return;
         }
         let Some(updater) = &self.updater else { return };
@@ -4684,12 +4703,12 @@ impl Viewer {
                 Err(reason) => reply(Err(reason)),
             },
             ["look-sheet", words @ ..] => self.obey_look(view, words),
-            ["quit"] => {
-                self.quit(view);
-                if !self.main() {
-                    reply(Ok(()));
-                }
+            // A window of its own goes by it alone, as by Close Window.
+            ["quit"] if !self.main() => {
+                self.close_own(view, false);
+                reply(Ok(()));
             }
+            ["quit"] => self.quit(view),
             #[cfg(target_os = "macos")]
             ["native-close" | "native-quit"] => {
                 self.app.request_close(view, words[0] == "native-close");

@@ -1,0 +1,64 @@
+//! The windows that were open as Moonship was closed are there again at its
+//! next start: each once its computer answers and tells what it has, where
+//! it stood, and behind the main one, which keeps the keys.
+use super::*;
+
+impl Viewer {
+    pub(super) fn tend_returning(&mut self, view: View) {
+        self.look_where_one_was(view);
+        for stands in windows::returning() {
+            let on_its_way = self.among.opening.iter().any(|opening| opening.is_for(&stands));
+            if on_its_way || windows::with(&stands.computer, &stands.holds).is_some() {
+                continue;
+            }
+            let Some(bar) = self.list_there(&stands.computer) else { continue };
+            if bar.name_held(&stands.holds).is_none() {
+                windows::returns_no_more(&stands.computer, &stands.holds);
+                self.say_gone(view, Some(stands.name));
+                continue;
+            }
+            let size = bar.opens_at(&stands.holds);
+            self.begin_window(view, opening::Wanted { stands, size, from: view, behind: true, numbered: false });
+        }
+    }
+
+    /// The list of a computer that answers, once that told its projects.
+    fn list_there(&self, computer: &str) -> Option<&Bar> {
+        let bar = if self.connection.name() == computer {
+            self.bar.as_ref().filter(|_| self.told && !self.connection.stale())
+        } else {
+            self.fleet.ready_bars().find(|(name, _)| *name == computer).map(|(_, bar)| bar)
+        };
+        bar.filter(|bar| bar.projects.ready)
+    }
+
+    /// The main window has in front again what it had. The computer has one
+    /// Terminal in front for all windows, which can be another one's.
+    fn look_where_one_was(&mut self, view: View) {
+        let Some(bar) = self.list_there(self.connection.name()) else { return };
+        let Some(id) = windows::had_in_front(view) else { return };
+        if bar.focus() != Some(id) && bar.has_terminal(id) && bar.window_with(id) == Some(bar.window_holds()) {
+            self.look_at(view, id);
+        }
+    }
+
+    /// The windows onto a computer that was removed close, and those that
+    /// were to come back do not.
+    pub(super) fn tend_removed(&mut self, view: View) {
+        for (_, computer, _) in windows::onto_computers() {
+            if self.fleet.connected(&computer).is_some() {
+                self.among.saved.insert(computer);
+            }
+        }
+        let removed: Vec<String> = self.among.saved.extract_if(|computer| self.fleet.connected(computer).is_none()).collect();
+        for (own, computer, name) in windows::onto_computers().into_iter().filter(|(_, computer, _)| removed.contains(computer)) {
+            match own {
+                Some(own) => {
+                    let _ = windows::tell(own, Word::Close { asked: false });
+                }
+                None => windows::return_no_more(&computer),
+            }
+            self.say_gone(view, Some(name));
+        }
+    }
+}

@@ -1,0 +1,621 @@
+//! How windows of their own come and go: what shows while one opens and
+//! where none can, the main one closed while others are open, Quit for all
+//! of them at once, and all of them there again at the next start.
+use super::super::closing::toasts;
+use super::roads::{Press, in_front};
+use super::seen::{orbit_and_atlas, workspace};
+use super::*;
+
+const OPEN: &str = "command 345";
+const BACK: &str = "command 346";
+const CLOSE: &str = "command 347";
+const MAIN: &str = "command 348";
+const QUIT: &str = "command 23";
+const ESCAPE: u16 = 0x35;
+
+/// The App as it starts, with whatever comes back by itself.
+fn starts(host: &Client) -> App {
+    let mut app = App::notified(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nprojects-ready");
+    app.ask("windows on");
+    app
+}
+
+/// Gives a window the last line of all: the program ends, and nothing is
+/// asked before.
+#[track_caller]
+fn ends(mut app: App, window: u32, line: &str) {
+    use std::io::Write;
+    app.window = window;
+    let line = app.line(line);
+    app.child.stdin.as_mut().unwrap().write_all(line.as_bytes()).unwrap();
+    let deadline = patience();
+    while app.child.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the App asked something, or never quit");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ended = app.child.wait().unwrap();
+    assert!(ended.success(), "{ended:?}");
+}
+
+/// The windows by what they hold and show, once each has what it is for: in
+/// order, whatever their numbers are.
+#[track_caller]
+fn stand(app: &mut App, count: usize) -> Vec<String> {
+    until(|| {
+        let windows = windows(app);
+        windows.len() == count && !windows.iter().any(|line| line.contains(" awaits "))
+    });
+    windows(app).iter().map(|line| line.splitn(3, ' ').nth(2).unwrap().replace(" keys ", " ").replace(" away ", " ")).collect()
+}
+
+/// What the disk has of the windows.
+fn kept(host: &Client) -> String {
+    let files = std::fs::read_dir(host.0.join("state/windows")).into_iter().flatten().flatten();
+    files.map(|file| std::fs::read_to_string(file.path()).unwrap_or_default()).collect()
+}
+
+/// Closes a window as its button does.
+fn shut(app: &mut App) {
+    if cfg!(target_os = "macos") {
+        app.ask("native-close");
+    } else {
+        app.click("button close-window");
+    }
+}
+
+/// Waits for the main window's corner to say this.
+#[track_caller]
+fn corner_says(app: &mut App, words: &str) {
+    let (mut said, deadline) = (Vec::new(), patience());
+    while !said.iter().any(|said| said == words) {
+        assert!(std::time::Instant::now() < deadline, "not {words}, but {said:?}");
+        said.extend(toasts(app));
+        said.dedup();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Whether a window has the file open with changes that are not saved.
+fn unsaved(app: &mut App) -> bool {
+    app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true"))
+}
+
+/// A file of a project open in a window, with something written in it that
+/// is not saved.
+#[track_caller]
+fn write_in_a_file(app: &mut App, words: &str) {
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(app, "\nfiles-lines ");
+    app.ask("select-all");
+    app.ask(&format!("commit {words}"));
+    until(|| unsaved(app));
+}
+
+/// A window opens at a press with what was in front, comes forward with it,
+/// and the one it was in shows what was there before. Any window can ask for
+/// one, and what has one already comes forward.
+#[test]
+fn a_window_of_its_own_comes_forward_with_what_was_in_front_and_any_window_opens_one() {
+    let host = Client::new();
+    let (mut app, asks) = orbit_and_atlas(&host);
+    let beside = app.row("local.Atlas").unwrap().terminal;
+    app.ask("windows on");
+    keys_to(&mut app, Some(1));
+    app.click("workspace local.Orbit");
+    until(|| app.scene().contains("\nnew-lead page "));
+    app.ask(OPEN);
+    until(|| in_front(&mut app) == Some(2));
+    assert!(windows(&mut app)[1].starts_with("window 2 local project "), "{:?}", windows(&mut app));
+    within(&mut app, 2, |app| {
+        see(app, "\nnew-lead page ");
+        app.click("workspace local.Search");
+        see(app, &format!("\ntab {asks} "));
+        app.click(&format!("tab {asks}"));
+        see(app, &format!("\npane {asks} "));
+        // From there: the main one opens it, and it is this one's no more.
+        app.ask(OPEN);
+    });
+    until(|| in_front(&mut app) == Some(3));
+    let (search, _) = workspace(&host, "Search");
+    let [main, orbit, own] = &stand(&mut app, 3)[..] else { panic!() };
+    assert_eq!(own, &format!("local workspace {search} shows {asks}"));
+    assert!(main.ends_with(&format!(" everything shows {beside}")), "{main}");
+    assert!(orbit.contains(" project ") && !orbit.ends_with(&format!(" {asks}")), "{orbit}");
+    // Asked for once more it comes forward, and no second one opens.
+    keys_to(&mut app, Some(1));
+    app.right_click("workspace local.Search");
+    assert!(!app.menu().contains(&"Open in New Window".to_owned()), "{:?}", app.menu());
+    send_key(&mut app, ESCAPE, 0);
+    app.click("workspace local.Search");
+    until(|| in_front(&mut app) == Some(3));
+    assert_eq!(numbers(&mut app), [1, 2, 3]);
+}
+
+/// Until its own window has it a workspace is in front where it was. Where
+/// that never comes, as its computer does not answer, the window is given
+/// up after five seconds: nothing has moved, and the corner says why.
+#[test]
+fn where_no_window_can_open_all_is_where_it_was_and_the_corner_says_why() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    let mut app = main_window(&host, &there);
+    app.ask("windows on");
+    keys_to(&mut app, Some(1));
+    let holds = host.0.join("holds");
+    std::fs::write(&holds, "").unwrap();
+    app.ask(&format!("hold-back give {}", holds.display()));
+    let before = app.scene();
+    app.ask(OPEN);
+    until(|| windows(&mut app).len() == 2);
+    assert!(windows(&mut app)[0].ends_with(&format!(" keys shows {there}")), "{:?}", windows(&mut app));
+    // Asked for twice, it is one.
+    app.ask(OPEN);
+    app.ask("commit goes on");
+    until(|| rows_of(&host, &there).contains("goes"));
+    until(|| toasts(&mut app) == ["Could not open a window: this computer does not answer"]);
+    assert_eq!(numbers(&mut app), [1]);
+    assert!(windows(&mut app)[0].ends_with(&format!(" keys shows {there}")), "{:?}", windows(&mut app));
+    let row = |scene: &str| scene.lines().find(|line| line.starts_with("workspace local.Orbit ")).map(str::to_owned);
+    assert_eq!(row(&app.scene()), row(&before));
+    // It answers again, and the window opens.
+    std::fs::remove_file(&holds).unwrap();
+    app.ask(OPEN);
+    until(|| in_front(&mut app).is_some_and(|number| number != 1));
+    assert!(windows(&mut app)[1].ends_with(&format!(" keys shows {there}")), "{:?}", windows(&mut app));
+}
+
+/// What is typed while a window opens with what was in front is for that:
+/// not a letter goes to what shows here since.
+#[test]
+fn what_is_typed_while_a_window_opens_is_written_in_it() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    app.back_to("local.Orbit");
+    see(&mut app, &format!("\npane {there} "));
+    app.ask("windows on");
+    keys_to(&mut app, Some(1));
+    let holds = host.0.join("holds");
+    std::fs::write(&holds, "").unwrap();
+    app.ask(&format!("hold-back part {}", holds.display()));
+    app.ask(OPEN);
+    until(|| windows(&mut app)[0].ends_with(&format!(" keys shows {beside}")));
+    app.ask("commit first");
+    app.ask("paste second");
+    std::fs::remove_file(&holds).unwrap();
+    until(|| in_front(&mut app) == Some(2));
+    until(|| rows_of(&host, &there).contains("firstsecond"));
+    // Each has its own from then on, also the first once it has the keys.
+    keys_to(&mut app, Some(1));
+    app.ask("commit third");
+    until(|| rows_of(&host, &beside).contains("third"));
+    assert!(!rows_of(&host, &beside).contains("first") && !rows_of(&host, &there).contains("third"));
+}
+
+/// The main window closes like any other while there are others, and goes on
+/// out of sight with what is done once in the program: it comes back as it
+/// was. With the last one in sight Moonship quits.
+#[test]
+fn the_main_window_closed_comes_back_and_the_last_one_closed_quits() {
+    let host = Client::new();
+    let there = agent(&host, "Orbit", ASKS);
+    let beside = agent(&host, "Atlas", ASKS);
+    let mut app = main_window(&host, &beside);
+    app.ask("notify-auth granted");
+    app.ask("windows on");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(1));
+    let away = |app: &mut App| windows(app)[0].starts_with("window 1 local everything away ");
+    shut(&mut app);
+    until(|| away(&mut app) && in_front(&mut app) == Some(own));
+    assert_eq!(ring_of(&mut app, &host, &there), Default::default());
+    assert_eq!(ring_of(&mut app, &host, &beside), (vec![], vec![format!("{beside}*")]));
+    // Its icon brings it back, and so do its command and a press on what it
+    // has.
+    app.ask("reopen");
+    until(|| in_front(&mut app) == Some(1));
+    assert!(windows(&mut app)[0].ends_with(&format!(" keys shows {beside}")), "{:?}", windows(&mut app));
+    let ways: [(&str, Press); 2] = [("its command", |app| drop(app.ask(MAIN))), ("what it has", |app| {
+        app.search("Atlas");
+        app.pick("Atlas");
+    })];
+    for (way, press) in ways {
+        app.ask(CLOSE);
+        until(|| away(&mut app));
+        within(&mut app, own, press);
+        until(|| in_front(&mut app) == Some(1));
+        assert!(!away(&mut app), "{way}");
+    }
+    // With its window the last one in sight, one asks for nothing by a key
+    // that closes a tab. Closed itself, all ends; both are there again.
+    app.ask(CLOSE);
+    until(|| away(&mut app));
+    ends(app, own, CLOSE);
+    let mut app = starts(&host);
+    assert!(stand(&mut app, 2)[1].contains(" project "), "{:?}", windows(&mut app));
+    assert!(!away(&mut app), "{:?}", windows(&mut app));
+}
+
+/// Where a window of its own is the last one in sight, the key that closes a
+/// tab does nothing where none is open: Moonship would quit with it.
+#[test]
+fn the_key_that_closes_a_tab_never_quits() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    let notes = app.row("local.Atlas").unwrap().terminal;
+    let own = open(&mut app, &project(&host, "Atlas"));
+    keys_to(&mut app, Some(1));
+    app.ask(CLOSE);
+    until(|| in_front(&mut app) == Some(own));
+    host.ok(&["close", &notes]);
+    within(&mut app, own, |app| {
+        see(app, "\nnew-lead page ");
+        app.ask("command 7");
+        app.still();
+    });
+    assert_eq!(numbers(&mut app), [1, own]);
+}
+
+/// Quit is for all windows, whichever has the keys: a file with changes is
+/// asked about in the window it is in, one after the other, and what else
+/// would be lost is asked once.
+#[test]
+fn quitting_asks_once_for_all_windows() {
+    const LOST: &str = "A new scheduled task you did not save is lost.";
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    list::two_workspaces(&host);
+    let nova = terminal_in(&host, "Nova", "New");
+    for folder in ["Orbit", "Nova"] {
+        std::fs::write(host.0.join(folder).join("notes.txt"), "Original\n").unwrap();
+    }
+    let mut app = main_window(&host, &nova);
+    app.ask("windows on");
+    let [orbit, nova] = ["Orbit", "Nova"].map(|folder| {
+        let own = open(&mut app, &project(&host, folder));
+        within(&mut app, own, |app| write_in_a_file(app, &format!("New-in-{folder}")));
+        own
+    });
+    app.ask("command 401");
+    see(&mut app, "\ntasks field Name ");
+    app.ask("commit Weekly notes");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Weekly notes")));
+    app.ask("command 7");
+    until(|| !app.scene().contains("\ntasks page "));
+
+    let asks_about_its_file = |app: &mut App, own: u32| {
+        until(|| in_front(app) == Some(own));
+        within(app, own, |app| see(app, "\nfile savethen "));
+        let others = numbers(app).into_iter().filter(|number| *number != own).collect::<Vec<_>>();
+        for other in others {
+            let scene = within(app, other, App::scene);
+            assert!(!scene.contains("\nfile savethen ") && !scene.contains("\nquit "), "window {other}: {scene}");
+        }
+    };
+    // Whoever is asked and stays has all as it was.
+    keys_to(&mut app, Some(1));
+    app.ask(QUIT);
+    asks_about_its_file(&mut app, orbit);
+    within(&mut app, orbit, |app| app.click("file cancel"));
+    until(|| !within(&mut app, orbit, App::scene).contains("\nfile savethen "));
+    assert_eq!(numbers(&mut app), [1, orbit, nova]);
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "Original\n");
+    // From one of its own: its file first, then the other's, then the rest.
+    keys_to(&mut app, Some(nova));
+    within(&mut app, nova, |app| app.ask(QUIT));
+    asks_about_its_file(&mut app, nova);
+    within(&mut app, nova, |app| app.click("file savethen"));
+    asks_about_its_file(&mut app, orbit);
+    within(&mut app, orbit, |app| app.click("file savethen"));
+    let asks = |app: &mut App, window: u32| within(app, window, App::scene).matches(LOST).count();
+    until(|| asks(&mut app, orbit) == 1);
+    assert_eq!([asks(&mut app, 1), asks(&mut app, nova)], [0, 0]);
+    // Asked for again elsewhere, it is that one's question.
+    keys_to(&mut app, Some(1));
+    app.ask(QUIT);
+    until(|| asks(&mut app, 1) == 1 && asks(&mut app, orbit) == 0);
+    // What was written since is asked about before Moonship goes.
+    within(&mut app, nova, |app| write_in_a_file(app, "Newer-in-Nova"));
+    app.click("quit discard");
+    asks_about_its_file(&mut app, nova);
+    within(&mut app, nova, |app| app.click("file savethen"));
+    until(|| asks(&mut app, nova) == 1);
+    ends(app, nova, "click-on quit discard");
+    for (folder, words) in [("Orbit", "New-in-Orbit"), ("Nova", "Newer-in-Nova")] {
+        assert_eq!(std::fs::read_to_string(host.0.join(folder).join("notes.txt")).unwrap().trim(), words);
+    }
+}
+
+/// What is written on the page of the MCP servers is the main window's, and
+/// a quit asked for in another one asks about it all the same. What stands in
+/// a field there and can be kept is.
+#[test]
+fn a_quit_asked_for_in_an_own_window_names_a_server_half_written_in_the_main_one() {
+    use super::super::mcp_page::{press, reads, write};
+    const LOST: &str = "An MCP server you did not add is lost.";
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    let own = open(&mut app, &format!("workspace {}", workspace(&host, "Search").0));
+    keys_to(&mut app, Some(1));
+    app.ask("settings mcp-servers");
+    see(&mut app, "\nmcp-sheet ");
+    app.click("mcp-button first-add");
+    see(&mut app, " form\n");
+    app.ask("commit /nowhere/notes-server --stdio");
+    reads(&mut app, "mcp-field name ", " | notes");
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| {
+        app.ask(QUIT);
+        see(app, LOST);
+    });
+    assert!(!app.scene().contains("\nquit ") && app.scene().contains(" form\n"), "{}", app.scene());
+    within(&mut app, own, |app| {
+        app.click("quit stay");
+        until(|| !app.scene().contains("\nquit "));
+    });
+    keys_to(&mut app, Some(1));
+    press(&mut app, "save");
+    see(&mut app, "\nmcp-button row-notes ");
+    press(&mut app, "row-notes");
+    reads(&mut app, "mcp-field command ", " | /nowhere/notes-server --stdio");
+    write(&mut app, "command", "/nowhere/notes-server --quiet");
+    reads(&mut app, "mcp-field command ", " | /nowhere/notes-server --quiet");
+    keys_to(&mut app, Some(own));
+    ends(app, own, QUIT);
+    let kept = std::fs::read_to_string(host.0.join("config/mcp-servers")).unwrap();
+    assert!(kept.contains("--quiet"), "{kept}");
+}
+
+/// The windows that were open are there again, each as it stood, with what
+/// was in front in it. The main one is in front of them, and none takes the
+/// keys. One that was closed stays closed, also where Moonship ended by
+/// itself.
+#[test]
+fn own_windows_come_back_after_a_quit_and_an_update() {
+    let host = Client::new();
+    let (mut app, asks) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    let (search, _) = workspace(&host, "Search");
+    let shell = app.row("local.Search").unwrap().terminal;
+    let orbit = open(&mut app, &project(&host, "Orbit"));
+    let own = open(&mut app, &format!("workspace {search}"));
+    // The list of the project's is put away, that of the workspace's shows.
+    let listed = |app: &mut App, window: u32| within(app, window, |app| app.scene().contains("\nworkspace "));
+    for window in [orbit, own] {
+        let before = listed(&mut app, window);
+        within(&mut app, window, |app| app.ask("command 26"));
+        until(|| listed(&mut app, window) != before);
+    }
+    assert_eq!([listed(&mut app, orbit), listed(&mut app, own)], [false, true]);
+    within(&mut app, own, |app| app.click(&format!("tab {asks}")));
+    until(|| windows(&mut app)[2].ends_with(&format!(" shows {asks}")));
+    let before = stand(&mut app, 3);
+    assert!(before[0].ends_with(&format!(" shows {}", app.row("local.Atlas").unwrap().terminal)), "{before:?}");
+    // By ⌘Q, and as an update begins Moonship anew.
+    for way in [QUIT, "quit"] {
+        ends(app, 1, way);
+        // What the computer has in front meanwhile is no window's.
+        host.ok(&["focus", &shell]);
+        app = starts(&host);
+        assert_eq!(stand(&mut app, 3), before, "{way}");
+        assert_eq!(in_front(&mut app), None, "{way}");
+        let [_, orbit, own] = numbers(&mut app)[..] else { panic!() };
+        until(|| [listed(&mut app, orbit), listed(&mut app, own)] == [false, true]);
+        assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
+    }
+    let [_, orbit, _] = numbers(&mut app)[..] else { panic!() };
+    within(&mut app, orbit, |app| app.ask(CLOSE));
+    until(|| numbers(&mut app).len() == 2);
+    until(|| kept(&host).lines().count() == 2);
+    app.child.kill().unwrap();
+    app.child.wait().unwrap();
+    drop(app);
+    let mut app = starts(&host);
+    assert_eq!(stand(&mut app, 2), [before[0].clone(), before[2].clone()]);
+    // With one window there is nothing to keep.
+    let [_, own] = numbers(&mut app)[..] else { panic!() };
+    within(&mut app, own, |app| app.ask(CLOSE));
+    until(|| kept(&host).is_empty());
+}
+
+/// A second App beside the first leaves the windows to that: it opens none
+/// of them once more, and what is open in it changes nothing for the next
+/// start.
+#[test]
+fn a_second_app_opens_none_of_the_windows_that_the_first_has() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    open(&mut app, &project(&host, "Orbit"));
+    until(|| kept(&host).lines().count() == 2);
+    let before = kept(&host);
+    let mut second = starts(&host);
+    let (search, _) = workspace(&host, "Search");
+    second.still();
+    assert_eq!(numbers(&mut second), [1]);
+    open(&mut second, &format!("workspace {search}"));
+    ends(second, 1, QUIT);
+    assert_eq!(kept(&host), before);
+}
+
+/// What a window of its own is for goes, here or on another screen: that
+/// window closes, and the main one says so, brought back for it where it was
+/// closed. So it is where that went while Moonship was closed.
+#[test]
+fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    let notes = app.row("local.Atlas").unwrap().terminal;
+    app.ask("windows on");
+    let deletes = |name: &str| {
+        let (id, _) = workspace(&host, name);
+        let plan = host.ok(&["projects", "delete", &id]);
+        let key = plan.split_once(r#""key":""#).unwrap().1.split('"').next().unwrap().to_owned();
+        host.ok(&["projects", "delete", &id, &key]);
+    };
+    let (draw, _) = workspace(&host, "Draw");
+    open(&mut app, &format!("workspace {draw}"));
+    deletes("Draw");
+    until(|| numbers(&mut app) == [1]);
+    corner_says(&mut app, "“Draw” is gone. Its window closed.");
+
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(1));
+    app.ask(CLOSE);
+    until(|| in_front(&mut app) == Some(own));
+    let (search, _) = workspace(&host, "Search");
+    ends(app, own, QUIT);
+    let mut app = starts(&host);
+    stand(&mut app, 2);
+    open(&mut app, &format!("workspace {search}"));
+    until(|| kept(&host).lines().count() == 3);
+    ends(app, 1, QUIT);
+    deletes("Search");
+    let mut app = starts(&host);
+    corner_says(&mut app, "“Search” is gone. Its window closed.");
+    let [_, own] = numbers(&mut app)[..] else { panic!("{:?}", windows(&mut app)) };
+    keys_to(&mut app, Some(1));
+    app.ask(CLOSE);
+    until(|| in_front(&mut app) == Some(own));
+    for id in host.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).filter(|id| *id != notes) {
+        host.ok(&["close", id]);
+    }
+    until(|| host.ok(&["layout"]).matches("tab ").count() == 1);
+    host.ok(&["projects", "remove", host.0.join("Orbit").to_str().unwrap()]);
+    until(|| numbers(&mut app) == [1]);
+    assert!(!windows(&mut app)[0].contains(" away "), "{:?}", windows(&mut app));
+    corner_says(&mut app, "“Orbit” is gone. Its window closed.");
+}
+
+/// What is done, snoozed or archived is still there, and so is its window.
+#[test]
+fn a_window_stays_as_what_it_is_for_leaves_the_list() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    let mut open_now = vec![1];
+    for (name, item) in [("Search", "Archive"), ("Draw", "Mark as Done")] {
+        let (id, _) = workspace(&host, name);
+        open_now.push(open(&mut app, &format!("workspace {id}")));
+        let row = format!("workspace local.{name}");
+        assert!(app.menu_of(&row).contains(&item.to_owned()), "{:?}", app.menu());
+        app.choose(item);
+        until(|| !app.scene().contains(&format!("\n{row} ")));
+    }
+    app.still();
+    assert_eq!(numbers(&mut app), open_now);
+    for (own, name) in open_now.into_iter().skip(1).zip(["Search", "Draw"]) {
+        let scene = within(&mut app, own, App::scene);
+        assert!(scene.lines().any(|line| line.starts_with("own-name ") && line.ends_with(&format!(" {name}"))), "{scene}");
+    }
+}
+
+/// What a window of its own has opens in the main one again with all of it,
+/// and in front. Of a project's window one workspace goes back alone: the
+/// others stay, and the next window of the project has all.
+#[test]
+fn what_a_window_has_opens_in_the_main_one_again() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    let (search, folder) = workspace(&host, "Search");
+    std::fs::write(std::path::Path::new(&folder).join("notes.txt"), "Original\n").unwrap();
+    let own = open(&mut app, &format!("workspace {search}"));
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| {
+        write_in_a_file(app, "New-in-Search");
+        app.ask(BACK);
+    });
+    until(|| numbers(&mut app) == [1] && in_front(&mut app) == Some(1));
+    until(|| unsaved(&mut app) && app.row("local.Search").is_some_and(|row| row.front));
+
+    let orbit = open(&mut app, &project(&host, "Orbit"));
+    until(|| within(&mut app, orbit, unsaved));
+    app.click("workspace local.Atlas");
+    keys_to(&mut app, Some(1));
+    app.right_click("workspace local.Search");
+    app.choose("Open in Main Window");
+    until(|| unsaved(&mut app) && app.row("local.Search").is_some_and(|row| row.front));
+    assert_eq!((numbers(&mut app), in_front(&mut app)), (vec![1, orbit], Some(1)));
+    let there = within(&mut app, orbit, App::scene);
+    assert!(!there.contains("\nfiles-lines ") && there.contains("\nworkspace local.Draw "), "{there}");
+    within(&mut app, orbit, |app| app.ask(CLOSE));
+    until(|| numbers(&mut app) == [1]);
+    let orbit = open(&mut app, &project(&host, "Orbit"));
+    until(|| within(&mut app, orbit, unsaved));
+    assert!(!app.scene().contains("\nfiles-lines "), "{}", app.scene());
+}
+
+/// The window of another computer's project waits for that to answer: it is
+/// kept for it from start to start, and there once it does. It closes as the
+/// computer is removed.
+#[test]
+fn a_window_of_another_computer_comes_back_once_that_answers() {
+    let pair = Pair::new();
+    let host = &pair.here;
+    let beside = terminal_in(host, "Nova", "Notes");
+    let far = terminal_in(&pair.there, "Atlas", "Shell");
+    let mut app = main_window(host, &beside);
+    until(|| app.row("studio.Atlas").is_some());
+    app.back_to("studio.Atlas");
+    see(&mut app, "active-computer studio ");
+    let own = open(&mut app, &project(&pair.there, "Atlas"));
+    until(|| windows(&mut app)[1].ends_with(&format!(" shows {far}")));
+    let before = stand(&mut app, 2)[1].clone();
+    ends(app, own, QUIT);
+    pair.run(&["bridge", "disconnect", "studio"]);
+    for _ in 0..2 {
+        let mut app = starts(host);
+        until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline ")));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert_eq!(numbers(&mut app), [1]);
+        assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
+        assert!(kept(host).contains("studio"), "{}", kept(host));
+        ends(app, 1, QUIT);
+    }
+    let mut app = starts(host);
+    pair.run(&["bridge", "connect", "studio"]);
+    assert_eq!(stand(&mut app, 2)[1], before);
+    pair.run(&["bridge", "disconnect", "studio"]);
+    host.ok(&["bridge", "remove", "studio"]);
+    until(|| numbers(&mut app) == [1]);
+    until(|| toasts(&mut app).contains(&"“Atlas” is gone. Its window closed.".to_owned()));
+    until(|| kept(host).is_empty());
+}
+
+/// A window that closed leaves nothing running and nothing open: neither a
+/// thread nor a line to a computer, however many there were.
+#[cfg(target_os = "linux")]
+#[test]
+fn windows_that_closed_leave_nothing_running() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    app.ask("windows on");
+    let (search, _) = workspace(&host, "Search");
+    let round = |app: &mut App| {
+        let own = open(app, &format!("workspace {search}"));
+        until(|| within(app, own, App::scene).contains("\npane "));
+        within(app, own, |app| app.ask(CLOSE));
+        until(|| numbers(app) == [1]);
+        app.still();
+    };
+    let runs = |app: &App| ["task", "fd"].map(|what| std::fs::read_dir(format!("/proc/{}/{what}", app.child.id())).unwrap().count());
+    // What is made once in the program is there after the first.
+    round(&mut app);
+    let mut before = runs(&app);
+    until(|| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let now = runs(&app);
+        std::mem::replace(&mut before, now) == now
+    });
+    for _ in 0..10 {
+        round(&mut app);
+    }
+    until(|| runs(&app) == before);
+}

@@ -5,14 +5,34 @@ use super::*;
 /// The least a window of its own opens at, in points.
 const LEAST: (f64, f64) = (640., 480.);
 
+/// What a person made of the two columns beside a window's card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    /// Whether the list is put away, and how wide it is else.
+    pub hidden: bool,
+    pub width: f64,
+    /// Whether the panel is open: none while that goes by the window's
+    /// width. And how wide it is.
+    pub panel: Option<bool>,
+    pub panel_width: f64,
+}
+
 impl Bar {
-    /// Its list and its panel are as wide as those of `from`, and its panel
-    /// is open or closed as there. The list of a workspace's is put away:
-    /// there is one row in it.
-    pub fn begin_as(&mut self, from: &Bar) {
-        (self.width, self.panel_width) = (from.width, from.panel_width);
-        self.panel_open = Some(from.panel_beside_work().is_some());
-        self.hide(matches!(self.holds, Holds::Workspace(_)));
+    pub fn shape(&self) -> Shape {
+        Shape { hidden: self.hidden, width: self.width, panel: self.panel_open, panel_width: self.panel_width }
+    }
+
+    pub fn take_shape(&mut self, shape: Shape) {
+        self.set_width(shape.width);
+        (self.panel_open, self.panel_width) = (shape.panel, Bar::remembered_panel(shape.panel_width));
+        self.hide(shape.hidden);
+    }
+
+    /// The shape of a window that opens from this one: its list and its
+    /// panel are as wide as here, and its panel is open or closed as here.
+    /// The list of a workspace's is put away: there is one row in it.
+    pub fn shape_for(&self, holds: &Holds) -> Shape {
+        Shape { hidden: matches!(holds, Holds::Workspace(_)), panel: Some(self.panel_beside_work().is_some()), ..self.shape() }
     }
 
     /// How large a window opens from this one, in points: a project's as
@@ -47,7 +67,7 @@ mod tests {
         main.lay_out((size.0 * 2, size.1 * 2), scale);
         let mut own = Bar::new(Shared::default()).holding(holds.clone());
         own.foot.on = false;
-        own.begin_as(&main);
+        own.take_shape(main.shape_for(&holds));
         let (wide, high) = main.opens_at(&holds);
         own.lay_out(((wide * scale) as usize, (high * scale) as usize), scale);
         (main, own)

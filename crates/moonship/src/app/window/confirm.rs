@@ -3,6 +3,7 @@
 //! draft.
 use super::*;
 use crate::app::question::{Part, Question, Tone, Words};
+use crate::app::windows::{AtStake, Word};
 use pane::{Input, PasteResult, Subscription};
 
 pub(super) enum Matter {
@@ -191,21 +192,56 @@ impl Viewer {
         }
     }
 
-    /// Whether quitting now would lose something nobody else has.
-    fn quit_costs(&self) -> Vec<(Tone, String)> {
-        let mut lines = Vec::new();
-        if self.unsent_pulls() {
-            lines.push((Tone::Lost, "What you wrote on the page of a pull request and did not send is lost.".into()));
+    /// Quitting asks first where something is lost with it that nobody else
+    /// has: about each file with changes in the window it is in, and then
+    /// once for all windows about the rest. Whether it did.
+    fn asks_before_quitting(&mut self, view: View) -> bool {
+        // Finish any outstanding document prompts first. Their final
+        // action routes Quit back here. Cancel always leaves drafts intact.
+        if self.unsaved_files() {
+            return false;
         }
-        if self.unmade_tasks() {
-            lines.push((Tone::Lost, "A new scheduled task you did not save is lost.".into()));
+        if let Some(there) = windows::unsaved(view) {
+            let _ = windows::tell(there, Word::Do(Box::new(|there, view| there.handle(view, Event::Command(Command::Quit as isize)))));
+            windows::bring_forward(there, self.control);
+            return true;
         }
-        lines.extend(self.mcp_costs());
-        if self.starting.underway() {
-            lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
+        // What was typed for the MCP servers is kept first, in whichever
+        // window their page is.
+        for other in windows::others(view) {
+            windows::have(other, |other, view| {
+                other.settle_mcp(view);
+                other.tell_sight(view);
+            });
         }
-        lines.extend(self.still_leaving().map(|line| (Tone::Busy, line.into())));
-        lines
+        self.settle_mcp(view);
+        let costs = quit_costs(self.all_at_stake(view));
+        if costs.is_empty() {
+            return false;
+        }
+        // One that another window asks yet is this one from here on.
+        windows::tell_others(view, || Word::Do(Box::new(|there, view| there.withdraw_quit(view))));
+        let words = Words { card: "quit conversations", cancel: "stay", accept: "discard" };
+        self.ask(view, Matter::Quit, Question::new(words, "Quit Moonship?".into(), costs, "Quit"));
+        true
+    }
+
+    /// Takes back the question about quitting.
+    pub(super) fn withdraw_quit(&mut self, view: View) {
+        if self.confirmation.take_if(|asked| matches!(asked.matter, Matter::Quit)).is_some() {
+            view.request_frame();
+        }
+    }
+
+    /// The person said to quit. What they were not told of, as it came in
+    /// another window since, is asked about first.
+    fn quit_as_told(&mut self, view: View, told: &Question) {
+        let now = self.all_at_stake(view);
+        if now.files || quit_costs(now).iter().any(|line| !told.lines.contains(line)) {
+            self.handle(view, Event::Command(Command::Quit as isize));
+        } else {
+            self.quit(view);
+        }
     }
 
     pub(super) fn confirmation_input(&mut self, view: View, event: &Event) -> bool {
@@ -216,21 +252,7 @@ impl Viewer {
             self.confirmation = None;
             view.request_frame();
         }
-        let Some(asked) = &mut self.confirmation else {
-            // Finish any outstanding document prompts first. Their final
-            // action routes Quit back here. Cancel always leaves drafts intact.
-            if !quitting || self.unsaved_files() {
-                return false;
-            }
-            self.settle_mcp(view);
-            let costs = self.quit_costs();
-            if costs.is_empty() {
-                return false;
-            }
-            let words = Words { card: "quit conversations", cancel: "stay", accept: "discard" };
-            self.ask(view, Matter::Quit, Question::new(words, "Quit Moonship?".into(), costs, "Quit"));
-            return true;
-        };
+        let Some(asked) = &mut self.confirmation else { return quitting && self.asks_before_quitting(view) };
         match event {
             // Only the question about quitting holds it up.
             Event::Close | Event::Command(_) => {
@@ -239,6 +261,9 @@ impl Viewer {
                 }
                 self.confirmation = None;
                 view.request_frame();
+                if quitting {
+                    return self.asks_before_quitting(view);
+                }
                 return matches!(command, Some(Command::CloseTerminal)) || matches!(event, Event::Command(_)) && command.is_none();
             }
             // A paste is of the moment it was asked for.
@@ -279,8 +304,7 @@ impl Viewer {
 
     fn go_on(&mut self, view: View, Asked { matter, question }: Asked) {
         match matter {
-            Matter::Quit if !self.unsaved_files() => self.quit(view),
-            Matter::Quit => {}
+            Matter::Quit => self.quit_as_told(view, &question),
             Matter::Paste { pane, terminal, focused, subscription, inputs, given } => {
                 if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal) {
                     match given {
@@ -313,6 +337,23 @@ impl Viewer {
             Matter::Told => {}
         }
     }
+}
+
+/// What quitting now would lose or cut short, in words.
+fn quit_costs(stake: AtStake) -> Vec<(Tone, String)> {
+    let mut lines = Vec::new();
+    if stake.pulls {
+        lines.push((Tone::Lost, "What you wrote on the page of a pull request and did not send is lost.".into()));
+    }
+    if stake.tasks {
+        lines.push((Tone::Lost, "A new scheduled task you did not save is lost.".into()));
+    }
+    lines.extend(stake.servers);
+    if stake.making {
+        lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
+    }
+    lines.extend(stake.leaving.map(|line| (Tone::Busy, line.into())));
+    lines
 }
 
 /// How a paste of so many lines is asked about, and what each may do where
