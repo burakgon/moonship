@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -30,27 +33,37 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.Hand
 import com.bgnresearch.moonship.kit.HeadControl
+import com.bgnresearch.moonship.kit.InHand
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.MenuRows
+import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Notice
 import com.bgnresearch.moonship.kit.Notices
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.liftedIn
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** One that waits can go before its turn: into the turn at work, where the agent reads what is said meanwhile, or past what holds them all. */
@@ -99,18 +112,30 @@ private const val ALL = "waits"
 internal fun ChatRoom.waitRows(most: Int): List<WaitRow> =
     waitRows(waiting, state?.held, editing?.let { it.item to it.place }, outbox, opened[ALL] == true, most)
 
-/** [rows] at the end of a list that is laid out from its end. */
-internal fun LazyListScope.waits(room: ChatRoom, rows: List<WaitRow>) = items(rows.asReversed(), key = { it.key }, contentType = { it::class }) { row ->
-    when (row) {
-        is WaitRow.Head -> WaitHead(room, row)
-        is WaitRow.Waits -> WaitingMessage(room, row)
-        is WaitRow.Changing -> ChangingMessage(room, row)
-        is WaitRow.Rest -> Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterEnd) {
-            WaitAction(if (row.more == 0) t(R.string.queue_fewer) else pluralStringResource(R.plurals.queue_more, row.more, row.more), "queue-all") {
-                room.opened[ALL] = row.more > 0
-            }
+/** [rows] at the end of a list that is laid out from its end; [carry] moves the messages among them. */
+internal fun LazyListScope.waits(room: ChatRoom, rows: List<WaitRow>, carry: QueueCarry? = null) = items(rows.asReversed(), key = { it.key }, contentType = { it::class }) { row ->
+    Box(carry?.run { Modifier.inLine(this@items, row.key) } ?: Modifier) { WaitLine(room, row, carry) }
+}
+
+/** One row of what waits; [lifted], as it lies in the hand. */
+@Composable
+private fun WaitLine(room: ChatRoom, row: WaitRow, carry: QueueCarry?, lifted: Boolean = false) = when (row) {
+    is WaitRow.Head -> WaitHead(room, row)
+    is WaitRow.Waits -> WaitingMessage(room, row, carry, lifted)
+    is WaitRow.Changing -> ChangingMessage(room, row)
+    is WaitRow.Rest -> Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterEnd) {
+        WaitAction(if (row.more == 0) t(R.string.queue_fewer) else pluralStringResource(R.plurals.queue_more, row.more, row.more), "queue-all") {
+            room.opened[ALL] = row.more > 0
         }
-        is WaitRow.Unsent -> UnsentMessage(room, row.outgoing)
+    }
+    is WaitRow.Unsent -> UnsentMessage(room, row, carry, lifted)
+}
+
+/** The message in the hand, over the conversation, whose rows keep [sides] free: on a ground of its own, no larger than it needs. */
+@Composable
+internal fun InHand(room: ChatRoom, hand: Hand, sides: Dp) = InHand(hand) { load ->
+    if (load is QueueCarry.Carried) Box(Modifier.fillMaxWidth().padding(horizontal = sides - LIFTED).offset(y = -LIFTED), contentAlignment = Alignment.TopEnd) {
+        Box(Modifier.liftedIn(hand, chatGround(), if (ink.dark) Plane.raised else chatGround(), CORNER + LIFTED).padding(LIFTED)) { WaitLine(room, load.row, null, lifted = true) }
     }
 }
 
@@ -147,9 +172,9 @@ private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
     }
 }
 
-/** A message that waits for the turn's end, where it will be said: dashed, for it has not been. A press on it opens what can be done with it. */
+/** A message that waits for the turn's end, where it will be said: dashed, for it has not been. A press on it opens what can be done with it; held, it is moved among the others. */
 @Composable
-private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits) {
+private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry?, lifted: Boolean) {
     val message = row.item
     val can = room.state?.can.orEmpty()
     val each = "move" in can
@@ -161,14 +186,18 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits) {
     val context = LocalContext.current
     // One the person did not write says who sent it before its words.
     val who = sender(message)?.let { saidSender(it) }
-    WaitBubble(if (who == null) message.text else "$who: ${message.text}", names, "waiting-${message.id}", more = "waiting-more-${message.id}", menu = {
+    val up = t(R.string.queue_up)
+    val down = t(R.string.queue_down)
+    // For TalkBack: a finger takes it there.
+    val steps = if (!each) emptyList() else listOfNotNull(up.takeIf { row.place > 0 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place - 1); true } },
+        down.takeIf { row.place < count - 1 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place + 1); true } })
+    WaitBubble(if (who == null) message.text else "$who: ${message.text}", names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
+        hold = { close -> carry?.lift(row, close) }, menu = {
         val other = room.editing != null
         group {
             if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other) {
                 room.writing.change(message)
             }
-            if (each && row.place > 0) item(t(R.string.queue_up), G.MoveUp, "waiting-up") { room.move(message.id, row.place - 1) }
-            if (each && row.place < count - 1) item(t(R.string.queue_down), G.MoveDown, "waiting-down") { room.move(message.id, row.place + 1) }
             if (message.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "waiting-copy") { context.copy(message.text) }
         }
         group { item(t(R.string.queue_remove), G.Trash, "waiting-remove-${message.id}", danger = true) { room.drop(message.id) } }
@@ -192,7 +221,8 @@ private fun ChangingMessage(room: ChatRoom, row: WaitRow.Changing) {
 
 /** What was said and the chat has not taken: on its way, waiting for the connection, or refused, and then with why. */
 @Composable
-private fun UnsentMessage(room: ChatRoom, outgoing: Outgoing) {
+private fun UnsentMessage(room: ChatRoom, row: WaitRow.Unsent, carry: QueueCarry?, lifted: Boolean) {
+    val outgoing = row.outgoing
     val writing = room.writing
     val why = outgoing.why
     val context = LocalContext.current
@@ -204,7 +234,7 @@ private fun UnsentMessage(room: ChatRoom, outgoing: Outgoing) {
         slow = true
     }
     val names = outgoing.files.map { it.name } + outgoing.kept.map { it.optString("name") }
-    WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", menu = if (why == null) null else ({
+    WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, menu = if (why == null) null else ({
         group {
             item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { writing.recall(outgoing) }
             if (outgoing.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "unsent-copy") { context.copy(outgoing.text) }
@@ -237,16 +267,24 @@ internal fun Unsent(host: Computer, notices: Notices) {
 }
 
 /** Words that have not been said yet, in the place of a message at the right: its outline dashed. Under them what they wait for, with what can
- * be done at once, and the rest in the [menu] at "…". */
+ * be done at once, and the rest in the [menu] at "…". Held, the words are taken up ([hold]) with their menu; TalkBack has [steps] for that. [lifted], they are as wide as they
+ * need, and stand off from nothing. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
+private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", lifted: Boolean = false,
+    steps: List<CustomAccessibilityAction> = emptyList(), hold: ((close: () -> Unit) -> Unit)? = null, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
+    // The same menu, beside the words themselves: who holds them sees what is held.
+    var shown by remember { mutableStateOf(false) }
     val opens = t(R.string.more)
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.End) {
-        Box(Modifier.fillMaxWidth(.84f), contentAlignment = Alignment.CenterEnd) {
-            Column(Modifier.clip(RoundedCornerShape(CORNER)).then(if (menu == null) Modifier else Modifier.clickable(onClickLabel = opens, role = Role.Button) { open = true })
-                .dashed(ink.text.copy(alpha = .3f)).testTag(tag).padding(horizontal = 15.dp, vertical = 10.dp), horizontalAlignment = Alignment.End) {
+    Column(if (lifted) Modifier else Modifier.fillMaxWidth().padding(top = WAITS_APART), horizontalAlignment = Alignment.End) {
+        Box {
+            Column(Modifier.atMost(.84f).clip(RoundedCornerShape(CORNER)).then(if (menu == null) Modifier else Modifier.combinedClickable(null, if (shown) null else LocalIndication.current, onClickLabel = opens,
+                role = Role.Button, onLongClick = {
+                    shown = true
+                    hold?.invoke { shown = false }
+                }) { shown = true }.semantics { customActions = steps }).dashed(ink.text.copy(alpha = .3f)).testTag(tag).padding(horizontal = 15.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.End) {
                 for (name in files.take(FILES)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AtFirstLine(Type.second, width = 16.dp) { Glyph(G.File, tint = ink.muted, size = 14.dp.grown()) }
                     Text(name, color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -254,9 +292,10 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
                 if (files.size > FILES) Text("+${files.size - FILES}", color = ink.muted, style = Type.second)
                 if (words.isNotBlank()) Text(words, color = tint, style = Type.body, maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
+            if (menu != null) MenuPopup(shown, { shown = false }, rows = menu)
         }
         // Its height is one whatever stands in it, but for large words, which may take a second row.
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
             under()
             if (menu != null) Box {
                 HeadControl(G.Ellipsis, opens, tag = more) { open = true }
@@ -281,6 +320,12 @@ internal fun WaitAction(words: String, tag: String, quiet: Boolean = false, pres
         Text(words, color = if (quiet) ink.muted else Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
     }
 
+/** As wide as it needs, and at most that [share] of the width there is. */
+private fun Modifier.atMost(share: Float) = layout { what, room ->
+    val own = what.measure(room.copy(minWidth = 0, maxWidth = (room.maxWidth * share).roundToInt()))
+    layout(own.width, own.height) { own.place(0, 0) }
+}
+
 private fun Modifier.dashed(tint: Color) = drawBehind {
     val line = 1.5.dp.toPx()
     drawRoundRect(tint, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(CORNER.toPx() - line / 2),
@@ -288,6 +333,10 @@ private fun Modifier.dashed(tint: Color) = drawBehind {
 }
 
 private val CORNER = 20.dp
+/** What is between one that waits and what stands over it. */
+internal val WAITS_APART = 16.dp
+/** What is around one that is lifted. */
+private val LIFTED = 6.dp
 /** On both sides of what is pressed. */
 private val ACTION = 10.dp
 /** More files than these are counted. */

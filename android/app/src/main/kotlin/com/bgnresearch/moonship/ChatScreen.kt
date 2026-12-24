@@ -54,6 +54,7 @@ import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.rememberHand
 import kotlinx.coroutines.launch
 
 /** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
@@ -71,9 +72,14 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val rows = remember(room.items, room.more, room.opened.toMap(), working, shows) {
         chatRows(begun(room.items, room.more), room.opened, working, shows).asReversed()
     }
-    // What waits stands at the end: the next few of it, and the next alone where there is little room.
-    val waits = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
     val list = rememberLazyListState()
+    val hand = rememberHand(list)
+    val held = hand.load != null
+    val queue = rememberQueue(room, hand)
+    // What waits stands at the end: the next few of it, and the next alone where there is little room.
+    val waiting = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
+    val waits = queue.shown(waiting)
+    SideEffect { queue.composed(waiting, waits) }
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
     val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
@@ -81,8 +87,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val nearEnd by remember(waits.size) { derivedStateOf { list.firstVisibleItemIndex < waits.size } }
     // The end is followed until someone scrolls up, and again once they are back at it.
     var follow by rememberSaveable(room) { mutableStateOf(true) }
-    LaunchedEffect(atEnd, list.isScrollInProgress) { if (list.isScrollInProgress || atEnd) follow = atEnd }
-    LaunchedEffect(room.revision, waits.size) { if (follow && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
+    LaunchedEffect(atEnd, list.isScrollInProgress, held) { if (list.isScrollInProgress || atEnd || held) follow = atEnd }
+    // Under a finger that holds a message nothing moves but what that makes room.
+    LaunchedEffect(room.revision, waits.size) { if (follow && !held && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
     // What one says is seen to go, wherever in the conversation one was reading.
     val seen = remember(room) { intArrayOf(room.writing.sayings) }
     LaunchedEffect(room.writing.sayings) {
@@ -143,12 +150,12 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { follow }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } }) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().then(hand.touch)) {
                 LazyColumn(
                     Modifier.fillMaxSize().onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = ENDS),
+                    contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
                 ) {
-                    waits(room, waits)
+                    waits(room, waits, queue)
                     if (compacting) item("compacting") { CompactingRow() }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         CompositionLocalProvider(LocalDraws provides draws) { ChatRowView(room, session, state, row, link) }
@@ -163,6 +170,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     follow = true
                     scope.launch { list.animateScrollToItem(0) }
                 }
+                InHand(room, hand, SIDES)
             }
         }
     }
@@ -197,6 +205,8 @@ internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.t
 
 /** What a conversation keeps free at both its ends, and in how much it comes and goes there: no letter is cut in its middle. */
 private val ENDS = 12.dp
+/** And at both its sides. */
+private val SIDES = 18.dp
 
 /** What scrolls goes into the [ground] it lies on where its room ends. */
 private fun Modifier.ends(ground: Color, length: Dp) = drawWithContent {

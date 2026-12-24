@@ -21,8 +21,10 @@ import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.kit.Status
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -392,13 +394,19 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** Why a request of the queue, a takeback or a compaction was refused, in the chat's words. */
     var problem by writing::problem
 
-    private fun request(work: suspend () -> Unit) {
+    private fun request(work: suspend () -> Unit) { asked(work) }
+
+    /** Whether the chat did it. */
+    private fun asked(work: suspend () -> Unit): Deferred<Boolean> {
         problem = null
-        host.scope.launch {
-            try { work() }
-            catch (cancelled: CancellationException) { throw cancelled }
+        return host.scope.async {
+            try {
+                work()
+                return@async true
+            } catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { problem = refused.words }
             catch (_: Exception) {}
+            false
         }
     }
 
@@ -408,7 +416,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val sleeps by derivedStateOf { items.any { it.kind == "note" && it.id == ASLEEP } }
 
     fun now(id: String) = request { line.now(id) }
-    fun move(id: String, place: Int) = request { line.move(id, place) }
+    /** Takes a message to another [place] in the queue, counted from 0 without it. */
+    fun move(id: String, place: Int): Deferred<Boolean> = asked { line.move(id, place) }
 
     // Taking a turn back (0.29): Edit from Here, Undo; Fork and Continue start a chat of their own.
     /** A row the list scrolls to once: a step opened from the strip. */
