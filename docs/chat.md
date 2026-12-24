@@ -710,12 +710,12 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
     answers     "2 allowed, 1 not"
 
 `runs` are at most 12, `more` those left out; the first is the one the line speaks of. Of the same command the last run
-stands, `times` how often it ran. `exit` is there only where it is the run's own, `ms` where the step ran nothing else. An
-`unknown` one says `why`: its output was `piped` through the program `hid`, which hides how it ended; it was `joined` with
-others in one line; the agent told no exit status (`untold`). It says none where its tool ended well, though what is in
-sight of its output says that no test ran, and where it still ran as its chat was closed or forked, so that nobody tells
-how it ended. `running` counts from `began`. A `refused` one never ran. `what` begins with `cd FOLDER && ` where that folder
-is not the chat's.
+stands, `times` how often it ran. One that began nothing, as its program, its folder or its script was not there, is no
+run. `exit` is there only where it is the run's own, `ms` where the step ran nothing else. An `unknown` one says `why`:
+its output was `piped` through the program `hid`, which hides how it ended; it was `joined` with others in one line; the
+agent told no exit status (`untold`). It says none where its tool ended well, though what is in sight of its output says
+that no test ran, and where it still ran as its chat was closed or forked, so that nobody tells how it ended. `running`
+counts from `began`. A `refused` one never ran. `what` begins with `cd FOLDER && ` where that folder is not the chat's.
 `clips` are at most 4 recordings of Moonship's browser that were there by then, by their path on this computer; a picture
 it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`) counts as no command. `answers`
 are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused` count them all; the words of a

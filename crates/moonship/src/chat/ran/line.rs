@@ -81,6 +81,9 @@ pub struct Part {
     pub text: String,
     /// What it is called with, without what only stands before it.
     pub words: Vec<String>,
+    /// What has to be there for it to begin: itself, what stands before it,
+    /// the folder a `cd` before it goes to, files it names by a pattern.
+    pub needs: Vec<String>,
     /// What the line sets for it alone: `FAST=1`.
     pub set: Vec<String>,
     /// The folder it ran in, as far as the line says it.
@@ -457,7 +460,7 @@ pub fn assigns(word: &str) -> bool {
 
 /// A program's own name: `vitest` of `./node_modules/.bin/vitest` and of
 /// `vitest@3`.
-fn name_of(word: &str) -> &str {
+pub fn name_of(word: &str) -> &str {
     let name = word.rsplit('/').next().unwrap_or(word);
     match name.rfind('@') {
         Some(at) if at > 0 => &name[..at],
@@ -520,10 +523,19 @@ fn bare(words: &[String]) -> Bare {
             "command" if !matches!(second.as_str(), "-v" | "-V") => drop(options(&mut words, &[])),
             "nice" => drop(options(&mut words, &["-n"])),
             "xcrun" => told.extend(options(&mut words, &["--sdk", "-sdk", "--toolchain", "-toolchain"])),
-            "npx" | "bunx" | "pnpx" => told.extend(options(&mut words, &["-p", "--package", "-c", "--call"])),
-            "npm" | "pnpm" | "yarn" | "bun" if matches!(second.as_str(), "exec" | "dlx" | "x") => {
-                words.remove(0);
-                told.extend(options(&mut words, &["-p", "--package"]));
+            // It gives a manager of packages the version a project asks for.
+            "corepack" if matches!(second.as_str(), "npm" | "pnpm" | "yarn") => drop(words.remove(0)),
+            "npx" | "bunx" | "pnpx" | "npm" | "pnpm" | "yarn" | "bun" if first.ends_with('x') || matches!(second.as_str(), "exec" | "dlx" | "x") => {
+                if !first.ends_with('x') {
+                    words.remove(0);
+                }
+                let own = options(&mut words, &["-p", "--package", "-c", "--call"]);
+                // A line of a shell's, as one word.
+                if let Some((_, text)) = own.iter().find(|(name, _)| matches!(name.as_str(), "-c" | "--call")) {
+                    run = Some(Runs::Script { text: text.clone(), ends: false, pipes: false });
+                    break;
+                }
+                told.extend(own);
             }
             runner if RUNNERS.contains(&runner) || runner == "bundle" => {
                 let mut rest = words.clone();
@@ -619,6 +631,13 @@ fn by_a_name(words: &[String]) -> bool {
     matches!(first, "test" | "fmt" | "sync" | "open" | "clear" | "export" | "diff" | "patch" | "split") || !program && what(&words[..1], "").unknown
 }
 
+/// Whether python is given a file that holds tests for pytest, by its name:
+/// it runs none of them itself, unless the file says so at its end.
+pub fn holds_tests(words: &[String]) -> bool {
+    let file = words.iter().skip(1).find(|w| !w.starts_with('-')).and_then(|w| w.rsplit('/').next()?.strip_suffix(".py"));
+    words.first().is_some_and(|w| python(name_of(w))) && file.is_some_and(|name| name.starts_with("test_") || name.ends_with("_test"))
+}
+
 fn python(name: &str) -> bool {
     name.strip_prefix("python").or_else(|| name.strip_prefix("pypy")).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
@@ -657,11 +676,22 @@ fn unknown() -> Is {
 /// One whose name alone is known: a script of the project's, a target. It
 /// may run anything.
 fn by_name(name: &str, called: &str) -> Is {
+    /// What makes ready for tests, clears up after them or shows what they
+    /// said is none: `test:setup`, `e2e:install`, `test-db-up`.
+    const NONE: [&str; 20] = ["setup", "install", "prepare", "up", "down", "start", "stop", "seed", "data", "deps", "docs", "report", "clean", "clear", "reset", "teardown", "env", "image", "new", "update"];
     let low = name.to_ascii_lowercase();
-    let first = low.split([':', '-', '_', '.']).next().unwrap_or_default();
-    let fixes = low.split([':', '-', '_', '.']).any(|part| matches!(part, "fix" | "write" | "apply"));
+    let parts: Vec<&str> = low.split([':', '-', '_', '.']).collect();
+    let (first, last) = (parts[0], parts.last().copied().filter(|_| parts.len() > 1).unwrap_or_default());
+    let fixes = parts.iter().any(|part| matches!(*part, "fix" | "write" | "apply"));
     let kind = match icon_of(name).0 {
-        "test" => Kind::Tests,
+        "test" => match last {
+            last if NONE.contains(&last) => return unknown(),
+            // `test:types` looks at the tests and runs none.
+            "types" | "typecheck" | "tsc" => Kind::Types,
+            "lint" => Kind::Lint,
+            "build" | "compile" => Kind::Build,
+            _ => Kind::Tests,
+        },
         "build" => Kind::Build,
         "lint" => match first {
             "typecheck" | "tsc" => Kind::Types,
@@ -719,6 +749,36 @@ fn abroad(here: &str, words: &[String], folder: &str) -> bool {
     !inside(here, folder) || words.iter().skip(1).any(named)
 }
 
+/// The words by which a manager of packages changes which of them a project
+/// has, and with that files of it; the last ones only where they are given one
+/// (`npm install` alone takes those that are written down).
+const PACKAGES: [(&str, &[&str], &[&str]); 14] = [
+    ("cargo", &["add", "remove", "rm", "update"], &[]),
+    ("npm", &["remove", "rm", "uninstall", "un", "update", "up", "upgrade", "dedupe"], &["add", "install", "i"]),
+    ("pnpm", &["remove", "rm", "uninstall", "un", "update", "up", "upgrade", "dedupe"], &["add", "install", "i"]),
+    ("yarn", &["add", "remove", "up", "upgrade", "dedupe"], &[]),
+    ("bun", &["remove", "rm", "update"], &["add", "install", "i"]),
+    ("go", &["get", "mod tidy", "mod edit", "mod vendor", "work sync", "work use"], &[]),
+    ("swift", &["package update", "package resolve", "package add-dependency", "package add-target"], &[]),
+    ("uv", &["add", "remove", "lock"], &[]),
+    ("poetry", &["add", "remove", "update", "lock"], &[]),
+    ("pdm", &["add", "remove", "update", "lock"], &[]),
+    ("pipenv", &["uninstall", "update", "lock"], &["install"]),
+    ("composer", &["require", "remove", "update"], &[]),
+    ("bundle", &["add", "remove", "update", "lock"], &[]),
+    ("mix", &["deps.update", "deps.unlock"], &[]),
+];
+
+/// The name of a command that does so: `cargo add`.
+fn packs(program: &str, rest: &[&str]) -> Option<String> {
+    let (_, always, given) = PACKAGES.iter().find(|(name, _, _)| *name == program)?;
+    let mut words = rest.iter().copied().filter(|w| !w.starts_with('-'));
+    let (first, second) = (words.next()?, words.next());
+    let both = format!("{first} {}", second.unwrap_or_default());
+    let word = always.iter().chain(given.iter().filter(|_| second.is_some())).find(|word| **word == first || **word == both)?;
+    Some(format!("{program} {word}"))
+}
+
 /// Words that have a test or a check end well whatever comes of it.
 const ENDS_WELL: [&str; 8] = ["--if-present", "--exit-zero", "--issues-exit-code=0", "--ignore-errors", "--fail-never", "-fn", "-Dmaven.test.failure.ignore", "-Dmaven.test.failure.ignore=true"];
 
@@ -744,7 +804,7 @@ fn what(words: &[String], folder: &str) -> Is {
     // A file of the project's may be called as a program of the system is:
     // `./test`, `bin/check`.
     let file = words.first().is_some_and(|w| w.contains('/') && !["/usr/", "/bin/", "/sbin/", "/opt/"].iter().any(|own| w.starts_with(own)));
-    if file && is.checks.is_empty() && is.writes.is_none() && !matches!(name_of(&words[0]), "gradlew" | "mvnw") { script(words) } else { is }
+    if file && is.checks.is_empty() && is.writes.is_none() && !matches!(name_of(&words[0]), "gradlew" | "mvnw") { script(words, folder) } else { is }
 }
 
 fn by_words(words: &[String], folder: &str) -> Is {
@@ -759,6 +819,9 @@ fn by_words(words: &[String], folder: &str) -> Is {
     let prints = || Is { prints: true, ..known() };
     let idle = || Is { idle: true, tame: true, ..known() };
     let looks = |own: &[&str]| has(&["--help", "--version"]) || has(own);
+    if let Some(name) = packs(program, &rest).filter(|_| !looks(&["-h", "--dry-run"])) {
+        return writes(&name);
+    }
     match program {
         "cd" | "pushd" | "popd" | "export" | "unset" | "set" | "shopt" | "setopt" | "unsetopt" | "echo" | "printf" | "true" | ":" | "sleep" | "wait" | "pwd" | "date" | "clear" | "alias" | "ulimit" | "umask" => idle(),
         "[" | "test" | "false" | "exit" | "return" => Is { idle: true, ..known() },
@@ -776,7 +839,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
             "fmt" if has(&["--check"]) => check(Kind::Format, Tool::Other),
             "fmt" => writes("cargo fmt"),
             "fix" => writes("cargo fix"),
-            "add" | "remove" | "rm" | "update" | "fetch" | "tree" | "metadata" | "clean" | "search" | "info" | "install" | "uninstall" | "init" | "new" | "publish" | "package" | "vendor" | "doc" | "d" | "generate-lockfile" | "locate-project" | "pkgid" | "audit" | "deny" | "outdated" | "help" | "" => known(),
+            "fetch" | "tree" | "metadata" | "clean" | "search" | "info" | "install" | "uninstall" | "init" | "new" | "publish" | "package" | "vendor" | "doc" | "d" | "generate-lockfile" | "locate-project" | "pkgid" | "audit" | "deny" | "outdated" | "help" | "" => known(),
             _ => unknown(),
         },
         "go" => match sub {
@@ -786,7 +849,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
             "build" => check(Kind::Build, Tool::Other),
             "vet" => check(Kind::Types, Tool::Other),
             "fmt" => writes("go fmt"),
-            "bug" | "clean" | "doc" | "env" | "fix" | "get" | "help" | "install" | "list" | "mod" | "telemetry" | "version" | "work" | "" => known(),
+            "bug" | "clean" | "doc" | "env" | "fix" | "help" | "install" | "list" | "mod" | "telemetry" | "version" | "work" | "" => known(),
             _ => unknown(),
         },
         "pytest" | "py.test" if looks(&["-h", "-V", "--collect-only", "--co", "--fixtures", "--markers"]) => known(),
@@ -805,7 +868,7 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "playwright" if sub == "test" && !looks(&["-h", "--list"]) => check(Kind::Tests, Tool::Playwright),
         "cypress" if sub == "run" && !looks(&["-h"]) => check(Kind::Tests, Tool::Other),
         "playwright" | "cypress" => known(),
-        "node" if has(&["--test"]) => check(Kind::Tests, Tool::Other),
+        "node" if has(&["--test"]) => check(Kind::Tests, Tool::Node),
         "bun" if sub == "test" && !looks(&["-h"]) => check(Kind::Tests, Tool::Bun),
         "deno" if sub == "test" && !looks(&["-h", "--no-run"]) => check(Kind::Tests, Tool::Deno),
         "deno" => match sub {
@@ -826,16 +889,20 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "xcodebuild" => xcodebuild(&rest),
         "gradle" | "gradlew" => gradle(first, &rest),
         "mvn" | "mvnw" | "mvnd" => maven(&rest),
-        "dotnet" if sub == "test" && !looks(&["-h", "-t", "--list-tests"]) => check(Kind::Tests, Tool::Other),
-        "dotnet" if sub == "run" => unknown(),
-        "dotnet" => known(),
-        "rspec" if !looks(&["-h", "-v", "--dry-run"]) => check(Kind::Tests, Tool::Other),
-        "phpunit" if !looks(&["-h", "--list-tests"]) => check(Kind::Tests, Tool::Other),
-        "ctest" if !looks(&["-h", "-N", "--show-only"]) => check(Kind::Tests, Tool::Other),
+        "dotnet" => match sub {
+            _ if looks(&["-h", "-t", "--list-tests"]) => known(),
+            "test" | "vstest" => check(Kind::Tests, Tool::Dotnet),
+            "" | "add" | "build" | "clean" | "help" | "list" | "new" | "nuget" | "pack" | "package" | "publish" | "reference" | "remove" | "restore" | "sdk" | "sln" | "solution" | "store" | "tool" | "workload" => known(),
+            // A program of the project's (`dotnet a.dll`), or another command.
+            _ => unknown(),
+        },
+        "rspec" if !looks(&["-h", "-v", "--dry-run"]) => check(Kind::Tests, Tool::Rspec),
+        "phpunit" if !looks(&["-h", "--list-tests"]) => check(Kind::Tests, Tool::Phpunit),
+        "ctest" if !looks(&["-h", "-N", "--show-only"]) => check(Kind::Tests, Tool::Ctest),
         "rspec" | "phpunit" | "ctest" => known(),
         "rake" if by_name(sub, sub).checks.iter().any(|c| c.0 == Kind::Tests) => check(Kind::Tests, Tool::Any),
         "mix" => match sub {
-            "test" => check(Kind::Tests, Tool::Other),
+            "test" => check(Kind::Tests, Tool::Mix),
             "format" if !has(&["--check-formatted"]) => writes("mix format"),
             "compile" | "deps.get" | "format" | "help" => known(),
             _ => unknown(),
@@ -902,11 +969,19 @@ fn by_words(words: &[String], folder: &str) -> Is {
         // What it does to a page is told by the pictures and recordings of it.
         "moonship" if sub == "browser" => Is { idle: true, ..known() },
         "moonship" if matches!(sub, "capabilities" | "agents" | "inbox" | "answer" | "list" | "read" | "skill" | "") => known(),
+        // They hand a command to a terminal or a shell of their own.
+        "tmux" if !(sub.starts_with("list-") || sub.starts_with("kill-") || matches!(sub, "" | "ls" | "has-session" | "has" | "display-message" | "show-options" | "set-option" | "capture-pane" | "capturep")) => unknown(),
+        "tmux" => prints(),
+        "screen" if !has(&["-ls", "-list", "-wipe"]) => unknown(),
+        "nvm" | "fnm" if matches!(sub, "exec" | "run") => unknown(),
+        "brew" if sub == "test" => unknown(),
+        "pod" if matches!(sub, "lib" | "spec" | "trunk") => unknown(),
+        "awk" | "gawk" if rest.iter().any(|w| w.contains("system(")) => unknown(),
         "docker" if matches!(sub, "ps" | "images" | "logs" | "inspect" | "version" | "info" | "stop" | "rm" | "pull") => known(),
         "node" | "python" | "ruby" | "perl" | "php" if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "-v" | "-V" | "--help")) => known(),
         "cat" | "tail" | "head" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "awk" | "gawk" | "sed" | "less" | "more" | "bat" | "jq" | "yq" | "sort" | "uniq" | "cut" | "tr" | "tac" | "nl" | "column" | "paste" | "strings" | "curl" | "wget" | "gh" | "diff" | "cmp" | "comm" | "xxd" | "od" | "hexdump" | "fold" | "fmt" | "base64" | "tee" => prints(),
-        "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "brew" | "apt" | "apt-get" | "gem" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "tmux" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
-        _ => script(words),
+        "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "brew" | "apt" | "apt-get" | "gem" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
+        _ => script(words, folder),
     }
 }
 
@@ -917,7 +992,7 @@ fn through_another(words: &[String], folder: &str) -> Is {
 }
 
 /// A file that is run: `tools/test-chromium.py`, `./run.sh`.
-fn script(words: &[String]) -> Is {
+fn script(words: &[String], folder: &str) -> Is {
     let first = name_of(&words[0]);
     let runs = interprets(first);
     // Only how the file is written is looked at.
@@ -925,7 +1000,8 @@ fn script(words: &[String]) -> Is {
         return known();
     }
     let file = if runs { words[1..].iter().find(|w| !w.starts_with('-')) } else { words.first() };
-    let Some(file) = file.filter(|_| !runs || !words[1..].iter().any(|w| matches!(w.as_str(), "-c" | "-e" | "-p" | "--eval" | "--print"))) else { return unknown() };
+    // One that is none of the project's may be called anything.
+    let Some(file) = file.filter(|file| !outside(file, folder) && !(runs && words[1..].iter().any(|w| matches!(w.as_str(), "-c" | "-e" | "-p" | "--eval" | "--print")))) else { return unknown() };
     let name = file.rsplit('/').next().unwrap_or(file);
     let (stem, end) = name.rsplit_once('.').unwrap_or((name, ""));
     let is_script = matches!(end, "sh" | "bash" | "zsh" | "py" | "js" | "mjs" | "cjs" | "ts" | "mts" | "rb" | "pl" | "php") || end.is_empty() && (file.contains('/') || runs);
@@ -987,7 +1063,7 @@ fn scripts(program: &str, rest: &[&str], folder: &str) -> Is {
     first = words.first().copied().unwrap_or_default();
     match first {
         "run" | "run-script" => match words.get(1) {
-            Some(name) if program == "bun" && name.contains(['/', '.']) => script(&[format!("./{name}")]),
+            Some(name) if program == "bun" && name.contains(['/', '.']) => script(&[format!("./{name}")], folder),
             Some(name) => by_name(name, &format!("{program} run {name}")),
             None => known(),
         },
@@ -996,7 +1072,10 @@ fn scripts(program: &str, rest: &[&str], folder: &str) -> Is {
             let own: Vec<String> = rest.iter().skip_while(|w| **w != first).skip(1).filter(|w| **w != "--").map(|w| (*w).to_owned()).collect();
             what(&own, folder)
         }
-        "install" | "i" | "ci" | "add" | "remove" | "rm" | "uninstall" | "un" | "update" | "up" | "upgrade" | "outdated" | "audit" | "ls" | "list" | "view" | "info" | "why" | "explain" | "config" | "init" | "create" | "version" | "pack" | "publish" | "link" | "unlink" | "login" | "logout" | "whoami" | "cache" | "dedupe" | "prune" | "fund" | "help" | "store" | "import" | "fetch" | "set" | "pkg" | "root" | "bin" => known(),
+        "install" | "i" | "ci" | "add" | "remove" | "rm" | "uninstall" | "un" | "update" | "up" | "upgrade" | "outdated" | "audit" | "ls" | "list" | "view" | "info" | "why" | "explain" | "config" | "init" | "create" | "link" | "unlink" | "login" | "logout" | "whoami" | "cache" | "dedupe" | "prune" | "fund" | "help" | "store" | "import" | "fetch" | "set" | "pkg" | "root" | "bin" => known(),
+        // These run scripts of the project's before they do anything:
+        // `preversion`, `prepack`, `prepublishOnly`.
+        "version" | "pack" | "publish" => unknown(),
         // npm knows no other words; the rest run a script by its name, or a
         // program the project has.
         _ if program == "npm" => unknown(),
@@ -1087,7 +1166,7 @@ fn git(rest: &[&str]) -> Is {
         _ => false,
     };
     // It runs what it is given.
-    if sub == "bisect" || has(&["--exec", "-x"]) && sub == "rebase" || sub == "submodule" && second == "foreach" {
+    if matches!(sub, "bisect" | "hook") || has(&["--exec", "-x"]) && sub == "rebase" || sub == "submodule" && second == "foreach" {
         return unknown();
     }
     let hooks = matches!(sub, "commit" | "push" | "merge" | "pull" | "rebase" | "cherry-pick" | "revert" | "am").then(|| (at.to_owned(), sub.to_owned()));
@@ -1225,9 +1304,58 @@ pub fn into_folder(here: &str, to: &str) -> String {
     format!("{}{}", if whole.starts_with('/') { "/" } else { "" }, parts.join("/"))
 }
 
+/// The words of a command, as it is written, that have to be there for what
+/// is called with `words` to begin.
+fn needs(written: &[String], words: &[String]) -> Vec<String> {
+    let own = written.len().saturating_sub(words.len().saturating_sub(1));
+    let program = |w: &&String| !w.starts_with('-') && !assigns(w) && w.contains(|c: char| c.is_alphabetic());
+    let pattern = |w: &&String| w.contains(['*', '?', '[']);
+    written[..own].iter().filter(program).chain(written[own..].iter().filter(pattern)).cloned().collect()
+}
+
+/// The folder or the file that a part of a line has to find, or what comes
+/// after it in its chain does not run.
+fn finds(node: &Node) -> Vec<String> {
+    match node {
+        Node::One(one) => match one.words.as_slice() {
+            // Of one that a variable is part of, the shell's own word for it
+            // is all that is known.
+            [goes, to, ..] if matches!(goes.as_str(), "cd" | "pushd" | "source" | ".") && !to.starts_with('-') => vec![if to.contains(['$', '~', '*']) { goes.clone() } else { to.clone() }],
+            _ => Vec::new(),
+        },
+        Node::And(all) => all.iter().flat_map(finds).collect(),
+        Node::Or(both) if matches!(&both.1, Node::One(one) if matches!(one.words[0].as_str(), "exit" | "return")) => finds(&both.0),
+        _ => Vec::new(),
+    }
+}
+
+/// What `echo` or `printf` prints by these words, a line each; nothing for
+/// another command.
+pub fn prints(words: &[String]) -> Vec<String> {
+    let Some(("echo" | "printf", rest)) = words.split_first().map(|(first, rest)| (first.as_str(), rest)) else { return Vec::new() };
+    let said: Vec<&str> = rest.iter().map(String::as_str).skip_while(|w| matches!(*w, "-n" | "-e" | "-E")).collect();
+    said.join(" ").replace("\\n", "\n").lines().map(|line| line.trim().to_owned()).collect()
+}
+
+/// The status that one of these words of a line stands for, by what the line
+/// printed with it: 2 where `echo "exit: $?"` printed `exit: 2`. None where
+/// nothing was printed so, or more than once.
+fn status(echo: &[String], names: &[String], text: &str) -> Option<i64> {
+    let prints = prints(echo);
+    let (before, after) = prints.iter().find_map(|line| names.iter().find_map(|name| line.split_once(name.as_str())))?;
+    if [before, after].iter().any(|own| own.contains('$')) {
+        return None;
+    }
+    let told = |line: &&str| line.trim().strip_prefix(before)?.strip_suffix(after)?.parse::<i64>().ok();
+    let mut all = text.lines().filter_map(|line| told(&line));
+    all.next().filter(|_| all.next().is_none())
+}
+
 /// The walk along a line, from its end back to each command's.
 struct Walk<'a> {
     line: &'a str,
+    /// What all of it printed, as far as that is known.
+    text: &'a str,
     folder: &'a str,
     own: &'a [(String, Kind)],
     here: String,
@@ -1238,6 +1366,10 @@ struct Walk<'a> {
     limited: bool,
     /// What comes now takes in what a test or a check printed.
     follows: bool,
+    /// What the line has to find to come to what comes now.
+    gates: Vec<String>,
+    /// How the first in the pipe that comes now ended, where the line tells.
+    first: Option<End>,
     pipe: usize,
     parts: Vec<Part>,
     chains: usize,
@@ -1325,6 +1457,26 @@ impl Walk<'_> {
         Some(())
     }
 
+    /// How what stands right before `after` ended, where the line says it with
+    /// one of these `names`: at once, or later where it kept it (`rc=$?`).
+    fn says(&self, after: &[Node], names: &[&str]) -> Option<End> {
+        let words = |node: &Node| if let Node::One(one) = node { one.words.clone() } else { Vec::new() };
+        let next = words(after.first()?);
+        let kept = match next.as_slice() {
+            [set] => set.split_once('=').filter(|(_, value)| names.contains(value)).map(|(name, _)| vec![format!("${{{name}}}"), format!("${name}")]),
+            _ => None,
+        };
+        let status = match kept {
+            Some(names) => after[1..].iter().find_map(|node| status(&words(node), &names, self.text)),
+            None => status(&next, &names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>(), self.text),
+        };
+        Some(match status? {
+            // Ended from outside, by a signal or at its time limit.
+            124 | 130 | 137 | 143 => End::Cut,
+            n => End::With(n),
+        })
+    }
+
     fn walk(&mut self, node: &Node, end: End, sight: Sight, whole: Option<(usize, usize)>) -> Option<()> {
         let hidden = || End::Hidden(Why::Joined);
         match node {
@@ -1334,7 +1486,7 @@ impl Walk<'_> {
             Node::And(all) => {
                 let culprit = self.culprit(all);
                 self.chains += 1;
-                let chain = self.chains;
+                let (chain, gates) = (self.chains, self.gates.len());
                 let mut left = false;
                 for (n, node) in all.iter().enumerate() {
                     let its = match &end {
@@ -1347,6 +1499,7 @@ impl Walk<'_> {
                     left |= self.leaves(node, &end);
                     let from = self.parts.len();
                     self.walk(node, its, sight, None)?;
+                    self.gates.extend(finds(node));
                     let alone = matches!(node, Node::One(_)) && self.parts.len() == from + 1;
                     for part in &mut self.parts[from..] {
                         part.held.push(chain);
@@ -1355,6 +1508,7 @@ impl Walk<'_> {
                         }
                     }
                 }
+                self.gates.truncate(gates);
                 Some(())
             }
             Node::Or(both) => {
@@ -1376,7 +1530,9 @@ impl Walk<'_> {
                 let mut left = false;
                 for (n, node) in all.iter().enumerate() {
                     let last = n + 1 == all.len();
+                    self.first = self.says(&all[n + 1..], &["${PIPESTATUS[0]}", "${PIPESTATUS}", "$PIPESTATUS", "${pipestatus[1]}", "$pipestatus[1]"]);
                     let its = match &end {
+                        _ if let Some(end) = self.says(&all[n + 1..], &["$?"]) => end,
                         End::With(_) | End::Failed if left => hidden(),
                         End::Cut if culprit == Some(n) || culprit.is_none() && last => End::Cut,
                         End::Cut => hidden(),
@@ -1391,11 +1547,16 @@ impl Walk<'_> {
                     };
                     left |= self.leaves(node, &end);
                     self.walk(node, its, sight, None)?;
+                    // After `cd web || exit 1` it goes on where that went well.
+                    if self.ends || matches!(node, Node::Or(_)) {
+                        self.gates.extend(finds(node));
+                    }
                 }
                 Some(())
             }
             Node::Pipe(all) => {
                 self.pipe += 1;
+                let told = self.first.take();
                 let words: Vec<Vec<String>> = all
                     .iter()
                     .map(|node| match node {
@@ -1420,6 +1581,7 @@ impl Walk<'_> {
                     let left = if kept { Sight::Nothing } else { after.iter().map(|w| through(w)).min().unwrap_or(Sight::Whole).min(sight) };
                     let only_passes = after.iter().all(|w| matches!(w.first().map(|w| name_of(w)), Some("tail" | "tee" | "cat")));
                     let its = match &end {
+                        _ if n == 0 && let Some(told) = &told => told.clone(),
                         _ if after.is_empty() => end.clone(),
                         End::Cut => End::Cut,
                         End::With(0) if self.pipes => End::With(0),
@@ -1464,7 +1626,7 @@ impl Walk<'_> {
                     return None;
                 }
                 let node = read(&script)?;
-                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, follows: self.follows, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
+                let mut inner = Walk { line: &script, text: self.text, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, follows: self.follows, gates: self.gates.clone(), first: None, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
                 inner.walk(&node, end, sight, None)?;
                 (self.pipe, self.chains) = (inner.pipe, inner.chains);
                 self.parts.append(&mut inner.parts);
@@ -1529,6 +1691,7 @@ impl Walk<'_> {
             check,
             text,
             words: words.clone(),
+            needs: [self.gates.clone(), needs(&one.words, &words)].concat(),
             set: set.clone(),
             here: here.clone(),
             end: end.clone(),
@@ -1627,6 +1790,7 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
         check: Some((kind, Tool::Any)),
         text: there(on_one_line(command), here, folder),
         words: vec![plain(command)],
+        needs: command.split_whitespace().take(1).map(str::to_owned).collect(),
         set: Vec::new(),
         here: here.to_owned(),
         end,
@@ -1668,6 +1832,12 @@ pub fn poured(line: &str, here: &str, folder: &str) -> Vec<(String, bool)> {
 /// the one it ended in afterwards; `folder` the chat's; `named` are the
 /// project's own commands that test or check, word for word.
 pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(String, Kind)]) -> Option<Vec<Part>> {
+    apart_by(line, "", end, here, folder, named)
+}
+
+/// The same of one that printed `text`, in which it may tell itself how one of
+/// its commands ended.
+pub fn apart_by(line: &str, text: &str, end: &End, here: &mut String, folder: &str, named: &[(String, Kind)]) -> Option<Vec<Part>> {
     let node = read(line);
     // One of the project's own may be more than one command.
     if let Some((_, kind)) = named.iter().find(|(command, _)| plain(command) == plain(line))
@@ -1675,7 +1845,7 @@ pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(S
     {
         return Some(vec![own(line, *kind, end.clone(), here, folder)]);
     }
-    let mut walk = Walk { line, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: false, follows: false, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
+    let mut walk = Walk { line, text, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: false, follows: false, gates: Vec::new(), first: None, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
     walk.walk(&node?, end.clone(), Sight::Whole, None)?;
     here.clone_from(&walk.here);
     let mut parts = walk.parts;

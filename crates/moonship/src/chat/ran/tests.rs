@@ -104,6 +104,17 @@ fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
         ("npm run typecheck", "types"),
         ("npm run format:check", "format"),
         ("npm run format", "unknown (npm run format)"),
+        ("corepack pnpm test", "tests"),
+        ("npx -c 'vitest run'", "tests"),
+        ("npm exec -c 'eslint . && vitest run'", "lint + tests"),
+        ("dotnet vstest tests/bin/Orbit.Tests.dll", "tests"),
+        ("dotnet bin/Orbit.Tests.dll", "unknown"),
+        // Its name has the word, and it runs none.
+        ("npm run test:types", "types"),
+        ("npm run test:lint", "lint"),
+        ("npm run e2e:install", "unknown"),
+        ("make test-db-up", "unknown"),
+        ("./scripts/test-setup.sh", "unknown"),
         ("make -j8 lint test", "lint + tests"),
         ("just test engine", "tests"),
         ("python3 tools/test-chromium.py", "tests"),
@@ -138,9 +149,23 @@ fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
         ("rg -n 'cargo test' docs | head", "other"),
         ("cargo test -- --list", "other"),
         ("npm install", "other"),
+        // One more of these writes files.
+        ("npm install left-pad", "other (npm install)"),
+        ("cargo add serde", "other (cargo add)"),
+        ("go mod tidy", "other (go mod tidy)"),
+        ("uv add --dev pytest", "other (uv add)"),
         ("find . -name '*.rs' -exec wc -l {} +", "other"),
         ("find . -name 'test*' -exec bash {} ';'", "unknown"),
         ("ls | xargs cargo test", "other + unknown"),
+        // They hand it to a terminal or a shell of their own.
+        ("tmux send-keys -t 1 'cargo test' Enter", "unknown"),
+        ("tmux capture-pane -p -t 1", "other"),
+        ("screen -dmS tests cargo test", "unknown"),
+        ("nvm exec 22 npm test", "unknown"),
+        ("awk 'BEGIN { system(\"cargo test\") }'", "unknown"),
+        ("git hook run pre-commit", "unknown"),
+        ("brew test orbit", "unknown"),
+        ("npm version patch", "unknown"),
         // Told to end well whatever comes of it: its end says nothing.
         ("npm run test --if-present", "unknown"),
         ("make -i test", "unknown"),
@@ -210,7 +235,7 @@ fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
         ("bundle outdated-tests", "unknown"),
         ("go -C web test ./...", "tests"),
         ("go -C web build ./...", "build"),
-        ("go mod tidy", "other"),
+        ("go mod download", "other"),
         ("go one-of-next-year", "unknown"),
     ];
     let wrong: Vec<String> = table.iter().filter(|(line, says)| made(line) != *says).map(|(line, says)| format!("{line:?}: {:?}, not {says:?}", made(line))).collect();
@@ -297,7 +322,7 @@ fn a_line_too_long_or_too_deep_is_one_nobody_knows() {
 /// status is not known.
 fn says(line: &str, text: &str) -> Said {
     let all = parts(line, End::Hidden(Why::Untold)).unwrap();
-    said(all.iter().find(|part| part.check.is_some()).unwrap(), text, false)
+    said(all.iter().find(|part| part.check.is_some()).unwrap(), &ends::plain(text), false)
 }
 
 fn count(how: Own, passed: u64, failed: u64, skipped: u64) -> Said {
@@ -365,7 +390,7 @@ fn the_last_lines_of_each_tool_say_how_its_run_ended_and_how_many() {
         ("./gradlew test", "> Task :test\nBUILD SUCCESSFUL in 3s\n", just(Passed)),
         ("./gradlew test", "> Task :test NO-SOURCE\nBUILD SUCCESSFUL in 3s\n", just(Empty)),
         ("./gradlew test", "> Task :compileKotlin FAILED\nBUILD FAILED in 3s\n", just(Failed)),
-        ("mvn test", "[INFO] Tests run: 42\n[INFO] BUILD SUCCESS\n", just(Passed)),
+        ("mvn test", "[INFO] Tests run: 30, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.1 s -- in com.example.ATest\n[INFO] Results:\n[INFO] Tests run: 30, Failures: 0, Errors: 0, Skipped: 0\n[INFO] Tests run: 14, Failures: 0, Errors: 0, Skipped: 2\n[INFO] BUILD SUCCESS\n", count(Passed, 42, 0, 2)),
         ("cargo build", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s\n", just(Passed)),
         ("cargo clippy", "error: could not compile `orbit` (lib) due to 2 previous errors\n", just(Failed)),
         ("npx tsc --noEmit", "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.\n", just(Failed)),
@@ -383,13 +408,41 @@ fn the_last_lines_of_each_tool_say_how_its_run_ended_and_how_many() {
         ("make test", "make[1]: Nothing to be done for 'all'.\n42 passed in 0.12s\n", count(Passed, 42, 0, 0)),
         // Of those whose exit status says how it ended, that there was none.
         ("rspec -e Nope", "Run options: include {:full_description=>/Nope/}\n\nAll examples were filtered out\n\nFinished in 0.0003 seconds\n0 examples, 0 failures\n", just(Empty)),
-        ("rspec", "Finished in 0.3 seconds\n42 examples, 0 failures\n", Said::default()),
+        ("rspec", "Finished in 0.3 seconds\n42 examples, 0 failures\n", count(Passed, 42, 0, 0)),
+        ("bundle exec rspec", "42 examples, 1 failure, 2 pending\n\nFailed examples:\n\nrspec ./spec/retry_spec.rb:3 # Retry once\n", count(Failed, 39, 1, 2)),
+        ("bundle exec rspec", "0 examples, 0 failures, 1 error occurred outside of examples\n", just(Failed)),
         ("ctest --test-dir build", "Test project /home/ada/orbit/build\nNo tests were found!!!\n", just(Empty)),
+        ("ctest", "100% tests passed, 0 tests failed out of 42\n\nTotal Test time (real) =   0.01 sec\n", count(Passed, 42, 0, 0)),
+        ("ctest", "100% tests passed out of 42\n\nTotal Test time (real) =   0.01 sec\n", count(Passed, 42, 0, 0)),
+        ("ctest", "98% tests passed, 1 tests failed out of 42\n\nTotal Test time (real) =   0.01 sec\n\nThe following tests FAILED:\n\t  7 - retry (Failed)\nErrors while running CTest\n", count(Failed, 41, 1, 0)),
+        // It counts those that are switched off among them.
+        ("ctest", "100% tests passed, 0 tests failed out of 42\n\nTotal Test time (real) =   0.01 sec\n\nThe following tests did not run:\n\t  7 - retry (Disabled)\n", just(Passed)),
+        ("mix test", "Finished in 0.02 seconds (0.00s async, 0.02s sync)\n2 doctests, 41 tests, 1 failure, 1 skipped\n\nRandomized with seed 1\n", count(Failed, 41, 1, 1)),
+        ("mix test --only slow", "12 tests, 0 failures, 12 excluded\n", just(Empty)),
+        ("mix test --only slow", "12 tests, 0 failures, 10 excluded\n", count(Passed, 2, 0, 10)),
+        // Its later versions count those apart, and its last say it otherwise.
+        ("mix test --only slow", "2 tests, 0 failures (10 excluded)\n", count(Passed, 2, 0, 0)),
+        ("mix test", "Result: 455 passed (70 doctests, 385 tests), 1 skipped\n", just(Passed)),
+        ("mix test", "Result: 447/455 passed (70/70 doctests, 377/385 tests)\n", just(Failed)),
         ("dotnet test --filter Nope", "No test matches the given testcase filter `Nope` in /home/ada/orbit/a.dll\n", just(Empty)),
-        ("dotnet test --filter Retry", "No test matches the given testcase filter `Retry` in /home/ada/orbit/a.dll\nPassed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 1 s - b.dll (net8.0)\n", Said::default()),
+        ("dotnet test --filter Retry", "No test matches the given testcase filter `Retry` in /home/ada/orbit/a.dll\nPassed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 1 s - b.dll (net8.0)\n", count(Passed, 12, 0, 0)),
         ("node --test", "\u{2139} tests 0\n\u{2139} suites 0\n\u{2139} pass 0\n\u{2139} fail 0\n", just(Empty)),
         ("node --test", "TAP version 13\n1..0\n# tests 0\n# suites 0\n# pass 0\n# fail 0\n", just(Empty)),
+        ("node --test", "\u{2139} tests 44\n\u{2139} suites 3\n\u{2139} pass 41\n\u{2139} fail 1\n\u{2139} cancelled 0\n\u{2139} skipped 2\n\u{2139} todo 0\n\u{2139} duration_ms 41.2\n", count(Failed, 41, 1, 2)),
+        ("dotnet test", "Failed!  - Failed:     1, Passed:    29, Skipped:     2, Total:    32, Duration: 1 s - a.dll (net8.0)\nPassed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 1 s - b.dll (net8.0)\n", count(Failed, 41, 1, 2)),
+        ("dotnet test", "Test summary: total: 44, failed: 1, succeeded: 41, skipped: 2, duration: 1.1s\nBuild failed with 1 error(s) in 2.3s\n", count(Failed, 41, 1, 2)),
+        ("dotnet test", "Test run summary: Passed! - bin/Debug/net9.0/a.dll (net9.0|x64)\n  total: 42\n  failed: 0\n  succeeded: 42\n  skipped: 0\n  duration: 31ms\n", count(Passed, 42, 0, 0)),
+        ("dotnet test", "  Determining projects to restore...\n  All projects are up-to-date for restore.\n", just(Own::Unseen)),
         ("vendor/bin/phpunit --filter Nope", "PHPUnit 11.0.0\n\nNo tests executed!\n", just(Empty)),
+        ("vendor/bin/phpunit", "OK (42 tests, 84 assertions)\n", count(Passed, 42, 0, 0)),
+        ("vendor/bin/phpunit", "OK, but some tests were skipped!\nTests: 42, Assertions: 80, Skipped: 2.\n", count(Passed, 40, 0, 2)),
+        // A setting of the project's says whether that ends well.
+        ("vendor/bin/phpunit", "OK, but there were issues!\nTests: 42, Assertions: 84, Warnings: 1.\n", Said::default()),
+        ("vendor/bin/phpunit", "FAILURES!\nTests: 43, Assertions: 80, Failures: 1, Incomplete: 1.\n", count(Failed, 41, 1, 1)),
+        // By name, too, whichever of them it runs.
+        ("rake test", "12 runs, 24 assertions, 1 failures, 0 errors, 1 skips\n", count(Failed, 10, 1, 1)),
+        ("composer test", "\n  Tests:    1 failed, 1 skipped, 40 passed (84 assertions)\n  Duration: 0.12s\n", count(Failed, 40, 1, 1)),
+        ("make test", "OK (42 tests, 84 assertions)\n", count(Passed, 42, 0, 0)),
     ];
     let wrong: Vec<String> = table.iter().filter(|(line, text, told)| says(line, text) != *told).map(|(line, text, told)| format!("{line}: {text}\n  {:?}, not {told:?}", says(line, text))).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -775,6 +828,106 @@ fn tests_of_which_none_is_seen_to_have_run_are_not_said_to_have_passed() {
 }
 
 #[test]
+fn a_run_that_began_counts_whatever_else_of_it_was_not_there() {
+    let ran = |what: &str, exit: i64, out: &str| Turn::new().edit().ran(what, exit, out);
+    let bad = fails(4, 1);
+    hold(vec![
+        // A tool of its script, or one that a test asked for.
+        (ran("./scripts/test.sh", 1, "12 passed in 0.10s\n./scripts/test.sh: line 12: jq: command not found\n1 of 2 suites failed\n"), "failed tests"),
+        (ran("make test", 2, "pytest -q\n42 passed in 0.12s\nmake: shellcheck: No such file or directory\nmake: *** [Makefile:3: test] Error 127\n"), "failed tests"),
+        (ran("npm test", 1, "> web@1.0.0 test\n> vitest run && npm run types\n\n Test Files  2 passed (2)\n      Tests  5 passed (5)\n\nnpm error Missing script: \"types\"\n"), "failed tests"),
+        (ran("cargo test --test shell", 101, &format!("thread 'opens' panicked at tests/shell.rs:9:5:\nsh: line 1: cd: web: No such file or directory\n{bad}")), "failed tests 1/4"),
+        (ran("cargo test --test shell 2>&1 | tail -20", 0, &format!("bash: line 1: cargo: command not found\n{bad}")), "failed tests"),
+        // A folder that is not there does not hold up what `;` stands before.
+        (ran("cd web; cargo test", 101, &format!("bash: line 1: cd: web: No such file or directory\n{bad}")), "failed tests 1/4"),
+        (ran("cd web\n./gradlew test", 1, "bash: line 1: cd: web: No such file or directory\n> Task :test FAILED\n\nBUILD FAILED in 3s\n"), "failed tests"),
+        // None of its tests is seen to have run, and something else may have.
+        (ran("npm test", 127, "> web@1.0.0 test\n> node prepare.js && vitest run\n\nready\nsh: line 1: vitest: command not found\n"), "commands 1"),
+        (ran("make test", 2, "./prepare\nmake: pytest: No such file or directory\nmake: *** [Makefile:3: test] Error 127\n"), "commands 1"),
+    ]);
+}
+
+#[test]
+fn what_never_began_is_no_run_of_tests() {
+    let table = [
+        // As each shell words it: zsh is that of every Mac.
+        ("cd web && npm test", 1, "(eval):cd:1: no such file or directory: web\n"),
+        ("cd web && npm test", 1, "bash: line 1: cd: web: No such file or directory\n"),
+        ("cd web || exit 1; npm test", 1, "/bin/sh: 1: cd: can't cd to web\n"),
+        ("cd $WEB && npm test 2>&1 | tail -20", 0, "(eval):cd:1: no such file or directory: /home/ada/web\n"),
+        ("pytest -q", 127, "(eval):1: command not found: pytest\n"),
+        ("timeout 60 npm test 2>&1 | tail -5", 0, "(eval):1: command not found: timeout\n"),
+        ("npx vitest run src/**/*.spec.ts", 1, "(eval):1: no matches found: src/**/*.spec.ts\n"),
+        ("./gradlew test", 126, "bash: line 1: ./gradlew: Permission denied\n"),
+        ("python3 -m pytest", 1, "/usr/bin/python3: No module named pytest\n"),
+        // As each tool does, asked for what is not there.
+        ("cargo test --lib", 101, "error: could not find `Cargo.toml` in `/home/ada/orbit` or any parent directory\n"),
+        ("cargo test -p nope", 101, "error: package ID specification `nope` did not match any packages\n"),
+        ("cargo test --test nope 2>&1 | tail -5", 0, "error: no test target named `nope` in default-run packages\n"),
+        ("swift test", 1, "error: Could not find Package.swift in this directory or any of its parent directories.\n"),
+        ("xcodebuild test -scheme Nope", 65, "xcodebuild: error: The project named \"Orbit\" does not contain a scheme named \"Nope\".\n"),
+        ("pytest --nope", 4, "ERROR: usage: pytest [options] [file_or_dir] [file_or_dir] [...]\npytest: error: unrecognized arguments: --nope\n"),
+        ("npm test", 1, "npm error Missing script: \"test\"\nnpm error\nnpm error To see a list of scripts, run:\nnpm error   npm run\n"),
+        ("pnpm test", 1, "\u{2009}ERR_PNPM_NO_SCRIPT\u{2009} Missing script: test\n"),
+        ("make test", 2, "make: *** No rule to make target 'test'.  Stop.\n"),
+    ];
+    let first = |(what, exit, out): (&str, i64, &str)| Turn::new().edit().ran(what, exit, out);
+    // Then none ran, and what ran after it speaks for itself.
+    hold(table.into_iter().map(|row| (first(row), "untested")).collect());
+    hold(table.into_iter().map(|row| (first(row).ran("cargo test", 0, &passes(5)), "passed tests 5")).collect());
+}
+
+#[test]
+fn a_tool_that_ends_well_says_itself_that_none_ran_or_that_some_failed() {
+    let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s\n";
+    let maven = |tests: &str| format!("{tests}[INFO] ------------------------------------------------------------------------\n[INFO] BUILD SUCCESS\n[INFO] ------------------------------------------------------------------------\n");
+    let ran = |what: &str, out: &str| Turn::new().ran(what, 0, out);
+    hold(vec![
+        (ran("mvn test", &maven("[INFO] No tests to run.\n")), "none tests"),
+        (ran("mvn test", &maven("[ERROR] Tests run: 42, Failures: 1, Errors: 0, Skipped: 0\n[ERROR] There are test failures.\n")), "failed tests 1/42"),
+        (ran("./gradlew check", "> Task :test NO-SOURCE\n> Task :check UP-TO-DATE\n\nBUILD SUCCESSFUL in 1s\n"), "none tests"),
+        (ran("./gradlew test", "> Task :test\n\n42 tests completed, 1 failed\nThere were failing tests. See the report at: file:///home/ada/orbit/build/reports/tests/test/index.html\n\nBUILD SUCCESSFUL in 3s\n"), "failed tests"),
+        (ran("npx jest --onlyChanged", "No tests found related to files changed since last commit.\n"), "none tests"),
+        (ran("npx vitest run --changed", "No test files found, exiting with code 0\n"), "none tests"),
+        (ran("swift test --filter Nope", "Test Suite 'Selected tests' passed at 2026-12-23 10:00:00.000.\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds\nwarning: No matching test cases were run\n"), "none tests"),
+        (ran("dotnet test", "  Determining projects to restore...\n  All projects are up-to-date for restore.\n"), "unknown tests"),
+        // One of a script alone: another of its may have run some.
+        (ran("make test", "go test ./...\n?   \texample.com/orbit\t[no test files]\n"), "none tests"),
+        (ran("make test", "42 examples, 1 failure\n"), "failed tests 1/42"),
+        // What `npm init` writes for a project without tests.
+        (Turn::new().ran("npm test", 1, "> web@1.0.0 test\n> echo \"Error: no test specified\" && exit 1\n\nError: no test specified\n"), "none tests"),
+        // One of the tests ended the whole program, and that with 0.
+        (ran("cargo test", "running 3 tests\ntest a ... ok\n"), "unknown tests"),
+        // It is said beside another command, too.
+        (ran("cargo test foo && git diff --stat", &format!("{none} src/a.rs | 4 +++-\n")), "unknown tests"),
+        (ran("sed -n '1,20p' src/a.rs && cargo test foo", &format!("fn a() {{}}\n{none}")), "unknown tests"),
+        (ran("cargo test foo && cargo test bar", &format!("{none}{none}")), "unknown tests"),
+        (ran("cargo test foo && cargo test bar", &format!("{none}{}", passes(5))), "passed tests"),
+    ]);
+}
+
+#[test]
+fn a_status_that_the_line_itself_prints_tells_how_its_command_ended() {
+    let ran = |what: &str, out: &str| Turn::new().ran(what, 0, out);
+    let (well, bad) = (passes(5), fails(5, 1));
+    hold(vec![
+        (ran("cargo test --quiet; echo \"exit: $?\"", &format!("{bad}exit: 101\n")), "failed tests 1/5"),
+        (ran("pytest -q > /dev/null 2>&1; echo $?", "0\n"), "passed tests"),
+        (ran("pytest -q > /dev/null 2>&1; echo $?", "1\n"), "failed tests"),
+        (ran("npm test 2>&1 | head -2; echo \"exit ${PIPESTATUS[0]}\"", "> web@1.0.0 test\n> vitest run\nexit 1\n"), "failed tests"),
+        (ran("npm test > log.txt 2>&1; rc=$?; tail -1 log.txt; echo \"rc=$rc\"", "   Duration  300ms\nrc=1\n"), "failed tests"),
+        (ran("cargo test 2>&1 | tail -3; echo \"exit ${PIPESTATUS[0]}\"", &format!("{well}exit 0\n")), "passed tests"),
+        // It was ended at its time limit.
+        (ran("timeout 5 cargo test; echo $?", "running 3 tests\n124\n"), "unfinished tests"),
+        // That of the pipe is the last one's.
+        (ran("npm test 2>&1 | tail -1; echo $?", "   Duration  300ms\n0\n"), "unknown tests"),
+        // Which of them it was is not told apart, or it has another word.
+        (ran("npm test; echo $?; ls | wc -l", "fine\n0\n0\n"), "unknown tests"),
+        (ran("npm test; echo \"$USER $?\"", "fine\nada 0\n"), "unknown tests"),
+    ]);
+}
+
+#[test]
 fn what_runs_behind_its_line_may_not_have_ended() {
     let ok = "ok  \ta\t0.1s\n";
     hold(vec![
@@ -817,7 +970,7 @@ fn of_a_script_whose_end_alone_is_in_sight_no_run_is_known_to_have_passed_unless
         (Turn::new().ran("npm test --workspaces 2>&1 | tail -4", 0, jest), "unknown tests"),
         (Turn::new().ran("npm test -w web -w api 2>&1 | tail -4", 0, jest), "unknown tests"),
         (Turn::new().ran("npm test -w web -- --silent 2>&1 | tail -4", 0, jest), "passed tests"),
-        (Turn::new().ran("npm run -s test | tail -4", 0, jest), "unknown tests"),
+        (Turn::new().ran("npm run -s test | tail -4", 0, jest), "passed tests"),
         (Turn::new().ran("make -k test | tail -4", 0, jest), "unknown tests"),
         // These end with a word of what failed.
         (Turn::new().ran("npm test 2>&1 | tail -4", 0, jest), "passed tests"),
@@ -827,6 +980,17 @@ fn of_a_script_whose_end_alone_is_in_sight_no_run_is_known_to_have_passed_unless
         // Its exit status says it, or all of it is there.
         (Turn::new().ran("set -o pipefail; ./test.sh 2>&1 | tail -4", 0, jest), "passed tests"),
         (Turn::new().ran("./test.sh; echo $?", 0, &format!("{jest}0\n")), "passed tests 96"),
+        // npm says nothing at its end where a script failed: what else that
+        // does stands in its first lines, and what came after the tests.
+        (Turn::new().ran("npm test 2>&1 | tail -20", 0, &format!("> web@1.0.0 test\n> jest && tsc --noEmit\n\n{jest}src/a.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.\n")), "unknown tests"),
+        (Turn::new().ran("npm test 2>&1 | tail -4", 0, &format!("{jest}all good\n")), "unknown tests"),
+        // Its first lines alone went through the pipe, and came last.
+        (Turn::new().ran("npm test | tail -5", 0, &format!("{jest}\n> web@1.0.0 test\n> jest\n")), "passed tests"),
+        (Turn::new().ran("npm test | tail -5", 0, &format!("{jest}\n> web@1.0.0 test\n> jest\n\n> web@1.0.0 types\n> tsc --noEmit\n")), "unknown tests"),
+        // What make says at its end is out of sight.
+        (Turn::new().ran("make test 2>&1 | head -20", 0, "pytest -q\n42 passed in 0.12s\n./check.sh\n"), "unknown tests"),
+        (Turn::new().ran("make test 2>&1 | grep -E 'passed|failed'", 0, "42 passed in 0.12s\n"), "unknown tests"),
+        (Turn::new().ran("make test 2>/dev/null | tail -5", 0, "pytest -q\n42 passed in 0.12s\n./check.sh\n"), "unknown tests"),
     ]);
 }
 

@@ -11,9 +11,10 @@ mod ends;
 mod line;
 #[cfg(test)]
 mod tests;
+mod wording;
 
 use super::js::J;
-use ends::{Own, Said, Tool};
+use ends::{Began, Own, Said, Tool};
 pub use line::{Hooked, Kind, Left};
 use line::{End, Part, Sight, Why};
 use std::collections::{BTreeMap, BTreeSet};
@@ -424,31 +425,36 @@ fn waits(item: &J) -> bool {
     matches!(item.str("title"), Some("Waited" | "Waiting"))
 }
 
-/// What a run came to by its end and its own last lines; none where nothing
-/// of it ran.
-fn judge(part: &Part, text: &str) -> Option<(How, Said, Option<i64>, Option<Why>)> {
+/// What a run came to by its end and its own last lines; else, where nobody
+/// says that any of its tests ran, how far it came.
+fn judge(part: &Part, lines: &[String]) -> Result<(How, Said, Option<i64>, Option<Why>), Began> {
     let nothing = Said::default();
-    let program = part.words.first().map(String::as_str).unwrap_or_default();
-    Some(match &part.end {
+    if !matches!(part.end, End::With(0) | End::Cut) {
+        // Its exit status says so, too, where a program was not found.
+        match ends::began(part, lines, matches!(part.end, End::With(126 | 127))) {
+            Began::Yes => {}
+            began => return Err(began),
+        }
+    }
+    // A file of tests that is given to python itself may have run none.
+    let unsaid = matches!(part.check, Some((_, Tool::Any))) && line::holds_tests(&part.words);
+    Ok(match &part.end {
         End::With(0) => {
-            let said = ends::said(part, text, true);
+            let said = ends::said(part, lines, true);
             match (said.how, part.check) {
                 (Some(Own::Empty), _) => (How::Empty, nothing, Some(0), None),
                 // It calls that well, too.
                 (Some(Own::Unseen), _) => (How::Unknown, nothing, None, None),
-                // What runs it may call it well all the same.
-                (Some(Own::Failed), Some((_, Tool::Any))) => (How::Failed, said, None, None),
+                // What runs them may call it well all the same.
+                (Some(Own::Failed), Some((_, Tool::Any | Tool::Gradle | Tool::GradleTask | Tool::Maven))) => (How::Failed, said, None, None),
                 (Some(Own::Passed), _) => (How::Passed, said, Some(0), None),
+                (None, _) if unsaid => return Err(Began::Yes),
                 _ => (How::Passed, nothing, Some(0), None),
             }
         }
-        End::With(126 | 127) => return None,
         end @ (End::With(_) | End::Failed) => {
-            if ends::never_ran(text, program) {
-                return None;
-            }
             let exit = if let End::With(n) = end { Some(*n) } else { None };
-            let said = ends::said(part, text, false);
+            let said = ends::said(part, lines, false);
             // pytest and unittest end so where no test was found, nextest
             // with 4.
             let none = matches!((part.check, exit), (Some((_, Tool::Pytest | Tool::Unittest)), Some(5)) | (Some((_, Tool::Nextest)), Some(4)));
@@ -461,14 +467,12 @@ fn judge(part: &Part, text: &str) -> Option<(How, Said, Option<i64>, Option<Why>
         }
         End::Cut => (How::Unfinished, nothing, None, None),
         End::Hidden(why) => {
-            if ends::never_ran(text, program) {
-                return None;
-            }
-            let said = ends::said(part, text, false);
+            let said = ends::said(part, lines, false);
             match said.how {
                 Some(Own::Passed) => (How::Passed, said, None, None),
                 Some(Own::Failed) => (How::Failed, said, None, None),
                 Some(Own::Empty) => (How::Empty, nothing, None, None),
+                None if unsaid => return Err(Began::Yes),
                 Some(Own::Unseen) | None => (How::Unknown, nothing, None, Some(why.clone())),
             }
         }
@@ -544,7 +548,7 @@ fn look(facts: &Facts, steps: &[Step], stands: &mut String) -> Seen {
                     let mut part = line::apart(&command, &end, &mut facts.folder.to_owned(), facts.folder, &commands).filter(|parts| parts.len() == 1).and_then(|mut parts| parts.pop()).filter(|part| part.check.is_some()).unwrap_or_else(|| line::own(&command, kind, end, facts.folder, facts.folder));
                     // Its last rows alone are told.
                     part.sight = part.sight.min(Sight::End);
-                    seen.run(step, (at, 0), &part, &output, item.num("ms"), false);
+                    let _ = seen.run(step, (at, 0), &part, &ends::plain(&output), item.num("ms"), false);
                 } else {
                     seen.unsure |= !runs_nothing(step, facts.agent);
                 }
@@ -581,7 +585,7 @@ fn look(facts: &Facts, steps: &[Step], stands: &mut String) -> Seen {
                 }
                 let began = here.clone();
                 // One of which its agent says no word is one nobody knows.
-                let parts = if line.trim().is_empty() { None } else { line::apart(&line, &end, &mut here, facts.folder, &commands) };
+                let parts = if line.trim().is_empty() { None } else { line::apart_by(&line, printed(item), &end, &mut here, facts.folder, &commands) };
                 if parts.is_none() && state != "refused" {
                     let poured = line::poured(&line, &began, facts.folder);
                     seen.writes.extend(poured.into_iter().map(|(name, away)| Write { at: (at, 0), name, ended: step.ended, away, sure: true }));
@@ -666,6 +670,10 @@ impl Seen {
         // Its agent says that the line did not end well, but not how, and
         // no other command of it can be meant.
         let doubt = state == "failed" && item.num("exit").is_none_or(|n| n == 0.0) && parts.iter().filter(|part| !part.idle && !part.follows).count() == 1;
+        // Without what the line says itself, as the title of what comes next.
+        let own: Vec<String> = parts.iter().flat_map(|part| line::prints(&part.words)).filter(|line| !line.is_empty()).collect();
+        let mut lines = if parts.iter().any(|part| part.check.is_some()) { ends::plain(text) } else { Vec::new() };
+        lines.retain(|line| !own.contains(line));
         let mut any = false;
         let mut broken: Vec<usize> = Vec::new();
         for (n, part) in parts.iter_mut().enumerate() {
@@ -675,9 +683,9 @@ impl Seen {
                 continue;
             }
             if part.check.is_some() {
-                let how = self.run(step, (at, n), part, text, ms, doubt);
-                any |= how.is_some();
-                if how == Some(How::Failed) {
+                let how = self.run(step, (at, n), part, &lines, ms, doubt);
+                any |= how.is_ok();
+                if matches!(how, Ok(How::Failed) | Err(Began::No | Began::Partly)) {
                     broken.extend(part.breaks);
                 }
             }
@@ -699,21 +707,25 @@ impl Seen {
         }
     }
 
-    /// Takes in one run; none where nothing of it ran. One in `doubt` is
-    /// never said to have passed.
-    fn run(&mut self, step: &Step, at: Place, part: &Part, text: &str, ms: Option<f64>, doubt: bool) -> Option<How> {
-        let (item, (kind, tool)) = (&step.item, part.check?);
+    /// Takes in one run, but for one of which nobody says that a test ran: how
+    /// far that came. One in `doubt` is never said to have passed.
+    fn run(&mut self, step: &Step, at: Place, part: &Part, lines: &[String], ms: Option<f64>, doubt: bool) -> Result<How, Began> {
+        let (item, Some((kind, tool)), Some(id)) = (&step.item, part.check, step.item.str("id")) else { return Err(Began::No) };
         let (how, said, exit, why) = match item.str("state") {
             Some("refused") => (How::Refused, Said::default(), None, None),
             Some("doing") => (How::Running, Said::default(), None, None),
-            _ => match judge(part, text)? {
-                (How::Passed, ..) if doubt => (How::Unknown, Said::default(), None, Some(Why::Untold)),
-                judged => judged,
+            _ => match judge(part, lines) {
+                Ok((How::Passed, ..)) if doubt => (How::Unknown, Said::default(), None, Some(Why::Untold)),
+                Ok(judged) => judged,
+                Err(began) => {
+                    self.unsure |= began != Began::No;
+                    return Err(began);
+                }
             },
         };
         let took = matches!(how, How::Passed | How::Failed | How::Empty);
         self.runs.push(Run {
-            step: item.str("id")?.to_owned(),
+            step: id.to_owned(),
             at,
             kind,
             what: part.text.clone(),
@@ -735,7 +747,7 @@ impl Seen {
             covered: false,
             times: 0,
         });
-        Some(how)
+        Ok(how)
     }
 
     /// Which runs count, and which of them files changed after; `later` is
