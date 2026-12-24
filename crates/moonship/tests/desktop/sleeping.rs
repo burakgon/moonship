@@ -859,6 +859,41 @@ if (grep { $_ eq '--resume' } @ARGV) {
     terminal
 }
 
+/// One that works and tells nobody, as an old Claude Code, is offered it as
+/// one at rest: its screen is looked at then, and it is said that it works.
+/// Its row does not look asleep meanwhile. Once it rests it sleeps at the
+/// same press.
+#[test]
+fn one_that_works_and_tells_nobody_stays_awake_and_says_so() {
+    let host = computer();
+    let id = claude(&host);
+    let mut app = window(&host, 1280, 800);
+    let row = format!("local.{id}");
+    let state = |app: &mut App| agent_row(app, &row).unwrap().split(' ').next().unwrap().to_owned();
+    host.ok(&["write", &id, "works untold\r"]);
+    until_written(&host, &id, "esc to interrupt");
+    until_offered(&mut app, &format!("agent {row}"), "Put to Sleep");
+    let awake = state(&mut app);
+    app.menu_of(&format!("agent {row}"));
+    app.choose("Put to Sleep");
+    let deadline = patience();
+    while toasts(&mut app) != ["It is working."] {
+        let scene = app.scene();
+        assert!(std::time::Instant::now() < deadline && state(&mut app) == awake && !scene.contains("\nsleeping-"), "{scene}");
+    }
+    assert_eq!(state(&mut app), awake);
+    // With the others at once it is left alone.
+    host.ok(&["focus", "1"]);
+    see(&mut app, "\npane-keys 1 ");
+    app.ask(QUIET);
+    until(|| toasts(&mut app).iter().any(|toast| toast == "No quiet agent here can be put to sleep."));
+    assert_eq!(state(&mut app), awake);
+    host.ok(&["write", &id, "rests untold\r"]);
+    until_written(&host, &id, "? for shortcuts");
+    put(&mut app, &host, &id);
+    bar_says(&mut app, &id, "asleep | Asleep | Press Return to wake it");
+}
+
 /// Shows the agent of a Terminal as a chat.
 pub(super) fn chat_of(app: &mut App, host: &Client, id: &str) {
     host.ok(&["focus", id]);
