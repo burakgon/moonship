@@ -66,6 +66,8 @@ pub struct Clock {
     /// When a shell last went on to another row, and the pause it gets.
     stirred: Option<Instant>,
     pause: Duration,
+    /// How often it is looked at while an agent works in sight.
+    regular: Duration,
 }
 
 impl Default for Clock {
@@ -79,6 +81,7 @@ impl Default for Clock {
             rows: HashMap::new(),
             stirred: None,
             pause: SHORT,
+            regular: WORKING,
         }
     }
 }
@@ -92,12 +95,18 @@ pub enum Look {
 }
 
 impl Clock {
-    /// The workspace comes to the front.
+    /// One that looks this often while an agent works, and else as every
+    /// other does.
+    pub fn each(regular: Duration) -> Self {
+        Self { regular, ..Self::default() }
+    }
+
     /// Whether an agent of the workspace is at work.
     pub fn working(&self) -> bool {
         !self.pulse.working.is_empty()
     }
 
+    /// The workspace comes to the front.
     pub fn arrive(&mut self, now: Instant, pulse: Pulse, sight: Sight) {
         self.rows.extend(pulse.rows.iter().copied());
         (self.pulse, self.sight) = (pulse, sight);
@@ -169,7 +178,7 @@ impl Clock {
         let working = self.sight.panel && !self.pulse.working.is_empty();
         match look {
             Look::Here if self.sight.keeps_up => {
-                let regular = self.here.filter(|_| working).map(|last| last + WORKING);
+                let regular = self.here.filter(|_| working).map(|last| last + self.regular);
                 let quiet = self.stirred.map(|at| (at + QUIET).max(self.here.map_or(at, |last| last + self.pause)));
                 regular.into_iter().chain(quiet).min()
             }

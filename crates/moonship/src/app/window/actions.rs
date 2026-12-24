@@ -800,10 +800,10 @@ impl Viewer {
         }
     }
 
-    /// A changed file of the workspace in front, by its name there, at a
-    /// line.
-    pub(super) fn target_in_front(&self, path: &str, line: Option<u32>) -> Option<Target> {
-        let folder = self.bar.as_ref()?.workspace_in_front()?.changes_from().to_owned();
+    /// A changed file of the workspace in front, by the id of its repository
+    /// and its name there, at a line.
+    pub(super) fn target_in_front(&self, of: &str, path: &str, line: Option<u32>) -> Option<Target> {
+        let folder = self.folder_of(of)?;
         let full = Path::new(&folder).join(path).to_str()?.to_owned();
         Some(Target { path: full, line, folder: false, root: Some(folder) })
     }

@@ -338,7 +338,7 @@ impl Changes {
         if let Some(given) = &self.given {
             return line_notes::place(self.connection.name(), &format!("pull request\0{}\0{}", self.home.workspace, given.title));
         }
-        line_notes::place_of_workspace(self.connection.name(), &self.list.as_ref()?.root, &self.home.workspace)
+        line_notes::place_of_workspace(self.connection.name(), &self.list.as_ref()?.root, &self.home.of)
     }
 
     /// What changed of the notes here goes to the store, and what changed

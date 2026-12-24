@@ -12,6 +12,7 @@ use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::plan_lines::{self, Room, Strip};
 use super::ran::{self, Sign};
+use super::several;
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::{Size, Style}, icons::Icon};
 use std::collections::{HashMap, HashSet};
@@ -49,8 +50,9 @@ pub enum Body {
     /// Questions answered, each with its answer behind it, and where each
     /// starts, in points from the first.
     Given { laid: Rc<Laid>, tops: Vec<f64> },
-    /// What a finished turn changed: a button that opens Changes.
-    Summary { files: u64, add: u64, del: u64 },
+    /// What a finished turn changed, and in which repositories of several:
+    /// a button that opens Changes.
+    Summary { files: u64, place: String, add: u64, del: u64 },
     /// What ran in it and how that ended, in few words, a line each: a
     /// button that opens What Ran under it.
     Ran { sign: Sign, words: Vec<String>, open: bool },
@@ -247,6 +249,13 @@ pub fn edge(p: &mut crate::app::card::Paint<'_, '_>, r: crate::app::sidebar::Rec
 
 /// How wide the button that copies is.
 pub const FOOT: f64 = 28.;
+
+/// Whether a step is the setup of a new workspace. Each of several
+/// repositories has one, by an id with its number behind from the second on.
+fn is_setup(id: &str) -> bool {
+    let number = id.strip_prefix(crate::chat::SETUP_STEP);
+    number.is_some_and(|rest| rest.is_empty() || rest.strip_prefix('-').is_some_and(|n| n.parse::<u32>().is_ok()))
+}
 
 /// What is copied of an item: its words as they were written, or what a
 /// step ran or looked at, as its line shows it.
@@ -937,13 +946,12 @@ impl<'a> Builder<'a> {
     fn came_to(&mut self, turn: &Item, inside: &[&'a Item], cut: bool) {
         // How far the line under the turn goes, and where it is.
         let mut line: Option<(f64, f64)> = None;
-        if let (Some(files), Some(add), Some(del)) = (turn.j.num("files"), turn.j.num("add"), turn.j.num("del"))
-            && files > 0.
-        {
-            let label = of_files(files as u64);
-            let counts = counted(add as u64, del as u64);
-            let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
-            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
+        if let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) {
+            let counts = counted(sum.add, sum.del);
+            let wide = |place: &str| 11. + 14. + 8. + text::wide(Style::Entry, &(of_files(sum.files) + place)) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
+            let place = sum.place(|place| wide(place) <= self.width);
+            let width = wide(&place);
+            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: sum.files, place, add: sum.add, del: sum.del }, Some(Act::Changes(turn.id.clone())));
             line = Some((self.y - LINE, width));
         }
         let ran = turn.j.get("ran").and_then(|ran| Some((ran, ran::said(ran)?)));
@@ -1546,7 +1554,7 @@ impl<'a> Builder<'a> {
         let opens = has("diff") || has("out") || cut || !kids.is_empty();
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
-        let shown = item.id == crate::chat::SETUP_STEP && matches!(state, "doing" | "failed");
+        let shown = is_setup(&item.id) && matches!(state, "doing" | "failed");
         let open = opens && self.opened.steps.contains(&item.id) != shown;
         self.push(
             item,
@@ -1801,7 +1809,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, .. } => label.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
-        Body::Summary { files, add, del } => std::iter::once(of_files(*files)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
+        Body::Summary { files, place, add, del } => std::iter::once(of_files(*files) + place).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
         Body::Ran { words, .. } => words.join(" "),
         Body::WhatRan { lines } => lines.iter().map(|line| line.told(crate::chat::js::now_ms())).collect::<Vec<_>>().join("\n"),
         Body::Foot { .. } => String::new(),
@@ -1908,6 +1916,35 @@ mod tests {
     }
 
     const DONE: &str = r#"{"n":1,"set":[{"id":"u","kind":"user","at":1,"text":"Go","state":"sent"},{"id":"t","kind":"turn","at":2,"began":0,"ms":72000,"end":"done","files":4,"add":42,"del":7},{"id":"s1","kind":"step","turn":"t","at":3,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"x1","kind":"text","turn":"t","at":4,"text":"First."},{"id":"s2","kind":"step","turn":"t","at":5,"verb":"edit","title":"Edited","what":"a.rs","state":"done","add":3,"del":1},{"id":"x2","kind":"text","turn":"t","at":6,"text":"Done."}]}"#;
+
+    /// With several repositories the button under an answer sums what each
+    /// has, and names them as far as there is room.
+    #[test]
+    fn a_turn_in_several_repositories_is_one_button_that_names_them_where_there_is_room() {
+        let turn = several::told::of("turn").text();
+        let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"i1","kind":"user","at":1,"text":"Keep the login","state":"sent"}},{turn},{{"id":"m1","kind":"text","turn":"i2","at":3,"text":"Done."}}]}}"#)]);
+        let button = |room: f64| {
+            let built = build(&c, &mut Cache::default(), &Opened::default(), room, 0.);
+            let row = built.rows.iter().find(|row| matches!(row.body, Body::Summary { .. })).unwrap();
+            assert!(row.width <= room, "{} in {room}", row.width);
+            let Body::Summary { files, place, add, del } = &row.body else { unreachable!() };
+            (of_files(*files) + place, *add, *del)
+        };
+        assert_eq!(button(600.), ("6 files in web and server".into(), 51, 9));
+        assert_eq!(button(190.).0, "6 files");
+    }
+
+    /// Each of several repositories has a setup with a step of its own.
+    #[test]
+    fn the_setup_of_every_repository_is_in_sight_while_it_runs_and_once_it_failed() {
+        let step = |id: &str, title: &str, what: &str, state: &str| format!(r#"{{"id":"{id}","kind":"step","at":2,"verb":"run","title":"{title}","what":"{what}","state":"{state}","ms":1200,"out":"As it said"}}"#);
+        let steps = [step("setup", "Set up web", "pnpm install", "done"), step("setup-2", "Set up server", "uv sync", "failed"), step("setup-3", "Setting up docs", "make", "doing"), step("setup-x", "Ran", "ls", "failed")];
+        let c = conversation(&[&format!(r#"{{"n":1,"set":[{}]}}"#, steps.join(","))]);
+        assert_eq!(kinds(&build(&c, &mut Cache::default(), &Opened::default(), 600., 0.)), ["step Set up web pnpm install", "step Set up server uv sync", "Box", "step Setting up docs make", "Box", "step Ran ls"]);
+        let mut closed = Opened::default();
+        closed.toggle(&Act::Step("setup-2".into()));
+        assert_eq!(kinds(&build(&c, &mut Cache::default(), &closed, 600., 0.))[..3], ["step Set up web pnpm install", "step Set up server uv sync", "step Setting up docs make"]);
+    }
 
     #[test]
     fn a_setup_is_a_step_before_the_first_turn_and_its_note_has_both_buttons() {

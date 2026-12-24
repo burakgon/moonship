@@ -156,7 +156,7 @@ impl Viewer {
         if let line_notes::At::Diff(_) = &note.at {
             if self.changes.is_none() {
                 let name = note.path().rsplit('/').next().unwrap_or_default().to_owned();
-                self.open_review(view, Some(crate::app::changes::Shown::File(note.path().to_owned())), &name);
+                self.open_review(view, None, Some(crate::app::changes::Shown::File(note.path().to_owned())), &name);
             }
             if let Some(changes) = self.changes.as_mut() {
                 changes.go_to(view, note.path(), Some(start));

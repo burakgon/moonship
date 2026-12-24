@@ -5,6 +5,7 @@
 //! now; what the window does with a press is in `window/takeback.rs`.
 
 use super::model::{Conversation, Item};
+use super::several::{self, CHECKPOINT, Part};
 use super::under::{Action, Under};
 use super::chips::Fill;
 use super::view::{Talk, Want};
@@ -19,9 +20,6 @@ pub const NOT_ASIDE: &str = "The words in the field could not be put aside, so n
 pub const FORK: &str = "fork";
 pub const ADD: &str = "add-to-chat";
 
-/// Where a turn item keeps its checkpoints, as the chat program writes it.
-const CHECKPOINT: &str = "checkpoint";
-
 /// What a press asks of the window, with the chat's Terminal.
 #[derive(Debug, Clone)]
 pub enum Ask {
@@ -29,8 +27,8 @@ pub enum Ask {
     Edit { terminal: u32, item: String },
     /// A new chat that goes on from answer `item`.
     Fork { terminal: u32, item: String },
-    /// What turn number `n` changed, between the two trees.
-    Turn { terminal: u32, from: String, to: String, n: usize },
+    /// What turn number `n` changed, in each repository.
+    Turn { terminal: u32, parts: Vec<Part>, n: usize },
     /// An answer of a side question, into the field of the chat it was
     /// asked beside: chat `chat`.
     Add { terminal: u32, chat: String, text: String },
@@ -67,12 +65,15 @@ fn ended_turn<'a>(conv: &'a Conversation, item: &Item) -> Option<&'a Item> {
     conv.get(item.turn.as_deref()?).filter(|turn| turn.j.get("end").is_some())
 }
 
-/// The trees a turn's changes lie between: what it began with, with what a
-/// pull brought in laid over, and what it ended with.
-pub fn trees(turn: &Item) -> Option<(String, String)> {
-    let checkpoint = turn.j.get(CHECKPOINT)?;
-    let from = checkpoint.str("base").or_else(|| checkpoint.str("before"))?;
-    Some((from.to_owned(), checkpoint.str("after")?.to_owned()))
+/// What `turn` changed in each repository whose checkpoints kept both its
+/// ends: those where it changed any file, or, where it changed none, all.
+fn shown_in(turn: &Item) -> Vec<Part> {
+    let mut parts = several::parts(&turn.j);
+    parts.retain(|part| part.trees.is_some());
+    if parts.iter().any(|part| part.files != Some(0)) {
+        parts.retain(|part| part.files != Some(0));
+    }
+    parts
 }
 
 /// Which turn of the conversation it is, from one.
@@ -150,9 +151,12 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
 /// it did; else Changes opens on the workspace as before.
 pub fn changes(talk: &mut Talk, turn: &str) -> bool {
     let Some(item) = talk.conv.get(turn).filter(|item| item.kind == "turn") else { return false };
-    let Some((from, to)) = trees(item) else { return false };
+    let parts = shown_in(item);
+    if parts.is_empty() {
+        return false;
+    }
     let n = number(&talk.conv, item);
-    talk.wants.push(Want::Takeback(Ask::Turn { terminal: talk.terminal, from, to, n }));
+    talk.wants.push(Want::Takeback(Ask::Turn { terminal: talk.terminal, parts, n }));
     true
 }
 
@@ -312,8 +316,12 @@ fn unkept(conv: &Conversation, turn: Option<&Item>) -> String {
 pub struct Edit {
     /// The first words of the message, for the question.
     pub words: String,
-    /// Whether the files can be taken back too, or why not.
+    /// Whether the files can be taken back too, or why not; and, where the
+    /// project has several repositories, the names of those they go back in,
+    /// and of those they stay in, each with why.
     pub files: Result<(), String>,
+    pub within: Vec<String>,
+    pub stays: Vec<(String, String)>,
     /// It goes on in the agent's own program in its Terminal, which shows
     /// the conversation as it was before the message, too.
     pub there: bool,
@@ -331,8 +339,8 @@ impl super::Talks {
     /// Every turn of the chat of `terminal` whose checkpoints kept both its
     /// ends, newest first (0.31, the diff's source menu): its number, what
     /// the message before it began with, how many files it changed, and
-    /// the two trees.
-    pub fn turns_of(&self, route: &crate::app::connection::Connection, terminal: u32) -> Vec<(usize, String, Option<usize>, String, String)> {
+    /// each repository it is to be seen in.
+    pub fn turns_of(&self, route: &crate::app::connection::Connection, terminal: u32) -> Vec<(usize, String, Option<usize>, Vec<Part>)> {
         let Some(talk) = self.talk_of(route, terminal) else { return Vec::new() };
         let conv = &talk.conv;
         let mut turns: Vec<_> = conv
@@ -340,11 +348,14 @@ impl super::Talks {
             .iter()
             .filter(|item| item.kind == "turn" && item.j.get("end").is_some())
             .filter_map(|turn| {
-                let (from, to) = trees(turn)?;
+                let parts = shown_in(turn);
+                if parts.is_empty() {
+                    return None;
+                }
                 let asked = conv.items.iter().rfind(|item| item.kind == "user" && item.at < turn.at);
                 let words: String = asked.map(|item| item.str("text").split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default().chars().take(40).collect();
-                let files = turn.j.num("files").map(|files| files as usize);
-                Some((number(conv, turn), words, files, from, to))
+                let files = several::sum(&turn.j).map(|sum| sum.files).or(turn.j.num("files").map(|files| files as u64));
+                Some((number(conv, turn), words, files.map(|files| files as usize), parts))
             })
             .collect();
         turns.reverse();
@@ -364,16 +375,27 @@ impl super::Talks {
         let words = message.str("text").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
         let folder = |t: &Talk| t.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
         let here = folder(talk);
-        let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"));
-        let busy = talks.iter().any(|other| other.terminal != terminal && other.route.same(route) && other.conv.running().is_some() && !here.is_empty() && within(&folder(other), &here));
         let turn = turn_after(&talk.conv, message);
-        let checkpoint = turn.and_then(|turn| turn.j.get(CHECKPOINT)?.str("before").map(str::to_owned));
-        let files = match checkpoint {
-            _ if busy => Err("Another chat works in this folder now: the files can be taken back once it stops.".to_owned()),
-            Some(_) => Ok(()),
-            None => Err(unkept(&talk.conv, turn)),
+        let goes = several::goes(&talk.conv, message);
+        let named = goes.len() > 1;
+        // Each folder files go back in: that of the chat, where it has no
+        // name to tell it by.
+        let back: Vec<(&str, &str)> = goes.iter().filter(|goes| goes.stays.is_none()).map(|goes| if named { (goes.name.as_str(), goes.folder.as_str()) } else { ("this folder", here.as_str()) }).collect();
+        let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"));
+        let works = |place: &str| talks.iter().any(|other| other.terminal != terminal && other.route.same(route) && other.conv.running().is_some() && !place.is_empty() && within(&folder(other), place));
+        let files = match back.iter().find(|(_, place)| works(place)) {
+            Some((name, _)) => Err(format!("Another chat works in {name} now: the files can be taken back once it stops.")),
+            None if back.is_empty() => Err(unkept(&talk.conv, turn)),
+            None => Ok(()),
         };
-        Some(Edit { words, files, there: talk.followed })
+        let several = named && files.is_ok();
+        Some(Edit {
+            words,
+            files,
+            within: back.iter().filter(|_| several).map(|(name, _)| (*name).to_owned()).collect(),
+            stays: goes.iter().filter(|_| several).filter_map(|goes| Some((goes.name.clone(), goes.stays.clone()?))).collect(),
+            there: talk.followed,
+        })
     }
 
     /// Goes back to before message `item`, the files too where `files`.
@@ -399,6 +421,10 @@ impl super::Talks {
             let mut request = J::obj().with("do", "rewind").with("id", item);
             if files {
                 request.set("files", true);
+                // In every repository or in none: the question named them.
+                if talk.conv.get(item).is_some_and(|message| several::goes(&talk.conv, message).len() > 1) {
+                    request.set("all", true);
+                }
             }
             talk.ask(request);
         }

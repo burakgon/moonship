@@ -1,0 +1,347 @@
+//! What the panel says and does of a row with several repositories, by what
+//! its computer tells (`tests/repositories/told.json`).
+use super::super::tests::{file, files_of, state, work};
+use super::*;
+use crate::app::projects::told;
+use crate::app::renderer::{Align, Mark};
+use crate::app::theme::{DARK, LIGHT, OLED};
+
+const WEB: &str = "00000000000000000000000000000003";
+const SERVER: &str = "00000000000000000000000000000004";
+
+/// One that was read whole.
+fn whole(row: &str, id: &str, changes: &[(&str, &str)]) -> Work {
+    let mut work = work(state(changes), None);
+    (work.row, work.id) = (row.into(), id.into());
+    work
+}
+
+/// The panel of a row with these repositories, as the light read tells them,
+/// before any was read whole but the chosen one.
+fn panel_of(row: &str, ones: Vec<Repository>, light: Light, chosen: &[(&str, &str)]) -> Shipping {
+    let mut several = Several::new(Connection::default(), row.into(), Instant::now());
+    several.follow(ones);
+    several.hear(Ok(light));
+    several.shown = true;
+    let id = several.chosen.clone();
+    let mut panel = Shipping { several: vec![several], front: true, ..Shipping::default() };
+    read_whole(&mut panel, &id, chosen);
+    panel
+}
+
+/// Another of them was read whole.
+fn read_whole(panel: &mut Shipping, id: &str, changes: &[(&str, &str)]) {
+    let several = &panel.several[0];
+    let work = Work { connection: several.connection.clone(), ..whole(&several.row, id, changes) };
+    panel.works.push(work);
+}
+
+/// The same of a row of the example that all of Moonship's tests read.
+fn panel(shape: &str, chosen: &[(&str, &str)]) -> Shipping {
+    let body = told::changes(shape);
+    let row = text(&read(body).unwrap(), "workspace").unwrap();
+    let ones = told::rows(shape).into_iter().find(|ws| ws.id == row).unwrap().repositories;
+    panel_of(&row, ones, Light::parse(body, &row).unwrap(), chosen)
+}
+
+/// Three files of `web`, two of them staged, as the example counts them.
+fn three() -> String {
+    files_of(&[file("src/app.rs", 'M', true, false), file("src/lib.rs", 'M', true, false), file("notes.md", 'A', false, true)])
+}
+
+fn web(files: &str) -> Vec<(&str, &str)> {
+    vec![("branch", "\"ms/fix\""), ("next", "\"commit\""), ("files", "3"), ("added", "42"), ("removed", "7"), ("changes", files)]
+}
+
+/// Repositories by their names, each with so many changed files.
+fn many(names: &[(&str, usize)]) -> (Vec<Repository>, Light) {
+    let one = |(at, (name, files)): (usize, &(&str, usize))| {
+        let id = format!("{at:032x}");
+        let of = Repository { id: id.clone(), name: (*name).into(), at: ".".into(), folder: format!("/home/dev/{name}"), source: format!("/home/dev/{name}"), branch: "main".into(), missing: false };
+        (of, (id, Brief { branch: "main".into(), files: *files, staged: *files, lines: (*files * 4, *files), complete: true, ..Brief::default() }))
+    };
+    let (ones, briefs) = names.iter().enumerate().map(one).unzip();
+    (ones, Light { briefs, found: 0 })
+}
+
+fn look(width: i32, scale: f64) -> Seeing {
+    let px = |points: f64| (points * scale) as i32;
+    Seeing { area: Rect { x: px(1000.), y: px(46.), width: px(f64::from(width)), height: px(620.) }, of: String::new(), scale, step: 3, now: 400, front: None, file: None, older: None, writer: None, agent: None }
+}
+
+fn words(shipping: &Shipping, width: i32) -> String {
+    shipping.scene(&look(width, 2.), &OLED).words
+}
+
+#[test]
+fn a_file_an_answer_names_is_looked_for_in_its_own_repository_also_before_that_was_read() {
+    let mut panel = panel("beside", &web(&three()));
+    assert_eq!([panel.changed(WEB, "src/app.rs"), panel.changed(WEB, "src/gone.rs")], [Some("src/app.rs".into()), None]);
+    // Nothing is changed in the server, as the light read told.
+    assert_eq!(panel.changed(SERVER, "src/auth.rs"), None);
+    // Told of some, which they are is known once it was read whole.
+    panel.several[0].ones[1].brief.as_mut().unwrap().files = 1;
+    assert_eq!(panel.changed(SERVER, "src/auth.rs"), Some("src/auth.rs".into()));
+    read_whole(&mut panel, SERVER, &web(&files_of(&[file("notes.md", 'M', false, true)])));
+    assert_eq!([panel.changed(SERVER, "src/auth.rs"), panel.changed(SERVER, "notes.md")], [None, Some("notes.md".into())]);
+}
+
+/// What a line of the scene says after its name and its place.
+#[track_caller]
+fn said<'a>(words: &'a str, name: &str) -> &'a str {
+    let line = words.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' ')).unwrap_or_else(|| panic!("no {name} in {words}"));
+    line.splitn(5, ' ').nth(4).unwrap_or_default()
+}
+
+#[test]
+fn a_light_read_says_what_waits_in_each() {
+    let of = |shape: &str| {
+        let panel = panel(shape, &[]);
+        let told = |one: &One| {
+            let brief = one.brief.as_ref().unwrap();
+            let pull = brief.pull.as_ref().map(|pull| format!("#{} {}", pull.number, pull.words())).unwrap_or_default();
+            (one.of.name.clone(), brief.files, brief.staged, brief.waiting().map(|(words, _)| words).unwrap_or_default(), pull)
+        };
+        panel.several[0].ones.iter().map(told).collect::<Vec<_>>()
+    };
+    let one = |name: &str, files: usize, staged: usize, waits: &str, pull: &str| (name.to_owned(), files, staged, waits.to_owned(), pull.to_owned());
+    assert_eq!(of("beside"), [one("web", 3, 2, "", "#12 Checks passed"), one("server", 0, 0, "1 commit to push", "#8 Checks failing")]);
+    assert_eq!(of("inside a folder"), [one("api", 2, 0, "2 conflicts", ""), one("web", 0, 0, "", "")]);
+    assert_eq!(of("inside a repository"), [one("app", 0, 0, "", ""), one("engine", 1, 1, "", ""), one("site", 0, 0, "", "")]);
+    // Its own programs wait for a yes: that is said where there is anything
+    // to commit.
+    let waits = Brief { files: 1, waits: true, ahead: 2, ..Brief::default() };
+    assert_eq!((waits.waiting(), Brief { files: 0, ..waits.clone() }.waiting()), (Some(("Waits for your Allow".into(), true)), Some(("2 commits to push".into(), false))));
+    // An answer about another row is none.
+    assert_eq!(Light::parse(told::changes("beside"), SERVER), None);
+}
+
+#[test]
+fn a_whole_read_says_in_a_heading_what_the_light_read_said() {
+    let files = three();
+    let whole = whole(WEB, WEB, &web(&files));
+    let light = &panel("beside", &[]).several[0].ones[0].brief.clone().unwrap();
+    let brief = Brief::of(whole.state.as_ref().unwrap(), Some(light));
+    // The pull request is the light read's: no whole read asked GitHub.
+    assert_eq!((brief.pull.as_ref().map(|pull| pull.number), brief.files, brief.staged, brief.lines), (Some(12), 3, 2, (42, 7)));
+    assert!(light.counts_as(&brief));
+}
+
+#[test]
+fn the_first_with_changes_is_chosen_and_where_there_is_none_the_projects_own() {
+    let chosen = |shape: &str| {
+        let panel = panel(shape, &[]);
+        let several = &panel.several[0];
+        several.name(&several.chosen)
+    };
+    assert_eq!([chosen("beside"), chosen("inside a folder"), chosen("inside a repository")], ["web", "api", "engine"]);
+    let (ones, light) = many(&[("web", 0), ("server", 0)]);
+    assert_eq!(panel_of("row", ones, light, &[]).several[0].chosen, format!("{:032x}", 0));
+    // What changes later takes the choice from nobody.
+    let mut several = panel("beside", &[]).several.remove(0);
+    several.turn(SERVER);
+    several.hear(Ok(Light::parse(told::changes("beside"), WEB).unwrap()));
+    assert_eq!(several.chosen, SERVER);
+}
+
+#[test]
+fn the_button_and_what_is_over_the_list_name_the_chosen_one() {
+    let files = three();
+    let panel = panel("beside", &web(&files));
+    let words = words(&panel, 360);
+    assert_eq!(said(&words, "ship next"), "Commit 2 Files in web");
+    assert_eq!(said(&words, "ship-repository 0"), "web, chosen, 3 files, #12 Checks passed, 42 added, 7 removed | open");
+    assert_eq!(said(&words, "ship-repository 1"), "server, No changes, 1 commit to push, #8 Checks failing");
+    // The files stand under their name once, in their own order.
+    assert_eq!([said(&words, "ship-file 0"), said(&words, "ship-box 0")], ["M src/app.rs +3 −1", "on"]);
+    assert_eq!(said(&words, "ship group"), "Commits since main in web 1 | Open Diff");
+}
+
+#[test]
+fn those_with_changes_stand_first_and_many_without_are_one_row() {
+    let (ones, light) = many(&[("a", 0), ("b", 2), ("c", 0), ("d", 0), ("e", 1), ("f", 0), ("g", 0)]);
+    let two = files_of(&[file("one", 'M', true, false), file("two", 'M', true, false)]);
+    let mut panel = panel_of("row", ones, light, &[("changes", &two)]);
+    let order = |panel: &Shipping| panel.several[0].order(&panel.briefs(&panel.several[0]));
+    assert_eq!(order(&panel), Order { changed: vec![1, 4], quiet: vec![], folded: 5 });
+    assert_eq!(said(&words(&panel, 360), "ship quiet"), "5 more without changes");
+    // A press on that row shows each in one of its own.
+    panel.show_quiet();
+    assert_eq!(order(&panel), Order { changed: vec![1, 4], quiet: vec![0, 2, 3, 5, 6], folded: 0 });
+    // Three have a row each from the start; one with a commit to push is
+    // never among those that have nothing to say.
+    let (ones, mut light) = many(&[("a", 0), ("b", 2), ("c", 0), ("d", 0), ("e", 0)]);
+    light.briefs[4].1.ahead = 1;
+    let panel = panel_of("row", ones, light, &[("changes", &two)]);
+    assert_eq!(order(&panel), Order { changed: vec![1], quiet: vec![4, 0, 2, 3], folded: 0 });
+}
+
+#[test]
+fn few_with_changes_stand_open_and_of_many_the_chosen_one_alone() {
+    let open = |count: usize| {
+        let names: Vec<String> = (0..count).map(|n| format!("r{n}")).collect();
+        let (ones, light) = many(&names.iter().map(|name| (name.as_str(), 1)).collect::<Vec<_>>());
+        let panel = panel_of("row", ones, light, &[]);
+        (0..count).filter(|at| panel.several[0].opened(*at)).collect::<Vec<_>>()
+    };
+    assert_eq!((open(4), open(5)), (vec![0, 1, 2, 3], vec![0]));
+    // One more that changes folds nothing that stands open, and a choice
+    // neither.
+    let (ones, light) = many(&[("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 0)]);
+    let mut several = panel_of("row", ones, light, &[]).several.remove(0);
+    several.hear(Ok(many(&[("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 1)]).1));
+    several.turn(&format!("{:032x}", 4));
+    assert_eq!((0..5).filter(|at| several.opened(*at)).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn a_row_keeps_its_place_whatever_comes_over_it() {
+    let at = |top: i32| move |key: &Key| (*key == Key::Quiet).then_some((top, 60));
+    let keeps = |pressed: bool| Stand::Keeps { key: Key::Quiet, at: 500., scroll: 100., pressed };
+    // The list begins at 300 in the panel; the row was 200 under that.
+    assert_eq!(keeps(false).scroll(at(300), 300., 400., 1000.), 100.);
+    assert_eq!(keeps(false).scroll(at(380), 300., 400., 1000.), 180.);
+    // Never further than the list goes, unless it was pressed there.
+    assert_eq!((keeps(false).scroll(at(120), 300., 400., 1000.), keeps(true).scroll(at(120), 300., 400., 1000.)), (0., -80.));
+    // One that is gone leaves the list where it was.
+    assert_eq!(keeps(true).scroll(|_| None, 300., 400., 1000.), 100.);
+    // One chosen by itself comes in sight with what is under it.
+    let shows = Stand::Shows("a".into());
+    assert_eq!(shows.scroll(|_| Some((900, 60)), 300., 400., 1000.), 680.);
+    assert_eq!(shows.scroll(|_| Some((100, 60)), 300., 400., 1000.), 0.);
+}
+
+#[test]
+fn a_choice_moves_nothing_in_the_list_and_the_button_waits_a_moment() {
+    let files = three();
+    let mut panel = panel("beside", &web(&files));
+    read_whole(&mut panel, SERVER, &[("branch", "\"ms/fix\""), ("next", "\"push\""), ("ahead", "1"), ("commits", "null")]);
+    let look = look(360, 2.);
+    let before = {
+        panel.draw(&look, &LIGHT, &mut Vec::new());
+        panel.scene(&look, &LIGHT)
+    };
+    assert!(panel.takes_press());
+    panel.turn_to(SERVER, Instant::now());
+    panel.draw(&look, &LIGHT, &mut Vec::new());
+    let after = panel.scene(&look, &LIGHT);
+    assert_eq!(said(&after.words, "ship next"), "Push Branch in server");
+    let place = |scene: &Scene, name: &str| scene.words.lines().find_map(|line| line.strip_prefix(name)).unwrap().split(' ').skip(1).take(4).map(str::to_owned).collect::<Vec<_>>();
+    for name in ["ship-repository 0", "ship-repository 1", "ship next"] {
+        assert_eq!(place(&before, name), place(&after, name), "{name}");
+    }
+    // The name on the button is new: a press meant for the other is none.
+    assert!(!panel.takes_press());
+    panel.named.borrow_mut().as_mut().unwrap().since = Instant::now().checked_sub(NAMED);
+    assert!(panel.takes_press());
+}
+
+#[test]
+fn a_step_for_all_names_two_and_counts_more() {
+    let says = |names: &[(&str, usize)], ahead: usize| {
+        let (ones, mut light) = many(names);
+        light.briefs.iter_mut().for_each(|(_, brief)| brief.ahead = ahead);
+        let files = files_of(&(0..names[0].1).map(|n| file(&format!("f{n}"), 'M', true, false)).collect::<Vec<_>>());
+        let chosen = [("branch", "\"main\"".to_owned()), ("changes", files), ("ahead", ahead.to_string())];
+        let panel = panel_of("row", ones, light, &chosen.each_ref().map(|(key, value)| (*key, value.as_str())));
+        panel.for_all().into_iter().map(|all| all.says).collect::<Vec<_>>()
+    };
+    assert_eq!(says(&[("web", 3), ("server", 1)], 0), ["Commit 4 Files in web and server"]);
+    assert_eq!(says(&[("web", 3), ("server", 1), ("docs", 0)], 2), ["Commit 4 Files in web and server", "Push in 3 Repositories"]);
+    assert_eq!(says(&[("web", 3), ("server", 0)], 0), Vec::<String>::new());
+    // One that Git waits in is left out: it would stop the others.
+    let (ones, mut light) = many(&[("web", 1), ("server", 1)]);
+    light.briefs[1].1.paused = Operation::named("merge");
+    assert!(panel_of("row", ones, light, &[("changes", &files_of(&[file("a", 'M', true, false)]))]).for_all().is_empty());
+}
+
+#[test]
+fn the_closed_panels_button_says_the_sum_of_the_headings() {
+    let files = three();
+    let mut panel = panel("beside", &web(&files));
+    assert!(matches!(panel.pill(), Some(Pill::Lines(42, 7))));
+    let more = Brief { files: 1, lines: (9, 2), complete: true, ..Brief::default() };
+    panel.several[0].ones[1].brief = Some(more.clone());
+    assert!(matches!(panel.pill(), Some(Pill::Lines(51, 9))));
+    // Where the lines of one are not all counted, it says the files.
+    panel.several[0].ones[1].brief = Some(Brief { complete: false, ..more });
+    assert!(matches!(panel.pill(), Some(Pill::Files(4))));
+}
+
+#[test]
+fn the_diff_page_goes_from_one_with_changes_to_the_next() {
+    let (ones, light) = many(&[("web", 0), ("server", 1), ("docs", 2)]);
+    let panel = panel_of("row", ones, light, &[("branch", "\"main\""), ("changes", &files_of(&[file("a", 'M', false, true)]))]);
+    let beside: Vec<_> = panel.beside().into_iter().map(|one| (one.name, one.files)).collect();
+    assert_eq!(beside, [("server".into(), Some(1)), ("docs".into(), Some(2)), ("web".into(), Some(0))]);
+    // Of one alone there is nothing beside it.
+    assert!(Shipping { works: vec![whole(WEB, WEB, &[])], front: true, ..Shipping::default() }.beside().is_empty());
+}
+
+/// Every shape of the example, long names and Turkish ones, one alone with
+/// changes and twelve, wide and narrow, in every look and size.
+#[test]
+fn every_heading_has_room_for_its_name_and_nothing_stands_over_another() {
+    let files = three();
+    let mut panels = vec![("beside", panel("beside", &web(&files))), ("inside a folder", panel("inside a folder", &[("branch", "\"ms/fix\"")])), ("inside a repository", panel("inside a repository", &[]))];
+    let named = |names: &[(&str, usize)], ahead: usize| {
+        let (ones, mut light) = many(names);
+        for (at, (_, brief)) in light.briefs.iter_mut().enumerate() {
+            (brief.ahead, brief.conflicts) = (ahead, if at == 1 { 12 } else { 0 });
+            brief.branch = if at % 2 == 0 { "main".into() } else { "özellik/uzun-bir-dal-adı-ki-sığmaz".into() };
+            brief.pull = Some(PullMark { number: 12_345, state: "open".into(), checks: "failing".into(), ..PullMark::default() });
+        }
+        panel_of("row", ones, light, &[("branch", "\"main\"")])
+    };
+    panels.push(("long", named(&[("mağaza-yönetimi-ön-yüz-uygulaması", 128), ("İş-Akışı-Sunucusu-ve-Zamanlayıcı", 1), ("日本語のとても長いフォルダの名前", 40)], 21)));
+    let twelve: Vec<String> = (0..12).map(|n| format!("servis-{n}")).collect();
+    panels.push(("twelve", named(&twelve.iter().enumerate().map(|(at, name)| (name.as_str(), at % 3)).collect::<Vec<_>>(), 0)));
+    for (name, panel) in &panels {
+        for (width, scale, theme) in [240, 280, 304, 360, 520].into_iter().flat_map(|width| [(width, 1., &OLED), (width, 1.5, &DARK), (width, 2., &LIGHT), (width, 3., &DARK)]) {
+            panel.several[0].room.replace(None);
+            let look = look(width, scale);
+            let (area, scene) = (look.area, panel.scene(&look, theme));
+            let end = area.x + area.width;
+            let headings = scene.words.lines().filter_map(|line| line.strip_prefix("ship-repository "));
+            for heading in headings {
+                let place: Vec<i32> = heading.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
+                let whole = heading.splitn(6, ' ').nth(5).unwrap().split(", ").next().unwrap().split(" | ").next().unwrap();
+                let within = |y: i32| y >= place[1] && y < place[1] + place[3];
+                // Every text of the row, from left to right, as wide as it is
+                // drawn.
+                let mut texts: Vec<(i32, i32, String)> = Vec::new();
+                for mark in &scene.marks {
+                    if let Mark::Label { text, style, x, y, width: room, align, .. } = mark
+                        && within(y - (4. * scale) as i32)
+                    {
+                        let wide = (style.wide(text) * scale).ceil() as i32;
+                        assert!(*align == Align::Center || wide <= i32::from(*room) + 2, "{name} at {width}, {scale}: {text:?} needs {wide} in {room}");
+                        texts.push((*x, x + wide.min(i32::from(*room)), text.to_string()));
+                    }
+                }
+                texts.sort_by_key(|text| text.0);
+                for pair in texts.windows(2) {
+                    assert!(pair[0].1 <= pair[1].0 + 1, "{name} at {width}, {scale}: {:?} runs into {:?}", pair[0].2, pair[1].2);
+                }
+                assert!(texts.iter().all(|text| text.0 >= area.x && text.1 <= end + 1), "{name} at {width}, {scale}: {texts:?}");
+                // Its name is there, whole or without its middle or its end.
+                let first = texts.iter().find(|text| whole.starts_with(text.2.split('…').next().unwrap())).unwrap_or_else(|| panic!("{name} at {width}, {scale}: no {whole:?} among {texts:?}"));
+                assert!(first.2.split('…').next().unwrap().chars().count() >= 3, "{name} at {width}, {scale}: {first:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_was_typed_for_one_is_its_own() {
+    let files = three();
+    let mut panel = panel("beside", &web(&files));
+    panel.works[0].form = Some(Form::open(None));
+    panel.works[0].form.as_mut().unwrap().text.insert("Half a thought");
+    read_whole(&mut panel, SERVER, &[("changes", &files_of(&[file("a", 'M', true, false)]))]);
+    let typed = |panel: &Shipping| panel.work().unwrap().form.as_ref().map(|form| form.text.field.value.clone()).unwrap_or_default();
+    panel.turn_to(SERVER, Instant::now());
+    assert_eq!(typed(&panel), "");
+    panel.turn_to(WEB, Instant::now());
+    assert_eq!(typed(&panel), "Half a thought");
+}

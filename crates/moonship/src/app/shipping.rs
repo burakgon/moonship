@@ -7,22 +7,25 @@ mod clock;
 mod form;
 mod onward;
 mod scene;
+mod several;
 mod state;
 mod switch;
 mod words;
 #[cfg(test)]
 mod tests;
-use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::request, sidebar::{Goes, Rect}, text_field::visible, theme::Theme};
+use super::{changes::{Beside, Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::{Repository, request}, sidebar::{Goes, Rect}, text_field::visible, theme::Theme};
 use crate::{projects, review};
 pub use clock::Pulse;
 use clock::{Clock, Look, Sight};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 use form::Form;
-use scene::{Action, Scene, capital};
+use scene::{Action, On, Scene, capital};
 use crate::app::projects::{array as projects_array, read as projects_read};
-pub use scene::Look as Seeing;
+pub use scene::{Look as Seeing, short};
 pub use state::{Commit, Opens, Pull, Step, age};
 pub use onward::Stash;
+pub use several::{All, together};
+use several::{Named, Several};
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
 pub use words::KIND as WORDS;
 use onward::{Branches, Fetched};
@@ -31,16 +34,27 @@ use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// How many workspaces are kept beside the one in front.
+/// How many workspaces are kept, the one in front among them.
 const KEPT: usize = 32;
 const LOST: &str = "The connection broke off. Refresh to see where this stands.";
 /// How long nothing is said while the first look is taken.
 const PATIENCE: Duration = Duration::from_millis(300);
 
 /// The workspace in front, as the window knows it.
+#[derive(Clone)]
 pub struct Front {
     pub connection: Connection,
+    /// Its row in the list, and the repository the panel is about: with one
+    /// repository the same.
+    pub row: String,
     pub id: String,
+    /// Its repositories, where the row tells them.
+    pub repositories: Vec<Repository>,
+    /// Its folder has no Git, and no repository in it is its project's: how
+    /// many there are is asked for.
+    pub bare: bool,
+    /// The repository whose diff is in front, by its id.
+    pub shown: Option<String>,
     /// Where a computer from before 0.17 is asked: a Terminal, if one of
     /// the workspace is open, and the folder it works in.
     pub terminal: Option<u32>,
@@ -203,6 +217,9 @@ struct Job {
 
 struct Work {
     connection: Connection,
+    /// The row it is of, and the repository of that every step goes to: with
+    /// one repository the same.
+    row: String,
     id: String,
     /// Of a temp project inside a repository: the repository's name.
     whole: Option<String>,
@@ -301,6 +318,11 @@ struct Work {
     /// then those branches, for the window's menu.
     picking: Option<(String, String)>,
     onto: Option<(String, String, Vec<String>)>,
+    /// Whether the last step went through.
+    went: bool,
+    /// A commit was made: with a later read than this one it shows whether
+    /// it left anything to commit.
+    leaves_none: Option<u64>,
 }
 
 impl Work {
@@ -311,6 +333,7 @@ impl Work {
     fn new(front: &Front) -> Self {
         Self {
             connection: front.connection.clone(),
+            row: front.row.clone(),
             id: front.id.clone(),
             whole: front.whole.clone(),
             plain: front.plain,
@@ -367,6 +390,8 @@ impl Work {
             folder: front.folder.clone(),
             picking: None,
             onto: None,
+            went: false,
+            leaves_none: None,
         }
     }
 
@@ -451,7 +476,12 @@ impl Work {
     }
 
     fn is(&self, front: &Front) -> bool {
-        self.connection.same(&front.connection) && self.id == front.id
+        self.id == front.id && self.beside(front)
+    }
+
+    /// Whether it is of the same row.
+    fn beside(&self, front: &Front) -> bool {
+        self.connection.same(&front.connection) && self.row == front.row
     }
 
     fn doing(&self) -> Option<Doing> {
@@ -730,14 +760,19 @@ impl Work {
         self.offline().then(|| format!("{name} is not connected"))
     }
 
-    fn read(&mut self, view: View, look: Look, front: &Front, now: Instant) {
+    fn read(&mut self, view: View, look: Look, now: Instant) {
+        self.read_as(view, look, None, now);
+    }
+
+    /// The same, where a computer from before 0.17 can be asked by a
+    /// Terminal in that folder.
+    fn read_as(&mut self, view: View, look: Look, terminal: Option<(u32, String)>, now: Instant) {
         self.clock.asked(look, now);
         if look == Look::There {
             self.asked = self.here.as_ref().map(State::place);
         }
         let (tx, answer) = mpsc::channel();
         let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
-        let (terminal, folder) = (front.terminal, front.folder.clone());
         // The id of an older computer's workspace is this window's own.
         let before = self.older || !projects::valid_id(&id);
         let reading = std::thread::Builder::new().name("shipping".into()).spawn(move || {
@@ -745,7 +780,7 @@ impl Work {
             let answer = match told {
                 Ok(state) => Ok(Answer { state, older: false }),
                 Err(reason) if reason == projects::UNKNOWN => match terminal {
-                    Some(terminal) => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
+                    Some((terminal, folder)) => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
                     None => Err(UPDATE.into()),
                 },
                 Err(reason) => Err(reason),
@@ -838,6 +873,7 @@ impl Work {
             Ok(done) => done,
         };
         let what = self.job.take().and_then(|job| job.what);
+        self.went = matches!(done, Done::Made(_) | Done::Said(..));
         match done {
             Done::Preview(preview) => {
                 if let Some(form) = &mut self.form {
@@ -920,6 +956,7 @@ impl Work {
         }
         if goes {
             self.keep_words();
+            self.leaves_none = Some(self.looks);
         }
         (self.plan, self.trouble, self.refused) = (None, None, None);
         self.scroll = 0.;
@@ -968,6 +1005,62 @@ impl Work {
             && let Some(what) = self.stages.pop_front()
         {
             self.index(view, what);
+        }
+    }
+
+    /// Commits what is staged. A message left empty is written by the
+    /// agent first, and the commit goes once it is: whether that is so. On
+    /// the default branch with the tick on, a branch is made first.
+    fn commit(&mut self, view: View, push_too: bool, open_after: bool) -> bool {
+        if self.offline() || self.doing().is_some() {
+            return false;
+        }
+        let amending = self.form.as_ref().is_some_and(|form| form.amend);
+        let branch = self.state.as_ref().filter(|state| !amending && state.on_default_branch() && self.branch_first()).map(|state| self.new_branch(state));
+        let (Some(form), Some(state)) = (&mut self.form, &self.state) else { return false };
+        if !form.ready(&state.files) {
+            return false;
+        }
+        (form.problem, form.refused) = (None, None);
+        let message = form.text.field.value.trim().to_owned();
+        let amend = form.amend;
+        if message.is_empty() {
+            if amend {
+                form.problem = Some("Write the message of the last commit.".into());
+                return false;
+            }
+            (self.commit_written, self.commit_push, self.open_after) = (true, push_too, open_after);
+            self.writes_amend = false;
+            return true;
+        }
+        let files = if amend { form.named(&state.files) } else { Vec::new() };
+        let place = (state.branch.clone(), state.head.clone());
+        // What is staged is what the panel shows as it is now: the commit
+        // reads its preview at the press (the branch and its head still
+        // checked). An amend's question showed a preview: its key goes.
+        let key = if amend { form.preview.as_ref().map(|preview| preview.key.clone()) } else { None };
+        let push_too = push_too || form.push;
+        let doing = if amend { Doing::Amend } else { Doing::Commit };
+        self.open_after = open_after;
+        // A repository's own hooks run at a commit: allowed at the press,
+        // they are allowed first, in the same step.
+        let allow = self.allowing.take();
+        self.run(view, Some(doing), move |connection, id| {
+            if let Some(hash) = allow
+                && let Done::Failed(reason) = onward::allow_programs(connection, id, &hash)
+            {
+                return Done::Failed(reason);
+            }
+            commit(connection, id, key, &place, &message, &files, amend, push_too, branch.as_deref())
+        });
+        false
+    }
+
+    /// What a discard kept comes back.
+    fn undo_discard(&mut self, view: View) {
+        if let Some(undo) = self.undo.take().filter(|_| !self.offline() && self.doing().is_none()) {
+            self.notice = None;
+            self.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &undo.stash));
         }
     }
 
@@ -1021,8 +1114,9 @@ fn asked_first(state: &State, paused: &state::Paused, path: &str, how: &str) -> 
 /// The repository's own programs in plain words, each with when Git runs
 /// it, and Git's own keys in the block under them: the question of
 /// Details… on the banner, whose yes allows them.
-fn details(work: &Work, programs: &state::Programs) -> Asking {
-    let mut lines = vec![(false, "These programs come with the repository. Git runs them at the moments below. Moonship runs none of them until you allow them for this project; reading your changes never needs them.".to_owned())];
+fn details(work: &Work, programs: &state::Programs, name: Option<&str>) -> Asking {
+    let whose = name.unwrap_or("this project");
+    let mut lines = vec![(false, format!("These programs come with the repository. Git runs them at the moments below. Moonship runs none of them until you allow them for {whose}; reading your changes never needs them."))];
     for program in &programs.list {
         let (what, when) = scene::plain(program);
         let was = match &program.was {
@@ -1041,10 +1135,10 @@ fn details(work: &Work, programs: &state::Programs) -> Asking {
         connection: work.connection.clone(),
         id: work.id.clone(),
         what: Asked::Allow { hash: programs.hash.clone() },
-        title: "Git hooks and helpers of this project".into(),
+        title: format!("Git hooks and helpers of {whose}"),
         lines,
         block,
-        accept: "Allow for This Project".into(),
+        accept: name.map_or_else(|| "Allow for This Project".into(), |name| format!("Allow for {name}")),
         check: None,
         key: String::new(),
     }
@@ -1156,20 +1250,23 @@ fn push(connection: &Connection, id: &str, key: Option<String>) -> Done {
 pub enum Outcome {
     Stay,
     /// The diff of a changed file, of a commit or of all of the branch, with
-    /// what that is called.
-    Show(Shown, String),
-    /// A file itself, in the editor: one that is or was in conflict.
-    File(String),
+    /// what that is called; none is all that is not committed. `of` is the
+    /// repository, by its id.
+    Show { of: String, what: Option<Shown>, name: String },
+    /// A file itself, in the editor: one that is or was in conflict, of a
+    /// repository.
+    File(String, String),
     /// The card for a pull request.
     Open,
     Delete,
-    /// Under the button: the other steps, with what each is called and
-    /// what it says dim beside that; none is a rule between groups.
-    Menu(Vec<Option<(Step, String, String)>>, Rect),
-    /// On a file, and whether that is gone.
-    About(String, bool),
+    /// Under the button: the other steps.
+    Menu(Steps, Rect),
+    /// On a file of a repository, and whether that is gone.
+    About(String, String, bool),
     /// The ways to settle a file in conflict, under the button of its row.
-    Resolve(String, Rect),
+    Resolve(String, String, Rect),
+    /// Which repositories the project has, in Settings.
+    Settings,
     /// The Moonship on its computer, to this window's.
     Update,
     /// The page of the workspace's pull request: its number and address.
@@ -1182,6 +1279,19 @@ pub enum Outcome {
     Hand(String),
     /// Since 0.31: a commit's menu with the repository's address on GitHub.
     Commit(state::Commit, Option<String>, Option<Rect>),
+}
+
+/// The steps under the button's arrow.
+pub struct Steps {
+    /// The repository they are for, by its id, and by its name where the row
+    /// has several.
+    pub of: String,
+    pub name: Option<String>,
+    /// Each with what it is called and what it says dim beside that; none is
+    /// a rule between groups.
+    pub list: Vec<Option<(Step, String, String)>>,
+    /// The steps for several repositories at once.
+    pub all: Vec<All>,
 }
 
 /// A row of the list of what a diff can be of.
@@ -1277,10 +1387,14 @@ pub enum Pill {
 
 #[derive(Default)]
 pub struct Shipping {
-    /// The one in front comes first, if there is one.
+    /// The one in front comes first, if there is one: of a row with several
+    /// repositories the chosen one.
     works: Vec<Work>,
+    several: Vec<Several>,
     // Key events can arrive after a focus move but before the new frame.
     drawn: std::cell::RefCell<Option<(Connection, String)>>,
+    /// Whose name the button showed last.
+    named: std::cell::RefCell<Option<Named>>,
     front: bool,
     /// Whether keys go to the message.
     keys: bool,
@@ -1289,8 +1403,8 @@ pub struct Shipping {
     pressed: bool,
     /// The Return that is held down was the panel's.
     took_return: bool,
-    hover: Option<Action>,
-    held: Option<Action>,
+    hover: Option<On>,
+    held: Option<On>,
     /// When the next wake was asked for.
     alarm: Option<Instant>,
     /// Whether the window had the keys at the last look.
@@ -1303,11 +1417,13 @@ pub struct Shipping {
 }
 
 /// The work with Git of what goes to another window: what is written for a
-/// commit or a pull request, what was read, and a step on its way. The one
-/// that was in front is first.
+/// commit or a pull request, what was read, and a step on its way; and of a
+/// row with several repositories what is chosen and open there. The one that
+/// was in front is first.
 #[derive(Default)]
 pub struct Part {
     works: Vec<Work>,
+    several: Vec<Several>,
     front: bool,
     keys: bool,
     switcher: Option<Switcher>,
@@ -1317,7 +1433,7 @@ impl Shipping {
     /// Takes out what goes to another window. The message in front has the
     /// keys there where it has them here, which the window knows.
     pub fn part(&mut self, connection: &Connection, goes: &Goes, keys: bool) -> Part {
-        let of = |work: &Work| work.connection.same(connection) && goes.workspace(&work.id);
+        let of = |work: &Work| work.connection.same(connection) && goes.workspace(&work.row);
         let front = self.work().is_some_and(of);
         let mut part = Part { front, ..Part::default() };
         if front {
@@ -1325,14 +1441,15 @@ impl Shipping {
             self.step_back();
         }
         part.works = self.works.extract_if(.., |work| of(work)).collect();
+        part.several = self.several.extract_if(.., |several| several.goes(connection, goes)).collect();
         part
     }
 
     /// Puts it in; `here` where what was in front of it is what this window
     /// shows.
     pub fn join(&mut self, part: Part, here: bool) {
-        let Part { works, front, keys, switcher } = part;
-        let comes = |own: &Work| works.iter().any(|work| work.id == own.id && work.connection.same(&own.connection));
+        let Part { works, several, front, keys, switcher } = part;
+        let comes = |own: &Work| works.iter().any(|work| work.row == own.row && work.connection.same(&own.connection));
         if here && front || self.work().is_some_and(comes) {
             self.step_back();
         }
@@ -1342,7 +1459,9 @@ impl Shipping {
         }
         let at = usize::from(self.front && !(here && front));
         self.works.splice(at..at, works);
-        self.keep_few();
+        self.several.retain(|own| !several.iter().any(|comes| comes.is_of(own)));
+        self.several.extend(several);
+        self.keep_rows();
     }
 
     /// Nothing is in front any more.
@@ -1352,14 +1471,6 @@ impl Shipping {
             work.clock.leave();
         }
         (self.front, self.keys, self.pressed, self.took_return, self.hover, self.held) = (false, false, false, false, None, None);
-    }
-
-    /// Only the last ones are held. What is written in another waits on the
-    /// disk for the next look at it.
-    fn keep_few(&mut self) {
-        if self.works.len() > KEPT {
-            self.works.drain(KEPT..).for_each(|work| work.keep_words());
-        }
     }
 
     fn shown_front(&self) -> bool {
@@ -1375,6 +1486,12 @@ impl Shipping {
         self.works.first_mut().filter(|_| self.front)
     }
 
+    /// Those of the row in front, the chosen one first.
+    fn of_row(&mut self) -> impl Iterator<Item = &mut Work> {
+        let row = self.work().map(|work| (work.connection.clone(), work.row.clone()));
+        self.works.iter_mut().filter(move |work| row.as_ref().is_some_and(|(connection, row)| work.row == *row && work.connection.same(connection)))
+    }
+
     /// Whether the branch in front has a pull request, as far as it is read.
     pub fn has_pull(&self) -> bool {
         self.work().is_some_and(|work| work.pull().is_some())
@@ -1384,10 +1501,13 @@ impl Shipping {
     /// what is due. Whether there is something else to show.
     pub fn tend(&mut self, view: View, front: Option<Front>, now: Instant) -> bool {
         let mut changed = false;
-        for (at, work) in self.works.iter_mut().enumerate() {
-            changed |= work.poll(now) && at == 0;
+        let row = self.works.first().map(|work| (work.connection.clone(), work.row.clone()));
+        for work in &mut self.works {
+            let seen = row.as_ref().is_some_and(|(connection, row)| work.row == *row && work.connection.same(connection));
+            changed |= work.poll(now) && seen;
             work.index_next(view);
         }
+        changed |= self.go_on(view, now);
         // The branches came: the list to switch to opens with them.
         // Branches read for a cherry-pick: a menu of them, not the switch.
         if let Some(work) = self.works.first_mut().filter(|_| self.front)
@@ -1420,35 +1540,37 @@ impl Shipping {
             }
             return changed;
         };
+        let (front, news) = self.aim(view, front, now);
+        changed |= news;
         let here = self.work().is_some_and(|work| work.is(&front));
         if !here {
-            self.drawn.take();
-            if let Some(work) = self.work_mut() {
-                work.clock.leave();
+            // Another repository of the same row: what is written goes on
+            // in its message.
+            let beside = self.work().is_some_and(|work| work.beside(&front));
+            if !beside {
+                self.drawn.take();
+                (self.keys, self.pressed) = (false, false);
                 // A question not asked yet is of a workspace left: it would
                 // come up out of place later.
-                work.question = None;
+                self.of_row().for_each(|work| work.question = None);
+            }
+            if let Some(work) = self.work_mut() {
+                work.clock.leave();
             }
             let work = match self.works.iter().position(|work| work.is(&front)) {
                 Some(at) => self.works.remove(at),
                 None => Work::new(&front).with_kept_words(),
             };
             self.works.insert(0, work);
-            self.keep_few();
-            (self.front, self.keys, self.pressed, self.hover, self.held) = (true, false, false, None, None);
+            self.keep_rows();
+            (self.front, self.hover, self.held) = (true, None, None);
             changed = true;
             view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         }
         let back = front.active && !std::mem::replace(&mut self.active, front.active);
         let work = &mut self.works[0];
         work.fetch_soon |= back || !here;
-        let sight = Sight {
-            panel: front.panel,
-            active: front.active,
-            keeps_up: front.keeps_up,
-            checks: work.checks_run(),
-            github: work.here.as_ref().is_some_and(|state| state.refresh),
-        };
+        let sight = Sight { checks: work.checks_run(), github: work.here.as_ref().is_some_and(|state| state.refresh), ..front.sight() };
         if here {
             work.clock.follow(now, front.pulse.clone(), sight);
         } else {
@@ -1468,7 +1590,7 @@ impl Shipping {
         let wondered = work.wondering();
         for look in [Look::Here, Look::There] {
             if !work.looking(look) && work.clock.wants(look, now) {
-                work.read(view, look, &front, now);
+                work.read_as(view, look, front.terminal.map(|terminal| (terminal, front.folder.clone())), now);
             }
         }
         changed |= work.wondering() != wondered;
@@ -1478,11 +1600,7 @@ impl Shipping {
             work.fetch(view, now);
         }
         if let Some(rest) = work.clock.rest(now, |look| work.looking(look)) {
-            let at = now + rest;
-            if self.alarm.is_none_or(|alarm| alarm > at) {
-                view.waker().wake_after(rest + Duration::from_millis(2));
-                self.alarm = Some(at);
-            }
+            self.wake_in(view, rest, now);
         }
         changed
     }
@@ -1490,7 +1608,7 @@ impl Shipping {
     /// A question that its preview came for, to ask now: of the workspace in
     /// front only.
     pub fn question(&mut self) -> Option<Asking> {
-        self.work_mut()?.question.take()
+        self.of_row().find_map(|work| work.question.take())
     }
 
     /// Whether a question of the panel is open in the window.
@@ -1566,7 +1684,7 @@ impl Shipping {
     }
 
     pub fn turns(&self) -> bool {
-        self.work().is_some_and(Work::turns)
+        self.work().is_some_and(Work::turns) || self.several().is_some_and(|several| self.at_work(several))
     }
 
     /// Keeps what was written for commits and pull requests and not used for
@@ -1577,13 +1695,13 @@ impl Shipping {
 
     /// Whether a commit or a push is on its way anywhere.
     pub fn busy(&self) -> bool {
-        self.works.iter().any(|work| work.doing().is_some())
+        self.works.iter().any(|work| work.doing().is_some()) || self.several.iter().any(|several| several.at_it().is_some())
     }
 
-    /// Where a pull request of the workspace in front would go, and what was
+    /// Where a pull request of a repository in front would go, and what was
     /// written for it before.
-    pub fn request(&mut self) -> Option<(Connection, String, Way, Option<Draft>)> {
-        let work = self.work_mut().filter(|work| !work.offline())?;
+    pub fn request(&mut self, of: &str) -> Option<(Connection, String, Way, Option<Draft>)> {
+        let work = self.work_of_mut(of).filter(|work| !work.offline())?;
         let state = work.state.as_ref()?;
         let way = Way { repo: state.repo.clone(), branch: state.branch.clone(), base: state.base.clone() };
         Some((work.connection.clone(), work.id.clone(), way, work.request.take()))
@@ -1613,9 +1731,10 @@ impl Shipping {
         }
     }
 
-    /// For the diff in the card: whether there is something new to read.
-    pub fn told(&self) -> Told {
-        let work = self.work();
+    /// For the diff in the card, of the repository with this id: whether
+    /// there is something new to read.
+    pub fn told(&self, of: &str) -> Told {
+        let work = self.work_of(of);
         let state = work.and_then(|work| work.state.as_ref());
         let own = state.and_then(|state| state.commits.as_ref());
         Told { looks: work.map_or(0, |work| work.looks), branch: own.zip(state).map(|(own, state)| (own.key, state.since(own))) }
@@ -1676,13 +1795,13 @@ impl Shipping {
         }
     }
 
-    /// What a diff of the workspace in front can be of, in the order the
+    /// What a diff of a repository in front can be of, in the order the
     /// chip at the top of a diff lists them: what is not committed, all of
     /// the branch as a reviewer sees it, and each of its commits, newest
     /// first. Another source is another row here, with a `Shown` that the
     /// review knows how to ask for (see `Changes::call`).
-    pub fn sources(&self) -> Vec<Source> {
-        let Some(state) = self.work().and_then(|work| work.state.as_ref()) else { return Vec::new() };
+    pub fn sources(&self, of: &str) -> Vec<Source> {
+        let Some(state) = self.work_of(of).and_then(|work| work.state.as_ref()) else { return Vec::new() };
         let mut sources = vec![Source {
             title: if state.files.is_empty() { "Uncommitted".into() } else { format!("Uncommitted   {}", state::files(state.files.len())) },
             shown: None,
@@ -1728,6 +1847,9 @@ impl Shipping {
     }
 
     pub fn pill(&self) -> Option<Pill> {
+        if let Some(several) = self.several() {
+            return self.pill_of_all(several);
+        }
         let state = self.work()?.state.as_ref()?;
         // A branch in the middle of a merge says so before what it changes.
         if let Some(paused) = &state.paused {
@@ -1741,6 +1863,9 @@ impl Shipping {
     /// The workspace in front whose Git waits, and the word for its row:
     /// the files in conflict, or what it does.
     pub fn held(&self) -> Option<(String, String)> {
+        if let Some(several) = self.several() {
+            return self.held_of_all(several);
+        }
         let work = self.work()?;
         let paused = work.state.as_ref()?.paused.as_ref()?;
         let word = match paused.unresolved.len() {
@@ -1748,15 +1873,16 @@ impl Shipping {
             1 => "1 conflict".to_owned(),
             count => format!("{count} conflicts"),
         };
-        Some((work.id.clone(), word))
+        Some((work.row.clone(), word))
     }
 
     /// The files of workspace `id` of `connection` changed where no pulse
     /// tells it (a chat's files taken back, 0.29): read again, as after a
     /// turn's end. One out of sight is read as it comes in front.
     pub fn files_changed(&mut self, connection: &Connection, id: &str) {
-        if let Some(work) = self.works.first_mut().filter(|work| self.front && work.connection.same(connection) && work.id == id) {
-            work.clock.again(Look::Here);
+        if self.works.first().is_some_and(|work| self.front && work.connection.same(connection) && work.row == id) {
+            self.of_row().for_each(|work| work.clock.again(Look::Here));
+            self.look_at_all();
         }
     }
 
@@ -1766,14 +1892,18 @@ impl Shipping {
             work.clock.again(Look::Here);
             work.clock.again(Look::There);
         }
+        self.look_at_all();
     }
 
     /// Takes a step: the window does the rest of it.
     pub fn take(&mut self, view: View, step: Step) -> Outcome {
-        if matches!(step, Step::Commit | Step::CommitPush | Step::CommitPushOpen) && !self.shown_front() {
+        let drawn = matches!(step, Step::Commit | Step::CommitPush | Step::CommitPushOpen) || self.several().is_some();
+        if drawn && !self.takes_press() || self.several().is_some_and(|several| several.at_it().is_some()) {
             view.request_frame();
             return Outcome::Stay;
         }
+        self.forget_said();
+        let of = self.chosen().unwrap_or_default().to_owned();
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         (work.trouble, work.refused, work.notice) = (None, None, None);
         if step != Step::Discard {
@@ -1823,7 +1953,7 @@ impl Shipping {
                 self.keys = true;
                 Outcome::Stay
             }
-            Step::Stash => self.pick(view, Pick::Stash),
+            Step::Stash => self.pick(view, &of, Pick::Stash),
             Step::Stashes => {
                 work.run(view, Some(Doing::Reading), onward::stashes);
                 Outcome::Stay
@@ -1923,7 +2053,7 @@ impl Shipping {
             }
             Step::Discard => {
                 let files: Vec<String> = state.files.iter().flat_map(state::Row::paths).map(str::to_owned).collect();
-                self.discard(view, files)
+                self.discard(view, &of, files)
             }
             Step::Fetch => {
                 if work.fetchable() {
@@ -1942,8 +2072,8 @@ impl Shipping {
 
     /// Asks before files are discarded: these, as the panel lists them, and
     /// the old name of a renamed one with it.
-    pub fn discard(&mut self, view: View, files: Vec<String>) -> Outcome {
-        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+    pub fn discard(&mut self, view: View, of: &str, files: Vec<String>) -> Outcome {
+        let Some(work) = self.work_of_mut(of).filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref().filter(|state| state.onward && state.paused.is_none()) else { return Outcome::Stay };
         let files: Vec<String> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).flat_map(state::Row::paths).map(str::to_owned).collect();
         if files.is_empty() {
@@ -1979,8 +2109,8 @@ impl Shipping {
     /// What the menu of a changed file offers to discard: it, or the files
     /// ticked for a commit where it is one of several; and whether what was
     /// written goes with it.
-    pub fn discards(&self, path: &str) -> Option<(String, Vec<String>, bool)> {
-        let work = self.work().filter(|work| !work.offline() && work.doing().is_none())?;
+    pub fn discards(&self, of: &str, path: &str) -> Option<(String, Vec<String>, bool)> {
+        let work = self.work_of(of).filter(|work| !work.offline() && work.doing().is_none())?;
         let state = work.state.as_ref().filter(|state| state.onward && state.paused.is_none())?;
         let row = state.files.iter().find(|row| row.path == path)?;
         // Ticked, with others ticked: all of them, as they go into the commit.
@@ -1996,8 +2126,8 @@ impl Shipping {
     /// What the menu of a file in conflict offers: the ways its row offers
     /// (as Orca, VS Code and GitHub Desktop offer them), the file as it is,
     /// and what each side changed; of a settled file, the way back.
-    pub fn resolutions(&self, path: &str) -> Vec<(String, &'static str)> {
-        let Some(work) = self.work().filter(|work| !work.offline() && work.doing().is_none()) else { return Vec::new() };
+    pub fn resolutions(&self, of: &str, path: &str) -> Vec<(String, &'static str)> {
+        let Some(work) = self.work_of(of).filter(|work| !work.offline() && work.doing().is_none()) else { return Vec::new() };
         let Some(state) = work.state.as_ref().filter(|state| state.onward) else { return Vec::new() };
         let Some(paused) = &state.paused else { return Vec::new() };
         if paused.settled(path).is_some_and(|settled| settled.undo) {
@@ -2022,15 +2152,15 @@ impl Shipping {
     }
 
     /// The ways to settle a file in conflict, as its row offers them.
-    pub fn takes(&self, path: &str) -> Vec<(String, &'static str)> {
-        let Some(state) = self.work().filter(|work| !work.offline() && work.doing().is_none()).and_then(|work| work.state.as_ref()) else { return Vec::new() };
+    pub fn takes(&self, of: &str, path: &str) -> Vec<(String, &'static str)> {
+        let Some(state) = self.work_of(of).filter(|work| !work.offline() && work.doing().is_none()).and_then(|work| work.state.as_ref()) else { return Vec::new() };
         state.paused.as_ref().filter(|paused| paused.conflicts.iter().any(|file| file == path)).map(|paused| scene::takes(state, paused, path)).unwrap_or_default()
     }
 
     /// What a press on a file's row opens, and whether Git has a diff of it;
     /// nothing of a file the panel does not list.
-    pub fn row_of(&self, path: &str) -> Option<(Opens, bool)> {
-        let state = self.work()?.state.as_ref()?;
+    pub fn row_of(&self, of: &str, path: &str) -> Option<(Opens, bool)> {
+        let state = self.work_of(of)?.state.as_ref()?;
         let row = state.files.iter().find(|row| row.path == path)?;
         Some((state.opens(row), state.differs(row)))
     }
@@ -2039,8 +2169,8 @@ impl Shipping {
     /// hand edits too. Asked before are markers that would be committed, a
     /// picture that would go in as it is, and what Undo would lose of a file
     /// resolved by hand.
-    pub fn settle(&mut self, view: View, path: String, how: &'static str) -> Outcome {
-        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+    pub fn settle(&mut self, view: View, of: &str, path: String, how: &'static str) -> Outcome {
+        let Some(work) = self.work_of_mut(of).filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref() else { return Outcome::Stay };
         let Some(paused) = state.paused.as_ref() else { return Outcome::Stay };
         if let Some(theirs) = match how {
@@ -2049,7 +2179,7 @@ impl Shipping {
             _ => None,
         } {
             let name = scene::sides(state, paused).into_iter().find(|(_, side)| *side == theirs).map(|(name, _)| name).unwrap_or_default();
-            return Outcome::Show(Shown::Side(path, theirs), format!("What {name} changed"));
+            return Outcome::Show { of: of.to_owned(), what: Some(Shown::Side(path, theirs)), name: format!("What {name} changed") };
         }
         let undo = how == "undo";
         if undo && !paused.settled(&path).is_some_and(|settled| settled.undo) || !undo && !paused.conflicts.contains(&path) {
@@ -2058,7 +2188,7 @@ impl Shipping {
         let question = asked_first(state, paused, &path, how);
         // A row's menu lies over the window: what it settled was done here.
         self.pressed = true;
-        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        let Some(work) = self.work_of_mut(of) else { return Outcome::Stay };
         let Some((title, line, accept)) = question else {
             work.run(view, Some(if undo { Doing::Unsettle } else { Doing::Settle }), move |connection, id| onward::resolve(connection, id, how, &path));
             return Outcome::Stay;
@@ -2072,6 +2202,8 @@ impl Shipping {
     /// changes part gives the Core's step; until it is joined, the panel
     /// says so.
     pub fn stage(&mut self, view: View, staging: super::changes::Staging) -> Outcome {
+        // As its tick in the panel, which chooses its repository.
+        self.turn_to(&staging.workspace, Instant::now());
         let Some(work) = self.work_mut().filter(|work| work.id == staging.workspace) else { return Outcome::Stay };
         let path = staging.path;
         match staging.change {
@@ -2087,11 +2219,11 @@ impl Shipping {
         Outcome::Stay
     }
 
-    /// How much of each file of the workspace in front is staged (0.31, for
+    /// How much of each file of a repository in front is staged (0.31, for
     /// the diff's Stage).
-    pub fn staging(&self) -> Vec<(String, super::changes::Staged)> {
+    pub fn staging(&self, of: &str) -> Vec<(String, super::changes::Staged)> {
         use super::changes::Staged;
-        let Some(state) = self.work().and_then(|work| work.state.as_ref()) else { return Vec::new() };
+        let Some(state) = self.work_of(of).and_then(|work| work.state.as_ref()) else { return Vec::new() };
         let of = |row: &state::Row| match (row.staged, row.unstaged) {
             (false, _) => Staged::Nothing,
             (true, true) => Staged::Part,
@@ -2103,7 +2235,8 @@ impl Shipping {
     /// The person said yes: the step is taken, if the workspace it was asked
     /// for is still the one in front. `checked` is the box of the question.
     pub fn answered(&mut self, view: View, asking: Asking, checked: bool) -> Outcome {
-        let Some(work) = self.work_mut().filter(|work| work.connection.same(&asking.connection) && work.id == asking.id) else { return Outcome::Stay };
+        let chosen = self.chosen() == Some(&asking.id);
+        let Some(work) = self.work_of_mut(&asking.id).filter(|work| work.connection.same(&asking.connection)) else { return Outcome::Stay };
         if work.offline() || work.doing().is_some() {
             return Outcome::Stay;
         }
@@ -2122,6 +2255,8 @@ impl Shipping {
                 work.run(view, Some(doing), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path]));
                 self.pressed = true;
             }
+            // Of the one on the button, as it was asked there.
+            Asked::AllowCommit { .. } if !chosen => {}
             Asked::AllowCommit { hash, push, open } => {
                 work.allowing = Some(hash);
                 // With no message, the agent writes it first.
@@ -2148,13 +2283,13 @@ impl Shipping {
 
     /// Whether the agent is to be asked to fix what a hook refused: the
     /// answer to Show output's question.
-    pub fn output_words(&self) -> Option<String> {
-        let work = self.work()?;
+    pub fn output_words(&self, of: &str) -> Option<String> {
+        let work = self.work_of(of)?;
         let state = work.state.as_ref()?;
         let said = work.form.as_ref().and_then(|form| form.refused.clone()).or_else(|| work.refused.clone())?;
         let message = work.form.as_ref().map(|form| form.text.field.value.clone());
         let files = work.form.as_ref().map(|form| form.named(&state.files)).unwrap_or_default();
-        Some(onward::refusal_words(state, &said, message.as_deref(), &files))
+        Some(self.about(of, onward::refusal_words(state, &said, message.as_deref(), &files)))
     }
 
     /// The stash's entries, once read for "Show stashes".
@@ -2176,8 +2311,8 @@ impl Shipping {
 
     /// What the file menu stages: its paths, and whether they are staged
     /// whole already, so that it offers to take them out.
-    pub fn staging_of(&self, path: &str) -> Option<(Vec<String>, bool)> {
-        let work = self.work().filter(|work| !work.offline() && work.doing().is_none())?;
+    pub fn staging_of(&self, of: &str, path: &str) -> Option<(Vec<String>, bool)> {
+        let work = self.work_of(of).filter(|work| !work.offline() && work.doing().is_none())?;
         let state = work.state.as_ref().filter(|state| state.paused.is_none())?;
         let row = state.files.iter().find(|row| row.paths().any(|of| of == path))?;
         Some((row.paths().map(str::to_owned).collect(), row.staged && !row.unstaged))
@@ -2185,10 +2320,13 @@ impl Shipping {
 
     /// The name in the list of a file with changes that are not committed,
     /// by that or by the one it had before; none where it has none, as far
-    /// as the workspace in front was read.
-    pub fn changed(&self, path: &str) -> Option<&str> {
-        let state = self.work()?.state.as_ref()?;
-        state.files.iter().find(|row| row.paths().any(|of| of == path)).map(|row| row.path.as_str())
+    /// as its repository was read. Of one that was not read whole yet only
+    /// whether it has any is known.
+    pub fn changed(&self, of: &str, path: &str) -> Option<String> {
+        match self.work_of(of).and_then(|work| work.state.as_ref()) {
+            Some(state) => state.files.iter().find(|row| row.paths().any(|of| of == path)).map(|row| row.path.clone()),
+            None => self.has_files(of).then(|| path.to_owned()),
+        }
     }
 
     /// The branches a commit can be picked onto, once read: the commit's
@@ -2197,10 +2335,21 @@ impl Shipping {
         self.work_mut()?.onto.take()
     }
 
-    /// The pull request's form is to open: a commit, its push and the
-    /// form were asked for at once.
-    pub fn take_opening(&mut self) -> bool {
-        self.work_mut().is_some_and(|work| std::mem::take(&mut work.opening))
+    /// The pull request's form is to open, for the repository with this id:
+    /// a commit, its push and the form were asked for at once.
+    pub fn take_opening(&mut self) -> Option<String> {
+        let work = self.of_row().find(|work| work.opening)?;
+        work.opening = false;
+        Some(work.id.clone())
+    }
+
+    /// How often the files in front were read, those of every repository
+    /// there: with another number what is told of them is another too.
+    pub fn looks(&self) -> u64 {
+        match (self.several(), self.work()) {
+            (Some(several), _) => several.looks + several.ones.iter().filter_map(|one| self.work_of(&one.of.id)).map(|work| work.looks).sum::<u64>(),
+            (None, work) => work.map_or(0, |work| work.looks),
+        }
     }
 
     /// A commit that waited for its message goes, now that it is written;
@@ -2220,17 +2369,18 @@ impl Shipping {
                 });
             }
         }
-        if self.shown_front() && let Some(work) = self.work_mut()
-            && std::mem::take(&mut work.commit_go)
-        {
-            let (push, open) = (work.commit_push, work.open_after);
-            let _ = self.commit(view, push, open);
+        // It goes where it was pressed for, whichever is chosen by now.
+        let (shown, chosen) = (self.shown_front(), self.chosen().map(str::to_owned));
+        for work in self.of_row() {
+            if (shown || chosen.as_ref() != Some(&work.id)) && std::mem::take(&mut work.commit_go) {
+                let _ = work.commit(view, work.commit_push, work.open_after);
+            }
         }
     }
 
     /// A choice of one of the panel's menus.
-    pub fn pick(&mut self, view: View, pick: Pick) -> Outcome {
-        let pick = match (self.work_mut(), pick) {
+    pub fn pick(&mut self, view: View, of: &str, pick: Pick) -> Outcome {
+        let pick = match (self.work_of_mut(of), pick) {
             (Some(work), Pick::Stage(paths)) => {
                 work.index(view, Indexing::Files("stage", paths));
                 return Outcome::Stay;
@@ -2241,7 +2391,7 @@ impl Shipping {
             }
             (_, pick) => pick,
         };
-        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+        let Some(work) = self.work_of_mut(of).filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         (work.trouble, work.refused, work.notice) = (None, None, None);
         let asking = |what: Asked, title: String, lines: Vec<(bool, String)>, accept: &str| Asking {
             connection: work.connection.clone(),
@@ -2279,8 +2429,11 @@ impl Shipping {
                 vec![(false, format!("“{}” is made again on top of {}. {branch} stays as it is.", visible(&subject), visible(&onto)))],
                 "Cherry-Pick",
             )),
-            Pick::Show { key, subject } => Outcome::Show(Shown::Commit(key), subject),
-            Pick::Explain { hash, subject } => Outcome::Hand(format!("Explain what commit {} (“{}”) on {branch} does and why, from its diff (git show {hash}). Change nothing.", &hash[..7.min(hash.len())], subject)),
+            Pick::Show { key, subject } => Outcome::Show { of: of.to_owned(), what: Some(Shown::Commit(key)), name: subject },
+            Pick::Explain { hash, subject } => {
+                let words = format!("Explain what commit {} (“{}”) on {branch} does and why, from its diff (git show {hash}). Change nothing.", &hash[..7.min(hash.len())], subject);
+                Outcome::Hand(self.about(of, words))
+            }
             Pick::Stage(_) | Pick::Unstage(_) => Outcome::Stay,
             Pick::Stash => {
                 let state = work.state.as_ref();
@@ -2311,54 +2464,15 @@ impl Shipping {
         }
     }
 
-    /// Commits what is staged. A message left empty is written by the
-    /// agent first, and the commit goes once it is; on the default branch
-    /// with the tick on, a branch is made first.
+    /// Commits what is staged in the chosen one, where the button is that
+    /// one's.
     fn commit(&mut self, view: View, push_too: bool, open_after: bool) -> Outcome {
-        if !self.shown_front() {
+        if !self.takes_press() {
             view.request_frame();
             return Outcome::Stay;
         }
-        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
-        let amending = work.form.as_ref().is_some_and(|form| form.amend);
-        let branch = work.state.as_ref().filter(|state| !amending && state.on_default_branch() && work.branch_first()).map(|state| work.new_branch(state));
-        let (Some(form), Some(state)) = (&mut work.form, &work.state) else { return Outcome::Stay };
-        if !form.ready(&state.files) {
-            return Outcome::Stay;
-        }
-        (form.problem, form.refused) = (None, None);
-        let message = form.text.field.value.trim().to_owned();
-        let amend = form.amend;
-        if message.is_empty() {
-            if amend {
-                form.problem = Some("Write the message of the last commit.".into());
-                return Outcome::Stay;
-            }
-            (work.commit_written, work.commit_push, work.open_after) = (true, push_too, open_after);
-            work.writes_amend = false;
-            return Outcome::Write;
-        }
-        let files = if amend { form.named(&state.files) } else { Vec::new() };
-        let place = (state.branch.clone(), state.head.clone());
-        // What is staged is what the panel shows as it is now: the commit
-        // reads its preview at the press (the branch and its head still
-        // checked). An amend's question showed a preview: its key goes.
-        let key = if amend { form.preview.as_ref().map(|preview| preview.key.clone()) } else { None };
-        let push_too = push_too || form.push;
-        let doing = if amend { Doing::Amend } else { Doing::Commit };
-        work.open_after = open_after;
-        // A repository's own hooks run at a commit: allowed at the press,
-        // they are allowed first, in the same step.
-        let allow = work.allowing.take();
-        work.run(view, Some(doing), move |connection, id| {
-            if let Some(hash) = allow
-                && let Done::Failed(reason) = onward::allow_programs(connection, id, &hash)
-            {
-                return Done::Failed(reason);
-            }
-            commit(connection, id, key, &place, &message, &files, amend, push_too, branch.as_deref())
-        });
-        Outcome::Stay
+        self.forget_said();
+        if self.work_mut().is_some_and(|work| work.commit(view, push_too, open_after)) { Outcome::Write } else { Outcome::Stay }
     }
 
     /// Puts an amend away, or a push that asks first: the message for the
@@ -2372,18 +2486,33 @@ impl Shipping {
         }
     }
 
-    fn press(&mut self, view: View, action: Action, scene: &Scene) -> Outcome {
-        let Some(work) = self.work_mut() else { return Outcome::Stay };
-        if action == Action::Update {
-            return Outcome::Update;
+    fn press(&mut self, view: View, on: On, scene: &Scene) -> Outcome {
+        let rect = scene.place_of(on);
+        match on.of {
+            Some(at) => self.press_in(view, at, on, rect),
+            None => self.press_at(view, on.action, rect),
         }
+    }
+
+    /// A press on something of the chosen repository, which stands at `rect`.
+    fn press_at(&mut self, view: View, action: Action, rect: Option<Rect>) -> Outcome {
+        match action {
+            Action::Update => return Outcome::Update,
+            Action::Settings => return Outcome::Settings,
+            Action::Quiet => self.show_quiet(),
+            _ => {}
+        }
+        let (of, name) = (self.chosen().unwrap_or_default().to_owned(), self.chosen().and_then(|id| self.name_of(id)));
+        let all = if action == Action::More { self.for_all() } else { Vec::new() };
+        let Some(work) = self.work_mut() else { return Outcome::Stay };
         let Some(state) = &work.state else { return Outcome::Stay };
         match action {
-            Action::Update => {}
+            // Of a repository's name, which is pressed as its own.
+            Action::Update | Action::Settings | Action::Quiet | Action::Choose | Action::OpenAll => {}
             Action::Next if work.form.as_ref().is_some_and(|form| form.amend) => return self.commit(view, false, false),
             Action::Next => return work.primary().map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
-                let mut steps: Vec<Option<(Step, String, String)>> = state.others(work.leaves).into_iter().map(|step| step.map(|step| (step, state.says(step), state.beside(step)))).collect();
+                let mut list: Vec<Option<(Step, String, String)>> = state.others(work.leaves).into_iter().map(|step| step.map(|step| (step, state.says(step), state.beside(step)))).collect();
                 // Fetch after Pull, with when it looked last.
                 if work.fetchable() {
                     let since = work.fetched.map(|at| Instant::now().duration_since(at).as_secs() / 60);
@@ -2393,26 +2522,26 @@ impl Shipping {
                         Some(1) => "a minute ago".to_owned(),
                         Some(minutes) => format!("{minutes} minutes ago"),
                     };
-                    let at = steps.iter().position(|step| matches!(step, Some((Step::Pull, ..)))).map_or(steps.len(), |at| at + 1);
-                    steps.insert(at, Some((Step::Fetch, state.says(Step::Fetch), age)));
+                    let at = list.iter().position(|step| matches!(step, Some((Step::Pull, ..)))).map_or(list.len(), |at| at + 1);
+                    list.insert(at, Some((Step::Fetch, state.says(Step::Fetch), age)));
                 }
-                return scene.place(Action::More).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
+                return rect.map_or(Outcome::Stay, |rect| Outcome::Menu(Steps { of, name, list, all }, rect));
             }
             Action::Stage(at) | Action::Unstage(at) => {
                 let Some(row) = state.files.get(at) else { return Outcome::Stay };
                 let paths: Vec<String> = row.paths().map(str::to_owned).collect();
                 let pick = if matches!(action, Action::Stage(_)) { Pick::Stage(paths) } else { Pick::Unstage(paths) };
-                return self.pick(view, pick);
+                return self.pick(view, &of, pick);
             }
-            Action::StageAll => return self.pick(view, Pick::Stage(Vec::new())),
-            Action::UnstageAll => return self.pick(view, Pick::Unstage(Vec::new())),
+            Action::StageAll => return self.pick(view, &of, Pick::Stage(Vec::new())),
+            Action::UnstageAll => return self.pick(view, &of, Pick::Unstage(Vec::new())),
             Action::BranchFirst => {
                 let now = work.branch_first();
                 work.branch_first = Some(!now);
             }
             Action::CommitMenu(at) => {
                 let commit = work.commits_shown().get(at).cloned();
-                return match (commit, scene.place(Action::CommitMenu(at))) {
+                return match (commit, rect) {
                     (Some(commit), Some(rect)) => Outcome::Commit(commit, work.web(), Some(rect)),
                     _ => Outcome::Stay,
                 };
@@ -2424,7 +2553,7 @@ impl Shipping {
             }
             Action::Details => {
                 let Some(programs) = &state.programs else { return Outcome::Stay };
-                return Outcome::Ask(details(work, programs));
+                return Outcome::Ask(details(work, programs, name.as_deref()));
             }
             Action::Output => {
                 let said = work.form.as_ref().and_then(|form| form.refused.clone()).or_else(|| work.refused.clone());
@@ -2459,46 +2588,35 @@ impl Shipping {
                     work.run(view, Some(Doing::Push), |connection, id| push(connection, id, Some(plan.key)));
                 }
             }
-            Action::File(at) => {
-                let Some(row) = state.files.get(at) else { return Outcome::Stay };
-                return match state.opens(row) {
-                    Opens::Diff => Outcome::Show(Shown::File(row.path.clone()), String::new()),
-                    Opens::File => Outcome::File(row.path.clone()),
-                    Opens::Nothing => Outcome::Stay,
-                };
-            }
+            Action::File(at) => return self.open_row(&of, at),
             Action::Take(at, how) => {
                 let Some(row) = state.files.get(at) else { return Outcome::Stay };
                 let path = row.path.clone();
-                return self.settle(view, path, how);
+                return self.settle(view, &of, path, how);
             }
             Action::Unsettle(at) => {
                 let Some(row) = state.files.get(at) else { return Outcome::Stay };
                 let path = row.path.clone();
-                return self.settle(view, path, "undo");
+                return self.settle(view, &of, path, "undo");
             }
             Action::Resolve(at) => {
-                let (Some(row), Some(rect)) = (state.files.get(at), scene.place(Action::Resolve(at))) else { return Outcome::Stay };
-                return Outcome::Resolve(row.path.clone(), rect);
+                let (Some(row), Some(rect)) = (state.files.get(at), rect) else { return Outcome::Stay };
+                return Outcome::Resolve(of, row.path.clone(), rect);
             }
             Action::Hand => {
                 if let Some(paused) = &state.paused {
-                    return Outcome::Hand(onward::conflict_words(state, paused));
+                    let words = onward::conflict_words(state, paused);
+                    return Outcome::Hand(self.about(&of, words));
                 }
                 let words = match &work.form {
                     Some(form) => form.refused.as_ref().map(|said| onward::refusal_words(state, said, Some(&form.text.field.value), &form.named(&state.files))),
                     None => work.refused.as_ref().map(|said| onward::refusal_words(state, said, None, &[])),
                 };
-                return words.map_or(Outcome::Stay, Outcome::Hand);
+                return words.map_or(Outcome::Stay, |words| Outcome::Hand(self.about(&of, words)));
             }
             Action::Continue => return self.take(view, Step::Continue),
             Action::Abort => return self.take(view, Step::Abort),
-            Action::Undo => {
-                if let Some(undo) = work.undo.take().filter(|_| !work.offline() && work.doing().is_none()) {
-                    work.notice = None;
-                    work.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &undo.stash));
-                }
-            }
+            Action::Undo => work.undo_discard(view),
             Action::Allow => {
                 if let Some(hash) = state.programs.as_ref().map(|programs| programs.hash.clone()).filter(|_| !work.offline() && work.doing().is_none()) {
                     (work.notice, work.trouble, work.scroll) = (None, None, 0.);
@@ -2519,14 +2637,25 @@ impl Shipping {
             }
             Action::Single(at) => {
                 // The row can be from recent history before the branch list arrives.
-                return work.commits_shown().get(at).map_or(Outcome::Stay, |commit| Outcome::Show(Shown::Commit(commit.key), commit.subject.clone()));
+                return work.commits_shown().get(at).map_or(Outcome::Stay, |commit| Outcome::Show { of, what: Some(Shown::Commit(commit.key)), name: commit.subject.clone() });
             }
             Action::Own => {
                 let Some(own) = &state.commits else { return Outcome::Stay };
-                return Outcome::Show(Shown::Branch(own.key), state.since(own));
+                return Outcome::Show { of, what: Some(Shown::Branch(own.key)), name: state.since(own) };
             }
         }
         Outcome::Stay
+    }
+
+    /// A press on a file's row: its diff, or the file. It chooses nothing.
+    fn open_row(&self, of: &str, at: usize) -> Outcome {
+        let state = self.work_of(of).and_then(|work| work.state.as_ref());
+        let Some((state, row)) = state.and_then(|state| Some((state, state.files.get(at)?))) else { return Outcome::Stay };
+        match state.opens(row) {
+            Opens::Diff => Outcome::Show { of: of.to_owned(), what: Some(Shown::File(row.path.clone())), name: String::new() },
+            Opens::File => Outcome::File(of.to_owned(), row.path.clone()),
+            Opens::Nothing => Outcome::Stay,
+        }
     }
 
     /// Whether an event is for the panel, and what comes of it.
@@ -2547,6 +2676,7 @@ impl Shipping {
                 _ => {
                     let by = if scroll.precise { scroll.dy * look.scale } else { scroll.dy * 30. * look.scale };
                     work.scroll = (work.scroll - by).clamp(0., scene.most);
+                    self.scroll_all(&scene, look.area, scroll.y, by);
                 }
             }
             self.hover = None;
@@ -2554,6 +2684,10 @@ impl Shipping {
             return Some(Outcome::Stay);
         }
         if matches!(event, Event::Left | Event::Focus(false) | Event::Resized { .. }) {
+            if self.several().is_some() {
+                let scene = self.scene(look, theme);
+                self.let_place_go(&scene, look.area);
+            }
             (self.hover, self.held) = (None, None);
             view.request_frame();
         }
@@ -2617,14 +2751,17 @@ impl Shipping {
         self.took_return &= !ends && !matches!(event, Event::Key(key) if !key.repeat);
     }
 
-    /// The row at this place of the list.
-    fn row(&self, at: usize) -> Option<&state::Row> {
-        self.work()?.state.as_ref()?.files.get(at)
-    }
-
-    /// What a press on a row opens.
-    fn opens(&self, row: &state::Row) -> Opens {
-        self.work().and_then(|work| work.state.as_ref()).map_or(Opens::Nothing, |state| state.opens(row))
+    /// The file a place in the list is about, with its repository's id and
+    /// what a press on it opens.
+    fn row(&self, on: On) -> Option<(&str, &state::Row, Opens)> {
+        let (Action::File(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at) | Action::Stage(at) | Action::Unstage(at)) = on.action else { return None };
+        let work = match on.of {
+            Some(of) => self.work_of(&self.several()?.ones.get(usize::from(of))?.of.id)?,
+            None => self.work()?,
+        };
+        let state = work.state.as_ref()?;
+        let row = state.files.get(at)?;
+        Some((&work.id, row, state.opens(row)))
     }
 
     fn write(&mut self, view: View, event: &Event, field: Rect, scale: f64) -> Outcome {
@@ -2705,6 +2842,11 @@ impl Shipping {
                 if std::mem::replace(&mut self.hover, over) != over {
                     view.request_frame();
                 }
+                if scene.list.contains(mouse.x, mouse.y) {
+                    self.keep_place(&scene, look.area, mouse.y, false);
+                } else if self.let_place_go(&scene, look.area) {
+                    view.request_frame();
+                }
                 if mouse.kind == MouseKind::Dragged {
                     return self.held.is_some().then_some(Outcome::Stay);
                 }
@@ -2712,12 +2854,12 @@ impl Shipping {
                     return None;
                 }
                 window::set_pointer(match over {
-                    Some(Action::Message) => Pointer::Text,
-                    Some(Action::File(at)) if self.row(at).is_some_and(|row| self.opens(row) == Opens::Nothing) => Pointer::Arrow,
+                    Some(On { action: Action::Message, .. }) => Pointer::Text,
+                    Some(on @ On { action: Action::File(_), .. }) if self.row(on).is_some_and(|(_, _, opens)| opens == Opens::Nothing) => Pointer::Arrow,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
                 });
-                let tip = over.and_then(|action| scene::tip(self.work()?, action));
+                let tip = over.and_then(|on| self.tip(on));
                 view.tool_tip(tip.as_deref());
                 Some(Outcome::Stay)
             }
@@ -2730,28 +2872,25 @@ impl Shipping {
             }
             MouseKind::Down if second => {
                 // A commit's right-click is its "…" menu, where the pointer is.
-                if let Some(Action::Single(at) | Action::CommitMenu(at)) = at {
+                if let Some(Action::Single(at) | Action::CommitMenu(at)) = at.map(|on| on.action) {
                     let work = self.work()?;
                     let commit = work.commits_shown().get(at).cloned()?;
                     return Some(Outcome::Commit(commit, work.web(), None));
                 }
-                let row = match at {
-                    Some(
-                        Action::File(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at) | Action::Stage(at) | Action::Unstage(at),
-                    ) => self.work()?.state.as_ref()?.files.get(at),
-                    _ => None,
-                };
                 // One that is gone is nowhere to be opened.
-                let gone = |row: &state::Row| row.status == 'D' || self.opens(row) == Opens::Nothing;
-                Some(row.map_or(Outcome::Stay, |row| Outcome::About(row.path.clone(), gone(row))))
+                let row = at.and_then(|on| self.row(on));
+                Some(row.map_or(Outcome::Stay, |(of, row, opens)| Outcome::About(of.to_owned(), row.path.clone(), row.status == 'D' || opens == Opens::Nothing)))
             }
             MouseKind::Down if mouse.button == 0 => {
+                // Another repository's name just came on the button: a press
+                // that was meant for the one before does nothing.
+                let at = at.filter(|_| self.several().is_none() || self.takes_press() || scene.list.contains(mouse.x, mouse.y));
                 (self.held, self.pressed) = (at, true);
                 view.request_frame();
                 // A menu opens on the press, as everywhere.
-                if let Some(action @ (Action::More | Action::Resolve(_) | Action::CommitMenu(_))) = at {
+                if let Some(on @ On { action: Action::More | Action::Resolve(_) | Action::CommitMenu(_), .. }) = at {
                     self.held = None;
-                    return Some(self.press(view, action, &scene));
+                    return Some(self.press(view, on, &scene));
                 }
                 Some(Outcome::Stay)
             }
@@ -2760,8 +2899,15 @@ impl Shipping {
                 view.request_frame();
                 // The second click of a double click does nothing more but
                 // to turn a tick back.
-                let counts = mouse.clicks <= 1 || matches!(held, Action::Stage(_) | Action::Unstage(_));
-                let outcome = if at == Some(held) && counts { self.press(view, held, &scene) } else { Outcome::Stay };
+                let counts = mouse.clicks <= 1 || matches!(held.action, Action::Stage(_) | Action::Unstage(_));
+                let goes = at == Some(held) && counts;
+                if goes {
+                    self.keep_place(&scene, look.area, mouse.y, true);
+                }
+                let outcome = if goes { self.press(view, held, &scene) } else { Outcome::Stay };
+                if goes && self.several().is_some() {
+                    self.hover = self.scene(look, theme).at(mouse.x, mouse.y);
+                }
                 // What opened in the middle has the keys.
                 self.pressed &= matches!(outcome, Outcome::Stay | Outcome::Ask(_));
                 Some(outcome)
@@ -2774,6 +2920,7 @@ impl Shipping {
     pub fn draw(&self, look: &Seeing, theme: &Theme, marks: &mut Vec<super::renderer::Mark<'_>>) -> Option<Rect> {
         let scene = self.scene(look, theme);
         marks.extend(scene.marks);
+        self.note_name();
         self.drawn.replace(self.work().map(|work| (work.connection.clone(), work.id.clone())));
         scene.caret
     }

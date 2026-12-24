@@ -11,9 +11,11 @@ impl Viewer {
         self.unsaved(|_| true)
     }
 
-    /// The same, of those of a folder.
-    pub(super) fn unsaved_in(&self, route: &Connection, folder: &str) -> usize {
-        self.unsaved(|file| file.connection.same(route) && file.folder == folder)
+    /// The same, of those that close with the rows that go: those of the rows'
+    /// folders, each with its repositories', but for a folder that a row which
+    /// stays has too.
+    pub(super) fn unsaved_in(&self, route: &Connection, folders: &[String], goes: impl Fn(&str) -> bool) -> usize {
+        self.unsaved(|file| file.connection.same(route) && folders.contains(&file.folder) && !self.stays_in(route, &file.folder, &goes))
     }
 
     fn unsaved(&self, of: impl Fn(&Files) -> bool) -> usize {
@@ -21,11 +23,13 @@ impl Viewer {
         front.chain(self.editors.files()).filter(|file| file.unsaved() && of(file)).count()
     }
 
-    /// What was open of a folder that is gone.
-    pub(super) fn forget_documents(&mut self, route: &Connection, folder: &str) {
-        self.files.take_if(|file| file.connection.same(route) && file.folder == folder);
-        self.changes.take_if(|changes| changes.connection.same(route) && changes.home.folder == folder);
-        self.editors.forget(route, folder);
+    /// Closes what was open of folders that are gone.
+    pub(super) fn forget_documents(&mut self, route: &Connection, folders: &[String]) {
+        for folder in folders {
+            self.files.take_if(|file| file.connection.same(route) && file.folder == *folder);
+            self.changes.take_if(|changes| changes.connection.same(route) && changes.home.folder == *folder);
+            self.editors.forget(route, folder);
+        }
     }
 
     /// Whether something written on the page of a pull request is not sent,

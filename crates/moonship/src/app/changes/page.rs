@@ -207,6 +207,8 @@ pub(super) enum Piece {
     Pictures(usize),
     /// A gap the filler draws in: the file, and which of its gaps.
     Gap(usize, usize),
+    /// After the last file: the next repository with changes.
+    Next,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -247,6 +249,7 @@ impl Layout {
         let at = self.at(y).min(self.slots.len().checked_sub(1)?);
         Some(match self.slots[at].piece {
             Piece::Head(f) | Piece::Band(f, _) | Piece::More(f, _) | Piece::Say(f) | Piece::Pictures(f) | Piece::Gap(f, _) => f,
+            Piece::Next => self.heads.len().checked_sub(1)?,
         })
     }
 }
@@ -317,6 +320,10 @@ impl Changes {
                 }
             }
             y += SPACE;
+        }
+        if self.onward().is_some() && !self.sections.is_empty() {
+            layout.slots.push(Slot { y, height: MORE, piece: Piece::Next });
+            y += MORE + SPACE;
         }
         layout.height = y;
         self.layout = layout;

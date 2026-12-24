@@ -19,7 +19,7 @@ const LATER: &str = "@@ -1,7 +1,9 @@\n one\n+two\n+three\n-old\n+new\n same\n mo
 const OTHER: &str = "@@ -3,3 +3,3 @@ fn draw() {\n-old\n+newer\n same\n";
 
 fn empty() -> Changes {
-    let home = Home { terminal: 4, workspace: "orbit".into(), folder: "/orbit".into(), call: Call::list(4, "/orbit") };
+    let home = Home { terminal: 4, workspace: "orbit".into(), of: "orbit".into(), name: None, folder: "/orbit".into(), call: Call::list(4, "/orbit") };
     Changes::new(home, Connection::default(), 0)
 }
 
@@ -443,7 +443,7 @@ fn a_note_on_a_pull_requests_diff_comes_back_with_it() {
     let folder = own_store("pull-request");
     let text = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n one\n+two\n";
     let page = || {
-        let home = Home { terminal: 0, workspace: "orbit-pr".into(), folder: String::new(), call: Call::list(0, "") };
+        let home = Home { terminal: 0, workspace: "orbit-pr".into(), of: "orbit-pr".into(), name: None, folder: String::new(), call: Call::list(0, "") };
         let given = Given { title: "9f3c1a2 Skip frames".into(), patches: split(text), viewed: None, comments: false, filler: None };
         Changes::given(home, Connection::default(), given)
     };
@@ -453,5 +453,43 @@ fn a_note_on_a_pull_requests_diff_comes_back_with_it() {
     let mut again = page();
     again.keep_notes();
     assert_eq!(again.review.notes.iter().map(|note| note.body.as_str()).collect::<Vec<_>>(), ["Kept with the pull request"]);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Of a workspace with several repositories the page says whose changes it
+/// shows, and its last row leads on to the next with changes, going round.
+#[test]
+fn the_page_says_whose_changes_it_shows_and_leads_on_to_the_next() {
+    let folder = own_store("beside");
+    let one = |of: &str, files: Option<usize>| Beside { of: of.into(), name: of.into(), files, shown: None, called: String::new() };
+    let all = vec![one("web", Some(3)), one("server", Some(1)), one("docs", Some(0))];
+    let mut ui = sample();
+    ui.home.of = "web".into();
+    // With no other the page is as it always was.
+    let (alone, said) = (ui.title(), words(&mut ui));
+    assert!(alone == "Uncommitted" && place_of(&said, "change next").is_none(), "{said}");
+    ui.home.name = Some("web".into());
+    ui.set_beside(all.clone());
+    let said = words(&mut ui);
+    assert_eq!(ui.title(), "web · Uncommitted");
+    let (next, last) = (place_of(&said, "change next").unwrap(), place_of(&said, "change head 2").unwrap());
+    assert!(said.contains(" Next: server, 1 file\n") && next.y > last.y, "{said}");
+    assert_eq!(ui.onward(), Some(&all[1]));
+    // From the last with changes the first is next, and one without any is
+    // passed over.
+    ui.home.of = "server".into();
+    assert_eq!(ui.onward().map(|one| one.of.as_str()), Some("web"));
+    ui.set_beside(vec![one("server", Some(2)), one("docs", Some(0))]);
+    assert!(ui.onward().is_none() && place_of(&words(&mut ui), "change next").is_none());
+    // A page without files still has the way on.
+    let mut none = empty();
+    (none.home.of, none.home.name) = ("web".into(), Some("web".into()));
+    none.listed(Arc::new(List { root: "/orbit".into(), branch: "work".into(), files: Vec::new() }));
+    none.set_beside(vec![one("web", Some(0)), one("server", Some(2))]);
+    let said = words(&mut none);
+    assert!(said.contains(" Next: server, 2 files\n"), "{said}");
+    // What stands beside another page's source is not this one's.
+    none.set_beside(vec![Beside { shown: Some(Shown::Branch([1; 32])), ..one("web", Some(1)) }, one("server", Some(2))]);
+    assert!(none.beside().is_empty() && none.onward().is_none());
     let _ = std::fs::remove_dir_all(folder);
 }

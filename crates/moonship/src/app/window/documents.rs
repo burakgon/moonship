@@ -114,12 +114,15 @@ impl Editors {
     }
 }
 
-fn entry(file: &Files, active: bool) -> Option<Document> {
+/// The tab of a file. In a workspace with several repositories its path
+/// begins with the name of its own, so that two of one name are told apart.
+fn entry(file: &Files, bar: &Bar, active: bool) -> Option<Document> {
+    let path = file.path()?;
     Some(Document {
         key: file.tab,
         review: false,
         pull: false,
-        path: file.path()?.to_owned(),
+        path: bar.repository_at(&file.stand()).map_or_else(|| path.to_owned(), |name| format!("{name}/{path}")),
         edited: file.edited(),
         active,
         split: file.split,
@@ -174,6 +177,8 @@ impl Viewer {
 
     pub(super) fn document_at(&self, route: &Connection, bar: &Bar, id: u32, key: u64) -> Option<Document> {
         let folder = bar.works_in(id)?;
+        // Also one of another repository of its workspace.
+        let there = |file: &Files| file.folder == folder || file.stand().workspace.is_some_and(|of| bar.workspace_of(id).is_some_and(|ws| ws.another(&of).is_some()));
         if let Some(review) = self
             .changes
             .iter()
@@ -185,8 +190,8 @@ impl Viewer {
         self.files
             .iter()
             .chain(&self.editors.parked)
-            .find(|f| f.tab == key && f.connection.same(route) && f.folder == folder)
-            .and_then(|f| entry(f, false))
+            .find(|f| f.tab == key && f.connection.same(route) && there(f))
+            .and_then(|f| entry(f, bar, false))
     }
 
     /// Until a computer has told its workspaces a row stands for each
@@ -242,10 +247,10 @@ impl Viewer {
                 .editors
                 .parked
                 .iter()
-                .filter(|f| f.connection.same(&self.connection) && bar.has_file(f.id, &f.folder))
-                .filter_map(|f| entry(f, Some(f.tab) == behind))
+                .filter(|f| f.connection.same(&self.connection) && bar.has_file(&f.stand()))
+                .filter_map(|f| entry(f, bar, Some(f.tab) == behind))
                 .collect::<Vec<_>>();
-            entries.extend(self.files.as_ref().and_then(|f| entry(f, true)));
+            entries.extend(self.files.as_ref().and_then(|f| entry(f, bar, true)));
             entries.extend(
                 self.editors
                     .reviews
@@ -559,7 +564,7 @@ impl Viewer {
             return;
         };
         let file = &self.editors.parked[index];
-        if !file.connection.same(&self.connection) || !bar.has_file(file.id, &file.folder) {
+        if !file.connection.same(&self.connection) || !bar.has_file(&file.stand()) {
             return;
         }
         let mut next = self.editors.parked.remove(index).unwrap();

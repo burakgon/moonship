@@ -212,7 +212,7 @@ impl Viewer {
         let in_front = self.bar.as_ref().and_then(|bar| {
             let id = bar.focus()?;
             let folder = bar.works_in(id)?.to_owned();
-            Some((id, folder, self.explorer.catalog(&self.connection, bar, id)))
+            Some((id, folder, self.explorer.catalog(&self.connection, bar, &bar.stands_at(id))))
         });
         let Some(finder) = &mut self.finding else { return };
         match in_front {

@@ -3,7 +3,7 @@
 //! project's tabs, with one for the page after them, and the panel has the
 //! project's changes and files.
 use super::*;
-use crate::app::projects::Workspace;
+use crate::app::projects::{Repository, Workspace};
 use crate::review::files::Call;
 
 /// The page, as the list, the strip and the panel see it.
@@ -102,6 +102,28 @@ impl Bar {
         Stand { terminal: 0, workspace: Some(ws.id.clone()), folder: ws.folder.clone() }
     }
 
+    /// Another repository of a workspace, beside Terminal `id` of that, which
+    /// need not stand in it.
+    pub fn stands_with(id: u32, one: &Repository) -> Stand {
+        Stand { terminal: id, workspace: Some(one.id.clone()), folder: one.folder.clone() }
+    }
+
+    /// The workspace of a place files are read in.
+    pub fn workspace_at(&self, at: &Stand) -> Option<&Workspace> {
+        match &at.workspace {
+            Some(id) => self.projects.row_of(id),
+            None => self.workspace_of(at.terminal),
+        }
+    }
+
+    /// The repository of a place files are read in, by its name, where its
+    /// workspace has several.
+    pub fn repository_at(&self, at: &Stand) -> Option<&str> {
+        let ws = self.workspace_at(at).filter(|ws| ws.several())?;
+        let is = |one: &&Repository| at.workspace.as_ref().map_or(one.folder == at.folder, |id| one.id == *id);
+        ws.repositories.iter().find(is).map(|one| one.name.as_str())
+    }
+
     /// Whether files can still be read there: its Terminal works in that
     /// folder as before, or its workspace is still kept.
     pub fn stands(&self, at: &Stand) -> bool {
@@ -120,13 +142,17 @@ impl Bar {
         }
     }
 
-    /// Whether a file read through Terminal `id`, in `folder`, has its tab
-    /// in the strip: beside a Terminal those of the folder it works in, and
-    /// beside the page new work is written on those of its project.
-    pub fn has_file(&self, id: u32, folder: &str) -> bool {
+    /// Whether a file read there has its tab in the strip: beside a Terminal
+    /// those of the folder it works in, and beside the page new work is
+    /// written on those of its project; and at both those of the other
+    /// repositories of the workspace in front.
+    pub fn has_file(&self, at: &Stand) -> bool {
+        if self.workspace_in_front().is_some_and(|ws| at.workspace.as_ref().is_some_and(|id| ws.another(id).is_some())) {
+            return true;
+        }
         match self.bare() {
-            true => self.workspace_in_front().is_some_and(|ws| ws.folder == folder || self.projects.workspace(id).is_some_and(|of| of.id == ws.id)),
-            false => self.focus().and_then(|id| self.works_in(id)) == Some(folder),
+            true => self.workspace_in_front().is_some_and(|ws| ws.folder == at.folder || self.projects.workspace(at.terminal).is_some_and(|of| of.id == ws.id)),
+            false => self.focus().and_then(|id| self.works_in(id)) == Some(at.folder.as_str()),
         }
     }
 

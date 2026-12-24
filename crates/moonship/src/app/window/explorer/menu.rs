@@ -270,7 +270,8 @@ impl Viewer {
             }
             Do::Review if !target.directory => {
                 let Some(path) = first else { return true };
-                self.open_change(view, crate::app::changes::Shown::File(path), "");
+                let of = self.repository_at(&target.catalog.root);
+                self.open_change(view, &of, Some(crate::app::changes::Shown::File(path)), "");
             }
             Do::NewFile | Do::NewFolder => {
                 let place = first.or(target.at).map(|p| if self.explorer.rows.iter().any(|r| r.path == p && r.folder) { p } else { parent_of(&p).to_owned() });

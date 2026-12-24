@@ -11,6 +11,7 @@ use super::confirm::Matter;
 use super::*;
 use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::Goes;
+use crate::app::talk::several::Part;
 use crate::app::talk::takeback::{Answered, Ask, From};
 use crate::app::talk::{Fill, Quote};
 
@@ -73,7 +74,7 @@ impl Viewer {
         match ask {
             Ask::Edit { terminal, item } => self.ask_edit(view, terminal, item),
             Ask::Fork { terminal, item } => self.go_on_from(view, terminal, Some(&item), Way::Fork, None),
-            Ask::Turn { terminal, from, to, n } => self.show_turn(view, terminal, &from, &to, n),
+            Ask::Turn { terminal, parts, n } => self.show_turn(view, terminal, &parts, n),
             Ask::Add { terminal, chat, text } => match self.talks.terminal_of_chat(&self.connection, &chat) {
                 Some(main) => {
                     self.talks.fill(&self.connection, main, Fill::quote(Quote { from: "Side question".into(), text, code: None }));
@@ -133,6 +134,12 @@ impl Viewer {
         if let Err(why) = &edit.files {
             lines.push((Tone::Plain, why.clone()));
         }
+        // Of several repositories, which ones the files go back in, in the
+        // words of the note that says so afterwards.
+        if !edit.within.is_empty() {
+            let stays: String = edit.stays.iter().map(|(name, why)| format!(" Those in {name} stay as they are{}", if why.is_empty() { ".".to_owned() } else { format!(": {why}") })).collect();
+            lines.push((Tone::Plain, format!("The files can go back too, in {}.{stays}", crate::app::page::names(&edit.within))));
+        }
         let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
         let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Edit from Here");
         if edit.files.is_ok() {
@@ -165,13 +172,19 @@ impl Viewer {
         self.talks.rewind(route, terminal, item, files);
     }
 
-    /// What turn `n` of the chat of `terminal` changed, in Changes.
-    fn show_turn(&mut self, view: View, terminal: u32, from: &str, to: &str, n: usize) {
-        let Some(trees) = crate::review::Trees::of(from, to) else { return };
+    /// What turn `n` of the chat of `terminal` changed, in Changes: of
+    /// several repositories in the first it changed, with a way on to the
+    /// others.
+    fn show_turn(&mut self, view: View, terminal: u32, parts: &[Part], n: usize) {
         if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) {
             self.look_at(view, terminal);
         }
-        self.open_review(view, Some(super::super::changes::Shown::Turn(trees)), &format!("Turn {n} of this chat"));
+        let all = self.turn_in(terminal, parts, &format!("Turn {n} of this chat"));
+        let Some(one) = all.first().cloned() else { return };
+        self.open_review(view, Some(&one.of), one.shown, &one.called);
+        if let Some(changes) = &mut self.changes {
+            changes.set_beside(all);
+        }
     }
 
     /// The picker, for the agent that continues the chat of `id`.

@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::browser_pane;
 use crate::app::windows::InFront;
+use crate::app::projects::Workspace;
 
 /// What goes to another window, as the list of the one it leaves has it.
 #[derive(Debug, Clone, Default)]
@@ -12,14 +13,15 @@ pub struct Goes {
     /// All there is, also what belongs to nothing that is listed: its window
     /// closes.
     all: bool,
+    /// By their ids, and by those of their repositories.
     workspaces: HashSet<String>,
     /// The projects that go whole, by their folders: what is written for a
     /// new workspace of one is of the project.
     projects: HashSet<String>,
     /// Terminals, Helpers, and pages by their row keys.
     ids: HashSet<u32>,
-    /// The folder of each workspace of the computer, whether it has that to
-    /// itself, and whether it goes.
+    /// The folder of each workspace of the computer and those of its
+    /// repositories, whether it has that to itself, and whether it goes.
     folders: Vec<(String, bool, bool)>,
 }
 
@@ -124,8 +126,11 @@ impl Bar {
         }
         let before = std::mem::replace(&mut self.windows, windows);
         let goes = |workspace: &str| *self.window_of(workspace) == *holds;
-        let workspaces: HashSet<String> = self.projects.workspaces.iter().filter(|ws| goes(&ws.id)).map(|ws| ws.id.clone()).collect();
-        let folders = self.projects.workspaces.iter().map(|ws| (ws.folder.clone(), ws.own, workspaces.contains(&ws.id))).collect();
+        let its = |ws: &Workspace| std::iter::once(ws.id.clone()).chain(ws.repositories.iter().map(|of| of.id.clone())).collect::<Vec<_>>();
+        let workspaces: HashSet<String> = self.projects.workspaces.iter().filter(|ws| goes(&ws.id)).flat_map(its).collect();
+        // One of its repositories can be a project of its own.
+        let folders = self.projects.workspaces.iter().flat_map(|ws| ws.folders().map(|folder| (folder.to_owned(), ws.own && folder == ws.folder, workspaces.contains(&ws.id))));
+        let folders = folders.collect();
         // Of the Terminals also those closed here a moment ago.
         let (mut ids, told) = (Vec::new(), lock(&self.told).sidebar.clone());
         told.rows.iter().for_each(|row| row.terminals(&mut ids));

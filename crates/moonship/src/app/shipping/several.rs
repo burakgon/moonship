@@ -1,0 +1,1239 @@
+//! What the panel keeps of a row with several repositories. The chosen one
+//! is what the rest of the panel is about: its message, its button, its
+//! commits. The others stand under their names beside it. One light read
+//! tells what waits in each; the chosen one is read whole by its own clock,
+//! and another only while it is open and once the light read says that
+//! something changed there.
+use super::clock::{Clock, Sight};
+use super::scene::{Rows, Scene};
+use super::state::{Checks, Operation, Standing, State, count, files_titled, flag};
+use super::*;
+use crate::app::projects::{Repository, array, read, text};
+use crate::app::pull_marks::Mark as PullMark;
+use crate::json::Value;
+
+/// How often all are looked at while an agent works in sight.
+const EACH: Duration = Duration::from_secs(30);
+/// With more than so many that changed, only the chosen one begins open.
+const OPEN: usize = 4;
+/// More than so many that have nothing to say stand in one row.
+const QUIET: usize = 3;
+/// How long the panel waits for the chosen one before it shows the others
+/// without it.
+const WAITS: Duration = Duration::from_secs(1);
+/// How long the button takes no press after another repository's name came
+/// on it.
+const NAMED: Duration = Duration::from_millis(500);
+
+/// What a repository's heading says, from the light read of all or from a
+/// whole read of that one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Brief {
+    pub branch: String,
+    pub files: usize,
+    pub staged: usize,
+    pub lines: (usize, usize),
+    /// Whether the lines of every file are counted.
+    pub complete: bool,
+    /// Commits that wait to be pushed, and those that wait to be pulled.
+    pub ahead: usize,
+    pub behind: usize,
+    pub conflicts: usize,
+    pub paused: Option<Operation>,
+    pub pull: Option<PullMark>,
+    /// Why it cannot be read, or what stands in its way.
+    pub problem: String,
+    /// Its own programs wait for a person's yes.
+    pub waits: bool,
+}
+
+impl Brief {
+    fn read(body: &str, value: &Value) -> Option<Self> {
+        let given = |key: &str| text(value, key);
+        let many = |key: &str| count(body, value, key);
+        let pull = value.get("pull").and_then(|pull| {
+            Some(PullMark {
+                number: count(body, pull, "number").filter(|number| *number > 0)? as u64,
+                state: text(pull, "state")?,
+                checks: text(pull, "checks")?,
+                url: text(pull, "url").filter(|url| url.starts_with("https://")).unwrap_or_default(),
+                ..PullMark::default()
+            })
+        });
+        Some(Self {
+            branch: given("branch")?,
+            files: many("files")?,
+            staged: many("staged")?,
+            lines: (many("added")?, many("removed")?),
+            complete: flag(body, value, "complete")?,
+            ahead: many("ahead")?,
+            behind: many("behind")?,
+            conflicts: many("conflicts")?,
+            paused: Operation::named(&given("paused")?),
+            pull,
+            problem: given("problem")?,
+            waits: flag(body, value, "allow") == Some(true),
+        })
+    }
+
+    /// The same of one that was read whole. `before` knows its pull request
+    /// where GitHub was not asked for that.
+    pub fn of(state: &State, before: Option<&Brief>) -> Self {
+        let seen = |pull: &Pull| PullMark {
+            number: u64::from(pull.number),
+            title: pull.title.clone(),
+            url: pull.url.clone(),
+            state: match pull.state {
+                Standing::Open => "open",
+                Standing::Draft => "draft",
+                Standing::Merged => "merged",
+                Standing::Closed => "closed",
+            }
+            .into(),
+            checks: match pull.checks {
+                Checks::Passing => "passing",
+                Checks::Failing => "failing",
+                Checks::Running => "running",
+                Checks::None => "",
+            }
+            .into(),
+            ..PullMark::default()
+        };
+        Self {
+            branch: state.branch.clone(),
+            files: state.files.iter().filter(|row| row.status != '=').count(),
+            staged: state.staged(),
+            lines: state.lines,
+            complete: state.complete,
+            ahead: if state.remoteless { 0 } else { state.ahead },
+            behind: state.behind,
+            conflicts: match &state.paused {
+                Some(paused) => paused.unresolved.len(),
+                None => state.files.iter().filter(|row| row.status == 'U').count(),
+            },
+            paused: state.paused.as_ref().map(|paused| paused.operation),
+            pull: match &state.pull {
+                Some(pull) => Some(seen(pull)),
+                None if state.checked => None,
+                None => before.filter(|before| before.branch == state.branch).and_then(|before| before.pull.clone()),
+            },
+            problem: String::new(),
+            waits: state.programs.is_some(),
+        }
+    }
+
+    /// Whether two looks saw the same, as far as counts tell.
+    fn counts_as(&self, other: &Self) -> bool {
+        let of = |brief: &Self| (brief.files, brief.staged, brief.ahead, brief.behind, brief.conflicts, brief.paused);
+        of(self) == of(other) && self.branch == other.branch && (self.lines == other.lines || !self.complete || !other.complete)
+    }
+
+    /// Whether it has something that is not committed, or waits in the
+    /// middle of an operation.
+    pub fn changed(&self) -> bool {
+        self.files > 0 || self.paused.is_some()
+    }
+
+    /// Whether there is nothing to say of it but its name.
+    fn plain(&self) -> bool {
+        !self.changed() && self.ahead == 0 && self.pull.is_none() && self.problem.is_empty()
+    }
+
+    /// What it waits for, at the right of its name, and whether that holds
+    /// it up: a conflict before the rest, then what is to be pushed.
+    pub fn waiting(&self) -> Option<(String, bool)> {
+        match (self.conflicts, self.paused, self.ahead) {
+            (1, ..) => Some(("1 conflict".into(), true)),
+            (conflicts @ 2.., ..) => Some((format!("{conflicts} conflicts"), true)),
+            (_, Some(paused), _) => Some((paused.doing().to_owned(), true)),
+            _ if self.waits && self.files > 0 => Some(("Waits for your Allow".into(), true)),
+            (_, _, 1) => Some(("1 commit to push".into(), false)),
+            (_, _, ahead @ 2..) => Some((format!("{ahead} commits to push"), false)),
+            _ => None,
+        }
+    }
+}
+
+/// What a light read of a row told.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Light {
+    briefs: Vec<(String, Brief)>,
+    /// How many repositories stand in its folder that the project has not.
+    found: usize,
+}
+
+impl Light {
+    pub(super) fn parse(body: &str, row: &str) -> Option<Self> {
+        let root = read(body)?;
+        if text(&root, "workspace")? != row {
+            return None;
+        }
+        let one = |value: &Value| Some((text(value, "id")?, Brief::read(body, value)?));
+        Some(Self { briefs: array(&root, "repositories")?.iter().filter_map(one).collect(), found: array(&root, "found").map_or(0, <[Value]>::len) })
+    }
+}
+
+/// One of the repositories of the row.
+#[derive(Debug, Default)]
+pub(super) struct One {
+    pub of: Repository,
+    pub brief: Option<Brief>,
+    /// What was known of it when it was last asked for whole.
+    asked: Option<Brief>,
+    /// Which whole read its heading last learned from.
+    looks: u64,
+    /// Whether it stands open by itself, and as the person left it; and
+    /// whether it had changes when that was told last.
+    opens: bool,
+    by_hand: Option<bool>,
+    had: bool,
+}
+
+impl One {
+    /// Whether anything of it can be read at all.
+    pub fn there(&self) -> bool {
+        !self.of.missing && self.brief.as_ref().is_none_or(|brief| brief.problem.is_empty() || brief.changed() || !brief.branch.is_empty())
+    }
+
+    fn changed(&self) -> bool {
+        self.brief.as_ref().is_some_and(Brief::changed)
+    }
+
+    /// Whether the light read told something that is not in what was read of
+    /// it whole. That is asked for once.
+    fn moved(&self, state: Option<&State>) -> bool {
+        let now = self.brief.clone().unwrap_or_default();
+        self.asked.as_ref() != Some(&now) && state.is_none_or(|state| !now.counts_as(&Brief::of(state, None)))
+    }
+}
+
+/// What stands in the list, whatever its place there is by now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Key {
+    /// A repository's name, with what changed in it or without.
+    Head(String),
+    /// A file, by its repository and its path, or by its place there while
+    /// that was not read.
+    File(String, Option<String>, usize),
+    /// Those that stand in one row.
+    Quiet,
+    Commits,
+    Commit([u8; 32]),
+    ShowMore,
+}
+
+/// Where the list is scrolled to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum Stand {
+    #[default]
+    Top,
+    /// One thing keeps its place in the panel, whatever comes or goes round
+    /// it: what the pointer is on, else the first in sight.
+    Keeps {
+        key: Key,
+        /// Its top, from the panel's, in pixels.
+        at: f64,
+        /// How far the list was scrolled then, for where that is gone.
+        scroll: f64,
+        /// It was pressed: it stays there even where the list has too little
+        /// above it or below, as long as the pointer is on the list.
+        pressed: bool,
+    },
+    /// The name of the one that was chosen by itself is in sight.
+    Shows(String),
+}
+
+impl Stand {
+    /// How far the list is scrolled, where `place` tells the top and the
+    /// height of a thing in it, `top` is where the list begins in the
+    /// panel, and `most` is as far as it scrolls.
+    pub(super) fn scroll(&self, place: impl Fn(&Key) -> Option<(i32, i32)>, top: f64, height: f64, most: f64) -> f64 {
+        match self {
+            Self::Top => 0.,
+            // All of its heading, and room for what is under it.
+            Self::Shows(id) => place(&Key::Head(id.clone())).map_or(0., |(y, high)| f64::from(y).min((f64::from(y + 3 * high) - height).max(0.))).clamp(0., most),
+            Self::Keeps { key, at, scroll, pressed } => match place(key) {
+                // Never under what stands above the list.
+                Some((y, _)) if *pressed => f64::from(y) - (at - top).max(0.),
+                Some((y, _)) => (f64::from(y) - (at - top)).clamp(0., most),
+                None => scroll.clamp(0., most),
+            },
+        }
+    }
+}
+
+/// A step for all that have something to it, as the menu offers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct All {
+    pub push: bool,
+    pub ids: Vec<String>,
+    pub says: String,
+}
+
+/// A commit or a push in several repositories, one after the other, until
+/// one of them refuses.
+#[derive(Debug)]
+struct Round {
+    push: bool,
+    /// Those still to come, the one that is at it first.
+    left: VecDeque<String>,
+    /// The names of those that went.
+    went: Vec<String>,
+    /// The message of each that has no words of its own.
+    message: String,
+    turn: Turn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
+    Begins,
+    /// It is read anew, so that what goes is what is there now. Which read
+    /// was the last before.
+    Reads(u64),
+    /// The agent writes its message.
+    Writes,
+    Runs,
+}
+
+/// "web and server", and from three on only how many.
+pub fn together(names: &[String], many: &str) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        more => format!("{} {many}", more.len()),
+    }
+}
+
+/// What the height of the part over the list was measured for, and that.
+type Room = ((String, [i32; 3], u64), i32);
+
+/// The order the repositories stand in, by their places in the project.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Order {
+    /// Those with changes, each with its files under it.
+    pub changed: Vec<usize>,
+    /// Those without, a row each.
+    pub quiet: Vec<usize>,
+    /// How many more stand in one row.
+    pub folded: usize,
+}
+
+/// What the panel keeps of one row.
+pub(super) struct Several {
+    connection: Connection,
+    row: String,
+    pub ones: Vec<One>,
+    /// How many repositories stand in a folder without Git whose project
+    /// has none.
+    pub found: usize,
+    /// Why the light read told nothing.
+    pub unread: Option<String>,
+    clock: Clock,
+    reading: Option<mpsc::Receiver<Result<Light, String>>>,
+    since: Instant,
+    pub chosen: String,
+    /// The first choice was made: from then on it is the person's.
+    pub settled: bool,
+    /// There was something to show of it once.
+    pub shown: bool,
+    /// Pressed, and chosen as soon as it was read whole.
+    next: Option<(String, Instant)>,
+    /// Those that stood in one row were asked for.
+    quiet: bool,
+    pub stand: Stand,
+    /// The pointer is on the list.
+    pointed: bool,
+    /// How high the part over the list is, and what that was measured for:
+    /// the chosen one, the panel's size, and how often they were read.
+    pub room: std::cell::RefCell<Option<Room>>,
+    /// What was done, until the next thing is.
+    pub said: Option<String>,
+    round: Option<Round>,
+    lost: bool,
+    /// How often the light read told something new.
+    pub looks: u64,
+}
+
+impl Several {
+    pub(super) fn new(connection: Connection, row: String, now: Instant) -> Self {
+        Self {
+            connection,
+            row,
+            ones: Vec::new(),
+            found: 0,
+            unread: None,
+            clock: Clock::each(EACH),
+            reading: None,
+            since: now,
+            chosen: String::new(),
+            settled: false,
+            shown: false,
+            next: None,
+            quiet: false,
+            stand: Stand::Top,
+            pointed: false,
+            room: std::cell::RefCell::default(),
+            said: None,
+            round: None,
+            lost: false,
+            looks: 0,
+        }
+    }
+
+    fn is(&self, connection: &Connection, row: &str) -> bool {
+        self.row == row && self.connection.same(connection)
+    }
+
+    /// Whether another has the same row.
+    pub(super) fn is_of(&self, other: &Several) -> bool {
+        self.is(&other.connection, &other.row)
+    }
+
+    /// Whether its row goes to another window.
+    pub(super) fn goes(&self, connection: &Connection, goes: &Goes) -> bool {
+        self.connection.same(connection) && goes.workspace(&self.row)
+    }
+
+    pub(super) fn place(&self, id: &str) -> Option<usize> {
+        self.ones.iter().position(|one| one.of.id == id)
+    }
+
+    fn one_mut(&mut self, id: &str) -> Option<&mut One> {
+        self.ones.iter_mut().find(|one| one.of.id == id)
+    }
+
+    fn name(&self, id: &str) -> String {
+        self.ones.iter().find(|one| one.of.id == id).map(|one| visible(&one.of.name)).unwrap_or_default()
+    }
+
+    /// Goes along with the repositories the list tells: whether they are
+    /// others now.
+    pub(super) fn follow(&mut self, told: Vec<Repository>) -> bool {
+        if self.ones.len() == told.len() && self.ones.iter().zip(&told).all(|(one, of)| one.of == *of) {
+            return false;
+        }
+        let mut before = std::mem::take(&mut self.ones);
+        self.ones = told
+            .into_iter()
+            .map(|of| match before.iter().position(|one| one.of.id == of.id) {
+                Some(at) => One { of, ..before.swap_remove(at) },
+                None => One { of, ..One::default() },
+            })
+            .collect();
+        if self.settled && self.place(&self.chosen).is_none() {
+            self.settle();
+        }
+        true
+    }
+
+    /// Takes what the light read told.
+    pub(super) fn hear(&mut self, light: Result<Light, String>) {
+        match light {
+            Ok(light) => {
+                (self.found, self.unread) = (light.found, None);
+                for (id, brief) in light.briefs {
+                    if let Some(one) = self.one_mut(&id) {
+                        one.brief = Some(brief);
+                    }
+                }
+            }
+            Err(reason) => self.unread = Some(reason),
+        }
+        self.unfold(false);
+        if !self.settled {
+            self.settle();
+        }
+    }
+
+    /// Takes what a whole read of one of them told.
+    fn learn(&mut self, id: &str, looks: u64, state: &State) {
+        let Some(one) = self.one_mut(id).filter(|one| one.looks != looks) else { return };
+        one.looks = looks;
+        let brief = Brief::of(state, one.brief.as_ref());
+        (one.asked, one.brief) = (Some(brief.clone()), Some(brief));
+        self.unfold(false);
+    }
+
+    /// The first with changes is chosen, or the project's own.
+    fn settle(&mut self) {
+        let first = self.ones.iter().find(|one| one.changed() && one.there()).or_else(|| self.ones.iter().find(|one| one.there())).or(self.ones.first());
+        self.chosen = first.map(|one| one.of.id.clone()).unwrap_or_default();
+        (self.settled, self.next) = (true, None);
+    }
+
+    /// Which stand open: those that changed, while they are few. One that
+    /// had changes before stays as it stood, unless all is `afresh`.
+    fn unfold(&mut self, afresh: bool) {
+        let few = self.ones.iter().filter(|one| one.changed()).count() <= OPEN;
+        for one in &mut self.ones {
+            let changed = one.changed();
+            if !changed {
+                (one.opens, one.by_hand) = (false, None);
+            } else if afresh || !one.had {
+                one.opens = few;
+            }
+            one.had = changed;
+        }
+    }
+
+    /// The row comes in front.
+    fn arrive(&mut self) {
+        (self.said, self.quiet, self.next) = (None, false, None);
+        self.unfold(true);
+    }
+
+    pub(super) fn opened(&self, at: usize) -> bool {
+        self.ones.get(at).is_some_and(|one| one.changed() && one.by_hand.unwrap_or(one.opens || one.of.id == self.chosen))
+    }
+
+    /// Another one is chosen. The one before stays open or folded as it
+    /// stood: a press folds nothing but what it is on.
+    pub(super) fn turn(&mut self, id: &str) {
+        if let Some(open) = self.place(&self.chosen).map(|at| self.opened(at))
+            && let Some(one) = self.ones.iter_mut().find(|one| one.of.id == self.chosen)
+        {
+            one.opens = open;
+        }
+        self.chosen = id.to_owned();
+        (self.next, self.said) = (None, None);
+    }
+
+    /// The order they stand in: those with changes, then those that have
+    /// something else to say, then the rest, each as the project has them.
+    /// A choice changes nothing in it.
+    pub(super) fn order(&self, briefs: &[Option<Brief>]) -> Order {
+        let changed = |at: &usize| briefs[*at].as_ref().is_some_and(Brief::changed);
+        let plain = |at: &usize| !self.ones[*at].of.missing && briefs[*at].as_ref().is_some_and(Brief::plain);
+        let (changed, others): (Vec<usize>, Vec<usize>) = (0..self.ones.len()).partition(changed);
+        let (mut rest, mut quiet): (Vec<usize>, Vec<usize>) = others.into_iter().partition(plain);
+        let chosen = |at: &usize| self.ones[*at].of.id == self.chosen;
+        let folded = rest.iter().filter(|at| !chosen(at)).count();
+        if !self.quiet && folded > QUIET {
+            rest.retain(chosen);
+            quiet.append(&mut rest);
+            return Order { changed, quiet, folded };
+        }
+        quiet.append(&mut rest);
+        Order { changed, quiet, folded: 0 }
+    }
+
+    /// The next with files to commit after the one with this id, going
+    /// round; not that one itself.
+    fn after(&self, id: &str) -> Option<String> {
+        let at = self.place(id)?;
+        let count = self.ones.len();
+        (1..count).map(|step| &self.ones[(at + step) % count]).find(|one| one.there() && one.brief.as_ref().is_some_and(|brief| brief.files > 0)).map(|one| one.of.id.clone())
+    }
+
+    fn ask(&mut self, view: View, now: Instant) {
+        self.clock.asked(Look::Here, now);
+        let (tx, answer) = mpsc::channel();
+        let (connection, row, waker) = (self.connection.clone(), self.row.clone(), view.waker());
+        let reading = std::thread::Builder::new().name("shipping".into()).spawn(move || {
+            let told = request(&connection, &["ship", &row, "--repositories"]);
+            let light = told.and_then(|body| Light::parse(&body, &row).ok_or_else(|| UPDATE.into()));
+            if tx.send(light).is_ok() {
+                waker.wake();
+            }
+        });
+        self.reading = reading.is_ok().then_some(answer);
+    }
+
+    /// Takes the light read that came: whether it told anything new.
+    fn poll(&mut self, now: Instant) -> bool {
+        let Some(reading) = &self.reading else { return false };
+        let light = match reading.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err(LOST.into()),
+            Ok(light) => light,
+        };
+        self.reading = None;
+        let before = (self.settled, self.found, self.unread.clone(), self.ones.iter().map(|one| one.brief.clone()).collect::<Vec<_>>());
+        self.hear(light);
+        let news = (self.settled, self.found, self.unread.clone(), self.ones.iter().map(|one| one.brief.clone()).collect::<Vec<_>>()) != before;
+        self.clock.answered(Look::Here, now, news);
+        self.looks += u64::from(news);
+        news
+    }
+
+    /// The first look takes so long that this is worth a word.
+    pub(super) fn late(&self, now: Instant) -> bool {
+        !self.shown && now.duration_since(self.since) >= PATIENCE
+    }
+
+    /// Which of them is at it in a step for several.
+    pub(super) fn at_it(&self) -> Option<(bool, &str)> {
+        let round = self.round.as_ref()?;
+        Some((round.push, round.left.front()?))
+    }
+}
+
+/// The name on the button: the repository of which row, and since when it is
+/// another than before.
+pub(super) struct Named {
+    row: String,
+    id: String,
+    since: Option<Instant>,
+}
+
+impl Front {
+    /// The same for one of the row's repositories.
+    fn of(&self, one: &Repository) -> Self {
+        Self { id: one.id.clone(), folder: one.folder.clone(), terminal: None, whole: None, repositories: Vec::new(), ..self.clone() }
+    }
+
+    /// How it is looked at, as far as the window knows it.
+    pub(super) fn sight(&self) -> Sight {
+        Sight { panel: self.panel, active: self.active, keeps_up: self.keeps_up, ..Sight::default() }
+    }
+}
+
+impl Shipping {
+    /// What the row in front has several of, if it has.
+    pub(super) fn several(&self) -> Option<&Several> {
+        let work = self.work()?;
+        self.several.iter().find(|several| several.is(&work.connection, &work.row)).filter(|several| several.ones.len() > 1)
+    }
+
+    fn several_mut(&mut self) -> Option<&mut Several> {
+        let work = self.works.first().filter(|_| self.front)?;
+        self.several.iter_mut().find(|several| several.is(&work.connection, &work.row)).filter(|several| several.ones.len() > 1)
+    }
+
+    /// The repositories that stand in the folder in front, where that has no
+    /// Git and its project took none of them: how many, once that is known.
+    pub(super) fn found(&self) -> Option<Option<usize>> {
+        let work = self.work()?;
+        let several = self.several.iter().find(|several| several.is(&work.connection, &work.row)).filter(|several| several.ones.is_empty())?;
+        Some(several.settled.then_some(several.found))
+    }
+
+    /// The repository of the row in front with this id, where it was read
+    /// whole: the chosen one, or another.
+    pub(super) fn work_of(&self, id: &str) -> Option<&Work> {
+        let front = self.work()?;
+        self.works.iter().find(|work| work.id == id && work.row == front.row && work.connection.same(&front.connection))
+    }
+
+    pub(super) fn work_of_mut(&mut self, id: &str) -> Option<&mut Work> {
+        let at = self.at(id)?;
+        self.works.get_mut(at)
+    }
+
+    fn at(&self, id: &str) -> Option<usize> {
+        let front = self.work()?;
+        self.works.iter().position(|work| work.id == id && work.row == front.row && work.connection.same(&front.connection))
+    }
+
+    /// The name that sets the repository with this id apart, where the row
+    /// in front has several.
+    pub fn name_of(&self, id: &str) -> Option<String> {
+        self.several().filter(|several| several.place(id).is_some()).map(|several| several.name(id))
+    }
+
+    /// The repository the button takes, by its id: of a row with one, the
+    /// row's.
+    pub fn chosen(&self) -> Option<&str> {
+        self.work().map(|work| work.id.as_str())
+    }
+
+    /// Whether one of several has files that are not committed, as the light
+    /// read told.
+    pub(super) fn has_files(&self, id: &str) -> bool {
+        self.several().is_some_and(|several| several.ones.iter().any(|one| one.of.id == id && one.brief.as_ref().is_some_and(|brief| brief.files > 0)))
+    }
+
+    /// What the headings say, of each: what is in sight of one that was read
+    /// whole, and else what the light read told last.
+    pub(super) fn briefs(&self, several: &Several) -> Vec<Option<Brief>> {
+        let of = |(at, one): (usize, &One)| {
+            let seen = several.chosen == one.of.id || several.opened(at);
+            let state = self.work_of(&one.of.id).filter(|_| seen).and_then(|work| work.state.as_ref()).filter(|state| state.git);
+            state.map(|state| Brief::of(state, one.brief.as_ref())).or_else(|| one.brief.clone())
+        };
+        several.ones.iter().enumerate().map(of).collect()
+    }
+
+    /// What is not committed in each repository of the row in front, as the
+    /// diff page has it: those with changes first, as they stand in the
+    /// panel. Nothing where there is one alone.
+    pub fn beside(&self) -> Vec<Beside> {
+        let Some(several) = self.several() else { return Vec::new() };
+        let one = |(one, brief): (&One, Option<Brief>)| Beside { of: one.of.id.clone(), name: one.of.name.clone(), files: brief.map(|brief| brief.files), shown: None, called: String::new() };
+        let mut all: Vec<Beside> = several.ones.iter().zip(self.briefs(several)).filter(|(one, _)| one.there()).map(one).collect();
+        all.sort_by_key(|one| one.files.is_none_or(|files| files == 0));
+        all
+    }
+
+    /// What the panel is about: of a row with several repositories the
+    /// chosen one. The others are read here, all of them lightly, and whole
+    /// where they are in sight. And whether there is something else to show.
+    pub(super) fn aim(&mut self, view: View, mut front: Front, now: Instant) -> (Front, bool) {
+        let told = std::mem::take(&mut front.repositories);
+        if told.len() == 1 || told.is_empty() && !front.bare {
+            self.several.retain(|several| !several.is(&front.connection, &front.row));
+            // The only one of a folder without Git is what there is to see.
+            return (told.first().map_or_else(|| front.clone(), |one| front.of(one)), false);
+        }
+        let known = self.several.iter().position(|several| several.is(&front.connection, &front.row));
+        let mut several = match known {
+            Some(at) => self.several.swap_remove(at),
+            None => Several::new(front.connection.clone(), front.row.clone(), now),
+        };
+        let arrives = !self.work().is_some_and(|work| work.row == front.row && work.connection.same(&front.connection));
+        let mut changed = several.follow(told);
+        if arrives {
+            several.arrive();
+        }
+        for work in self.works.iter().filter(|work| work.row == front.row && work.connection.same(&front.connection)) {
+            if let Some(state) = &work.state {
+                several.learn(&work.id, work.looks, state);
+            }
+        }
+        changed |= several.poll(now);
+        let sight = front.sight();
+        if arrives {
+            several.clock.arrive(now, front.pulse.clone(), sight);
+        } else {
+            several.clock.follow(now, front.pulse.clone(), sight);
+        }
+        let lost = front.connection.stale() || front.connection.retired();
+        if std::mem::replace(&mut several.lost, lost) != lost {
+            several.clock.back(now);
+        }
+        if !lost && several.reading.is_none() && several.clock.wants(Look::Here, now) {
+            several.ask(view, now);
+        }
+        let read = |id: &str, works: &[Work]| works.iter().any(|work| work.id == id && work.row == front.row && (work.state.is_some() || work.unread.is_some()));
+        if let Some((id, since)) = several.next.clone()
+            && (read(&id, &self.works) || now.duration_since(since) >= PATIENCE)
+        {
+            several.turn(&id);
+            changed = true;
+        }
+        // Until there is something to choose by, the project's own is read.
+        let chosen = several.place(&several.chosen).or(several.ones.first().map(|_| 0));
+        let aimed = chosen.map_or_else(|| front.clone(), |at| front.of(&several.ones[at].of));
+        // All that is open comes at once: nothing moves for what comes late.
+        let open = |at: &usize| several.ones[*at].there() && (several.opened(*at) || several.ones[*at].of.id == aimed.id);
+        let whole = || (0..several.ones.len()).filter(open).all(|at| read(&several.ones[at].of.id, &self.works));
+        if !several.shown && several.settled && (whole() || now.duration_since(several.since) >= WAITS) {
+            (several.shown, changed) = (true, true);
+        }
+        self.read_beside(view, &front, &mut several, &aimed.id, now);
+        let rest = several.clock.rest(now, |_| several.reading.is_some());
+        let waits = (!several.shown).then_some(PATIENCE).into_iter().chain(several.next.is_some().then_some(PATIENCE));
+        for rest in rest.into_iter().chain(waits) {
+            self.wake_in(view, rest, now);
+        }
+        self.several.push(several);
+        (aimed, changed)
+    }
+
+    /// Reads those whole that are in sight beside the chosen one: an open
+    /// one where the light read told something else of it, and the one whose
+    /// diff the page shows as the chosen one, by its clock.
+    fn read_beside(&mut self, view: View, front: &Front, several: &mut Several, chosen: &str, now: Instant) {
+        for at in 0..several.ones.len() {
+            let id = several.ones[at].of.id.clone();
+            let page = front.shown.as_ref() == Some(&id);
+            let next = several.next.as_ref().is_some_and(|(next, _)| *next == id);
+            let takes_part = several.round.as_ref().is_some_and(|round| round.left.contains(&id));
+            let open = front.panel && several.opened(at);
+            if id == chosen || !several.ones[at].there() || !(page || next || takes_part || open) {
+                continue;
+            }
+            let of = front.of(&several.ones[at].of);
+            let place = match self.works.iter().position(|work| work.is(&of)) {
+                Some(place) => place,
+                None => {
+                    self.works.push(Work::new(&of).with_kept_words());
+                    self.works.len() - 1
+                }
+            };
+            let work = &mut self.works[place];
+            if page {
+                work.clock.follow(now, front.pulse.clone(), Sight { panel: true, ..front.sight() });
+            }
+            let one = &mut several.ones[at];
+            let due = one.moved(work.state.as_ref()) || page && work.clock.wants(Look::Here, now);
+            if due && !work.offline() && work.doing().is_none() && !work.looking(Look::Here) {
+                one.asked = Some(one.brief.clone().unwrap_or_default());
+                work.read(view, Look::Here, now);
+            }
+            let rest = work.clock.rest(now, |look| look == Look::There || work.looking(look)).filter(|_| page);
+            if let Some(rest) = rest {
+                self.wake_in(view, rest, now);
+            }
+        }
+    }
+
+    /// Wakes the window in so long, unless it wakes before.
+    pub(super) fn wake_in(&mut self, view: View, rest: Duration, now: Instant) {
+        let at = now + rest;
+        if self.alarm.is_none_or(|alarm| alarm > at) {
+            view.waker().wake_after(rest + Duration::from_millis(2));
+            self.alarm = Some(at);
+        }
+    }
+
+    /// Only the last rows are held, each with all it has. What is written in
+    /// another waits on the disk for the next look at it.
+    pub(super) fn keep_rows(&mut self) {
+        let mut rows: Vec<(Connection, String)> = Vec::new();
+        let gone = self.works.extract_if(.., |work| {
+            let known = rows.iter().any(|(connection, row)| *row == work.row && connection.same(&work.connection));
+            if !known && rows.len() < KEPT {
+                rows.push((work.connection.clone(), work.row.clone()));
+                return false;
+            }
+            !known
+        });
+        gone.for_each(|work| work.keep_words());
+        self.several.retain(|several| rows.iter().any(|(connection, row)| several.is(connection, row)));
+    }
+
+    /// Another repository of the row, read before, is the chosen one from
+    /// now on.
+    pub(super) fn turn_to(&mut self, id: &str, now: Instant) {
+        let Some(at) = self.at(id).filter(|at| *at > 0) else { return };
+        self.works[0].clock.leave();
+        let work = self.works.remove(at);
+        self.works.insert(0, work);
+        self.works[0].clock.back(now);
+        if let Some(several) = self.several_mut() {
+            several.turn(id);
+        }
+        (self.hover, self.held) = (None, None);
+    }
+
+    /// A press on a repository's name: it is chosen and opened, or, chosen
+    /// already, folded and opened again.
+    fn press_name(&mut self, view: View, id: &str) {
+        let now = Instant::now();
+        let read = self.work_of(id).is_some_and(|work| work.state.is_some());
+        let Some(several) = self.several_mut() else { return };
+        let Some(at) = several.place(id).filter(|at| several.ones[*at].there()) else { return };
+        if several.chosen == id {
+            let open = several.opened(at);
+            several.ones[at].by_hand = Some(!open);
+            several.next = None;
+            return;
+        }
+        several.ones[at].by_hand = Some(true);
+        if read {
+            return self.turn_to(id, now);
+        }
+        several.next = Some((id.to_owned(), now));
+        view.waker().wake_after(PATIENCE + Duration::from_millis(2));
+    }
+
+    /// A press on something that is of one repository of the row, by its
+    /// place among them. What is done in one chooses it; looking does not.
+    pub(super) fn press_in(&mut self, view: View, at: u8, on: On, rect: Option<Rect>) -> Outcome {
+        let Some(one) = self.several().and_then(|several| several.ones.get(usize::from(at))) else { return Outcome::Stay };
+        let id = one.of.id.clone();
+        match on.action {
+            Action::Choose => self.press_name(view, &id),
+            Action::Settings => return Outcome::Settings,
+            Action::OpenAll => return Outcome::Show { of: id, what: None, name: String::new() },
+            Action::File(row) => return self.open_row(&id, row),
+            Action::Undo => {
+                if let Some(work) = self.work_of_mut(&id) {
+                    work.undo_discard(view);
+                }
+            }
+            action => {
+                self.turn_to(&id, Instant::now());
+                if self.chosen() == Some(&id) {
+                    return self.press_at(view, action, rect);
+                }
+            }
+        }
+        Outcome::Stay
+    }
+
+    /// Those that stood in one row stand each in its own.
+    pub(super) fn show_quiet(&mut self) {
+        if let Some(several) = self.several_mut() {
+            several.quiet = true;
+        }
+    }
+
+    /// Whether the button takes a press: what it names was drawn, and where
+    /// that is another repository than before, a moment ago.
+    pub(super) fn takes_press(&self) -> bool {
+        self.shown_front() && (self.several().is_none() || self.named.borrow().as_ref().and_then(|named| named.since).is_none_or(|since| since.elapsed() >= NAMED))
+    }
+
+    /// Notes the name that is on the button now.
+    pub(super) fn note_name(&self) {
+        let Some(work) = self.work() else { return };
+        let mut named = self.named.borrow_mut();
+        match named.as_mut().filter(|named| named.row == work.row) {
+            Some(named) if named.id == work.id => {}
+            Some(named) => (named.id, named.since) = (work.id.clone(), Some(Instant::now())),
+            None => *named = Some(Named { row: work.row.clone(), id: work.id.clone(), since: None }),
+        }
+    }
+
+    /// The steps for all repositories that have something to them: where
+    /// two or more have files staged, and commits to push.
+    pub fn for_all(&self) -> Vec<All> {
+        let Some(several) = self.several().filter(|several| several.round.is_none() && !several.lost) else { return Vec::new() };
+        let briefs = self.briefs(several);
+        let of = |can: &dyn Fn(&Brief) -> bool| -> (Vec<String>, Vec<String>) {
+            let those = several.ones.iter().zip(&briefs).filter(|(one, brief)| one.there() && brief.as_ref().is_some_and(|brief| brief.paused.is_none() && brief.conflicts == 0 && can(brief)));
+            those.map(|(one, _)| (one.of.id.clone(), visible(&one.of.name))).unzip()
+        };
+        let mut all = Vec::new();
+        let (ids, names) = of(&|brief| brief.staged > 0);
+        if ids.len() > 1 {
+            let staged: usize = several.ones.iter().zip(&briefs).filter(|(one, _)| ids.contains(&one.of.id)).filter_map(|(_, brief)| brief.as_ref()).map(|brief| brief.staged).sum();
+            all.push(All { push: false, ids, says: format!("Commit {} in {}", files_titled(staged), together(&names, "Repositories")) });
+        }
+        let (ids, names) = of(&|brief| brief.ahead > 0 && brief.behind == 0);
+        if ids.len() > 1 {
+            let says = if names.len() > 2 { format!("Push in {}", together(&names, "Repositories")) } else { format!("Push {}", together(&names, "")) };
+            all.push(All { push: true, ids, says });
+        }
+        all
+    }
+
+    /// Begins a step in several repositories. The message in sight goes to
+    /// each that has no words of its own.
+    pub fn begin_all(&mut self, view: View, all: All) {
+        if !self.takes_press() || self.work().is_none_or(|work| work.offline() || work.doing().is_some()) {
+            return;
+        }
+        let form = self.work().and_then(|work| work.form.as_ref()).filter(|form| !form.amend);
+        let message = form.map(|form| form.text.field.value.trim().to_owned()).unwrap_or_default();
+        for id in &all.ids {
+            if let Some(work) = self.work_of_mut(id) {
+                (work.trouble, work.refused, work.notice, work.undo) = (None, None, None, None);
+            }
+        }
+        if let Some(several) = self.several_mut().filter(|several| several.round.is_none()) {
+            several.said = None;
+            several.round = Some(Round { push: all.push, left: all.ids.into(), went: Vec::new(), message, turn: Turn::Begins });
+        }
+        view.request_frame();
+        view.waker().wake();
+    }
+
+    /// The commit of one in a step for several waits for the agent's words:
+    /// its computer and id. The window has it write, and hands them over.
+    pub fn wants_words(&self) -> Option<(Connection, String)> {
+        let several = self.several()?;
+        let round = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?;
+        let work = self.work_of(round.left.front()?).filter(|work| work.commit_written)?;
+        Some((work.connection.clone(), work.id.clone()))
+    }
+
+    /// What follows by itself in a row with several: the next repository of
+    /// a step for all, and after a commit that left nothing to commit the
+    /// next one that has.
+    pub(super) fn go_on(&mut self, view: View, now: Instant) -> bool {
+        let Some(mut round) = self.several_mut().and_then(|several| several.round.take()) else { return self.move_on(now) };
+        let stopped = loop {
+            let Some(id) = round.left.front().cloned() else { break None };
+            let Some(work) = self.work_of_mut(&id) else {
+                // It is made with the next look, as it takes part.
+                if self.several().is_some_and(|several| several.place(&id).is_some()) {
+                    self.put_round(round);
+                    return false;
+                }
+                round.left.pop_front();
+                continue;
+            };
+            if work.offline() {
+                break Some(id);
+            }
+            match round.turn {
+                Turn::Begins => {
+                    if work.doing().is_none() && !work.looking(Look::Here) {
+                        round.turn = Turn::Reads(work.looks);
+                        work.unread = None;
+                        work.read(view, Look::Here, now);
+                    }
+                    self.put_round(round);
+                    return false;
+                }
+                Turn::Reads(looks) => {
+                    if work.looking(Look::Here) || work.looks == looks && work.unread.is_none() {
+                        self.put_round(round);
+                        return false;
+                    }
+                    let Some(state) = work.state.as_ref().filter(|_| work.unread.is_none()) else { break Some(id) };
+                    if state.paused.is_some() || if round.push { state.ahead == 0 } else { state.staged() == 0 } {
+                        (round.turn, _) = (Turn::Begins, round.left.pop_front());
+                        continue;
+                    }
+                    if round.push {
+                        work.plan = None;
+                        work.run(view, Some(Doing::Push), |connection, id| push(connection, id, None));
+                    } else if state.programs.is_some() {
+                        // The banner over its changes says it, with Allow.
+                        break Some(id);
+                    } else {
+                        if let Some(form) = work.form.as_mut().filter(|form| form.words().is_none() && !round.message.is_empty()) {
+                            form.text = Editor::commit(round.message.clone());
+                            form.edited();
+                        }
+                        if work.commit(view, false, false) {
+                            round.turn = Turn::Writes;
+                            self.put_round(round);
+                            return true;
+                        }
+                    }
+                    round.turn = Turn::Runs;
+                    self.put_round(round);
+                    return true;
+                }
+                Turn::Writes if work.doing().is_some() => round.turn = Turn::Runs,
+                Turn::Writes => {
+                    if !work.commit_written && !work.commit_go {
+                        break Some(id);
+                    }
+                    self.put_round(round);
+                    return false;
+                }
+                Turn::Runs => {
+                    if work.doing().is_some() {
+                        self.put_round(round);
+                        return false;
+                    }
+                    if !std::mem::take(&mut work.went) {
+                        break Some(id);
+                    }
+                    work.leaves_none = None;
+                    round.left.pop_front();
+                    round.turn = Turn::Begins;
+                    let name = self.several().map(|several| several.name(&id)).unwrap_or_default();
+                    round.went.push(name);
+                }
+            }
+        };
+        let done = if round.push { "Pushed" } else { "Committed in" };
+        let said = (!round.went.is_empty()).then(|| format!("{done} {}.", together(&round.went, "repositories")));
+        match stopped {
+            // The one that refused is chosen, with what it said and its
+            // message as it was.
+            Some(id) => self.turn_to(&id, now),
+            None => {
+                let next = self.work().filter(|work| !round.push && work.state.as_ref().is_some_and(|state| state.files.is_empty())).and_then(|work| self.several()?.after(&work.id));
+                if let Some(next) = next {
+                    self.show_next(&next, now);
+                }
+            }
+        }
+        if let Some(several) = self.several_mut() {
+            several.said = said;
+        }
+        true
+    }
+
+    fn put_round(&mut self, round: Round) {
+        if let Some(several) = self.several_mut() {
+            several.round = Some(round);
+        }
+    }
+
+    /// After a commit that left nothing to commit, the next repository that
+    /// has something is chosen; nowhere else does the choice move by itself.
+    fn move_on(&mut self, now: Instant) -> bool {
+        let Some(work) = self.work_mut() else { return false };
+        if work.leaves_none.is_none_or(|looks| work.looks <= looks) || work.doing().is_some() {
+            return false;
+        }
+        work.leaves_none = None;
+        let left = work.state.as_ref().is_none_or(|state| !state.files.is_empty() || state.paused.is_some());
+        if left || work.plan.is_some() || work.trouble.is_some() || work.open_after || work.opening {
+            return false;
+        }
+        let id = work.id.clone();
+        let Some((next, name)) = self.several().and_then(|several| Some((several.after(&id)?, several.name(&id)))) else { return false };
+        self.show_next(&next, now);
+        if let Some(several) = self.several_mut() {
+            several.said = Some(format!("Committed in {name}."));
+        }
+        true
+    }
+
+    /// One is chosen by itself: its name comes in sight.
+    fn show_next(&mut self, id: &str, now: Instant) {
+        if self.at(id).is_some() {
+            self.turn_to(id, now);
+        } else if let Some(several) = self.several_mut() {
+            // Not read whole yet: it is, as the chosen one.
+            several.turn(id);
+        }
+        if let Some(several) = self.several_mut() {
+            several.stand = Stand::Shows(id.to_owned());
+        }
+    }
+
+    /// What the closed panel's button says of a row with several: the same
+    /// as their headings together.
+    pub(super) fn pill_of_all(&self, several: &Several) -> Option<Pill> {
+        let briefs: Vec<Brief> = self.briefs(several).into_iter().flatten().collect();
+        let conflicts: usize = briefs.iter().map(|brief| brief.conflicts).sum();
+        if let Some(paused) = briefs.iter().find_map(|brief| brief.paused) {
+            return Some(Pill::Held(conflicts, paused.doing()));
+        }
+        let files: usize = briefs.iter().map(|brief| brief.files).sum();
+        let lines = briefs.iter().fold((0, 0), |sum, brief| (sum.0 + brief.lines.0, sum.1 + brief.lines.1));
+        let told = lines != (0, 0) && briefs.iter().all(|brief| brief.complete || brief.files == 0);
+        (files > 0).then_some(if told { Pill::Lines(lines.0, lines.1) } else { Pill::Files(files) })
+    }
+
+    /// The word of a row with several where Git waits in one of them.
+    pub(super) fn held_of_all(&self, several: &Several) -> Option<(String, String)> {
+        let briefs: Vec<Brief> = self.briefs(several).into_iter().flatten().filter(|brief| brief.paused.is_some()).collect();
+        let word = match briefs.iter().map(|brief| brief.conflicts).sum::<usize>() {
+            0 => briefs.first()?.paused?.doing().to_owned(),
+            1 => "1 conflict".to_owned(),
+            count => format!("{count} conflicts"),
+        };
+        Some((several.row.clone(), word))
+    }
+
+    /// Something happened in the row in front that no pulse tells.
+    pub(super) fn look_at_all(&mut self) {
+        if let Some(several) = self.several_mut() {
+            several.clock.again(Look::Here);
+        }
+    }
+
+    /// What was said of the last step is over with the next.
+    pub(super) fn forget_said(&mut self) {
+        if let Some(several) = self.several_mut() {
+            several.said = None;
+        }
+    }
+
+    /// Whether anything turns beside the chosen one.
+    pub(super) fn at_work(&self, several: &Several) -> bool {
+        several.round.is_some() || several.ones.iter().filter_map(|one| self.work_of(&one.of.id)).any(|work| work.doing().is_some())
+    }
+
+    /// Words for an agent about the repository with this id: it may have
+    /// started in another of the same workspace.
+    pub(super) fn about(&self, id: &str, words: String) -> String {
+        let one = self.several().and_then(|several| several.ones.get(several.place(id)?));
+        match one {
+            Some(one) => one.of.about(&words),
+            None => words,
+        }
+    }
+
+    /// A question of the panel with the name of the repository it is about,
+    /// where it does not say that itself.
+    pub fn asks(&self, mut asking: Asking) -> Asking {
+        let named = matches!(asking.what, Asked::Allow { .. } | Asked::Publish { .. });
+        if let Some(name) = self.name_of(&asking.id).filter(|_| !named) {
+            asking.title = scene::in_name(&asking.title, &name);
+        }
+        asking
+    }
+
+    /// A step of the menu that was opened for the repository with this id:
+    /// that was named there, whichever is on the button by now.
+    pub fn take_of(&mut self, view: View, of: &str, step: Step) -> Outcome {
+        if self.several().is_some() {
+            self.turn_to(of, Instant::now());
+            let Some(work) = self.work().filter(|work| work.id == of) else { return Outcome::Stay };
+            self.drawn.replace(Some((work.connection.clone(), work.id.clone())));
+            self.named.replace(Some(Named { row: work.row.clone(), id: work.id.clone(), since: None }));
+        }
+        self.take(view, step)
+    }
+
+    /// What the pointer rests on says in full.
+    pub(super) fn tip(&self, on: On) -> Option<String> {
+        let Some(at) = on.of else { return scene::tip(self.work()?, on.action) };
+        let several = self.several()?;
+        let one = several.ones.get(usize::from(at))?;
+        let name = visible(&one.of.name);
+        match on.action {
+            // What its heading leaves out, and what stands under the pointer
+            // no more.
+            Action::Choose => {
+                let brief = self.briefs(several).swap_remove(usize::from(at)).unwrap_or_default();
+                let pull = brief.pull.map(|pull| format!("#{} {}", pull.number, pull.words()));
+                let why = Some(brief.problem).filter(|why| !why.is_empty());
+                let lines = [Some(visible(&one.of.folder)), pull, why];
+                Some(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"))
+            }
+            Action::OpenAll => Some(format!("Show every change in {name}")),
+            Action::StageAll => Some(format!("Stage every changed file in {name}")),
+            Action::UnstageAll => Some(format!("Take every file of {name} out of the commit")),
+            action => scene::tip(self.work_of(&one.of.id)?, action),
+        }
+    }
+
+    /// What is at this height of the panel keeps its place there from now
+    /// on, whatever comes or goes round it. Something `pressed` does also
+    /// where the list has too little over it or under it, until the pointer
+    /// leaves the list.
+    pub(super) fn keep_place(&mut self, scene: &Scene, area: Rect, y: f64, pressed: bool) {
+        let Some(rows) = &scene.rows else { return };
+        let from = f64::from(scene.list.y);
+        self.stand_at(rows, scene.scroll, from - f64::from(area.y), y - from, pressed);
+    }
+
+    fn stand_at(&mut self, rows: &Rows, scroll: f64, list: f64, y: f64, pressed: bool) {
+        let Some((what, nth, top)) = rows.at(y + scroll) else { return };
+        let Some(key) = self.several().and_then(|several| self.key_of(several, (what, nth))) else { return };
+        let Some(several) = self.several_mut() else { return };
+        let pressed = pressed || several.pointed && matches!(several.stand, Stand::Keeps { pressed: true, .. });
+        several.pointed = true;
+        several.stand = Stand::Keeps { key, at: f64::from(top) - scroll + list, scroll, pressed };
+    }
+
+    /// The pointer left the list: it lies in its place again, with what was
+    /// first in sight there. Whether that moved it.
+    pub(super) fn let_place_go(&mut self, scene: &Scene, area: Rect) -> bool {
+        let Some(rows) = scene.rows.as_ref().filter(|_| self.several_mut().is_some_and(|several| std::mem::take(&mut several.pointed))) else { return false };
+        let scroll = scene.scroll.clamp(0., scene.most);
+        if scroll > 0. {
+            self.stand_at(rows, scroll, f64::from(scene.list.y - area.y), 0., false);
+        }
+        if let Some(several) = self.several_mut() {
+            several.pointed = false;
+            if scroll <= 0. {
+                several.stand = Stand::Top;
+            }
+        }
+        scroll != scene.scroll
+    }
+
+    /// The list is scrolled by so much under the pointer, never further out
+    /// of its place than it was.
+    pub(super) fn scroll_all(&mut self, scene: &Scene, area: Rect, y: f64, by: f64) {
+        let Some(rows) = &scene.rows else { return };
+        let scroll = (scene.scroll - by).clamp(scene.scroll.min(0.), scene.scroll.max(scene.most));
+        let from = f64::from(scene.list.y);
+        self.stand_at(rows, scroll, from - f64::from(area.y), y - from, !(0. ..=scene.most).contains(&scroll));
+        if let Some(several) = self.several_mut()
+            && let Stand::Keeps { pressed, .. } = &mut several.stand
+        {
+            *pressed = !(0. ..=scene.most).contains(&scroll);
+        }
+    }
+}
+
+impl Work {
+    /// What stands in red for it, and whether a hook said it.
+    pub(super) fn fault(&self) -> Option<(&str, bool)> {
+        if let Some((reason, _)) = &self.trouble {
+            return Some((reason, self.refused.is_some()));
+        }
+        let form = self.form.as_ref()?;
+        Some((form.problem.as_deref()?, form.refused.is_some()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

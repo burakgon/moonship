@@ -2655,6 +2655,7 @@ mod tests {
                 keep_in: None,
                 checkout: None,
                 named: false,
+                repositories: vec![],
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }
@@ -3268,6 +3269,7 @@ mod tests {
                         keep_in: None,
                         checkout: None,
                         named: false,
+                        repositories: vec![],
                     });
                 }
                 ("terminal", &[_, program, app, status, message, title, name]) => {

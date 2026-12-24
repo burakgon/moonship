@@ -1,8 +1,8 @@
-//! What the page can be of, under the chip that names it: what is not
-//! committed, the branch, its last commits, each turn of the chat, and
-//! "Compare with…", which finds any branch, remote branch or commit. A
-//! field on top narrows the rows.
-use super::{Changes, Connection, Outcome, Shown, scene::Geometry};
+//! What the page can be of, under the chip that names it: which of several
+//! repositories, what is not committed, the branch, its last commits, each
+//! turn of the chat, and "Compare with…", which finds any branch, remote
+//! branch or commit. A field on top narrows the rows.
+use super::{Beside, Changes, Connection, Outcome, Shown, scene::Geometry};
 use crate::app::{
     icons::Icon,
     picker::{Face, Item, Pick, Picker},
@@ -28,10 +28,14 @@ pub struct SourceItem {
     pub group: Group,
     /// It is what the page shows now.
     pub held: bool,
+    /// It is of another repository of the workspace: which one, among those
+    /// that have the same to show.
+    pub beside: Option<(Beside, Vec<Beside>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
+    Repositories,
     Top,
     Commits,
     Turns,
@@ -43,6 +47,7 @@ pub enum Group {
 impl Group {
     fn heading(self) -> Option<&'static str> {
         match self {
+            Group::Repositories => Some("Repositories"),
             Group::Commits => Some("Commits"),
             Group::Turns => Some("Turns of this chat"),
             _ => None,
@@ -122,7 +127,7 @@ impl Open {
 impl Changes {
     /// Opens the source menu under the chip, with the window's rows.
     pub fn open_sources(&mut self, items: Vec<SourceItem>, under: Rect) {
-        let held = items.iter().position(|item| item.held).unwrap_or(0);
+        let held = items.iter().position(|item| item.held && item.group != Group::Repositories).unwrap_or(0);
         let mut open = Open { picker: Picker::default(), items, bases: None, reading: None, all: false };
         open.picker.under = Some(under);
         let lines = open.lines();
@@ -151,6 +156,7 @@ impl Changes {
             Some(Line::Item(i)) => {
                 let item = open.item(*i);
                 let icon = match item.map(|item| &item.shown) {
+                    _ if item.is_some_and(|item| item.group == Group::Repositories) => Icon::Folder,
                     Some(None) => Icon::Pencil,
                     Some(Some(Shown::Branch(_))) => Icon::Branch,
                     Some(Some(Shown::Commit(_))) => Icon::Commit,
@@ -235,7 +241,10 @@ impl Changes {
                     }
                     _ => {
                         self.picker = None;
-                        Outcome::Show(item.shown, item.name)
+                        match item.beside {
+                            Some((one, all)) => Outcome::Beside(one, all),
+                            None => Outcome::Show(item.shown, item.name),
+                        }
                     }
                 }
             }
@@ -292,6 +301,7 @@ fn bases(view: View, connection: Connection, call: Call) -> Option<mpsc::Receive
                             name: branch.name,
                             group: Group::Compare,
                             held: false,
+                            beside: None,
                         })
                         .collect();
                     items.extend(catalog.commits.into_iter().map(|commit| SourceItem {
@@ -301,6 +311,7 @@ fn bases(view: View, connection: Connection, call: Call) -> Option<mpsc::Receive
                         name: commit.short.get(..7).unwrap_or(&commit.short).to_owned(),
                         group: Group::Compare,
                         held: false,
+                        beside: None,
                     }));
                     Ok(items)
                 }

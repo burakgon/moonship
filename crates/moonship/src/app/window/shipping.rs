@@ -1,13 +1,30 @@
 //! The panel's Changes in the window: which workspace it is about, who gets
 //! a press on it, and what that opens.
 use super::*;
-use crate::app::changes::{Shown, SourceGroup, SourceItem, Staging};
+use crate::app::changes::{Beside, Shown, SourceGroup, SourceItem, Staging};
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
+use crate::app::talk::several::Part as Turn;
 use crate::app::files::conflicts::FIRST;
 use crate::app::question::{Question, Tone, Words as Asked};
+use crate::app::projects::Projects;
 use crate::app::sidebar::Goes;
-use crate::app::shipping::{Asked as ShipAsked, Asking, Front, Opens, Outcome as Pressed, Pick, Seeing, Step};
+use crate::app::shipping::{All, Asked as ShipAsked, Asking, Front, Opens, Outcome as Pressed, Pick, Seeing, Step};
+use std::path::Component;
+
+/// A path without the ".." in it: an agent names a file of another
+/// repository from its own folder.
+fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => _ = plain.pop(),
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    plain
+}
 
 /// What goes to another window of a workspace's work with Git: the panel's,
 /// the form of a pull request that is open and those on their way, and the
@@ -64,7 +81,11 @@ impl Viewer {
         let (terminal, ws) = (bar.terminal_in_front(), bar.workspace_in_front()?);
         Some(Front {
             connection: self.connection.clone(),
+            row: ws.id.clone(),
             id: ws.id.clone(),
+            repositories: ws.repositories.clone(),
+            bare: bar.projects.several && !ws.has_git() && !ws.temp && !Projects::stands_in(&ws.id),
+            shown: self.changes.as_ref().filter(|changes| self.review_in_front(changes, Some(&ws.id))).map(|changes| changes.home.of.clone()),
             terminal,
             folder: terminal.and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned(),
             // A temp project leaves by itself, with its last tab.
@@ -104,7 +125,7 @@ impl Viewer {
 
     pub(super) fn tend_shipping(&mut self, view: View) {
         let front = self.shipped(view);
-        let workspace = front.as_ref().map(|front| front.id.clone());
+        let row = front.as_ref().map(|front| front.row.clone());
         // Nothing is fetched under a question of the panel.
         let asking = self.confirmation.as_ref().is_some_and(|asked| matches!(asked.matter, confirm::Matter::Ship(_)));
         self.shipping.asking(asking);
@@ -121,15 +142,16 @@ impl Viewer {
         }
         // The diff goes along with what the panel reads, and so do the
         // letters in the tree.
-        let told = self.shipping.told();
-        let staging = self.shipping.staging();
-        if let Some(changes) = self.changes.as_mut().filter(|changes| Some(&changes.home.workspace) == workspace.as_ref()) {
-            changes.follow(view, &told);
-            changes.set_staging(view, staging);
+        if let Some(changes) = self.changes.as_mut().filter(|changes| Some(&changes.home.workspace) == row.as_ref()) {
+            changes.follow(view, &self.shipping.told(&changes.home.of));
+            changes.set_staging(view, self.shipping.staging(&changes.home.of));
+            if changes.uncommitted() {
+                changes.set_beside(self.shipping.beside());
+            }
         }
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some()) {
             let folder = bar.files_in_front().map(|at| at.folder).unwrap_or_default();
-            self.explorer.follow(view, &self.connection, &folder, told.looks);
+            self.explorer.follow(view, &self.connection, &folder, self.shipping.looks());
         }
         let pill = self.shipping.pill();
         if let Some(bar) = &mut self.bar
@@ -147,31 +169,51 @@ impl Viewer {
         }
     }
 
-    /// What of the changes the card shows.
-    fn shown_change(&self) -> Option<Shown> {
-        match self.behind() {
+    /// What of the changes the card shows, and of which repository, by its
+    /// id.
+    fn shown_change(&self) -> Option<(String, Shown)> {
+        let changes = match self.behind() {
             Some(key) => self.editors.review(key),
             None => self.changes.as_ref(),
-        }?
-        .shown()
+        }?;
+        Some((changes.home.of.clone(), changes.shown()?))
     }
 
-    /// The file the editor in front shows, by its name in the repository of
-    /// the workspace in front.
-    fn file_in_front(&self) -> Option<String> {
+    /// The file the editor in front shows, by its name in its repository of
+    /// the workspace in front, after the id of that.
+    fn file_in_front(&self) -> Option<(String, String)> {
         let ws = self.bar.as_ref()?.workspace_in_front()?;
-        let here = |file: &&crate::app::files::Files| file.connection.same(&self.connection) && file.is_within(Some(&crate::app::files::Within(ws.folder.clone())));
-        self.files.as_deref().filter(here)?.path().map(str::to_owned)
+        let file = self.files.as_deref().filter(|file| file.connection.same(&self.connection))?;
+        let of = ws.repositories.iter().map(|one| (&one.id, &one.folder)).chain([(&ws.id, &ws.folder)]).find(|(_, folder)| file.is_within(Some(&crate::app::files::Within((*folder).clone()))))?.0;
+        Some((of.clone(), file.path()?.to_owned()))
+    }
+
+    /// The folder that the changed files of a repository of the workspace in
+    /// front are named from, by its id: with one repository the workspace's.
+    pub(super) fn folder_of(&self, of: &str) -> Option<String> {
+        let ws = self.bar.as_ref()?.workspace_in_front()?;
+        Some(ws.repository(of).map_or(ws.changes_from(), |one| &one.folder).to_owned())
+    }
+
+    /// The repository of the workspace in front that has a folder in it, by
+    /// its id, the innermost where one is in another; with one repository
+    /// the workspace's.
+    pub(super) fn repository_at(&self, folder: &str) -> String {
+        let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front) else { return String::new() };
+        let within = |one: &&crate::app::projects::Repository| Path::new(folder).starts_with(&one.folder);
+        ws.repositories.iter().filter(within).max_by_key(|one| one.folder.len()).map_or(&ws.id, |one| &one.id).clone()
     }
 
     pub(super) fn seeing(&self, area: Rect) -> Seeing {
+        let (front, file) = (self.shown_change(), self.file_in_front());
         Seeing {
             area,
+            of: front.as_ref().map(|(of, _)| of).or(file.as_ref().map(|(of, _)| of)).cloned().unwrap_or_default(),
             scale: self.glyphs.scale,
             step: self.bar.as_ref().map_or(0, Bar::step),
             now: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs()),
-            front: self.shown_change(),
-            file: self.file_in_front(),
+            front: front.map(|(_, shown)| shown),
+            file: file.map(|(_, path)| path),
             older: self.fleet.older(self.connection.name()).map(|version| (self.connection.name().to_owned(), version)),
             writer: self.commit_writer(),
             agent: self.agent_here(),
@@ -253,19 +295,24 @@ impl Viewer {
     fn shipped_press(&mut self, view: View, pressed: Pressed) {
         match pressed {
             Pressed::Stay => {}
-            Pressed::Show(what, name) => self.open_change(view, what, &name),
-            Pressed::File(path) => self.open_changed_file(view, path),
+            Pressed::Show { of, what, name } => self.open_change(view, &of, what, &name),
+            Pressed::File(of, path) => self.open_changed_file(view, &of, path),
             Pressed::Page(number, url) => self.open_pull_page(view, number, url),
             Pressed::Write => self.write_commit(view),
-            Pressed::Open => self.open_pull_request(view),
+            Pressed::Open => {
+                if let Some(of) = self.shipping.chosen().map(str::to_owned) {
+                    self.open_pull_request(view, &of);
+                }
+            }
+            Pressed::Settings => self.open_repositories(view),
             Pressed::Delete => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {
                     self.delete_workspace(view, &id);
                 }
             }
             Pressed::Menu(steps, rect) => self.steps_menu(view, steps, rect),
-            Pressed::About(path, gone) => self.change_menu(view, path, gone),
-            Pressed::Resolve(path, under) => self.resolve_menu(view, path, under),
+            Pressed::About(of, path, gone) => self.change_menu(view, of, path, gone),
+            Pressed::Resolve(of, path, under) => self.resolve_menu(view, of, path, under),
             Pressed::Update => self.update_computer(view),
             Pressed::Ask(mut asking) => {
                 // Asking the agent says which agent.
@@ -289,6 +336,7 @@ impl Viewer {
     /// Asks before a step that throws away or rewrites, in a sentence that
     /// says what happens.
     fn ask_step(&mut self, view: View, asking: Asking) {
+        let asking = self.shipping.asks(asking);
         let lines = asking.lines.iter().map(|(lost, line)| (if *lost { Tone::Lost } else { Tone::Plain }, line.clone())).collect();
         let words = Asked { card: "ship question", cancel: "cancel", accept: "confirm" };
         let mut question = Question::new(words, asking.title.clone(), lines, &asking.accept);
@@ -302,7 +350,7 @@ impl Viewer {
     pub(super) fn step_answered(&mut self, view: View, asking: Asking, checked: bool) {
         // The yes to what a hook printed is the agent asked to fix it.
         if asking.what == ShipAsked::Output {
-            if let Some(words) = self.shipping.output_words() {
+            if let Some(words) = self.shipping.output_words(&asking.id) {
                 self.shipped_press(view, Pressed::Hand(words));
             }
             return;
@@ -317,11 +365,13 @@ impl Viewer {
     /// its message.
     fn shipping_came(&mut self, view: View) {
         self.shipping.go_on_writing(view);
+        self.write_for_all(view);
+        let of = self.shipping.chosen().unwrap_or_default().to_owned();
         let under = self.changes_area().and_then(|area| self.shipping.under_button(&self.seeing(area), &self.theme));
         if let Some(list) = self.shipping.take_stashes()
             && let Some(under) = under
         {
-            self.stash_menu(view, list, under);
+            self.stash_menu(view, &of, list, under);
         }
         // The branches of a commit's Cherry-Pick onto… are read first: their
         // menu follows at the commit.
@@ -334,13 +384,13 @@ impl Viewer {
                 menu.heading("No other branch here");
             }
             for branch in branches {
-                menu.add(crate::app::text_field::visible(&branch), menu::Offer::Ship(Pick::Onto { hash: hash.clone(), subject: subject.clone(), branch }));
+                menu.add(crate::app::text_field::visible(&branch), menu::Offer::Ship(of.clone(), Pick::Onto { hash: hash.clone(), subject: subject.clone(), branch }));
             }
             menu.end();
             self.offer_at(view, menu, Some(under));
         }
-        if self.shipping.take_opening() {
-            self.open_pull_request(view);
+        if let Some(of) = self.shipping.take_opening() {
+            self.open_pull_request(view, &of);
         }
     }
 
@@ -349,19 +399,21 @@ impl Viewer {
     /// another branch or checked out; and its page on GitHub.
     fn commit_menu(&mut self, view: View, commit: crate::app::shipping::Commit, web: Option<String>, under: Option<Rect>) {
         let mut menu = menu::Menu::new();
+        let of = self.shipping.chosen().unwrap_or_default().to_owned();
+        let ship = |pick: Pick| menu::Offer::Ship(of.clone(), pick);
         let short: String = commit.hash.chars().take(7).collect();
-        menu.add("Show Changes", menu::Offer::Ship(Pick::Show { key: commit.key, subject: commit.subject.clone() }));
+        menu.add("Show Changes", ship(Pick::Show { key: commit.key, subject: commit.subject.clone() }));
         if let Some(writer) = self.commit_writer() {
-            menu.add(format!("Ask {} to Explain It", writer.by), menu::Offer::Ship(Pick::Explain { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+            menu.add(format!("Ask {} to Explain It", writer.by), ship(Pick::Explain { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         }
         menu.rule();
         menu.add("Copy Hash", menu::Offer::Copy(commit.hash.clone()));
         menu.key(&short);
         menu.add("Copy Message", menu::Offer::Copy(commit.subject.clone()));
         menu.rule();
-        menu.add("Revert…", menu::Offer::Ship(Pick::Revert { hash: commit.hash.clone(), subject: commit.subject.clone() }));
-        menu.add("Cherry-Pick onto…", menu::Offer::Ship(Pick::ChooseOnto { hash: commit.hash.clone(), subject: commit.subject.clone() }));
-        menu.add("Check Out This Commit…", menu::Offer::Ship(Pick::CheckOut { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+        menu.add("Revert…", ship(Pick::Revert { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+        menu.add("Cherry-Pick onto…", ship(Pick::ChooseOnto { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+        menu.add("Check Out This Commit…", ship(Pick::CheckOut { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         if let Some(web) = web {
             menu.rule();
             menu.add("Open on GitHub", menu::Offer::Web(format!("{web}/commit/{}", commit.hash)));
@@ -371,19 +423,21 @@ impl Viewer {
         self.offer_at(view, menu, under);
     }
 
-    /// Git's stash: each entry with Apply, and Drop….
-    fn stash_menu(&mut self, view: View, list: Vec<crate::app::shipping::Stash>, under: Rect) {
+    /// Git's stash of the repository with this id: each entry with Apply,
+    /// and Drop….
+    fn stash_menu(&mut self, view: View, of: &str, list: Vec<crate::app::shipping::Stash>, under: Rect) {
         let mut menu = menu::Menu::new();
-        menu.caption("Stashes");
+        let title = self.shipping.name_of(of).map_or_else(|| "Stashes".to_owned(), |name| format!("Stashes in {name}"));
+        menu.caption(&title);
         if list.is_empty() {
             menu.heading("The stash is empty");
         }
         for stash in list {
             let name = crate::app::text_field::visible(stash.message.trim_start_matches("On ").split_once(": ").map_or(stash.message.as_str(), |(_, rest)| rest));
             let mut sub = menu::Menu::new();
-            sub.add("Apply", menu::Offer::Ship(Pick::Apply { hash: stash.hash.clone(), message: stash.message.clone() }));
+            sub.add("Apply", menu::Offer::Ship(of.to_owned(), Pick::Apply { hash: stash.hash.clone(), message: stash.message.clone() }));
             sub.rule();
-            sub.add("Drop…", menu::Offer::Ship(Pick::Drop { hash: stash.hash.clone(), message: name.clone() }));
+            sub.add("Drop…", menu::Offer::Ship(of.to_owned(), Pick::Drop { hash: stash.hash.clone(), message: name.clone() }));
             sub.danger();
             menu.sub(name, sub);
         }
@@ -392,38 +446,36 @@ impl Viewer {
     }
 
     /// Stage, or Unstage, of a changed file's right-click menu.
-    pub(super) fn staging_items(&self, menu: &mut menu::Menu, path: &str) {
-        if let Some((paths, staged)) = self.shipping.staging_of(path) {
-            if staged {
-                menu.add("Unstage", menu::Offer::Ship(Pick::Unstage(paths)));
-            } else {
-                menu.add("Stage", menu::Offer::Ship(Pick::Stage(paths)));
-            }
+    pub(super) fn staging_items(&self, menu: &mut menu::Menu, of: &str, path: &str) {
+        if let Some((paths, staged)) = self.shipping.staging_of(of, path) {
+            let (title, pick) = if staged { ("Unstage", Pick::Unstage(paths)) } else { ("Stage", Pick::Stage(paths)) };
+            menu.add(title, menu::Offer::Ship(of.to_owned(), pick));
         }
     }
 
-    /// A choice of one of the panel's menus.
-    pub(super) fn ship_pick(&mut self, view: View, pick: Pick) {
-        let pressed = self.shipping.pick(view, pick);
+    /// A choice of one of the panel's menus, for the repository of this id.
+    pub(super) fn ship_pick(&mut self, view: View, of: &str, pick: Pick) {
+        let pressed = self.shipping.pick(view, of, pick);
         self.shipped_press(view, pressed);
     }
 
-    /// Asks before the changes of these files are discarded.
-    pub(super) fn discard_changes(&mut self, view: View, files: Vec<String>) {
-        let pressed = self.shipping.discard(view, files);
+    /// Asks before the changes of these files of a repository are discarded.
+    pub(super) fn discard_changes(&mut self, view: View, of: &str, files: Vec<String>) {
+        let pressed = self.shipping.discard(view, of, files);
         self.shipped_press(view, pressed);
     }
 
-    pub(super) fn settle_conflict(&mut self, view: View, path: String, how: &'static str) {
-        let pressed = self.shipping.settle(view, path, how);
+    pub(super) fn settle_conflict(&mut self, view: View, of: &str, path: String, how: &'static str) {
+        let pressed = self.shipping.settle(view, of, path, how);
         self.shipped_press(view, pressed);
     }
 
     /// The list of what a diff can be of, under the chip that names it: in
     /// groups, with a field on top that finds a commit, a turn or a branch.
     pub(super) fn sources_menu(&mut self, view: View, under: Rect) {
-        let shown = self.shown_change();
-        let mut items = self.diff_sources(&shown);
+        let of = self.changes.as_ref().map(|changes| changes.home.of.clone()).unwrap_or_default();
+        let shown = self.shown_change().map(|(_, shown)| shown);
+        let mut items = self.diff_sources(&of, &shown);
         // A turn of a chat (takeback's), where that is what is shown and
         // the chat in front did not list it.
         let turn = self.changes.as_ref().and_then(|changes| changes.turn());
@@ -431,7 +483,7 @@ impl Viewer {
             && !items.iter().any(|item| item.shown.as_ref() == Some(&shown))
         {
             let at = items.iter().position(|item| item.group > SourceGroup::Turns).unwrap_or(items.len());
-            items.insert(at, SourceItem { title: name.clone(), end: String::new(), shown: Some(shown), name, group: SourceGroup::Turns, held: true });
+            items.insert(at, SourceItem { title: name.clone(), end: String::new(), shown: Some(shown), name, group: SourceGroup::Turns, held: true, beside: None });
         }
         if let Some(changes) = &mut self.changes {
             changes.open_sources(items, under);
@@ -439,11 +491,44 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The rows of the source menu: Uncommitted, This Branch, the commits,
-    /// the turns of the chat in front, and Compare with….
-    fn diff_sources(&self, shown: &Option<Shown>) -> Vec<SourceItem> {
-        let mut items = Vec::new();
-        let sources = self.shipping.sources();
+    /// The repositories of the workspace in front, for the source menu: each
+    /// with how many files changed there, in what the page shows, or else
+    /// among what is not committed. Nothing where there is one alone.
+    fn diff_repositories(&self, of: &str) -> Vec<SourceItem> {
+        let shown = self.changes.as_ref().map(|changes| changes.beside()).unwrap_or_default();
+        let all = if shown.len() > 1 { shown.to_vec() } else { self.shipping.beside() };
+        let end = |files: usize| match files {
+            0 => "No changes".to_owned(),
+            1 => "1 file".to_owned(),
+            files => format!("{files} files"),
+        };
+        let row = |one: &Beside| SourceItem {
+            title: one.name.clone(),
+            end: one.files.map(end).unwrap_or_default(),
+            shown: one.shown.clone(),
+            name: one.called.clone(),
+            group: SourceGroup::Repositories,
+            held: one.of == of,
+            beside: Some((one.clone(), all.clone())),
+        };
+        all.iter().map(row).collect()
+    }
+
+    /// The same as the diff page shows, in another repository of the
+    /// workspace.
+    pub(super) fn open_in_another(&mut self, view: View, one: &Beside, all: Vec<Beside>) {
+        self.open_change(view, &one.of, one.shown.clone(), &one.called);
+        if let Some(changes) = self.changes.as_mut().filter(|changes| changes.home.of == one.of) {
+            changes.set_beside(all);
+        }
+    }
+
+    /// The rows of the source menu for the repository of this id: which one
+    /// of several, Uncommitted, This Branch, the commits, the turns of the
+    /// chat in front, and Compare with….
+    fn diff_sources(&self, of: &str, shown: &Option<Shown>) -> Vec<SourceItem> {
+        let mut items = self.diff_repositories(of);
+        let sources = self.shipping.sources(of);
         let commits = sources.iter().filter(|source| matches!(source.shown, Some(Shown::Commit(_)))).count();
         for source in sources {
             let held = match (shown, &source.shown) {
@@ -457,31 +542,50 @@ impl Viewer {
                 None => (source.title.clone(), String::new()),
             };
             let group = if source.heading.is_some() { SourceGroup::Commits } else { SourceGroup::Top };
-            items.push(SourceItem { title, end, shown: source.shown, name: source.name, group, held });
+            items.push(SourceItem { title, end, shown: source.shown, name: source.name, group, held, beside: None });
         }
         if commits > 5 {
             let at = items.iter().rposition(|item| item.group == SourceGroup::Commits).map_or(items.len(), |at| at + 1);
-            items.insert(at, SourceItem { title: format!("Show All {commits} Commits ›"), end: String::new(), shown: None, name: String::new(), group: SourceGroup::More, held: false });
+            items.insert(at, SourceItem { title: format!("Show All {commits} Commits ›"), end: String::new(), shown: None, name: String::new(), group: SourceGroup::More, held: false, beside: None });
         }
-        for (shown_turn, name, files) in self.chat_turns() {
-            let held = shown.as_ref() == Some(&shown_turn);
-            items.push(SourceItem { title: name.clone(), end: files, shown: Some(shown_turn), name, group: SourceGroup::Turns, held });
+        for (name, files, all) in self.chat_turns() {
+            let held = shown.is_some() && all.iter().any(|one| one.shown == *shown);
+            // At the first repository it changed.
+            let Some(one) = all.first().cloned() else { continue };
+            items.push(SourceItem { title: name.clone(), end: files, shown: one.shown.clone(), name, group: SourceGroup::Turns, held, beside: Some((one, all)) });
         }
         let compared = matches!(shown, Some(Shown::Compare(_)));
-        items.push(SourceItem { title: "Compare with…".into(), end: "branch or commit".into(), shown: None, name: String::new(), group: SourceGroup::Compare, held: compared });
+        items.push(SourceItem { title: "Compare with…".into(), end: "branch or commit".into(), shown: None, name: String::new(), group: SourceGroup::Compare, held: compared, beside: None });
         items
     }
 
-    /// The turns of the chat in front that a diff can be of: each with what
-    /// it is called and how many files it changed.
-    fn chat_turns(&self) -> Vec<(Shown, String, String)> {
+    /// What a turn of the chat of `terminal` changed in each repository of
+    /// the workspace in front, as the diff page has it, which calls it
+    /// `name`. A turn that names none is of the one its chat is in.
+    pub(super) fn turn_in(&self, terminal: u32, parts: &[Turn], name: &str) -> Vec<Beside> {
+        let Some(bar) = &self.bar else { return Vec::new() };
+        let Some(ws) = bar.workspace_in_front() else { return Vec::new() };
+        let one = |part: &Turn| {
+            let (from, to) = part.trees.as_ref()?;
+            let shown = Some(Shown::Turn(crate::review::Trees::of(from, to)?));
+            let of = match (part.id.as_str(), part.folder.as_str()) {
+                ("", "") => self.repository_at(bar.works_in(terminal).unwrap_or(&ws.folder)),
+                (id, folder) => ws.repositories.iter().find(|one| one.id == id || one.folder == folder)?.id.clone(),
+            };
+            Some(Beside { name: ws.name_of(&of).unwrap_or_default().to_owned(), of, files: part.files.map(|files| files as usize), shown, called: name.to_owned() })
+        };
+        parts.iter().filter_map(one).collect()
+    }
+
+    /// The turns of the chat in front that a diff can be of: what each is
+    /// called, how many files it changed, and in which repositories.
+    fn chat_turns(&self) -> Vec<(String, String, Vec<Beside>)> {
         // Behind the page new work is written on there is none in front.
         let Some(id) = self.bar.as_ref().and_then(Bar::focus).filter(|_| !self.starting.writing()) else { return Vec::new() };
         self.talks
             .turns_of(&self.connection, id)
             .into_iter()
-            .filter_map(|(n, words, files, from, to)| {
-                let trees = crate::review::Trees::of(&from, &to)?;
+            .map(|(n, words, files, parts)| {
                 let name = if words.is_empty() { format!("Turn {n}") } else { format!("Turn {n} · {words}") };
                 let files = match files {
                     Some(0) => "none".to_owned(),
@@ -489,7 +593,8 @@ impl Viewer {
                     Some(files) => format!("{files} files"),
                     None => String::new(),
                 };
-                Some((Shown::Turn(trees), name, files))
+                let all = self.turn_in(id, &parts, &name);
+                (name, files, all)
             })
             .collect()
     }
@@ -542,11 +647,12 @@ impl Viewer {
         self.shipping.describe_switcher(self.size, self.glyphs.scale)
     }
 
-    /// A step chosen from the menu under the button.
-    pub(super) fn take_step(&mut self, view: View, step: Option<Step>) {
+    /// A step chosen from the menu under the button, for the repository of
+    /// this id.
+    pub(super) fn take_step(&mut self, view: View, of: &str, step: Option<Step>) {
         match step {
             Some(step) => {
-                let pressed = self.shipping.take(view, step);
+                let pressed = self.shipping.take_of(view, of, step);
                 self.shipped_press(view, pressed);
             }
             None => {
@@ -556,6 +662,19 @@ impl Viewer {
         }
     }
 
+    /// Which repositories the project in front has, in Settings.
+    fn open_repositories(&mut self, view: View) {
+        if let Some(id) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {
+            self.open_project_of(view, &id);
+        }
+    }
+
+    /// A step for several repositories, one after the other.
+    pub(super) fn take_step_for_all(&mut self, view: View, all: All) {
+        self.shipping.begin_all(view, all);
+        self.tend_shipping(view);
+    }
+
     /// Where the panel lay over the card, the card is in sight again.
     pub(super) fn unveil(&mut self) {
         if self.bar.as_mut().is_some_and(|bar| bar.peek_panel(false)) {
@@ -563,19 +682,21 @@ impl Viewer {
         }
     }
 
-    pub(super) fn open_change(&mut self, view: View, what: Shown, name: &str) {
+    /// The diff of a repository of the workspace in front, by its id, at
+    /// what was pressed; none is all that is not committed.
+    pub(super) fn open_change(&mut self, view: View, of: &str, what: Option<Shown>, name: &str) {
         // Where Git has no diff of a file, the file itself opens, if there
         // is one.
-        if let Shown::File(path) = &what
-            && let Some((opens, false)) = self.shipping.row_of(path)
+        if let Some(Shown::File(path)) = &what
+            && let Some((opens, false)) = self.shipping.row_of(of, path)
         {
             if opens == Opens::File {
-                self.open_changed_file(view, path.clone());
+                self.open_changed_file(view, of, path.clone());
             }
             return;
         }
         self.unveil();
-        self.open_review(view, Some(what), name);
+        self.open_review(view, Some(of), what, name);
     }
 
     /// A file the agent of Terminal `id` changed, by the name its chat gives
@@ -585,8 +706,8 @@ impl Viewer {
         // One change to several files names them all: the first of them that
         // still has any.
         let mut names = std::iter::once(path).chain(path.split(", "));
-        if let Some(changed) = names.find_map(|name| self.changed_there(id, name)) {
-            return self.open_change(view, Shown::File(changed), "");
+        if let Some((of, changed)) = names.find_map(|name| self.changed_there(id, name)) {
+            return self.open_change(view, &of, Some(Shown::File(changed)), "");
         }
         let first = path.split(", ").next().unwrap_or(path).to_owned();
         let route = self.connection.clone();
@@ -596,34 +717,34 @@ impl Viewer {
 
     /// The name in Changes of a file of the workspace in front with changes
     /// that are not committed, as the chat of Terminal `id` names it: from
-    /// its own folder, from the home folder or whole.
-    fn changed_there(&self, id: u32, name: &str) -> Option<String> {
+    /// its own folder, from the home folder or whole. Before it the id of its
+    /// repository.
+    fn changed_there(&self, id: u32, name: &str) -> Option<(String, String)> {
         let bar = self.bar.as_ref()?;
         let ws = bar.workspace_in_front().filter(|ws| bar.workspace_id(id) == Some(ws.id.as_str()))?;
-        let whole = if name.starts_with('~') { name.into() } else { Path::new(bar.works_in(id)?).join(name) };
+        let whole = if name.starts_with('~') { name.into() } else { plain(&Path::new(bar.works_in(id)?).join(name)) };
         let whole = bar.abbreviate(whole.to_str()?);
-        let inside = Path::new(&whole).strip_prefix(bar.abbreviate(ws.changes_from())).ok()?;
-        self.shipping.changed(inside.to_str()?).map(str::to_owned)
-    }
-
-    /// A diff of another source: none is what is not committed.
-    pub(super) fn open_change_source(&mut self, view: View, what: Option<Shown>, name: &str) {
-        self.unveil();
-        self.open_review(view, what, name);
-    }
-
-    /// The file itself, as it is on disk; one in conflict at the first of
-    /// Git's markers.
-    pub(super) fn open_changed_file(&mut self, view: View, path: String) {
-        let front = self.bar.as_ref().and_then(|bar| Some((bar.terminal_in_front().unwrap_or(0), bar.workspace_in_front()?.id.clone())));
-        if let Some((id, workspace)) = front {
-            let torn = matches!(self.shipping.row_of(&path), Some((Opens::File, _)));
-            self.open_file_of(view, &workspace, id, path, if torn { FIRST } else { 1 });
+        let mut folders: Vec<(&str, &str)> = ws.repositories.iter().map(|one| (one.id.as_str(), one.folder.as_str())).collect();
+        if folders.is_empty() {
+            folders.push((&ws.id, ws.changes_from()));
         }
+        // The innermost, where one repository is in another.
+        folders.sort_by_key(|(_, folder)| std::cmp::Reverse(folder.len()));
+        let (of, inside) = folders.into_iter().find_map(|(of, folder)| Some((of, Path::new(&whole).strip_prefix(bar.abbreviate(folder)).ok()?)))?;
+        Some((of.to_owned(), self.shipping.changed(of, inside.to_str()?)?))
     }
 
-    pub(super) fn copy_changed_path(&mut self, view: View, path: &str) {
-        let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.changes_from().to_owned()) else { return };
+    /// The file itself of a repository, as it is on disk; one in conflict at
+    /// the first of Git's markers.
+    pub(super) fn open_changed_file(&mut self, view: View, of: &str, path: String) {
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.workspace_in_front().is_some()) else { return };
+        let id = bar.terminal_in_front().unwrap_or(0);
+        let torn = matches!(self.shipping.row_of(of, &path), Some((Opens::File, _)));
+        self.open_file_of(view, of, id, path, if torn { FIRST } else { 1 });
+    }
+
+    pub(super) fn copy_changed_path(&mut self, view: View, of: &str, path: &str) {
+        let Some(folder) = self.folder_of(of) else { return };
         if let Some(path) = Path::new(&folder).join(path).to_str() {
             self.copy_and_say(view, path);
         }
@@ -640,10 +761,11 @@ impl Viewer {
         view.request_frame();
     }
 
-    fn open_pull_request(&mut self, view: View) {
+    /// The card that opens a pull request of the repository of this id.
+    fn open_pull_request(&mut self, view: View, of: &str) {
         let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front) else { return };
         let project_root = ws.root.clone();
-        let Some((connection, id, way, kept)) = self.shipping.request() else { return };
+        let Some((connection, id, way, kept)) = self.shipping.request(of) else { return };
         self.unveil();
         self.set_aside();
         // One closed on its way comes back as it is.
@@ -730,6 +852,7 @@ impl Viewer {
             }
             _ => return false,
         }
+        let of = card.id.clone();
         let outcome = card.input(view, event, self.size, self.glyphs.scale);
         self.copy_told(view, event);
         match outcome {
@@ -749,17 +872,15 @@ impl Viewer {
             // at it, the form kept as it was written.
             Closed::File(path) => {
                 self.close_request(view);
-                let branch = self.shipping.sources().into_iter().find(|source| matches!(source.shown, Some(Shown::Branch(_))));
+                let branch = self.shipping.sources(&of).into_iter().find(|source| matches!(source.shown, Some(Shown::Branch(_))));
                 match branch {
                     Some(source) => {
-                        if let Some(shown) = source.shown {
-                            self.open_change(view, shown, &source.name);
-                        }
+                        self.open_change(view, &of, source.shown, &source.name);
                         if let Some(changes) = &mut self.changes {
                             changes.go_to(view, &path, None);
                         }
                     }
-                    None => self.open_change(view, Shown::File(path), ""),
+                    None => self.open_change(view, &of, Some(Shown::File(path)), ""),
                 }
             }
             Closed::Stay => {}

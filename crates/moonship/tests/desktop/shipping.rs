@@ -159,15 +159,7 @@ impl Ship {
 
     /// What the panel says of itself, a line each.
     fn panel(&mut self) -> Vec<String> {
-        let scene = self.app.scene();
-        let lines = scene.lines().filter(|line| !line.starts_with("ship panel "));
-        lines.filter_map(|line| line.strip_prefix("ship-").or(line.strip_prefix("ship "))).map(|line| {
-            let words: Vec<_> = line.split(' ').collect();
-            let at = words.windows(4).position(|four| four.iter().all(|word| word.parse::<i32>().is_ok())).unwrap();
-            // A row's number is a number too.
-            let at = if words.len() > at + 4 && words[at + 4].parse::<i32>().is_ok() && matches!(words[0], "file" | "commit" | "box") { at + 1 } else { at };
-            [&words[..at], &words[at + 4..]].concat().join(" ").trim_end().to_owned()
-        }).collect()
+        panel_of(&mut self.app)
     }
 
     /// What is written for a commit, and what of it is selected.
@@ -189,6 +181,19 @@ impl Ship {
     fn asked(&self) -> usize {
         std::fs::read_to_string(self.host.0.join("asked")).map_or(0, |text| text.lines().filter(|line| line.contains("repository(owner:") && !line.contains("states:OPEN") && !line.contains("states:$states")).count())
     }
+}
+
+/// What the panel says of itself, a line each, without the places.
+pub(super) fn panel_of(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let lines = scene.lines().filter(|line| !line.starts_with("ship panel "));
+    lines.filter_map(|line| line.strip_prefix("ship-").or(line.strip_prefix("ship "))).map(|line| {
+        let words: Vec<_> = line.split(' ').collect();
+        let at = words.windows(4).position(|four| four.iter().all(|word| word.parse::<i32>().is_ok())).unwrap();
+        // A row's number is a number too.
+        let at = if words.len() > at + 4 && words[at + 4].parse::<i32>().is_ok() && matches!(words[0], "file" | "commit" | "box" | "repository" | "reason" | "settings" | "unread") { at + 1 } else { at };
+        [&words[..at], &words[at + 4..]].concat().join(" ").trim_end().to_owned()
+    }).collect()
 }
 
 /// `pull` is empty, or its state and its checks.

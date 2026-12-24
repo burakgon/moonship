@@ -136,9 +136,10 @@ impl Bar {
         self.projects.workspace(id).or_else(|| self.projects.workspace(self.sidebar.helpers.root(id)))
     }
 
-    /// Whether a workspace is still there, as far as its computer has told.
+    /// Whether a workspace, or a repository of one, is still there, as far as
+    /// its computer has told.
     pub fn keeps(&self, id: &str) -> bool {
-        !self.projects.ready || self.projects.workspaces.iter().any(|ws| ws.id == id)
+        !self.projects.ready || self.projects.row_of(id).is_some()
     }
 
     /// What goes on in a workspace, for the panel to see when that changes.

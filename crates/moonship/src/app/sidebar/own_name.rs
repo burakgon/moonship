@@ -178,6 +178,7 @@ mod tests {
                 name: called.into(),
                 branch: if temp { String::new() } else { format!("ms/{id}") },
                 git: !temp,
+                repositories: vec![],
                 own: true,
                 deletable: false,
                 terminals: terminals.to_vec(),

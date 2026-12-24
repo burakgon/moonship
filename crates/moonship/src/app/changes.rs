@@ -18,7 +18,7 @@ mod scene;
 mod sources;
 #[cfg(test)]
 mod tests;
-use super::{connection::Connection, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
+use super::{connection::Connection, projects::Workspace, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
 use crate::review::{self, Call, File, List};
 pub use sources::{Group as SourceGroup, SourceItem};
 use desktop::window::View;
@@ -105,6 +105,8 @@ enum Action {
     Viewed(usize),
     /// A gap the filler draws: the file, and which of its gaps.
     Gap(usize, usize),
+    /// At the page's end: the next repository with changes.
+    Next,
     /// "N unchanged lines" between two changes: that file whole.
     Unfold(usize),
 }
@@ -177,6 +179,20 @@ pub struct Told {
     pub branch: Option<([u8; 32], String)>,
 }
 
+/// The same as the page shows, in one of the repositories of its workspace:
+/// what is not committed there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    /// Its id and its name.
+    pub of: String,
+    pub name: String,
+    /// How many files changed there, where that is known.
+    pub files: Option<usize>,
+    pub shown: Option<Shown>,
+    /// What the page calls it.
+    pub called: String,
+}
+
 pub enum Outcome {
     Stay,
     Close,
@@ -201,8 +217,11 @@ pub enum Outcome {
     Stage(Staging),
     /// A pull request's file was ticked as viewed, or the tick taken off.
     Viewed { path: String, viewed: bool },
-    /// Another source of the workspace is to be shown.
+    /// Another source of the repository is to be shown.
     Show(Option<Shown>, String),
+    /// The same is to be shown in another repository of the workspace, which
+    /// is one of these.
+    Beside(Beside, Vec<Beside>),
     /// A press on the head's notes: their list, Send, or Send's chevron
     /// (0.31, `line_notes::head`).
     Notes(crate::app::line_notes::head::Press),
@@ -276,6 +295,10 @@ pub struct Offered {
 pub struct Home {
     pub terminal: u32,
     pub workspace: String,
+    /// The one of its repositories that is shown, by its id: with one
+    /// repository the workspace's. And its name, where there are several.
+    pub of: String,
+    pub name: Option<String>,
     pub folder: String,
     pub call: Call,
 }
@@ -285,7 +308,7 @@ impl Home {
     pub fn of(bar: &Bar, terminal: u32, older: bool) -> Option<Home> {
         let ws = bar.workspace_of(terminal)?;
         let call = Call::workspace(&ws.id).filter(|_| !older).unwrap_or_else(|| Call::list(terminal, bar.works_in(terminal).unwrap_or_default()));
-        Some(Home { terminal, workspace: ws.id.clone(), folder: ws.folder.clone(), call })
+        Some(Home { terminal, workspace: ws.id.clone(), of: ws.id.clone(), name: None, folder: ws.folder.clone(), call })
     }
 
     /// The workspace in front, by a Terminal in it where one is open.
@@ -294,7 +317,15 @@ impl Home {
             return Home::of(bar, terminal, older);
         }
         let ws = bar.workspace_in_front()?;
-        Some(Home { terminal: 0, workspace: ws.id.clone(), folder: ws.folder.clone(), call: Call::workspace(&ws.id)? })
+        Some(Home { terminal: 0, workspace: ws.id.clone(), of: ws.id.clone(), name: None, folder: ws.folder.clone(), call: Call::workspace(&ws.id)? })
+    }
+
+    /// The same for one of the workspace's repositories, by its id.
+    pub fn of_repository(self, ws: &Workspace, id: &str) -> Home {
+        match (ws.repository(id), Call::workspace(id)) {
+            (Some(one), Some(call)) => Home { of: one.id.clone(), name: ws.name_of(id).map(visible), folder: one.folder.clone(), call, ..self },
+            _ => self,
+        }
     }
 }
 
@@ -431,6 +462,8 @@ pub struct Changes {
     list_top: f64,
     /// A page of patches given to it, as a pull request's Files.
     given: Option<Given>,
+    /// The same in each repository of the workspace, where it has several.
+    beside: Vec<Beside>,
     /// The files read whole, as "N unchanged lines" asked of each.
     unfolded: std::collections::HashSet<String>,
     /// The source menu, or Compare with…, open over the page.
@@ -502,6 +535,7 @@ impl Changes {
             filtering: false,
             list_top: 0.,
             given: None,
+            beside: Vec::new(),
             unfolded: Default::default(),
             picker: None,
             staging: Vec::new(),
@@ -618,6 +652,29 @@ impl Changes {
         if std::mem::take(&mut self.halved_before) || moved {
             self.read_halves(view);
         }
+    }
+
+    /// The same in each repository of the workspace, this one among them.
+    pub fn set_beside(&mut self, beside: Vec<Beside>) {
+        if self.beside != beside {
+            self.beside = beside;
+            self.dirty = true;
+        }
+    }
+
+    /// Those, where they are of what the page shows now.
+    pub fn beside(&self) -> &[Beside] {
+        let shown = self.turn().map(|(shown, _)| shown);
+        let holds = (shown.is_some() || self.uncommitted()) && self.beside.iter().any(|one| one.of == self.home.of && one.shown == shown);
+        if holds { &self.beside } else { &[] }
+    }
+
+    /// The next of them where anything changed, going round: the row at the
+    /// page's end leads on to it.
+    fn onward(&self) -> Option<&Beside> {
+        let all = self.beside();
+        let at = all.iter().position(|one| one.of == self.home.of)?;
+        (1..all.len()).map(|step| &all[(at + step) % all.len()]).find(|one| one.files.is_some_and(|files| files > 0))
     }
 
     pub fn show(&mut self, view: View, what: Option<Shown>, name: &str) {
@@ -1240,7 +1297,7 @@ impl Changes {
             None => (self.stages_file(at)?, None),
         };
         let loose = change.is_some() && self.shape() & review::HIDE_SPACE != 0;
-        Some(Staging { workspace: self.home.workspace.clone(), path: self.sections.get(at)?.file.path.clone(), change, out, loose })
+        Some(Staging { workspace: self.home.of.clone(), path: self.sections.get(at)?.file.path.clone(), change, out, loose })
     }
 
     fn activate(&mut self, view: View, action: Action) -> Outcome {
@@ -1392,6 +1449,11 @@ impl Changes {
                     }
                 }
             }
+            Next => {
+                if let Some(one) = self.onward().cloned() {
+                    return Outcome::Beside(one, self.beside.clone());
+                }
+            }
             More | Body | Sources | Gap(..) => {}
             Discard(all) => {
                 let files: Vec<String> = match all {
@@ -1433,7 +1495,7 @@ impl Changes {
     }
 
     /// Whether the page is of what is not committed, by the whole of it.
-    fn uncommitted(&self) -> bool {
+    pub fn uncommitted(&self) -> bool {
         self.source.is_none() && self.given.is_none() && self.side.is_none()
     }
 
@@ -1462,7 +1524,7 @@ impl Changes {
         let parts: Vec<String> = self.staging.iter().filter(|(_, staged)| own && *staged == Staged::Part).map(|(path, _)| path.clone()).collect();
         self.halves.retain(|path, _| parts.contains(path));
         if !parts.is_empty() {
-            self.halving = halves::start(view, self.connection.clone(), self.home.workspace.clone(), parts);
+            self.halving = halves::start(view, self.connection.clone(), self.home.of.clone(), parts);
         }
     }
 
@@ -1500,6 +1562,19 @@ impl Changes {
 
     /// What the tab is called: what its page is of.
     pub fn title(&self) -> String {
+        self.named(self.what())
+    }
+
+    /// The same with the name of the repository before it, where the
+    /// workspace has several.
+    fn named(&self, what: String) -> String {
+        match &self.home.name {
+            Some(name) => format!("{} · {what}", super::shipping::short(name)),
+            None => what,
+        }
+    }
+
+    fn what(&self) -> String {
         if let Some(given) = &self.given {
             return given.title.clone();
         }
@@ -1514,20 +1589,6 @@ impl Changes {
                     None => format!("Commit · {}", source.name.chars().take(40).collect::<String>()),
                 }
             }
-            (None, Some((_, name))) => name.clone(),
-            (None, None) => "Uncommitted".into(),
-        }
-    }
-
-    /// What the chip at the top says the diff is of.
-    fn source_title(&self) -> String {
-        if let Some(given) = &self.given {
-            return given.title.clone();
-        }
-        match (&self.source, &self.side) {
-            (Some(source), _) if source.branch => "This Branch".into(),
-            (Some(Source { turn: Some(_), name, .. }), _) => turn_name(name),
-            (Some(_), _) => self.title(),
             (None, Some((_, name))) => name.clone(),
             (None, None) => "Uncommitted".into(),
         }

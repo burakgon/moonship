@@ -6,7 +6,7 @@ use super::handing::Words;
 use crate::app::changes;
 use crate::app::computers::Choice;
 use crate::app::new_workspace::Change;
-use crate::app::shipping::Step;
+use crate::app::shipping::{Step, Steps};
 use crate::app::sidebar::{Action, Holds, Thing, Tab, documents::Action as Document, own_name::Shows};
 use crate::app::talk::Hit;
 use std::rc::Rc;
@@ -71,18 +71,21 @@ pub(super) enum Offer {
     Elsewhere(String, String),
     /// One that could not be made leaves the list.
     Dismiss(u64),
-    /// Another step of the workspace in front, or a look at it.
-    Step(Option<Step>),
+    /// Another step of a repository in front, by its id, or a look at it;
+    /// and one for several of them.
+    Step(String, Option<Step>),
+    StepAll(crate::app::shipping::All),
     /// What there is to do with the diff in front.
     Review(changes::Offer),
-    /// Of a changed file: its diff, itself, or its path.
-    Diff(String),
-    Changed(String),
-    CopyPath(String),
+    /// Of a changed file, after the id of its repository: its diff, itself,
+    /// or its path.
+    Diff(String, String),
+    Changed(String, String),
+    CopyPath(String, String),
     /// These files are discarded, once the person says so.
-    Discard(Vec<String>),
+    Discard(String, Vec<String>),
     /// One file of a conflict settled one way.
-    Settle(String, &'static str),
+    Settle(String, String, &'static str),
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
@@ -181,9 +184,10 @@ pub(super) enum Offer {
     ProjectDefault(usize, String, &'static str, String),
     /// A link of a chat or a Terminal, in the browser the item names.
     Link(u32, String, previews::Open),
-    /// Of the panel's Changes (0.31): a choice of its menus, and an
-    /// address on GitHub, opened as a press on a link opens it.
-    Ship(crate::app::shipping::Pick),
+    /// Of the panel's Changes (0.31): a choice of its menus for a
+    /// repository, by its id, and an address on GitHub, opened as a press on
+    /// a link opens it.
+    Ship(String, crate::app::shipping::Pick),
     Web(String),
     /// A note of a project's store, gone to, resolved or taken back; the
     /// list of notes again with the resolved ones; and where the notes
@@ -585,28 +589,36 @@ impl Viewer {
         }
     }
 
-    /// Under the panel's button: the other steps that are possible now.
-    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<Option<(Step, String, String)>>, under: Rect) {
+    /// Under the panel's button: the other steps that are possible now. Of
+    /// a row with several repositories they are those of the one it names,
+    /// and what can be done in several at once comes last.
+    pub(super) fn steps_menu(&mut self, view: View, steps: Steps, under: Rect) {
         let mut menu = Menu::new();
+        let Steps { of, name, list, all } = steps;
+        menu.caption(name.as_deref().unwrap_or_default());
         // What throws away comes last, after Refresh, and is red.
         let throws = |step: &Option<(Step, String, String)>| matches!(step, Some((Step::Discard | Step::Delete, ..)));
-        let (last, steps): (Vec<_>, Vec<_>) = steps.into_iter().partition(throws);
+        let (last, steps): (Vec<_>, Vec<_>) = list.into_iter().partition(throws);
         for step in steps {
             let Some((step, says, beside)) = step else {
                 menu.rule();
                 continue;
             };
-            menu.add(says, Offer::Step(Some(step)));
+            menu.add(says, Offer::Step(of.clone(), Some(step)));
             if !beside.is_empty() {
                 menu.key(&beside);
             }
         }
         menu.rule();
-        menu.add("Refresh", Offer::Step(None));
+        menu.add("Refresh", Offer::Step(of.clone(), None));
         menu.rule();
         for (step, says, _) in last.into_iter().flatten() {
-            menu.add(says, Offer::Step(Some(step)));
+            menu.add(says, Offer::Step(of.clone(), Some(step)));
             menu.danger();
+        }
+        menu.rule();
+        for step in all {
+            menu.add(step.says.clone(), Offer::StepAll(step));
         }
         menu.end();
         self.offer_at(view, menu, Some(under));
@@ -614,10 +626,10 @@ impl Viewer {
 
     /// The ways to settle a file in conflict, under the one button its row
     /// had room for.
-    pub(super) fn resolve_menu(&mut self, view: View, path: String, under: Rect) {
+    pub(super) fn resolve_menu(&mut self, view: View, of: String, path: String, under: Rect) {
         let mut menu = Menu::new();
-        for (title, how) in self.shipping.takes(&path) {
-            menu.add(title, Offer::Settle(path.clone(), how));
+        for (title, how) in self.shipping.takes(&of, &path) {
+            menu.add(title, Offer::Settle(of.clone(), path.clone(), how));
         }
         menu.end();
         self.offer_at(view, menu, Some(under));
@@ -641,37 +653,37 @@ impl Viewer {
         self.offer(view, menu);
     }
 
-    /// What a right click on a changed file offers.
-    pub(super) fn change_menu(&mut self, view: View, path: String, gone: bool) {
+    /// What a right click on a changed file of a repository offers.
+    pub(super) fn change_menu(&mut self, view: View, of: String, path: String, gone: bool) {
         let mut menu = Menu::new();
         menu.caption(path.rsplit('/').next().unwrap_or(&path));
-        if self.shipping.row_of(&path).is_none_or(|(_, differs)| differs) {
-            menu.add("Open Diff", Offer::Diff(path.clone()));
+        if self.shipping.row_of(&of, &path).is_none_or(|(_, differs)| differs) {
+            menu.add("Open Diff", Offer::Diff(of.clone(), path.clone()));
         }
         if !gone {
-            menu.add("Open File", Offer::Changed(path.clone()));
+            menu.add("Open File", Offer::Changed(of.clone(), path.clone()));
         }
         menu.rule();
         // Stage or Unstage, as its row offers (`window/shipping.rs`), or how
         // its conflict is settled.
-        self.staging_items(&mut menu, &path);
-        for (title, how) in self.shipping.resolutions(&path) {
-            menu.add(title, Offer::Settle(path.clone(), how));
+        self.staging_items(&mut menu, &of, &path);
+        for (title, how) in self.shipping.resolutions(&of, &path) {
+            menu.add(title, Offer::Settle(of.clone(), path.clone(), how));
         }
         menu.rule();
         menu.add("Copy Relative Path", Offer::Copy(path.clone()));
-        menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        menu.add("Copy Path", Offer::CopyPath(of.clone(), path.clone()));
         menu.rule();
         // One that is gone is nowhere to be shown or opened.
-        if !gone && let Some(target) = self.target_in_front(&path, None) {
+        if !gone && let Some(target) = self.target_in_front(&of, &path, None) {
             if !self.connection.remote() {
                 menu.add(REVEAL, Offer::Reveal(target.path.clone()));
             }
             self.editor_items(&mut menu, target);
         }
-        if let Some((title, files, loses)) = self.shipping.discards(&path) {
+        if let Some((title, files, loses)) = self.shipping.discards(&of, &path) {
             menu.rule();
-            menu.add(title, Offer::Discard(files));
+            menu.add(title, Offer::Discard(of, files));
             if loses {
                 menu.danger();
             }
@@ -1266,8 +1278,9 @@ impl Viewer {
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, project) => self.card_elsewhere(view, &computer, &project),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
-            Offer::Step(step) => self.take_step(view, step),
-            Offer::Ship(pick) => self.ship_pick(view, pick),
+            Offer::Step(of, step) => self.take_step(view, &of, step),
+            Offer::StepAll(all) => self.take_step_for_all(view, all),
+            Offer::Ship(of, pick) => self.ship_pick(view, &of, pick),
             Offer::Web(address) => self.open_link(view, None, &address),
             Offer::Review(offer) => {
                 if let Some(changes) = &mut self.changes {
@@ -1275,11 +1288,11 @@ impl Viewer {
                     self.review_outcome(view, outcome);
                 }
             }
-            Offer::Diff(path) => self.open_change(view, changes::Shown::File(path), ""),
-            Offer::Changed(path) => self.open_changed_file(view, path),
-            Offer::CopyPath(path) => self.copy_changed_path(view, &path),
-            Offer::Discard(files) => self.discard_changes(view, files),
-            Offer::Settle(path, how) => self.settle_conflict(view, path, how),
+            Offer::Diff(of, path) => self.open_change(view, &of, Some(changes::Shown::File(path)), ""),
+            Offer::Changed(of, path) => self.open_changed_file(view, &of, path),
+            Offer::CopyPath(of, path) => self.copy_changed_path(view, &of, &path),
+            Offer::Discard(of, files) => self.discard_changes(view, &of, files),
+            Offer::Settle(of, path, how) => self.settle_conflict(view, &of, path, how),
             Offer::Preview(preview, how) => {
                 if how != previews::Open::Stop {
                     self.put_search_away(view);

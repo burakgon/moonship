@@ -1,0 +1,210 @@
+//! The Git repositories of a project, as its computer tells them. A row has
+//! them where there are more than one, or where its folder has no Git of its
+//! own and holds some. Of a project with one repository nothing is told, and
+//! the row alone stands for it, as it always did.
+use super::*;
+use crate::app::text_field::visible;
+
+/// More than a project can have (32 beside its own): what a row says beyond
+/// these is not read.
+const MOST: usize = 64;
+
+/// One of the repositories of a project, or of a piece of work that has a
+/// worktree of each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repository {
+    /// It goes wherever a workspace's id goes. That of the row's own folder
+    /// is the row's.
+    pub id: String,
+    /// What a person reads: its folder's name, with the folder before it
+    /// where two are alike.
+    pub name: String,
+    /// The way to it from where an agent starts: "." is that folder.
+    pub at: String,
+    pub folder: String,
+    /// Its folder in the project: the same, but in a piece of work.
+    pub source: String,
+    pub branch: String,
+    /// Its folder is not there any more.
+    pub missing: bool,
+}
+
+impl Repository {
+    /// Words for an agent about this one of several: it may have started in
+    /// another. As its computer says it of what it hands over itself.
+    pub fn about(&self, words: &str) -> String {
+        format!("{words}\n\nThis is about the repository {}, in {}.", visible(&self.name), visible(&self.folder))
+    }
+
+    /// Those a row tells, in its order. A row with one that cannot be read
+    /// goes on with none, as a project of one repository.
+    pub(super) fn all(body: &str, row: &Value) -> Vec<Self> {
+        let mut ids = HashSet::new();
+        let one = |v: &Value| {
+            let given = |key: &str| text(v, key).filter(|text| !text.is_empty());
+            let missing = v.get("missing").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
+            let told = Self { id: given("id")?, name: given("name")?, at: given("at")?, folder: given("folder")?, source: given("source")?, branch: text(v, "branch")?, missing };
+            ids.insert(told.id.clone()).then_some(told)
+        };
+        array(row, "repositories").unwrap_or_default().iter().take(MOST).map(one).collect::<Option<_>>().unwrap_or_default()
+    }
+}
+
+impl Workspace {
+    /// Whether it has more than one repository: what shows them says each by
+    /// its name then, and nothing does for one.
+    pub fn several(&self) -> bool {
+        self.repositories.len() > 1
+    }
+
+    /// Whether Git has something to tell of it: its folder is a checkout, or
+    /// holds repositories of the project.
+    pub fn has_git(&self) -> bool {
+        self.git || !self.repositories.is_empty()
+    }
+
+    /// The folders its files are in: its own, and those of its repositories.
+    pub fn folders(&self) -> impl Iterator<Item = &str> {
+        let others = self.repositories.iter().map(|one| one.folder.as_str()).filter(|folder| *folder != self.folder);
+        std::iter::once(self.folder.as_str()).chain(others)
+    }
+
+    /// Whether an id is its own, or that of one of its repositories.
+    pub fn holds(&self, id: &str) -> bool {
+        self.id == id || self.repositories.iter().any(|repository| repository.id == id)
+    }
+
+    /// Its repository of an id, where it tells its repositories.
+    pub fn repository(&self, id: &str) -> Option<&Repository> {
+        self.repositories.iter().find(|repository| repository.id == id)
+    }
+
+    /// The same, where its folder is another than the workspace's own.
+    pub fn another(&self, id: &str) -> Option<&Repository> {
+        self.repository(id).filter(|repository| repository.folder != self.folder)
+    }
+
+    /// The name that sets one of its repositories apart from the others:
+    /// none where there is one alone.
+    pub fn name_of(&self, id: &str) -> Option<&str> {
+        self.repository(id).filter(|_| self.several()).map(|repository| repository.name.as_str())
+    }
+}
+
+impl Projects {
+    /// The row an id is of, be it the row's own or one of its repositories'.
+    pub fn row_of(&self, id: &str) -> Option<&Workspace> {
+        self.find(id).or_else(|| self.workspaces.iter().find(|ws| ws.holds(id)))
+    }
+}
+
+/// What a computer tells of several repositories, as the tests of all of
+/// Moonship read it.
+#[cfg(test)]
+pub(crate) mod told {
+    use crate::json;
+
+    const TOLD: &str = include_str!("../../../tests/repositories/told.json");
+
+    fn part(part: &str, name: &str) -> &'static str {
+        let root = json::parse(TOLD).expect("told.json is JSON");
+        let value = root.get(part).and_then(|part| part.get(name)).unwrap_or_else(|| panic!("told.json has no {part} of {name}"));
+        &TOLD[value.start..value.end]
+    }
+
+    /// The answer of `projects list`, by the name of its shape.
+    pub(crate) fn list(name: &str) -> &'static str {
+        part("lists", name)
+    }
+
+    /// The rows of it.
+    pub(crate) fn rows(name: &str) -> Vec<super::Workspace> {
+        let mut projects = super::Projects::default();
+        projects.take_in(super::decode(list(name)).unwrap());
+        projects.workspaces
+    }
+
+    /// The answer of `projects ship ROW --repositories`, by the same names.
+    pub(crate) fn changes(name: &str) -> &'static str {
+        part("changes", name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the window hands an agent ends as what the computer hands it.
+    #[test]
+    fn words_for_an_agent_say_which_repository_they_are_about() {
+        let one = Repository { name: "server".into(), folder: "/home/dev/server".into(), ..Repository::default() };
+        assert_eq!(one.about("Fix the failed checks."), "Fix the failed checks.\n\nThis is about the repository server, in /home/dev/server.");
+    }
+
+    fn listed(name: &str) -> Projects {
+        let mut projects = Projects::default();
+        projects.take_in(decode(told::list(name)).unwrap());
+        projects
+    }
+
+    fn names(ws: &Workspace) -> Vec<(&str, &str, &str)> {
+        ws.repositories.iter().map(|of| (of.name.as_str(), of.at.as_str(), of.branch.as_str())).collect()
+    }
+
+    #[test]
+    fn a_row_tells_its_repositories_and_the_id_of_each_leads_back_to_it() {
+        let beside = listed("beside");
+        assert!(beside.several && !beside.repositories_unread);
+        let [web, fix] = &beside.workspaces[..] else { panic!("two rows") };
+        assert_eq!(names(web), [("web", ".", "main"), ("server", "../server", "develop")]);
+        assert_eq!(names(fix), [("web", ".", "ms/fix"), ("server", "../server", "ms/fix")]);
+        // The id of the row's own folder is the row's.
+        assert_eq!(fix.repositories[0].id, fix.id);
+        assert_eq!((fix.repositories[1].folder.as_str(), fix.repositories[1].source.as_str()), ("/home/dev/Moonship Workspaces/web-0000/fix/server", "/home/dev/server"));
+        let of = |id: &str| beside.row_of(id).map(|ws| ws.name.as_str());
+        assert_eq!([of(&web.id), of(&web.repositories[1].id), of(&fix.repositories[1].id), of("none")], [Some("main"), Some("main"), Some("ms/fix"), None]);
+        assert_eq!((web.name_of(&web.id), web.name_of(&web.repositories[1].id), web.name_of(&fix.repositories[1].id)), (Some("web"), Some("server"), None));
+        assert!(web.several() && web.has_git());
+    }
+
+    #[test]
+    fn a_folder_without_git_has_the_repositories_in_it_and_one_that_is_gone_says_so() {
+        let folder = listed("inside a folder");
+        let acme = &folder.workspaces[0];
+        assert!(!acme.git && acme.has_git() && acme.several());
+        assert_eq!(names(acme), [("api", "api", "main"), ("web", "web", "main")]);
+        // None of them is the row's own: agents start above them.
+        assert!(acme.repositories.iter().all(|of| of.id != acme.id));
+        let inside = listed("inside a repository");
+        let app = &inside.workspaces[0];
+        assert_eq!(app.repositories.iter().map(|of| (of.name.as_str(), of.missing)).collect::<Vec<_>>(), [("app", false), ("engine", false), ("site", true)]);
+    }
+
+    #[test]
+    fn a_project_of_one_repository_and_a_computer_of_before_tell_none() {
+        let one = listed("one");
+        assert!(one.several);
+        assert!(one.workspaces.iter().all(|ws| ws.repositories.is_empty() && !ws.several()));
+        assert_eq!(one.workspaces.iter().map(Workspace::has_git).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(one.workspaces[0].name_of(&one.workspaces[0].id), None);
+        let before = listed("an earlier version");
+        assert!(!before.several && before.workspaces[0].repositories.is_empty());
+    }
+
+    #[test]
+    fn a_row_whose_repositories_do_not_read_goes_on_as_one_of_a_project_of_one() {
+        let row = |more: &str| {
+            let body = format!(r#"{{"version":1,"workspaces":[{{"id":"a","project":"web","root":"/web","name":"main","folder":"/web","git":true,"branch":"main","terminals":[]{more}}}],"agents":[],"projectRepositories":true,"repositoriesUnread":true}}"#);
+            let listing = decode(&body).unwrap();
+            assert!(listing.several && listing.repositories_unread);
+            listing.workspaces[0].repositories.len()
+        };
+        let one = |id: &str, folder: &str| format!(r#"{{"id":"{id}","name":"web","at":".","folder":"{folder}","source":"/web","branch":"main"}}"#);
+        assert_eq!(row(&format!(r#","repositories":[{},{}]"#, one("a", "/web"), one("b", "/server"))), 2);
+        // An id twice, one without a folder, one that shows as it is not.
+        assert_eq!(row(&format!(r#","repositories":[{},{}]"#, one("a", "/web"), one("a", "/server"))), 0);
+        assert_eq!(row(&format!(r#","repositories":[{},{}]"#, one("a", "/web"), one("b", ""))), 0);
+        assert_eq!(row(&format!(r#","repositories":[{}]"#, one("a", r"/web\u001b"))), 0);
+        assert_eq!(row(r#","repositories":{}"#), 0);
+    }
+}

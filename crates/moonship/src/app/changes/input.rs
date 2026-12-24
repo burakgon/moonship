@@ -59,6 +59,7 @@ impl Changes {
                 // like note in the same place is never taken for it.
                 self.review.notes.get(at).map(|note| (note.id, &note.place.path, note.start, &note.body)).hash(&mut hasher);
             }
+            Action::Next => self.onward().map(|one| &one.of).hash(&mut hasher),
             _ => {}
         }
         hasher.finish()

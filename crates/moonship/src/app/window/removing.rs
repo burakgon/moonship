@@ -219,10 +219,9 @@ impl Viewer {
         let rows: Vec<_> = plan.rows.iter().filter_map(|id| bar.projects.find(id)).collect();
         known.rows = rows.iter().map(|ws| if ws.main() { ws.project.clone() } else { ws.name.clone() }).collect();
         known.working = plan.rows.iter().flat_map(|id| bar.working_in(id)).collect();
-        let folders: std::collections::BTreeSet<_> = rows.iter().map(|ws| ws.folder.as_str()).collect();
+        let folders: std::collections::BTreeSet<_> = rows.iter().flat_map(|ws| ws.folders()).map(str::to_owned).collect();
         known.folders = folders.len();
-        let goes = |id: &str| plan.rows.iter().any(|row| row == id);
-        known.unsaved = folders.iter().filter(|folder| !self.stays_in(route, folder, goes)).map(|folder| self.unsaved_in(route, folder)).sum::<usize>() + windows::unsaved_of(route.name(), root);
+        known.unsaved = self.unsaved_in(route, &Vec::from_iter(folders), |id| plan.rows.iter().any(|row| row == id)) + windows::unsaved_of(route.name(), root);
         let unsent = unsent_words(bar, &self.unsent_there(route, root, plan), Some("stays in the project’s drafts for when you add it again"));
         lines(plan, &known, unsent, route.name())
     }
@@ -248,7 +247,7 @@ impl Viewer {
             return self.ask_of_lost(view, &route, Matter::RemoveProject(Removal { lost: true, ..removal }), question, &written, why);
         }
         let Removal { connection, root, name, .. } = removal;
-        let row = |id: &String| self.bar_at(&connection)?.projects.find(id).map(|ws| (ws.id.clone(), ws.folder.clone()));
+        let row = |id: &String| self.bar_at(&connection)?.projects.find(id).map(|ws| (ws.id.clone(), ws.folders().map(str::to_owned).collect()));
         let rows = plan.rows.iter().filter_map(row).collect();
         if let Some(page) = &mut self.projects_page {
             page.leaves(connection.name(), &root, true);

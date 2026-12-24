@@ -30,10 +30,17 @@ impl Viewer {
 
     /// A file of a workspace, by its path there. It opens through a Terminal
     /// that stands in the workspace, the one given if that does: its shell
-    /// can have gone to another project since.
+    /// can have gone to another project since. One of another repository of
+    /// a workspace is read by the id of that.
     pub(super) fn open_file_of(&mut self, view: View, workspace: &str, id: u32, path: String, line: usize) {
         let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.find(workspace) else { return self.open_file(view, id, path, line) };
+        let Some(ws) = bar.projects.row_of(workspace) else { return self.open_file(view, id, path, line) };
+        if let Some(one) = ws.another(workspace) {
+            // Beside a Terminal of the workspace: its agent is the one asked.
+            let beside = Some(id).filter(|&id| bar.workspace_of(id).is_some_and(|of| of.id == ws.id)).or(ws.terminals.first().copied());
+            let (at, within) = (Bar::stands_with(beside.unwrap_or(0), one), Within(one.folder.clone()));
+            return self.open_within(view, at, path, line, Some(within));
+        }
         let stands = |id: &u32| bar.works_in(*id).is_some_and(|folder| std::path::Path::new(folder).starts_with(&ws.folder));
         let through = if stands(&id) { Some(id) } else { ws.terminals.iter().copied().find(stands) };
         let at = match through {
@@ -52,7 +59,7 @@ impl Viewer {
             return;
         }
         let Some(bar) = &self.bar else { return };
-        let tree = self.explorer.catalog(&self.connection, bar, at.terminal);
+        let tree = self.explorer.catalog(&self.connection, bar, &at);
         if let Some(f) = &mut self.files {
             // One that is being saved goes on with that behind its tab.
             if f.stand() == at && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) && !f.saving() {
@@ -87,7 +94,7 @@ impl Viewer {
         self.explorer.refresh_changes(view, connection, &at.folder);
         // The panel is read again with it: the last of Git's markers may
         // have gone.
-        if let Some(ws) = self.bar.as_ref().filter(|_| connection.same(&self.connection)).and_then(|bar| bar.workspace_of(at.terminal)) {
+        if let Some(ws) = self.bar.as_ref().filter(|_| connection.same(&self.connection)).and_then(|bar| bar.workspace_at(at)) {
             self.shipping.files_changed(connection, &ws.id);
         }
     }

@@ -2355,6 +2355,7 @@ mod tests {
             keep_in: None,
             checkout: None,
             named: false,
+            repositories: vec![],
         }
     }
 

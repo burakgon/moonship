@@ -97,6 +97,8 @@ mod reading;
 mod readable;
 #[path = "pull_page.rs"]
 mod pull_page;
+#[path = "repositories.rs"]
+mod repositories;
 #[path = "resuming.rs"]
 mod resuming;
 #[path = "return_to_work.rs"]

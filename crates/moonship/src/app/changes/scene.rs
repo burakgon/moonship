@@ -420,6 +420,10 @@ impl Changes {
         let rect = Rect { x: g.code.x + c.px(16.), width: g.code.width - c.px(32.), height, ..g.code };
         c.p.text(rect, words, Style::Quiet, Align::Center, c.theme.chrome.tertiary);
         c.say(format_args!("change empty"), rect, words);
+        // Under it, where it was read and there is nothing.
+        if self.reading.is_none() {
+            self.next_link(c, Rect { y: rect.y + rect.height / 2 + c.px(14.), height: c.px(26.), ..rect });
+        }
     }
 
     /// The head, on the shared one: what the page is of, bare, with its
@@ -435,7 +439,7 @@ impl Changes {
             return;
         }
         let chrome = c.theme.chrome;
-        let title = visible(&self.source_title());
+        let title = visible(&self.title());
         let icon = match &self.source {
             Some(source) if source.branch => Icon::Branch,
             Some(source) if source.turn.is_some() => Icon::Chat,
@@ -641,6 +645,10 @@ impl Changes {
             let rect = g.place(self.top, slot.y, slot.height);
             let file = match slot.piece {
                 Piece::Head(f) | Piece::Band(f, _) | Piece::More(f, _) | Piece::Say(f) | Piece::Pictures(f) | Piece::Gap(f, _) => f,
+                Piece::Next => {
+                    self.next_link(c, rect);
+                    continue;
+                }
             };
             match cards.last_mut() {
                 Some((at, _, to)) if *at == file => *to = slot.y + slot.height,
@@ -696,6 +704,7 @@ impl Changes {
                         caret = drawn;
                     }
                 }
+                Piece::Next => {}
             }
         }
         for (at, from, to) in cards {
@@ -716,6 +725,22 @@ impl Changes {
             c.p.fill(bar, 1.5, tint(c.theme.chrome.secondary, 0x6e));
         }
         caret
+    }
+
+    /// The way on to the next repository with changes, in the middle of
+    /// `row`.
+    fn next_link(&self, c: &mut Canvas<'_>, row: Rect) {
+        let Some(one) = self.onward() else { return };
+        let files = one.files.unwrap_or_default();
+        let words = &format!("Next: {}, {files} file{}", crate::app::shipping::short(&one.name), if files == 1 { "" } else { "s" });
+        let (width, height) = (c.wide(Style::Note, words) + c.px(16.), c.px(22.).min(row.height));
+        let link = Rect { x: row.x + (row.width - width) / 2, y: row.y + (row.height - height) / 2, width, height };
+        if c.hover == Some(Action::Next) {
+            c.p.fill(link, 5., c.theme.over());
+        }
+        c.p.text(link, words, Style::Note, Align::Center, c.theme.accent());
+        c.say(format_args!("change next"), link, words);
+        c.hit(Action::Next, link);
     }
 
     /// A file's head: its fold, letter, where it is, how much changed, and

@@ -47,6 +47,10 @@ pub enum Operation {
 }
 
 impl Operation {
+    pub fn named(word: &str) -> Option<Self> {
+        [Self::Merge, Self::Rebase, Self::CherryPick, Self::Revert].into_iter().find(|operation| operation.word() == word)
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Self::Merge => "merge",
@@ -194,13 +198,7 @@ impl Paused {
     fn read(body: &str, value: &Value) -> Option<Self> {
         let list = |key: &str| array(value, key)?.iter().map(|path| Some(path.as_str()?.to_owned())).collect::<Option<Vec<_>>>();
         let mut paused = Self {
-            operation: match text(value, "operation")?.as_str() {
-                "merge" => Operation::Merge,
-                "rebase" => Operation::Rebase,
-                "cherry-pick" => Operation::CherryPick,
-                "revert" => Operation::Revert,
-                _ => return None,
-            },
+            operation: Operation::named(&text(value, "operation")?)?,
             onto: name(value, "onto")?,
             branch: name(value, "branch")?,
             at: count(body, value, "at").unwrap_or(0),
@@ -578,7 +576,7 @@ impl State {
         })
     }
 
-    fn blank(git: bool) -> Self {
+    pub fn blank(git: bool) -> Self {
         Self {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,

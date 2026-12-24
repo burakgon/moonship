@@ -16,7 +16,8 @@ pub(super) struct Deletion {
     connection: Connection,
     id: String,
     name: String,
-    folder: String,
+    /// Its folders, with those of its repositories.
+    folders: Vec<String>,
     /// The computer proves by this that nothing changed since.
     key: Option<String>,
     /// An earlier Moonship deletes nothing: it lets go of a row that has no
@@ -66,8 +67,8 @@ impl<T> Look<T> {
 pub(super) struct Leaving {
     pub connection: Connection,
     pub name: String,
-    /// Its rows in the list, each with its folder.
-    pub rows: Vec<(String, String)>,
+    /// Its rows in the list, each with its folders.
+    pub rows: Vec<(String, Vec<String>)>,
     /// The project, by its folder.
     pub project: Option<String>,
     /// What was written in its chats and not sent, put aside.
@@ -293,7 +294,7 @@ impl Viewer {
             connection: self.connection.clone(),
             id: id.to_owned(),
             name,
-            folder: ws.folder.clone(),
+            folders: ws.folders().map(str::to_owned).collect(),
             key: None,
             older: false,
             look: Look::Wanted,
@@ -321,9 +322,9 @@ impl Viewer {
             let route = deletion.connection.clone();
             return self.ask_of_lost(view, &route, Matter::Delete(Deletion { lost: true, ..deletion }), question, &written, why);
         }
-        let Deletion { connection, id, name, folder, .. } = deletion;
+        let Deletion { connection, id, name, folders, .. } = deletion;
         let answer = asked(view, &connection, args, |_| Some(()));
-        self.take_leave(view, Leaving { connection, name, rows: vec![(id, folder)], project: None, written, answer });
+        self.take_leave(view, Leaving { connection, name, rows: vec![(id, folders)], project: None, written, answer });
     }
 
     /// What was written and not sent in the chats of a workspace.
@@ -416,13 +417,12 @@ impl Viewer {
             }
             if answer.is_ok() {
                 self.talks.forget_written(&route, &mut written);
-                for (_, folder) in &rows {
-                    if !self.stays_in(&route, folder, |row| rows.iter().any(|(id, _)| row == id)) {
-                        windows::tell_all(|| {
-                            let (route, folder) = (route.clone(), folder.clone());
-                            windows::Word::Do(Box::new(move |there, _| there.forget_documents(&route, &folder)))
-                        });
-                    }
+                for (_, folders) in &rows {
+                    let gone: Vec<String> = folders.iter().filter(|folder| !self.stays_in(&route, folder, |row| rows.iter().any(|(id, _)| row == id))).cloned().collect();
+                    windows::tell_all(|| {
+                        let (route, gone) = (route.clone(), gone.clone());
+                        windows::Word::Do(Box::new(move |there, _| there.forget_documents(&route, &gone)))
+                    });
                 }
             } else if matches!(&answer, Err(reason) if [CHANGED, removal::CHANGED].contains(&reason.as_str())) {
                 talk::take_back(&mut written);
@@ -435,8 +435,8 @@ impl Viewer {
                 (None, Err(reason)) if self.connection.same(&route) && !self.tool_in_front() => {
                     let words = Words { card: "delete card", cancel: "cancel", accept: "confirm" };
                     let question = Question::new(words, format!("“{name}” is still there"), vec![(Tone::Busy, reason)], "Refresh");
-                    let Some((id, folder)) = rows.into_iter().next() else { continue };
-                    let deletion = Deletion { connection: route, id, name, folder, key: None, older: false, look: Look::Over, terminals: vec![], lost: false };
+                    let Some((id, folders)) = rows.into_iter().next() else { continue };
+                    let deletion = Deletion { connection: route, id, name, folders, key: None, older: false, look: Look::Over, terminals: vec![], lost: false };
                     self.ask(view, Matter::Delete(deletion), question);
                 }
                 (None, Err(reason)) => {
@@ -453,7 +453,7 @@ impl Viewer {
     /// Whether a folder has another row in the list than those that go: what
     /// is open of it stays then.
     pub(super) fn stays_in(&self, route: &Connection, folder: &str, goes: impl Fn(&str) -> bool) -> bool {
-        self.bar_at(route).is_some_and(|bar| bar.projects.workspaces.iter().any(|ws| ws.folder == folder && !goes(&ws.id)))
+        self.bar_at(route).is_some_and(|bar| bar.projects.workspaces.iter().any(|ws| ws.folders().any(|its| its == folder) && !goes(&ws.id)))
     }
 
     fn look_before_deleting(&mut self, view: View) {
@@ -464,13 +464,12 @@ impl Viewer {
         if let Ok(plan) = &answer {
             deletion.terminals.clone_from(&plan.terminals);
         }
-        let (id, folder) = (deletion.id.clone(), deletion.folder.clone());
+        let (id, folders) = (deletion.id.clone(), deletion.folders.clone());
         let mut older = false;
         let lines = match &answer {
             Ok(plan) => {
                 let working = self.bar.as_ref().map(|bar| bar.working_in(&id)).unwrap_or_default();
-                let unsaved = if self.stays_in(&route, &folder, |row| row == id) { 0 } else { self.unsaved_in(&route, &folder) };
-                let mut lines = plan.lines(&working, unsaved);
+                let mut lines = plan.lines(&working, self.unsaved_in(&route, &folders, |row| row == id));
                 if let (Some(Asked { matter: Matter::Delete(deletion), .. }), Some(bar)) = (&self.confirmation, &self.bar) {
                     lines.extend(unsent_words(bar, &self.unsent_of(deletion), Some("goes to the project’s drafts")));
                 }

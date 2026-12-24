@@ -328,6 +328,7 @@ mod tests {
             folder: folder.into(),
             branch: "main".into(),
             git: true,
+            repositories: vec![],
             own: true,
             deletable: false,
             terminals: terminals.to_vec(),

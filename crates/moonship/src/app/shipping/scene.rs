@@ -1,5 +1,8 @@
 //! Where everything in the panel's Changes goes. One pass draws it, tells
 //! where a press lands and says it in words, so that the three never differ.
+mod several;
+
+pub use several::{Rows, in_name, short};
 use super::state::{Checks, Conflict, Opens, Operation, Paused, Programs, Row, Settled, Standing, State, Step, Took, age, files};
 use super::{Doing, Shipping, Work};
 use crate::app::{
@@ -77,6 +80,22 @@ pub enum Action {
     Output,
     /// An empty folder becomes a repository.
     Init,
+    /// Of a row with several repositories. The name of one, which chooses
+    /// it and folds it; all that is not committed in it; those without
+    /// changes that stand in one row; and which ones the project has.
+    Choose,
+    OpenAll,
+    Quiet,
+    Settings,
+}
+
+/// What a press lands on, and of which of the row's repositories, by its
+/// place among them, where that is another than the chosen one or its name
+/// is what was pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct On {
+    pub action: Action,
+    pub of: Option<u8>,
 }
 
 /// Sizes, in points, as the design has them.
@@ -100,6 +119,8 @@ pub struct Look {
     pub front: Option<Shown>,
     /// The file the editor in front shows: a row in conflict opens that.
     pub file: Option<String>,
+    /// The repository these two are of, by its id.
+    pub of: String,
     /// Its computer and the Moonship there, where that is before this one.
     pub older: Option<(String, Version)>,
     /// Who writes the message for the person, where an agent can.
@@ -109,22 +130,30 @@ pub struct Look {
 }
 
 pub struct Scene {
-    pub hits: Vec<(Action, Rect)>,
+    pub hits: Vec<(On, Rect)>,
     pub marks: Vec<Mark<'static>>,
     pub words: String,
     pub caret: Option<Rect>,
     /// What scrolls, and how far it can.
     pub list: Rect,
     pub most: f64,
+    /// With several repositories: what stands in the list, and how far it
+    /// is scrolled.
+    pub rows: Option<Rows>,
+    pub scroll: f64,
 }
 
 impl Scene {
-    pub fn at(&self, x: f64, y: f64) -> Option<Action> {
-        self.hits.iter().rev().find(|(_, rect)| rect.contains(x, y)).map(|&(action, _)| action)
+    pub fn at(&self, x: f64, y: f64) -> Option<On> {
+        self.hits.iter().rev().find(|(_, rect)| rect.contains(x, y)).map(|&(on, _)| on)
     }
 
     pub fn place(&self, action: Action) -> Option<Rect> {
-        self.hits.iter().find(|(hit, _)| *hit == action).map(|&(_, rect)| rect)
+        self.place_of(On { action, of: None })
+    }
+
+    pub fn place_of(&self, on: On) -> Option<Rect> {
+        self.hits.iter().find(|(hit, _)| *hit == on).map(|&(_, rect)| rect)
     }
 }
 
@@ -206,14 +235,22 @@ struct Draft<'a> {
     theme: &'a Theme,
     /// Its computer is out of reach.
     away: Option<String>,
-    hits: &'a mut Vec<(Action, Rect)>,
+    hits: &'a mut Vec<(On, Rect)>,
     words: &'a mut String,
-    hover: Option<Action>,
-    held: Option<Action>,
+    hover: Option<On>,
+    held: Option<On>,
     /// What scrolls is cut off at its edges.
     clip: Option<Rect>,
     writer: Option<&'a crate::app::writer::Button>,
     agent: Option<&'a str>,
+    /// Which of several repositories is drawn, by its place, where that is
+    /// not the chosen one; whether its ticks stand back, as the button does
+    /// not take them; and whether the page in front is of it.
+    of: Option<u8>,
+    pale: bool,
+    front: bool,
+    /// What the part over the list says otherwise where there are several.
+    among: Option<several::Among>,
 }
 
 impl Draft<'_> {
@@ -229,8 +266,30 @@ impl Draft<'_> {
         let top = self.clip.map_or(rect.y, |clip| rect.y.max(clip.y));
         let end = self.clip.map_or(rect.y + rect.height, |clip| (rect.y + rect.height).min(clip.y + clip.height));
         if end > top && rect.width > 0 {
-            self.hits.push((action, Rect { y: top, height: end - top, ..rect }));
+            self.hits.push((On { action, of: self.of }, Rect { y: top, height: end - top, ..rect }));
         }
+    }
+
+    /// The place of a row in its repository's list, for the words: behind
+    /// that of its repository where it is not the chosen one's.
+    fn nth(&self, at: usize) -> String {
+        self.of.map_or_else(|| at.to_string(), |of| format!("{of}.{at}"))
+    }
+
+    /// The name of the chosen one, where there are several.
+    fn name(&self) -> Option<&str> {
+        self.among.as_ref().map(|among| among.name.as_str())
+    }
+
+    /// Why something did not go, with the repository it is of before it.
+    fn reason(&self, reason: &str) -> String {
+        self.name().map_or_else(|| reason.to_owned(), |name| format!("{name}: {reason}"))
+    }
+
+    /// What a button says for a step, with the repository it is for, as far
+    /// as `room` points let it.
+    fn step(&self, label: &str, step: Option<Step>, room: f64) -> String {
+        self.name().map_or_else(|| label.to_owned(), |name| several::step(label, step, name, room))
     }
 
     fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
@@ -238,7 +297,8 @@ impl Draft<'_> {
     }
 
     fn over(&self, action: Action) -> bool {
-        self.hover == Some(action) || self.held == Some(action)
+        let on = Some(On { action, of: self.of });
+        self.hover == on || self.held == on
     }
 
     /// Added and removed lines at the end of a row: where they start.
@@ -283,7 +343,7 @@ impl Draft<'_> {
 
 impl Shipping {
     pub fn scene(&self, look: &Look, theme: &Theme) -> Scene {
-        let mut scene = Scene { hits: vec![], marks: vec![], words: String::new(), caret: None, list: Rect::default(), most: 0. };
+        let mut scene = Scene { hits: vec![], marks: vec![], words: String::new(), caret: None, list: Rect::default(), most: 0., rows: None, scroll: 0. };
         let away = self.work().and_then(Work::away);
         let theme = &if away.is_some() { faded(theme) } else { *theme };
         let mut d = Draft {
@@ -297,10 +357,19 @@ impl Shipping {
             clip: None,
             writer: look.writer.as_ref(),
             agent: look.agent.as_deref(),
+            of: None,
+            pale: false,
+            front: true,
+            among: None,
         };
         let area = look.area;
         let _ = writeln!(d.words, "ship panel {area}");
         let Some(work) = self.work() else { return scene };
+        if let Some(several) = self.several() {
+            let under = self.scene_of(&mut d, look, several, work);
+            (scene.caret, scene.list, scene.most, scene.scroll, scene.rows) = (under.caret, under.list, under.most, under.scroll, under.rows);
+            return scene;
+        }
         let Some(state) = &work.state else {
             if let Some((name, version)) = look.older.as_ref().filter(|_| d.away.is_none() && work.unread.is_some()) {
                 let words = format!("{} runs Moonship {version}. Update it to see what changed here.", visible(name));
@@ -316,6 +385,18 @@ impl Shipping {
             return scene;
         };
         if !state.git {
+            // Repositories of its own stand in it, more than are taken by
+            // themselves: which ones is for a person to say.
+            match self.found() {
+                Some(Some(found)) if found > 0 => {
+                    let words = if found == 1 { "1 repository is in this folder.".to_owned() } else { format!("{found} repositories are in this folder.") };
+                    middle(&mut d, area, Icon::Folder, &words, false, Some(("Choose Repositories…", Action::Settings)));
+                    return scene;
+                }
+                // Not known yet.
+                Some(None) => return scene,
+                _ => {}
+            }
             // No dead end: what it is, and the way on, where it has one.
             let words = if work.plain { "This folder is not a Git repository." } else { "This folder is not a Git repository yet." };
             let then = (d.away.is_none() && work.doing().is_none() && !work.plain).then_some(("Make It a Git Repository", Action::Init));
@@ -332,37 +413,9 @@ impl Shipping {
             }
             return scene;
         }
-        // Beside the choice between the panel's sides this keeps the room
-        // the design gives it.
-        let mut y = area.y + d.px(2.);
-        let first = Rect { y, height: d.px(36.), ..area };
-        y = branch(&mut d, first, state);
-        // A temp project inside a repository reads that repository whole:
-        // said once, under its branch (0.31).
-        if let Some(name) = &work.whole {
-            let row = Rect { x: area.x + d.px(32.), y: y - d.px(8.), width: area.width - d.px(32. + SIDE), height: d.px(18.) };
-            let words = format!("{}'s repository · every change in it", visible(name));
-            let shown = cut(Style::Message, &words, f64::from(row.width) / d.p.scale).into_owned();
-            d.p.text(row, &shown, Style::Message, Align::Start, d.theme.chrome.tertiary);
-            d.say(format_args!("ship repository"), row, &words);
-            y = row.y + row.height + d.px(6.);
-        }
-        if let Some(pull) = &state.pull {
-            let row = Rect { y: y - d.px(4.), height: d.px(ROW), ..area };
-            pulled(&mut d, row, pull, look.step);
-            y = row.y + row.height + d.px(8.);
-        }
-        // A repository's own programs that were not allowed: one notice over
-        // the changes, which stay in sight, with Allow and Details….
-        if let Some(programs) = &state.programs {
-            y = programs_notice(&mut d, Rect { y, ..area }, programs);
-        }
+        let (y, caret) = self.top(&mut d, area, work, state, look.step);
+        scene.caret = caret;
         let paused = state.paused.is_some();
-        if let Some(held_by) = &state.paused {
-            y = held(&mut d, Rect { y, ..area }, work, state, held_by, look.step);
-        } else {
-            (y, scene.caret) = compose(&mut d, Rect { y, height: area.y + area.height - y, ..area }, work, state, self.keys, look.step);
-        }
         let list = Rect { y, height: (area.y + area.height - y).max(0), ..area };
         // One list, each file once: its tick says what of it goes into the
         // commit. While Git waits, the files with their conflicts.
@@ -439,30 +492,77 @@ impl Shipping {
             if more {
                 let rect = Rect { y, height: row, ..area };
                 if seen(rect.y, row) {
-                    let link = Rect { x: rect.x + d.px(14.), width: d.wide(Style::Note, "Show More") + d.px(8.), ..rect };
-                    if d.over(Action::ShowMore) {
-                        d.p.fill(Rect { y: rect.y + d.px(4.), height: rect.height - d.px(8.), ..link }, 5., d.theme.chrome.hover);
-                    }
-                    d.p.text(link, "Show More", Style::Note, Align::Center, d.theme.accent());
-                    d.say(format_args!("ship show-more"), link, "Show More");
-                    d.hit(Action::ShowMore, link);
+                    show_more(&mut d, rect);
                 }
             }
         }
         d.p.marks.push(Mark::Clip(None));
         d.clip = None;
-        if most > 0. {
-            let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
-            let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
-            let bar = Rect { x: area.x + area.width - d.px(3.), y: at, width: d.px(3.), height };
-            d.p.fill(bar, 1.5, tint(theme.chrome.secondary, 0x6e));
-            if work.scroll > 0. {
-                let line = d.px(0.5).max(1);
-                d.p.fill(Rect { height: line, ..list }, 0., theme.chrome.rule);
-            }
-        }
+        slid(&mut d, list, full, most, work.scroll);
         (scene.list, scene.most) = (list, most);
         scene
+    }
+
+    /// What stands over the list: the branch, its pull request, and the
+    /// message with the next step or what Git waits in. Where it ends, and
+    /// the caret.
+    fn top(&self, d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -> (i32, Option<Rect>) {
+        // Beside the choice between the panel's sides this keeps the room
+        // the design gives it.
+        let mut y = area.y + d.px(2.);
+        let first = Rect { y, height: d.px(36.), ..area };
+        y = branch(d, first, state);
+        // A temp project inside a repository reads that repository whole:
+        // said once, under its branch (0.31).
+        if let Some(name) = &work.whole {
+            let row = Rect { x: area.x + d.px(32.), y: y - d.px(8.), width: area.width - d.px(32. + SIDE), height: d.px(18.) };
+            let words = format!("{}'s repository · every change in it", visible(name));
+            let shown = cut(Style::Message, &words, f64::from(row.width) / d.p.scale).into_owned();
+            d.p.text(row, &shown, Style::Message, Align::Start, d.theme.chrome.tertiary);
+            d.say(format_args!("ship repository"), row, &words);
+            y = row.y + row.height + d.px(6.);
+        }
+        if let Some(pull) = &state.pull {
+            let row = Rect { y: y - d.px(4.), height: d.px(ROW), ..area };
+            pulled(d, row, pull, step);
+            y = row.y + row.height + d.px(8.);
+        }
+        // A repository's own programs that were not allowed: one notice over
+        // the changes, which stay in sight, with Allow and Details….
+        if let Some(programs) = &state.programs {
+            y = programs_notice(d, Rect { y, ..area }, programs);
+        }
+        match &state.paused {
+            Some(paused) => (held(d, Rect { y, ..area }, work, state, paused, step), None),
+            None => compose(d, Rect { y, height: area.y + area.height - y, ..area }, work, state, self.keys, step),
+        }
+    }
+}
+
+/// Under the commits shown, the way to those before them.
+fn show_more(d: &mut Draft<'_>, row: Rect) {
+    let link = Rect { x: row.x + d.px(14.), width: d.wide(Style::Note, "Show More") + d.px(8.), ..row };
+    if d.over(Action::ShowMore) {
+        d.p.fill(Rect { y: row.y + d.px(4.), height: row.height - d.px(8.), ..link }, 5., d.theme.chrome.hover);
+    }
+    d.p.text(link, "Show More", Style::Note, Align::Center, d.theme.accent());
+    d.say(format_args!("ship show-more"), link, "Show More");
+    d.hit(Action::ShowMore, link);
+}
+
+/// How far a list is scrolled, at its right, where not all of it is in
+/// sight; and a line at its top where something is over that.
+fn slid(d: &mut Draft<'_>, list: Rect, full: i32, most: f64, scroll: f64) {
+    if most <= 0. {
+        return;
+    }
+    let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
+    let at = list.y + (f64::from(list.height - height) * (scroll / most).clamp(0., 1.)) as i32;
+    let bar = Rect { x: list.x + list.width - d.px(3.), y: at, width: d.px(3.), height };
+    d.p.fill(bar, 1.5, tint(d.theme.chrome.secondary, 0x6e));
+    if scroll > 0. {
+        let line = d.px(0.5).max(1);
+        d.p.fill(Rect { height: line, ..list }, 0., d.theme.chrome.rule);
     }
 }
 
@@ -555,12 +655,17 @@ fn pulled(d: &mut Draft<'_>, row: Rect, pull: &super::Pull, step: u8) {
 /// be taken back, and why the step is the one it is. Where it ends.
 fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, publish: bool) -> i32 {
     let c = d.theme.chrome;
+    if let Some(said) = d.among.as_ref().and_then(|among| among.said.clone()) {
+        let top = y;
+        y = d.sentence(area, y, &said, c.secondary);
+        d.say(format_args!("ship said"), Rect { y: top, height: y - top, ..area }, &said);
+    }
     let trouble = work.trouble.as_ref().map(|(reason, _)| reason.as_str());
     let why = if state.why.is_empty() || state.next.is_none() && !state.reason.is_empty() { state.reason.as_str() } else { state.why.as_str() };
     if let Some(reason) = trouble.or(work.unread.as_deref()).filter(|reason| !reason.is_empty()) {
-        let top = y;
-        y = d.sentence(area, y, reason, d.theme.status_label("error"));
-        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, reason);
+        let (top, reason) = (y, d.reason(reason));
+        y = d.sentence(area, y, &reason, d.theme.status_label("error"));
+        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, &reason);
         if work.refused.is_some() {
             let by = d.writer.map(|writer| writer.by.clone());
             y = fixes(d, area, y, by.as_deref());
@@ -571,7 +676,8 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
         d.say(format_args!("ship notice"), Rect { y: top, height: y - top, ..area }, words);
     }
     if let Some(undo) = &work.undo {
-        y = undone(d, area, y, undo);
+        let name = d.name().map(str::to_owned);
+        y = undone(d, area, y, undo, name.as_deref());
     } else if let Some((_, to)) = state.kept.as_ref().filter(|_| state.paused.is_none() && state.onward) {
         y = restorable(d, area, y, &state.branch, to);
     }
@@ -596,8 +702,8 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
 }
 
 /// What a discard kept: how many files, where, and the way back.
-fn undone(d: &mut Draft<'_>, area: Rect, y: i32, undo: &super::Undo) -> i32 {
-    let said = format!("Discarded {}.", files(undo.count));
+fn undone(d: &mut Draft<'_>, area: Rect, y: i32, undo: &super::Undo, name: Option<&str>) -> i32 {
+    let said = format!("Discarded {}{}.", files(undo.count), name.map(|name| format!(" in {name}")).unwrap_or_default());
     let kept = format!("Kept in Git’s stash as “{}”.", visible(&undo.label));
     offer(d, area, y, (&said, "discarded"), (Action::Undo, "Undo", "undo"), &kept)
 }
@@ -638,7 +744,7 @@ fn offer(d: &mut Draft<'_>, area: Rect, y: i32, (said, name): (&str, &str), (act
 fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paused, step: u8) -> i32 {
     let c = d.theme.chrome;
     let mut y = area.y;
-    let title = paused.title();
+    let title = d.name().map_or_else(|| paused.title(), |name| in_name(&paused.title(), name));
     let open = paused.unresolved.len();
     let line = Rect { x: area.x + d.px(SIDE), y: y + d.px(6.), width: area.width - d.px(2. * SIDE), height: d.px(20.) };
     let warn = if open > 0 { c.status[4] } else { c.status[3] };
@@ -662,10 +768,10 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     y = d.sentence(area, y - d.px(4.), &words, c.secondary);
     d.say(format_args!("ship conflicts"), Rect { y: top, height: y - top, ..area }, &words);
     let row = Rect { x: area.x + d.px(12.), y: y + d.px(12.), width: area.width - d.px(24.), height: d.px(30.) };
-    if let Some(doing) = work.doing() {
+    if let Some(words) = d.among.as_ref().and_then(|among| among.busy).or(work.doing().map(Doing::says)) {
         let ink = d.raised(row, 8., false);
-        turning(d, row, doing.says(), step, ink);
-        d.say(format_args!("ship busy"), row, doing.says());
+        turning(d, row, words, step, ink);
+        d.say(format_args!("ship busy"), row, words);
         return lines(d, area, row.y + row.height, work, state, false);
     }
     use crate::app::look::{self, Kind};
@@ -691,6 +797,7 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     // Where Git cannot go on yet, Continue is there, dim.
     let ready = open == 0 && !stopped && !away;
     let cont = Rect { width: next.width - abort_width - gap, ..next };
+    let go_on = d.step(&go_on, Some(Step::Continue), f64::from(cont.width) / d.p.scale - 12.);
     let lit = look::State::hover(ready && d.over(Action::Continue)).off(!ready);
     // Named in the step's weight, dim or not, as the step button is.
     look::split_keyed(&mut d.p, cont, 0, &go_on, "", if ready { Kind::Main } else { Kind::Plain }, lit, d.theme);
@@ -794,12 +901,13 @@ fn turning(d: &mut Draft<'_>, rect: Rect, words: &str, step: u8, ink: Rgb) {
 
 /// Cancel, and the push that asked first: where they end.
 fn push_or_cancel(d: &mut Draft<'_>, row: Rect) -> i32 {
+    let go = d.name().map_or_else(|| "Push".to_owned(), |name| format!("Push {}", short(name)));
     use crate::app::look::{self, Kind, State};
     let height = d.px(crate::app::theme::scale::CONTROL_HIGH);
     let cancel = Rect { height, width: look::button_wide("Cancel", false, d.p.scale), ..row };
     let x = cancel.x + cancel.width + d.px(6.);
     let push = Rect { x, width: row.x + row.width - x, height, ..row };
-    for (rect, label, kind, action, what) in [(cancel, "Cancel", Kind::Plain, Action::Cancel, "cancel"), (push, "Push", Kind::Main, Action::Push, "push")] {
+    for (rect, label, kind, action, what) in [(cancel, "Cancel", Kind::Plain, Action::Cancel, "cancel"), (push, go.as_str(), Kind::Main, Action::Push, "push")] {
         let lit = State::hover(d.over(action));
         look::button(&mut d.p, rect, label, None, kind, lit, d.theme);
         d.say(format_args!("ship {what}"), rect, label);
@@ -836,7 +944,7 @@ fn in_front(state: &State, file: &Row, look: &Look) -> bool {
 fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, look: &Look) {
     let c = d.theme.chrome;
     let file = &state.files[at];
-    let shown = in_front(state, file, look);
+    let shown = d.front && in_front(state, file, look);
     // A row that opens nothing is not lit as one that does.
     let over = state.opens(file) != Opens::Nothing && d.over(Action::File(at));
     if shown || over {
@@ -899,7 +1007,8 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, loo
                 Action::Take(_, how) => how,
                 _ => "resolve",
             };
-            d.say(format_args!("ship-take {at} {name}"), chip, &words);
+            let nth = d.nth(at);
+            d.say(format_args!("ship-take {nth} {name}"), chip, &words);
             chips.push((action, chip));
             said.push(words);
             right = chip.x - gap;
@@ -919,7 +1028,8 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, loo
                 d.p.fill(undo, 5., c.hover);
             }
             d.p.text(undo, link, Style::Title, Align::Center, crate::app::look::link_ink(d.theme));
-            d.say(format_args!("ship-unsettle {at}"), undo, link);
+            let nth = d.nth(at);
+            d.say(format_args!("ship-unsettle {nth}"), undo, link);
             chips.push((action, undo));
         }
         let words = took(state, paused, settled);
@@ -943,7 +1053,8 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, loo
         d.p.text(Rect { x: x + width + d.px(8.), width: rest, ..row }, &folder, Style::Note, Align::Start, c.tertiary);
     }
     let from = if file.from.is_empty() { String::new() } else { format!(" from {}", visible(&file.from)) };
-    d.say(format_args!("ship-file {at}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
+    let nth = d.nth(at);
+    d.say(format_args!("ship-file {nth}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
     d.hit(Action::File(at), row);
     for (action, chip) in chips {
         d.hit(action, chip);
@@ -961,7 +1072,7 @@ pub(super) fn commit_dots(row: Rect, scale: f64) -> Rect {
 /// and the "…" of its menu in their place.
 fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize, look: &Look, remoteless: bool) {
     let c = d.theme.chrome;
-    let shown = look.front == Some(Shown::Commit(commit.key));
+    let shown = d.front && look.front == Some(Shown::Commit(commit.key));
     let mut end = row.x + row.width - d.px(SIDE);
     let dots = commit_dots(row, d.p.scale);
     // Under the pointer, and while its menu is open: the "…" stays then
@@ -1019,19 +1130,20 @@ fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize
 }
 
 /// A group's head: its name in small capitals, how many, and its buttons
-/// as words at the right.
+/// as words at the right. Among repositories the name is as it is written,
+/// as theirs are: one of them is in it.
 fn group_head(d: &mut Draft<'_>, row: Rect, title: &str, count: usize, buttons: &[(&str, Action)]) {
     let c = d.theme.chrome;
     let text = Rect { y: row.y + d.px(12.), height: d.px(18.), ..row };
     let x = row.x + d.px(SIDE + 2.);
-    let upper = title.to_uppercase();
-    let width = d.wide(Style::Note, &upper);
-    d.p.text(Rect { x, width, ..text }, &upper, Style::Note, Align::Start, c.secondary);
+    let title = if d.among.is_some() { title.to_owned() } else { title.to_uppercase() };
+    let width = d.wide(Style::Note, &title);
+    d.p.text(Rect { x, width, ..text }, &title, Style::Note, Align::Start, c.secondary);
     let number = count.to_string();
     let after = x + width + d.px(6.);
     d.p.text(Rect { x: after, width: d.wide(Style::Note, &number), ..text }, &number, Style::Note, Align::Start, c.tertiary);
     let mut right = row.x + row.width - d.px(SIDE);
-    let mut words = vec![format!("{upper} {count}")];
+    let mut words = vec![format!("{title} {count}")];
     for &(label, action) in buttons.iter().rev() {
         let width = d.wide(Style::Message, label) + d.px(10.);
         let rect = Rect { x: right - width, y: text.y - d.px(1.), width, height: d.px(20.) };
@@ -1091,7 +1203,7 @@ fn listed(d: &mut Draft<'_>, row: Rect, state: &State, at: usize, look: &Look) {
     let tick = Tick::of(file);
     let turn = if tick == Tick::On { Action::Unstage(at) } else { Action::Stage(at) };
     let over = d.over(Action::File(at)) || d.over(turn);
-    let shown = in_front(state, file, look);
+    let shown = d.front && in_front(state, file, look);
     if shown || over {
         d.p.fill(Rect { x: row.x + d.px(4.), width: row.width - d.px(8.), ..row }, 6., if shown { c.focus } else { c.hover });
     }
@@ -1099,6 +1211,8 @@ fn listed(d: &mut Draft<'_>, row: Rect, state: &State, at: usize, look: &Look) {
     let square = Rect { x: row.x + d.px(SIDE + 2.), y: row.y + (row.height - side) / 2, width: side, height: side };
     let state_of = crate::app::look::State::hover(d.over(turn));
     match tick {
+        // The next press on the button does not take it.
+        _ if d.pale => several::tick(d, square, tick, state_of),
         Tick::Part => crate::app::look::check_part(&mut d.p, square, state_of, d.theme),
         _ => crate::app::look::check(&mut d.p, square, tick == Tick::On, state_of, d.theme),
     }
@@ -1126,11 +1240,12 @@ fn listed(d: &mut Draft<'_>, row: Rect, state: &State, at: usize, look: &Look) {
         d.p.text(Rect { x: x + width + d.px(8.), width: rest, ..row }, &folder, Style::Note, Align::Start, c.tertiary);
     }
     let from = if file.from.is_empty() { String::new() } else { format!(" from {}", visible(&file.from)) };
-    d.say(format_args!("ship-file {at}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
+    let nth = d.nth(at);
+    d.say(format_args!("ship-file {nth}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
     d.hit(Action::File(at), row);
     // Over the row: a press finds the last that was hit first.
     let mark = Rect { x: row.x, width: square.x + side + d.px(5.) - row.x, ..row };
-    d.say(format_args!("ship-box {at}"), mark, tick.word());
+    d.say(format_args!("ship-box {nth}"), mark, tick.word());
     d.hit(turn, mark);
 }
 
@@ -1194,9 +1309,14 @@ pub fn banner_names(programs: &Programs) -> (bool, Vec<String>) {
 /// What the notice over the changes says while a repository's own programs
 /// wait for the Allow: few words, to be read whole beside Allow and
 /// Details…, which says each of them whole, as a commit's question names
-/// them.
-fn programs_words(programs: &Programs) -> &'static str {
-    if banner_names(programs).0 { "Own Git hooks" } else { "Own programs" }
+/// them. Of several repositories it says whose they are, in fewer words
+/// where there is no room for all.
+fn programs_words(programs: &Programs, name: Option<&str>) -> Vec<String> {
+    let what = if banner_names(programs).0 { "Git hooks" } else { "programs" };
+    match name {
+        None => vec![format!("Own {what}")],
+        Some(name) => vec![format!("{name}: own {what}"), format!("{name}: {}", what.trim_start_matches("Git ")), name.into()],
+    }
 }
 
 /// The one notice over the changes where a repository's own programs wait
@@ -1204,11 +1324,13 @@ fn programs_words(programs: &Programs) -> &'static str {
 /// each of them whole. Where it ends.
 fn programs_notice(d: &mut Draft<'_>, area: Rect, programs: &Programs) -> i32 {
     use crate::app::page::{self, Notice, Part, Tone};
-    let words = programs_words(programs);
     const BUTTONS: [&str; 2] = ["Allow", "Details…"];
-    let notice = Notice { tone: Tone::Warn, icon: None, words, buttons: &BUTTONS, boxed: true };
     let rect = Rect { x: area.x + d.px(12.), y: area.y + d.px(6.), width: area.width - d.px(24.), height: d.px(page::NOTICE) };
-    let laid = page::notice_at(rect, &notice, d.p.scale);
+    let all = programs_words(programs, d.name().map(short).as_deref());
+    let of = |words: &str| page::notice_at(rect, &Notice { tone: Tone::Warn, icon: None, words, buttons: &BUTTONS, boxed: true }, d.p.scale);
+    let words = all.iter().find(|words| of(words).shown == **words).or(all.last()).map_or("", String::as_str);
+    let notice = Notice { tone: Tone::Warn, icon: None, words, buttons: &BUTTONS, boxed: true };
+    let laid = of(words);
     let actions = [Action::Allow, Action::Details];
     let hover = actions.iter().position(|&action| d.over(action)).map(Part::NoticeButton);
     let lit = page::Lit { hover, ..page::Lit::default() };
@@ -1232,16 +1354,17 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     let c = d.theme.chrome;
     let mut y = area.y;
     let mut caret = None;
-    let busy = match work.doing() {
+    let (spare, all) = d.among.as_ref().map_or((0, None), |among| (among.spare, among.busy));
+    let busy = all.or(match work.doing() {
         Some(doing) => Some(doing.says()),
         None => work.wondering().then_some("Checking GitHub…"),
-    };
-    let committing = matches!(work.doing(), Some(Doing::Commit | Doing::Amend | Doing::Push));
+    });
+    let committing = all.is_some() || matches!(work.doing(), Some(Doing::Commit | Doing::Amend | Doing::Push));
     let by = d.writer.map(|writer| writer.by.clone());
     if let Some(form) = &work.form {
         let scale = d.p.scale;
         let field = field(Rect { y, ..area }, form, scale);
-        let field = Rect { y: y + d.px(6.), x: area.x + d.px(12.), width: area.width - d.px(24.), ..field };
+        let field = Rect { y: y + d.px(6.), x: area.x + d.px(12.), width: area.width - d.px(24.), height: field.height + spare };
         d.p.fill(field, 8., c.edge);
         d.p.fill(d.p.inset(field, 1., 1.), 7., tint(well(d.theme), 255));
         let (words, write) = crate::app::writer::corner(field, scale, d.writer.filter(|_| !committing));
@@ -1265,6 +1388,9 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
             d.hit(Action::Write, rect);
         }
         y = field.y + field.height;
+    } else if spare > 0 {
+        several::calm(d, Rect { y, height: spare, ..area });
+        y += spare;
     }
     // On the default branch: what it is, and, where the settings leave it
     // open, the tick that makes a branch first, with the name it will get.
@@ -1301,6 +1427,8 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     let rect = Rect { x: area.x + d.px(12.), y: y + d.px(10.), width: area.width - d.px(24.), height: d.px(30.) };
     // While the last commit is amended, the button says so: Return amends.
     let amending = work.form.as_ref().is_some_and(|form| form.amend);
+    // What the button has room for beside its arrow.
+    let room = |more: bool| f64::from(rect.width) / d.p.scale - if more { 42. } else { 12. };
     if let Some(words) = busy {
         let ink = d.raised(rect, 8., false);
         turning(d, rect, words, step, ink);
@@ -1309,13 +1437,15 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     } else if let Some(next) = next.filter(|_| !amending) {
         let ready = d.away.is_none() && work.plan.is_none() && (next != Step::Commit || state.staged() > 0);
         let label = if branch_first { "Commit on New Branch".to_owned() } else { state.says(next) };
+        let label = d.step(&label, Some(next), room(true));
         let key = (next == Step::Commit && ready).then_some(crate::app::look::COMMAND_RETURN_KEY);
         y = step_button(d, rect, &label, key, ready, work, state);
     } else if amending {
         let ready = d.away.is_none() && work.plan.is_none();
-        y = step_button(d, rect, "Amend Last Commit", ready.then_some(crate::app::look::COMMAND_RETURN_KEY), ready, work, state);
+        let label = d.step("Amend Last Commit", Some(Step::Amend), room(true));
+        y = step_button(d, rect, &label, ready.then_some(crate::app::look::COMMAND_RETURN_KEY), ready, work, state);
     } else if state.onward {
-        let label = state.idle();
+        let label = d.step(&state.idle(), None, room(true));
         y = step_button(d, rect, &label, None, false, work, state);
     }
     if let Some(away) = d.away.clone() {
@@ -1323,7 +1453,10 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         y = d.sentence(area, y, &away, c.label);
         d.say(format_args!("ship away"), Rect { y: top, height: y - top, ..area }, &away);
     } else if let Some(plan) = work.plan.as_ref().filter(|_| busy.is_none()) {
-        let words = format!("Pushing to {}/{} runs this repository’s hooks.", visible(&plan.remote), visible(&plan.target));
+        let words = match d.name() {
+            Some(name) => format!("Pushing {name} to {}/{} runs its hooks.", visible(&plan.remote), visible(&plan.target)),
+            None => format!("Pushing to {}/{} runs this repository’s hooks.", visible(&plan.remote), visible(&plan.target)),
+        };
         let top = y;
         y = d.sentence(area, y, &words, c.secondary);
         d.say(format_args!("ship hooks"), Rect { y: top, height: y - top, ..area }, &words);
@@ -1342,9 +1475,9 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     }
     let problem = work.form.as_ref().and_then(|form| form.problem.as_ref());
     if let (Some(problem), None) = (problem, &d.away) {
-        let top = y;
-        y = d.sentence(area, y, problem, d.theme.status_label("error"));
-        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, problem);
+        let (top, problem) = (y, d.reason(problem));
+        y = d.sentence(area, y, &problem, d.theme.status_label("error"));
+        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, &problem);
         if work.form.as_ref().is_some_and(|form| form.refused.is_some()) {
             y = fixes(d, area, y, by.as_deref());
         }

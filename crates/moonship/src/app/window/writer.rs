@@ -22,7 +22,7 @@ impl Viewer {
         let profiles = projects.profiles.as_deref()?;
         let writes = |profile: &&Profile| crate::projects::writer::writes(profile.agent);
         let named = |name: &str| profiles.iter().filter(writes).find(|profile| profile.id == name);
-        let ws = projects.workspaces.iter().find(|ws| ws.id == id)?;
+        let ws = projects.row_of(id)?;
         let usual = projects.opens_on(Some(ws)).and_then(|id| named(&id));
         let running = ws.terminals.iter().find_map(|&terminal| bar.terminal_facts(terminal).and_then(|facts| Agent::named(facts.app())));
         let own = running.and_then(|agent| usual.filter(|profile| profile.agent == agent).or_else(|| profiles.iter().filter(writes).find(|profile| profile.agent == agent)));
@@ -40,8 +40,7 @@ impl Viewer {
     }
 
     /// The button was pressed: the agent writes the message of the files
-    /// chosen, or stops writing it. Where none can, the message is the
-    /// person's to write, and is asked for.
+    /// chosen, or stops writing it.
     pub(super) fn write_commit(&mut self, view: View) {
         let front = self.shipping.to_write();
         let here = front.as_ref().and_then(|(connection, id, _)| self.commit_writing.iter().find(|writing| writing.is(connection, id)));
@@ -49,6 +48,12 @@ impl Viewer {
             return writing.stop();
         }
         let Some((connection, id, files)) = front else { return };
+        self.write_for(view, connection, id, files);
+    }
+
+    /// The agent writes a message for the repository of this id. Where none
+    /// can, the message is the person's to write, and is asked for.
+    fn write_for(&mut self, view: View, connection: Connection, id: String, files: Vec<String>) {
         let started = match self.writer_of(&connection, &id) {
             Some(writer) => Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files, self.settings.git.told()).ok_or("This computer has no room for another task right now."),
             None => Err("Write a commit message first."),
@@ -58,6 +63,15 @@ impl Viewer {
             Err(reason) => self.shipping.written(&connection, &id, Err(reason.into())),
         }
         view.request_frame();
+    }
+
+    /// A commit in several repositories came to one without a message.
+    pub(super) fn write_for_all(&mut self, view: View) {
+        if let Some((connection, id)) = self.shipping.wants_words()
+            && !self.commit_writing.iter().any(|writing| writing.is(&connection, &id))
+        {
+            self.write_for(view, connection, id, Vec::new());
+        }
     }
 
     /// Takes what the agent wrote into the field it was asked for.

@@ -8,7 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
 
 mod arranged;
+mod several;
 pub use arranged::{not_there, older_there, ProjectGroup, NAMING};
+pub use several::Repository;
+#[cfg(test)]
+pub(crate) use several::told;
 
 #[derive(Clone)]
 pub struct Workspace {
@@ -45,6 +49,10 @@ pub struct Workspace {
     pub checkout: Option<String>,
     /// Of a temp project: a person gave it its name.
     pub named: bool,
+    /// Its Git repositories where it has several, or a folder without Git
+    /// that holds some; the one agents start in first. Empty where the row
+    /// alone stands for its one repository.
+    pub repositories: Vec<Repository>,
 }
 
 /// A project's setup as its computer tells it: the command, whether a
@@ -142,6 +150,8 @@ struct Directory {
     archived: HashSet<String>,
     arranges: bool,
     groups: Vec<ProjectGroup>,
+    several: bool,
+    repositories_unread: bool,
 }
 
 /// The colour and the letters a project chose for its tile, by its folder:
@@ -320,6 +330,7 @@ fn decode(body: &str) -> Option<Directory> {
                 keep_in: text(v, "keepIn").filter(|id| temp && !id.is_empty()),
                 checkout: text(v, "checkout").filter(|folder| temp && !folder.is_empty()),
                 named: temp && v.get("named").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+                repositories: if temp { vec![] } else { Repository::all(body, v) },
             })
         };
     let mut workspaces = list.iter().map(|v| row(v, false)).collect::<Option<Vec<_>>>()?;
@@ -391,6 +402,8 @@ fn decode(body: &str) -> Option<Directory> {
         archived,
         arranges: says("projectOrder"),
         groups,
+        several: says("projectRepositories"),
+        repositories_unread: says("repositoriesUnread"),
     })
 }
 
@@ -530,6 +543,10 @@ pub struct Projects {
     /// its projects.
     pub arranges: bool,
     pub groups: Vec<ProjectGroup>,
+    /// The computer keeps several Git repositories in a project; and what it
+    /// keeps of them could not be read, so that each project has one.
+    pub several: bool,
+    pub repositories_unread: bool,
     /// What is changed of those here, until the computer has it.
     changes: arranged::Changes,
     /// A listing brought a workspace, or one is gone: until this is taken.
@@ -608,6 +625,7 @@ impl Projects {
                     keep_in: None,
                     checkout: None,
                     named: false,
+                    repositories: vec![],
                 });
                 rows.len() - 1
             });
@@ -885,6 +903,7 @@ impl Projects {
         self.formerly = rows.formerly;
         (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
         (self.arranges, self.groups) = (rows.arranges, rows.groups);
+        (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
         self.ready = true;
         self.error = None;
         self.workspaces = rows.workspaces;
@@ -969,6 +988,7 @@ mod tests {
             keep_in: None,
             checkout: None,
             named: false,
+            repositories: vec![],
         };
         workspaces.iter().enumerate().map(row).collect()
     }

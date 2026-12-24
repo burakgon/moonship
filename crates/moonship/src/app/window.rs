@@ -1842,23 +1842,44 @@ impl Viewer {
     }
 
     /// Opens the diff of the workspace in front, at what was pressed or at
-    /// the first file that changed.
-    fn open_review(&mut self, view: View, what: Option<super::changes::Shown>, name: &str) {
+    /// the first file that changed: of one of its repositories, by its id,
+    /// or with none named of the one Changes has chosen.
+    fn open_review(&mut self, view: View, of: Option<&str>, what: Option<super::changes::Shown>, name: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(home) = Home::in_front(bar, self.shipping.older()) else { return };
-        let looks = self.shipping.told().looks;
+        let home = match bar.workspace_in_front() {
+            Some(ws) => {
+                let first = ws.repositories.first().map_or(&ws.id, |one| &one.id);
+                home.of_repository(ws, of.or(self.shipping.chosen()).filter(|id| ws.holds(id)).unwrap_or(first))
+            }
+            None => home,
+        };
+        let looks = self.shipping.told(&home.of).looks;
         self.leave_document();
-        if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
-            self.park_editor();
-            super::changes::recall_shape(self.control, &self.settings.git);
-            let mut changes = Changes::new(home, self.connection.clone(), looks);
-            // Split and folded files as Settings › Diffs says (0.31).
-            changes.split = if self.control { self.review_split } else { self.settings.git.split };
-            changes.folded = self.settings.git.folded;
-            self.notebooks.restore(&mut changes);
-            self.changes = Some(changes);
-        } else if let Some(changes) = &mut self.changes {
-            changes.home = home;
+        let there = self.changes.as_ref().is_some_and(|changes| changes.home.workspace == home.workspace) || self.resume_review(view, &home.workspace);
+        match self.changes.take_if(|_| there) {
+            Some(mut changes) if changes.home.of == home.of => {
+                changes.home = home;
+                self.changes = Some(changes);
+            }
+            before => {
+                if before.is_none() {
+                    self.park_editor();
+                }
+                super::changes::recall_shape(self.control, &self.settings.git);
+                let mut changes = Changes::new(home, self.connection.clone(), looks);
+                // Split and folded files as Settings › Diffs says (0.31).
+                changes.split = if self.control { self.review_split } else { self.settings.git.split };
+                changes.folded = self.settings.git.folded;
+                // One page for the workspace: another repository comes into
+                // the same tab, with its own notes.
+                if let Some(before) = before {
+                    (changes.tab, changes.split) = (before.tab, before.split);
+                    self.notebooks.store(before);
+                }
+                self.notebooks.restore(&mut changes);
+                self.changes = Some(changes);
+            }
         }
         if let Some(changes) = &mut self.changes {
             changes.show(view, what, name);
@@ -1935,12 +1956,13 @@ impl Viewer {
         // What acts in a workspace acts only from that workspace's page,
         // with that workspace in front: never on another's files.
         let front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
-        let acts = matches!(outcome, Outcome::Stage(_) | Outcome::Discard(_) | Outcome::Ask(..) | Outcome::Show(..));
+        let acts = matches!(outcome, Outcome::Stage(_) | Outcome::Discard(_) | Outcome::Ask(..) | Outcome::Show(..) | Outcome::Beside(..));
         if acts && !self.review_in_front(changes, front.as_deref()) {
             view.request_frame();
             return;
         }
         let id = self.bar.as_ref().and_then(Bar::terminal_in_front).unwrap_or(changes.home.terminal);
+        let of = changes.home.of.clone();
         match outcome {
             Outcome::Stay => {
                 let split = changes.split;
@@ -1955,10 +1977,7 @@ impl Viewer {
             }
             // The diff stays until the file has opened. Who cancels a read
             // that takes long is back at the diff, not at a shell.
-            Outcome::File(path, line) => {
-                let workspace = changes.home.workspace.clone();
-                self.open_file_of(view, &workspace, id, path, line);
-            }
+            Outcome::File(path, line) => self.open_file_of(view, &of, id, path, line),
             Outcome::Ask(text, notes) => {
                 // The notes on lines waiting, the diff's and the files' in
                 // one store, go in one message.
@@ -1974,11 +1993,12 @@ impl Viewer {
             }
             Outcome::Menu(under) => self.review_menu(view, under),
             Outcome::Offers(name, offers) => self.pressed_menu(view, &name, offers, menu::Offer::Review),
-            Outcome::About(path, gone) => self.change_menu(view, path, gone),
+            Outcome::About(path, gone) => self.change_menu(view, of, path, gone),
             Outcome::Sources(under) => self.sources_menu(view, under),
-            Outcome::Discard(files) => self.discard_changes(view, files),
+            Outcome::Discard(files) => self.discard_changes(view, &of, files),
             Outcome::Stage(staging) => self.stage_change(view, staging),
-            Outcome::Show(shown, name) => self.open_change_source(view, shown, &name),
+            Outcome::Show(shown, name) => self.open_change(view, &of, shown, &name),
+            Outcome::Beside(one, all) => self.open_in_another(view, &one, all),
             Outcome::Notes(press) => {
                 let place = changes.notes_store();
                 self.notes_press(view, id, place, press);
@@ -2031,7 +2051,7 @@ impl Viewer {
             view.request_frame();
             return true;
         }
-        let files = bar.selection().and_then(|id| self.explorer.catalog(&self.connection, bar, id));
+        let files = bar.selection().and_then(|id| self.explorer.catalog(&self.connection, bar, &bar.stands_at(id)));
         if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale, files) {
             if let Some(id) = select { self.look_at(view, id); }
             self.chat_wants(view);
@@ -4902,7 +4922,7 @@ impl Viewer {
             }
             // As a press on the first file in the panel.
             ["review-changes"] => {
-                self.open_review(view, None, "");
+                self.open_review(view, None, None, "");
                 reply(Ok(()));
             }
             ["computers"] => {

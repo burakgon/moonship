@@ -1,0 +1,415 @@
+//! A project with several Git repositories in the window: Changes with each
+//! of them under its name, the one button that says which it takes, and the
+//! diff page that goes on from one to the next. With one repository nothing
+//! of it is there.
+use super::shipping::{git_in, panel_of, repository, shell_in};
+use super::talking::{open, press};
+use super::*;
+use std::path::{Path, PathBuf};
+
+const RETURN: &str = "key down 24 100000 0d 0d 0d";
+
+/// `web`, with a shell in it, and `server` beside it in one project: each on
+/// a branch of its own, with a server in a folder.
+struct Both {
+    app: App,
+    host: Client,
+    web: PathBuf,
+    server: PathBuf,
+}
+
+impl Both {
+    fn with(prepare: impl FnOnce(&Client, &Path, &Path)) -> Self {
+        let host = Client::new();
+        // Nothing looks at a pull request but what the test does.
+        std::fs::create_dir_all(host.0.join("config")).unwrap();
+        std::fs::write(host.0.join("config/settings"), "pull-watch = off\n").unwrap();
+        let [web, server] = ["web", "server"].map(|name| {
+            let folder = repository(&host, name);
+            let bare = format!("{name}.git");
+            git_in(&host.0, &host.0, &["init", "-q", "--bare", &bare]);
+            git_in(&folder, &host.0, &["remote", "add", "origin", host.0.join(&bare).to_str().unwrap()]);
+            git_in(&folder, &host.0, &["push", "-q", "origin", "main"]);
+            git_in(&folder, &host.0, &["switch", "-q", "-c", "topic"]);
+            folder
+        });
+        shell_in(&host, &web);
+        host.ok(&["projects", "add", web.to_str().unwrap()]);
+        host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", server.to_str().unwrap()]);
+        prepare(&host, &web, &server);
+        host.ok(&["focus", "1"]);
+        let mut app = App::start(&host, &["app", "--control"]);
+        app.ask("resize 1280 800");
+        app.ask("focus in");
+        see(&mut app, "\nship-repository 0 ");
+        Self { app, host, web, server }
+    }
+
+    /// A line of the panel, as it says itself.
+    #[track_caller]
+    fn says(&mut self, line: &str) {
+        let deadline = patience();
+        loop {
+            let panel = panel_of(&mut self.app);
+            if panel.iter().any(|said| said == line) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {line:?} in {panel:#?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Presses the button once it says this, and has said so for a moment.
+    #[track_caller]
+    fn press(&mut self, says: &str) {
+        self.says(&format!("next {says}"));
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.says(&format!("next {says}"));
+        self.app.click("ship next");
+    }
+
+    #[track_caller]
+    fn write_message(&mut self, words: &str) {
+        self.app.click("ship message");
+        self.app.ask(&format!("commit {words}"));
+    }
+
+    /// The last commit of each, by its first line.
+    fn last(&self) -> [String; 2] {
+        [&self.web, &self.server].map(|folder| git_in(folder, &self.host.0, &["log", "-1", "--format=%s"]))
+    }
+}
+
+/// The names on the tabs of files, from the left.
+fn labels(app: &mut App) -> Vec<String> {
+    app.scene().lines().filter_map(|line| line.strip_prefix("file-label ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
+}
+
+/// A file of `web` and two of `server` that are not committed.
+fn changed(_: &Client, web: &Path, server: &Path) {
+    std::fs::write(web.join("README.md"), "two\n").unwrap();
+    std::fs::write(server.join("src/draw.rs"), "one\nTWO\n").unwrap();
+    std::fs::write(server.join("notes.txt"), "new\n").unwrap();
+}
+
+#[test]
+fn the_button_names_the_repository_it_takes() {
+    let mut both = Both::with(changed);
+    // Each under its name with its files, the first with changes chosen.
+    both.says("repository 0 web, chosen, 1 file, 1 added, 1 removed | open");
+    both.says("repository 1 server, 2 files, 2 added, 1 removed | open");
+    both.says("next Commit in web off");
+    both.says("file 0 M README.md +1 −1");
+    both.says("file 1.0 A notes.txt +1");
+    // A tick turns in its own repository and chooses that one.
+    both.app.click("ship-box 1.1");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    both.says("repository 0 web, 1 file, 1 added, 1 removed | open");
+    until(|| git_in(&both.server, &both.host.0, &["diff", "--cached", "--name-only"]) == "src/draw.rs");
+    both.write_message("Draw twice");
+    both.press("Commit 1 File in server");
+    until(|| both.last()[1] == "Draw twice");
+    // Nothing of the other went, and the choice stays where files are left.
+    assert_eq!(both.last(), ["Start", "Draw twice"]);
+    both.says("next Commit in server off");
+    both.says("group Commits since main in server 1 | Open Diff");
+    // Its name, pressed, chooses the other: its message and its commits.
+    both.app.click("ship-repository 0");
+    both.says("next Commit in web off");
+    both.says("repository 0 web, chosen, 1 file, 1 added, 1 removed | open");
+    // Pressed again it folds, and the button stays.
+    both.app.click("ship-repository 0");
+    both.says("repository 0 web, chosen, 1 file, 1 added, 1 removed | folded");
+    both.says("next Commit in web off");
+}
+
+#[test]
+fn a_press_on_a_row_never_moves_the_button() {
+    let mut both = Both::with(changed);
+    both.says("next Commit in web off");
+    // The diff of a file of the other one: the page says whose it is.
+    both.app.click("ship-file 1.1");
+    see(&mut both.app, " M src/draw.rs +1 −1 front\n");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("changes ") && line.ends_with(" server · Uncommitted")));
+    until(|| both.app.ask("copy").contains("+TWO"));
+    both.says("next Commit in web off");
+    // Its last row leads on to the one before, in the same tab.
+    see(&mut both.app, " Next: web, 1 file\n");
+    both.app.click("change next");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("changes ") && line.ends_with(" web · Uncommitted")));
+    until(|| both.app.ask("copy").contains("+two"));
+    assert_eq!(both.app.scene().matches("\nreview-tab ").count(), 1);
+    both.says("file 0 M README.md +1 −1 front");
+    // The menu of what the page is of begins with the repositories.
+    both.app.click("change source");
+    until(|| both.app.picks().starts_with(&["[Repositories]", "web | 1 file | held", "server | 2 files"].map(str::to_owned)));
+    both.app.pick("server");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("changes ") && line.ends_with(" server · Uncommitted")));
+    both.says("next Commit in web off");
+}
+
+/// While an agent works the diff in front follows what it does also in one
+/// that is not the chosen one, where not even the counts tell of it.
+#[test]
+fn the_diff_of_another_than_the_chosen_one_goes_with_what_changes_there() {
+    let mut both = Both::with(changed);
+    both.says("next Commit in web off");
+    both.app.click("ship-file 1.1");
+    until(|| both.app.ask("copy").contains("+TWO"));
+    both.host.ok(&["write", "1", "printf '\\033]7501;state=working:app=claude\\007'; sleep 60\r"]);
+    until(|| both.host.ok(&["status"]).contains("working"));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::write(both.server.join("src/draw.rs"), "one\nTEN\n").unwrap();
+    until(|| both.app.ask("copy").contains("+TEN"));
+    both.says("repository 1 server, 2 files, 2 added, 1 removed | open");
+    both.says("next Commit in web off");
+}
+
+/// A file opened from Changes is the one of its own repository, and its tab
+/// says which where another file has the same name.
+#[test]
+fn files_of_one_name_are_told_apart_by_their_repositories() {
+    let mut both = Both::with(|_, web, server| {
+        std::fs::write(web.join("README.md"), "of web\n").unwrap();
+        std::fs::write(server.join("README.md"), "of server\n").unwrap();
+    });
+    both.says("file 1.0 M README.md +1 −1");
+    both.app.menu_of("ship-file 0");
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app) == ["README.md"]);
+    both.app.menu_of("ship-file 1.0");
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app) == ["web/README.md", "server/README.md"]);
+    both.app.ask("command 21");
+    until(|| both.app.ask("copy").contains("of server"));
+}
+
+/// What is not saved in a file of any of its repositories is said before a
+/// project goes; and none of its files stays open once it is gone.
+#[test]
+fn a_file_not_saved_in_any_repository_is_said_before_its_project_goes() {
+    let mut both = Both::with(|_, web, server| {
+        std::fs::write(web.join("README.md"), "of web\n").unwrap();
+        std::fs::write(server.join("README.md"), "of server\n").unwrap();
+    });
+    both.says("file 1.0 M README.md +1 −1");
+    both.app.menu_of("ship-file 1.0");
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app) == ["README.md"]);
+    both.app.ask("commit Draft ");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true")));
+    both.app.menu_of("workspace local.web");
+    both.app.choose("Remove from Moonship…");
+    until(|| both.app.scene().contains("\nremove-project-says Lost 1 open file with changes you did not save.\n"));
+    both.app.click("remove-project remove");
+    until(|| !both.app.scene().contains("\nworkspace local.web ") && labels(&mut both.app).is_empty());
+    assert_eq!(std::fs::read_to_string(both.server.join("README.md")).unwrap(), "of server\n");
+}
+
+#[test]
+fn after_a_commit_the_next_with_changes_is_chosen_and_a_push_moves_nothing() {
+    let mut both = Both::with(changed);
+    both.app.click("ship-box 0");
+    both.write_message("Say two");
+    both.press("Commit 1 File in web");
+    // What was done stands by its name, as the button is another's now.
+    both.says("said Committed in web.");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    both.says("next Commit in server off");
+    both.says("repository 0 web, No changes, 1 commit to push");
+    assert_eq!(both.last(), ["Say two", "Start"]);
+    // A push of the first is one press on its name away, and stays there.
+    both.app.click("ship-repository 0");
+    both.press("Push Branch in web");
+    let head = git_in(&both.web, &both.host.0, &["rev-parse", "HEAD"]);
+    until(|| std::fs::read_to_string(both.host.0.join("web.git/refs/heads/topic")).is_ok_and(|tip| tip.trim() == head));
+    both.says("repository 0 web, chosen, No changes");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    both.says("repository 0 web, chosen, No changes");
+    assert!(!both.host.0.join("server.git/refs/heads/topic").exists());
+}
+
+#[test]
+fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        install_in(host, "server/.git/hooks/pre-commit", "#!/bin/sh\necho 'no tabs in here' >&2\nexit 1\n");
+    });
+    // The hook of the second waits for its yes, which is asked for by name.
+    both.app.click("ship-repository 1");
+    see(&mut both.app, "\nship allow ");
+    // As the button, it takes no press just as its name is another.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.app.click("ship allow");
+    see(&mut both.app, "\nship programs-allowed ");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.app.click("ship-box 0");
+    both.app.click("ship-box 1");
+    both.says("next Commit 2 Files in server");
+    both.app.click("ship-box 0.0");
+    both.says("next Commit 1 File in web");
+    both.write_message("Two of a kind");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let menu = both.app.menu_from("ship more");
+    assert_eq!(menu.last().map(String::as_str), Some("Commit 3 Files in web and server"), "{menu:?}");
+    both.app.choose("Commit 3 Files in web and server");
+    // The first went; the second says why not, and has the words to go on
+    // with.
+    both.says("said Committed in web.");
+    until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("reason server: ") && line.contains("no tabs in here")));
+    assert_eq!(both.last(), ["Two of a kind", "Start"]);
+    both.says("next Commit 2 Files in server");
+    std::fs::remove_file(both.server.join(".git/hooks/pre-commit")).unwrap();
+    both.press("Commit 2 Files in server");
+    until(|| both.last()[1] == "Two of a kind");
+}
+
+#[test]
+fn words_typed_for_one_are_there_after_the_other() {
+    let mut both = Both::with(changed);
+    let typed = |both: &mut Both| panel_of(&mut both.app).into_iter().find(|line| line.starts_with("message ")).unwrap();
+    both.write_message("Half a thought");
+    until(|| typed(&mut both).contains("Half a thought"));
+    both.app.click("ship-repository 1");
+    both.says("next Commit in server off");
+    assert!(!typed(&mut both).contains("Half a thought"));
+    both.write_message("Another one");
+    both.app.click("ship-repository 0");
+    both.says("next Commit in web off");
+    assert!(typed(&mut both).contains("Half a thought"));
+    // Return in the message is the button's: with nothing staged it commits
+    // nothing in either.
+    both.app.click("ship message");
+    both.app.ask(RETURN);
+    both.app.click("ship-repository 1");
+    until(|| typed(&mut both).contains("Another one"));
+    assert_eq!(both.last(), ["Start", "Start"]);
+}
+
+/// A folder without Git that holds repositories: they are there by
+/// themselves, and one that goes is said by its name.
+#[test]
+fn a_folder_of_repositories_shows_each_and_says_which_one_is_gone() {
+    let host = Client::new();
+    let [api, web] = ["acme/api", "acme/web"].map(|name| repository(&host, name));
+    let acme = host.0.join("acme");
+    std::fs::write(web.join("README.md"), "two\n").unwrap();
+    host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    shell_in(&host, &acme);
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    let says = |app: &mut App, line: &str| until(|| panel_of(app).iter().any(|said| said == line));
+    // The first with changes is chosen, the others stand under it.
+    says(&mut app, "repository 1 web, chosen, 1 file, 1 added, 1 removed | open");
+    says(&mut app, "repository 0 api, No changes");
+    says(&mut app, "next Commit on New Branch in web off");
+    std::fs::rename(&api, host.0.join("api-away")).unwrap();
+    host.ok(&["write", "1", "/bin/sleep 0.2\r"]);
+    until(|| !panel_of(&mut app).iter().any(|line| line.starts_with("repository 0 api, No changes")));
+}
+
+/// With one repository the window is as it always was: the same words and,
+/// to the pixel, the same picture, whether the project ever had another.
+#[test]
+fn a_project_of_one_repository_looks_as_it_did() {
+    let host = Client::new();
+    let [web, server] = ["web", "server"].map(|name| repository(&host, name));
+    git_in(&web, &host.0, &["switch", "-q", "-c", "topic"]);
+    std::fs::write(web.join("README.md"), "two\n").unwrap();
+    let (root, other) = (web.to_str().unwrap(), server.to_str().unwrap());
+    host.ok(&["projects", "add", root]);
+    shell_in(&host, &web);
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nship-file 0 ");
+    let panel = panel_of(&mut app);
+    assert!(panel.contains(&"next Commit off".to_owned()) && panel.contains(&"group CHANGES 1 | Stage All".to_owned()), "{panel:?}");
+    assert!(!panel.iter().any(|line| line.contains(" in web") || line.starts_with("repository ")), "{panel:?}");
+    let menu = app.menu_from("ship more");
+    assert!(!menu.iter().any(|row| row.contains("web")), "{menu:?}");
+    app.ask("key down 35 0 1b 1b 1b");
+    let picture = |app: &mut App, name: &str| {
+        app.ask("mouse move 0 640 700");
+        app.still();
+        let path = host.0.join(name);
+        app.ask(&format!("frame {}", path.display()));
+        std::fs::read(path).unwrap()
+    };
+    let before = picture(&mut app, "before.png");
+    host.ok(&["projects", "repositories", root, "add", other]);
+    see(&mut app, "\nship-repository 1 ");
+    assert_ne!(picture(&mut app, "two.png"), before);
+    host.ok(&["projects", "repositories", root, "remove", other]);
+    until(|| !app.scene().contains("\nship-repository "));
+    see(&mut app, "\nship-file 0 ");
+    assert_eq!(panel_of(&mut app), panel);
+    assert!(picture(&mut app, "after.png") == before, "with one repository again the window looks otherwise than before");
+}
+
+/// A turn of a chat that changed files in two repositories: the button under
+/// the answer has the sum and says where, the page of the turn goes on from
+/// the one to the other, and going back takes the files of both back, which
+/// the question says by their names.
+#[test]
+fn a_turn_is_seen_in_each_repository_it_changed_and_goes_back_in_both() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    // A program in a Terminal finds what Moonship keeps where it is by
+    // itself.
+    std::fs::create_dir_all(host.0.join(".local/state")).unwrap();
+    std::os::unix::fs::symlink(host.0.join("state"), host.0.join(".local/state/moonship")).unwrap();
+    let [web, server] = ["web", "server"].map(|name| {
+        let folder = repository(&host, name);
+        std::fs::write(folder.join("notes.txt"), "as committed\n").unwrap();
+        git_in(&folder, &host.0, &["add", "-A"]);
+        git_in(&folder, &host.0, &["commit", "-q", "-m", "Notes"]);
+        folder.canonicalize().unwrap()
+    });
+    let trusted = [&web, &server].map(|folder| format!(r#""{}":{{"hasTrustDialogAccepted":true}}"#, folder.display())).join(",");
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{trusted}}}}}"#)).unwrap();
+    host.ok(&["projects", "add", web.to_str().unwrap()]);
+    host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", server.to_str().unwrap()]);
+    let chat = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", "claude"]).current_dir(&web).output().unwrap();
+    assert!(chat.status.success(), "{chat:?}");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit writes notes.txt one, ../server/notes.txt one, ../server/new.txt made");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, " 3 files in web and server +3 −2\n");
+    let scene = app.scene();
+    let turn = scene.lines().find(|line| line.starts_with("talk-changes ")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    let page = |app: &mut App, title: &str, words: &str| {
+        until(|| app.scene().lines().any(|line| line.starts_with("changes ") && line.ends_with(&format!(" {title}"))));
+        until(|| app.ask("copy").contains(words));
+    };
+    app.click(&format!("talk-changes {turn}"));
+    page(&mut app, "web · Turn 1", "+one");
+    see(&mut app, " Next: server, 2 files\n");
+    app.click("change next");
+    page(&mut app, "server · Turn 1", "+made");
+    see(&mut app, " Next: web, 1 file\n");
+    app.click("change source");
+    until(|| app.picks().starts_with(&["[Repositories]", "web | 1 file", "server | 2 files | held"].map(str::to_owned)));
+    app.ask("key down 35 0 1b 1b 1b");
+    // Back in the chat: before the message, with the files of both.
+    app.click(&format!("tab {}", String::from_utf8(chat.stdout).unwrap().trim()));
+    see(&mut app, "\ntalk-composer ");
+    let message = app.scene().lines().find(|line| line.starts_with("talk-said ")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    let [x, y, width, height] = rect_of(&app.scene(), &format!("talk-said {message} "));
+    app.ask(&format!("mouse move 0 {} {}", x + width / 2, y + height / 2));
+    app.click(&format!("talk-under {message}/edit"));
+    see(&mut app, "\ntakeback helpers-off ");
+    let question = app.scene().replace('⏎', " ");
+    assert!(question.contains("The files can go back too, in web and server."), "{question}");
+    app.click("takeback helpers-off");
+    see(&mut app, "\ntakeback helpers-on ");
+    app.click("takeback keep");
+    until(|| app.scene().replace('⏎', " ").contains("The files were taken back too, in web and server."));
+    let notes = |folder: &Path| std::fs::read_to_string(folder.join("notes.txt")).unwrap();
+    assert_eq!((notes(&web).as_str(), notes(&server).as_str(), server.join("new.txt").exists()), ("as committed\n", "as committed\n", false));
+}

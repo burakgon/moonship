@@ -233,9 +233,9 @@ impl Explorer {
         self.filter.is_some()
     }
 
-    pub(super) fn catalog(&self, computer: &Connection, bar: &Bar, id: u32) -> Option<Arc<Catalog>> {
+    pub(super) fn catalog(&self, computer: &Connection, bar: &Bar, at: &sidebar::Stand) -> Option<Arc<Catalog>> {
         let source = self.source.as_ref()?;
-        if source.at.terminal != id || !source.current(computer, bar) {
+        if source.at != *at || !source.current(computer, bar) {
             return None;
         }
         self.catalog.clone()
