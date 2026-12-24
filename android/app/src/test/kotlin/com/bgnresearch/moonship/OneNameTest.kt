@@ -49,6 +49,14 @@ class OneNameTest {
         assertEquals(listOf(listOf("Tell the Agent", "Ajana Bildir"), listOf("Open on GitHub", "GitHub’da Aç")), named(R.string.pull_watch, R.string.pull_github))
     }
 
+    /** The button says Edit, so what stands beside it says edited. */
+    @Test fun aMessageThatIsEditedIsCalledSo() {
+        for (name in listOf("wait_changing", "wait_change_first", "rewind_line", "there_rewind_line")) {
+            assertTrue("$name: ${en[name]} ${tr[name]}", "be edited" in en.getValue(name).single() || "being edited" in en.getValue(name).single().lowercase())
+            assertTrue(name, "düzenlen" in tr.getValue(name).single())
+        }
+    }
+
     /** Every button and every row of a menu, in both languages. What only says how things stand is a sentence there as anywhere. */
     @Test fun buttonsAndMenuRowsHaveCapitals() {
         val names = File("src/main/kotlin").walk().filter { it.extension == "kt" }.flatMap { pressed(it.readText()) }.toSortedSet() - said

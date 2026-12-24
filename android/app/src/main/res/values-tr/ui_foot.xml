@@ -48,6 +48,6 @@
 
     <string name="wait_turn">Tur bitince gönderilir</string>
     <string name="wait_held">Bekliyor</string>
-    <string name="wait_changing">Alanda değiştiriliyor. Sıraya Al, onu buraya geri koyar.</string>
-    <string name="wait_change_first">Önce değiştirilmekte olanı sıraya alın ya da geri koyun.</string>
+    <string name="wait_changing">Alanda düzenleniyor. Sıraya Al, onu buraya geri koyar.</string>
+    <string name="wait_change_first">Önce düzenlenmekte olanı sıraya alın ya da geri koyun.</string>
 </resources>

@@ -83,7 +83,7 @@
     <string name="rewind_edit">Edit from Here</string>
     <string name="rewind_title">Edit from Here?</string>
     <string name="rewind_the_message">The message</string>
-    <string name="rewind_line">%1$s returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back.</string>
+    <string name="rewind_line">%1$s returns to the field to be edited and sent again, and the conversation goes back to before it. Undo brings it all back.</string>
     <string name="rewind_files_line">Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are.</string>
     <string name="rewind_no_checkpoint">The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository.</string>
     <string name="rewind_keep">Keep the Files</string>

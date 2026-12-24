@@ -53,6 +53,6 @@
     <!-- The messages that wait at a conversation’s end. -->
     <string name="wait_turn">Sent when the turn ends</string>
     <string name="wait_held">Waits</string>
-    <string name="wait_changing">Being changed in the field. Queue puts it back here.</string>
-    <string name="wait_change_first">Queue or put back the one being changed first.</string>
+    <string name="wait_changing">Being edited in the field. Queue puts it back here.</string>
+    <string name="wait_change_first">Queue or put back the one being edited first.</string>
 </resources>
