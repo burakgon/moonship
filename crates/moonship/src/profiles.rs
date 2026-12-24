@@ -479,9 +479,18 @@ const ISSUED: [&str; 11] = ["sk-", "ghp_", "gho_", "ghs_", "github_pat_", "glpat
 
 /// Whether the variable `name` holding `value` is hidden until it is asked
 /// for alone: its name looks like a key's, or its value begins as keys that
-/// services issue do.
+/// services issue do, or is an address with a password in it.
 pub fn hidden(name: &str, value: &str) -> bool {
-    looks_secret(name) || ISSUED.iter().any(|start| value.starts_with(start))
+    looks_secret(name) || ISSUED.iter().any(|start| value.starts_with(start)) || has_password(value)
+}
+
+/// Whether `value` is an address with a password before its host, as a
+/// database's is: `postgresql://reader:word@host/data`.
+fn has_password(value: &str) -> bool {
+    let Some((who, _)) = value.split_once("://").and_then(|(_, rest)| rest.rsplit_once('@')) else { return false };
+    let Some((_, word)) = who.split(['/', '?', '#']).next().and_then(|place| place.split_once(':')) else { return false };
+    // Where the @ belongs to a path, a port stands there.
+    !word.is_empty() && (who.ends_with(word) || !word.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// The options by which each agent is told which conversation to go on
@@ -2058,6 +2067,13 @@ mod tests {
         }
         for value in ["http://proxy:3128", "sk", "skip-me", "akia", "", "1"] {
             assert!(!hidden("SERVICE_URL", value), "{value}");
+        }
+        // So is an address with a password in it, also one with a / in it.
+        for value in ["postgresql://reader:word@db.example/data", "redis://:1234@cache.example", "https://me:a/b@a.example/x"] {
+            assert!(hidden("DATABASE_URI", value), "{value}");
+        }
+        for value in ["postgresql://db.example/data", "ssh://git@a.example/me/it.git", "http://a.example:3128/@scope/it", "https://a.example/@scope/it", "me:word@a.example", "https://me:@a.example"] {
+            assert!(!hidden("DATABASE_URI", value), "{value}");
         }
         let text = "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x OPENAI_BASE=sk-1 GH_PAT=y\n";
         assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true},{"name":"GH_PAT","hidden":true}]}"#);
