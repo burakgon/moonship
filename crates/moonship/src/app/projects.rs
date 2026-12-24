@@ -40,6 +40,9 @@ pub struct Workspace {
     /// Of a temp project whose folder is in a saved project: the id of
     /// that project's own workspace, where keeping it makes a workspace.
     pub keep_in: Option<String>,
+    /// Of a temp project in a folder inside a repository: the folder of
+    /// the checkout it is in, which the changed files are named from.
+    pub checkout: Option<String>,
     /// Of a temp project: a person gave it its name.
     pub named: bool,
 }
@@ -83,10 +86,9 @@ impl Workspace {
         self.git && self.folder != self.root
     }
 
-    /// The folder its changes are named from: a temp project inside a
-    /// repository has the repository's.
+    /// The folder its changed files are named from.
     pub fn changes_from(&self) -> &str {
-        if self.temp && self.git && std::path::Path::new(&self.folder).starts_with(&self.root) { &self.root } else { &self.folder }
+        self.checkout.as_deref().unwrap_or(&self.folder)
     }
 }
 
@@ -309,6 +311,7 @@ fn decode(body: &str) -> Option<Directory> {
                 setup: v.get("setup").filter(|_| !temp).and_then(|setup| Setup::read(body, setup)),
                 temp,
                 keep_in: text(v, "keepIn").filter(|id| temp && !id.is_empty()),
+                checkout: text(v, "checkout").filter(|folder| temp && !folder.is_empty()),
                 named: temp && v.get("named").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
             })
         };
@@ -582,6 +585,7 @@ impl Projects {
                     setup: None,
                     temp: false,
                     keep_in: None,
+                    checkout: None,
                     named: false,
                 });
                 rows.len() - 1
@@ -927,6 +931,7 @@ mod tests {
             setup: None,
             temp: false,
             keep_in: None,
+            checkout: None,
             named: false,
         };
         workspaces.iter().enumerate().map(row).collect()

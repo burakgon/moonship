@@ -492,6 +492,10 @@ impl Snapshot {
                         let own = super::checkout::folder(Path::new(&w.folder));
                         let checkout = own.to_str().and_then(super::checkout::describe);
                         let mut flags = String::from(r#","temp":true"#);
+                        // Git names its changed files from there.
+                        if own != Path::new(&w.folder) {
+                            flags += &format!(r#","checkout":{}"#, quoted(&own.to_string_lossy()));
+                        }
                         if let Some((project, _)) = self.saved().find(|(saved, _)| !saved.additional && Path::new(&saved.folder) == own) {
                             flags += &format!(r#","keepIn":{}"#, quoted(&project.id));
                         }

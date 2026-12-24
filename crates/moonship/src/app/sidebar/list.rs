@@ -2553,6 +2553,7 @@ mod tests {
                 setup: None,
                 temp: false,
                 keep_in: None,
+                checkout: None,
                 named: false,
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
@@ -3117,6 +3118,7 @@ mod tests {
                         setup: None,
                         temp: false,
                         keep_in: None,
+                        checkout: None,
                         named: false,
                     });
                 }

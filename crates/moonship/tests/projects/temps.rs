@@ -53,6 +53,26 @@ fn a_temp_project_is_a_shell_in_the_folder_as_it_is_and_nothing_of_it_is_saved()
     assert!(inner.is_dir() && !host.0.join("state/restore.projects").exists());
 }
 
+/// Git names what changed from the top of the checkout a folder is in: the
+/// repository's own, or that of a linked worktree, which can lie inside it.
+#[test]
+fn a_temp_project_tells_the_checkout_its_folder_is_in() {
+    let host = Host::new();
+    let repo = host.repo();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    let linked = repo.join(".trees/fix");
+    git(&repo, &["worktree", "add", "-b", "fix", linked.to_str().unwrap()]);
+    std::fs::create_dir(linked.join("src")).unwrap();
+    for (folder, checkout) in [(&repo, None), (&repo.join("src"), Some(&repo)), (&linked, None), (&linked.join("src"), Some(&linked))] {
+        let made = temp_in(&host, folder);
+        let list = host.ok(&["projects", "list"]);
+        let row = temps(&list);
+        assert_eq!((field(row, "folder"), field(row, "root")), (folder.to_str().unwrap(), repo.to_str().unwrap()), "{list}");
+        assert_eq!(row.contains(r#""checkout":"#).then(|| field(row, "checkout")), checkout.map(|at| at.to_str().unwrap()), "{list}");
+        host.ok(&["close", made.split_once(r#""terminal":"#).unwrap().1.split_once(',').unwrap().0]);
+    }
+}
+
 #[test]
 fn a_temp_project_outlives_the_core_and_never_becomes_a_saved_one() {
     let host = Host::new();

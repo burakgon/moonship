@@ -2276,6 +2276,7 @@ mod tests {
             setup: None,
             temp: false,
             keep_in: None,
+            checkout: None,
             named: false,
         }
     }
