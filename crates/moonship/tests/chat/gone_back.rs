@@ -32,6 +32,20 @@ pub(super) fn back(client: &mut Client, id: &str) -> Vec<String> {
     client.ask_lines(&format!(r#"{{"do":"rewind","id":"{id}"}}"#))
 }
 
+/// Undoes a going back. For a moment after it opened a conversation Claude
+/// Code says that it works: it is asked again until it no longer does, for
+/// five seconds.
+pub(super) fn undo(client: &mut Client) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let lines = client.ask_lines(r#"{"do":"undo"}"#);
+        if !lines.last().unwrap().contains("It works now") || Instant::now() > deadline {
+            return lines;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The conversations the stand-in went on in, as it logged them.
 pub(super) fn sessions(ms: &Moonship) -> Vec<String> {
     log(ms).lines().filter_map(|l| l.strip_prefix("session ")).map(str::to_owned).collect()
@@ -77,7 +91,7 @@ fn a_conversation_goes_back_in_its_terminal_and_undo_opens_the_one_it_was() {
     let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
     assert!(copy.contains("Terminal answer to: begun in the terminal") && !copy.contains("the second") && !copy.contains(&old), "{copy}");
     // Undo: what went stands there again, under the ids it had.
-    let undone = client.ask_lines(r#"{"do":"undo"}"#);
+    let undone = undo(&mut client);
     let answer = undone.last().unwrap();
     assert!(answer.contains(&format!(r#""ok":true,"session":"{old}""#)), "{undone:#?}");
     let undone = undone.join("\n");
@@ -139,7 +153,7 @@ fn what_is_said_there_right_before_it_goes_back_is_in_the_conversation_it_was() 
     let went = client.until(|l| l.contains(r#""re":"back""#));
     assert!(went.last().unwrap().contains(r#""ok":true"#), "{went:#?}");
     assert_eq!(last_message(&mut client), message(&first, "the second"), "{went:#?}");
-    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let undone = undo(&mut client).join("\n");
     assert!(undone.contains(r#""ok":true"#), "{undone}");
     assert_eq!(last_message(&mut client), message(&undone, "meanwhile"));
 }
@@ -169,7 +183,7 @@ fn a_conversation_gone_back_in_is_forked_from_one_that_has_the_answer() {
     let told = forked(&mut client, &first, "the second");
     assert!(told.contains("Terminal answer to: the second") && !told.contains(r#""text":"the third""#) && !told.contains("Terminal answer to: the third"), "{told}");
     // Undone, what came back is there to be forked, from the one it was.
-    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let undone = undo(&mut client).join("\n");
     let told = forked(&mut client, &undone, "the third");
     assert!(told.contains("Terminal answer to: the third") && told.contains("the second"), "{told}");
     // Gone back again, and on in the copy.
@@ -193,7 +207,7 @@ fn before_the_first_message_is_a_new_conversation_and_undo_opens_the_one_it_was(
     assert!(!lines.join("\n").contains("A new conversation began"), "{lines:#?}");
     assert_eq!((sessions(&ms), transcripts(&ms)), (vec![new.clone()], 1));
     assert!(!log(&ms).contains("resume "), "{}", log(&ms));
-    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let undone = undo(&mut client).join("\n");
     assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)) && undone.contains("Terminal answer to: the second"), "{undone}");
     shows(&ms, &id, PROMPT);
 }
@@ -240,7 +254,7 @@ fn undo_outlives_the_program_that_read_the_conversation() {
     let (mut client, again) = Client::reach(&ms, &id);
     let again = again.join("\n");
     assert!(again.contains("Went back to before “the second”.") && again.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{again}");
-    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let undone = undo(&mut client).join("\n");
     assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)) && undone.contains("Terminal answer to: the second"), "{undone}");
 }
 
@@ -386,10 +400,22 @@ fn a_conversation_that_opens_slowly_is_waited_for() {
     // A message sent meanwhile waits for it.
     ms.ok(&["write", &id, "heavy\r"]);
     let new = sessions(&ms).pop().unwrap();
-    client.say(r#"{"key":"u-1","do":"undo"}"#);
+    let mut n = 0;
+    let undone = loop {
+        n += 1;
+        let re = format!(r#""re":"u-{n}""#);
+        client.say(&format!(r#"{{"key":"u-{n}","do":"undo"}}"#));
+        let lines = client.until(|l| l.contains(r#""going":"undo""#) || l.contains(&re));
+        // It says that it works for a moment, as it opened the copy.
+        if !lines.last().unwrap().contains("It works now") {
+            break re;
+        }
+        assert!(n < 250, "{lines:#?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     client.say(r#"{"key":"s-1","do":"send","text":"sent meanwhile"}"#);
     let lines = client.until(|l| l.contains("Terminal answer to: sent meanwhile")).join("\n");
-    assert!(lines.contains(r#""re":"u-1","ok":true"#), "{lines}");
+    assert!(lines.contains(&format!(r#"{undone},"ok":true"#)), "{lines}");
     let old = std::fs::read_to_string(transcript(&ms, &began_with(&ms))).unwrap();
     assert!(old.contains("sent meanwhile") && sessions(&ms).last() != Some(&new), "{old}");
 }
@@ -511,7 +537,7 @@ fn a_message_behind_a_summary_is_gone_back_to_before() {
     let new = field(lines.last().unwrap(), "session").unwrap();
     let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
     assert!(copy.contains("Terminal answer to: the second") && !copy.contains("the third") && !copy.contains("compact_boundary"), "{copy}");
-    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    let undone = undo(&mut client).join("\n");
     assert!(undone.contains("Terminal answer to: after the summary") && undone.contains("The conversation was compacted."), "{undone}");
 }
 
