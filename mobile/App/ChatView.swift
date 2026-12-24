@@ -92,7 +92,8 @@ struct ChatView: View {
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))
         .modifier(ChatSetUpQuestion(feed: feed))
-        .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
+        // One pressed in a sheet is shown over that.
+        .fullScreenCover(item: Binding(get: { feed.sheet == nil ? feed.looking : nil }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
         }
         .modifier(ChatDraws(look: feed.drawings))
@@ -490,9 +491,10 @@ extension ChatFeed.Row {
     }
 }
 
-/// Under an answer: what its turn changed, which opens Changes, then the
-/// buttons that copy it and go on from it. The newest answer's buttons have
-/// their words; those of the answers before it are their signs alone.
+/// Under an answer: what its turn changed, which opens Changes, and what ran
+/// in it, which opens What Ran; then the buttons that copy it and go on from
+/// it. The newest answer's buttons have their words; those of the answers
+/// before it are their signs alone.
 private struct ChatAnswerFoot: View {
     let host: Computer
     let terminal: Terminal
@@ -505,20 +507,51 @@ private struct ChatAnswerFoot: View {
     private var files: Int { turn["files"]?.int ?? 0 }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            if newest { line(worded: true) }
-            line(worded: false)
-            // A narrow pane gives up the chevron first, then Fork.
-            line(worded: false, chevron: false)
-            line(worded: false, chevron: false, forks: false)
+        Group {
+            if let ran = ChatRan(turn)?.line { beside(ran) } else { line(chevron: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 32)
     }
 
-    private func line(worded: Bool, chevron: Bool = true, forks: Bool = true) -> some View {
+    /// What ran stands beside the files while there is room, short before
+    /// anything else goes. Where there is none, or something is wrong with
+    /// it, it has a line of its own over the rest.
+    private func beside(_ ran: ChatRan.Line) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if !ran.alone {
+                if newest { line(worded: true, chevron: false, ran: ran) }
+                line(worded: false, chevron: false, ran: ran)
+                line(worded: false, chevron: false, ran: ran, short: true)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                button(ran)
+                if files > 0 || words != nil { line(chevron: false) }
+            }
+        }
+    }
+
+    /// Without what ran.
+    private func line(chevron: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if newest { line(worded: true, chevron: chevron) }
+            line(worded: false, chevron: chevron)
+            // A narrow pane gives up the chevron first, then Fork.
+            if chevron { line(worded: false, chevron: false) }
+            line(worded: false, chevron: false, forks: false)
+        }
+    }
+
+    private func button(_ ran: ChatRan.Line, short: Bool = false) -> some View {
+        ChatRanButton(line: ran, short: short) { feed.openRan(of: turn) }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func line(
+        worded: Bool, chevron: Bool, forks: Bool = true, ran: ChatRan.Line? = nil, short: Bool = false
+    ) -> some View {
         HStack(spacing: 0) {
-            if files > 0 { changes(chevron: chevron).padding(.trailing, worded ? 8 : 4) }
+            if files > 0 { changes(chevron: chevron).padding(.trailing, ran != nil ? 7 : worded ? 8 : 4) }
+            if let ran { button(ran, short: short).padding(.trailing, worded ? 8 : 4) }
             if let words {
                 let ink = newest ? Ink.secondary : Ink.tertiary
                 ChatCopyButton(words: words.copied, worded: worded, ink: ink)
@@ -546,7 +579,8 @@ private struct ChatAnswerFoot: View {
         }
         .fixedSize()
         // As far in as the words it copies.
-        .padding(.leading, files > 0 ? 0 : worded ? -8 : -10)
+        .padding(.leading, files > 0 || ran != nil ? 0 : worded ? -8 : -10)
+        .frame(height: 32)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
@@ -717,21 +751,25 @@ struct ChatBubble: View {
 enum ChatTime {
     /// How long something has run that began at `began`, in milliseconds of
     /// the clock; nothing from a start that is not believable.
-    static func since(_ began: Double, at now: Date) -> String? {
+    static func since(_ began: Double, at now: Date, bundle: Bundle = .main) -> String? {
         let ms = now.timeIntervalSince1970 * 1000 - began
-        return ms >= 0 && ms < 24 * 3600 * 1000 ? duration(Int(ms)) : nil
+        return ms >= 0 && ms < 24 * 3600 * 1000 ? duration(Int(ms), bundle: bundle) : nil
     }
 
     /// No time under a second.
-    static func duration(_ ms: Int) -> String? {
+    static func duration(_ ms: Int) -> String? { duration(ms, bundle: .main) }
+
+    static func duration(_ ms: Int, bundle: Bundle) -> String? {
         guard ms >= 1000 else { return nil }
         let seconds = ms / 1000
-        if seconds < 60 { return String(localized: "\(seconds) s") }
+        if seconds < 60 { return String(localized: "\(seconds) s", bundle: bundle) }
         let minutes = seconds / 60
         if minutes < 60 {
-            return seconds % 60 == 0 ? String(localized: "\(minutes) m") : String(localized: "\(minutes) m \(seconds % 60) s")
+            return seconds % 60 == 0
+                ? String(localized: "\(minutes) m", bundle: bundle)
+                : String(localized: "\(minutes) m \(seconds % 60) s", bundle: bundle)
         }
-        return String(localized: "\(minutes / 60) h \(minutes % 60) m")
+        return String(localized: "\(minutes / 60) h \(minutes % 60) m", bundle: bundle)
     }
 
     /// "Worked for 1 m 12 s · 5 steps".

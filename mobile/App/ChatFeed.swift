@@ -133,6 +133,11 @@ final class ChatFeed {
     @ObservationIgnored let shelf: ChatShelf
     /// The one that was pressed, until it is shown.
     var looking: ChatPicture?
+    /// The run whose output is open in What Ran: where a Duo folds or opens,
+    /// another view of that sheet shows it on.
+    var ranPath: [ChatRan.Run] = []
+    /// A turn opened from there, until the list has brought it into sight.
+    var sought: String?
 
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
@@ -371,13 +376,26 @@ final class ChatFeed {
         case steps(id: String, folded: [ChatItem], shown: [ChatItem], open: Bool = false)
         case note(ChatItem)
         case ask(ChatItem)
-        /// Under a finished turn: "4 files +42 −7", and the buttons that copy
-        /// its last words and go on from them. `newest`: the last of these.
+        /// Under a finished turn: "4 files +42 −7", what ran in it, and the
+        /// buttons that copy its last words and go on from them. `newest`:
+        /// the last of these.
         case foot(ChatItem, words: ChatItem?, newest: Bool = false)
         /// Where the conversation was compacted: a quiet break.
         case compacted(ChatItem)
         /// The end, while it compacts.
         case compacting
+
+        /// The turn it is of.
+        var turn: String? {
+            switch self {
+            case .turn(let item, _, _, _), .foot(let item, _, _): item.id
+            case .steps(_, let folded, let shown, _): (shown.first ?? folded.first)?.turn
+            case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
+                .compacted(let item):
+                item.turn
+            case .compacting: nil
+            }
+        }
 
         var id: String {
             switch self {
@@ -412,16 +430,39 @@ final class ChatFeed {
     }
 
     /// A press on the pictures folded away with a finished turn.
-    func openPictures(of turn: String) {
-        opened = Self.atPictures(of: turn, items, state: state, opened: opened, shows: shows, over: over)
+    func openPictures(of turn: String) { open(turn) { !ChatPicture.of($0).isEmpty } }
+
+    /// What ran in a turn, as it is told now.
+    func ran(in turn: String) -> ChatRan? { items.first { $0.id == turn }.flatMap { ChatRan($0) } }
+
+    /// A press on that. Where there is no row to say of it, it is in the turn
+    /// itself.
+    func openRan(of turn: ChatItem) {
+        guard let ran = ChatRan(turn), !ran.rows(items, me: session.by, device: "").isEmpty else {
+            return openCommands(of: turn.id)
+        }
+        ranPath = []
+        sheet = .ran(turn.id)
+    }
+
+    /// The turn with every command of it in sight, from its head on: those
+    /// What Ran has no row for are there.
+    func openCommands(of turn: String) {
+        open(turn) { $0["verb"]?.string == "run" }
+        sought = turn
+        if case .ran = sheet { sheet = nil }
+    }
+
+    private func open(_ turn: String, at wanted: (ChatItem) -> Bool) {
+        opened = Self.open(turn, at: wanted, items, state: state, opened: opened, shows: shows, over: over)
     }
 
     /// What is open after that: the turn, each folded row of its steps that
-    /// holds a picture, and the steps one stands inside of, so that a single
-    /// press shows them all.
-    static func atPictures(
-        of turn: String, _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide,
-        over: Bool = false
+    /// holds one of those, and the steps one stands inside of, so that a
+    /// single press shows them all.
+    static func open(
+        _ turn: String, at wanted: (ChatItem) -> Bool, _ all: [ChatItem], state: ChatState?, opened: Set<String>,
+        shows: ChatShows = .hide, over: Bool = false
     ) -> Set<String> {
         var opened = opened
         // With everything shown, it is what was folded that is kept there.
@@ -432,7 +473,7 @@ final class ChatFeed {
         opened.insert(turn)
         var within = [String: String]()
         for item in all { within[item.id] = item["in"]?.string }
-        let seen = all.filter { $0.turn == turn && !ChatPicture.of($0).isEmpty }
+        let seen = all.filter { $0.turn == turn && $0.kind == "step" && wanted($0) }
         for step in seen {
             var at = step.id
             while let over = within[at], opened.insert(over).inserted { at = over }
@@ -458,9 +499,10 @@ final class ChatFeed {
         }
         items = inTheirTurns(items)
         let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        // Of each turn its last words, what it left running, and whether it
-        // did anything but answer.
+        // Of each turn its last words, the last of all it holds, what it left
+        // running, and whether it did anything but answer.
         var lastWords = [String: String]()
+        var last = [String: String]()
         var pictures = [String: [ChatPicture]]()
         for item in all where item.kind == "step" {
             guard let turn = item.turn, item["pictures"] != nil else { continue }
@@ -472,8 +514,11 @@ final class ChatFeed {
         for item in items where item.kind == "step" {
             if let turn = item.turn { counted[turn, default: 0] += 1 }
         }
-        for item in items {
+        /// What waits stands over the field, until the conversation ends.
+        func waits(_ item: ChatItem) -> Bool { item.kind == "user" && item.state == "waiting" && !over }
+        for item in items where !waits(item) {
             guard let turn = item.turn else { continue }
+            last[turn] = item.id
             if item.kind == "text" { lastWords[turn] = item.id }
             if item.kind == "step" && item.state == "doing" { running[turn, default: []].append(item) }
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) { worked.insert(turn) }
@@ -492,14 +537,15 @@ final class ChatFeed {
         }
         /// What stays under a finished turn's last words.
         func foot(_ turn: ChatItem, words: ChatItem? = nil) {
-            let files = (turn["files"]?.int ?? 0) > 0
+            // What it changed, and what ran in it.
+            let came = (turn["files"]?.int ?? 0) > 0 || ChatRan.told(turn)
             var words = words
             if !stands(turn.id), let left = running[turn.id] {
                 rows.append(.steps(id: left[0].id, folded: [], shown: left.flatMap(lines)))
                 // Alone under a step, the button would be that step's.
-                if !files { words = nil }
+                if !came { words = nil }
             }
-            if files || words != nil { rows.append(.foot(turn, words: words)) }
+            if came || words != nil { rows.append(.foot(turn, words: words)) }
         }
         var steps = [ChatItem]()
         // A step whose approval is still open isn't drawn as running: the card is it.
@@ -536,9 +582,7 @@ final class ChatFeed {
         }
         /// Whether something a finished turn folds away comes before the item.
         var leftOut = false
-        for item in items {
-            // What waits stands over the field, until the conversation ends.
-            if item.kind == "user", item.state == "waiting", !over { continue }
+        for item in items where !waits(item) {
             let turn = item.turn.flatMap { turns[$0] }
             let finished = turn?["end"]?.string != nil
             let folded = finished && !stands(turn?.id ?? "")
@@ -606,6 +650,12 @@ final class ChatFeed {
             if let turn, finished, item.id == lastWords[turn.id] {
                 flushSteps(open: false)
                 foot(turn, words: item)
+            } else if let turn, finished, !folded, lastWords[turn.id] == nil, item.id == last[turn.id],
+                ChatRan.told(turn)
+            {
+                // One without last words says what ran in it at its end.
+                flushSteps(open: false)
+                foot(turn)
             }
         }
         flushSteps(open: state?.phase == "working")
@@ -795,9 +845,12 @@ enum ChatShows: String, CaseIterable, Identifiable {
 enum ChatSheet: Identifiable, Equatable {
     case panel(ChatPanel)
     case about, running, continueWith, access, shows, note
+    /// What ran in a turn, by its id.
+    case ran(String)
     var id: String {
         switch self {
         case .panel(let panel): "panel-" + panel.rawValue
+        case .ran(let turn): "ran-" + turn
         case .access: "access"
         case .shows: "shows"
         case .note: "note"

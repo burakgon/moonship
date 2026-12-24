@@ -328,6 +328,7 @@ struct ChatSheets: ViewModifier {
                 case .access: ChatAccessSheet(feed: feed)
                 case .shows: ChatShowsSheet(feed: feed)
                 case .note: PlanNoteSheet(terminal: terminal, feed: feed)
+                case .ran(let turn): ChatRanSheet(host: host, feed: feed, turn: turn)
                 case .panel, .about, .running: EmptyView()
                 }
             }

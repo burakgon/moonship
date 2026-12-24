@@ -289,8 +289,15 @@ enum ChatAsk {
     }
 
     private static func who(_ item: ChatItem, said: String?, me: String, device: String) -> String? {
-        let you = device == "iPad" ? String(localized: "you, on the iPad") : String(localized: "you, on the iPhone")
-        return said ?? item["answer"]?["by"]?.string.map { $0 == me ? you : $0 }
+        said ?? item["answer"]?["by"]?.string.map { signed($0, me: me, device: device) }
+    }
+
+    /// Who answered, by the name their device gave with it.
+    static func signed(_ by: String, me: String, device: String, bundle: Bundle = .main) -> String {
+        guard by == me else { return by }
+        return device == "iPad"
+            ? String(localized: "you, on the iPad", bundle: bundle)
+            : String(localized: "you, on the iPhone", bundle: bundle)
     }
 
     /// A question that was answered, its answer, and, at the last of a card,

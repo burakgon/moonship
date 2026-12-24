@@ -394,6 +394,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             _ = feed.state
             _ = feed.opened
             _ = feed.shows
+            _ = feed.sought
             _ = feed.more
             _ = feed.ready
             // What waits at the end: a message being changed, or kept on this phone.
@@ -580,6 +581,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
         store.live = made.live
         guard ids != shown else {
+            seek()
             // A page that brought only a turn's tail: the next one.
             loadIfNearTop()
             return
@@ -616,10 +618,26 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         #if DEBUG
             meter?.applied(before: before, page: came > 0 && !old.isEmpty)
         #endif
+        seek()
         loadIfNearTop()
     }
 
     // MARK: Scrolling
+
+    /// A turn that was opened from elsewhere comes into sight, its first row
+    /// at the top, and is read from there.
+    private func seek() {
+        guard let turn = feed.sought else { return }
+        feed.sought = nil
+        guard let row = shown.first(where: { store.rows[$0]?.turn == turn }), let y = layout.minY(of: row)
+        else { return }
+        let place = min(y - collection.adjustedContentInset.top, end)
+        layout.following = end - place < 48
+        collection.contentOffset.y = place
+        collection.layoutIfNeeded()
+        keepPlace()
+        report()
+    }
 
     private var end: CGFloat {
         max(

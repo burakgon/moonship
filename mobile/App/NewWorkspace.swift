@@ -799,7 +799,7 @@ enum BranchWords {
         turkish(bundle) ? name + "’" + ending(name).dropLast() : name
     }
 
-    private static func turkish(_ bundle: Bundle) -> Bool {
+    static func turkish(_ bundle: Bundle) -> Bool {
         bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
     }
 

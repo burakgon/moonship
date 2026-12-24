@@ -1,0 +1,319 @@
+import MoonshipBridge
+import SwiftUI
+
+/// What ran in a finished turn: a row for each run of tests, build and check
+/// with how it ended, then what else ran, what was seen and what was allowed.
+/// A run opens to its output over the rows; a command without a row of its
+/// own is in the turn. The conversation under it stays where it was read.
+struct ChatRanSheet: View {
+    let host: Computer
+    let feed: ChatFeed
+    let turn: String
+    /// As they were told last: the sheet shows them still while the
+    /// conversation comes anew, and as it goes itself.
+    @State private var last = [ChatRan.Row]()
+    @State private var width: CGFloat = 0
+    @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var scale
+
+    private var told: [ChatRan.Row] {
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        return feed.ran(in: turn)?.rows(feed.items, me: feed.session.by, device: device) ?? []
+    }
+
+    var body: some View {
+        let told = told
+        let rows = told.isEmpty ? last : told
+        NavigationStack(path: Binding(get: { feed.ranPath }, set: { feed.ranPath = $0 })) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id { Rectangle().fill(Plane.line).frame(height: 1 / max(1, scale)) }
+                        ChatRanRow(row: row, feed: feed, turn: turn)
+                    }
+                }
+                .padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .background(theme.raisedSheet)
+            .accessibilityIdentifier("ran-rows")
+            .sheetTitle("What Ran")
+            .wholeSheet(!feed.ranPath.isEmpty)
+            .navigationDestination(for: ChatRan.Run.self) {
+                ChatRanOutput(host: host, feed: feed, turn: turn, opened: $0)
+                    .environment(\.pushedPage, true).sheetPage()
+            }
+        }
+        // Its pictures have the room of the sheet, not of the chat under it.
+        .environment(\.chatWidth, width)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
+        .fittedSheet()
+        .sheetGround(theme.raisedSheet)
+        .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
+            ChatLook(feed: feed, picture: $0)
+        }
+        .onChange(of: told, initial: true) { if !told.isEmpty { last = told } }
+        // The turn is no longer there: it was gone back over, or another
+        // conversation begun.
+        .onChange(of: told.isEmpty && feed.ready, initial: true) {
+            if $1, feed.sheet == .ran(turn) { feed.sheet = nil }
+        }
+    }
+}
+
+/// One row: its sign in a column of their own, its words, and the arrow of
+/// what a press opens.
+private struct ChatRanRow: View {
+    let row: ChatRan.Row
+    let feed: ChatFeed
+    let turn: String
+    @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .body) private var sign = ChatType.mark
+
+    /// At the largest sizes the words need the room more than the signs.
+    private var mark: CGFloat { min(sign, 34) }
+    private static let gap: CGFloat = 11
+
+    var body: some View {
+        switch row {
+        case .untested:
+            line(.unfinished) { words("No tests ran.") }.accessibilityElement(children: .combine)
+        case .run(let run):
+            Button {
+                feed.ranPath = [run]
+            } label: {
+                line(run.sign, opens: true) {
+                    Text(verbatim: run.what).chatFont(size: ChatType.line, design: .monospaced)
+                        .lineLimit(size.isAccessibilitySize ? 6 : 3)
+                    ChatRanEnd(run: run).chatFont(size: 14, digits: true).foregroundStyle(Ink.secondary)
+                    if !run.more.isEmpty { quiet(run.more) }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens its output")
+            .accessibilityIdentifier("ran-run")
+        case .rest(let id, let what, let failed):
+            Button {
+                feed.openCommands(of: turn)
+            } label: {
+                line(nil, opens: true) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            words(verbatim: what)
+                            if let failed {
+                                Spacer(minLength: 0)
+                                quiet(failed)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            words(verbatim: what)
+                            if let failed { quiet(failed) }
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the turn")
+            .accessibilityIdentifier("ran-" + id)
+        case .pictures(let all):
+            // As far in as the words of the other rows.
+            let inset = mark + Self.gap
+            ChatStrip(pictures: all, feed: feed, inset: inset + 2 * (Measure.margin - Measure.edge))
+                .padding(.leading, inset).padding(.vertical, 13)
+        case .clip(_, let name, let bytes, let path):
+            line(.recording) {
+                words(verbatim: name + (bytes.map { " · " + $0 } ?? ""))
+                quiet(path)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ran-clip")
+        case .answer(_, let sign, let what, let who):
+            line(sign) {
+                words(verbatim: what)
+                if let who { quiet(who) }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ran-answer")
+        case .note(_, let what):
+            line(nil) { quiet(what) }.accessibilityIdentifier("ran-note")
+        }
+    }
+
+    private func line(_ sign: ChatRan.Sign?, opens: Bool = false, @ViewBuilder words: () -> some View) -> some View {
+        HStack(spacing: Self.gap) {
+            Group { if let sign { ChatRanSign(sign: sign, size: 16) } else { Color.clear.frame(height: 1) } }
+                .frame(width: mark)
+            VStack(alignment: .leading, spacing: 2, content: words).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if opens {
+                Image(systemName: "chevron.forward").chatFont(size: 12, weight: .semibold)
+                    .foregroundStyle(Ink.tertiary).accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 9).frame(minHeight: 50).contentShape(.rect)
+    }
+
+    private func words(_ words: LocalizedStringKey) -> some View { Text(words).chatFont(size: 16) }
+    private func words(verbatim words: String) -> some View { Text(verbatim: words).chatFont(size: 16) }
+
+    private func quiet(_ words: String) -> some View {
+        Text(verbatim: words).chatFont(size: 14).foregroundStyle(Ink.secondary)
+    }
+}
+
+/// How a run ended; of one that goes on, for how long it has.
+private struct ChatRanEnd: View {
+    let run: ChatRan.Run
+
+    var body: some View {
+        if run.began != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { Text(verbatim: run.ended(at: $0.date)) }
+        } else {
+            Text(verbatim: run.ended)
+        }
+    }
+}
+
+/// A run opened from What Ran: its command whole, what there is to know of
+/// it, and what it printed, from the end of that on. The phone holds the end
+/// of a long output; the rest comes as this opens.
+struct ChatRanOutput: View {
+    let host: Computer
+    let feed: ChatFeed
+    let turn: String
+    /// As it was told when it was pressed.
+    let opened: ChatRan.Run
+    @State private var whole: ChatItem?
+    @State private var failed = false
+    @State private var parts = [Part]()
+    @Environment(\.displayScale) private var scale
+
+    /// As its turn tells it now: one that went on may have ended since.
+    private var run: ChatRan.Run { feed.ran(in: turn)?.runs.first { $0.id == opened.id } ?? opened }
+    private var held: ChatItem? { feed.items.first { $0.id == opened.step } }
+    /// Of one that goes on, what the phone holds, which grows.
+    private var step: ChatItem? { held?.state == "doing" ? held : whole ?? held }
+    /// There is more of it on the computer than here.
+    private var misses: Bool { whole == nil && held?.state != "doing" && (held.map { Self.cut($0) > 0 } ?? true) }
+
+    /// How many bytes are missing at the beginning of an output.
+    private static func cut(_ step: ChatItem) -> Int { step["cut"]?.int ?? 0 }
+
+    /// It is asked for anew as one of these changes: the computer may be
+    /// reached again.
+    private struct Ask: Equatable {
+        let misses, ready: Bool
+        let over: ObjectIdentifier?
+    }
+
+    var body: some View {
+        let run = run
+        let step = step
+        let command = step?.copied ?? run.what
+        let out = step?["out"]?.string ?? ""
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    Text(verbatim: command).chatFont(size: ChatType.small, design: .monospaced)
+                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        .accessibilityIdentifier("ran-command")
+                    ChatCopyButton(name: "Copy Command", words: command)
+                        .padding(.vertical, -14).padding(.trailing, -14)
+                        .accessibilityIdentifier("ran-copy-command")
+                }
+                .padding(.top, Measure.gap)
+                if !run.more.isEmpty {
+                    Text(verbatim: run.more).chatFont(size: 14).foregroundStyle(Ink.secondary).padding(.top, 9)
+                        .accessibilityIdentifier("ran-more-of-it")
+                }
+                Rectangle().fill(Plane.line).frame(height: 1 / max(1, scale)).padding(.vertical, 12)
+                over(out.allSatisfy(\.isNewline), step)
+                ForEach(parts) { part in
+                    Text(verbatim: part.text).chatFont(size: ChatType.output, design: .monospaced)
+                        .foregroundStyle(Ink.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, Measure.margin).padding(.bottom, Measure.margin)
+        }
+        // How it ended is told at the end. What comes later comes over that.
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .accessibilityIdentifier("ran-output")
+        .navigationTitle(Text(verbatim: run.what)).navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(run.ended, sheet: true)
+        .onChange(of: out, initial: true) { parts = Self.parts(out) }
+        .task(id: Ask(misses: misses, ready: feed.ready, over: host.bridge.map(ObjectIdentifier.init))) {
+            if misses { await fetch() }
+        }
+    }
+
+    /// What stands before the output, where it is not here whole.
+    @ViewBuilder private func over(_ nothing: Bool, _ step: ChatItem?) -> some View {
+        if misses, failed {
+            Button("The rest didn’t come. Press again to fetch it.") { Task { await fetch() } }
+                .buttonStyle(.plain).chatFont(size: 14).foregroundStyle(Ink.waitingText)
+                .frame(minHeight: Measure.target).contentShape(.rect)
+                .accessibilityIdentifier("ran-again")
+        } else if misses {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.bottom, 12)
+        } else if let step, Self.cut(step) > 0, step.state != "doing" {
+            let bytes = Int64(Self.cut(step)).formatted(.byteCount(style: .file))
+            Text("The first \(bytes) are not shown.").chatFont(size: 14).foregroundStyle(Ink.secondary)
+                .padding(.bottom, 12)
+        } else if nothing, step?.state != "doing" {
+            Text("No output.").chatFont(size: 14).foregroundStyle(Ink.secondary)
+        }
+    }
+
+    private func fetch() async {
+        failed = false
+        let reply = try? await feed.session.request(["do": "item", "id": opened.step], again: false)
+        guard !Task.isCancelled else { return }
+        whole = reply?["item"].flatMap { ChatItem($0) }
+        failed = whole == nil
+    }
+
+    /// Some lines of an output, by their place from its end: what is here
+    /// keeps its place as the rest comes over it.
+    struct Part: Identifiable, Equatable {
+        let id: Int
+        let text: String
+    }
+
+    /// An output in parts, each laid out as it comes into sight, without the
+    /// empty lines at its end.
+    static func parts(_ printed: String, lines: Int = 40, letters: Int = 4_000) -> [Part] {
+        guard let last = printed.lastIndex(where: { !$0.isNewline }) else { return [] }
+        let out = printed[...last]
+        var parts = [Part]()
+        /// The lines taken together so far, and how many they are.
+        var open = out.endIndex..<out.endIndex
+        var count = 0
+        func close() {
+            if count > 0 { parts.append(Part(id: parts.count, text: String(out[open]))) }
+            count = 0
+        }
+        for line in out.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).reversed() {
+            var line = line
+            // A single one may be as long as a file.
+            while line.utf8.count > letters,
+                let at = line.index(line.endIndex, offsetBy: -letters, limitedBy: line.startIndex), at > line.startIndex
+            {
+                close()
+                (open, count) = (at..<line.endIndex, 1)
+                close()
+                line = line[..<at]
+            }
+            if count == lines || out.utf8.distance(from: line.startIndex, to: open.upperBound) > letters { close() }
+            open = line.startIndex..<(count > 0 ? open.upperBound : line.endIndex)
+            count += 1
+        }
+        close()
+        return parts.reversed()
+    }
+}

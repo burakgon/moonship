@@ -92,15 +92,16 @@ import UIKit
                 if case .steps(_, _, let shown, _) = row { shown.map(\.id) } else { [] }
             }
         }
+        func seen(_ item: ChatItem) -> Bool { !ChatPicture.of(item).isEmpty }
         #expect(shown([]) == [])
         // The turn alone leaves its steps in one folded line.
         #expect(shown(["t1"]) == [])
         // The press opens the lines that hold pictures, one inside a sub-agent's work too; the others stay folded.
-        let opened = ChatFeed.atPictures(of: "t1", all, state: nil, opened: [])
+        let opened = ChatFeed.open("t1", at: seen, all, state: nil, opened: [])
         #expect(opened == ["t1", "b", "fold-a"])
         #expect(shown(opened) == ["a", "b", "c", "f"])
         // Where everything shows, a folded turn opens as it was.
-        #expect(ChatFeed.atPictures(of: "t1", all, state: nil, opened: ["t1"], shows: .everything) == [])
+        #expect(ChatFeed.open("t1", at: seen, all, state: nil, opened: ["t1"], shows: .everything) == [])
     }
 
     private static let png: Data = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48), format: {
