@@ -100,6 +100,29 @@ final class CoveredPagesTests: XCTestCase {
         XCTAssertEqual(field.text, words)
     }
 
+    /// It keeps the keyboard then: the window's own controller, which takes a
+    /// keyboard's commands while no field has it, does not get it back as the
+    /// sheet goes.
+    func testTheFieldOfNewWorkKeepsTheKeyboardOnceItsSheetIsGone() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, words) = (stage.fleet, "Mend the lock")
+        fleet.startWorkspace()
+        fleet.startDraft.words = words
+        try await stage.until("There is no field") { stage.area(words) != nil }
+        let field = try XCTUnwrap(stage.area(words))
+        XCTAssertTrue(field.becomeFirstResponder())
+        try await stage.until("The page does not know that it has the keyboard") { fleet.startDraft.typing }
+        try await Task.sleep(for: .milliseconds(300))
+        fleet.panel = .branches
+        try await stage.sheet()
+        try await stage.until("It has the keyboard under the sheet") { !field.isFirstResponder }
+        fleet.panel = nil
+        try await stage.until("The sheet does not go") { stage.over == nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(field.isFirstResponder && fleet.startDraft.typing)
+    }
+
     /// The pages over a pull request read it again, as its own does, once an
     /// agent's turn has ended: it may have pushed.
     func testThePagesOverAPullRequestReadItAgainAfterATurn() async throws {

@@ -16,6 +16,13 @@ import XCTest
         var body: some View { WindowRoot(fleet: fleet).environment(\.scenePhase, stand.phase) }
     }
 
+    /// It takes a keyboard's commands while no field has it, as the app's own does.
+    private final class Host: UIHostingController<Root> {
+        override var canBecomeFirstResponder: Bool { true }
+        override var inputView: UIView? { noKeyboard }
+        private let noKeyboard = UIView(frame: .zero)
+    }
+
     let fleet = Fleet(windows: ProfileWindows())
     let computer: ScriptedComputer
     private let stand = Stand()
@@ -46,7 +53,7 @@ import XCTest
         fleet.focused = computer.host.id
         before = scene.keyWindow
         window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: Root(fleet: fleet, stand: stand))
+        window.rootViewController = Host(rootView: Root(fleet: fleet, stand: stand))
         window.makeKeyAndVisible()
     }
 

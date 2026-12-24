@@ -89,8 +89,14 @@ struct StartPage: View {
             if draft.typing { draft.askKeyboard() }
         }
         // No keyboard under a sheet, also where the menu that opened it gives
-        // the field its keyboard back a moment later.
-        .onChange(of: typing && covered) { _, under in if under { typing = false } }
+        // the field its keyboard back a moment later. The system takes it as
+        // the sheet comes, and gives it back as that goes: to the window's
+        // own controller, were it taken from the field any sooner.
+        .task(id: typing && covered) {
+            guard typing, covered else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled, covered { typing = false }
+        }
         // Where there is no project yet, its folder comes first.
         .task(id: draft.asked) { if draft.typing, !covered, !now.known || now.source != nil { typing = true } }
         .modifier(StartReads(now: now, slow: $slow))
