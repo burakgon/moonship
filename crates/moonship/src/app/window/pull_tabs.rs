@@ -55,11 +55,15 @@ impl Viewer {
         }
         self.keep_pull_tabs();
         self.close_middle(view);
-        // Its workspace in front, at its first Terminal, as a press on its
-        // row brings it.
+        // Its workspace in front, as a press on its row brings it: at its
+        // first Terminal, or on the page of new work with nothing open there.
         let in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| ws.id == id);
-        if !in_front && let Some(first) = self.first_terminal(id) {
-            self.show_on(view, &computer, first);
+        if !in_front {
+            if let Some(first) = self.first_terminal(id) {
+                self.show_on(view, &computer, first);
+            } else if self.bar.as_ref().is_some_and(|bar| bar.projects.find(id).is_some()) {
+                self.workspace_page(view, id);
+            }
         }
     }
 

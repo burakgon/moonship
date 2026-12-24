@@ -120,6 +120,28 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
     in_its_tab(&mut app);
 }
 
+/// With nothing open in its workspace too: the strip is that workspace's,
+/// and the page new work is written on there is behind the tab.
+#[test]
+fn news_of_a_pull_request_opens_it_in_its_own_tab_with_nothing_open_beside_it() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    host.ok(&["projects", "add", host.0.join("Orbit").to_str().unwrap()]);
+    let atlas = terminal_in(&host, "Atlas", "Shell");
+    until(|| app.row("local.Atlas").is_some());
+    app.back_to("local.Atlas");
+    see(&mut app, &format!("\npane {atlas} "));
+    for open in ["1", &chat] {
+        host.ok(&["close", open]);
+    }
+    until(|| !host.ok(&["layout"]).lines().any(|line| line == "tab 1" || line == format!("tab {chat}")));
+    news(&host, "Checks failed", "0");
+    press_in_bell(&mut app, "Checks failed");
+    in_its_tab(&mut app);
+    app.ask("command 7");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+}
+
 #[test]
 fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification() {
     let host = Client::new();
