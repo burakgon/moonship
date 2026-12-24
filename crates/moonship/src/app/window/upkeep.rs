@@ -2,6 +2,7 @@
 use super::confirm::{Asked, Matter};
 use super::*;
 use crate::app::{
+    page::names,
     projects,
     question::{Question, Tone, Words},
     sidebar::Goes,
@@ -95,6 +96,118 @@ struct Plan {
     more: u32,
     /// actions: the project's actions that run before it is deleted.
     runs: Vec<String>,
+    /// Its repositories, of a project that has several, in their order.
+    parts: Vec<Part>,
+    /// What was made or changed beside those in its folder.
+    loose: Vec<String>,
+}
+
+/// What goes of one of its repositories.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Part {
+    name: String,
+    uncommitted: u32,
+    branch: String,
+    commits: u32,
+    lost: Vec<String>,
+    more: u32,
+}
+
+/// How many lost files are named.
+const LOST: usize = 4;
+
+/// The files at stake, by those that are named of so many.
+fn some(shown: &[String], all: usize) -> String {
+    let rest = all.saturating_sub(shown.len());
+    let rest = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+    format!("{}{rest}", shown.join(", "))
+}
+
+fn commits(n: u32) -> String {
+    if n == 1 { "1 commit is nowhere else".into() } else { format!("{n} commits are nowhere else") }
+}
+
+fn whose(name: &str) -> String {
+    format!("{name}{}", if name.ends_with(['s', 'S']) { "’" } else { "’s" })
+}
+
+/// Up to three by their names; more are counted.
+fn those(names_of: &[String]) -> String {
+    if names_of.len() > 3 { format!("{} repositories", names_of.len()) } else { names(names_of) }
+}
+
+impl Part {
+    fn read(body: &str, value: &crate::json::Value) -> Option<Self> {
+        let number = |key: &str| projects::number(body, value.get(key)?);
+        Some(Self {
+            name: visible(&projects::text(value, "name")?),
+            uncommitted: number("uncommitted")?,
+            branch: visible(&projects::text(value, "branch")?),
+            commits: number("commits")?,
+            lost: projects::array(value, "lost")?.iter().map(|name| Some(visible(name.as_str()?))).collect::<Option<_>>()?,
+            more: number("more")?,
+        })
+    }
+
+    /// The files Git ignores that go with several repositories: of each one
+    /// before a second of any, by the repository they are in.
+    fn all_lost(parts: &[Part]) -> Option<String> {
+        let mut shown: Vec<(usize, usize)> = (0..LOST).flat_map(|n| parts.iter().enumerate().filter(move |(_, part)| part.lost.len() > n).map(move |(of, _)| (of, n))).take(LOST).collect();
+        shown.sort_unstable();
+        let shown: Vec<String> = shown.into_iter().map(|(of, n)| format!("{}/{}", parts[of].name, parts[of].lost[n])).collect();
+        (!shown.is_empty()).then(|| some(&shown, parts.iter().map(Part::at_stake).sum()))
+    }
+
+    fn at_stake(&self) -> usize {
+        self.lost.len() + self.more as usize
+    }
+
+    /// What becomes of the folders and the branches of several.
+    fn go(parts: &[Part]) -> String {
+        let of = |stays: bool| parts.iter().filter(move |part| !part.branch.is_empty() && (part.commits > 0) == stays);
+        let (gone, kept): (Vec<&Part>, Vec<&Part>) = (of(false).collect(), of(true).collect());
+        let named = |parts: &[&Part]| those(&parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>());
+        let all = those(&parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>());
+        if gone.len() == parts.len() {
+            return format!("The folders and branches of {all} go.");
+        }
+        let Some(branch) = gone.iter().chain(&kept).map(|part| &part.branch).next() else { return format!("The folders of {all} go.") };
+        // Elsewhere than in their names they are one branch, and said as one.
+        let one = gone.iter().chain(&kept).all(|part| part.branch == *branch);
+        let count = commits(kept.iter().map(|part| part.commits).sum());
+        let goes = match &gone[..] {
+            [] => String::new(),
+            [part] => format!("{} branch {} goes too", whose(&part.name), part.branch),
+            many if one => format!("The branch {branch} goes too in {}", named(many)),
+            many => format!("The branches of {} go too", named(many)),
+        };
+        let stays = match &kept[..] {
+            [] => String::new(),
+            [part] if goes.is_empty() || !one => format!("{} branch {} stays: {count}", whose(&part.name), part.branch),
+            [part] => format!("{} stays: {count}", whose(&part.name)),
+            many if one && goes.is_empty() => format!("The branch {branch} stays in {}: {count}", named(many)),
+            many if one => format!("it stays in {}: {count}", named(many)),
+            many => format!("{} branches of {} stay: {count}", if goes.is_empty() { "The" } else { "the" }, named(many)),
+        };
+        let between = if goes.is_empty() || stays.is_empty() { "" } else { "; " };
+        format!("Their folders go. {goes}{between}{stays}.")
+    }
+
+    /// What several keep in Git's stash.
+    fn stashed(parts: &[Part]) -> Option<String> {
+        let files = |n: u32| if n == 1 { "1 uncommitted file".to_owned() } else { format!("{n} uncommitted files") };
+        let with: Vec<&Part> = parts.iter().filter(|part| part.uncommitted > 0).collect();
+        let sum: u32 = with.iter().map(|part| part.uncommitted).sum();
+        let said = match &with[..] {
+            [] => return None,
+            [first, rest @ ..] if with.len() <= 3 => {
+                let rest = rest.iter().map(|part| format!("{} of {}", part.uncommitted, part.name));
+                names(&std::iter::once(format!("{} of {}", files(first.uncommitted), first.name)).chain(rest).collect::<Vec<_>>())
+            }
+            many => format!("{} of {} repositories", files(sum), many.len()),
+        };
+        Some(format!("{said} {} kept in Git’s stash.", if sum == 1 { "is" } else { "are" }))
+    }
 }
 
 impl Plan {
@@ -112,19 +225,32 @@ impl Plan {
             lost: names.iter().map(|name| Some(crate::app::text_field::visible(name.as_str()?))).collect::<Option<_>>()?,
             more: number("more")?,
             runs: projects::array(&value, "runs").map(|names| names.iter().filter_map(|n| Some(crate::app::text_field::visible(n.as_str()?))).take(5).collect()).unwrap_or_default(),
+            parts: projects::array(&value, "repositories").unwrap_or_default().iter().map(|part| Part::read(body, part)).collect::<Option<_>>()?,
+            loose: projects::array(&value, "loose").unwrap_or_default().iter().map(|name| Some(visible(name.as_str()?))).collect::<Option<_>>()?,
         })
+    }
+
+    /// What nobody has any more: what Git ignores, and what was made or
+    /// changed beside the repositories, which it knows nothing of.
+    fn lost_words(&self) -> Vec<String> {
+        let all = self.lost.len() + self.more as usize;
+        let ignored = match &self.parts[..] {
+            [] if !self.loose.is_empty() => None,
+            [] => (all > 0).then(|| some(&self.lost[..self.lost.len().min(LOST)], all)),
+            [one] => (one.at_stake() > 0).then(|| some(&one.lost[..one.lost.len().min(LOST)], one.at_stake())),
+            parts => Part::all_lost(parts),
+        };
+        let beside = all.saturating_sub(self.parts.iter().map(Part::at_stake).sum());
+        let loose = (!self.loose.is_empty()).then(|| some(&self.loose[..self.loose.len().min(LOST)], beside));
+        let whose = if self.parts.len() > 1 { "the repositories" } else { "the repository" };
+        let ignored = ignored.map(|files| format!("Lost for good, as Git ignores them: {files}."));
+        ignored.into_iter().chain(loose.map(|files| format!("Lost for good, made or changed beside {whose}: {files}."))).collect()
     }
 
     /// In the order of what matters: what is lost, what still works there,
     /// and then what becomes of the rest.
     fn lines(&self, working: &[String], unsaved: usize) -> Vec<(Tone, String)> {
-        let mut lines = Vec::new();
-        if !self.lost.is_empty() {
-            let shown = self.lost.iter().take(4).map(String::as_str).collect::<Vec<_>>().join(", ");
-            let rest = self.lost.len().saturating_sub(4) + self.more as usize;
-            let rest = if rest > 0 { format!(" and {rest} more") } else { String::new() };
-            lines.push((Tone::Lost, format!("Lost for good, as Git ignores them: {shown}{rest}.")));
-        }
+        let mut lines: Vec<_> = self.lost_words().into_iter().map(|words| (Tone::Lost, words)).collect();
         lines.extend(unsaved_files(unsaved).into_iter().chain(still_working(working)));
         match &self.runs[..] {
             [] => {}
@@ -132,16 +258,17 @@ impl Plan {
             [first @ .., last] => lines.push((Tone::Busy, format!("{} and {last} run first: if one fails, nothing is deleted.", first.join(", ")))),
         }
         lines.push((Tone::Plain, match self.fate.as_str() {
+            "deleted" if self.parts.len() > 1 => Part::go(&self.parts),
             "deleted" if self.branch.is_empty() => "Its folder goes.".into(),
-            "deleted" if self.commits > 0 => {
-                format!("Its folder goes. The branch {} stays: {} nowhere else.", self.branch, if self.commits == 1 { "1 commit is".into() } else { format!("{} commits are", self.commits) })
-            }
+            "deleted" if self.commits > 0 => format!("Its folder goes. The branch {} stays: {}.", self.branch, commits(self.commits)),
             "deleted" => "Its folder and its branch go.".into(),
             "missing" => "Its folder is gone already.".into(),
             "shared" => "The folder stays: another workspace uses it.".into(),
             _ => "The folder and everything in it stay where they are.".into(),
         }));
-        if self.uncommitted > 0 {
+        if self.parts.len() > 1 {
+            lines.extend(Part::stashed(&self.parts).map(|words| (Tone::Plain, words)));
+        } else if self.uncommitted > 0 {
             lines.push((Tone::Plain, format!("{} in Git’s stash.", if self.uncommitted == 1 { "1 uncommitted file is kept".into() } else { format!("{} uncommitted files are kept", self.uncommitted) })));
         }
         match self.terminals.len() {
@@ -521,6 +648,54 @@ mod tests {
         assert_eq!(clean.lines(&[], 0), [(Tone::Plain, "Its folder and its branch go.".into()), (Tone::Plain, "Its tab closes.".into())]);
         let own = Plan { fate: "kept".into(), ..Plan::default() };
         assert_eq!(own.lines(&[], 0), [(Tone::Plain, "The folder and everything in it stay where they are.".into())]);
+    }
+
+    /// Of a piece of work in several repositories each line names those it is
+    /// about, and all of them are asked about.
+    #[test]
+    fn of_several_repositories_it_is_said_what_each_loses_and_keeps() {
+        let told = Plan::read(projects::told::works("deletion")).unwrap();
+        let says = |plan: &Plan| plan.lines(&[], 0).into_iter().map(|(_, text)| text).collect::<Vec<_>>();
+        assert_eq!(says(&told), [
+            "Lost for good, as Git ignores them: server/.env.local.",
+            "Lost for good, made or changed beside the repositories: notes.md.",
+            "Their folders go. The branch ms/fix-login goes too in server and notes; web’s stays: 1 commit is nowhere else.",
+            "1 uncommitted file of server is kept in Git’s stash.",
+            "Its tab closes.",
+        ]);
+        let part = |name: &str, commits: u32, uncommitted: u32, lost: &[&str], more: u32| Part { name: name.into(), branch: "ms/fix".into(), commits, uncommitted, lost: lost.iter().map(|name| (*name).to_owned()).collect(), more };
+        let plan = |parts: Vec<Part>| Plan { fate: "deleted".into(), branch: "ms/fix".into(), parts, ..Plan::default() };
+        // Each repository has a word before any has a second.
+        let all = plan(vec![part("web", 0, 1, &["a", "b", "c", "d", "e"], 2), part("server", 2, 3, &[".env.local"], 0), part("docs", 0, 0, &[], 0)]);
+        assert_eq!(says(&all), [
+            "Lost for good, as Git ignores them: web/a, web/b, web/c, server/.env.local and 4 more.",
+            "Their folders go. The branch ms/fix goes too in web and docs; server’s stays: 2 commits are nowhere else.",
+            "1 uncommitted file of web and 3 of server are kept in Git’s stash.",
+        ]);
+        // Nothing at stake, or everything.
+        let go = |all: &[(&str, u32)]| Part::go(&all.iter().map(|(name, commits)| part(name, *commits, 0, &[], 0)).collect::<Vec<_>>());
+        assert_eq!(go(&[("web", 0), ("server", 0)]), "The folders and branches of web and server go.");
+        assert_eq!(go(&[("web", 0), ("server", 2)]), "Their folders go. web’s branch ms/fix goes too; server’s stays: 2 commits are nowhere else.");
+        assert_eq!(go(&[("docs", 0), ("web", 1), ("server", 2)]), "Their folders go. docs’ branch ms/fix goes too; it stays in web and server: 3 commits are nowhere else.");
+        assert_eq!(go(&[("web", 1), ("server", 2)]), "Their folders go. The branch ms/fix stays in web and server: 3 commits are nowhere else.");
+        assert_eq!(go(&[("a", 0), ("b", 0), ("c", 0), ("d", 0), ("e", 1)]), "Their folders go. The branch ms/fix goes too in 4 repositories; e’s stays: 1 commit is nowhere else.");
+        // A branch of another name was checked out in one of them, or none.
+        let mut two = vec![part("web", 0, 0, &[], 0), part("server", 2, 0, &[], 0)];
+        two[1].branch = "try".into();
+        assert_eq!(Part::go(&two), "Their folders go. web’s branch ms/fix goes too; server’s branch try stays: 2 commits are nowhere else.");
+        two[0].branch = String::new();
+        assert_eq!(Part::go(&two), "Their folders go. server’s branch try stays: 2 commits are nowhere else.");
+        two[1].branch = String::new();
+        assert_eq!(Part::go(&two), "The folders of web and server go.");
+    }
+
+    /// One repository alone in a folder of its own is no more than that; what
+    /// lies beside it there is named all the same.
+    #[test]
+    fn one_repository_with_files_beside_it_says_what_is_lost_of_both() {
+        let body = r#"{"version":1,"key":"ab","workspace":"7f","name":"Idle","folder":"deleted","terminals":[],"uncommitted":0,"branch":"ms/idle","commits":0,"lost":["api/.env","notes.md","plan.md"],"more":0,"repositories":[{"id":"7f","name":"api","folder":"/w/idle/api","uncommitted":0,"branch":"ms/idle","commits":0,"lost":[".env"],"more":0}],"loose":["notes.md","plan.md"]}"#;
+        let says: Vec<_> = Plan::read(body).unwrap().lines(&[], 0).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(says, ["Lost for good, as Git ignores them: .env.", "Lost for good, made or changed beside the repository: notes.md, plan.md.", "Its folder and its branch go."]);
     }
 
     #[test]

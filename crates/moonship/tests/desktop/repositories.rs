@@ -580,6 +580,52 @@ fn work_of(host: &Client, label: &str) -> PathBuf {
     works.next().unwrap_or_else(|| panic!("no {label} in {}", place.display()))
 }
 
+/// Before a piece of work goes, its card says what each repository loses and
+/// what is kept of it, and counts a file open and not saved in any of them.
+#[test]
+fn the_card_of_a_deletion_says_what_each_repository_loses_and_keeps() {
+    let mut both = Both::with(|host, web, server| {
+        std::fs::write(server.join(".git/info/exclude"), ".env\n").unwrap();
+        let list = host.ok(&["projects", "list"]);
+        host.ok(&["projects", "create", first_workspace(&list), "Fix login"]);
+        let work = work_of(host, "fix-login");
+        std::fs::write(work.join("web/README.md"), "half\n").unwrap();
+        git_in(&work.join("web"), &host.0, &["commit", "-qam", "Half done"]);
+        std::fs::write(work.join("server/README.md"), "of server\n").unwrap();
+        std::fs::write(work.join("server/.env"), "KEY=1\n").unwrap();
+        assert!(web.join("README.md").is_file());
+    });
+    let work = work_of(&both.host, "fix-login");
+    both.app.click("workspace local.Fix_login");
+    // The one with files that are not committed is the one chosen.
+    both.says("file 0 M README.md +1 −1");
+    both.app.menu_of("ship-file 0");
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app) == ["README.md"]);
+    both.app.ask("commit Draft ");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true")));
+    let app = &mut both.app;
+    app.menu_of("workspace local.Fix_login");
+    app.choose("Delete…");
+    see(app, "\ndelete card ");
+    until(|| !app.scene().lines().any(|line| line.starts_with("delete confirm ") && line.ends_with(" off")));
+    let scene = app.scene();
+    let says: Vec<&str> = scene.lines().filter_map(|line| line.strip_prefix("delete-says ")).collect();
+    assert_eq!(says, [
+        "Lost Lost for good, as Git ignores them: server/.env.",
+        "Lost 1 open file with changes you did not save.",
+        "Plain Their folders go. server’s branch ms/fix-login goes too; web’s stays: 1 commit is nowhere else.",
+        "Plain 1 uncommitted file of server is kept in Git’s stash.",
+        "Plain Its tab closes.",
+    ]);
+    app.click("delete confirm");
+    until(|| app.row("local.Fix_login").is_none() && !work.exists());
+    until(|| labels(app).is_empty());
+    let branches = |folder: &Path| git_in(folder, &both.host.0, &["branch", "--list", "ms/*"]);
+    assert!(branches(&both.web).contains("ms/fix-login") && !branches(&both.server).contains("ms/fix-login"));
+    assert!(git_in(&both.server, &both.host.0, &["stash", "list"]).contains("Fix login"));
+}
+
 /// Whether the open menu has the submenu "Add Repository".
 fn adds_a_repository(app: &mut App) -> bool {
     app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" sub Add Repository"))
