@@ -305,6 +305,7 @@ final class Fleet {
             host.changed = nil
             host.lookup = nil
             host.onSelect = nil
+            host.inSight = nil
             host.onStatus = nil
             host.onUnclosed = nil
             host.disconnect()
@@ -545,6 +546,7 @@ final class Fleet {
             guard let self, let host else { return }
             show(host)
         }
+        host.inSight = { [weak self] in self?.sessionInSight != false }
         host.onUnclosed = { [weak self, weak host] name in
             if let host { self?.unclosed = Unclosed(host: host, name: name) }
         }

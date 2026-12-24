@@ -303,6 +303,8 @@ struct WindowRoot: View {
             fleet.panelDismissed?()
         }
         .onChange(of: fleet.openPages.isEmpty) { _, away in if away { fleet.panelDismissed?() } }
+        // What came under a page or a sheet is read as that is gone.
+        .onChange(of: fleet.sessionInSight) { _, inSight in if inSight { fleet.current?.readInFront() } }
         .onChange(of: fleet.pendingClose == nil) { fleet.panelDismissed?() }
         .onChange(of: roomForPanes, initial: true) { _, room in fleet.roomForPanes = room }
         .onChange(of: spaceRequest, initial: true) { _, request in

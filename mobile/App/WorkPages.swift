@@ -102,6 +102,20 @@ extension Fleet {
         return terminal.chatFeed().sheet?.page == true
     }
 
+    /// The person can read the session in front: the app is in front and
+    /// open, and nothing lies over that session, be it the list, a page, a
+    /// sheet or a question.
+    var sessionInSight: Bool {
+        guard acceptsNavigation, showsDetail, openPages.isEmpty, panel == nil, picker.source == nil, link == nil,
+            losing == nil, formQuestion == nil, notice == nil, current?.notice == nil
+        else { return false }
+        guard let terminal = currentTerminal, let chat = terminal.openChat,
+            chat.sheet != nil || chat.looking != nil || chat.rewinding != nil || chat.settingUp != nil
+        else { return true }
+        // What its chat has open lies there only while the chat does.
+        return !terminal.showsChatView
+    }
+
     /// Opens a page over its session, with that session in front. Where a
     /// wide screen's column can show it, it stands there instead.
     func open(_ page: WorkPage, of terminal: TerminalID, on host: Computer) {

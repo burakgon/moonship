@@ -207,6 +207,8 @@ final class Computer: Identifiable {
     @ObservationIgnored var lookup: ((UUID) -> Computer?)?
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored var onSelect: (() -> Void)?
+    /// Whether nothing of its window lies over the session in front.
+    @ObservationIgnored var inSight: (() -> Bool)?
     @ObservationIgnored var onStatus: ((Facts) -> Void)?
     /// A tab is still there, though it was asked to close.
     @ObservationIgnored var onUnclosed: ((String) -> Void)?
@@ -238,6 +240,9 @@ final class Computer: Identifiable {
     @ObservationIgnored private var checkingSince: ContinuousClock.Instant?
     @ObservationIgnored private var activeProbe: Task<Void, Never>?
     @ObservationIgnored private var focusedTerminal: TerminalID?
+    /// The Terminals of which its computer was told that they were looked at,
+    /// for as long as it still has them as new.
+    @ObservationIgnored private var toldSeen = Set<TerminalID>()
     @ObservationIgnored private var selectionCheck: Task<Void, Never>?
     @ObservationIgnored private var recent: [TerminalID] = []
     @ObservationIgnored private var lastRoute = 0
@@ -780,7 +785,7 @@ final class Computer: Identifiable {
                     // subscriptions to a verified, already buffered bridge.
                     upgrading = nil
                     earlyScreen = nil
-                    focusedTerminal = nil
+                    (focusedTerminal, toldSeen) = (nil, [])
                     for id in visible { terminals[id]?.switchStream() }
                     projects.disconnect()
                     conversations.disconnect()
@@ -1447,6 +1452,21 @@ final class Computer: Identifiable {
         recent.append(contentsOf: next)
         trimCache()
         focusChanged()
+        readInFront()
+    }
+
+    /// What comes in the session in front while the person looks at it is
+    /// read, and waits for them no longer: its computer is told so, once each
+    /// time. Not by choosing that session once more: a window there goes along
+    /// with that, from under who types in it. A computer that does not know
+    /// the word has it wait until the session is opened again.
+    func readInFront() {
+        toldSeen.formIntersection(layout.unseen)
+        guard showing, canInteract, activeDocument == nil, layout.list != nil, let selected,
+            layout.unseen.contains(selected), inSight?() != false, let bridge, bridge.ready,
+            toldSeen.insert(selected).inserted
+        else { return }
+        _ = try? bridge.subscribe(.list(["seen", String(selected)]), single: true) { _ in }
     }
 
     func trimCache(aggressive: Bool = false) {
@@ -1578,7 +1598,7 @@ final class Computer: Identifiable {
         healthCheck = nil
         activeProbe?.cancel()
         activeProbe = nil
-        focusedTerminal = nil
+        (focusedTerminal, toldSeen) = (nil, [])
         for terminal in terminals.values where !keepingMosh || terminal.roaming == nil { terminal.detach() }
         visible = []
         let old = bridge
