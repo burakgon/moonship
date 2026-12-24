@@ -176,7 +176,8 @@ impl Core {
         let record = speaking(t.screen.records()).filter(|_| !gone);
         let app = agent(id, t, layout).filter(|_| !gone).map(|told| told.app).unwrap_or_default();
         let Some(agent) = Agent::offered(&app).or(t.typed.agent).or_else(|| Agent::offered(layout.program(id))).filter(|agent| SLEEP.contains(agent)) else { return Stands::Never };
-        if layout.program(id) == "moonship" {
+        // Also one that was typed to a shell, or came back in front of one.
+        if layout.program(id) == "moonship" || layout.resumes_by(id).any(|(_, told)| crate::chat::opened_by(&told.argv).is_some()) {
             return if self.shows_its_agent(id) { Stands::Not(asleep::A_CHAT) } else { Stands::Never };
         }
         if t.typed.stopped {
@@ -690,6 +691,12 @@ impl Core {
     fn is_back(&mut self, id: u32) {
         let Some(sleeper) = self.terminals.get_mut(&id).and_then(|t| t.rest.sleeper.take()) else { return };
         sleeper.forget();
+        // In front of a shell it is known by its name before it tells a
+        // Status again, whatever its program is called.
+        self.find_typed(id);
+        if let Some(t) = self.terminals.get_mut(&id).filter(|t| t.typed.back) {
+            t.typed.agent = Some(sleeper.agent);
+        }
         self.changed.insert(id);
         (self.layout_changed, self.restore_changed) = (true, true);
         self.wake_next();

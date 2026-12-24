@@ -134,9 +134,10 @@ impl Wire {
             let mut told = Words(&body);
             match tag {
                 14 if told.number().to_string() == id => {
-                    let (_title, _program, exited, sleep) = (told.words(), told.words(), told.number(), told.number());
+                    let (_title, program, exited, sleep) = (told.words(), told.words(), told.number(), told.number());
                     assert_eq!(exited, 0, "it is told as ended");
-                    let (status, says, _app) = (told.words(), told.words(), told.words());
+                    let (status, says, app) = (told.words(), told.words(), told.words());
+                    assert!(app.starts_with("claude") || program == "claude", "it has no name: {program:?} {app:?}");
                     all.push(Facts { status, message: told.words(), sleep, says });
                 }
                 // The answer to what was asked comes after all of it.
@@ -144,6 +145,15 @@ impl Wire {
                 _ => {}
             }
         }
+    }
+
+    /// What is asked before Terminal `id` closes: the program in front there,
+    /// and whether its work would end.
+    fn runs(&mut self, id: &str) -> (String, bool) {
+        let (tag, body) = self.ask(22, id, &[]);
+        assert_eq!(tag, 15);
+        let mut told = Words(&body);
+        (told.words(), told.number() != 0)
     }
 
     /// Types `keys` into Terminal `id`.
@@ -375,6 +385,85 @@ fn an_agent_put_to_sleep_ends_with_all_it_started_and_keeps_its_terminal() {
     assert_eq!(claude.screen(), shown);
     assert_eq!(state(&ms, &claude.id)[..2], ["asleep", "claude-code"]);
     assert_eq!(files(&ms).iter().filter(|file| file.ends_with(".screen") || file.ends_with(".sleeper")).count(), 2);
+}
+
+/// It wakes in front of its shell again, under an sh that waits for it, and is
+/// known there by its name and asked about before its tab closes. As it ends
+/// it takes both along.
+#[test]
+fn one_typed_to_a_shell_has_its_name_and_its_work_after_it_woke_and_takes_them_along() {
+    let ms = person();
+    let mut claude = Claude::typed(&ms, "claude");
+    claude.falls_asleep();
+    // No name is missing in any of what the list tells meanwhile.
+    let mut list = Wire::follows(&ms);
+    list.told_of(&claude.id);
+    claude.wakes(2);
+    claude.tells("", "", 1, "");
+    claude.does("status working", "told");
+    claude.tells("working", "", 5, "Working");
+    list.told_of(&claude.id);
+    let (name, busy) = Wire::new(&ms).runs(&claude.id);
+    // The kernel of a Mac calls a script by its interpreter.
+    assert!(busy && (name == "claude" || cfg!(target_os = "macos")), "{name:?} {busy}");
+    claude.types("/exit\r");
+    is_a_shell(&ms, &claude.id);
+}
+
+/// Waits until the list tells of Terminal `id` as of a shell at its prompt.
+fn is_a_shell(ms: &Moonship, id: &str) {
+    until("the shell alone", || {
+        let line = facts_line(ms, id);
+        let told: Vec<&str> = line.split('\t').collect();
+        wanted([told[2], told[4], told[6]] == ["sh", "-", "-"], || line.clone())
+    });
+    assert!(!Wire::new(ms).runs(id).1);
+}
+
+/// A chat rests by itself. It is no agent to put to sleep, however it was
+/// opened: typed to a shell, or back after a restart of the computer.
+#[test]
+fn a_chat_is_not_offered_where_a_shell_follows_it_either() {
+    let ms = person();
+    chat::trust_in_records(&ms, &ms.dir.join("folder"));
+    let answers = |id: &str, words: &str| {
+        until("the chat", || { let out = ms.run(&["chat", "send", id, words]); wanted(out.status.success(), || format!("{out:?}\n{}", ms.ok(&["read", id]))) });
+        until("its answer", || { let told = state(&ms, id); wanted(["idle", "done"].contains(&told[0].as_str()), || format!("{told:?}")) });
+        let mut list = Wire::follows(&ms);
+        let told = until("its row", || list.told_of(id).pop().ok_or_else(String::new));
+        assert_eq!((told.sleep, told.says.as_str()), (0, ""), "{told:?}");
+        let out = ms.run(&["sleep", id]);
+        assert!(!out.status.success(), "{out:?}");
+    };
+    let typed = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&typed, at_prompt);
+    ms.ok(&["write", &typed, &format!("'{}' chat --agent claude\r", ms.dir.join("moonship").display())]);
+    answers(&typed, "before the restart");
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    answers(&back, "after the restart");
+}
+
+/// Codex and Antigravity tell no Status before their next message: asleep and
+/// awake again, and asleep again without a word said to it in between.
+#[test]
+fn one_that_tells_nothing_before_its_next_message_sleeps_again_as_soon_as_it_woke() {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, &format!("codex resume {CONVERSATION}\r")]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    for turn in 1..=2 {
+        until("its sleep", || { let out = ms.run(&["sleep", &id, "--anyway"]); wanted(out.status.success(), || format!("{turn}: {out:?}")) });
+        assert_eq!(state(&ms, &id)[..2], ["asleep", "codex"]);
+        assert_eq!(Wire::new(&ms).types(&id, b"\r"), 3);
+        until("its record gone", || wanted(files(&ms).is_empty(), || format!("{turn}: {:?}", files(&ms))));
+        let line = facts_line(&ms, &id);
+        assert_eq!(line.split('\t').nth(6), Some("codex"), "{turn}: {line}");
+    }
+    ms.ok(&["write", &id, "bye\r"]);
+    ms.wait_for_screen(&id, at_prompt);
+    is_a_shell(&ms, &id);
 }
 
 /// Return as each window and phone writes it, and what else a person does

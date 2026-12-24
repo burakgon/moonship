@@ -71,7 +71,7 @@ fn agents() -> Moonship {
 }
 
 /// Claude Code's and Antigravity's own records say they trust `folder`.
-fn trust_in_records(ms: &Moonship, folder: &std::path::Path) {
+pub(super) fn trust_in_records(ms: &Moonship, folder: &std::path::Path) {
     std::fs::create_dir_all(folder).unwrap();
     let folder = folder.canonicalize().unwrap();
     let folder = folder.to_str().unwrap();
