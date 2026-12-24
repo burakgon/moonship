@@ -305,7 +305,8 @@ import Testing
         let page = ListPage(try computer(rows, one, pins: [14]).entries())
         #expect(stands(page) == "kite a14 orbit a1 w:Flaky_test atlas a12 lumen a13 web a7")
         // Of the same group, or of none.
-        #expect(page.steps(of: .project("/code/orbit")) == (nil, .project("/code/atlas")))
+        let steps = page.steps(of: .project("/code/orbit"))
+        #expect(steps.up == nil && steps.down == .project("/code/atlas"))
         #expect(page.steps(of: .project("/code/atlas")).down == nil && page.steps(of: .project("/code/lumen")).up == nil)
         // Kite stands by its pinned Terminal, though it is pinned itself.
         #expect(page.steps(of: .project("/code/kite")).down == nil)

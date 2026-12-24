@@ -352,12 +352,12 @@ struct ChatQueue: View {
                 held = HeldMessage(id, of: ids, tall: ids.map { tall[$0] ?? 0 }, gap: Self.gap, line: line)
             }
         case .moved:
-            guard var held, held.id == id else { return }
+            guard var held, held.id == id, !held.rests else { return }
             let place = held.place
             held.move(by: y - start)
             if held.place == place { self.held = held } else { withAnimation(.snappy) { self.held = held } }
         case .ended, .cancelled:
-            guard held?.id == id else { return }
+            guard let last = held, last.id == id, !last.rests else { return }
             withAnimation(.snappy) {
                 held?.rest(home: step == .cancelled)
             } completion: {

@@ -39,6 +39,10 @@ import Testing
         last.move(by: -95)
         last.rest()
         #expect(last.order == ["a", "c", "b"] && last.way(of: "c") == -70)
+        // On its way there no other finger takes it along.
+        last.move(by: 0)
+        #expect(last.rests && last.order == ["a", "c", "b"] && last.way(of: "c") == -70)
+        last = try held("c")
         last.move(by: -95)
         last.rest(home: true)
         #expect(last.order == ["a", "b", "c"] && last.way(of: "c") == 0 && last.way(of: "b") == 0)
@@ -51,10 +55,11 @@ import Testing
         #expect(last.place == 0 && last.way(of: "c") == -128)
         last.move(by: -5000)
         #expect(last.way(of: "c") > -144 && last.way(of: "c") < -143)
-        last.rest()
-        #expect(last.way(of: "c") == -120)
         last.move(by: 5000)
         #expect(last.place == 2 && last.way(of: "c") < 24 && last.way(of: "c") > 23)
+        last.move(by: -5000)
+        last.rest()
+        #expect(last.way(of: "c") == -120)
         // One that waits alone has nowhere to go.
         #expect(HeldMessage("a", of: ["a"], tall: [40], gap: 10) == nil)
     }

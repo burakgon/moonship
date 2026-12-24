@@ -339,6 +339,7 @@ struct WorkspaceList: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var pixels
+    @Environment(\.wordsGround) private var ground
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var query = ""
     /// The search is in use: the system shows it over the list.
@@ -864,7 +865,7 @@ struct WorkspaceList: View {
     private func listed(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let first = row.id == page.rows.first?.id && fleet.computers.count < 2
         let place = ListPlace(host: host.id, row: row.id)
-        let mark = RowMark(place: place, carrier: carrier) { lift(row, of: page, on: host, $0) }
+        let grip = RowGrip(place: place, carrier: carrier) { lift(row, of: page, on: host, $0) }
         let room: CGFloat =
             switch row.kind {
             // Its plane sets it apart from the rows above it by itself.
@@ -875,7 +876,7 @@ struct WorkspaceList: View {
             case .away(.archived, _): size.between / 2
             case .task, .agent, .helper, .away: 0
             }
-        return look(row, of: page, on: host, mark)
+        return look(row, of: page, on: host, grip)
             .opacity(fleet.moving.away == place ? 0 : 1)
             .padding(.top, room)
             .overlay(alignment: .top) {
@@ -886,24 +887,24 @@ struct WorkspaceList: View {
             }
     }
 
-    /// A row by itself. `mark`: what stands behind its face in the list.
-    @ViewBuilder private func look(_ row: ListRow, of page: ListPage, on host: Computer, _ mark: RowMark? = nil)
+    /// A row by itself. `grip`: what stands behind its face in the list.
+    @ViewBuilder private func look(_ row: ListRow, of page: ListPage, on host: Computer, _ grip: RowGrip? = nil)
         -> some View
     {
         let entry = page.entries[row.entry]
         switch row.kind {
-        case .group: if let group = row.group { self.group(group, row, of: page, on: host, mark) }
-        case .project: project(row, of: page, on: host, mark).opacity(entry.archived ? 0.7 : 1)
-        case .task: task(entry, row, of: page, on: host, mark)
-        case .agent(let n): agent(entry.agents[n], row, of: page, on: host, mark)
-        case .helper(let n): helper(entry.helpers[n], row, of: page, on: host, mark)
-        case .away(let kind, let count): awayLine(kind, count, row: row, mark)
+        case .group: if let group = row.group { self.group(group, row, of: page, on: host, grip) }
+        case .project: project(row, of: page, on: host, grip).opacity(entry.archived ? 0.7 : 1)
+        case .task: task(entry, row, of: page, on: host, grip)
+        case .agent(let n): agent(entry.agents[n], row, of: page, on: host, grip)
+        case .helper(let n): helper(entry.helpers[n], row, of: page, on: host, grip)
+        case .away(let kind, let count): awayLine(kind, count, row: row, grip)
         }
     }
 
     /// What a person takes hold of with a row: what it is of, with all that is
     /// its own, where that has another place to go to.
-    private func lift(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowMark.Face) -> ListLift? {
+    private func lift(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowGrip.Face) -> ListLift? {
         guard let thing = page.thing(of: row), let hold = ListHold(thing, on: page) else { return nil }
         let folds = [.group, .project].contains(row.kind) && !page.folded.contains(thing.word)
         return ListLift(
@@ -913,10 +914,11 @@ struct WorkspaceList: View {
     }
 
     /// A picture of a row, as large as its face.
-    private func picture(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowMark.Face) -> UIImage? {
+    private func picture(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowGrip.Face) -> UIImage? {
         let renderer = ImageRenderer(
             content: look(row, of: page, on: host).frame(width: face.cell.width).environment(fleet)
-                .environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, type).environment(\.pictured, true))
+                .environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, type)
+                .environment(\.wordsGround, ground).environment(\.pictured, true))
         renderer.scale = pixels
         guard let whole = renderer.cgImage else { return nil }
         // The row stands at the foot of its cell.
@@ -952,7 +954,7 @@ struct WorkspaceList: View {
 
     /// A project's Done or Snoozed rows, or a computer's archived projects,
     /// folded into one line with a count.
-    private func awayLine(_ kind: PutAway, _ count: Int, row: ListRow, _ mark: RowMark?) -> some View {
+    private func awayLine(_ kind: PutAway, _ count: Int, row: ListRow, _ grip: RowGrip?) -> some View {
         let open = openedAway.contains(row.id)
         let (symbol, words, id) = switch kind {
         // Those done: "Done" alone says a row's state.
@@ -979,7 +981,7 @@ struct WorkspaceList: View {
                 Image(systemName: open ? "chevron.down" : "chevron.right")
                     .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect).background { mark }
+            .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect).background { grip }
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
         .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
@@ -1092,7 +1094,7 @@ struct WorkspaceList: View {
     /// colour and its name. Folded it says how many agents are there and the
     /// state that asks most, as a project's does.
     private func group(
-        _ group: ProjectGroup, _ row: ListRow, of page: ListPage, on host: Computer, _ mark: RowMark?
+        _ group: ProjectGroup, _ row: ListRow, of page: ListPage, on host: Computer, _ grip: RowGrip?
     ) -> some View {
         let folded = page.folded.contains(group.id)
         let sum = folded ? page.sum(of: group) : nil
@@ -1143,7 +1145,7 @@ struct WorkspaceList: View {
             if inFront(row, of: page, on: host) { plane.fill(Color.primary.opacity(0.12)) }
             // What is held goes in here.
             if fleet.moving.enters(group.id, of: host.id) { plane.fill(GroupDot.ink(group.colour).opacity(0.22)) }
-            mark
+            grip
         }
         .opacity(host.online ? 1 : 0.6)
         .padding(.horizontal, size.groupOutside)
@@ -1152,7 +1154,7 @@ struct WorkspaceList: View {
     /// A project's heading: its tile, name and branch, and the arrow that
     /// folds what is under it. Folded it says how many agents are there and
     /// the state that asks most.
-    private func project(_ row: ListRow, of page: ListPage, on host: Computer, _ mark: RowMark?) -> some View {
+    private func project(_ row: ListRow, of page: ListPage, on host: Computer, _ grip: RowGrip?) -> some View {
         let first = row.entry
         let entry = page.entries[first]
         let folded = page.folded.contains(entry.root)
@@ -1245,7 +1247,7 @@ struct WorkspaceList: View {
                 .accessibilityHidden(!Self.testing)
             }
         }
-        .face(inFront(row, of: page, on: host), mark)
+        .face(inFront(row, of: page, on: host), grip)
         .opacity(host.online ? 1 : 0.6)
         // More room above a project than under it, before its rows.
         .padding(.top, 6)
@@ -1366,7 +1368,7 @@ struct WorkspaceList: View {
 
     /// A workspace made for a task: by its name, with what its one agent
     /// says, or its name over the rows of its agents.
-    private func task(_ entry: ListEntry, _ row: ListRow, of page: ListPage, on host: Computer, _ behind: RowMark?)
+    private func task(_ entry: ListEntry, _ row: ListRow, of page: ListPage, on host: Computer, _ grip: RowGrip?)
         -> some View
     {
         let one = entry.one
@@ -1386,7 +1388,7 @@ struct WorkspaceList: View {
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed,
                 pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
             )
-            .face(inFront(row, of: page, on: host), behind)
+            .face(inFront(row, of: page, on: host), grip)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1424,7 +1426,7 @@ struct WorkspaceList: View {
         }
     }
 
-    private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer, _ behind: RowMark?)
+    private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer, _ grip: RowGrip?)
         -> some View
     {
         let maker = agent.maker
@@ -1439,7 +1441,7 @@ struct WorkspaceList: View {
                 ink: lineInk(agent.state, stopped: agent.stopped),
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed
             )
-            .face(inFront(row, of: page, on: host), behind)
+            .face(inFront(row, of: page, on: host), grip)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1483,7 +1485,7 @@ struct WorkspaceList: View {
     }
 
     /// A Helper, one line under the agent that opened it.
-    private func helper(_ helper: ListHelper, _ row: ListRow, of page: ListPage, on host: Computer, _ behind: RowMark?)
+    private func helper(_ helper: ListHelper, _ row: ListRow, of page: ListPage, on host: Computer, _ grip: RowGrip?)
         -> some View
     {
         let deep = CGFloat(row.deep)
@@ -1535,7 +1537,7 @@ struct WorkspaceList: View {
                     .padding(
                         .leading, size.inside + (deep - 1) * size.step + (large ? size.mark : size.column) / 2 - 0.75)
             }
-            .face(inFront(row, of: page, on: host), behind)
+            .face(inFront(row, of: page, on: host), grip)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1824,12 +1826,12 @@ struct SearchFieldName: UIViewRepresentable {
 
 extension View {
     /// The soft face under the row open beside the work, as a sidebar marks
-    /// the one chosen, with the row's words in inks for it. `mark` stands
+    /// the one chosen, with the row's words in inks for it. `grip` stands
     /// behind it, as large.
-    fileprivate func face(_ lit: Bool, _ mark: RowMark? = nil) -> some View {
+    fileprivate func face(_ lit: Bool, _ grip: RowGrip? = nil) -> some View {
         background {
             RoundedRectangle(cornerRadius: 12).fill(lit ? Color.primary.opacity(0.12) : .clear)
-            mark
+            grip
         }
         .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
     }

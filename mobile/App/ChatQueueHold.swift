@@ -21,6 +21,8 @@ struct HeldMessage: Equatable {
     private(set) var place: Int
     /// How far it is from where it stood.
     private(set) var way: CGFloat = 0
+    /// It was let go of: while it glides to its place no finger has it.
+    private(set) var rests = false
 
     init?(_ id: String, of ids: [String], tall: [CGFloat], gap: CGFloat, line: Line? = nil) {
         guard let at = ids.firstIndex(of: id), ids.count > 1, tall.count == ids.count else { return nil }
@@ -54,7 +56,7 @@ struct HeldMessage: Equatable {
     /// what is held goes past its middle. Beyond the first and the last there
     /// is no place: it goes along a little, and less and less.
     mutating func move(by far: CGFloat) {
-        guard let own = ids.firstIndex(of: id) else { return }
+        guard !rests, let own = ids.firstIndex(of: id) else { return }
         let home = stand(ids)
         let top = (home.tops[id] ?? 0) + far
         let foot = top + tall[own]
@@ -68,6 +70,7 @@ struct HeldMessage: Equatable {
 
     /// It is let go of where it is, or `home`: it goes to its place.
     mutating func rest(home: Bool = false) {
+        rests = true
         if home { place = ids.firstIndex(of: id) ?? place }
         way = (stand(order).tops[id] ?? 0) - (stand(ids).tops[id] ?? 0)
     }

@@ -113,7 +113,7 @@ struct ListLift {
 
 /// Stands behind the face of a row of the list: where that is while something
 /// is moved over it, and what a person takes hold of with it.
-struct RowMark: UIViewRepresentable {
+struct RowGrip: UIViewRepresentable {
     /// Where a row's face is in its cell, and how large that is.
     struct Face {
         let rect: CGRect
@@ -174,7 +174,7 @@ struct RowMark: UIViewRepresentable {
     /// What tells a computer where something of its list was let go of.
     var arranger: ((UUID) -> ListArranger?)?
 
-    private let marks = NSHashTable<RowMark.Mark>.weakObjects()
+    private let marks = NSHashTable<RowGrip.Mark>.weakObjects()
     /// The list whose rows these are.
     private weak var list: UICollectionView?
 
@@ -209,9 +209,11 @@ struct RowMark: UIViewRepresentable {
 
     /// A row stands in the list. Its drag is of the view that has its menu, so
     /// that the system goes from the one to the other.
-    fileprivate func seen(_ mark: RowMark.Mark) {
+    fileprivate func seen(_ mark: RowGrip.Mark) {
         guard mark.window != nil, let found = mark.list else { return }
         marks.add(mark)
+        // Another list took its place, as where the window folds.
+        if carried != nil, found !== list { end() }
         list = found
         let menu = sequence(first: mark as UIView, next: \.superview).first { view in
             view.interactions.contains { $0 is UIContextMenuInteraction }
@@ -225,7 +227,7 @@ struct RowMark: UIViewRepresentable {
     }
 
     /// The rows that are in the list now, and where the face of each is.
-    private func faces() -> [(mark: RowMark.Mark, face: CGRect)] {
+    private func faces() -> [(mark: RowGrip.Mark, face: CGRect)] {
         guard let list else { return [] }
         return marks.allObjects.compactMap { mark in
             guard let cell = mark.cell, !cell.isHidden, list.indexPath(for: cell) != nil else { return nil }
@@ -252,7 +254,9 @@ struct RowMark: UIViewRepresentable {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard let carried, let list, let session else { return }
+        guard let carried, let session else { return }
+        // Gone from under the finger, the list is as it was.
+        guard let list, list.window != nil else { return end() }
         scroll(list, to: session.location(in: list), for: link.targetTimestamp - link.timestamp)
         guard let moving, let page = moving.hold?.page, let sight = sight(carried, page) else { return ring.hide() }
         // Where it is now: the list may have gone on under the finger.
@@ -423,6 +427,15 @@ extension ListCarrier: UIDropInteractionDelegate {
         let proposal = UIDropProposal(operation: .move)
         proposal.prefersFullSizePreview = true
         return proposal
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) {
+        // Where the row's own view went meanwhile, nobody else says that it is over.
+        guard let last = self.session else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if let self, self.session === last { end() }
+        }
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
