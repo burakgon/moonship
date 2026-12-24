@@ -261,8 +261,9 @@ pub fn computers() -> Result<Vec<Computer>, String> {
     Ok(computers)
 }
 
-/// Begins the links anew that another login of this Mac left behind, each on
-/// a thread of its own, as the App starts.
+/// Begins the links anew that another login of this Mac left behind, or that
+/// another Moonship began, as the one before an update, each on a thread of
+/// its own, as the App starts.
 pub fn renew() {
     for host in profile::all().unwrap_or_default() {
         let _ = std::thread::Builder::new().name("link-again".into()).spawn(move || {
@@ -390,6 +391,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         ["serve"] => worker::serve().map_err(|e| e.to_string()),
         ["supervise", name] => worker::supervise(&Host::load(name)?, false).map_err(|e| e.to_string()),
         ["supervise", name, "again"] => worker::supervise(&Host::load(name)?, true).map_err(|e| e.to_string()),
+        ["supervise", name, "over"] => worker::take_over(&Host::load(name)?).map_err(|e| e.to_string()),
         [op @ ("bench" | "ping"), name, tail @ ..] => {
             let count = match tail {
                 [] => {

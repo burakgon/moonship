@@ -827,3 +827,101 @@ fn a_computer_that_connects_once_it_is_chosen_comes_without_what_was_in_front() 
         see(&mut app, "active-computer local ");
     }
 }
+
+/// The processes ssh ran as, one for each try to connect.
+fn dials(pair: &Pair) -> Vec<String> {
+    std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().map(str::to_owned).collect()
+}
+
+fn runs(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+}
+
+/// Has the link be as a Moonship before 0.40 left it: that wrote nothing
+/// into the lock it holds.
+fn begun_before(pair: &Pair) {
+    let its = |path: &std::path::PathBuf| path.extension().is_some_and(|end| end == "lock") && !path.ends_with("core.lock");
+    let locks: Vec<_> = std::fs::read_dir(pair.here.0.join("r")).unwrap().map(|entry| entry.unwrap().path()).filter(its).collect();
+    let [lock] = &locks[..] else { panic!("{locks:?}") };
+    assert!(std::fs::read_to_string(lock).unwrap().starts_with(env!("CARGO_PKG_VERSION")));
+    std::fs::write(lock, "").unwrap();
+}
+
+fn online(pair: &Pair) -> bool {
+    pair.here.ok(&["bridge", "status", "studio"]).contains("\tonline\t")
+}
+
+/// A window that was there for long enough to begin each link that it would.
+fn started(pair: &Pair) {
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("\ncomputer studio "));
+    std::thread::sleep(std::time::Duration::from_millis(900));
+}
+
+#[test]
+fn a_link_of_the_moonship_before_an_update_is_the_new_ones_as_its_window_starts() {
+    let pair = Pair::new();
+    let own = dials(&pair).len();
+    // One of this version stays.
+    started(&pair);
+    assert_eq!(dials(&pair).len(), own);
+    // The one before judged less, and told the other computer so.
+    std::fs::write(pair.here.0.join("gates"), "1").unwrap();
+    pair.run(&["bridge", "reconnect", "studio"]);
+    std::fs::remove_file(pair.here.0.join("gates")).unwrap();
+    begun_before(&pair);
+    let add = || pair.here.run(&["--on", "studio", "mcp", "add", "--", "serve"]);
+    assert!(String::from_utf8_lossy(&add().stderr).contains("has an older Moonship: update it there"), "{:?}", add());
+    // What waits here for a program over there waits on.
+    let id = pair.run(&["--on", "studio", "open", "--", "sh", "-c", "read line; echo got-$line; exit 17"]);
+    let mut waits = pair.here.command(&["--on", "studio", "wait", id.trim()]).spawn().unwrap();
+    let before = dials(&pair);
+    // Two windows that start at once begin it once.
+    let mut apps = std::thread::scope(|scope| [(); 2].map(|()| scope.spawn(|| App::start(&pair.here, &["app", "--control"]))).map(|app| app.join().unwrap()));
+    until(|| dials(&pair).len() > before.len() && !runs(before.last().unwrap()) && online(&pair));
+    for app in &mut apps {
+        until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(dials(&pair).len(), before.len() + 1);
+    let added = add();
+    assert!(added.status.success(), "{added:?}");
+    assert!(waits.try_wait().unwrap().is_none());
+    pair.run(&["--on", "studio", "write", id.trim(), "on\r"]);
+    assert_eq!(waits.wait().unwrap().code(), Some(17));
+}
+
+#[test]
+fn a_link_of_the_moonship_before_goes_on_where_no_new_one_comes_about() {
+    let pair = Pair::new();
+    begun_before(&pair);
+    let ssh = pair.here.0.join("ssh");
+    let works = std::fs::read_to_string(&ssh).unwrap();
+    let put = |script: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let new = pair.here.0.join("ssh.new");
+        std::fs::write(&new, script).unwrap();
+        crate::stand_ins::ready_to_run(&new);
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::rename(&new, &ssh).unwrap();
+    };
+    // The window's ssh is let in no more, as without the agent that has the key.
+    put(&format!("#!/bin/sh\necho $$ >> '{}/connections'\necho 'dev@studio: Permission denied (publickey).' >&2\nexit 255\n", pair.here.0.display()));
+    let before = dials(&pair);
+    started(&pair);
+    assert!(online(&pair) && runs(before.last().unwrap()) && dials(&pair).len() == before.len() + 1);
+    assert_eq!(pair.run(&["--on", "studio", "open", "--", "cat"]).trim(), "1");
+    // One the person disconnected stays so.
+    pair.run(&["bridge", "disconnect", "studio"]);
+    put(&works);
+    started(&pair);
+    assert!(!online(&pair) && dials(&pair).len() == before.len() + 1);
+    // One that is just connecting is waited for, by whoever began it too.
+    put(&works.replace("set -eu\n", "set -eu\nsleep 1\n"));
+    let connects = pair.here.command(&["bridge", "connect", "studio"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).spawn().unwrap();
+    until(|| pair.here.ok(&["bridge", "status", "studio"]).contains("\tconnecting\t"));
+    begun_before(&pair);
+    let _app = App::start(&pair.here, &["app", "--control"]);
+    assert!(connects.wait_with_output().unwrap().status.success());
+    until(|| dials(&pair).len() == before.len() + 3 && !runs(&dials(&pair)[before.len() + 1]) && online(&pair));
+}

@@ -179,6 +179,17 @@ impl Paths {
             .mode(0o600)
             .open(self.file("lock"))
     }
+    /// Takes the link's lock, and writes into it which Moonship holds the
+    /// link from now on; none where another process has it.
+    fn claim(&self) -> io::Result<Option<File>> {
+        let mut lock = self.lock()?;
+        if !sys::try_lock(&lock)? {
+            return Ok(None);
+        }
+        // Where a full disk takes no word, the next App begins it anew.
+        let _ = lock.set_len(0).and_then(|()| write!(lock, "{} {}", Version::current(), std::process::id()));
+        Ok(Some(lock))
+    }
     fn running(&self) -> io::Result<bool> {
         // Probing with an exclusive flock can race another probe or the
         // worker that is starting. Only the active worker owns this socket.
@@ -199,6 +210,19 @@ impl Paths {
             sys::peer_pid(socket.as_raw_fd())
         };
         holder().is_some_and(|pid| crate::login::another(pid as sys::Pid)) || self.ended_with_its_login()
+    }
+    /// Which Moonship holds the link, as it wrote into the lock it holds:
+    /// none where one of before 0.40 does, which wrote nothing.
+    fn holder(&self) -> Option<Version> {
+        let told = fs::read_to_string(self.file("lock")).ok()?;
+        let (version, pid) = told.split_once(' ')?;
+        sys::process(pid.parse().ok()?)?;
+        Version::parse(version)
+    }
+    /// Whether the link is another Moonship's than this, as after an update:
+    /// it lives on with what that one knew, and tells the other computer so.
+    fn of_another_version(&self) -> bool {
+        self.running().unwrap_or(false) && self.holder() != Some(Version::current())
     }
     fn ended_with_its_login(&self) -> bool {
         matches!(self.status(), Status::Offline(why) if why == LOGIN_ENDED)
@@ -325,13 +349,28 @@ pub struct Destination {
 
 impl Destination {
     /// Begins the link of a computer anew in this login of the Mac, where
-    /// another login left it behind. Nothing runs in one: what a person has
-    /// there runs on that computer, and goes on.
+    /// another login left it behind, and by this Moonship, where another
+    /// began it. Nothing runs in one: what a person has there runs on that
+    /// computer, and goes on.
     pub(super) fn renew(host: &Host) -> io::Result<()> {
-        if Paths::for_host(host)?.left_behind() {
+        let paths = Paths::for_host(host)?;
+        if paths.left_behind() {
             Self::connect(host)?;
+        } else if paths.of_another_version() {
+            // It does all of it itself: the App may be quit meanwhile.
+            Self::supervisor(host, Some("over"))?.wait()?;
         }
         Ok(())
+    }
+    fn supervisor(host: &Host, how: Option<&str>) -> io::Result<Child> {
+        let mut command = Command::new(crate::beside::own()?);
+        command
+            .args(["bridge", "supervise", &host.name])
+            .args(how)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cli::detached(&mut command)
     }
     // Listing a computer must never start or restart its transport.
     pub(super) fn online(host: &Host) -> io::Result<Option<Self>> {
@@ -365,14 +404,7 @@ impl Destination {
         }
         let mut child = None;
         if !paths.running()? {
-            let mut command = Command::new(crate::beside::own()?);
-            command
-                .args(["bridge", "supervise", &host.name])
-                .args(again.then_some("again"))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            child = Some(cli::detached(&mut command)?);
+            child = Some(Self::supervisor(host, again.then_some("again"))?);
         }
         let started = Instant::now();
         loop {
@@ -513,21 +545,81 @@ fn greeting(bytes: &[u8]) -> usize {
     (0..bytes.len()).find(|&at| bytes[at..].starts_with(MAGIC) || MAGIC.starts_with(&bytes[at..])).unwrap_or(bytes.len())
 }
 
-fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> io::Result<bool> {
-    let mut child = ssh(host, &serving(host))?;
-    let stderr = child.stderr.take().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let version = paths.file("version");
-    std::thread::spawn(move || {
-        let _ = tx.send(diagnostic(stderr, |told| {
-            let _ = fs::write(&version, told.to_string());
-        }));
-    });
+/// The ssh of a link, and what it says beside: ended with it.
+struct Ssh {
+    child: Child,
+    said: std::sync::mpsc::Receiver<String>,
+}
+
+impl Ssh {
+    fn dial(host: &Host, paths: &Paths) -> io::Result<Self> {
+        let mut child = ssh(host, &serving(host))?;
+        let stderr = child.stderr.take().unwrap();
+        let (tx, said) = std::sync::mpsc::channel();
+        let version = paths.file("version");
+        std::thread::spawn(move || {
+            let _ = tx.send(diagnostic(stderr, |told| {
+                let _ = fs::write(&version, told.to_string());
+            }));
+        });
+        Ok(Self { child, said })
+    }
+
+    fn end(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Ends it. An error has ssh's own last words with it.
+    fn over<T>(mut self, result: io::Result<T>) -> io::Result<T> {
+        self.end();
+        let hint = self.said.recv_timeout(Duration::from_millis(125)).unwrap_or_default();
+        if hint.is_empty() {
+            return result;
+        }
+        result.map_err(|error| {
+            let kind = if [
+                "Host key verification failed",
+                "Permission denied",
+                "REMOTE HOST IDENTIFICATION HAS CHANGED",
+                "no matching host key type",
+                "Too many authentication failures",
+            ]
+            .iter()
+            .any(|s| hint.contains(s))
+            {
+                io::ErrorKind::PermissionDenied
+            } else {
+                error.kind()
+            };
+            io::Error::new(kind, format!("{error}. {hint}"))
+        })
+    }
+}
+
+impl Drop for Ssh {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// A connection on which the other computer has answered.
+struct Answered {
+    ssh: Ssh,
+    reader: File,
+    writer: File,
+    epoch: String,
+}
+
+/// Connects; none where the person stopped it meanwhile.
+fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>) -> io::Result<Option<Answered>> {
+    let mut ssh = Ssh::dial(host, paths)?;
     let result = (|| {
-        let mut reader = File::from(OwnedFd::from(child.stdout.take().unwrap()));
-        let writer = File::from(OwnedFd::from(child.stdin.take().unwrap()));
+        let mut reader = File::from(OwnedFd::from(ssh.child.stdout.take().unwrap()));
+        let writer = File::from(OwnedFd::from(ssh.child.stdin.take().unwrap()));
         let events = sys::Kqueue::new()?;
-        for fd in [reader.as_raw_fd(), stop.as_raw_fd()] {
+        let stop = stop.map(AsRawFd::as_raw_fd);
+        for fd in std::iter::once(reader.as_raw_fd()).chain(stop) {
             events.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         }
         let mut hello = [0; HELLO];
@@ -546,8 +638,8 @@ fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> 
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "SSH handshake timed out"));
             }
             let n = events.wait(&mut ready, Some(until.saturating_duration_since(Instant::now())))?;
-            if ready[..n].iter().any(|e| e.ident == stop.as_raw_fd() as usize) {
-                return Ok(true);
+            if ready[..n].iter().any(|e| stop.is_some_and(|fd| e.ident == fd as usize)) {
+                return Ok(None);
             }
             if n == 0 {
                 continue;
@@ -566,8 +658,20 @@ fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> 
                 return Err(io::Error::other("incompatible bridge, or login shell wrote to stdout"));
             }
         }
-        drop(events);
-        let epoch = paths.check(&hello)?;
+        Ok(Some((reader, writer, paths.check(&hello)?)))
+    })();
+    match result {
+        Ok(Some((reader, writer, epoch))) => Ok(Some(Answered { ssh, reader, writer, epoch })),
+        Ok(None) => ssh.over(Ok(None)),
+        Err(e) => ssh.over(Err(e)),
+    }
+}
+
+/// Carries what goes over a connection for as long as it lasts: true where
+/// the person stopped it.
+fn carry(answered: Answered, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> io::Result<bool> {
+    let Answered { ssh, reader, writer, epoch } = answered;
+    let result = (|| {
         let socket = paths.socket(&epoch);
         let _ = fs::remove_file(&socket);
         let clients = UnixListener::bind(socket)?;
@@ -582,29 +686,7 @@ fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> 
         *ever = true;
         mux::run(reader, writer, mux::Side::Client(&local))
     })();
-    let _ = child.kill();
-    let _ = child.wait();
-    let hint = rx.recv_timeout(Duration::from_millis(125)).unwrap_or_default();
-    if hint.is_empty() {
-        return result;
-    }
-    result.map_err(|error| {
-        let kind = if [
-            "Host key verification failed",
-            "Permission denied",
-            "REMOTE HOST IDENTIFICATION HAS CHANGED",
-            "no matching host key type",
-            "Too many authentication failures",
-        ]
-        .iter()
-        .any(|s| hint.contains(s))
-        {
-            io::ErrorKind::PermissionDenied
-        } else {
-            error.kind()
-        };
-        io::Error::new(kind, format!("{error}. {hint}"))
-    })
+    ssh.over(result)
 }
 
 /// Why a link ended whose login has: no account is known there any more, so
@@ -616,10 +698,44 @@ const LOGIN_ENDED: &str = "the login it was connected in has ended";
 /// fails, as right after a log-in no network may be there yet.
 pub fn supervise(host: &Host, again: bool) -> io::Result<()> {
     let paths = Paths::for_host(host)?;
-    let lock = paths.lock()?;
-    if !sys::try_lock(&lock)? {
+    let Some(lock) = paths.claim()? else { return Ok(()) };
+    hold(host, &paths, lock, again, None)
+}
+
+/// Takes the place of a link that another Moonship began, as the one before
+/// an update. That one goes on until the other computer has answered this
+/// one: what goes over the link stops for a moment only, and nothing does
+/// where this one gets no answer. One that has no connection just then has
+/// nothing to lose, and gives way at once.
+pub fn take_over(host: &Host) -> io::Result<()> {
+    let paths = Paths::for_host(host)?;
+    // Of two Apps that start at once, one does it.
+    let turn = File::options().write(true).create(true).truncate(false).mode(0o600).open(paths.file("turn"))?;
+    if !sys::try_lock(&turn)? {
         return Ok(());
     }
+    // Somebody waits for one that is just connecting.
+    let until = Instant::now() + DIAL + Duration::from_secs(1);
+    while matches!(paths.status(), Status::Connecting) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !paths.of_another_version() {
+        return Ok(());
+    }
+    let answered = if matches!(paths.status(), Status::Online { .. }) { dial(host, &paths, None)? } else { None };
+    // The person may have disconnected it meanwhile.
+    if !paths.of_another_version() {
+        return Ok(());
+    }
+    paths.stop()?;
+    let Some(lock) = paths.claim()? else { return Ok(()) };
+    drop(turn);
+    hold(host, &paths, lock, true, answered)
+}
+
+/// Goes on with the link whose `lock` this process has, over the connection
+/// the other computer has `answered` on, if there is one.
+fn hold(host: &Host, paths: &Paths, lock: File, again: bool, mut answered: Option<Answered>) -> io::Result<()> {
     let stop_path = paths.file("stop");
     let _ = fs::remove_file(&stop_path);
     paths.publish("connecting")?;
@@ -628,7 +744,11 @@ pub fn supervise(host: &Host, again: bool) -> io::Result<()> {
     let mut delay = Duration::from_millis(100);
     loop {
         let start = Instant::now();
-        let result = attempt(host, &paths, &stop, &mut ever);
+        let result = match answered.take().map_or_else(|| dial(host, paths, Some(&stop)), |answered| Ok(Some(answered))) {
+            Ok(Some(answered)) => carry(answered, paths, &stop, &mut ever),
+            Ok(None) => Ok(true),
+            Err(e) => Err(e),
+        };
         if !matches!(result, Ok(true)) && crate::login::ended() {
             paths.publish(&format!("offline {LOGIN_ENDED}"))?;
             return Err(io::Error::other(LOGIN_ENDED));

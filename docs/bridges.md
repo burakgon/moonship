@@ -76,6 +76,9 @@ But once you have logged out, ssh no longer knows your account there. When you
 log in again and open Moonship, it connects those computers again by itself,
 except the ones you disconnected. What runs over there goes on meanwhile.
 
+After an update of Moonship here, its window connects them anew as it starts,
+for a connection goes on with the Moonship it was begun with.
+
 **Computers and Phones** in Settings shows what each computer is doing and,
 if it can’t connect, what to do about it. A computer with an older Moonship
 shows its version and **Update** beside it: that takes a second or two, and
