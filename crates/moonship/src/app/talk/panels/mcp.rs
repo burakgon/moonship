@@ -368,8 +368,8 @@ mod tests {
             ["Gemini CLI takes only servers that are a command.", "Gemini CLI does not tell a chat whether they are connected.", " [Add a Server…]"]
         );
         assert_eq!(
-            reads("qwen", "Qwen Code", &[], r#"{"servers":[],"tells":"","none":"Its arguments say no servers"}"#),
-            ["No MCP servers are set up for this conversation.", "Qwen Code has none of your list. Its arguments say no servers.", " [Add a Server…]"]
+            reads("qwen", "Qwen Code", &[], r#"{"servers":[],"tells":"","none":"Its arguments turn servers off"}"#),
+            ["No MCP servers are set up for this conversation.", "Qwen Code has none of your list. Its arguments turn servers off.", " [Add a Server…]"]
         );
         // How many there are stands beside the name, where nothing says how
         // many are connected.

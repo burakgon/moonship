@@ -164,8 +164,8 @@ pub fn barred(agent: Agent, words: &[String]) -> &'static str {
     let says = |option: &str| words.iter().any(|word| word == option);
     match agent {
         Agent::Claude if managed_in(&managed_folder()) => "Your organization manages its servers",
-        Agent::Claude if says("--strict-mcp-config") => "Its arguments say no servers",
-        Agent::Pi if says("--no-mcp") => "Its arguments say no servers",
+        Agent::Claude if says("--strict-mcp-config") => "Its arguments turn servers off",
+        Agent::Pi if says("--no-mcp") => "Its arguments turn servers off",
         _ => "",
     }
 }
@@ -454,7 +454,7 @@ mod tests {
         assert!(managed_in(&folder));
         std::fs::remove_dir_all(&folder).unwrap();
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
-        assert_eq!(barred(Agent::Claude, &words(&["--chrome", "--strict-mcp-config"])), "Its arguments say no servers");
-        assert_eq!((barred(Agent::Pi, &words(&["--no-mcp"])), barred(Agent::Pi, &words(&["--strict-mcp-config"])), barred(Agent::OpenCode, &words(&["--no-mcp"]))), ("Its arguments say no servers", "", ""));
+        assert_eq!(barred(Agent::Claude, &words(&["--chrome", "--strict-mcp-config"])), "Its arguments turn servers off");
+        assert_eq!((barred(Agent::Pi, &words(&["--no-mcp"])), barred(Agent::Pi, &words(&["--strict-mcp-config"])), barred(Agent::OpenCode, &words(&["--no-mcp"]))), ("Its arguments turn servers off", "", ""));
     }
 }

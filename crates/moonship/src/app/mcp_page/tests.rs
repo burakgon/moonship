@@ -303,7 +303,7 @@ fn an_agents_row_says_what_there_is_to_do_before_where_it_is() {
         said(&page.lay_out((1600, 1400), 1.))
     };
     let github = says(&mut page, "github");
-    assert!(github.contains("In its own list, so also outside Moonship") && github.contains("Its arguments say no servers"), "{github}");
+    assert!(github.contains("In its own list, so also outside Moonship") && github.contains("Its arguments turn servers off"), "{github}");
     let linear = says(&mut page, "linear");
     for line in ["Not signed in", "Signed in", "Sign in there: /mcps in its Terminal", "Signs in for itself", "Sign In"] {
         assert!(linear.contains(line), "{line} is not in\n{linear}");

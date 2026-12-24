@@ -1554,7 +1554,7 @@ Could not make %1$s: %2$s	Oluşturulamadı: %1$s (%2$s)
 Could not write %1$s: %2$s	Yazılamadı: %1$s (%2$s)
 No new sub-agent is made here: %1$s leads out of this project, to %2$s.	Burada yeni alt ajan oluşturulmaz: %1$s bu projenin dışına, %2$s konumuna gidiyor.
 No answer within a minute.	Bir dakika içinde yanıt gelmedi.
-Its arguments say no servers	Argümanları sunucu kullanılmamasını söylüyor
+Its arguments turn servers off	Başlatma seçenekleri sunucuları kapatıyor
 Your organization manages its servers	Sunucularını kuruluşunuz yönetiyor
 It reads servers only from a list of its own, and MCP Servers has not asked you yet whether yours go there	Sunucuları yalnızca kendi listesinden okur ve MCP Sunucuları, sizinkiler oraya eklensin mi diye henüz sormadı
 Its list could not be changed: Moonship may not write to it.	Listesi değiştirilemedi: Moonship’in oraya yazma izni yok.

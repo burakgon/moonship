@@ -187,14 +187,14 @@ fn an_agent_that_takes_commands_alone_or_no_list_says_so() {
     let held = shown(None, &Of { given: Given { now: Some(J::Null), none: HELD, ..Given::default() }, ..of(gemini) }, &has(&[]), &told);
     assert_eq!((held.str("none"), held.arr("servers").len()), (Some(HELD), 0));
 
-    // Its arguments say no servers: nothing of the list is there.
+    // Its arguments turn servers off: nothing of the list is there.
     let qwen = OFFERED.into_iter().find(|agent| agent.name() == "qwen").unwrap();
     let mut told = told;
     for server in &mut told.servers {
         server.used.iter_mut().filter(|used| used.agent == "qwen").for_each(|used| used.on = true);
     }
     let none = shown(None, &of(qwen), &Has::default(), &told);
-    assert_eq!((none.arr("servers").len(), none.str("none")), (0, Some("Its arguments say no servers")));
+    assert_eq!((none.arr("servers").len(), none.str("none")), (0, Some("Its arguments turn servers off")));
     // Nobody said yet whether Moonship may write into Antigravity's own list;
     // for Codex somebody did, and there is nothing to say of an empty list.
     let of_none = |agent: Agent, told: &Told| shown(None, &of(agent), &Has::default(), told).str("none").map(str::to_owned);

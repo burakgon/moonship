@@ -85,11 +85,11 @@ class ChatAboutTest {
     @Test fun aServerOfAnAgentThatTellsNoStateHasNotFailed() {
         val told = McpTold.of(JSONObject("""{"servers":[{"name":"github","where":"dynamic","list":true},{"name":"postgres","where":"dynamic","list":true,"from":"start"},
             {"name":"wiki","where":"user"},{"name":"new","list":true,"from":"chat"},{"name":"old","list":true,"until":"chat"}],"tells":"","commands":true,
-            "none":"Its arguments say no servers"}"""))
+            "none":"Its arguments turn servers off"}"""))
         assertEquals(listOf("github null null", "postgres null FromStart", "wiki null null", "new null FromChat", "old null UntilChat"),
             told.all.map { "${it.name} ${it.state} ${it.whenever}" })
         assertTrue(told.listed && told.commands)
-        assertEquals("" to "Its arguments say no servers", told.tells to told.none)
+        assertEquals("" to "Its arguments turn servers off", told.tells to told.none)
         assertTrue(tellsServers(listOf("servers")) && tellsServers(listOf("mcp")) && !tellsServers(listOf("agents")))
     }
 

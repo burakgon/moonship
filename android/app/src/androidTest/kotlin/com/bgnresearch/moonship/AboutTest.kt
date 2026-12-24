@@ -113,7 +113,7 @@ internal class AboutTest {
             "tools":[{"name":"create_issue","about":"Creates an issue in a repository."},{"name":"merge_pull_request","about":"Merges a pull request."}]},
             {"name":"files","state":"failed","where":"project","why":"spawn npx ENOENT","can":["toggle","reconnect"]},{"name":"linear","state":"signin","where":"claudeai","can":["toggle"]},
             {"name":"figma","state":"off","where":"user","can":["toggle"]}],"soon":[{"name":"postgres","where":"dynamic","list":true,"from":"message"},
-            {"name":"search","where":"dynamic","list":true,"why":"No answer within a minute."}],"none":"Its arguments say no servers"}""")
+            {"name":"search","where":"dynamic","list":true,"why":"No answer within a minute."}],"none":"Its arguments turn servers off"}""")
         tells(turn("t1"), step("s1", "t1", "edit").put("at", 1), step("s2", "t1", "edit").put("at", 2).put("what", "docs/release notes.md"),
             JSONObject().put("id", "t2").put("kind", "turn").put("at", 5).put("began", 1),
             JSONObject().put("id", "p").put("kind", "plan").put("at", 6).put("turn", "t2").put("steps", JSONArray("""[{"text":"Count the frames of each pane","state":"done"},
