@@ -2981,6 +2981,7 @@ impl Core {
         let Some(requester) = self.handoff.take() else { return };
         self.leave_gates();
         self.finish_finds();
+        self.list.settle();
         for (fd, _) in std::mem::take(&mut self.inboxes) {
             self.send(fd, &Reply::Done);
         }

@@ -17279,6 +17279,20 @@ fn a_programs_post_says_where_it_came_from_on_its_banner_and_a_press_goes_to_it(
     wait_for_layout(&ms, |layout| layout.contains(&format!("focus {program}\n")));
 }
 
+/// The list is written once a second at most: what changed since goes along
+/// when an update has another version take over.
+#[test]
+fn what_the_list_was_told_just_before_a_handoff_is_there_after_it() {
+    let ms = Moonship::new();
+    ms.open(&["cat"]);
+    for title in ["The first", "The second"] {
+        ms.ok(&["list", "notify", "tasks", title]);
+    }
+    ms.ok(&["handoff"]);
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert!(told.contains("The first") && told.contains("The second"), "{told}");
+}
+
 /// A kind of notification not In App (0.31) is not kept at all, so it
 /// rings in no way and reaches no phone; a settings file of 0.30, which
 /// knows no In App, keeps every kind.

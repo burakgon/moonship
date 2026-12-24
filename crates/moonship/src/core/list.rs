@@ -50,6 +50,8 @@ pub(super) struct List {
     /// they name.
     written: Option<Instant>,
     owner: restore::Owner,
+    /// Why they could not be, the last time.
+    failed: Option<String>,
     /// When each Terminal's program posted, in the last minute.
     posts: BTreeMap<u32, VecDeque<Instant>>,
     /// Each Terminal whose conversation waits for its plan, as last heard,
@@ -72,25 +74,43 @@ impl List {
     }
 
     /// Writes what changed in the files: the rows, then the notifications.
+    /// What could not be written is tried again a second later, and said
+    /// once.
     fn write(&mut self) {
         let revisions = (self.rows.revision(), self.notices.revision());
+        let mut failed = None;
+        let mut keep = |path: std::path::PathBuf, bytes: &[u8]| match restore::write(&path, bytes) {
+            Ok(()) => true,
+            Err(reason) => {
+                failed = Some(format!("{}: {reason}", path.display()));
+                false
+            }
+        };
         if revisions.0 != self.kept.0
             && let Some(path) = Rows::path()
+            && keep(path, &self.rows.encode())
         {
             self.kept.0 = revisions.0;
-            if let Err(reason) = restore::write(&path, &self.rows.encode()) {
-                eprintln!("moonship: {}: {reason}", path.display());
-            }
         }
         if revisions.1 != self.kept.1
             && let Some(path) = Notices::path()
+            && keep(path, &self.notices.encode(self.owner))
         {
             self.kept.1 = revisions.1;
-            if let Err(reason) = restore::write(&path, &self.notices.encode(self.owner)) {
-                eprintln!("moonship: {}: {reason}", path.display());
-            }
         }
+        if let Some(reason) = failed.as_ref().filter(|_| failed != self.failed) {
+            eprintln!("moonship: {reason}");
+        }
+        self.failed = failed;
         self.written = Some(Instant::now());
+    }
+
+    /// What changed in the last second is written as the Core ends, or as
+    /// another version takes over from it.
+    pub(super) fn settle(&mut self) {
+        if self.unwritten() {
+            self.write();
+        }
     }
 
     /// Whether something is not written yet.
@@ -100,11 +120,8 @@ impl List {
 }
 
 impl Drop for List {
-    /// What changed in the last second is written as the Core ends.
     fn drop(&mut self) {
-        if self.unwritten() {
-            self.write();
-        }
+        self.settle();
     }
 }
 
