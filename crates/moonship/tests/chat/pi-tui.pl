@@ -8,10 +8,10 @@
 # Begun, it tells of its conversation at once, for the tests to need no first message; one begun
 # with /new it tells of as Pi does, with the first message, and takes back what it told before.
 # Where Moonship's extension is in its folder as it begins, or as /reload is typed, it speaks what
-# that one does (extensions/pi-v1.js). `pi-will` in the home says what it does of what is asked
+# that one does (extensions/pi-v2.js). `pi-will` in the home says what it does of what is asked
 # over that line: `cancel`, `deaf` (nothing, and no answer), `gone` (the line ends), `slow`.
 # `pi-holds` says for how many seconds that extension holds a message that begins a turn, until the files
-# are kept; `pi-runs` tells what it held, and into which turn each message went.
+# are kept, and that Pi works meanwhile: with `pi-older` the first one, which told nobody; `pi-runs` tells what it held, and into which turn each message went.
 use strict;
 use warnings;
 use Cwd qw(getcwd);
@@ -207,6 +207,11 @@ sub message {
     if ($loaded && open my $in, '<', "$home/pi-holds") { $for = <$in> }
     if (!$does && ($for > 0 || @held)) {
         noted('pi-runs', 'holds ' . words($content));
+        if (!-e "$home/pi-older") { status('working') }
+        elsif (!(my $pid = fork // die)) {
+            open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>&', \*STDOUT;
+            exec '/bin/sh', '-c', "sleep $for; :", 'moonship', 'chat', 'keep', 'pi', $id;
+        }
         return push @held, { content => $content, then => $then, typed => $typed, until => time + $for };
     }
     $does ? push @steered, $content : begins($content);

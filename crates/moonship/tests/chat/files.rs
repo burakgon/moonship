@@ -361,7 +361,7 @@ fn the_files_go_back_in_a_conversation_of_pis_that_keeps_both_ways() {
     let folder = repository(&ms);
     let from = ms.dir.join("home/.pi/agent/extensions/moonship.js");
     std::fs::create_dir_all(from.parent().unwrap()).unwrap();
-    std::fs::write(&from, include_str!("../../extensions/pi-v1.js")).unwrap();
+    std::fs::write(&from, include_str!("../../extensions/pi-v2.js")).unwrap();
     let id = terminal(&ms, "pi");
     for (n, (path, words)) in [("a.txt", "one"), ("b.txt", "two"), ("notes.txt", "three")].into_iter().enumerate() {
         writes(&ms, &id, path, words);

@@ -1040,6 +1040,40 @@ fn a_pi_comes_back_with_the_mcp_servers_of_now_and_without_the_tools_it_was_to_h
     assert_eq!(given(2), ([true, false], back.to_owned()), "{}", ms.ok(&["read", &id]));
 }
 
+/// A Pi takes a message from its field, and holds it until the files are kept.
+/// Put to sleep by then it would lose it: it tells that it works, and of one
+/// from before it did the program tells it that keeps the files.
+#[test]
+fn a_pi_that_holds_a_message_stays_awake() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/pi"), include_bytes!("../chat/pi-tui.pl"));
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(home.join(".pi/agent/extensions")).unwrap();
+    std::fs::write(home.join(".pi/agent/extensions/moonship.js"), include_str!("../../extensions/pi-v2.js")).unwrap();
+    let id = ms.open(&["pi"]);
+    let says = |words: &str| ms.ok(&["write", &id, &format!("{words}\r")]);
+    let answers = |words: &str| {
+        let answer = format!("You said: {words}");
+        until("its answer", || { let shown = ms.ok(&["read", &id]); wanted(shown.contains(&answer), || shown) });
+    };
+    until("its field", || { let shown = ms.ok(&["read", &id]); wanted(!shown.trim().is_empty(), || shown) });
+    says("hello");
+    answers("hello");
+    for words in ["one", "two"] {
+        std::fs::write(home.join("pi-holds"), "4").unwrap();
+        says(words);
+        until("the message in its hands", || { let runs = std::fs::read_to_string(home.join("pi-runs")).unwrap_or_default(); wanted(runs.contains(&format!("holds {words}")), || runs) });
+        std::fs::remove_file(home.join("pi-holds")).unwrap();
+        // Longer than a sleep waits for what was typed right before to show.
+        std::thread::sleep(Duration::from_millis(700));
+        let out = ms.run(&["sleep", &id, "--anyway"]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("Terminal {id} stays awake. It is working.\n"), "{words}: {out:?}");
+        answers(words);
+        std::fs::write(home.join("pi-older"), "").unwrap();
+    }
+    until("its sleep", || { let out = ms.run(&["sleep", &id]); wanted(out.status.success(), || format!("{out:?}")) });
+}
+
 /// Code of a person's own that a Pi was given at its start is not run again
 /// by itself: that Pi stays awake, and its row says for what.
 #[test]

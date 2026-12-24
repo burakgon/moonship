@@ -208,7 +208,7 @@ fn a_fork_of_another_accounts_pi_is_of_what_that_account_keeps() {
     let ms = both(false);
     let own = ms.dir.join("home/elsewhere");
     std::fs::create_dir_all(own.join("extensions")).unwrap();
-    std::fs::write(own.join("extensions/moonship.js"), include_str!("../../extensions/pi-v1.js")).unwrap();
+    std::fs::write(own.join("extensions/moonship.js"), include_str!("../../extensions/pi-v2.js")).unwrap();
     let id = super::pi_there::pi_as(&ms, &["/usr/bin/env", &format!("PI_CODING_AGENT_DIR={}", own.display()), "pi"], &["one", "two"]);
     let (mut client, first) = chat(&ms, &id);
     for (n, way) in [&["one", "two"][..], &["one"]].into_iter().enumerate() {

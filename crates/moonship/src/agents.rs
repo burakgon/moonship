@@ -107,7 +107,7 @@ const SKILL: &str = REVISIONS[SKILL_VERSION - 1];
 
 /// The same of the extension for Pi, whose mark is its first line.
 const EXTENSION_MARK: &str = r#"// Installed by "moonship skill setup". Remove it with "moonship skill remove"."#;
-const EXTENSIONS: &[&str] = &[include_str!("../extensions/pi-v1.js")];
+const EXTENSIONS: &[&str] = &[include_str!("../extensions/pi-v1.js"), include_str!("../extensions/pi-v2.js")];
 const EXTENSION: &str = EXTENSIONS[EXTENSIONS.len() - 1];
 
 /// Refresh only previously installed copies. No installation, hook changes

@@ -1,4 +1,4 @@
-// A stand-in for Pi around Moonship's extension for it (extensions/pi-v1.js):
+// A stand-in for Pi around Moonship's extension for it (extensions/pi-v2.js):
 // what Pi 1.11 gives an extension, as far as that one uses it, and nothing of
 // Pi itself. `node pi-extension.mjs EXTENSION SESSIONS`: told what the person
 // and the model do as JSON lines on its input, it says what came of each.
@@ -10,7 +10,14 @@ import { pathToFileURL } from "node:url";
 
 const [, , extension, sessions] = process.argv;
 const factory = (await import(pathToFileURL(extension).href)).default;
-const print = (what) => process.stdout.write(`${JSON.stringify(what)}\n`);
+const write = process.stdout.write.bind(process.stdout);
+const print = (what) => write(`${JSON.stringify(what)}\n`);
+// What the extension tells its Terminal that Pi does (OSC 7501).
+process.stdout.write = (text) => {
+    const [, state, name] = /^\x1b\]7501;state=(\w+):app=pi(?::msg=([\w+/=]+))?\x1b\\$/.exec(text) ?? [, text];
+    print({ status: name ? `${state} ${Buffer.from(name, "base64")}` : state });
+    return true;
+};
 mkdirSync(sessions, { recursive: true });
 
 const MODELS = [
@@ -114,6 +121,7 @@ function bind() {
         on: (name, handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
         registerCommand: (name, command) => { alive(); commands.set(name, command); },
         getThinkingLevel: () => { alive(); return level; },
+        getSessionName: () => { alive(); return process.env.PI_NAMED; },
         setThinkingLevel: (to) => { alive(); level = to; session.add({ type: "thinking_level_change", thinkingLevel: to }); void emit("thinking_level_select", { level }); },
         setModel: async (to) => {
             alive();
@@ -187,6 +195,7 @@ async function prompt(content, options = {}) {
     }
     if (signedOut) throw new Error("No API key found for lab.");
     runs(true);
+    await emit("before_agent_start");
     await emit("agent_start");
     add(parts);
     for (const one of queued.splice(0)) add(one, "steer");

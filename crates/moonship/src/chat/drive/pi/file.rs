@@ -59,7 +59,7 @@ pub struct Said {
     pub moved: Option<Moved>,
 }
 
-/// A row of Moonship's extension (`extensions/pi-v1.js`): Pi itself writes
+/// A row of Moonship's extension (`extensions/pi-v2.js`): Pi itself writes
 /// down no going back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Moved {

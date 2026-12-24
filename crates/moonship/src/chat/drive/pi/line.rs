@@ -1,5 +1,5 @@
 //! The line to Moonship's extension in a Pi that goes on in its Terminal
-//! (`extensions/pi-v1.js`, set up beside the skill): one JSON object a line
+//! (`extensions/pi-v2.js`, set up beside the skill): one JSON object a line
 //! both ways, over a socket of this program's in Moonship's private folder.
 //! The extension comes to it as it begins to listen; only the Pi the Core
 //! tells of for the Terminal is let in. Without one the chat reads the
@@ -258,7 +258,7 @@ mod tests {
         /// None where this computer has no node: nothing here tries the
         /// extension then.
         fn begin(name: &str, with: &[(&str, &str)]) -> Option<Pi> {
-            Pi::loads(include_str!("../../../../extensions/pi-v1.js"), name, with)
+            Pi::loads(include_str!("../../../../extensions/pi-v2.js"), name, with)
         }
 
         fn loads(extension: &str, name: &str, with: &[(&str, &str)]) -> Option<Pi> {
@@ -351,6 +351,14 @@ mod tests {
 
         fn says(&mut self, words: &str) -> String {
             self.does(&format!(r#"{{"do":"say","text":"{words}"}}"#)).str("user").unwrap().to_owned()
+        }
+
+        /// What it told its Terminal that Pi does since this was asked last.
+        fn states(&mut self) -> Vec<String> {
+            self.does(r#"{"do":"look"}"#);
+            let states = self.said.iter().filter_map(|said| said.str("status").map(str::to_owned)).collect();
+            self.said.retain(|said| said.get("status").is_none());
+            states
         }
 
         /// What comes over the line until `wanted`, which is the last of it.
@@ -572,6 +580,47 @@ mod tests {
         let kept = std::fs::read_to_string(pi.dir.join("log")).unwrap();
         let folder = pi.dir.canonicalize().unwrap();
         assert_eq!(kept, format!("chat keep pi {session} {}\n", folder.display()));
+    }
+
+    /// Gone from its field, and not in its conversation yet: put to sleep as one
+    /// at rest, Pi would lose it.
+    #[test]
+    fn that_pi_works_is_told_as_long_as_a_message_is_held() {
+        let Some(mut pi) = Pi::holding("tells", "0.5") else { return };
+        pi.hello();
+        pi.does(r#"{"do":"enter","text":"one"}"#);
+        pi.holds(1);
+        assert_eq!(pi.states(), ["working"]);
+        assert!(!pi.dir.join("log").exists(), "its files are kept already");
+        assert_eq!(pi.went(1), [("one".to_owned(), None)]);
+        // From there on Pi tells it by itself, as how the turn ended.
+        pi.does(r#"{"do":"run","on":false}"#);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(pi.states(), [""; 0]);
+    }
+
+    #[test]
+    fn that_pi_works_is_taken_back_where_no_turn_comes() {
+        let Some(mut pi) = Pi::begin("tells-not", &[("PI_NAMED", "Ship it")]) else { return };
+        pi.hello();
+        pi.does(r#"{"do":"sign","out":true}"#);
+        let mut refused = |then: &str, within: u64| {
+            pi.does(r#"{"do":"enter","text":"one"}"#);
+            assert_eq!(pi.states(), ["working Ship it"]);
+            pi.does(then);
+            let began = Instant::now();
+            loop {
+                let states = pi.states();
+                if !states.is_empty() {
+                    return assert_eq!(states, ["idle"]);
+                }
+                assert!(began.elapsed() < Duration::from_secs(within), "it works still");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        refused(r#"{"do":"look"}"#, 15);
+        // As the conversation is left, too: Pi tells the same again to nobody.
+        refused(r#"{"do":"leave"}"#, 4);
     }
 
     #[test]

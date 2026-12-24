@@ -187,6 +187,12 @@ impl Looked {
         let all = Processes::now();
         let left = self.left(&all);
         let its = all.of_terminal(self.top, self.pid, &left);
+        // A Pi that began before the last update tells nothing of a message it
+        // holds until the files are kept (`pi-v2.js`): that program runs.
+        let keeps = |pid: &Pid| sys::arguments(*pid).windows(3).any(|words| words == ["chat", "keep", "pi"]);
+        if self.agent == Agent::Pi && its.iter().any(keeps) {
+            return Err(WORKING.into());
+        }
         let There { typed, busy, mut works } = crate::screen_of(&self.terminal.to_string()).map(|screen| chat::field_there(&screen, self.agent)).unwrap_or_default();
         let (tells, seen) = (self.told.flag("tells"), works.rights);
         if busy && !tells {
