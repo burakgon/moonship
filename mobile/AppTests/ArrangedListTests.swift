@@ -109,6 +109,13 @@ import Testing
         // what was archived has all that is in them.
         #expect(stands(ListPage(entries, computer: "Studio", opened: [line], filter: .needsYou)) == "")
         #expect(stands(ListPage(entries, computer: "Studio", filter: .archived)) == "lumen a4 a5 orbit a1 w:Flaky_test")
+        // One with nothing open in it is there as well: the line counts it.
+        rows.append(row("empty", nil, [], #""archived":true"#))
+        let all = try computer(rows).entries()
+        #expect(stands(ListPage(all, computer: "Studio")) == "atlas a3 kite a6 archived:3")
+        #expect(
+            stands(ListPage(all, computer: "Studio", filter: .archived)) == "lumen a4 a5 orbit a1 w:Flaky_test empty")
+        #expect(stands(ListPage(all, computer: "Studio", filter: .working)) == "")
         // What is typed finds them, as it finds all that was put away.
         #expect(stands(ListPage(entries, search: CommandSearch("flaky"), computer: "Studio")) == "orbit w:Flaky_test")
         // One that has none has no line.

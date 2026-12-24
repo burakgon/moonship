@@ -46,7 +46,13 @@ struct ChatAgentsPage: View {
                 Section {
                     if let told {
                         types(SubAgentType.told(told))
-                        if told["new"]?.bool != false { new(told["folder"]?.string ?? "") }
+                        if told["new"]?.bool != false {
+                            new(told["folder"]?.string ?? "")
+                        } else if let why = told["why"]?.string, !why.isEmpty {
+                            Text(verbatim: ChatWords.sentences(why)).font(.subheadline).foregroundStyle(Ink.secondary)
+                                .padding(.vertical, 8).listRowSeparator(.hidden, edges: .bottom)
+                                .accessibilityIdentifier("chat-agents-none-made")
+                        }
                     } else {
                         HStack(spacing: 10) {
                             ProgressView()

@@ -1550,3 +1550,4 @@ For a sub-agent	Bir alt ajan için
 %@’s sub-agents are not made from here.	Buradan alt ajanı oluşturulmaz: %@.
 Could not make %1$@: %2$@	Oluşturulamadı: %1$@ (%2$@)
 Could not write %1$@: %2$@	Yazılamadı: %1$@ (%2$@)
+No new sub-agent is made here: %1$s leads out of this project, to %2$s.	Burada yeni alt ajan oluşturulmaz: %1$s bu projenin dışına, %2$s konumuna gidiyor.

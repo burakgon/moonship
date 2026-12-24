@@ -627,7 +627,8 @@ struct ListPage {
             }
             if filter != .all {
                 shown = Self.kept(shown, by: filter, in: entries)
-                if shown.isEmpty && away.isEmpty { continue }
+                // An archived project is there though nothing is open in it.
+                if shown.isEmpty && away.isEmpty && !(filter == .archived && head.archived) { continue }
             }
             if let group = head.under {
                 if headed.insert(group.id).inserted {

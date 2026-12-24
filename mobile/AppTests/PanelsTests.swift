@@ -210,6 +210,12 @@ import Testing
         try await talk.show(page(talk))
         try await talk.until { talk.reads(words("No sub-agent types are set up for this folder yet.")) }
         #expect(talk.reads(words("\("Codex") does not say which helpers work now.")) && !talk.shows("chat-agents-new"))
+        // Where the computer says why none is made there, that stands in its place.
+        let why = "No new sub-agent is made here: .codex/agents leads out of this project, to ~/shared."
+        talk.answers["look"] = #""agents":[],"folder":"/shop/.codex/agents","new":false,"why":"\#(why)""#
+        try await talk.show(page(talk))
+        try await talk.until { talk.reads(ChatWords.sentences(why)) }
+        #expect(!talk.shows("chat-agents-new"))
         talk.begin(with: [helper("a", "Survey the retry tests")])
         try await talk.until { talk.reads("Survey the retry tests") }
         #expect(!talk.reads(words("\("Codex") does not say which helpers work now.")))
