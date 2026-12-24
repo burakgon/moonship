@@ -159,6 +159,8 @@ Under each turn stands what it changed in all of them, and those files go back t
 
 Claude Code in a terminal asks for itself whether you trust each of the others, with **No** chosen. It asks at every start until you have opened it in that folder once and trusted it there.
 
+Codex in a terminal asks before it changes files in the others in two cases: where its server [has the variables of another project](projects.md#codex-its-ports-and-its-variables), until you send it a message from its chat, and where you start it with `--no-daemon`.
+
 ### Keep them current
 
 The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. That opens a tab named for it, such as “Update Codex”, in front, on the computer that runs the agent. While it runs, the row says **Updating…**, and then the version that is there: the new one, or the one before with **Update** again where it failed. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update 2 Agents** at the top, with as many as are behind, updates on the computer shown every agent Moonship can, each program once, one after another in one tab. The page asks when it opens and keeps the newest of each for an hour; **Check Again** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
