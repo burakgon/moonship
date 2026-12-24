@@ -212,7 +212,9 @@ impl Bar {
         // What opens another stays in reach, however many there are, and so
         // does the page's own tab.
         let mut room = end - x - side - px(GAP);
-        let new = page.then(|| (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(room + px(GAP)).max(side));
+        // The page's own tab leaves the button with the others its place.
+        let others = if tabs.is_empty() && done.is_empty() { 0 } else { more + px(GAP) };
+        let new = page.then(|| (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(room + px(GAP) - others).max(side));
         room -= new.map_or(0, |new| new + px(GAP));
         let who = |tab: &Tab| match tab {
             Tab::Panes(ids) if ids.len() == 1 && self.browsers.page(ids[0]).is_some() => {
@@ -584,7 +586,9 @@ impl Bar {
                 Tab::Panes(ids) => self.closer(ids).is_some(),
                 Tab::File(_) => true,
             };
-            let shows = closes && (front || over);
+            // A tab narrower than the least has room for one of them: its
+            // name, until the pointer is on it.
+            let shows = closes && (over || front && r.width >= self.px(LEAST));
             // The name ends where the cross starts, if that shows.
             let face = if shows { Rect { width: cross.x - r.x + self.px(8.), ..r } } else { r };
             match &item.tab {
@@ -828,6 +832,53 @@ mod tests {
         let mut order: Vec<_> = seen.into_iter().map(|(_, named, forms)| (named, forms)).collect();
         order.dedup();
         assert_eq!(order, [(true, true), (false, true), (false, false)]);
+    }
+
+    /// The page new work is written on has a tab after its project's, or
+    /// after the button with them, and "+" follows it: in no width does one
+    /// of them lie on another, with the window's own buttons at the end too.
+    #[test]
+    fn beside_the_page_of_new_work_nothing_in_the_strip_lies_on_another() {
+        let mut glyphs = Glyphs::new(desktop::font::Font::monospaced(13.0).expect("monospaced font"), 1.0);
+        for layout in ["", ":minimize,maximize,close"] {
+            let mut bar = orbit();
+            bar.frame = Some(Frame::from_layout(layout, false));
+            bar.show_new_work(Some(Page { of: Some("orbit".into()), behind: false }));
+            for width in (520..1200).step_by(5) {
+                bar.lay_out((width, 800), 1.0);
+                bar.measure(&mut glyphs);
+                let mut places: Vec<Rect> = bar.tabs.items.iter().map(|item| item.rect).chain(bar.tabs.new).collect();
+                places.extend(bar.tabs.actions.iter().map(|(_, r)| *r));
+                places.sort_by_key(|r| r.x);
+                assert!(bar.tabs.new.is_some() && bar.tabs.actions.iter().any(|(button, _)| *button == Button::Add), "{width}: {}", bar.describe());
+                for two in places.windows(2) {
+                    assert!(two[0].x + two[0].width <= two[1].x, "{} on {} in {width}: {}", two[0], two[1], bar.describe());
+                }
+            }
+        }
+    }
+
+    /// A tab narrower than the least, as beside many buttons in the
+    /// narrowest window, has room for its name or for its cross.
+    #[test]
+    fn a_tab_too_narrow_for_both_says_its_name_until_the_pointer_is_on_it() {
+        let mut bar = orbit();
+        bar.lay_out((900, 800), 1.0);
+        bar.measure(&mut Glyphs::new(desktop::font::Font::monospaced(13.0).expect("monospaced font"), 1.0));
+        let mut drawn = |width: i32, pointed: bool| {
+            bar.tabs.items[0].rect.width = width;
+            let r = bar.tabs.items[0].rect;
+            bar.pointer = pointed.then_some((f64::from(r.x + 12), f64::from(r.y + 12)));
+            let (theme, mut marks) = (crate::app::theme::DARK, Vec::new());
+            bar.tab_marks(&theme, &mut marks);
+            let name = marks.iter().find_map(|mark| if let Mark::Label { x, width, .. } = mark { (*x == r.x + 32).then_some(*width) } else { None });
+            let cross = bar.cross(r);
+            (name.unwrap_or(0), marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Close, x, .. } if (cross.x..cross.x + cross.width).contains(x))))
+        };
+        assert!(matches!(drawn(120, false), (62.., true)));
+        assert!(matches!(drawn(84, false), (26.., true)));
+        assert!(matches!(drawn(62, false), (20.., false)), "{:?}", drawn(62, false));
+        assert!(drawn(62, true).1);
     }
 
     #[test]
